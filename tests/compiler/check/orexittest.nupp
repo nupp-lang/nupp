@@ -2,15 +2,16 @@
 --
 -- The cases lower each admitted program to a VM image and execute the resulting
 -- straight-line control flow.
+local loader: any = require
 
-local parser = require("nupp.compiler.syntax.parser")
-local assertions = require("helpers.assertions")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local program = require("program")
-local fmt = require("nupp.tools.fmt")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local assertions: any = loader("helpers.assertions")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local fmt: any = loader("nupp.tools.fmt")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local FILE = "or-exit.nupp"
 
 -- One environment for the whole suite. The eligibility rules are about result
@@ -18,18 +19,18 @@ local FILE = "or-exit.nupp"
 -- the real declarations rather than the implicit gradual environment.
 local sharedEnv = envMod.new(HERE)
 
-local function parsed(source)
+local function parsed(source: any): ...any
     return parser.parse(source, FILE)
 end
 
-local function checked(source)
+local function checked(source: any): (any, any)
     local tree = parsed(source)
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
     local diagnostics = check.check(tree, FILE, sharedEnv)
     return tree, diagnostics
 end
 
-local function run(source)
+local function run(source: any): ...any
     local tree, diagnostics = checked(source)
     assert(#diagnostics == 0, diagnostics[1] and diagnostics[1].msg)
 
@@ -37,13 +38,13 @@ local function run(source)
 end
 
 -- Asserts the program answers true.
-local function runsGenerated(source)
+local function runsGenerated(source: any): any
     assert(run(source), "the program answered false")
 
     return true
 end
 
-local function codesOf(diagnostics)
+local function codesOf(diagnostics: any): ...any
     local codes = {}
     for index, diagnostic in ipairs(diagnostics) do
         codes[index] = diagnostic.code
@@ -52,13 +53,13 @@ local function codesOf(diagnostics)
     return table.concat(codes, " ")
 end
 
-local function firstMessage(diagnostics)
+local function firstMessage(diagnostics: any): any
     return diagnostics[1] and diagnostics[1].msg or "no diagnostic"
 end
 
-local assertClean = assertions.clean
+local assertClean: any = assertions.clean
 
-local function assertReports(source, code, label)
+local function assertReports(source: any, code: any, label: any): any
     local _, diagnostics = checked(source)
     assert(
         diagnostics[1] and diagnostics[1].code == code,
@@ -68,7 +69,7 @@ local function assertReports(source, code, label)
     return diagnostics[1]
 end
 
-local function assertSyntaxError(source, label)
+local function assertSyntaxError(source: any, label: any): any
     local tree = parsed(source)
     assert(#tree.errors > 0, (label or source) .. ": expected a syntax error")
 
@@ -93,7 +94,7 @@ local M = {}
 ---------------------------------------------------------------------------
 
 --- The suffix reads in every expression position a value does.
-function M.everyPositionParses()
+function M.everyPositionParses(): nil
     for _, form in ipairs({
         "local value = ok(1) or return",
         "value = ok(1) or return",
@@ -109,15 +110,15 @@ function M.everyPositionParses()
 end
 
 --- Ordinary disjunction is untouched, and the suffix sits at the `or` tier.
-function M.precedenceKeepsTheLooseBinding()
+function M.precedenceKeepsTheLooseBinding(): nil
     -- Parsed rather than checked, because the grouping this pins is exactly what
     -- makes the program a type error: `1 + ok(n)` adds to an optional. That is
     -- the reading to have, and the parentheses that fix it are the reader's.
     local tree = parsed(HELPER .. "local sum = 1 + ok(1) or return\n")
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
-    local found = nil
+    local found: any = nil
 
-    local function walk(node)
+    local function walk(node: any): any
         if not node or type(node) ~= "table" then
             return
         end
@@ -161,12 +162,12 @@ return conjunction(true, 1), plain
 end
 
 --- A ternary's own associativity stays in charge without parentheses.
-function M.aTernaryArmTakesTheSuffixWithoutParentheses()
+function M.aTernaryArmTakesTheSuffixWithoutParentheses(): nil
     local tree = parsed(HELPER .. "local flag = true\nlocal value = flag ? 1 : ok(1) or return\n")
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
-    local ternary = nil
+    local ternary: any = nil
 
-    local function walk(node)
+    local function walk(node: any): any
         if not node or type(node) ~= "table" then
             return
         end
@@ -185,7 +186,7 @@ end
 
 --- What the suffix refuses: a second exit, an operand after the exit word, and
 --- an exit word that did not begin on the `or`'s own line.
-function M.malformedSuffixesAreRefused()
+function M.malformedSuffixesAreRefused(): nil
     assertSyntaxError(HELPER .. "local value = ok(1) or return or return\n", "chained exits")
     assertSyntaxError(HELPER .. "local value = ok(1) or return nil\n", "a value after return")
     assertSyntaxError(HELPER .. "for _ = 1, 2 do local value = ok(1) or break outer end\n", "a label after break")
@@ -195,7 +196,7 @@ function M.malformedSuffixesAreRefused()
 end
 
 --- An `or` may still open a continuation line when its exit word comes with it.
-function M.theOrMayOpenAContinuationLine()
+function M.theOrMayOpenAContinuationLine(): nil
     local tree = parsed(HELPER .. "local value = ok(1)\n    or return\n")
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
 end
@@ -205,7 +206,7 @@ end
 --- `continue` is an ordinary name everywhere but directly after `or`, so a file
 --- holding a variable of that name now reads `a or continue` as the suffix. The
 --- overlap is deliberate and is pinned here rather than left as a claim.
-function M.aVariableNamedContinueStillReadsAsAName()
+function M.aVariableNamedContinueStillReadsAsAName(): nil
     local tree = parsed("local continue = 1\nlocal value = continue + continue\nreturn value\n")
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
     assert(
@@ -220,7 +221,7 @@ end
 
 --- `break` and `continue` do not cross a function boundary or leave a loopless
 --- position, and a `repeat` condition is what `continue` jumps to.
-function M.loopExitsAreRefusedWhereTheyHaveNoTarget()
+function M.loopExitsAreRefusedWhereTheyHaveNoTarget(): nil
     assertSyntaxError(HELPER .. "local value = ok(1) or break\n", "break outside a loop")
     assertSyntaxError(HELPER .. "local value = ok(1) or continue\n", "continue outside a loop")
     assertSyntaxError(
@@ -238,7 +239,7 @@ function M.loopExitsAreRefusedWhereTheyHaveNoTarget()
 end
 
 --- The suffix is typed syntax, so a plain `.lua` file refuses it.
-function M.plainLuaRefusesTheSuffix()
+function M.plainLuaRefusesTheSuffix(): nil
     local tree = parser.parse("local value = f() or return\nreturn value\n", "plain.lua")
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
     local diagnostics = check.check(tree, "plain.lua", nil, {})
@@ -246,7 +247,7 @@ function M.plainLuaRefusesTheSuffix()
 end
 
 --- Formatting is stable and keeps the exit beside its `or`.
-function M.formatRoundTrip()
+function M.formatRoundTrip(): nil
     local source = HELPER
         .. [[
 
@@ -278,7 +279,7 @@ end
 
 --- The successful value is the first result narrowed by the same truthiness
 --- that selected it, at every operand width.
-function M.successIsTheNarrowedFirstResult()
+function M.successIsTheNarrowedFirstResult(): nil
     assert(
         runsGenerated(
             [[
@@ -320,7 +321,7 @@ end
 
 --- `or return` forwards the operand's own pack with the first slot narrowed, so
 --- the reason reaches the caller and a boolean discriminator forwards `false`.
-function M.failureForwardsTheOperandsPack()
+function M.failureForwardsTheOperandsPack(): nil
     assert(
         runsGenerated(
             [[
@@ -376,7 +377,7 @@ end
 
 --- The reason's type is never privileged: the policy reads the pack's width and
 --- the first slot's truthiness and nothing else.
-function M.anyReasonTypeIsAdmitted()
+function M.anyReasonTypeIsAdmitted(): nil
     for _, reason in ipairs({"string?", "integer?", "Problem?", "Problem | Other | nil", "unknown",}) do
         local source = (
             [[
@@ -412,7 +413,7 @@ end
 
 --- A forwarded pack the enclosing signature does not accept reports the way a
 --- written return does.
-function M.aForwardedPackMustFitTheDeclaredResults()
+function M.aForwardedPackMustFitTheDeclaredResults(): nil
     assertReports(
         [[
 local function source(n: integer): (integer?, integer?)
@@ -450,7 +451,7 @@ return wrapped(1)
 end
 
 --- Layouts the policy cannot read.
-function M.unreadableOperandsReport()
+function M.unreadableOperandsReport(): nil
     -- A first result that can never be falsy: the suffix would never exit.
     assertReports(
         "local function always(): integer\n    return 1\nend\n"
@@ -486,7 +487,7 @@ function M.unreadableOperandsReport()
 end
 
 --- Status selects the protected-call branch; the expression yields the payload.
-function M.protectedCallsUseStatusAndPreserveFalsySuccesses()
+function M.protectedCallsUseStatusAndPreserveFalsySuccesses(): nil
     for _, builtin in ipairs({"pcall", "xpcall"}) do
         do
             local source = (
@@ -536,7 +537,7 @@ return missing == nil and missingReason == nil and falsy == false and falseReaso
     end
 end
 
-function M.protectedFailurePreservesRaisedIdentityAndNil()
+function M.protectedFailurePreservesRaisedIdentityAndNil(): nil
     runsGenerated(
         [=[
 local raised = {code = 7}
@@ -557,7 +558,7 @@ return first == nil and rawequal(why, raised) and second == nil and empty == nil
     )
 end
 
-function M.protectedCallsPreserveExactHandlerErrorTypes()
+function M.protectedCallsPreserveExactHandlerErrorTypes(): nil
     runsGenerated(
         [=[
 local record Problem message: string end
@@ -602,7 +603,7 @@ end
     )
 end
 
-function M.protectedCallsRunOperandAndArgumentsOnce()
+function M.protectedCallsRunOperandAndArgumentsOnce(): nil
     runsGenerated(
         [=[
 local chosen, supplied, called = 0, 0, 0
@@ -633,7 +634,7 @@ end
 -- xpcall takes the same three exits in
 -- protectedCallsUseStatusAndPreserveFalsySuccesses; what this adds is the cleanup each
 -- exit runs.
-function M.protectedLoopExitsAndCleanupUseStatus()
+function M.protectedLoopExitsAndCleanupUseStatus(): nil
     runsGenerated(
         [=[
 local closed = 0
@@ -669,7 +670,7 @@ return good == 2 and bad == nil and continued == 3 and broken == 1 and closed ==
     )
 end
 
-function M.protectedCallsKeepAnOwnedFirstResultAndRejectDiscardedOwners()
+function M.protectedCallsKeepAnOwnedFirstResultAndRejectDiscardedOwners(): nil
     runsGenerated(
         [=[
 local closed = 0
@@ -706,7 +707,7 @@ end
     )
 end
 
-function M.protectedHandlerOwnersMustBeForwardedOrConsumed()
+function M.protectedHandlerOwnersMustBeForwardedOrConsumed(): nil
     local setup = [=[
 local closed = 0
 local record Problem is own.Closeable
@@ -747,7 +748,7 @@ return value == nil and closed == 1
     end
 end
 
-function M.protectedCallsAdmitNoResultsAndVariadicPlainResults()
+function M.protectedCallsAdmitNoResultsAndVariadicPlainResults(): nil
     runsGenerated(
         [=[
 local visited = 0
@@ -764,7 +765,7 @@ return wrapped() == 7 and visited == 1
     )
 end
 
-function M.shadowedProtectedCallsCannotSelectTheBuiltinPolicy()
+function M.shadowedProtectedCallsCannotSelectTheBuiltinPolicy(): nil
     assertReports(
         [=[
 local function pcall(): ((true, integer) | (false, string)) return true, 7 end
@@ -780,7 +781,7 @@ end
 
 --- A project's own `pcall` is an ordinary operand: it answers an ordinary pack,
 --- so nothing recognizes it as the built-in.
-function M.aUserDefinedPcallIsOrdinary()
+function M.aUserDefinedPcallIsOrdinary(): nil
     local _, diagnostics = checked(
         [[
 local function pcall(n: integer): (integer?, string?)
@@ -805,7 +806,7 @@ end
 
 --- Every slot after the first is dropped on the successful path, so an owner in
 --- one of them is abandoned there.
-function M.anOwnerAfterTheFirstSlotIsRefused()
+function M.anOwnerAfterTheFirstSlotIsRefused(): nil
     assertReports(
         [[
 local record Resource
@@ -836,7 +837,7 @@ end
 --- an absent receiver answers with -- and that arm takes the exit. The suffix
 --- cannot tell an absent receiver from a failed read, which is the conflation an
 --- explicit `if` over a safe call already has.
-function M.aSafeCallIsAnAdmittedOperand()
+function M.aSafeCallIsAnAdmittedOperand(): nil
     assert(
         runsGenerated(
             [[
@@ -875,7 +876,7 @@ end
 
 --- A binding list taking two names from a suffix always binds nil in the
 --- second, which the lint says rather than the checker.
-function M.aSecondBoundNameIsLinted()
+function M.aSecondBoundNameIsLinted(): nil
     local diagnostic = assertReports(
         [[
 local function pair(n: integer): (integer?, integer?)
@@ -902,7 +903,7 @@ end
 
 --- A constructor returns the instance it builds and has no failure pack to
 --- forward, and a declared module has no top-level return at all.
-function M.constructorsAndDeclaredModulesRefuseTheReturn()
+function M.constructorsAndDeclaredModulesRefuseTheReturn(): nil
     assertReports(
         [[
 local function source(n: integer): (integer?, string?)
@@ -931,7 +932,7 @@ end
 
 --- Loop-exit analysis sees the suffix, so a `while true` a suffix can leave
 --- still lets the code after it run.
-function M.reachabilityAfterALoopTheSuffixCanLeave()
+function M.reachabilityAfterALoopTheSuffixCanLeave(): nil
     local _, diagnostics = checked(
         [[
 local function source(n: integer): (integer?, string?)
@@ -965,7 +966,7 @@ end
 
 --- The operand and its prefixes run exactly once, and a short-circuited operand
 --- does not run at all.
-function M.theOperandRunsOnceAndOnlyWhenSelected()
+function M.theOperandRunsOnceAndOnlyWhenSelected(): nil
     assert(
         runsGenerated(
             [[
@@ -1007,7 +1008,7 @@ end
 
 --- Failure forwarding preserves false, embedded nils and the trailing reason,
 --- and `nil, nil` still takes the exit because the primary is nil.
-function M.failureForwardingPreservesTheWholePack()
+function M.failureForwardingPreservesTheWholePack(): nil
     assert(
         runsGenerated(
             [[
@@ -1055,7 +1056,7 @@ end
 
 --- Each loop exit reaches its own target through nesting, and a `repeat`
 --- condition keeps the target the generator already gives a lowered condition.
-function M.loopExitsReachTheirOwnTarget()
+function M.loopExitsReachTheirOwnTarget(): nil
     assert(
         runsGenerated(
             [[
@@ -1096,7 +1097,7 @@ return outer == 3 and inner == 9 and skipped == 6 and rounds == 2
 end
 
 --- Cleanup runs exactly once on every exit, the way it does for the statements.
-function M.cleanupRunsOnEveryExit()
+function M.cleanupRunsOnEveryExit(): nil
     assert(
         runsGenerated(
             [[
@@ -1147,7 +1148,7 @@ end
 
 --- A suffix inside a do expression still leaves the enclosing function, and the
 --- loop exits keep their loop targets through one.
-function M.aDoExpressionDoesNotCaptureTheExit()
+function M.aDoExpressionDoesNotCaptureTheExit(): nil
     assert(
         runsGenerated(
             [[
@@ -1185,7 +1186,7 @@ end
 
 --- An operand in a loop condition and in an argument list goes through the
 --- generator's block-condition and argument lowering.
-function M.conditionsAndArgumentListsLower()
+function M.conditionsAndArgumentListsLower(): nil
     assert(
         runsGenerated(
             [[
@@ -1221,7 +1222,7 @@ return total == 5 and inArguments(1) == 11 and inArguments(-1) == nil
 end
 
 --- Comptime runs the same branch.
-function M.comptimeTakesTheSameBranch()
+function M.comptimeTakesTheSameBranch(): nil
     assert(
         runsGenerated(
             [[
@@ -1252,8 +1253,8 @@ end
 -- A message handler runs before the stack unwinds, which is what lets one read the
 -- failing frame. Raised identity, a raised nil and a successful nil are pinned by
 -- the protected-call cases above and by tests/core/catalog-protected-packs.nupp.
-function M.xpcallRunsItsHandlerBeforeTheStackUnwinds()
-    local function work(n)
+function M.xpcallRunsItsHandlerBeforeTheStackUnwinds(): nil
+    local function work(n: any): any
         if n < 0 then
             error("negative")
         end

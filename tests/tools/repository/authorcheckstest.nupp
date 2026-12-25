@@ -21,7 +21,7 @@ local M = {}
 -- A change from a head tree and a base tree, each a table of path to text,
 -- with the diff between them worked out line by line: enough for fixtures,
 -- whose edits are whole lines appended, dropped or replaced at one place.
-local function fixture(base, head, renames)
+local function fixture(base: any, head: any, renames: any): any
     local files = {}
     local paths = {}
     for path in pairs(base) do
@@ -112,7 +112,7 @@ end
 -- A context that never runs out of time and answers commands from `answers`,
 -- a list of {pattern, output, ok}; a command no pattern matches prints
 -- nothing and succeeds.
-local function context(answers)
+local function context(answers: any): (any, any, any)
     local ran = {}
     return {
         ran = ran,
@@ -135,7 +135,7 @@ local function context(answers)
     }
 end
 
-local function rep(line, count)
+local function rep(line: any, count: any): any
     local out = {}
     for i = 1, count do
         out[i] = line .. i
@@ -144,11 +144,11 @@ local function rep(line, count)
     return table.concat(out, "\n") .. "\n"
 end
 
-local function joined(found)
+local function joined(found: any): ...any
     return table.concat(found.problems or {}, "\n")
 end
 
-function M.aDiffNamesAddedAndRemovedLinesAtTheirOwnNumbers()
+function M.aDiffNamesAddedAndRemovedLinesAtTheirOwnNumbers(): nil
     local files = change.parse(
         table.concat(
             {
@@ -195,7 +195,7 @@ function M.aDiffNamesAddedAndRemovedLinesAtTheirOwnNumbers()
     test.eq(files[4].old, nil)
 end
 
-function M.fileSizeWarnsPastOneThousandAndFailsAcrossTwoThousand()
+function M.fileSizeWarnsPastOneThousandAndFailsAcrossTwoThousand(): nil
     local c = fixture(
         {
             ["src/grown.nupp"] = rep("x", 990),
@@ -221,7 +221,7 @@ function M.fileSizeWarnsPastOneThousandAndFailsAcrossTwoThousand()
     test(found.warnings[2]:find("src/grown.nupp", 1, true))
 end
 
-function M.aCheckPastItsBoundIsNotRunAndNamesWhatItSkipped()
+function M.aCheckPastItsBoundIsNotRunAndNamesWhatItSkipped(): nil
     local ticks = 0
     local clock = {
         now = function()
@@ -281,7 +281,7 @@ function M.aCheckPastItsBoundIsNotRunAndNamesWhatItSkipped()
     test(rendered:find("- fail: broken", 1, true), rendered)
 end
 
-function M.headingAnchorsFollowGitHub()
+function M.headingAnchorsFollowGitHub(): nil
     local anchors = markdown.anchors(
         change.lines(
             table.concat(
@@ -305,7 +305,7 @@ function M.headingAnchorsFollowGitHub()
     test(anchors.kept)
 end
 
-function M.anAddedLinkNamesAFileAndAHeadingThatExist()
+function M.anAddedLinkNamesAFileAndAHeadingThatExist(): nil
     local docs = "# Guide\n\n## Running\n"
     local c = fixture({["docs/guide.md"] = docs, ["docs/old.md"] = "[broken](missing.md)\n"}, {
         ["docs/guide.md"] = docs,
@@ -329,7 +329,7 @@ function M.anAddedLinkNamesAFileAndAHeadingThatExist()
     test(joined(found):find("docs/new.md:3: links guide.md#walking", 1, true))
 end
 
-function M.aLinkElsewhereToARemovedFileOrHeadingFails()
+function M.aLinkElsewhereToARemovedFileOrHeadingFails(): nil
     local c = fixture(
         {
             ["docs/a.md"] = "# A\n\n## Kept\n\n## Dropped\n",
@@ -353,7 +353,7 @@ function M.aLinkElsewhereToARemovedFileOrHeadingFails()
     test.eq(#found.problems, 0, joined(found))
 end
 
-function M.aLineATickOrAMoveAddsAgainIsNotTheChangesOwn()
+function M.aLineATickOrAMoveAddsAgainIsNotTheChangesOwn(): nil
     local before = "- [ ] `t` The cache no longer holds [it](gone.md)\n  - Done.\n"
     local after = "- [x] `t` The cache no longer holds [it](gone.md)\n  - Done.\n"
     local c = fixture({["specs/todo/t/s.md"] = before}, {["specs/todo/t/s.md"] = after})
@@ -366,7 +366,7 @@ function M.aLineATickOrAMoveAddsAgainIsNotTheChangesOwn()
     test.eq(#text.links(c, context()).problems, 1)
 end
 
-function M.aTimedOutScanIsNotRunRatherThanAPass()
+function M.aTimedOutScanIsNotRunRatherThanAPass(): nil
     local c = fixture({["docs/b.md"] = "x\n", ["docs/c.md"] = "see `docs/b.md`\n"}, {
         ["docs/c.md"] = "see `docs/b.md`\n"
     })
@@ -385,7 +385,7 @@ end
 
 -- The bound is the process boundary itself, so this starts processes: a
 -- command past its bound is stopped with the children it started.
-function M.aCommandPastItsBoundIsKilledWithItsChildren()
+function M.aCommandPastItsBoundIsKilledWithItsChildren(): nil
     if package.config:sub(1, 1) == "\\" then
         test.suite.skip("the runner's bounds are POSIX process groups; CI runs the checks on Linux")
     end
@@ -399,7 +399,7 @@ function M.aCommandPastItsBoundIsKilledWithItsChildren()
     test(ok and not stopped and out:find("early", 1, true))
 end
 
-function M.anExportsNameIsTheWordAfterItsKind()
+function M.anExportsNameIsTheWordAfterItsKind(): nil
     test.eq(change.exportName("export function draw(): nil"), "draw")
     test.eq(change.exportName("export sealed interface Shape"), "Shape")
     test.eq(change.exportName("export const LIMIT = 4"), "LIMIT")
@@ -408,7 +408,7 @@ function M.anExportsNameIsTheWordAfterItsKind()
     test.eq(change.moduleName("src/serde/init.nupp"), "serde")
 end
 
-function M.aBacktickedPathOnAnAddedLineExists()
+function M.aBacktickedPathOnAnAddedLineExists(): nil
     local c = fixture({["src/a.nupp"] = "x\n", ["scripts/old"] = "x\n"}, {
         ["src/a.nupp"] = "x\n",
         [
@@ -421,7 +421,7 @@ function M.aBacktickedPathOnAnAddedLineExists()
     test(joined(found):find("docs/x.md:1: names `scripts/missing`", 1, true))
 end
 
-function M.aPathTheChangeRemovesIsNamedNowhereButInTickedTasks()
+function M.aPathTheChangeRemovesIsNamedNowhereButInTickedTasks(): nil
     local spec = table.concat(
         {
             "- [x] `done` Delete `scripts/old`",
@@ -445,7 +445,7 @@ function M.aPathTheChangeRemovesIsNamedNowhereButInTickedTasks()
     test(joined(found):find("specs/todo/t/s.md:3: names `scripts/old`, which this change removes", 1, true))
 end
 
-function M.aRemovedExportStillNamedInTheDocsFails()
+function M.aRemovedExportStillNamedInTheDocsFails(): nil
     local c = fixture(
         {
             [
@@ -466,7 +466,7 @@ function M.aRemovedExportStillNamedInTheDocsFails()
     test(joined(found):find("docs/w.md:4: names `widget.draw`", 1, true))
 end
 
-function M.anAddedSpecLineHoldsNoHistoryNote()
+function M.anAddedSpecLineHoldsNoHistoryNote(): nil
     local c = fixture({["specs/todo/t/s.md"] = "This was Superseded long ago.\n"}, {
         [
             "specs/todo/t/s.md"
@@ -504,7 +504,7 @@ local SPEC = table.concat(
     "\n"
 )
 
-function M.aTickedTaskKeepsItsLinesAndMayMove()
+function M.aTickedTaskKeepsItsLinesAndMayMove(): nil
     local reworded = SPEC:gsub("A works%.", "A works better.")
     local c = fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = reworded})
     local found = text.ticked(c, context())
@@ -523,7 +523,7 @@ function M.aTickedTaskKeepsItsLinesAndMayMove()
     test.eq(#found.problems, 0, joined(found))
 end
 
-function M.aDeletedSpecTakesItsTickedTasksWithIt()
+function M.aDeletedSpecTakesItsTickedTasksWithIt(): nil
     local c = fixture({["specs/todo/t/s.md"] = SPEC}, {})
     test.eq(#text.ticked(c, context()).problems, 0)
 
@@ -533,7 +533,7 @@ function M.aDeletedSpecTakesItsTickedTasksWithIt()
     test(joined(found):find("removes ticked task `a`", 1, true))
 end
 
-function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec()
+function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec(): nil
     local waiting = SPEC:gsub("    %- A works%.", "    - Depends on spec: `gate`\n%0")
     local base = {["specs/todo/t/s.md"] = waiting, ["specs/todo/g/gate.md"] = "# Gate"}
     local found = text.ticked(fixture(base, {["specs/todo/t/s.md"] = SPEC}), context())
@@ -547,7 +547,7 @@ function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec()
         {gate = "specs/done/g/gate.md"},
     }) do
         local head = {["specs/todo/t/s.md"] = SPEC, [case.gate] = "# Gate"}
-        found = text.ticked(fixture(base, head, case.renames), context())
+        found = text.ticked(fixture(base, head, (case as any).renames), context())
         test.eq(#found.problems, 1, joined(found))
     end
 
@@ -556,7 +556,7 @@ function M.aTickedTaskDropsItsWaitOnlyOnADeletedSpec()
     test.eq(#found.problems, 1, joined(found))
 end
 
-function M.aPhasePrChangesItsSpecOnlyByTicks()
+function M.aPhasePrChangesItsSpecOnlyByTicks(): nil
     local ticked = SPEC:gsub("%[ %] `b`", "[x] `b`"):gsub("\ngraph\n", "\ngraph two\n")
     local c = fixture({["specs/todo/t/s.md"] = SPEC}, {["specs/todo/t/s.md"] = ticked})
     c.body = "<!-- spec-phase:specs/todo/t/s.md phase:p -->"
@@ -570,10 +570,10 @@ function M.aPhasePrChangesItsSpecOnlyByTicks()
     test(joined(found):find("only by ticks", 1, true))
 end
 
-function M.provisioningKeepsTheCheckTimeAvailable()
+function M.provisioningKeepsTheCheckTimeAvailable(): nil
     local second = 0
 
-    local function now()
+    local function now(): any
         return second
     end
 
@@ -615,16 +615,16 @@ function M.provisioningKeepsTheCheckTimeAvailable()
     test.eq(rows[1].seconds, 17)
 end
 
-function M.aSpecArchivePreservesParsedLinkDestinations()
+function M.aSpecArchivePreservesParsedLinkDestinations(): nil
     local old, done = "specs/todo/t/s.md", "specs/done/t/s.md"
     local inbound = "specs/done/r/reader.md"
     local base, head, reports = {}, {}, {}
 
-    local function spec(slug, target, isLink, title)
+    local function spec(slug: any, target: any, isLink: any, title: any): any
         local address = "[spec](" .. target .. (title and ' "' .. title .. '"' or "") .. ")"
         local line = "    - See " .. (isLink and address or "`" .. address .. "`")
         local source = "- [x] `" .. slug .. "` Complete\n" .. line
-        local first, last = line:find(address, 1, true)
+        local first: any, last: any = line:find(address, 1, true)
         reports[source] = isLink
             and ('<link sourcepos="2:%d-2:%d" destination="%s" title="%s">'):format(first, last, target, title or "")
             or ""
@@ -632,7 +632,7 @@ function M.aSpecArchivePreservesParsedLinkDestinations()
         return source
     end
 
-    local function check()
+    local function check(): (any, any)
         local c = fixture(base, head, {[old] = done})
         c.body = "<!-- spec-phase:" .. old .. " phase:p -->"
         local ctx = context()
@@ -658,17 +658,17 @@ function M.aSpecArchivePreservesParsedLinkDestinations()
     test.eq(#check().problems, 0)
 
     head[inbound] = spec("b", "../t/s.md#different", true)
-    test(joined(check()):find("changes ticked task `b`", 1, true))
+    test((joined((check())):find("changes ticked task `b`", 1, true)))
 
     head[done] = spec("a", "../../todo/t/ignored.md?foo/../neighbor.md#tasks", true, "Details")
-    test(joined(check()):find("changes ticked task `a`", 1, true))
+    test((joined((check())):find("changes ticked task `a`", 1, true)))
 
     base[inbound] = spec("b", "../../todo/t/s.md#tasks", false)
     head[inbound] = spec("b", "../t/s.md#tasks", false)
-    test(joined(check()):find("changes ticked task `b`", 1, true))
+    test((joined((check())):find("changes ticked task `b`", 1, true)))
 end
 
-local function withScripts(fn)
+local function withScripts(fn: any): any
     local saved = text.avoozl.scripts
     text.avoozl.scripts = function()
         return "AVOOZL"
@@ -678,7 +678,7 @@ local function withScripts(fn)
     assert(ok, problem)
 end
 
-function M.graphFailsOnlyARefusalTheBaseDidNotHave()
+function M.graphFailsOnlyARefusalTheBaseDidNotHave(): nil
     withScripts(function()
         local c = fixture({["specs/todo/t/old.md"] = "old\n"}, {
             ["specs/todo/t/new.md"] = "new\n",
@@ -699,7 +699,7 @@ function M.graphFailsOnlyARefusalTheBaseDidNotHave()
     test.eq(#(none.problems or {}), 0)
 end
 
-function M.aPrBodyCarriesItsSpecSectionOrPhaseChecklist()
+function M.aPrBodyCarriesItsSpecSectionOrPhaseChecklist(): nil
     test.eq(text.body(fixture({}, {}), context()).notRun, "no PR body; CI checks it")
     withScripts(function()
         local c = fixture({}, {["specs/todo/t/s.md"] = SPEC})
@@ -719,7 +719,7 @@ function M.aPrBodyCarriesItsSpecSectionOrPhaseChecklist()
     end)
 end
 
-function M.onePrChecksEveryPhaseWithItsOwnHeading()
+function M.onePrChecksEveryPhaseWithItsOwnHeading(): nil
     withScripts(function()
         local spec = "specs/todo/t/s.md"
         local done = "specs/done/t/s.md"
@@ -727,7 +727,7 @@ function M.onePrChecksEveryPhaseWithItsOwnHeading()
         local tasks = "### `p`\n\n- [x] `a` Do a\n\n### `q`\n\n- [x] `b` Do b"
         local generated = "Spec.\n\n## Tasks\n\n" .. tasks .. "\n\n## Graph\n"
 
-        local function check(list, expected, ok)
+        local function check(list: any, expected: any, ok: any): any
             c.body = "Summary.\n\n## Tasks\n\n"
                 .. list
                 .. "\n\n## Fixes\n\nRelated fix.\n\n"
@@ -747,7 +747,7 @@ function M.onePrChecksEveryPhaseWithItsOwnHeading()
     end)
 end
 
-function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine()
+function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine(): nil
     local c = fixture({["src/a/x.nupp"] = rep("x", 20)}, {
         ["src/a/x.nupp"] = rep("x", 20) .. "y\n",
         ["src/a/y.nupp"] = "z\n"
@@ -788,7 +788,7 @@ local SCHEMA = table.concat(
     "\n"
 )
 
-function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName()
+function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName(): nil
     local c = fixture(
         {
             ["src/nupp/compiler/vm/corebytecode.nupp"] = "    DataGet = 244,\n",
@@ -845,7 +845,7 @@ function M.eachPublicSurfaceAChangeTouchesIsFlaggedByName()
     )
 end
 
-function M.aFlaggedChangePassesOnTheHeadingOrASpecBullet()
+function M.aFlaggedChangePassesOnTheHeadingOrASpecBullet(): nil
     local c = fixture({["src/nupp/compiler/vm/corebytecode.nupp"] = "    DataGet = 244,\n"}, {
         ["src/nupp/compiler/vm/corebytecode.nupp"] = "    DataGet = 244,\n    DataSet = 245,\n",
     })
@@ -872,7 +872,7 @@ function M.aFlaggedChangePassesOnTheHeadingOrASpecBullet()
     test.eq(#found.warnings, 1)
 end
 
-function M.newCasesAreFoundAndAMarkedOneIsNoted()
+function M.newCasesAreFoundAndAMarkedOneIsNoted(): nil
     local suite = "local M = {}\nfunction M.old()\nend\nreturn M\n"
     local grown = table.concat(
         {
@@ -915,7 +915,7 @@ end
 -- A context whose runs come from `outputs`, one per example in order: a
 -- string is what a run printed, a table a whole run, and false a run its
 -- bound stopped. It records what it skipped.
-local function docContext(outputs, allDocs)
+local function docContext(outputs: any, allDocs: any): any
     local ctx = context()
     ctx.allDocs = allDocs
     ctx.listPages = function()
@@ -943,11 +943,11 @@ local function docContext(outputs, allDocs)
     return ctx
 end
 
-local function page(...)
+local function page(...): any
     return table.concat({...}, "\n") .. "\n"
 end
 
-function M.aDocExampleClaimMatchesWhatTheCorePrints()
+function M.aDocExampleClaimMatchesWhatTheCorePrints(): nil
     local doc = page("# Page", "", "```lua", "print(1 + 1)  --> 2", "```")
     local c = fixture({}, {["docs/page.md"] = doc})
     local found = docexamples.check(c, docContext({"2\n"}))
@@ -964,7 +964,7 @@ function M.aDocExampleClaimMatchesWhatTheCorePrints()
     test.eq(joined(found), "docs/page.md:3: exited 1: nupp: x.lua:1: boom")
 end
 
-function M.aDocClaimComparesSpacesLooselyAndTakesDotsAndNotes()
+function M.aDocClaimComparesSpacesLooselyAndTakesDotsAndNotes(): nil
     local claims = docexamples.claims({
         line = 10,
         body = {
@@ -984,7 +984,7 @@ function M.aDocClaimComparesSpacesLooselyAndTakesDotsAndNotes()
     test(not docexamples.matches("a.b", "axb"), "a dot is a dot")
 end
 
-function M.aMarkedDocBlockDoesNotRunAndAnUnmarkedOneDoes()
+function M.aMarkedDocBlockDoesNotRunAndAnUnmarkedOneDoes(): nil
     local doc = page(
         "```lua:fragment",
         "x = {",
@@ -1023,7 +1023,7 @@ function M.aMarkedDocBlockDoesNotRunAndAnUnmarkedOneDoes()
     test(docexamples.check(other, docContext({})).notes[1]:find("no Lua example", 1, true))
 end
 
-function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns()
+function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns(): nil
     local base = page("```lua", "print(1) --> 1", "```", "", "```lua", "print(2) --> 2", "```")
     local head = base:gsub("print%(2%) %-%-> 2", "print(3) --> 3")
     local c = fixture({["docs/page.md"] = base}, {["docs/page.md"] = head})
@@ -1051,21 +1051,21 @@ function M.anUntouchedFailingDocBlockWarnsUnlessEveryPageRuns()
     test.eq(joined(found), "docs/page.md:1: line 3 claims `2`, and the core printed `1`")
 end
 
-function M.aCommentBesideAPrintThatIsNoClaimWarns()
+function M.aCommentBesideAPrintThatIsNoClaimWarns(): nil
     local c = fixture({}, {["README.md"] = page("```lua", "print(next(t) == nil)  -- false here", "```")})
     local found = docexamples.check(c, docContext({"true\n"}))
     test(joined(found):find("which no claim names", 1, true), joined(found))
     test(found.warnings[1]:find("README.md:2: a comment beside a print", 1, true), found.warnings[1])
 end
 
-function M.theAvoozlPinIsReadFromAgentsMd()
+function M.theAvoozlPinIsReadFromAgentsMd(): nil
     local tag, commit = avoozl.pin("pinned to tag `v0.7.6` (commit `3b2ae6beb`). Don't")
     test.eq(tag, "v0.7.6")
     test.eq(commit, "3b2ae6beb")
     test.eq(avoozl.pin("no pin here"), nil)
 end
 
-function M.aCommitPinFetchesTheExactRevisionWithoutATag()
+function M.aCommitPinFetchesTheExactRevisionWithoutATag(): nil
     local sha = "0123456789abcdef0123456789abcdef01234567"
     local ref, commit = avoozl.pin("pinned to commit `" .. sha .. "`. Don't")
     test.eq(ref, sha)
@@ -1080,7 +1080,7 @@ end
 -- The pre-push hook runs with GIT_DIR naming the pushing checkout. The fetch
 -- drops it before any git command, or it fetches into that checkout and
 -- moves its HEAD.
-function M.theAvoozlFetchIgnoresTheHooksGitDir()
+function M.theAvoozlFetchIgnoresTheHooksGitDir(): nil
     local cmd = avoozl.fetchCommand("build/avoozl/abc", "v1")
     local unset = cmd:match("^unset ([^&]+) &&")
     test(unset, cmd)

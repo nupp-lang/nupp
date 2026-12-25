@@ -1,15 +1,16 @@
+local loader: any = require
 local testAssert = require("assert")
 -- S1: `@nosuspend` regions.
 --
 -- Lexical, static, and erased. What is asserted here is the verdict and the erasure:
 -- a call that may suspend is refused, one that provably cannot is silent, and the
 -- program is the same either way because the region has no run-time component.
-local parser = require("nupp.compiler.syntax.parser")
-local program = require("program")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 
 -- One environment for the whole suite.
 --
@@ -19,7 +20,7 @@ local HERE = require("helpers.paths").tests
 -- checker suites do.
 local sharedEnv = envMod.new(HERE)
 
-local function diagnose(src)
+local function diagnose(src: any): (any, any, any)
     local env = sharedEnv
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
@@ -39,13 +40,13 @@ local NOISY = "local function noisy(): nil\n    coroutine.yield()\nend\n"
 
 local M = {}
 
-function M.refusesACallThatSuspends()
+function M.refusesACallThatSuspends(): nil
     local refusals = diagnose(NOISY .. "@nosuspend do\n    noisy()\nend")
     testAssert.eq(#refusals, 1, "one refusal")
     assert(refusals[1].msg:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].msg)
 end
 
-function M.directSuspendIsRefusedInANonsuspendingRegion()
+function M.directSuspendIsRefusedInANonsuspendingRegion(): nil
     local refusals, diagnostics = diagnose(
         [[
 local function subscribe(resume: function(integer)): function()?
@@ -65,7 +66,7 @@ end
     end
 end
 
-function M.declaredFieldsHonorTheirIndexContractsSuspensionMode()
+function M.declaredFieldsHonorTheirIndexContractsSuspensionMode(): nil
     for _, access in ipairs({"value.field", 'value["field"]'}) do
         for _, quiet in ipairs({false, true}) do
             local source = [[
@@ -91,12 +92,12 @@ end
     end
 end
 
-function M.allowsACallThatCannot()
+function M.allowsACallThatCannot(): nil
     local refusals = diagnose(QUIET .. "@nosuspend do\n    quiet()\nend")
     testAssert.eq(#refusals, 0, "a proved-quiet callee is silent")
 end
 
-function M.followsTheCallGraph()
+function M.followsTheCallGraph(): nil
     -- The suspension is two functions away. A region that only caught a direct
     -- `coroutine.yield` would catch almost nothing real.
     local src = NOISY .. "local function middle(): nil\n    noisy()\nend\n" .. "@nosuspend do\n    middle()\nend"
@@ -105,14 +106,14 @@ function M.followsTheCallGraph()
     assert(refusals[1].msg:find("middle", 1, true) ~= nil, "reported at the call that was written")
 end
 
-function M.namesThePathToTheSuspension()
+function M.namesThePathToTheSuspension(): nil
     local src = NOISY .. "local function middle(): nil\n    noisy()\nend\n" .. "@nosuspend do\n    middle()\nend"
     local refusals = diagnose(src)
     local related = refusals[1] and refusals[1].related
     assert(related ~= nil and #related > 0, "a one-line refusal is not actionable when the yield is not here")
 end
 
-function M.reachesAcrossAModuleBoundary()
+function M.reachesAcrossAModuleBoundary(): nil
     -- The fact rides on the type, so an export is answered without this file having
     -- seen its body.
     local refusals = diagnose(
@@ -125,14 +126,14 @@ function M.reachesAcrossAModuleBoundary()
     assert(refusals[1].msg:find("waits", 1, true) ~= nil, "and it is the right one: " .. refusals[1].msg)
 end
 
-function M.refusesAnUnresolvableCall()
+function M.refusesAnUnresolvableCall(): nil
     -- A call the compiler cannot follow is exactly what a region exists to be careful
     -- about, so silence would be the wrong default.
     local refusals = diagnose("@nosuspend do\n    someUnknownGlobal()\nend")
     testAssert.eq(#refusals, 1, "an unresolved callee is refused")
 end
 
-function M.constructsARecordWithoutSuspending()
+function M.constructsARecordWithoutSuspending(): nil
     -- A construction runs its declared constructor and nothing else. Without one it
     -- is a table and a metatable; with one, the constructor's body answers.
     local plain = "local record P\n    x: integer\nend\n"
@@ -164,7 +165,7 @@ function M.constructsARecordWithoutSuspending()
     assert(refusals[1].msg:find("R", 1, true) ~= nil, "it names the record: " .. refusals[1].msg)
 end
 
-function M.judgesTheIteratorOfAGenericFor()
+function M.judgesTheIteratorOfAGenericFor(): nil
     -- The loop calls the iterator itself, once per step: a call nobody wrote, judged
     -- by the type the header answered because its body is never visible here.
     local plain = "local function iter(): function(): integer?\n"
@@ -200,7 +201,7 @@ function M.judgesTheIteratorOfAGenericFor()
     )
 end
 
-function M.judgesCallableRecordIteratorsByTheirContract()
+function M.judgesCallableRecordIteratorsByTheirContract(): nil
     local quiet = table.concat(
         {
             "local record Quiet",
@@ -230,10 +231,10 @@ function M.judgesCallableRecordIteratorsByTheirContract()
     assert(refusals[1].msg:find("iterator", 1, true) ~= nil, refusals[1].msg)
 end
 
-function M.judgesADispatchedMetamethod()
+function M.judgesADispatchedMetamethod(): nil
     -- An operator reaching a declared contract is a call nobody wrote, judged by the
     -- contract's type exactly as a callable slot is.
-    local function operand(contract)
+    local function operand(contract: any): any
         return table.concat(
             {
                 "local record V",
@@ -259,7 +260,7 @@ function M.judgesADispatchedMetamethod()
     )
 end
 
-function M.resolvesTheSelectedOverload()
+function M.resolvesTheSelectedOverload(): nil
     -- An overload set is several signatures; the one the arguments selected is the
     -- one that runs, and the one whose guarantee is asked for.
     local src = table.concat(
@@ -277,7 +278,7 @@ function M.resolvesTheSelectedOverload()
     testAssert.eq(refusals[1].line, 4, "and it is the string arm")
 end
 
-function M.judgesTheTerminalsARegionDischarges()
+function M.judgesTheTerminalsARegionDischarges(): nil
     -- A terminal runs where an owner is discharged, and no call names it: at the
     -- statement that bound the owner, a block boundary, or an explicit `drop`. Each is
     -- judged where it stands, and the terminal is reported once per region.
@@ -354,12 +355,12 @@ function M.judgesTheTerminalsARegionDischarges()
     )
 end
 
-function M.nestsAndEnds()
+function M.nestsAndEnds(): nil
     local src = QUIET .. NOISY .. table.concat({"@nosuspend do", "    quiet()", "end", "noisy()",}, "\n")
     testAssert.eq(#diagnose(src), 0, "the region ends where it closes")
 end
 
-function M.typedCallsDoNotHideUnknownCleanupOperations()
+function M.typedCallsDoNotHideUnknownCleanupOperations(): nil
     for _, expression in ipairs({"`${value.value}`", "value.value .. '!'"}) do
         local refusals = diagnose(
             table.concat(
@@ -383,7 +384,7 @@ function M.typedCallsDoNotHideUnknownCleanupOperations()
     end
 end
 
-function M.erasesToAPlainBlock()
+function M.erasesToAPlainBlock(): nil
     local src = "local calls = 0\nlocal function quiet(): nil\n    calls += 1\nend\n"
         .. "@nosuspend do\n    quiet()\nend\nreturn calls\n"
     local _, _, result = diagnose(src)
@@ -392,7 +393,7 @@ function M.erasesToAPlainBlock()
     testAssert.eq(program.run(result, "test"), 1, "the block remains")
 end
 
-function M.staysAName()
+function M.staysAName(): nil
     -- Contextual on the same rule as `unsafe`: a name followed by `do`.
     local refusals, diags = diagnose("local nosuspend = 1\nreturn nosuspend")
     testAssert.eq(#refusals, 0, "no region was opened")
@@ -401,7 +402,7 @@ function M.staysAName()
     end
 end
 
-function M.acceptsAnAnnotatedPreludeCall()
+function M.acceptsAnAnnotatedPreludeCall(): nil
     -- The prelude is not special-cased. Its pure members say `@nosuspend function(...)`
     -- in the declaration like anything else would, and that is what admits them.
     local refusals = diagnose(
@@ -426,7 +427,7 @@ function M.acceptsAnAnnotatedPreludeCall()
     )
 end
 
-function M.aBodylessAnnotatedDeclarationIsAccepted()
+function M.aBodylessAnnotatedDeclarationIsAccepted(): nil
     -- The case the modifier exists for: a binding whose body this compiler never sees.
     local refusals = diagnose(
         table.concat(
@@ -442,7 +443,7 @@ function M.aBodylessAnnotatedDeclarationIsAccepted()
     testAssert.eq(#refusals, 0, "a declared guarantee is a guarantee")
 end
 
-function M.aBodylessUnannotatedDeclarationIsRefused()
+function M.aBodylessUnannotatedDeclarationIsRefused(): nil
     local refusals = diagnose(
         table.concat(
             {"local host: {loud: function(): nil} = nil as any", "@nosuspend do", "    host.loud()", "end",},
@@ -452,7 +453,7 @@ function M.aBodylessUnannotatedDeclarationIsRefused()
     testAssert.eq(#refusals, 1, "silence is not a guarantee")
 end
 
-function M.theModifierSurvivesAnAlias()
+function M.theModifierSurvivesAnAlias(): nil
     local refusals = diagnose(
         table.concat(
             {
@@ -468,7 +469,7 @@ function M.theModifierSurvivesAnAlias()
     testAssert.eq(#refusals, 0, "the fact is the type's, so renaming does not lose it")
 end
 
-function M.aNoSuspendFunctionSatisfiesAnOrdinarySlot()
+function M.aNoSuspendFunctionSatisfiesAnOrdinarySlot(): nil
     -- A guarantee only has to hold where one was asked for.
     local refusals, diags = diagnose(
         table.concat(
@@ -489,7 +490,7 @@ function M.aNoSuspendFunctionSatisfiesAnOrdinarySlot()
     end
 end
 
-function M.anOrdinaryFunctionDoesNotSatisfyANoSuspendSlot()
+function M.anOrdinaryFunctionDoesNotSatisfyANoSuspendSlot(): nil
     local _, diags = diagnose(
         table.concat(
             {
@@ -500,7 +501,7 @@ function M.anOrdinaryFunctionDoesNotSatisfyANoSuspendSlot()
             "\n"
         )
     )
-    local refused = nil
+    local refused: any = nil
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2001" then
             refused = diag
@@ -510,9 +511,9 @@ function M.anOrdinaryFunctionDoesNotSatisfyANoSuspendSlot()
     assert(refused.msg:find("suspend", 1, true) ~= nil, "and the refusal says why: " .. refused.msg)
 end
 
-function M.theModifierSurvivesGenericSubstitution()
-    local T = require("nupp.compiler.types")
-    local generics = require("nupp.compiler.types.generics")
+function M.theModifierSurvivesGenericSubstitution(): nil
+    local T = loader("nupp.compiler.types")
+    local generics = loader("nupp.compiler.types.generics")
     local tv = T.typevar("T")
     local safe = T.withYields(T.func({tv}, {tv}), false)
     local concrete = generics.materialize(safe, {[tv] = T.string})
@@ -520,7 +521,7 @@ function M.theModifierSurvivesGenericSubstitution()
     testAssert.eq(concrete.params[1], T.string, "and the substitution happened")
 end
 
-function M.aHandleRegionInstallsAndRestores()
+function M.aHandleRegionInstallsAndRestores(): nil
     local src = table.concat(
         {
             'local s = require("nupp.suspension")',
@@ -545,7 +546,7 @@ function M.aHandleRegionInstallsAndRestores()
     testAssert.eq(after, false, "and closes it")
 end
 
-local function runGenerated(src)
+local function runGenerated(src: any): ...any
     local _, diags, result = diagnose(src)
     for _, diag in ipairs(diags) do
         assert(
@@ -557,7 +558,7 @@ local function runGenerated(src)
     return program.run(result, "handled_exit")
 end
 
-function M.aReturnLeavesAHandleRegionAfterReleasingIt()
+function M.aReturnLeavesAHandleRegionAfterReleasingIt(): nil
     local first, second, released = runGenerated(
         table.concat(
             {
@@ -579,7 +580,7 @@ function M.aReturnLeavesAHandleRegionAfterReleasingIt()
     testAssert.eq(released, 1, "the installation is released exactly once")
 end
 
-function M.aBodyAndReleaseFailureAreBothPreserved()
+function M.aBodyAndReleaseFailureAreBothPreserved(): nil
     local ok, problem = runGenerated(
         table.concat(
             {
@@ -599,7 +600,7 @@ function M.aBodyAndReleaseFailureAreBothPreserved()
     assert(problem:find("release failed", 1, true) ~= nil, "the release failure is retained: " .. problem)
 end
 
-function M.loopControlCanLeaveAHandleRegion()
+function M.loopControlCanLeaveAHandleRegion(): nil
     local continued, broken = runGenerated(
         table.concat(
             {
@@ -625,7 +626,7 @@ function M.loopControlCanLeaveAHandleRegion()
     testAssert.eq(broken, true, "break reaches the enclosing loop")
 end
 
-function M.aGotoCanLeaveAHandleRegion()
+function M.aGotoCanLeaveAHandleRegion(): nil
     local answer = runGenerated(
         table.concat(
             {
@@ -645,7 +646,7 @@ function M.aGotoCanLeaveAHandleRegion()
     testAssert.eq(answer, 1, "goto resumes outside after releasing the installation")
 end
 
-function M.aHandleRegionRequiresAHandler()
+function M.aHandleRegionRequiresAHandler(): nil
     local _, diags = diagnose("do local installation = require(\"coroutine.host\").install(42) ;\nend")
     local found = false
     for _, diag in ipairs(diags) do
@@ -656,7 +657,7 @@ function M.aHandleRegionRequiresAHandler()
     assert(found, "a concrete non-handler is rejected at the construct")
 end
 
-function M.allowsABreakInsideAnInstallationScope()
+function M.allowsABreakInsideAnInstallationScope(): nil
     -- A `break` bound by a loop inside the region never crosses the closure boundary.
     local _, diags = diagnose(
         table.concat(
@@ -676,7 +677,7 @@ function M.allowsABreakInsideAnInstallationScope()
     testAssert.eq(#diags, 0, "a loop can break within an ordinary installation scope")
 end
 
-function M.handleIsContextualInBothWords()
+function M.handleIsContextualInBothWords(): nil
     local _, diags = diagnose(
         table.concat({"local handle = 1", "local suspension = 2", "return handle + suspension",}, "\n")
     )
@@ -685,7 +686,7 @@ function M.handleIsContextualInBothWords()
     end
 end
 
-function M.refusesASuspendingSortComparator()
+function M.refusesASuspendingSortComparator(): nil
     -- The boundary belongs to the invocation: `table.sort` has a C frame on the stack
     -- while the comparator runs, so the comparator cannot yield.
     local _, diags = diagnose(
@@ -704,7 +705,7 @@ function M.refusesASuspendingSortComparator()
             "\n"
         )
     )
-    local found = nil
+    local found: any = nil
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2702" then
             found = diag
@@ -714,7 +715,7 @@ function M.refusesASuspendingSortComparator()
     assert(found.msg:find("table.sort", 1, true) ~= nil, "and it names what reaches it: " .. found.msg)
 end
 
-function M.refusesASuspendingGsubReplacement()
+function M.refusesASuspendingGsubReplacement(): nil
     local _, diags = diagnose(
         table.concat(
             {
@@ -730,7 +731,7 @@ function M.refusesASuspendingGsubReplacement()
             "\n"
         )
     )
-    local found = nil
+    local found: any = nil
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2702" then
             found = diag
@@ -740,7 +741,7 @@ function M.refusesASuspendingGsubReplacement()
     assert(found.msg:find("string.gsub", 1, true) ~= nil, "and names the call: " .. found.msg)
 end
 
-function M.allowsAQuietComparator()
+function M.allowsAQuietComparator(): nil
     local _, diags = diagnose(
         table.concat(
             {
@@ -761,7 +762,7 @@ end
 -- `math.floor` has no body this file can follow, so the helper's other effects are
 -- unknown, but its type promises `@nosuspend`, and that is the fact a comparator
 -- boundary asks about.
-function M.allowsAComparatorThatReachesOnlyNoSuspendBuiltins()
+function M.allowsAComparatorThatReachesOnlyNoSuspendBuiltins(): nil
     local _, diags = diagnose(
         table.concat(
             {
@@ -788,7 +789,7 @@ end
 -- An owner's terminal is reached without a call naming it. A terminal whose only
 -- unfollowable call is `@nosuspend` keeps suspension known through the helper that
 -- discharges it, as a direct call to it does.
-function M.allowsAComparatorWhoseHelperDischargesANoSuspendTerminal()
+function M.allowsAComparatorWhoseHelperDischargesANoSuspendTerminal(): nil
     local _, diags = diagnose(
         table.concat(
             {
@@ -819,7 +820,7 @@ end
 
 -- The same helper shape still refuses when what it cannot follow carries no such
 -- promise.
-function M.refusesAComparatorThatReachesAnUntypedCall()
+function M.refusesAComparatorThatReachesAnUntypedCall(): nil
     local _, diags = diagnose(
         table.concat(
             {
@@ -838,7 +839,7 @@ function M.refusesAComparatorThatReachesAnUntypedCall()
             "\n"
         )
     )
-    local found = nil
+    local found: any = nil
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2702" then
             found = diag
@@ -850,7 +851,7 @@ end
 
 -- Sorts with a comparator calling `key(a)` and `key(b)` after `helper`, and
 -- returns the NUPP2702 refusal, if any.
-local function comparatorRefusal(helper)
+local function comparatorRefusal(helper: any): any
     local lines = {}
     for _, line in ipairs(helper) do
         lines[#lines + 1] = line
@@ -876,7 +877,7 @@ end
 
 -- The refusal twin of the `@nosuspend` terminal: the terminal's unfollowable call
 -- carries no promise, so the helper discharging it may suspend.
-function M.refusesAComparatorWhoseHelperDischargesAnUntypedTerminal()
+function M.refusesAComparatorWhoseHelperDischargesAnUntypedTerminal(): nil
     local found = comparatorRefusal({
         "local record Resource value: number end",
         "local hooks: {park: function(): nil} = {park = function() end}",
@@ -897,7 +898,7 @@ end
 
 -- An interpolation converts through `tostring`, which may reach a `__tostring`
 -- that suspends, and no type promises otherwise.
-function M.refusesAComparatorWhoseHelperInterpolates()
+function M.refusesAComparatorWhoseHelperInterpolates(): nil
     local found = comparatorRefusal({
         "local function key(value: integer): integer",
         "    local text = `${value}`",
@@ -909,7 +910,7 @@ function M.refusesAComparatorWhoseHelperInterpolates()
 end
 
 -- A concatenation with an `any` operand may reach a `__concat` that suspends.
-function M.refusesAComparatorWhoseHelperConcatenatesAnAny()
+function M.refusesAComparatorWhoseHelperConcatenatesAnAny(): nil
     local found = comparatorRefusal({
         "local labels: {[integer]: any} = {}",
         "local function key(value: integer): integer",
@@ -921,7 +922,7 @@ function M.refusesAComparatorWhoseHelperConcatenatesAnAny()
     assert(found.msg:find("unknown effects", 1, true) ~= nil, "and says why: " .. found.msg)
 end
 
-function M.doesNotMistakeALocalNamedTableForThePrelude()
+function M.doesNotMistakeALocalNamedTableForThePrelude(): nil
     -- Definition identity, never spelling.
     local _, diags = diagnose(
         table.concat(
@@ -948,7 +949,7 @@ end
 -- A record's method is qualified only once the file's effects have settled, so what
 -- an interface asks of it on that score is compared then: an implementation that
 -- provably suspends does not satisfy a member the interface declared `@nosuspend`.
-function M.anImplementationOfANoSuspendMemberMayNotSuspend()
+function M.anImplementationOfANoSuspendMemberMayNotSuspend(): nil
     local iface = table.concat({"local interface Flusher", "    flush: @nosuspend function(self): nil", "end",}, "\n")
     local _, diags = diagnose(
         NOISY .. iface .. table.concat(
@@ -964,7 +965,7 @@ function M.anImplementationOfANoSuspendMemberMayNotSuspend()
             "\n"
         )
     )
-    local refused = nil
+    local refused: any = nil
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2118" then
             refused = diag
@@ -994,7 +995,7 @@ function M.anImplementationOfANoSuspendMemberMayNotSuspend()
     )
 end
 
-function M.aMetamethodIsNotARegionByItself()
+function M.aMetamethodIsNotARegionByItself(): nil
     -- The boundary is the invocation, not the kind of body. An ordinary metamethod may
     -- yield on this baseline, so declaring one is not a reason to refuse anything.
     local _, diags = diagnose(

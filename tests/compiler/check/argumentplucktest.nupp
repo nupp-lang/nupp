@@ -1,20 +1,21 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local fmt = require("nupp.tools.fmt")
-local envMod = require("nupp.compiler.project.env")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local fmt: any = loader("nupp.tools.fmt")
+local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function parsed(source)
+local function parsed(source: any): any
     local result = parser.parse(source, "test.nupp")
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "unexpected syntax error")
     return result
 end
 
-local function diagnostics(source)
+local function diagnostics(source: any): ...any
     local result = parsed(source)
     local out = {}
     for j, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
@@ -24,11 +25,11 @@ local function diagnostics(source)
     return table.concat(out, " ")
 end
 
-local function clean(source)
+local function clean(source: any): any
     testAssert.eq(diagnostics(source), "", "expected clean check for:\n" .. source)
 end
 
-local function run(source)
+local function run(source: any): ...any
     local result = parsed(source)
     local checked = check.check(result, "test.nupp", env)
     testAssert.eq(#checked, 0, checked[1] and checked[1].msg or "unexpected check diagnostic")
@@ -40,7 +41,7 @@ local vector = table.concat({"local record Vec3", "   x: number", "   y: number"
 
 local M = {}
 
-function M.aFinalFunctionLiteralBindsAnExplicitConstructorCallback()
+function M.aFinalFunctionLiteralBindsAnExplicitConstructorCallback(): nil
     local answer = run(
         [[
 local record Task
@@ -55,7 +56,7 @@ return (Task(name = 'load', function(name: string): string return name .. '!' en
     testAssert.eq(answer, "load!:nil")
 end
 
-function M.aFinalFunctionLiteralFillsTheFinalParameterAfterNamedArguments()
+function M.aFinalFunctionLiteralFillsTheFinalParameterAfterNamedArguments(): nil
     local answer = run(
         [[
 local function invoke(name: string, option: string?, callback: function(string, string?): string): string
@@ -69,7 +70,7 @@ end)
     testAssert.eq(answer, "load:nil")
 end
 
-function M.aFinalShortFunctionKeepsGenericCallbackInference()
+function M.aFinalShortFunctionKeepsGenericCallbackInference(): nil
     local answer = run(
         [[
 local function invoke<T, U>(value: T, callback: function(T): U): U
@@ -81,7 +82,7 @@ return invoke(value = 'load', |value| -> value .. '!')
     testAssert.eq(answer, "load!")
 end
 
-function M.aFinalFunctionLiteralPreservesMethodAndNamedEvaluationOrder()
+function M.aFinalFunctionLiteralPreservesMethodAndNamedEvaluationOrder(): nil
     local answer = run(
         [[
 local events: {string} = {}
@@ -109,7 +110,7 @@ return result
     testAssert.eq(answer, "name:nil:receiver,name,invoke,callback")
 end
 
-function M.onlyOneFinalFunctionLiteralMayFollowNamedArguments()
+function M.onlyOneFinalFunctionLiteralMayFollowNamedArguments(): nil
     local declaration = [[
 local function invoke(name: string, callback: function(): string): string
     return callback()
@@ -131,7 +132,7 @@ local callback = function(): string return 'done' end
     assert(duplicate:find("NUPP2125", 1, true), duplicate)
 end
 
-function M.aTrailingFunctionLiteralRequiresAClosedParameterList()
+function M.aTrailingFunctionLiteralRequiresAClosedParameterList(): nil
     local found = diagnostics(
         [[
 local function invoke(name: string, ...: any): nil end
@@ -141,10 +142,10 @@ invoke(name = 'load', function(): nil end)
     assert(found:find("NUPP2125", 1, true), found)
 end
 
-function M.syntaxRoundTripsAndRecordsArgumentKinds()
+function M.syntaxRoundTripsAndRecordsArgumentKinds(): nil
     local source = vector .. "\ndraw({x} = position, {y} = position, color = 'red')"
     local result = parsed(source)
-    testAssert.eq(require("nupp.compiler.syntax.cst").textOf(result.root), source)
+    testAssert.eq(loader("nupp.compiler.syntax.cst").textOf(result.root), source)
     local call = result.root.blocks[1].stats[2].expr
     testAssert.eq(call.args.exprs[1].kind, "pluckArg")
     testAssert.eq(#call.args.exprs[1].names, 1)
@@ -152,7 +153,7 @@ function M.syntaxRoundTripsAndRecordsArgumentKinds()
     testAssert.eq(call.args.exprs[3].kind, "namedArg")
 end
 
-function M.aPluckIsSugarForReadingTheFieldTheParameterNames()
+function M.aPluckIsSugarForReadingTheFieldTheParameterNames(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -170,7 +171,7 @@ end
 
 -- The names of a group are a set. Every read is a field of one path, so no
 -- order among them is observable and the group binds in parameter order.
-function M.aGroupsNamesAreUnordered()
+function M.aGroupsNamesAreUnordered(): nil
     local _, straight = run(
         vector .. "\n" .. table.concat(
             {
@@ -195,7 +196,7 @@ function M.aGroupsNamesAreUnordered()
     testAssert.eq(reversed, straight, "a reordered group generates the same call")
 end
 
-function M.dottedPathPluckLowersThroughEmbeddedRecords()
+function M.dottedPathPluckLowersThroughEmbeddedRecords(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -219,7 +220,7 @@ function M.dottedPathPluckLowersThroughEmbeddedRecords()
     testAssert.eq(answer, "12r")
 end
 
-function M.sharedPrefixesAreBoundWithoutOneUseLeafTemporaries()
+function M.sharedPrefixesAreBoundWithoutOneUseLeafTemporaries(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -283,12 +284,12 @@ local entity = Entity(body = body)
 local function draw(x: number, y: number): number return x + y end
 ]]
 
-local function nestedBoth(source, expected)
+local function nestedBoth(source: any, expected: any): any
     local answer = run(nestedFixture .. source)
     testAssert.eq(answer, expected, "nested pluck")
 end
 
-function M.lazyPlucksPreserveFalseNilAndSelectedBranches()
+function M.lazyPlucksPreserveFalseNilAndSelectedBranches(): nil
     nestedBoth(
         [[
 local function apply(enabled: boolean?): string
@@ -305,7 +306,7 @@ return a .. '/' .. b .. '/' .. c .. '/' .. tostring(reads)
     )
 end
 
-function M.nestedPlucksPreserveCalleeArgumentsAndInitializerScope()
+function M.nestedPlucksPreserveCalleeArgumentsAndInitializerScope(): nil
     nestedBoth(
         [[
 local moved = 7
@@ -327,7 +328,7 @@ return tostring(moved) .. ':' .. tostring(reads) .. ':' .. tostring(delta)
     )
 end
 
-function M.nestedPlucksKeepEagerPrefixesAndTrailingResults()
+function M.nestedPlucksKeepEagerPrefixesAndTrailingResults(): nil
     nestedBoth(
         [[
 local events = ''
@@ -350,7 +351,7 @@ return tostring(total) .. ':' .. events .. ':' .. tostring(a + x + y) .. ':' .. 
     )
 end
 
-function M.nestedPlucksCaptureFieldsBeforeABlockArgument()
+function M.nestedPlucksCaptureFieldsBeforeABlockArgument(): nil
     nestedBoth(
         [[
 local function take(x: number, y: number, tail: number): number
@@ -366,7 +367,7 @@ return tostring(value) .. ':' .. tostring(reads)
     )
 end
 
-function M.siblingPlucksFinishEarlierCallsBeforeReadingLaterPaths()
+function M.siblingPlucksFinishEarlierCallsBeforeReadingLaterPaths(): nil
     nestedBoth(
         [[
 local function first(x: number, y: number): number
@@ -381,7 +382,7 @@ return tostring(value) .. ':' .. tostring(reads)
     )
 end
 
-function M.nestedPlucksReevaluateLoopConditionsAndStayInsideFunctions()
+function M.nestedPlucksReevaluateLoopConditionsAndStayInsideFunctions(): nil
     nestedBoth(
         [[
 local function step(x: number, y: number): boolean return reads < 3 end
@@ -396,7 +397,7 @@ return tostring(before) .. ':' .. tostring(reads) .. ':' .. tostring(value)
     )
 end
 
-function M.nestedSafePlucksKeepSkippedArgumentsAndMultipleResults()
+function M.nestedSafePlucksKeepSkippedArgumentsAndMultipleResults(): nil
     nestedBoth(
         [[
 local function pair(x: number, y: number): number, nil, number return x, nil, y end
@@ -410,7 +411,7 @@ return tostring(skipped) .. ':' .. tostring(a) .. ':' .. tostring(empty) .. ':' 
     )
 end
 
-function M.nestedMethodsGuardArgumentsAndSharePluckPrefixes()
+function M.nestedMethodsGuardArgumentsAndSharePluckPrefixes(): nil
     nestedBoth(
         [[
 local record Drawer
@@ -428,7 +429,7 @@ return tostring(missingReceiver) .. ':' .. tostring(missingMethod) .. ':' .. tos
     )
 end
 
-function M.nestedPlucksPreserveAssignmentTargetsAndTableFields()
+function M.nestedPlucksPreserveAssignmentTargetsAndTableFields(): nil
     nestedBoth(
         [[
 local target: {number} = {0}
@@ -445,7 +446,7 @@ return tostring(original[1]) .. ':' .. tostring(target[1]) .. ':' .. tostring(va
     )
 end
 
-function M.safeCallStatementUsesGuardsWithoutAnExpressionWrapper()
+function M.safeCallStatementUsesGuardsWithoutAnExpressionWrapper(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -471,7 +472,7 @@ function M.safeCallStatementUsesGuardsWithoutAnExpressionWrapper()
     testAssert.eq(answer, 1)
 end
 
-function M.returnedSafePluckUsesEarlyReturnsWithoutAWrapper()
+function M.returnedSafePluckUsesEarlyReturnsWithoutAWrapper(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -490,7 +491,7 @@ function M.returnedSafePluckUsesEarlyReturnsWithoutAWrapper()
     testAssert.eq(answer, 11)
 end
 
-function M.safeReceiverAndMethodPluckUsesStagedGuards()
+function M.safeReceiverAndMethodPluckUsesStagedGuards(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -522,7 +523,7 @@ function M.safeReceiverAndMethodPluckUsesStagedGuards()
     testAssert.eq(answer, 11)
 end
 
-function M.constructorCallsReuseTheSamePlan()
+function M.constructorCallsReuseTheSamePlan(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -548,7 +549,7 @@ function M.constructorCallsReuseTheSamePlan()
     testAssert.eq(answer, 78)
 end
 
-function M.callableObjectsReuseTheOrdinaryPlan()
+function M.callableObjectsReuseTheOrdinaryPlan(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -571,7 +572,7 @@ function M.callableObjectsReuseTheOrdinaryPlan()
     testAssert.eq(answer, 9)
 end
 
-function M.methodReceiverAndDottedOperandAreEachEvaluatedOnce()
+function M.methodReceiverAndDottedOperandAreEachEvaluatedOnce(): nil
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -602,7 +603,7 @@ function M.methodReceiverAndDottedOperandAreEachEvaluatedOnce()
     testAssert.eq(answer, 11)
 end
 
-function M.pluckRejectsEffectfulAndComputedPlaceOperands()
+function M.pluckRejectsEffectfulAndComputedPlaceOperands(): nil
     local declaration = vector .. "\n" .. table.concat(
         {
             "local function draw(x: number, y: number): nil end",
@@ -624,7 +625,7 @@ function M.pluckRejectsEffectfulAndComputedPlaceOperands()
     )
 end
 
-function M.namedArgumentsCanFillAnOptionalGap()
+function M.namedArgumentsCanFillAnOptionalGap(): nil
     local answer = run(
         table.concat(
             {
@@ -641,7 +642,7 @@ end
 
 -- A call keeps its several results only as the last argument, so one ahead of a
 -- pluck is adjusted to a single value and leaves the next parameter unfilled.
-function M.aCallAheadOfAPluckIsAdjustedToOneValue()
+function M.aCallAheadOfAPluckIsAdjustedToOneValue(): nil
     testAssert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
@@ -662,7 +663,7 @@ end
 
 -- Plucking is field access, so a bounded type parameter plucks through its
 -- bound without the bound declaring any projection.
-function M.aBoundedTypeParameterPlucksThroughItsBound()
+function M.aBoundedTypeParameterPlucksThroughItsBound(): nil
     clean(
         table.concat(
             {
@@ -685,7 +686,7 @@ function M.aBoundedTypeParameterPlucksThroughItsBound()
     )
 end
 
-function M.aStaticInterfaceViewExposesOnlyItsOwnFields()
+function M.aStaticInterfaceViewExposesOnlyItsOwnFields(): nil
     testAssert.eq(
         diagnostics(
             table.concat(
@@ -705,7 +706,7 @@ function M.aStaticInterfaceViewExposesOnlyItsOwnFields()
     )
 end
 
-function M.namedLabelsParticipateInOverloadSelection()
+function M.namedLabelsParticipateInOverloadSelection(): nil
     clean(
         table.concat(
             {
@@ -720,7 +721,7 @@ function M.namedLabelsParticipateInOverloadSelection()
     )
 end
 
-function M.namedLabelsSelectMethodBodiesWithoutADispatcher()
+function M.namedLabelsSelectMethodBodiesWithoutADispatcher(): nil
     local answer = run(
         table.concat(
             {
@@ -737,7 +738,7 @@ function M.namedLabelsSelectMethodBodiesWithoutADispatcher()
     testAssert.eq(answer, "ns")
 end
 
-function M.invalidPluckAndArgumentBindingAreRejected()
+function M.invalidPluckAndArgumentBindingAreRejected(): nil
     -- A name that is not a field of the operand.
     testAssert.eq(
         diagnostics(
@@ -835,7 +836,7 @@ end
 
 -- A construction fills fields rather than parameters, so there is nothing to
 -- pluck into even when the names would line up.
-function M.constructionHasNoParametersToPluckInto()
+function M.constructionHasNoParametersToPluckInto(): nil
     testAssert.eq(
         diagnostics(
             vector .. "\n" .. table.concat(
@@ -854,7 +855,7 @@ function M.constructionHasNoParametersToPluckInto()
     )
 end
 
-function M.formattingKeepsPluckGroupsReadable()
+function M.formattingKeepsPluckGroupsReadable(): nil
     testAssert.eq(fmt.format("draw( {x} =  position,color='red')"), "draw({x} = position, color = 'red')\n")
     testAssert.eq(fmt.format("draw({x,y} =position,color='red')"), "draw({x, y} = position, color = 'red')\n")
     testAssert.eq(
@@ -863,7 +864,7 @@ function M.formattingKeepsPluckGroupsReadable()
     )
 end
 
-function M.namedSelfContainedInputsCheckPayloadAndLoans()
+function M.namedSelfContainedInputsCheckPayloadAndLoans(): nil
     clean(
         [[
 local file = assert(io.tmpfile())
@@ -882,7 +883,7 @@ own.drop(previous)
     assert(not got:find("NUPP2125", 1, true), got)
 end
 
-function M.overloadedSelfContainedInputsCheckPayloadAndLoans()
+function M.overloadedSelfContainedInputsCheckPayloadAndLoans(): nil
     local prefix = [[
 local record Library
     install: function(takes next: own.SelfContained<debug.log.Sink>): nil & function(next: integer): nil
@@ -914,7 +915,7 @@ library.install(]]
     end
 end
 
-function M.expandedResultLoansReachTheirSelfContainedInputSlot()
+function M.expandedResultLoansReachTheirSelfContainedInputSlot(): nil
     local prefix = [[
 local function pair(takes writer: io.Writer): (integer, affine(debug.log.Sink))
     return 1, debug.log.writersink(writer)

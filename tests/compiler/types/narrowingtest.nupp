@@ -1,20 +1,21 @@
+local loader: any = require
 local testAssert = require("assert")
-local assertions = require("helpers.assertions")
+local assertions: any = loader("helpers.assertions")
 -- Narrowing through paths, discriminated unions, literal types, and the
 -- typed module boundary.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local mutation = require("nupp.compiler.check.mutation")
-local analysis = require("nupp.compiler.analysis")
-local narrowing = require("nupp.compiler.types.narrowing")
-local narrow = require("nupp.compiler.check.narrow")
-local T = require("nupp.compiler.types")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local mutation: any = loader("nupp.compiler.check.mutation")
+local analysis: any = loader("nupp.compiler.analysis")
+local narrowing: any = loader("nupp.compiler.types.narrowing")
+local narrow: any = loader("nupp.compiler.check.narrow")
+local T: any = loader("nupp.compiler.types")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagsOf(src, opts)
+local function diagsOf(src: any, opts: any): ...any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
     local out = {}
@@ -35,8 +36,8 @@ local M = {}
 
 -- A type that is not a union survives subtraction whole, as narrowing.md's
 -- "Exhausted subtraction" says; only a union that loses every member is `never`.
-function M.aWholeSingleTypeSurvivesSubtraction()
-    local function shown(t)
+function M.aWholeSingleTypeSurvivesSubtraction(): nil
+    local function shown(t: any): ...any
         return T.tostring(t)
     end
 
@@ -65,7 +66,7 @@ local SHAPES = table.concat(
 
 -- The same rule at program level: the else arm after an exhaustive `is` chain
 -- holds the last member rather than `never`, so defensive code there checks.
-function M.theElseOfAnExhaustiveIsChainKeepsTheLastMember()
+function M.theElseOfAnExhaustiveIsChainKeepsTheLastMember(): nil
     assertClean(
         SHAPES .. "\n" .. table.concat(
             {
@@ -87,7 +88,7 @@ end
 
 -- A fact the checker could not see go stale still leaves the declared shape on
 -- the arm it rules out, rather than a `never` that would accept anything there.
-function M.aStaleFactDoesNotEmptyAType()
+function M.aStaleFactDoesNotEmptyAType(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -116,7 +117,7 @@ end
 
 -- `if v = x` on a type parameter: T may be instantiated with an optional, so it
 -- is not "never nil". One bounded by a type that is never nil still is.
-function M.anIfBindingAcceptsAnOpenTypeParameter()
+function M.anIfBindingAcceptsAnOpenTypeParameter(): nil
     assertClean(
         table.concat(
             {
@@ -150,7 +151,7 @@ function M.anIfBindingAcceptsAnOpenTypeParameter()
     )
 end
 
-function M.aNilGuardDoesNotEraseAGradualValue()
+function M.aNilGuardDoesNotEraseAGradualValue(): nil
     assertClean(
         table.concat(
             {"local function field(v: any): any", "    if v == nil then return nil end", "    return v.member", "end",},
@@ -162,7 +163,7 @@ end
 -- `type(u) == "table"` classifies an `unknown` for the branch it holds in. The
 -- test proves nothing about a declared type, which `is` narrows, and the other
 -- branch keeps claiming nothing.
-function M.typeNameTestsClassifyAnUnknown()
+function M.typeNameTestsClassifyAnUnknown(): nil
     assertClean(
         table.concat(
             {
@@ -209,7 +210,7 @@ function M.typeNameTestsClassifyAnUnknown()
     )
 end
 
-function M.aGotoGuardNarrowsLikeABreak()
+function M.aGotoGuardNarrowsLikeABreak(): nil
     -- Leaving the branch through `goto` is leaving it, the same as `break`.
     assertClean(
         table.concat(
@@ -244,7 +245,7 @@ function M.aGotoGuardNarrowsLikeABreak()
     )
 end
 
-function M.aForwardGotoCarriesItsFactsToTheLabel()
+function M.aForwardGotoCarriesItsFactsToTheLabel(): nil
     -- What the jump knew reaches the label: x is still nil on the jump's path.
     testAssert.eq(
         diagsOf(
@@ -310,7 +311,7 @@ function M.aForwardGotoCarriesItsFactsToTheLabel()
     )
 end
 
-function M.anEarlyExitCarriesWhatItLeftUnassigned()
+function M.anEarlyExitCarriesWhatItLeftUnassigned(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -373,7 +374,7 @@ function M.anEarlyExitCarriesWhatItLeftUnassigned()
     )
 end
 
-function M.aTypedLocalHoldsNilUntilEveryPathAssignsIt()
+function M.aTypedLocalHoldsNilUntilEveryPathAssignsIt(): nil
     -- Declared without a value, a typed local is read as nil until it is assigned.
     testAssert.eq(diagsOf("local x: string\nprint(x:upper())"), "NUPP2207:2")
     testAssert.eq(
@@ -392,7 +393,7 @@ function M.aTypedLocalHoldsNilUntilEveryPathAssignsIt()
     assertClean("local x: string\nlocal function f(): string\n    return x\nend\nx = 'a'\nprint(f())")
 end
 
-function M.nilChecksNarrowThroughFieldPaths()
+function M.nilChecksNarrowThroughFieldPaths(): nil
     assertClean(
         CFG .. table.concat(
             {"", "local c: Cfg = Cfg(name = 'test')", "if c.port ~= nil then", "    local p: number = c.port", "end",},
@@ -403,7 +404,7 @@ function M.nilChecksNarrowThroughFieldPaths()
     testAssert.eq(diagsOf(CFG .. "\nlocal c: Cfg = Cfg(name = 'test')\nlocal p: number = c.port"), "NUPP2001:6")
 end
 
-function M.narrowingSurvivesTheElseBranch()
+function M.narrowingSurvivesTheElseBranch(): nil
     assertClean(
         CFG .. table.concat(
             {
@@ -419,7 +420,7 @@ function M.narrowingSurvivesTheElseBranch()
     )
 end
 
-function M.assignmentForgetsWhatWasNarrowed()
+function M.assignmentForgetsWhatWasNarrowed(): nil
     -- writing through the path invalidates the refinement
     testAssert.eq(
         diagsOf(
@@ -441,12 +442,12 @@ end
 
 local SHAPE = "local s: {tag: 'circle', r: number} | {tag: 'rect', w: number} = nil as any"
 
-function M.literalTypesAreWritableInAnnotations()
+function M.literalTypesAreWritableInAnnotations(): nil
     assertClean("local t: 'circle' = 'circle'")
     testAssert.eq(diagsOf("local t: 'circle' = 'square'"), "NUPP2001:1")
 end
 
-function M.discriminantNarrowsAUnionOfShapes()
+function M.discriminantNarrowsAUnionOfShapes(): nil
     assertClean(
         SHAPE .. table.concat(
             {"", "if s.tag == 'circle' then", "    local r: number = s.r", "else", "    local w: number = s.w", "end",},
@@ -457,7 +458,7 @@ function M.discriminantNarrowsAUnionOfShapes()
     testAssert.eq(diagsOf(SHAPE .. "\nlocal r: number = s.r"), "NUPP2004:2")
 end
 
-function M.discriminantInvertsForInequality()
+function M.discriminantInvertsForInequality(): nil
     assertClean(
         SHAPE .. table.concat(
             {"", "if s.tag ~= 'circle' then", "    local w: number = s.w", "else", "    local r: number = s.r", "end",},
@@ -466,12 +467,12 @@ function M.discriminantInvertsForInequality()
     )
 end
 
-function M.fieldsCommonToEveryMemberAreReadable()
+function M.fieldsCommonToEveryMemberAreReadable(): nil
     -- the discriminant itself is reachable before any narrowing
     assertClean(SHAPE .. "\nlocal t: string = s.tag")
 end
 
-function M.numberLiteralsCarryTheirValue()
+function M.numberLiteralsCarryTheirValue(): nil
     assertClean("local n: number = 1")
     assertClean("local i: integer = 1")
     -- an inferred binding still holds a number, not that one number
@@ -481,7 +482,7 @@ function M.numberLiteralsCarryTheirValue()
     assertClean("local f: number = 1 / 2")
 end
 
-function M.aModuleRequiresTypedExports()
+function M.aModuleRequiresTypedExports(): nil
     local src = table.concat(
         {
             "local function typed(n: number): number",
@@ -509,7 +510,7 @@ end
 -- that used to get this wrong: inferring the chain narrowed, but analyzing
 -- what it proved did not, and the call's arguments were checked as though
 -- nothing had been tested.
-function M.narrowingReachesLaterConjuncts()
+function M.narrowingReachesLaterConjuncts(): nil
     local decl = table.concat(
         {
             "local record P",
@@ -561,7 +562,7 @@ end
 
 -- A helper that always throws leaves the branch it stands in, so a guard
 -- clause keeps narrowing when it is spelled as a call rather than inline.
-function M.noreturnHelperGuardsLikeError()
+function M.noreturnHelperGuardsLikeError(): nil
     assertClean(
         table.concat(
             {
@@ -600,7 +601,7 @@ function M.noreturnHelperGuardsLikeError()
 end
 
 -- A function that can return is not noreturn, however it ends.
-function M.noreturnIsNotInferredWhenAPathReturns()
+function M.noreturnIsNotInferredWhenAPathReturns(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -624,7 +625,7 @@ end
 
 -- A declared `never` return says what the checker cannot see, and is refused
 -- where it plainly contradicts the body.
-function M.declaredNeverReturn()
+function M.declaredNeverReturn(): nil
     assertClean(
         table.concat(
             {
@@ -662,7 +663,7 @@ end
 -- annotation. `never` fits any declared return, which is what lets `return
 -- error(...)` satisfy a typed result in one line -- previously a type error,
 -- since a call to the old zero-result signature typed as `nil`.
-function M.errorItselfReturnsNever()
+function M.errorItselfReturnsNever(): nil
     assertClean(
         table.concat(
             {
@@ -681,7 +682,7 @@ end
 -- union it therefore says nothing that member does not, and a union carrying it is
 -- one no field can be read from. Defaulting a declared binding -- the `x = x or {}`
 -- every optional parameter is written with -- is what reaches this.
-function M.defaultingADeclaredTableKeepsItsStructure()
+function M.defaultingADeclaredTableKeepsItsStructure(): nil
     local OPTS = "local type Opts = {output: string?, title: string?}\n"
     -- assigned back to the parameter, alone and among several targets
     assertClean(
@@ -743,7 +744,7 @@ end
 
 local BOX = table.concat({"local record Box", "    f: string?", "end",}, "\n")
 
-function M.aLoopBodyWriteIsForgottenAtTheLoopEntry()
+function M.aLoopBodyWriteIsForgottenAtTheLoopEntry(): nil
     -- The body runs again after its own write, so the narrowing from before the
     -- loop does not reach its first statement. while, numeric for, and repeat.
     testAssert.eq(
@@ -823,7 +824,7 @@ function M.aLoopBodyWriteIsForgottenAtTheLoopEntry()
     )
 end
 
-function M.aBackwardGotoRepeatsTheWritesAfterItsLabel()
+function M.aBackwardGotoRepeatsTheWritesAfterItsLabel(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -847,7 +848,7 @@ function M.aBackwardGotoRepeatsTheWritesAfterItsLabel()
     )
 end
 
-function M.aClosureDoesNotKeepANarrowingOfALocalAssignedLater()
+function M.aClosureDoesNotKeepANarrowingOfALocalAssignedLater(): nil
     -- The literal may run after the assignment, so inside it the local is what
     -- it was declared as.
     testAssert.eq(
@@ -893,7 +894,7 @@ function M.aClosureDoesNotKeepANarrowingOfALocalAssignedLater()
     )
 end
 
-function M.aFunctionHandedToACallIsTakenToRun()
+function M.aFunctionHandedToACallIsTakenToRun(): nil
     -- Through a parameter typed as a function, through pcall, and as an
     -- immediately called literal inside the condition itself.
     testAssert.eq(
@@ -945,7 +946,7 @@ function M.aFunctionHandedToACallIsTakenToRun()
     )
 end
 
-function M.aCalleeWritesReachThroughTheFunctionsItCalls()
+function M.aCalleeWritesReachThroughTheFunctionsItCalls(): nil
     -- Transitive, recursive, and declared after the call site.
     testAssert.eq(
         diagsOf(
@@ -1015,7 +1016,7 @@ function M.aCalleeWritesReachThroughTheFunctionsItCalls()
     )
 end
 
-function M.aLongCalleeChainReachesItsFinalWrite()
+function M.aLongCalleeChainReachesItsFinalWrite(): nil
     local lines = {"local x: string? = 'hi'"}
     local count = 70
     for index = 1, count do
@@ -1034,7 +1035,7 @@ function M.aLongCalleeChainReachesItsFinalWrite()
 end
 
 -- base-passes: the existing mutation summary subsumes writes beneath a dynamic key.
-function M.aWildcardWriteCoversOnlyItsOwnFieldAndDescendants()
+function M.aWildcardWriteCoversOnlyItsOwnFieldAndDescendants(): nil
     local parsed = parser.parse(
         [[
 local function write(row, key)
@@ -1068,7 +1069,7 @@ end
 -- (`mutation.INDEXED_FROM`). What a call forgets is the same either way:
 -- every path the walk writes, through the binding, through what the
 -- binding was copied from and through each copy of it, and nothing else.
-function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach()
+function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach(): nil
     local children = {"left", "right", "a", "b", "c", "d"}
     local lines = {"local record Node"}
     for _, child in ipairs(children) do
@@ -1119,7 +1120,7 @@ function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach()
 
     -- Whether the narrowing of `path` survives `body`, which holds `CALL`
     -- where the call goes and `USE` where the narrowed path is read.
-    local function kept(setup, path, call, shape)
+    local function kept(setup: any, path: any, call: any, shape: any): any
         local body = {}
         for _, line in ipairs(shape) do
             body[#body + 1] = (line:gsub("PATH", path):gsub("CALL", call))
@@ -1186,7 +1187,7 @@ function M.aCalleeThatWalksARecursiveValueForgetsWhatItsPathsReach()
     end
 end
 
-function M.safeCallsCarryEffectsAndInvalidateShape()
+function M.safeCallsCarryEffectsAndInvalidateShape(): nil
     local result = parser.parse(
         [[
 local function mutate(xs: {integer}): nil
@@ -1217,7 +1218,7 @@ return wrapper
     testAssert.eq(reason, "a call may change the array's shape", "and says why")
 end
 
-function M.aFunctionValueReachedThroughAFieldOrReassignedIsRead()
+function M.aFunctionValueReachedThroughAFieldOrReassignedIsRead(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1253,7 +1254,7 @@ function M.aFunctionValueReachedThroughAFieldOrReassignedIsRead()
     )
 end
 
-function M.aMethodThroughAnInterfaceMayWriteTheReceiver()
+function M.aMethodThroughAnInterfaceMayWriteTheReceiver(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1281,7 +1282,7 @@ function M.aMethodThroughAnInterfaceMayWriteTheReceiver()
     )
 end
 
-function M.aNamedArgumentFindsItsParameter()
+function M.aNamedArgumentFindsItsParameter(): nil
     testAssert.eq(
         diagsOf(
             BOX .. table.concat(
@@ -1303,7 +1304,7 @@ function M.aNamedArgumentFindsItsParameter()
     )
 end
 
-function M.aCalleeWriteThroughACopyOfItsParameterReachesTheCaller()
+function M.aCalleeWriteThroughACopyOfItsParameterReachesTheCaller(): nil
     -- `local me = self` inside the method; a copy of the argument at the call.
     testAssert.eq(
         diagsOf(
@@ -1375,7 +1376,7 @@ function M.aCalleeWriteThroughACopyOfItsParameterReachesTheCaller()
     )
 end
 
-function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies()
+function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies(): nil
     -- An annotated copy, a copy of a copy, and a fact recorded on the copy while
     -- the write goes through the original.
     testAssert.eq(
@@ -1430,7 +1431,7 @@ function M.copiesAreFollowedThroughAnnotationsAndCopiesOfCopies()
     )
 end
 
-function M.aComputedIndexWriteClearsTheDottedFact()
+function M.aComputedIndexWriteClearsTheDottedFact(): nil
     -- A literal key names the field; a computed key may be any of them; an
     -- integer key is never a field.
     testAssert.eq(
@@ -1472,7 +1473,7 @@ function M.aComputedIndexWriteClearsTheDottedFact()
     )
 end
 
-function M.safeNavigationProvesThePathItWalked()
+function M.safeNavigationProvesThePathItWalked(): nil
     assertClean(
         table.concat(
             {
@@ -1524,7 +1525,7 @@ end
 -- `if NAME = EXPR then` binds the value less nil for its arm: `false` stays,
 -- a union keeps its other members, and the name is gone in the later arms and
 -- after the statement, where it reads whatever it meant outside.
-function M.ifBindingsHoldTheNonNilValueForTheirArmOnly()
+function M.ifBindingsHoldTheNonNilValueForTheirArmOnly(): nil
     assertClean(
         table.concat(
             {
@@ -1591,7 +1592,7 @@ end
 -- is the one whose body runs, on itself. The receiver is the whole union for that
 -- reason, the result is what any of them may return, and every other parameter has to
 -- suit whichever one is selected.
-function M.aUnionOffersTheMethodItsAlternativesShare()
+function M.aUnionOffersTheMethodItsAlternativesShare(): nil
     assertClean(
         table.concat(
             {
@@ -1617,7 +1618,7 @@ function M.aUnionOffersTheMethodItsAlternativesShare()
     )
 end
 
-function M.aUnionMethodTakesOnlyWhatEveryAlternativeAccepts()
+function M.aUnionMethodTakesOnlyWhatEveryAlternativeAccepts(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1647,7 +1648,7 @@ end
 -- A call through a local alias of a function that clears a captured upvalue ends
 -- the narrowing the alias could not name: the call records the entries its callee
 -- writes, and those are what invalidate the fact (the `callMutatedEntries` path).
-function M.aCallThroughAnAliasEndsTheCalleesCapturedFact()
+function M.aCallThroughAnAliasEndsTheCalleesCapturedFact(): nil
     local prelude = table.concat(
         {
             "local function get(): string? return 'abc' end",
@@ -1683,7 +1684,7 @@ function M.aCallThroughAnAliasEndsTheCalleesCapturedFact()
     assertClean(table.concat({prelude, "local g = f", "if x ~= nil then", "    print(#x)", "    g()", "end",}, "\n"))
 end
 
-function M.pathInvalidationRespectsSegmentsAcrossScopes()
+function M.pathInvalidationRespectsSegmentsAcrossScopes(): nil
     local outer = {vars = {}}
     local c = {scope = outer}
     local facts = narrow.install(c)
@@ -1722,7 +1723,7 @@ function M.pathInvalidationRespectsSegmentsAcrossScopes()
     testAssert.eq(facts.lookupNarrowed("root.new"), T.boolean)
 end
 
-function M.pathFactsStayWithTheirRetainedScope()
+function M.pathFactsStayWithTheirRetainedScope(): nil
     local outer = {vars = {}}
     local c = {scope = outer}
     local facts = narrow.install(c)
@@ -1757,7 +1758,7 @@ function M.pathFactsStayWithTheirRetainedScope()
     testAssert.eq(snapshot["root.child"], T.boolean)
 end
 
-function M.aCapturedFieldFactReturnsAfterTheClosureIsChecked()
+function M.aCapturedFieldFactReturnsAfterTheClosureIsChecked(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -1781,7 +1782,7 @@ function M.aCapturedFieldFactReturnsAfterTheClosureIsChecked()
     )
 end
 
-function M.aCapturedFieldFactReturnsAfterAClosureReplacesItsRoot()
+function M.aCapturedFieldFactReturnsAfterAClosureReplacesItsRoot(): nil
     testAssert.eq(
         diagsOf(
             table.concat(

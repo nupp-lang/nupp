@@ -43,10 +43,10 @@ absoluteentrytest             | keep        | -                     | the tools:
 allocatorcontracttest         | keep        | -                     | the standard library: growable storage uses both providers; system arena and limit use matching cleanup
 allowtest                     | keep        | -                     | the checker: prelude warnings do not become type errors; every diagnostic carries a severity
 analysisquerytest             | keep        | -                     | the project model: its cases
-annotationtest                | port        | -                     | the parser: policy annotations compose across types declarations members and regions; type qualifiers preserve borrowed function results
+annotationtest                | keep        | -                     | the parser: policy annotations compose across types declarations members and regions; type qualifiers preserve borrowed function results
 apiidentitytest               | keep        | -                     | the checker: canonicalizes only registered public identities; preserves one nominal and one evaluator library
 apishortnamestest             | keep        | -                     | the checker: short math names keep the existing functions and contracts; soa alloc keeps the existing allocation operation
-argumentplucktest             | port        | -                     | the checker: a final function literal binds an explicit constructor callback; a final function literal fills the final parameter after named arguments
+argumentplucktest             | keep        | -                     | the checker: a final function literal binds an explicit constructor callback; a final function literal fills the final parameter after named arguments
 asserttest                    | port        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
 associatedcompletetest        | keep        | -                     | the checker: runtime completion never offers an associated name; members through an opaque projection keep the projection as receiver
 associatedcomposetest         | keep        | -                     | the checker: indexed member and keyof over a concrete projection; indexed member over an opaque projection stays blocked
@@ -59,7 +59,7 @@ associatedmetadatatest        | keep        | -                     | the checke
 associatedprojectiontest      | keep        | -                     | the checker: a projection that closes a multi member cycle reports once; a bound field is readable and writable
 associatedsyntaxtest          | keep        | -                     | the checker: every form parses and round trips; the bound and the value are both recorded
 associatedtoolingtest         | keep        | -                     | the tools: a copied default keeps its site and reports its answer; an opaque projection reports its bound
-authorcheckstest              | port        | -                     | the tools: The author checks (scripts/author-checks.lua), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
+authorcheckstest              | keep        | -                     | the tools: The author checks (scripts/author-checks.lua), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
 automaticdestructiontest      | keep        | -                     | the checker: repeat conditions can read body owners before cleanup; repeat continue closes each owner once around the condition
 base64test                    | keep        | -                     | the standard library: Behavioral tests for binary Base64 encoding
 benchprojectstest             | keep        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; keeps the process start that asks pkg-config
@@ -82,7 +82,7 @@ builtinwithouttest            | keep        | -                     | the tools:
 builtinyamltest               | keep        | -                     | the tools: The yaml builtin's closure (`builtinclosure.lua` over the registered entry): a program that requires serde.yaml carries its modules, nupp_yaml and the libyaml notice; programs that do not -- one printing, one using serde.json, whose serde does not require serde.yaml -- carry no YAML module, reference, library, notice or yaml_ symbol; `--without yaml` refuses the chain that reaches it; and a build
 bundlebuffertest              | keep        | -                     | the tools: buffer freeze selects the engine and feeds readers
 bundlechanneltest             | keep        | -                     | the tools: a stamped binary parks channel waits without blocking sibling tasks
-bundleddeclstest              | port        | -                     | the project model: only implemented inspection and library calls are declared; ffi imports expose only the remaining host operations; drop the process starts a direct call can replace
+bundleddeclstest              | keep        | -                     | the project model: only implemented inspection and library calls are declared; ffi imports expose only the remaining host operations
 bundlededicatedtest           | keep        | -                     | the tools: a stamped dedicated worker exchanges channels before returning; a coordinated checkpoint restores dedicated workers
 bundleforktest                | keep        | -                     | the tools: a spawned child forking on a full scope does not deadlock
 bundlelifetimetest            | keep        | -                     | the tools: a long lived scope lists only the worker tasks it still owes
@@ -139,7 +139,7 @@ coveragetest                  | keep        | -                     | the tools:
 declarationstest              | keep        | -                     | the typed core's generator: numbering, refusals, binding times and the checked-in opcode table
 declarationwitnessestest      | keep        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
 declaredborrowtest            | keep        | -                     | the checker: a definition keeps its declared self borrow; a definition borrows its renamed explicit argument
-declaredmoduletest            | port        | -                     | the project model: parses checks and runs declared exports; a value carrying export is refused beside an export assignment; drop the process starts a direct call can replace
+declaredmoduletest            | keep        | -                     | the project model: parses checks and runs declared exports; a value carrying export is refused beside an export assignment
 densecstwalktest              | port        | -                     | the compiler: dense children remain stable across analysis and queries
 deriveacceptancetest          | keep        | -                     | comptime and derive: replaces compiler configuration boilerplate
 derivediagnostictest          | keep        | -                     | comptime and derive: reports provider and schema failures at the declaration; requires resolved provider symbols
@@ -225,7 +225,7 @@ incrementaltest               | keep        | -                     | the projec
 indexedassignmenttest         | keep        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinemethodtest              | keep        | -                     | the checker: static and instance functions generate distinct forms; parameters beside the receiver survive
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
-interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
+interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
 iofilepositionstest           | port        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
 jsonfacadedefaulttest         | port        | -                     | the standard library: Using JSON must not depend on AOT; drop the process starts a direct call can replace
@@ -248,7 +248,7 @@ memberstest                   | keep        | -                     | the checke
 methodtest                    | port        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | stencil-tier          | keeps the current core's module chunks across processes, which stencil-tier deletes
 moduleexportstest             | keep        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
-narrowingtest                 | port        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
+narrowingtest                 | keep        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
 narrowtest                    | keep        | -                     | the type system: narrowing retains explicit opaque ownership; nil check narrowing
 nativecatalogbudgettest       | retire-with | optimizing-tier       | budgets the old route's native catalog, which optimizing-tier deletes
 nativecodecabittest           | port        | -                     | the compiler: checked declarations match the measured darwin c layouts
@@ -276,10 +276,10 @@ neutralpolicytest             | keep        | -                     | lowering: 
 nominaleffectpublicationtest  | keep        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | keep        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
 nosuspendlooptest             | keep        | -                     | the checker: numeric header and body; generic iterator step
-nosuspendtest                 | port        | -                     | the checker: refuses a call that suspends; direct suspend is refused in a nonsuspending region
+nosuspendtest                 | keep        | -                     | the checker: refuses a call that suspends; direct suspend is refused in a nonsuspending region
 nuppsuitetest                 | keep        | -                     | A real Nupp suite keeps the runner's Nupp discovery, compilation, and runtime-loading paths covered by the normal test run
 operatortest                  | keep        | -                     | the type system: bare literal bit operations use lua integers; integral remainder and floor quotient stay integral
-orexittest                    | port        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
+orexittest                    | keep        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
 overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
 ownedcallablestest            | retire-with | optimizing-tier       | checks owned callables in the old route's graph, which optimizing-tier deletes
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
@@ -351,8 +351,8 @@ projectgeneratortest          | keep        | -                     | the projec
 projecthashtest               | keep        | -                     | the project model: hashes missing files with their paths; sha256 known vectors
 projectinvalidationtest       | keep        | -                     | the project model: exported comptime type functions invalidate and persist safely; check survives a damaged cache
 projectlayoutcachetest        | keep        | -                     | the project model: annotation changes invalidate reflected materializations; layout targets separate persistent comptime results
-projectlinktest               | port        | -                     | the project model: qualified alias leaves the defining interface unchanged; foreign methods keep their declared contract; drop the process starts a direct call can replace
-projectmanifesttest           | port        | -                     | the project model: project dependencies resolve once in dependency order; project dependency errors name the declaring manifest; drop the process starts a direct call can replace
+projectlinktest               | keep        | -                     | the project model: qualified alias leaves the defining interface unchanged; foreign methods keep their declared contract
+projectmanifesttest           | keep        | -                     | the project model: project dependencies resolve once in dependency order; project dependency errors name the declaring manifest; keeps the process starts that ask the pinned seed
 projectmaterializationtest    | keep        | -                     | the project model: persists versioned materialization products and observations; carried runtime artifacts require current source and emitted bytes
 projectmoduletest             | keep        | -                     | the project model: module checks against partial cycle interfaces are checked again; rechecking a carried module keeps its types
 projectnativetest             | keep        | -                     | the project model: subprocess preserves empty arguments; workspace binary uses its transitive dependency and picks up private edits

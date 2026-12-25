@@ -1,17 +1,18 @@
+local loader: any = require
 local testAssert = require("assert")
 -- Statement annotations are an extensible, checked language surface. The
 -- parser accepts their general shape; the registry decides what exists.
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local envMod = require("nupp.compiler.project.env")
-local annotations = require("nupp.compiler.annotations")
-local fmt = require("nupp.tools.fmt")
-local program = require("program")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local annotations: any = loader("nupp.compiler.annotations")
+local fmt: any = loader("nupp.tools.fmt")
+local program: any = loader("program")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
-local function diagsOf(src, registry)
+local function diagsOf(src: any, registry: any): ...any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax")
     local out = {}
@@ -22,10 +23,10 @@ local function diagsOf(src, registry)
     return table.concat(out, " ")
 end
 
-local checked
+local checked: any
 local M = {}
 
-function M.policyAnnotationsComposeAcrossTypesDeclarationsMembersAndRegions()
+function M.policyAnnotationsComposeAcrossTypesDeclarationsMembersAndRegions(): nil
     local source = [[
 local sealed interface Resource is own.Affine<self.close>
     close: @nosuspend function(takes self: Resource): nil
@@ -62,12 +63,12 @@ end
     testAssert.eq(checked("local f: @nosuspend @nosuspend function(): nil"), "NUPP2112")
 end
 
-function M.typeQualifiersPreserveBorrowedFunctionResults()
+function M.typeQualifiersPreserveBorrowedFunctionResults(): nil
     testAssert.eq(checked("local value: @nosuspend function<V>(borrows owner: V): V borrows (owner)"), "")
     testAssert.eq(checked("local value: @sendable function<V>(borrows owner: V): V borrows (owner)"), "")
 end
 
-function M.namedCoroutineFunctionTypeWorksOnBodylessCallableField()
+function M.namedCoroutineFunctionTypeWorksOnBodylessCallableField(): nil
     testAssert.eq(
         checked(
             [[
@@ -86,7 +87,7 @@ end
     testAssert.eq(checked("@coroutine(Feed)\nlocal function worker(): nil end"), "NUPP2111")
 end
 
-function M.builtinCliCannotBeReplacedByTheFormerBootstrapPath()
+function M.builtinCliCannotBeReplacedByTheFormerBootstrapPath(): nil
     for _, source in ipairs({
         "src/nupp/tools/cli/annotation.nupp",
         "/checkout/src/nupp/tools/cli/annotation.nupp",
@@ -120,7 +121,7 @@ checked = function(src)
     return table.concat(codes, " "), result, diags
 end
 
-function M.sealedInterfacesRequireDeclaredConformance()
+function M.sealedInterfacesRequireDeclaredConformance(): nil
     testAssert.eq(
         checked(
             table.concat(
@@ -180,7 +181,7 @@ function M.sealedInterfacesRequireDeclaredConformance()
     )
 end
 
-function M.partitionContractsRequireASealedInterfaceAndRealFields()
+function M.partitionContractsRequireASealedInterfaceAndRealFields(): nil
     testAssert.eq(
         checked(
             table.concat(
@@ -214,7 +215,7 @@ function M.partitionContractsRequireASealedInterfaceAndRealFields()
     )
 end
 
-function M.effectContractsAreNormalizedAndVerified()
+function M.effectContractsAreNormalizedAndVerified(): nil
     local source = table.concat(
         {
             '@effects(reads = {"value"}, returns = {"1=value"})',
@@ -231,7 +232,7 @@ function M.effectContractsAreNormalizedAndVerified()
     testAssert.eq(declaration.body.effectSummary.returns["1=value"], true)
 end
 
-function M.effectContractsCannotHideBodyEffects()
+function M.effectContractsCannotHideBodyEffects(): nil
     testAssert.eq(
         checked(
             table.concat({"@effects()", "local function mutate(values: {integer})", "    values[1] = 2", "end",}, "\n")
@@ -249,7 +250,7 @@ function M.effectContractsCannotHideBodyEffects()
     )
 end
 
-function M.returnAliasesPropagateThroughVisibleCalls()
+function M.returnAliasesPropagateThroughVisibleCalls(): nil
     local source = table.concat(
         {
             '@effects(reads = {"value"}, returns = {"1=value"})',
@@ -265,7 +266,7 @@ function M.returnAliasesPropagateThroughVisibleCalls()
     testAssert.eq(wrapped.body.effectSummary.returns["1=value"], true)
 end
 
-function M.effectMembersHaveClosedShapes()
+function M.effectMembersHaveClosedShapes(): nil
     testAssert.eq(checked("@effects(reads = true)\nlocal function f() end"), "NUPP2112")
     testAssert.eq(checked("@effects(allocates = {})\nlocal function f() end"), "NUPP2112")
     testAssert.eq(checked("@effects(mystery = true)\nlocal function f() end"), "NUPP2112")
@@ -276,7 +277,7 @@ function M.effectMembersHaveClosedShapes()
     testAssert.eq(#(diags[1].fixes or {}), 0, "the retired spelling is not special-cased")
 end
 
-function M.relaxationsUseAClosedSetOfObservableGuarantees()
+function M.relaxationsUseAClosedSetOfObservableGuarantees(): nil
     local codes, result = checked(
         table.concat({'@relax("frames", "error-site")', "local function dispatch() end",}, "\n")
     )
@@ -287,7 +288,7 @@ function M.relaxationsUseAClosedSetOfObservableGuarantees()
     testAssert.eq(checked('@relax("magic")\nlocal function dispatch() end'), "NUPP2112")
 end
 
-function M.numericRelaxationsRemainExplicitPerFunctionGrants()
+function M.numericRelaxationsRemainExplicitPerFunctionGrants(): nil
     local codes, result = checked(
         table.concat({'@relax("fp-contract", "fp-transcendentals")', "local function inference() end",}, "\n")
     )
@@ -297,7 +298,7 @@ function M.numericRelaxationsRemainExplicitPerFunctionGrants()
     testAssert.eq(declaration.relaxedGuarantees["fp-transcendentals"], true)
 end
 
-function M.constMarksTypedFunctionBindings()
+function M.constMarksTypedFunctionBindings(): nil
     local source = table.concat(
         {"const service: function(): integer = function(): integer return 42 end", "return {service = service}",},
         "\n"
@@ -313,7 +314,7 @@ function M.constMarksTypedFunctionBindings()
     testAssert.eq(declaration.names[1].definition.constant, true)
 end
 
-function M.effectContractsAttachToDeclarationBindings()
+function M.effectContractsAttachToDeclarationBindings(): nil
     local source = table.concat(
         {'@effects(raises = true)', "const fail: function(message: string): never = error", "return {fail = fail}",},
         "\n"
@@ -327,12 +328,12 @@ function M.effectContractsAttachToDeclarationBindings()
     testAssert.eq(declaration.names[1].definition.constant, true)
 end
 
-function M.constDeclarationBindingsCannotBeReassigned()
+function M.constDeclarationBindingsCannotBeReassigned(): nil
     local codes = checked(table.concat({"ipairs = function(values)", "    return next, values, nil", "end",}, "\n"))
     assert(codes:find("NUPP2008", 1, true), codes)
 end
 
-function M.unknownAnnotationsAreErrors()
+function M.unknownAnnotationsAreErrors(): nil
     testAssert.eq(diagsOf("@inline local function f() end"), "NUPP2111")
     -- Names the language once defined, or whose meaning moved into syntax, are
     -- ordinary unknown names now.
@@ -347,14 +348,14 @@ function M.unknownAnnotationsAreErrors()
     end
 end
 
-function M.newAnnotationsCanBeDefined()
+function M.newAnnotationsCanBeDefined(): nil
     local registry = annotations.new()
     local definition, err = registry:define({name = "inline", arguments = "none", targets = {"function"},})
     assert(definition, err)
     testAssert.eq(diagsOf("@inline local function f() end", registry), "")
 end
 
-function M.fileDirectivesDoNotReserveUserAnnotationNames()
+function M.fileDirectivesDoNotReserveUserAnnotationNames(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -372,7 +373,7 @@ function M.fileDirectivesDoNotReserveUserAnnotationNames()
     )
 end
 
-function M.projectEnvironmentsOwnAnExtensibleRegistry()
+function M.projectEnvironmentsOwnAnExtensibleRegistry(): nil
     local projectEnv = envMod.new(HERE .. "/..")
     assert(projectEnv.annotations:define({name = "profile", arguments = "none", targets = {"function"},}))
     local result = parser.parse("@profile local function f() end", "test")
@@ -380,7 +381,7 @@ function M.projectEnvironmentsOwnAnExtensibleRegistry()
     testAssert.eq(#check.check(result, "test.nupp", projectEnv), 0)
 end
 
-function M.customAnnotationsCanLimitTheirTargets()
+function M.customAnnotationsCanLimitTheirTargets(): nil
     local registry = annotations.new()
     assert(registry:define({name = "entity", arguments = "none", targets = {"record"},}))
     testAssert.eq(diagsOf("@entity local record E end", registry), "")
@@ -390,18 +391,18 @@ function M.customAnnotationsCanLimitTheirTargets()
     assert(registry:accepts(assignment, {kind = "compoundAssign"}), "compound assignment is an assignment target")
 end
 
-function M.definitionTargetsAreValidated()
+function M.definitionTargetsAreValidated(): nil
     local registry = annotations.new()
     local definition, err = registry:define({name = "bad", arguments = "none", targets = {"expression"},})
     testAssert.eq(definition, nil)
     assert(err:find("expression annotations must be compiler-registered", 1, true), err)
 end
 
-function M.reservedAnnotationsAreNotSilentlyErased()
+function M.reservedAnnotationsAreNotSilentlyErased(): nil
     testAssert.eq(diagsOf("@comptime const function f() end"), "")
 end
 
-function M.gpuIsTheOnlyKernelAnnotation()
+function M.gpuIsTheOnlyKernelAnnotation(): nil
     testAssert.eq(diagsOf("@aot local function f() end"), "NUPP2111")
     testAssert.eq(diagsOf('@aot(target = "gpu") local function f() end'), "NUPP2111")
     testAssert.eq(diagsOf('@gpu(target = "gpu") local function f() end'), "NUPP2112")
@@ -411,20 +412,20 @@ function M.gpuIsTheOnlyKernelAnnotation()
     testAssert.eq(checked("@gpu local function f() local function g() end end"), "NUPP2903")
 end
 
-function M.attachmentTargetsAreChecked()
+function M.attachmentTargetsAreChecked(): nil
     testAssert.eq(diagsOf("@gpu local x = 1"), "NUPP2112")
     -- Named functions are a valid attachment target because exported helpers use
     -- `function M.f()`. A bare global is rejected by the comptime declaration rule.
     testAssert.eq(diagsOf("@comptime function f() end"), "NUPP2411")
 end
 
-function M.argumentContractsAreChecked()
+function M.argumentContractsAreChecked(): nil
     testAssert.eq(diagsOf("@noraise(on) do end"), "NUPP2112")
     -- a name that is neither a lint nor a code names no lint to allow
     testAssert.eq(diagsOf("@allow(not_a_lint) local x = 1"), "NUPP2108")
 end
 
-function M.deprecatedMetadataIsTypedAndTargeted()
+function M.deprecatedMetadataIsTypedAndTargeted(): nil
     testAssert.eq(
         checked(
             table.concat(
@@ -442,7 +443,7 @@ function M.deprecatedMetadataIsTypedAndTargeted()
     testAssert.eq(checked("@deprecated\ndo end"), "NUPP2112")
 end
 
-function M.syntaxAnnotationsAreTypedButDoNotConstrainBindings()
+function M.syntaxAnnotationsAreTypedButDoNotConstrainBindings(): nil
     local codes, result = checked(table.concat({'@syntax("json")', "local document: {integer} = {1}",}, "\n"))
     testAssert.eq(codes, "")
     testAssert.eq(result.root.blocks[1].stats[1].stat.embeddedStringFormat, "json")
@@ -450,7 +451,7 @@ function M.syntaxAnnotationsAreTypedButDoNotConstrainBindings()
     testAssert.eq(checked('@syntax("json")\ndo end'), "NUPP2112")
 end
 
-function M.deprecatedUsesReportAcrossApiKinds()
+function M.deprecatedUsesReportAcrossApiKinds(): nil
     local codes, _, diagnostics = checked(
         table.concat(
             {
@@ -476,7 +477,7 @@ function M.deprecatedUsesReportAcrossApiKinds()
     assert(diagnostics[2].msg:find("old field", 1, true), diagnostics[2].msg)
 end
 
-function M.deprecatedLintCanBeAllowed()
+function M.deprecatedLintCanBeAllowed(): nil
     testAssert.eq(
         checked(
             table.concat(
@@ -495,7 +496,7 @@ function M.deprecatedLintCanBeAllowed()
     )
 end
 
-function M.deprecatedAnnotationsEmitNoRuntimeBehavior()
+function M.deprecatedAnnotationsEmitNoRuntimeBehavior(): nil
     local codes, result = checked(
         table.concat(
             {
@@ -512,11 +513,11 @@ function M.deprecatedAnnotationsEmitNoRuntimeBehavior()
     assert(not image:find("compatibility", 1, true), image)
 end
 
-function M.stackedAnnotationsUseTheUnderlyingStatementAsTheirTarget()
+function M.stackedAnnotationsUseTheUnderlyingStatementAsTheirTarget(): nil
     testAssert.eq(diagsOf("@allow @gpu local function f() end"), "")
 end
 
-function M.annotationRecordsDefineTypedMetadata()
+function M.annotationRecordsDefineTypedMetadata(): nil
     local src = table.concat(
         {
             '@annotation(targets = {"record", "struct"})',
@@ -539,7 +540,7 @@ function M.annotationRecordsDefineTypedMetadata()
     testAssert.eq(definition.members.version.optional, true)
 end
 
-function M.annotationMembersAreChecked()
+function M.annotationMembersAreChecked(): nil
     local prefix = table.concat(
         {'@annotation(targets = {"record"})', "local record serializable", "    format: string", "end",},
         "\n"
@@ -549,7 +550,7 @@ function M.annotationMembersAreChecked()
     testAssert.eq(checked(prefix .. '@serializable(other = "json")\nlocal record Unknown end'), "NUPP2115 NUPP2115")
 end
 
-function M.annotationTargetsIncludeFields()
+function M.annotationTargetsIncludeFields(): nil
     local src = table.concat(
         {
             '@annotation(targets = {"field"})',
@@ -568,7 +569,7 @@ function M.annotationTargetsIncludeFields()
     testAssert.eq(checked(src .. "\n@range(min = 1, max = 2)\nlocal record Bad end"), "NUPP2112")
 end
 
-function M.annotationValueDesignatesThePositionalMember()
+function M.annotationValueDesignatesThePositionalMember(): nil
     local src = table.concat(
         {
             '@annotation(targets = {"record"})',
@@ -588,7 +589,7 @@ function M.annotationValueDesignatesThePositionalMember()
     testAssert.eq(checked((src:gsub('"A user"', "42"))), "NUPP2115", "the positional value has the member's type")
 end
 
-function M.lowercaseAnnotationValueUsesTheExistingDefinition()
+function M.lowercaseAnnotationValueUsesTheExistingDefinition(): nil
     local registry = annotations.new()
     testAssert.eq(registry:get("annotationvalue"), registry.byname.annotationvalue)
     assert(registry:get("annotationvalue"))
@@ -598,7 +599,7 @@ function M.lowercaseAnnotationValueUsesTheExistingDefinition()
     testAssert.eq(replacement, nil, "the accepted key cannot replace the builtin")
 end
 
-function M.lowercaseCliMembersKeepCanonicalMetadataAndRejectMixedDuplicates()
+function M.lowercaseCliMembersKeepCanonicalMetadataAndRejectMixedDuplicates(): nil
     local codes, result = checked(
         [[
 @cli(preserveunknown = true, stopatfirstargument = true)
@@ -613,7 +614,7 @@ end
     testAssert.eq(codes, "")
     local declaration = result.root.blocks[1].stats[1].stat
 
-    local function values(target)
+    local function values(target: any): any
         local found = {}
         for _, argument in ipairs(target.semanticAnnotations[1].arguments) do
             found[argument.name] = argument.value
@@ -646,7 +647,7 @@ end
     testAssert.eq(checked('@cli(arity = "optionalattachedextra")\nlocal record Bad end'), "NUPP2115")
 end
 
-function M.onlyOneAnnotationValueIsAllowed()
+function M.onlyOneAnnotationValueIsAllowed(): nil
     local src = table.concat(
         {
             '@annotation(targets = {"record"})',
@@ -663,7 +664,7 @@ function M.onlyOneAnnotationValueIsAllowed()
     testAssert.eq(checked("local record Plain\n@annotationvalue\nx: string\nend"), "NUPP2114")
 end
 
-function M.annotationValuesAreCompileTimeConstants()
+function M.annotationValuesAreCompileTimeConstants(): nil
     local src = table.concat(
         {
             '@annotation(targets = {"record"})',
@@ -680,7 +681,7 @@ function M.annotationValuesAreCompileTimeConstants()
     testAssert.eq(checked(src), "NUPP2115")
 end
 
-function M.annotationReferencesResolveTypes()
+function M.annotationReferencesResolveTypes(): nil
     local src = table.concat(
         {
             '@annotation(targets = {"record"})',
@@ -710,7 +711,7 @@ function M.annotationReferencesResolveTypes()
     testAssert.eq(users[2].semanticKind, "type", "@ref semantic kind")
 end
 
-function M.annotationReferencesMustNameCompatibleTypes()
+function M.annotationReferencesMustNameCompatibleTypes(): nil
     local prefix = table.concat(
         {
             '@annotation(targets = {"record"})',
@@ -727,11 +728,11 @@ function M.annotationReferencesMustNameCompatibleTypes()
     testAssert.eq(checked(prefix .. "local record User end\n@relatesTo(User)\nlocal record Bad end"), "NUPP2115")
 end
 
-function M.refIsRestrictedToAnnotationDefinitionMembers()
+function M.refIsRestrictedToAnnotationDefinitionMembers(): nil
     testAssert.eq(checked("local record Plain\n    @ref\n    target: any\nend"), "NUPP2114")
 end
 
-function M.formatterPrefersTheSingleValueSpelling()
+function M.formatterPrefersTheSingleValueSpelling(): nil
     local src = table.concat(
         {
             '@annotation(targets={"record"})',
@@ -751,7 +752,7 @@ function M.formatterPrefersTheSingleValueSpelling()
     testAssert.eq(fmt.format(formatted, "test"), formatted, "format idempotency")
 end
 
-function M.annotationDefinitionsAndApplicationsErase()
+function M.annotationDefinitionsAndApplicationsErase(): nil
     local src = table.concat(
         {
             '@annotation(targets = {"record"})',
@@ -775,7 +776,7 @@ function M.annotationDefinitionsAndApplicationsErase()
     assert(not program.names(image, "A user"), "the application constructs no runtime value")
 end
 
-function M.annotationStructsDoNotPublishRuntimeConstructors()
+function M.annotationStructsDoNotPublishRuntimeConstructors(): nil
     local codes, result = checked(
         table.concat(
             {
@@ -793,7 +794,7 @@ function M.annotationStructsDoNotPublishRuntimeConstructors()
     testAssert.eq(result.moduleExports.values.tag, nil)
 end
 
-function M.annotationDefinitionsReplaceTheirPreviousFileRevision()
+function M.annotationDefinitionsReplaceTheirPreviousFileRevision(): nil
     local projectEnv = envMod.new(HERE .. "/..")
     local filename = "changing.nupp"
     local first = parser.parse(
@@ -834,7 +835,7 @@ local p: int32* = nil as any
 local q: int32* = nil as any
 ]]
 
-function M.unsafeExpressionBoundaries()
+function M.unsafeExpressionBoundaries(): nil
     for _, expression in ipairs({
         "@unsafe p[0]",
         "@unsafe(p[0])",
@@ -865,10 +866,10 @@ function M.unsafeExpressionBoundaries()
     testAssert.eq(power.expressionPermissionOperand, power.operand.lhs)
 end
 
-function M.expressionAnnotationsPreserveSemanticTokenKinds()
+function M.expressionAnnotationsPreserveSemanticTokenKinds(): nil
     local parsed = parser.parse("local unsafe = 1; local new = unsafe; local value = @unsafe Box(value = new)")
     testAssert.eq(#parsed.errors, 0)
-    local kinds = require("nupp.tools.lsp.semantic").syntaxKinds(parsed)
+    local kinds = loader("nupp.tools.lsp.semantic").syntaxKinds(parsed)
     local decorators, identifiers = 0, 0
     for _, token in ipairs(parsed.tokens) do
         if token.text == "unsafe" and kinds[token] == "decorator" then
@@ -884,7 +885,7 @@ function M.expressionAnnotationsPreserveSemanticTokenKinds()
     testAssert.eq(identifiers, 2)
 end
 
-function M.unsafeStatementTargetsAndSiblingBoundaries()
+function M.unsafeStatementTargetsAndSiblingBoundaries(): nil
     for _, statement in ipairs({
         "do local a = p[0] end",
         "if p[0] > 0 then p[0] = q[0] elseif q[0] > 0 then q[0] = p[0] else p[0] = 0 end",
@@ -911,7 +912,7 @@ function M.unsafeStatementTargetsAndSiblingBoundaries()
     end
 end
 
-function M.unsafePermissionStopsAtEveryFunctionBody()
+function M.unsafePermissionStopsAtEveryFunctionBody(): nil
     for _, statement in ipairs({
         "local function later() return p[0] end",
         "local later = function() return p[0] end",
@@ -946,7 +947,7 @@ local outside = p[0]
     )
 end
 
-function M.unsafeRejectsUnsupportedTargetsAndCannotBeRedefined()
+function M.unsafeRejectsUnsupportedTargetsAndCannotBeRedefined(): nil
     for _, source in ipairs({
         "@unsafe local function f() end",
         "@unsafe function f() end",
@@ -983,7 +984,7 @@ local a = @marker 1
     testAssert.eq(checked("local a = @allow(unused-binding) 1"), "NUPP2112")
 end
 
-function M.anonymousChecksKeepUnsafeBuiltinAndImmutable()
+function M.anonymousChecksKeepUnsafeBuiltinAndImmutable(): nil
     local registry = annotations.new()
     local builtin = registry:get("unsafe")
     for _, source in ipairs({"@unsafe do end", "local value = @unsafe 1", "@unsafe local value = 1"}) do
@@ -997,7 +998,7 @@ function M.anonymousChecksKeepUnsafeBuiltinAndImmutable()
     testAssert.eq(replacement, nil, "a user definition still cannot replace unsafe")
 end
 
-function M.contextualFunctionTypesStillValidateExpressionAnnotations()
+function M.contextualFunctionTypesStillValidateExpressionAnnotations(): nil
     for _, source in ipairs({
         "local f: function(): integer = @unsafe function() return 1 end",
         "local f: function(): integer = @unsafe || -> 1",
@@ -1010,7 +1011,7 @@ function M.contextualFunctionTypesStillValidateExpressionAnnotations()
     end
 end
 
-function M.unsafePreservesOtherRegionRestrictionsAndExits()
+function M.unsafePreservesOtherRegionRestrictionsAndExits(): nil
     testAssert.eq(checked('@nosuspend do @unsafe coroutine.yield() end'), 'NUPP2701')
     testAssert.eq(checked('@noalloc do @unsafe local value = {} end'), 'NUPP2710')
     testAssert.eq(checked("@noraise do @unsafe error('failed') end"), 'NUPP2711')
@@ -1024,7 +1025,7 @@ function M.unsafePreservesOtherRegionRestrictionsAndExits()
     end
 end
 
-function M.unsafeCannotBypassGpuOrComptimeAdmission()
+function M.unsafeCannotBypassGpuOrComptimeAdmission(): nil
     for _, body in ipairs({"@unsafe do end", "return @unsafe 1", "@unsafe local value = 1"}) do
         local codes_ = checked("@gpu local function f(): number " .. body .. " end")
         assert(codes_:find("NUPP2903", 1, true), codes_)
@@ -1033,7 +1034,7 @@ function M.unsafeCannotBypassGpuOrComptimeAdmission()
     assert(codes_:find("NUPP2410", 1, true), codes_)
 end
 
-function M.unsafePreservesValuesOrderLazinessAndResultCounts()
+function M.unsafePreservesValuesOrderLazinessAndResultCounts(): nil
     local source = [[
 local log = {}
 local function one(n: integer): integer
@@ -1089,7 +1090,7 @@ return a, b, values[1], values[2], chosen, c, d, table.concat(log, ',')
     testAssert.eq(fmt.format(formatted, "test.nupp"), formatted, "formatting idempotence")
 end
 
-function M.precedingBuiltinAnnotationNamesCanOnlyBeUserDefined()
+function M.precedingBuiltinAnnotationNamesCanOnlyBeUserDefined(): nil
     testAssert.eq(checked("local record Plain\n@annotationValue\nx: string\nend"), "NUPP2111")
     local registry = annotations.new()
     assert(registry:define({name = "annotationValue", arguments = "none", targets = {"field"}}))

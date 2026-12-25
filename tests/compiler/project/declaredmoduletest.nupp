@@ -1,14 +1,15 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
-local envMod = require("nupp.compiler.project.env")
-local header = require("nupp.compiler.project.header")
-local incremental = require("nupp.compiler.project.incremental")
-local fs = require("nupp.compiler.fs")
-local scratchdir = require("helpers.scratchdir")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local envMod: any = loader("nupp.compiler.project.env")
+local header: any = loader("nupp.compiler.project.header")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local fs: any = loader("nupp.compiler.fs")
+local scratchdir: any = loader("helpers.scratchdir")
 
-local function diagnosticContaining(diags, text)
+local function diagnosticContaining(diags: any, text: any): any
     for _, diag in ipairs(diags) do
         if diag.msg and diag.msg:find(text, 1, true) then
             return diag
@@ -16,7 +17,7 @@ local function diagnosticContaining(diags, text)
     end
 end
 
-local function writeFile(path, text)
+local function writeFile(path: any, text: any): any
     local parent = assert(path:match("^(.*)[/\\]"))
     assert(fs.mkdir(parent), "no directory at " .. parent)
     local file = assert(io.open(path, "wb"))
@@ -24,7 +25,7 @@ local function writeFile(path, text)
     file:close()
 end
 
-local function readFile(path)
+local function readFile(path: any): any
     local file = assert(io.open(path, "rb"))
     local text = file:read("*a")
     file:close()
@@ -33,11 +34,11 @@ end
 
 -- These cases spell module paths inline on purpose, which is what they test. The
 -- inline-module-path lint would report each of them, so the fixtures turn it off.
-local function qualifiedPaths()
+local function qualifiedPaths(): any
     return {include = {"src"}, lints = {["inline-module-path"] = "off"}}
 end
 
-local function withProject(files, callback)
+local function withProject(files: any, callback: any): any
     local dir = scratchdir.make()
     for path, source in pairs(files) do
         writeFile(dir .. "/" .. path, source)
@@ -51,11 +52,11 @@ local function withProject(files, callback)
     return result
 end
 
-local function projectEnv(dir)
+local function projectEnv(dir: any): ...any
     return envMod.new(dir, {config = qualifiedPaths()})
 end
 
-local function compile(path, env, name, source)
+local function compile(path: any, env: any, name: any, source: any): (any, any)
     local result = parser.parse(source or readFile(path), path)
     if #result.errors > 0 then
         return nil, result.errors[1].msg
@@ -71,8 +72,8 @@ end
 -- Requires through the project's own modules: a require compiles a module the
 -- running program does not carry from source, checked in the environment its
 -- chunks are checked in, the project's.
-local function installProject(env)
-    local corechunk = require("nupp.compiler.vm.corechunk")
+local function installProject(env: any): ...any
+    local corechunk = loader("nupp.compiler.vm.corechunk")
     local previous = corechunk.environmentInUse()
     corechunk.useEnvironment(env)
 
@@ -83,7 +84,7 @@ end
 
 -- The chunk a project's module compiles to, compiled in the project's
 -- environment, which holds the modules it imports.
-local function projectImage(dir, result, name)
+local function projectImage(dir: any, result: any, name: any): any
     local restore = installProject(projectEnv(dir))
     local ok, image = pcall(program.image, result, name, dir .. "/src/" .. name .. ".nupp")
     restore()
@@ -94,12 +95,12 @@ end
 
 local M = {}
 
-function M.retiredFilesCannotProduceExecutableChunks()
-    local corechunk = require("nupp.compiler.vm.corechunk")
+function M.retiredFilesCannotProduceExecutableChunks(): nil
+    local corechunk = loader("nupp.compiler.vm.corechunk")
     local path = "src/widget.d.nupp"
     local source = "return 42"
 
-    local function refused(chunk, reason)
+    local function refused(chunk: any, reason: any): any
         assert(chunk == nil, "a retired input produced an executable chunk")
         assert(reason:find("retired", 1, true) and reason:find("widget.nupp", 1, true), reason)
     end
@@ -108,7 +109,7 @@ function M.retiredFilesCannotProduceExecutableChunks()
     refused(corechunk.compileModule(source, path, "@" .. path))
 end
 
-function M.parsesChecksAndRunsDeclaredExports()
+function M.parsesChecksAndRunsDeclaredExports(): nil
     withProject(
         {
             [
@@ -146,7 +147,7 @@ end
 
             package.loaded.mathbox = nil
             local removeLoader = installProject(env)
-            local mathbox = require("mathbox")
+            local mathbox = loader("mathbox")
             removeLoader()
             package.loaded.mathbox = nil
             testAssert.eq(mathbox.answer, 42)
@@ -160,7 +161,7 @@ end
 -- is `export =`: the named value is the module, and the compiler builds no table for
 -- it. It used to compile to a write into the export table before the assignment
 -- established it, so the module raised on its first require and checking said nothing.
-function M.aValueCarryingExportIsRefusedBesideAnExportAssignment()
+function M.aValueCarryingExportIsRefusedBesideAnExportAssignment(): nil
     for _, form in ipairs({
         "export record Thing\n   value: integer\nend",
         "export function make(): integer\n   return 1\nend",
@@ -186,7 +187,7 @@ end
 -- this compiler are written that way. The module is required rather than only
 -- checked, because a write into an unassigned export table is a load-time fault that
 -- checking never sees.
-function M.anErasedExportComposesWithAnExportAssignment()
+function M.anErasedExportComposesWithAnExportAssignment(): nil
     withProject(
         {
             [
@@ -221,7 +222,7 @@ export = api
 
             package.loaded.erased = nil
             local removeLoader = installProject(env)
-            local erased = require("erased")
+            local erased = loader("erased")
             removeLoader()
             package.loaded.erased = nil
             testAssert.eq(erased.read(), 42, "the module loads and its value is the table it named")
@@ -230,7 +231,7 @@ export = api
     )
 end
 
-function M.exportAssignmentMigratesAnExistingModuleTable()
+function M.exportAssignmentMigratesAnExistingModuleTable(): nil
     withProject(
         {
             [
@@ -262,7 +263,7 @@ export = setmetatable(legacy, {__call = function(self, value) return self.add(va
 
             package.loaded.legacy = nil
             local removeLoader = installProject(env)
-            local legacy = require("legacy")
+            local legacy = loader("legacy")
             removeLoader()
             package.loaded.legacy = nil
             testAssert.eq(legacy.add(2), 42)
@@ -273,7 +274,7 @@ export = setmetatable(legacy, {__call = function(self, value) return self.add(va
     )
 end
 
-function M.rejectsWrongCanonicalNameAndTopLevelReturn()
+function M.rejectsWrongCanonicalNameAndTopLevelReturn(): nil
     withProject({["src/right.nupp"] = "module wrong\nreturn {}\n",}, function(dir)
         local path = dir .. "/src/right.nupp"
         local parsed = parser.parse(readFile(path), path)
@@ -287,7 +288,7 @@ function M.rejectsWrongCanonicalNameAndTopLevelReturn()
     end)
 end
 
-function M.recursiveChecksUsePublishedInterfacesInsteadOfAny()
+function M.recursiveChecksUsePublishedInterfacesInsteadOfAny(): nil
     withProject(
         {
             [
@@ -322,7 +323,7 @@ end
             package.loaded.b = nil
             local env = projectEnv(dir)
             local removeLoader = installProject(env)
-            local a = require("a")
+            local a = loader("a")
             removeLoader()
             package.loaded.a = nil
             package.loaded.b = nil
@@ -331,7 +332,7 @@ end
     )
 end
 
-function M.typeSelectionsAreErasedButStillResolveTheInterface()
+function M.typeSelectionsAreErasedButStillResolveTheInterface(): nil
     withProject(
         {
             ["src/model.nupp"] = [[
@@ -359,7 +360,7 @@ end
     )
 end
 
-function M.qualifiedNamespacesSelectOneHiddenDirectRequire()
+function M.qualifiedNamespacesSelectOneHiddenDirectRequire(): nil
     -- Its own module name: a VM image keeps answering a module name an earlier
     -- case's image declared, even after package.loaded forgets it.
     withProject(
@@ -395,7 +396,7 @@ end
             local env = projectEnv(dir)
             local removeLoader = installProject(env)
             local ok, problem = pcall(function()
-                local use = require("usequery")
+                local use = loader("usequery")
                 -- The hidden direct require executes inside answer on the VM,
                 -- so the project loader must remain installed through the call.
                 testAssert.eq(use.answer(), 43, "qualified module call")
@@ -413,7 +414,7 @@ end
 -- Construction through a qualified path stamps the module's export. The metatable used
 -- to be the path as written, `tecs.world.shape.Box`, which names no runtime table, so a
 -- construction that checked clean failed with "attempt to index" when it ran.
-function M.aRecordConstructedThroughAQualifiedPathIsTheModulesRecord()
+function M.aRecordConstructedThroughAQualifiedPathIsTheModulesRecord(): nil
     withProject(
         {
             [
@@ -448,7 +449,7 @@ end
             package.loaded["tecs.world.shape"] = nil
             local env = projectEnv(dir)
             local removeLoader = installProject(env)
-            local use = require("use")
+            local use = loader("use")
             local ok, answer = pcall(use.answer)
             removeLoader()
             package.loaded.use = nil
@@ -459,7 +460,7 @@ end
     )
 end
 
-function M.registryRejectsReservedAndChildExportCollisions()
+function M.registryRejectsReservedAndChildExportCollisions(): nil
     withProject(
         {
             ["src/nupp/pin.nupp"] = "module own.pin\nexport const value: integer = 1\n",
@@ -478,7 +479,7 @@ function M.registryRejectsReservedAndChildExportCollisions()
     )
 end
 
-function M.exportedFunctionHeadersIgnorePrivateBodies()
+function M.exportedFunctionHeadersIgnorePrivateBodies(): nil
     local before = parser.parse(
         [[
 module sample
@@ -506,7 +507,7 @@ end
     )
 end
 
-function M.exportedComptimeAliasesKeepTheirBoundaryInTheHeader()
+function M.exportedComptimeAliasesKeepTheirBoundaryInTheHeader(): nil
     local parsed = parser.parse(
         [[
 module sample
@@ -520,7 +521,7 @@ module sample
     testAssert.eq(found.comptimeOnly, true)
 end
 
-function M.moduleWordsRemainContextualNames()
+function M.moduleWordsRemainContextualNames(): nil
     local parsed = parser.parse("export = function() end\nexport()\nmodule('legacy')\n", "names.lua")
     testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     testAssert.eq(parsed.root.blocks[1].stats[1].kind, "assignStmt")
@@ -528,7 +529,7 @@ function M.moduleWordsRemainContextualNames()
     testAssert.eq(parsed.root.blocks[1].stats[3].kind, "callStmt")
 end
 
-function M.eagerCallsIntoAnInitializingModuleAreRejected()
+function M.eagerCallsIntoAnInitializingModuleAreRejected(): nil
     withProject(
         {
             [
@@ -560,7 +561,7 @@ end
     )
 end
 
-function M.internalModulesEnforcePackageBoundaries()
+function M.internalModulesEnforcePackageBoundaries(): nil
     withProject(
         {
             ["src/library/init.nupp"] = "module library\nexport const answer: integer = 42\n",
@@ -580,7 +581,7 @@ function M.internalModulesEnforcePackageBoundaries()
         function(dir)
             local env = projectEnv(dir)
 
-            local function inspect(source, filename)
+            local function inspect(source: any, filename: any): ...any
                 local parsed = parser.parse(source, filename)
                 testAssert.eq(#parsed.errors, 0, "privacy fixture parses")
                 return check.check(parsed, filename, env)
@@ -608,7 +609,7 @@ function M.internalModulesEnforcePackageBoundaries()
     )
 end
 
-function M.standardLibraryRootsSharePrivateImplementationOnlyWithEachOther()
+function M.standardLibraryRootsSharePrivateImplementationOnlyWithEachOther(): nil
     withProject({["src/app/main.nupp"] = "module app.main\n"}, function(dir)
         local env = projectEnv(dir)
         for _, consumer in ipairs({
@@ -640,7 +641,7 @@ function M.standardLibraryRootsSharePrivateImplementationOnlyWithEachOther()
     end)
 end
 
-function M.theNuppImplementationRootIsInternalAcrossStandardRoots()
+function M.theNuppImplementationRootIsInternalAcrossStandardRoots(): nil
     withProject({["src/app.nupp"] = "module app\n"}, function(dir)
         local env = projectEnv(dir)
         for _, name in ipairs({
@@ -669,7 +670,7 @@ local function consume(...: unpackof nupp.workers.contracts.Submitted(function(s
     end)
 end
 
-function M.bareBundledModuleRootsKeepCanonicalCachedIdentity()
+function M.bareBundledModuleRootsKeepCanonicalCachedIdentity(): nil
     withProject({["src/app.nupp"] = "module app\nexport const api = serde\n"}, function(dir)
         local env = projectEnv(dir)
         assert(not env.ensureProjectIndex(env).declaredModules.serde, "fixture must use the bundled serde root")
@@ -680,14 +681,14 @@ function M.bareBundledModuleRootsKeepCanonicalCachedIdentity()
         -- Run before the VM image is made: its lowering adds statements to
         -- the checked tree, which the core's would then find there.
         local published = program.run(parsed, "app", dir .. "/src/app.nupp")
-        testAssert.eq(published.api, require("serde"), "the cached canonical module instance")
+        testAssert.eq(published.api, loader("serde"), "the cached canonical module instance")
         local image = program.image(parsed, "app", dir .. "/src/app.nupp")
         assert(program.names(image, "serde"), "the bundled root keeps its canonical name")
         assert(not program.names(image, "nupp.serde"), "the retired root is absent")
     end)
 end
 
-function M.targetOutputSourcesStayOutsideTheProjectIndex()
+function M.targetOutputSourcesStayOutsideTheProjectIndex(): nil
     withProject(
         {
             ["main.nupp"] = "module main\nexport const value: integer = 1\n",
@@ -714,7 +715,7 @@ end
 -- output, as copies declaring the compiler's module names. Listed with the
 -- outer project, a copy answered for the module the outer project holds, and
 -- for as long as that build left it there.
-function M.anotherProjectsStagedSourcesStayOutsideTheProjectIndex()
+function M.anotherProjectsStagedSourcesStayOutsideTheProjectIndex(): nil
     withProject(
         {
             ["src/lib/thing.nupp"] = "module lib.thing\nexport const value: integer = 1\n",
@@ -734,7 +735,7 @@ end
 -- A directory below the root that holds its own manifest is another project:
 -- neither the source walk nor the project index takes its files, whether the
 -- project has no include roots or one of them holds the nested project.
-function M.nestedManifestsBoundTheSourceWalk()
+function M.nestedManifestsBoundTheSourceWalk(): nil
     withProject(
         {
             ["main.nupp"] = "module main\nexport const value: integer = 1\n",
@@ -767,7 +768,7 @@ end
 -- An include root is an explicit root: one inside another project is walked as before,
 -- though that project's directory holds a manifest. base-passes: a guard that the
 -- nested-manifest stop still walks an explicit include root, as the base does
-function M.anIncludeRootInsideAnotherProjectIsStillWalked()
+function M.anIncludeRootInsideAnotherProjectIsStillWalked(): nil
     withProject(
         {
             ["model/nupp.lua"] = "return {include = {\"src\"}}\n",
@@ -786,7 +787,7 @@ function M.anIncludeRootInsideAnotherProjectIsStillWalked()
     )
 end
 
-function M.moduleWithChildrenRequiresInitSource()
+function M.moduleWithChildrenRequiresInitSource(): nil
     withProject(
         {
             ["src/package.nupp"] = "module package\nexport const answer: integer = 1\n",
@@ -799,7 +800,7 @@ function M.moduleWithChildrenRequiresInitSource()
     )
 end
 
-function M.privateParentFilesKeepPublicChildrenAndCanonicalTypeOwners()
+function M.privateParentFilesKeepPublicChildrenAndCanonicalTypeOwners(): nil
     withProject(
         {
             ["src/library/model.nupp"] = "@!internal\nmodule library.model\nexport record Token value: integer end\n",
@@ -850,7 +851,7 @@ end
 -- build compiled used to depend on the order each walked the files in, so the
 -- refusal belongs to every file providing the name: whichever of them is checked
 -- says so, whether or not the files spell a `module` line.
-function M.twoFilesProvidingOneModuleAreEachRefused()
+function M.twoFilesProvidingOneModuleAreEachRefused(): nil
     local variants = {
         declared = {"module util\nexport const v: integer = 1\n", "module util\nexport const v: string = \"s\"\n"},
         undeclared = {"export const v: integer = 1\n", "export const v: string = \"s\"\n"},
@@ -871,7 +872,7 @@ function M.twoFilesProvidingOneModuleAreEachRefused()
     end
 end
 
-function M.privacyChangesInvalidateImporters()
+function M.privacyChangesInvalidateImporters(): nil
     withProject(
         {
             ["src/library/init.nupp"] = "module library\nexport const value: integer = 1\n",
@@ -892,7 +893,7 @@ function M.privacyChangesInvalidateImporters()
     )
 end
 
-function M.shippedImplementationModulesAreNotApplicationImports()
+function M.shippedImplementationModulesAreNotApplicationImports(): nil
     withProject({["src/app.nupp"] = "module app\n"}, function(dir)
         local env = projectEnv(dir)
         for _, name in ipairs({
@@ -918,7 +919,7 @@ function M.shippedImplementationModulesAreNotApplicationImports()
     end)
 end
 
-function M.generatedImportPermissionDoesNotSurviveAnOrdinaryOverlay()
+function M.generatedImportPermissionDoesNotSurviveAnOrdinaryOverlay(): nil
     withProject(
         {
             ["src/library/internal.nupp"] = "module library.internal\nexport const value: integer = 1\n",
@@ -939,7 +940,7 @@ function M.generatedImportPermissionDoesNotSurviveAnOrdinaryOverlay()
     )
 end
 
-function M.stagedDeclarationsReuseTheirRegisteredNominalIdentity()
+function M.stagedDeclarationsReuseTheirRegisteredNominalIdentity(): nil
     withProject(
         {
             [
@@ -968,7 +969,7 @@ end
 -- `const m = require("m")` then `m.Outer.Inner` asks m for `Outer` and walks the rest
 -- through what that nests; reading the whole prefix as a module name instead left a
 -- type published inside a record reachable only by importing the record itself.
-function M.nestedTypesResolveThroughARequiredModuleBinding()
+function M.nestedTypesResolveThroughARequiredModuleBinding(): nil
     withProject(
         {
             [
@@ -1020,7 +1021,7 @@ end
 
 -- Two bindings of the same module name the same declarations, and so the same nested
 -- ones, including where the two modules require each other.
-function M.nestedTypesKeepTheirIdentityAcrossACircularRequire()
+function M.nestedTypesKeepTheirIdentityAcrossACircularRequire(): nil
     withProject(
         {
             [
@@ -1066,7 +1067,7 @@ end
 
 -- Builtin-root adoption needs an ordinary Nupp callable table, including a
 -- generic input/result pack. Keep the current global and library untouched.
-function M.aCallableModuleForwardsTheBuiltinAssertContract()
+function M.aCallableModuleForwardsTheBuiltinAssertContract(): nil
     withProject(
         {
             [
@@ -1113,28 +1114,31 @@ export const result = true
             local env = projectEnv(dir)
             local removeLoader = installProject(env)
             local ok, problem = pcall(function()
-                local callable = require("callableprobe")
+                local callable = loader("callableprobe")
                 testAssert.eq(type(callable), "table")
                 testAssert.eq(callable.equal, testAssert.eq, "the existing helper keeps its identity")
-                testAssert.eq(require("callableconsumer").result, true)
+                testAssert.eq(loader("callableconsumer").result, true)
 
-                local function collect(...)
+                local function collect(...): any
                     return {n = select("#", ...), ...}
                 end
 
                 testAssert.deepeq(collect(callable("truthy", nil, 42, nil)), {n = 4, "truthy", nil, 42})
-                local _, originalDefault = pcall(assert, false)
+                -- The builtin itself, untyped, as the wrapped callable stands in for
+                -- it.
+                local builtinAssert: any = assert
+                local _, originalDefault = pcall(builtinAssert, false)
                 local _, wrappedDefault = pcall(callable, false)
                 testAssert.eq(wrappedDefault, originalDefault)
                 for _, message in ipairs({"failure", 17, false, {reason = "error object"}}) do
-                    local originalOk, originalError = pcall(assert, false, message)
+                    local originalOk, originalError = pcall(builtinAssert, false, message)
                     local wrappedOk, wrappedError = pcall(callable, false, message)
                     testAssert.eq(wrappedOk, originalOk)
                     testAssert.eq(wrappedError, originalError, "the builtin owns error routing")
                 end
                 local evaluated = {}
 
-                local function argument(value)
+                local function argument(value: any): any
                     evaluated[#evaluated + 1] = #evaluated + 1
                     return value
                 end
@@ -1156,7 +1160,7 @@ export const result = true
     )
 end
 
-function M.anArrayModuleKeepsMethodsInItsMetatable()
+function M.anArrayModuleKeepsMethodsInItsMetatable(): nil
     withProject(
         {
             [
@@ -1195,18 +1199,18 @@ export const result = true
             local env = projectEnv(dir)
             local removeLoader = installProject(env)
             local ok, problem = pcall(function()
-                local argv = require("argvprobe")
-                testAssert.eq(require("argvprobe"), argv, "the exported array has one module identity")
-                testAssert.eq(require("argvconsumer").result, true)
+                local argv = loader("argvprobe")
+                testAssert.eq(loader("argvprobe"), argv, "the exported array has one module identity")
+                testAssert.eq(loader("argvconsumer").result, true)
                 testAssert.eq(rawget(argv, "parse"), nil)
-                testAssert.eq(argv.parse, getmetatable(argv).__index.parse)
+                testAssert.eq(argv.parse, (getmetatable(argv) as any).__index.parse)
                 testAssert.eq(#argv, 2)
                 local sequential = {}
                 for index, value in ipairs(argv) do
                     sequential[index] = value
                 end
                 testAssert.deepeq(sequential, {"one", "two"})
-                local json = require("testjson")
+                local json = loader("testjson")
                 testAssert.eq(json.encode(argv), json.encode({"one", "two"}), "methods stay out of serialization")
                 argv[0], argv[-1] = "program", "launcher"
                 local raw = {}
@@ -1243,7 +1247,7 @@ local argv: {string} = {"one", "two"}
 export = setmetatable(argv, {__index = methods})
 ]]
 
-function M.anArrayExportPublishesItsMethodTableProviders()
+function M.anArrayExportPublishesItsMethodTableProviders(): nil
     withProject(
         {
             ["src/arrayprovider.nupp"] = ARRAY_PROVIDER,
@@ -1275,12 +1279,12 @@ export const result = true
             local env = projectEnv(dir)
             local removeLoader = installProject(env)
             local ok, problem = pcall(function()
-                local api = require("arrayprovider")
-                testAssert.eq(require("arrayprovider"), api)
-                testAssert.eq(require("arrayconsumer").result, true)
+                local api = loader("arrayprovider")
+                testAssert.eq(loader("arrayprovider"), api)
+                testAssert.eq(loader("arrayconsumer").result, true)
                 testAssert.eq(rawget(api, "NamedRecord"), nil, "the derive provider stays erased")
                 testAssert.eq(rawget(api, "derivedName"), nil)
-                testAssert.eq(api.derivedName, getmetatable(api).__index.derivedName)
+                testAssert.eq(api.derivedName, (getmetatable(api) as any).__index.derivedName)
                 testAssert.eq(api.derivedName(), "derived")
                 testAssert.eq(#api, 2)
                 local raw = {}
@@ -1288,7 +1292,7 @@ export const result = true
                     raw[key] = value
                 end
                 testAssert.deepeq(raw, {"one", "two"})
-                local json = require("testjson")
+                local json = loader("testjson")
                 testAssert.eq(json.encode(api), json.encode({"one", "two"}))
             end)
             removeLoader()
@@ -1300,7 +1304,7 @@ export const result = true
     )
 end
 
-function M.arbitraryMetatablesDoNotPublishAnotherLocalNamespace()
+function M.arbitraryMetatablesDoNotPublishAnotherLocalNamespace(): nil
     for _, change in ipairs({
         {"local argv: {string}", "local argv"},
         {"local argv: {string}", "local argv: table"},
@@ -1314,7 +1318,7 @@ function M.arbitraryMetatablesDoNotPublishAnotherLocalNamespace()
             "local setmetatable = function(value: {string}, _mt: table): {string} return value end\nlocal methods = {}"
         },
     }) do
-        local first, last = assert(ARRAY_PROVIDER:find(change[1], 1, true))
+        local first: any, last: any = assert(ARRAY_PROVIDER:find(change[1], 1, true))
         local source = ARRAY_PROVIDER:sub(1, first - 1) .. change[2] .. ARRAY_PROVIDER:sub(last + 1)
         local parsed = parser.parse(source, "arrayprovider.nupp")
         testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
@@ -1337,7 +1341,7 @@ local record Value end
     end
 end
 
-function M.mergedSpanFacadeKeepsTrustedRangeProofsAndRefusals()
+function M.mergedSpanFacadeKeepsTrustedRangeProofsAndRefusals(): nil
     withProject(
         {
             [
@@ -1383,7 +1387,7 @@ end
             local rangeProof, factoryProof = false, false
             local seen = {}
 
-            local function inspect(node)
+            local function inspect(node: any): any
                 if type(node) ~= "table" or seen[node] then
                     return
                 end
@@ -1409,9 +1413,9 @@ end
             local removeLoader = function()
             end
 
-            local function preload(path)
+            local function preload(path: any): ...any
                 return function()
-                    return require("nupp.runtime.luaload").instance(path, _G)
+                    return loader("nupp.runtime.luaload").instance(path, _G)
                 end
             end
 
@@ -1441,8 +1445,10 @@ return result
                 testAssert.eq(#callerErrors, 0, callerErrors[1] and callerErrors[1].msg)
                 testAssert.eq(program.run(caller, "span-facade-caller", callerPath), 16)
             end)
-            package.loaded["bytes.span"], package.preload["bytes.span"] = oldSpan, preloadSpan
-            package.loaded.main, package.preload.main = oldMain, preloadMain
+            package.loaded["bytes.span"] = oldSpan
+            rawset(package.preload, "bytes.span", preloadSpan)
+            package.loaded.main = oldMain
+            rawset(package.preload, "main", preloadMain)
             removeLoader()
             assert(ok, problem)
             local invalid = parser.parse(
