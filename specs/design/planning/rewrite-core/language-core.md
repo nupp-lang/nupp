@@ -243,6 +243,7 @@ a call through a known type is a direct call.
 | `__len` | `#` | `(self): i64` |
 | `__index` | `x[k]` | `(self, key: K): V`. Real indexing, not a fallback lookup |
 | `__newindex` | `x[k] = v` | `(self, key: K, value: V)` |
+| `__indexmut` | `x[k]` written in place | `(self, key: K): V`, a writable borrow of `self`. [Write tracking](../../../todo/language/write-tracking.md) builds it |
 | `__call` | `x(...)` | Any signature |
 | `__iter` | `for a, b in x` | `(self): I`, where `I` has `__next` |
 | `__next` | Each step of a loop | `(self): (A?, B?)`. The loop ends when the first result is `nil` |

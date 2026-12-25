@@ -124,7 +124,7 @@ the waits its own spec names are met.
 | --- | --- | --- |
 | 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, test-suite-reset, then core-interpreter, incremental-core, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core and is measured by its gates. |
 | 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, nupp-direct-module-exports, os-filesystem, compression, copy-reduction | They do not depend on the route being replaced. |
-| 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports | They wait to be re-pointed at the optimizing tier and the new collector, or are language features, which wait for the throughput gate. |
+| 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait to be re-pointed at the optimizing tier and the new collector, or are language features, which wait for the throughput gate. |
 
 device-track has no stage. Take it whenever someone is free for it.
 
