@@ -234,9 +234,7 @@ inlinemethodtest              | port        | -                     | the checke
 inlinepathtest                | port        | -                     | the checker: The `inline-module-path` lint and the import its fix writes; drop the process starts a direct call can replace
 interfaceimagetest            | port        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 intersectiontest              | port        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
-iofileargumenttest            | merge       | iofilepositionstest   | file handle argument errors, the same subject
 iofilepositionstest           | port        | -                     | the compiler: Receiver and argument positions of real file handles' errors, called as a method and with the receiver written out
-iopathargumenttest            | merge       | iofilepositionstest   | path argument errors, the same subject
 jsonfacadedefaulttest         | port        | -                     | the standard library: Using JSON must not depend on AOT; drop the process starts a direct call can replace
 jsonfastpathtest              | keep        | -                     | the standard library: the typed JSON one-pass encoder and schema decoder answer as the checked writer and reader do
 jsonfuseddifferentialtest     | port        | -                     | the standard library: The AOT fused JSON decoder and the Lunajson provider are two independent readings of the same grammar: one scans with vectors and walks a structural tape, the other is a third-party byte-at-a-time parser Nupp did not write

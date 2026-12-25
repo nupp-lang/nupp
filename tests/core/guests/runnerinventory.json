@@ -177,8 +177,6 @@
     {"suite": "inlinepathtest", "path": "tests/compiler/check/inlinepathtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "interfaceimagetest", "path": "tests/compiler/project/interfaceimagetest.lua", "outcome": "failed", "tests": 33, "passed": 32, "failed": 1, "cause": "fragments run on the VM", "first": "fragmentRuntimeIdentitiesBelongToTheCheckedModule: fragments run on the VM"},
     {"suite": "intersectiontest", "path": "tests/compiler/types/intersectiontest.lua", "outcome": "passed", "tests": 12, "passed": 12, "failed": 0},
-    {"suite": "iofileargumenttest", "path": "tests/iofileargumenttest.lua", "outcome": "passed", "tests": 4, "passed": 4, "failed": 0},
-    {"suite": "iopathargumenttest", "path": "tests/iopathargumenttest.lua", "outcome": "passed", "tests": 2, "passed": 2, "failed": 0},
     {"suite": "jsonfacadedefaulttest", "path": "tests/stdlib/serde/json/jsonfacadedefaulttest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "jsonfuseddifferentialtest", "path": "tests/stdlib/serde/json/jsonfuseddifferentialtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "jsonpolicytest", "path": "tests/stdlib/serde/json/jsonpolicytest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
