@@ -3068,7 +3068,6 @@ local PROCESS_ISOLATED = {
     -- These exercise worker hosting or runner descriptor behavior even when the
     -- operation is built as a source fixture rather than called by the Lua test.
     bundletest = true,
-    comptimetest = true,
     -- The background compiler starts a worker with the code admitted by
     -- this process. Earlier suites can push that request past the limit.
     pegraphstagetest = true,
@@ -3156,7 +3155,6 @@ local SHELLING = {
     projectcrosstest = true,
     projectnativetest = true,
     projecttest = true,
-    projectchecktest = true,
     projectinvalidationtest = true,
     projectctest = true,
     projectbinarytest = true,
@@ -3164,7 +3162,6 @@ local SHELLING = {
     projectaottest = true,
     projectclinktest = true,
     projectgeneratortest = true,
-    projectfilesystemtest = true,
     projectrocktest = true,
     projecttestcommandtest = true,
     projecttasktest = true,
