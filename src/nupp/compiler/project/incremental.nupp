@@ -1087,6 +1087,7 @@ export function new(rootDir: string, opts: table?): Inc
             local other = right[name]
             if not other
                 or definition.comptimeOnly ~= other.comptimeOnly
+                or definition.inlineBody ~= other.inlineBody
                 or not sameDeprecation(definition.deprecated, other.deprecated)
             then
                 return false

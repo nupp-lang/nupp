@@ -3,54 +3,228 @@ What `@inline` promises, checked: every call of the function is inlined where it
 is made, so calling it costs nothing even in the interpreter.
 
 That holds only where the compiler can see every call and the body it expands.
-So an `@inline` function is a `local function` of the file, and is only ever
-called directly by its name. Taking it as a value, which is how it would leave
-the file or be called through something the compiler cannot follow, is refused.
-A body that reaches itself again through `@inline` calls could never be fully
-expanded, so recursion, direct or through other `@inline` functions, is refused
-too, as is a variadic function, whose extra arguments have no expansion, and one
-whose results have no fixed count. A call giving several results is expanded into
-names, so it stands where names or a `return` take them.
+So an `@inline` function is a `local function` or an exported one, and is only ever
+called directly, by its name or through its module. Taking it as a value, to be
+called through something the compiler cannot follow, is refused. A body that reaches
+itself again through `@inline` calls could never be fully expanded, so recursion,
+direct or through other `@inline` functions, is refused too, as is a variadic
+function, whose extra arguments have no expansion, and one whose results have no
+fixed count. A call giving several results is expanded into names, so it stands where
+names or a `return` take them.
+
+An exported function's body is copied into other files, where nothing private to its
+own is in reach. So it reads only its parameters, its own locals, globals, literal
+constants of its file and other exported `@inline` functions. Its definition carries a
+digest of all that is copied (`inlineBody`), which is part of its module's interface:
+editing the body rebuilds every file that calls it, as editing a signature does.
 
 The functions are registered as the walk declares them and judged at the end of
-the file, once every use has been seen. The expansion itself is the partial
-program graph's (`nupp.compiler.vm.inlineexpansion`), which copies the body of a
-function marked `declaredInline` to each call.
+the file, once every use has been seen. The expansion itself is the program graph's
+(`nupp.compiler.vm.inlineexpansion`), which copies the body to each call.
 ]]
 module nupp.compiler.check.inlining
 
+local hash = require("nupp.compiler.hash")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
 
+-- The expressions a constant can stand for in another file.
+const LITERALS: {[string]: boolean} = {number = true, string = true, trueExpr = true, falseExpr = true}
+
 export type Ops = {
     @readonly declared: function(any, any),
+    @readonly imported: function(any),
+    @readonly bound: function(any, string, string),
     @readonly sweep: function(any)
 }
 
 export function install(c: state.Checker): Ops
     local ops = {}
     local declarations: {any} = {}
+    local imports = false
+    c.result.inlineFunctions, c.result.inlineCalls = nil, nil
 
     --- Registers an `@inline` function.
     ---
     --- @param stat the `local function` statement
     --- @param body its function body
     function ops.declared(stat: any, body: any)
-        declarations[#declarations + 1] = {stat = stat, body = body}
+        local name = stat.kind == "funcStmt" and stat.name.base or stat.name
+        declarations[#declarations + 1] = {stat = stat, body = body, name = name, exported = stat.exported == true}
+        if stat.exported and name.definition then
+            name.definition.inlinePending = true
+        end
+    end
+
+    -- The literal each constant of the file is declared as, by its definition.
+    local function literals(root: any): {[any]: any}
+        local found: {[any]: any} = {}
+
+        local function constants(block: any): nil
+            for _, stat in ipairs(block) do
+                if not cst.isToken(stat) and stat.kind == "exportStmt" then
+                    constants(stat)
+                elseif not cst.isToken(stat)
+                    and stat.kind == "localStmt"
+                    and stat.isConst
+                    and #stat.names == 1
+                    and #(stat.exprs or {}) == 1
+                    and LITERALS[stat.exprs[1].kind]
+                then
+                    found[stat.names[1].definition] = stat.exprs[1]
+                elseif not cst.isToken(stat) and stat.kind == "block" then
+                    constants(stat)
+                end
+            end
+        end
+
+        constants(root)
+
+        return found
+    end
+
+    -- Judges what the body of each exported function reads, and gives its
+    -- definition the digest of what a caller in another file copies.
+    local function exportBodies(root: any, functions: {any}, byDefinition: {[any]: any}): nil
+        local constants: any = nil
+        local digests: {[any]: string} = {}
+
+        local function spell(node: any, into: {string}): nil
+            if cst.isToken(node) then
+                into[#into + 1] = node.text or node.kind
+                return
+            end
+            for _, child in ipairs(node) do
+                spell(child, into)
+            end
+        end
+
+        local digest: function(any): string
+        digest = function(declaration: any): string
+            local known = digests[declaration]
+            if known ~= nil then
+                return known
+            end
+            -- A cycle, which was reported, ends here.
+            digests[declaration] = ""
+            local own: {[any]: boolean} = {}
+            local parts: {string} = {}
+            spell(declaration.body, parts)
+
+            local function refuse(at: any, what: string): nil
+                c.diag(
+                    "NUPP2158",
+                    at,
+                    (
+                        "exported @inline function %s reads %s, which its callers cannot"
+                    ):format(declaration.name.text, what),
+                    nil,
+                    {help = "take it as a parameter, or remove @inline"}
+                )
+            end
+
+            local function owned(node: any): nil
+                if cst.isToken(node) then
+                    if node.definition and node.definition.token == node then
+                        own[node.definition] = true
+                    end
+                    return
+                end
+                for _, child in ipairs(node) do
+                    owned(child)
+                end
+            end
+
+            owned(declaration.body)
+
+            local function reads(node: any): nil
+                if cst.isToken(node) then
+                    return
+                end
+                if node.kind == "isExpr" and node.typeTestTarget and node.typeTestTarget.tag == "nominal" then
+                    refuse(node, "a record's type")
+                elseif node.kind == "name" and node.token.definition then
+                    local definition = node.token.definition
+                    local filename = tostring(definition.filename or "")
+                    if own[definition] or filename:sub(1, 5) == "nupp:" then
+                        if node.token.text == "require" then
+                            refuse(node.token, "another module")
+                        end
+                    elseif constants[definition] ~= nil then
+                        node.inlineLiteral = constants[definition]
+                        spell(constants[definition], parts)
+                    elseif byDefinition[definition] ~= nil and byDefinition[definition].exported then
+                        parts[#parts + 1] = digest(byDefinition[definition])
+                    elseif definition.inlineSource ~= nil then
+                        parts[#parts + 1] = tostring(definition.inlineSource.inlineBody)
+                    else
+                        refuse(node.token, node.token.text)
+                    end
+                elseif node.kind == "call" and node.inlineTarget ~= nil then
+                    -- `module.function(...)`: the module's name goes with the call.
+                    parts[#parts + 1] = tostring(node.inlineTarget.inlineBody)
+                    reads(node.args)
+                    return
+                end
+                for _, child in ipairs(node) do
+                    reads(child)
+                end
+            end
+
+            reads(declaration.body)
+            if declaration.body.takenParameters ~= nil then
+                refuse(declaration.name, "the cleanup of a parameter it takes")
+            end
+            digests[declaration] = hash.digest(table.concat(parts, "\0"))
+
+            return digests[declaration] or ""
+        end
+
+        for _, declaration in ipairs(functions) do
+            if declaration.exported and declaration.definition ~= nil then
+                constants = constants or literals(root)
+                declaration.definition.inlineBody = digest(declaration)
+                declaration.definition.inlinePending = nil
+            end
+        end
+    end
+
+    --- Notes that the file reads definition `definition` of another module.
+    ---
+    --- @param definition what the export table holds for the name, if anything
+    function ops.imported(definition: any)
+        if definition and (definition.inlineBody or definition.inlinePending) then
+            imports = true
+        end
+    end
+
+    --- Notes a local a `require` pattern binds to an export.
+    ---
+    --- @param definition the local's definition
+    --- @param moduleName the module required
+    --- @param member the export's name
+    function ops.bound(definition: any, moduleName: string, member: string)
+        local exports = c.env and c.env.resolveModuleExports and c.env.resolveModuleExports(c.env, moduleName) or nil
+        local source = exports and exports.valueDefs and exports.valueDefs[member] or nil
+        ops.imported(source)
+        if definition and source and (source.inlineBody or source.inlinePending) then
+            definition.inlineSource = source
+        end
     end
 
     --- Judges every `@inline` function once the file has been walked.
     ---
     --- @param root the file's tree
     function ops.sweep(root: any)
-        if #declarations == 0 then
+        if #declarations == 0 and not imports then
             return
         end
+        c.result.inlineCalls = true
         -- The inline functions by the definition their name binds.
         local byDefinition: {[any]: any} = {}
         local byBody: {[any]: any} = {}
         for _, declaration in ipairs(declarations) do
-            local name = declaration.stat.name
+            local name = declaration.name
             local definition = name and name.definition or nil
             if definition ~= nil then
                 declaration.definition = definition
@@ -73,7 +247,6 @@ export function install(c: state.Checker): Ops
             local signature = declaration.body.signatureType
             local rets = signature and signature.rets or {}
             local pack = signature and signature.retPack or nil
-            declaration.results = #rets
             local owned = false
             for _, result in ipairs(rets) do
                 owned = owned or result.tag == "affine"
@@ -81,16 +254,34 @@ export function install(c: state.Checker): Ops
             if pack ~= nil and (pack.tail ~= nil or pack.alternatives ~= nil) then
                 c.diag(
                     "NUPP2158",
-                    declaration.stat.name or declaration.stat,
+                    declaration.name or declaration.stat,
                     "an @inline function must return a fixed number of results"
                 )
             elseif #rets > 1 and owned then
                 c.diag(
                     "NUPP2158",
-                    declaration.stat.name or declaration.stat,
+                    declaration.name or declaration.stat,
                     "an @inline function that returns an owned value can return nothing else"
                 )
             end
+        end
+
+        -- The inline function expression `node` names: the token that names it and
+        -- its declaration here, or its definition where another file declares it.
+        local function named(node: any): (any, any, any)
+            local token = node and (node.kind == "name" and node.token or node.kind == "dotIndex" and node.name) or nil
+            local definition = token and token.definition or nil
+            if definition == nil then
+                return nil, nil, nil
+            elseif byDefinition[definition] ~= nil then
+                return token, byDefinition[definition], definition
+            end
+            local source = definition.inlineSource or node.kind == "dotIndex" and definition or nil
+            if source ~= nil and (source.inlineBody or source.inlinePending) then
+                return token, nil, source
+            end
+
+            return nil, nil, nil
         end
 
         -- Whether `node` can take several results from its last expression: the
@@ -98,8 +289,7 @@ export function install(c: state.Checker): Ops
         -- another inline function.
         local function takesSeveral(node: any, holder: any): boolean
             if node.kind == "args" then
-                local target = holder.kind == "call" and holder.obj.kind == "name" and holder.obj.token or nil
-                return target ~= nil and target.definition ~= nil and byDefinition[target.definition] ~= nil
+                return holder.kind == "call" and named(holder.obj) ~= nil
             end
 
             return node.kind == "localStmt" or node.kind == "assignStmt" or node.kind == "returnStmt"
@@ -117,15 +307,18 @@ export function install(c: state.Checker): Ops
             elseif node.exprs ~= nil then
                 last = node.exprs[#node.exprs]
             end
-            local token = last and last.kind == "call" and last.obj.kind == "name" and last.obj.token or nil
-            local target = token and token.definition and byDefinition[token.definition] or nil
-            if target ~= nil and target.results > 1 and not takesSeveral(node, holder) then
+            if last == nil or last.kind ~= "call" then
+                return
+            end
+            local token = named(last.obj)
+            local results = token and last.signatureType and #(last.signatureType.rets or {}) or 0
+            if results > 1 and not takesSeveral(node, holder) then
                 c.diag(
                     "NUPP2158",
                     token,
                     (
                         "@inline function %s gives %d results here, which only names or a return can take"
-                    ):format(token.text, target.results),
+                    ):format(token.text, results),
                     nil,
                     {help = "bind the results to locals first, or write the call in parentheses to keep one"}
                 )
@@ -139,22 +332,31 @@ export function install(c: state.Checker): Ops
                 return
             end
             local entered = byBody[node] or within
-            if node.kind == "name" and node.token and node.token.definition then
-                local target = byDefinition[node.token.definition]
-                if target ~= nil then
-                    if node ~= callee then
-                        c.diag(
-                            "NUPP2158",
-                            node.token,
-                            (
-                                "@inline function %s can only be called by its name, not used as a value"
-                            ):format(node.token.text),
-                            nil,
-                            {help = "call it directly, or remove @inline to pass it around"}
-                        )
-                    elseif entered ~= nil then
-                        entered.calls[#entered.calls + 1] = {target = target, at = node.token}
-                    end
+            local token, target, definition = named(node)
+            if token ~= nil then
+                if node ~= callee then
+                    c.diag(
+                        "NUPP2158",
+                        token,
+                        ("@inline function %s can only be called by its name, not used as a value"):format(token.text),
+                        nil,
+                        {help = "call it directly, or remove @inline to pass it around"}
+                    )
+                elseif target == nil and definition.inlineBody == nil then
+                    c.diag(
+                        "NUPP2158",
+                        token,
+                        (
+                            "@inline function %s is in a module that requires this one, so its body is not known here"
+                        ):format(token.text),
+                        nil,
+                        {help = "move it to a module both can require"}
+                    )
+                elseif target == nil then
+                    holder.inlineTarget = definition
+                end
+                if node == callee and entered ~= nil then
+                    entered.calls[#entered.calls + 1] = {target = target, definition = definition, at = token}
                 end
             end
             judgeResults(node, holder)
@@ -177,7 +379,10 @@ export function install(c: state.Checker): Ops
             end
             visiting[declaration] = true
             for _, edge in ipairs(declaration.calls) do
-                if visiting[edge.target] then
+                if edge.target == nil then
+                    -- Another file's: its own check judged it.
+                    done[edge] = true
+                elseif visiting[edge.target] then
                     if not reported[edge.target] then
                         reported[edge.target] = true
                         c.diag(
@@ -185,7 +390,7 @@ export function install(c: state.Checker): Ops
                             edge.at,
                             (
                                 "@inline function %s reaches itself again, so it can never be fully inlined"
-                            ):format(edge.target.stat.name.text),
+                            ):format(edge.target.name.text),
                             nil,
                             {help = "remove @inline from one function of the cycle"}
                         )
@@ -203,6 +408,8 @@ export function install(c: state.Checker): Ops
                 visit(declaration)
             end
         end
+        exportBodies(root, declarations, byDefinition)
+        c.result.inlineFunctions = declarations
     end
 
     return ops as Ops

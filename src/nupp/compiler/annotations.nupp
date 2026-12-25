@@ -47,6 +47,7 @@ local KNOWN_TARGETS = {
     ["function"] = true,
     ["local-function"] = true,
     ["named-function"] = true,
+    ["exported-function"] = true,
     ["type-declaration"] = true,
     record = true,
     interface = true,
@@ -213,6 +214,9 @@ local function categories(node)
     for name in pairs(fixed or {}) do
         out[name] = true
     end
+    if node and node.exported and out["function"] then
+        out["exported-function"] = true
+    end
     if node and node.kind == "recordDecl" then
         out.declaration = true
         out["type-declaration"] = true
@@ -306,8 +310,8 @@ local BUILTINS = {
         name = "inline",
         arguments = "none",
         builtin = true,
-        targets = {"local-function"},
-        doc = "Inlines every call of a local function where it is made, in the interpreter as well as compiled code.",
+        targets = {"local-function", "exported-function"},
+        doc = "Inlines every call of a local or exported function where it is made, in the interpreter as well as compiled code.",
         docsPath = "docs/learn/language/annotations.md#inline-functions",
     },
     {

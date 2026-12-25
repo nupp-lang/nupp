@@ -271,7 +271,7 @@ outside these annotation forms.
 
 ## Inline functions
 
-`@inline` replaces every call of a local function with the function's body, so
+`@inline` replaces every call of a function with the function's body, so
 the call costs nothing in the interpreter as well as in compiled code:
 
 ```nupp
@@ -292,7 +292,29 @@ Arguments are still evaluated once, in order, before the body runs, and a
 
 The compiler has to see every call, so an `@inline` function can only be called
 by its name. Using it as a value, taking `...`, or reaching itself again through
-other `@inline` functions is an error (`NUPP2158`).
+other `@inline` functions is an error (`NUPP2158`). So is a call that gives several
+results where no names take them, such as inside a table: bind them to locals first.
+Every declared result is given, so one the body leaves out of its `return` is `nil`.
+
+An exported function can be `@inline` too, and is inlined in every file that calls
+it:
+
+```nupp
+module geometry
+
+const HALF = 0.5
+
+@inline
+export function triangle(width: number, height: number): number
+    return width * height * HALF
+end
+```
+
+Its body is copied into other files, so it reads only its parameters, its own
+locals, globals, constants with a literal value and other exported `@inline`
+functions. Editing it recompiles every file that calls it, and an error raised in
+it names the line of the call. In a chunk compiled with `load`, a call of another
+module's `@inline` function is an ordinary call.
 
 ## File-level directives
 

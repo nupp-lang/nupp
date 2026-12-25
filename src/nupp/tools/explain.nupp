@@ -2591,7 +2591,7 @@ ENTRIES[
 ] = {
     code = "NUPP2158",
     summary = "An `@inline` function the compiler cannot inline at every call",
-    rule = "`@inline` promises that every call of a local function is expanded where it is made, so the call costs nothing even in the interpreter. That holds only where every call is visible and the expansion ends: an `@inline` function may only be called directly by its name, never used as a value, which is how it would leave the file or be called through something the compiler cannot follow; it may not reach itself again through `@inline` calls; and it may not take extra arguments with `...`.",
+    rule = "`@inline` promises that every call of a function is expanded where it is made, so the call costs nothing even in the interpreter. That holds only where every call is visible and the expansion ends: an `@inline` function may only be called directly by its name, never used as a value; it may not reach itself again through `@inline` calls; it may not take extra arguments with `...`; and a call of one that gives several results stands where names or a `return` take them. An exported one is copied into the files that call it, so its body may read only its parameters, its own locals, globals, literal constants and other exported `@inline` functions.",
     wrong = "@inline\nlocal function twice(n: number): number\n    return n * 2\nend\n\nlocal apply = twice\nprint(apply(2))\n",
     right = "@inline\nlocal function twice(n: number): number\n    return n * 2\nend\n\nprint(twice(2))\n",
     related = {"NUPP2112"},

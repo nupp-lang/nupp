@@ -25,6 +25,9 @@ local function exportDefinitionFingerprint(exports: any): string
                     #items + 1
                 ] = field .. ":" .. name .. ":" .. stable(deprecated.reason) .. ":" .. stable(deprecated.replacement)
             end
+            if definition.inlineBody then
+                items[#items + 1] = field .. ":" .. name .. ":inline:" .. definition.inlineBody
+            end
             if definition.comptimeOnly then
                 items[#items + 1] = field .. ":" .. name .. ":comptime"
             end
