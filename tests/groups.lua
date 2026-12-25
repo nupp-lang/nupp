@@ -951,7 +951,7 @@ local processes = {
         workerreporttest = "stdout and stderr",
         processnativetest = "signals",
     },
-    ceiling = 171,
+    ceiling = 167,
 }
 
 return groups, {
