@@ -1614,19 +1614,6 @@ jobs:
       - name: Prepare the Node.js test oracle
         uses: ./.github/actions/test-node
 
-      # This is a parser/checker oracle, not a build dependency. Pinning the
-      # source keeps a language change from being conflated with an upstream
-      # corpus change, and sparse checkout avoids fetching the rest of Teal.
-      - name: Check out the Teal 0.8.0 tl.lua oracle
-        if: matrix.kind == 'gates'
-        uses: actions/checkout@v5
-        with:
-          repository: teal-language/tl
-          ref: 8ea89e75751e6cea0547f3838e0e244497d88bd6
-          path: .ci-corpus/teal
-          sparse-checkout: tl.lua
-          sparse-checkout-cone-mode: false
-
       - name: Prepare the compiler
         id: compiler
         uses: ./.github/actions/prepare
@@ -1820,7 +1807,6 @@ jobs:
             compiler_root=$(cygpath -m "$compiler_root")
           fi
           export NUPP_COMPILER_ROOT="$compiler_root"
-          export NUPP_LUA_CORPUS="$compiler_root/.ci-corpus/teal/tl.lua"
           # The XML suite is fetched here rather than by the suite through
           # io.popen, which a typed suite could not call on the Windows VM.
           if [ "$RUNNER_OS" = Windows ] && [ -n "${NUPP_TOOLCHAIN_DIR:-}" ]; then

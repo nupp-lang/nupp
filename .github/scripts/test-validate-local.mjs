@@ -349,7 +349,7 @@ test('Windows worker runs both Win64 cases on the selected bridge', t => {
     mockWindows(p);
     const {install, env, file, read, commit, run, base, plan} = p;
     install('.github/scripts/run-suite-shard.sh', 'echo "$*" >> .git/shards');
-    const head = commit('.ci-corpus/teal/tl.lua', 'tests/compiler/pe/petieruptest.lua');
+    const head = commit('tests/compiler/pe/petieruptest.lua');
     env.NUPP_LOCAL_WIN64_SETUP = file('scripts/setup-win64');
     env.NUPP_LOCAL_TEST_JOBS = '3';
     run(validator, [base, head]);
@@ -388,7 +388,7 @@ case "$*" in
         if [ "$MODE" = skip ]; then echo "2 tests, 1 passed, 1 skipped, 0 failed (10ms)"; exit 0; fi
         echo "2 tests, 2 passed, 0 skipped, 0 failed (10ms)" ;;
 esac`);
-    const fixtures = commit('.ci-corpus/teal/tl.lua');
+    const fixtures = commit();
     const docs = commit('specs/todo/compiler/no-host.md');
     run(validator, [fixtures, docs]);
     const head = commit('tests/compiler/pe/petieruptest.lua');
@@ -438,7 +438,7 @@ else
     fi
     if [ "$FAIL" = "$lane" ]; then exit 1; fi
 fi`);
-    const head = commit('.ci-corpus/teal/tl.lua', 'src/nupp/compiler/example.nupp');
+    const head = commit('src/nupp/compiler/example.nupp');
     const groups = plan(head).windows.filter(leg => leg.shard === 1);
     const gate = groups.findIndex(leg => leg.kind === 'gates');
     assert.ok(gate > 0 && gate < groups.length - 2);
@@ -503,7 +503,7 @@ fi
 if [ "$FAIL" = "$lane" ]; then exit 1; fi
 if [ "$FAIL" = later ] && [ "$(wc -l < "$CALLS")" -gt 2 ]; then exit 1; fi
 if [ "$FAIL" = dirty ] && [ "$lane" = second ]; then echo changed >> .gitignore; fi`);
-    const base = commit('.ci-corpus/teal/tl.lua');
+    const base = commit();
     const head = commit('tests/new case.lua');
     write('.git/history', 'snapshot\n');
     const env = {PRIMARY: file(''), NUPP_LOCAL_TEST_JOBS: '3', NUPP_LOCAL_HISTORY: file('.git/history')};
@@ -614,7 +614,7 @@ cat "$1" > "$CALLS"`);
     install('scripts/core-bridge', ':');
     install('scripts/toolchain', 'echo /unused');
     install('.github/scripts/run-suite-shard.sh', ':');
-    const base = commit('.ci-corpus/teal/tl.lua');
+    const base = commit();
     const head = commit('tests/new case.lua');
     for (const [broken, status] of [['yes', 2], ['no', 0]]) {
         run(validator, [base, head], status, {BROKEN: broken});
@@ -676,7 +676,6 @@ echo selected > .nupp/core-cli/current
 exit "$RESULT"`);
     install('bin/nupp', 'case "$1" in --version|fmt|fixpoint) echo "$1" >> "$CALLS" ;; esac');
     write('tests/tools/packaging/pages-current.test.mjs');
-    write('.ci-corpus/teal/tl.lua', 'corpus');
     write('tests/core/guests/run.lua');
     install('scripts/core-bridge', ':');
     install('scripts/toolchain', 'echo /corpus');

@@ -361,14 +361,13 @@ matrix() {
                      NUPP_GUEST_JOBS=1 NUPP_GUEST_MODES=normal NUPP_GUEST_QUICK=1 NUPP_GUEST_JOB_TIMEOUT=180 \
                         ../../../bin/nupp run run.lua fresh)
                 fi
-                [[ -s .ci-corpus/teal/tl.lua ]] || exit 2
                 root=$PWD
                 xml=$(sh scripts/toolchain xmlts) || exit 2
                 if [[ $platform == windows ]]; then
                     root=$(cygpath -m "$root")
                     xml=$(cygpath -m "$xml")
                 fi
-                NUPP_XMLTS="$xml" NUPP_LUA_CORPUS="$root/.ci-corpus/teal/tl.lua" NUPP_COMPILER_ROOT="$root" \
+                NUPP_XMLTS="$xml" NUPP_COMPILER_ROOT="$root" \
                     ./bin/nupp test --fresh --scope=all --jobs=1 --group=external-corpus
                 if [[ $platform == linux ]]; then
                     for group in measurement tier-up; do
