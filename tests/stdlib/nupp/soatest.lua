@@ -393,6 +393,7 @@ return values:read()["slice"][1]
     testAssert.eq(value, 6.5, "brackets select the column while dot keeps the method")
 end
 
+-- base-passes: CPU functions already retain column field facts.
 function M.functionsRetainSemanticUnitStrideFieldFacts()
     local errors, parsed = compile(
         PRELUDE
