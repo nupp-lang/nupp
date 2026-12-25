@@ -26,19 +26,16 @@ ahead-of-time compilation, SIMD and GPU kernels.
 ## Value ranges
 
 A discount belongs between 0 and 100. Put that range in the parameter type
-and the compiler rejects `salePrice(2500, 101)` at the call site.
+and the compiler rejects `price(2500, 101)` at the call site.
 
 ```nupp
 local type Percent = types.range(integer, 0, 100)
 
-local function salePrice(
-    cents: integer,
-    discount: Percent
-): integer
+local function price(cents: integer, discount: Percent): integer
     return cents * (100 - discount) // 100
 end
 
-print(salePrice(2500, 20))  -- 2000
+print(price(2500, 20))  -- 2000
 ```
 
 See [constrained types](learn/language/types/constrained.md) and
@@ -46,11 +43,11 @@ See [constrained types](learn/language/types/constrained.md) and
 
 ## Resource lifetimes
 
-`readText` owns the file it opens. Leaving the function closes the file,
+`read` owns the file it opens. Leaving the function closes the file,
 even if the read raises an error.
 
 ```nupp
-local function readText(path: string): string
+local function read(path: string): string
     local file = assert(io.open(path, "r"))
     return file:read("*a")
 end
@@ -79,28 +76,6 @@ print(first:await(), second:await())  -- 20  10
 
 See [task scopes](learn/runtime/concurrency/task-scopes.md) and
 [workers](learn/runtime/concurrency/workers.md).
-
-## Numeric kernels
-
-`@aot` checks that a function uses operations available to the
-ahead-of-time compiler. This loop doubles each element of a writable span.
-
-```nupp
-local span = bytes.span
-
-@aot
-local function double(
-    exclusive values: span.WriteSpan<float>
-): nil
-    for index = 1, #values do
-        values[index] = values[index] * 2.0
-    end
-end
-```
-
-See [ahead-of-time compilation](learn/performance/ahead-of-time/index.md),
-[SIMD](learn/performance/ahead-of-time/simd-programming.md) and
-[GPU compute](learn/performance/ahead-of-time/gpu.md).
 
 <!-- /nupp:features -->
 

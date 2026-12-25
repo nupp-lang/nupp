@@ -62,7 +62,6 @@ end
 --- Scans `source` into `tape` and answers the words written, a status (0,
 --- or the decoder's: 1 a full tape, 2 bad UTF-8, 3 a control byte, 4 a
 --- backslash outside a string) and the one-based position that raised it.
-@aot
 local function scan(borrows source: span.Span<uint8>, exclusive tape: span.WriteSpan<uint32>): (uint32, uint32, uint32)
     local scanCursor: uint32 = 0
     local tapeCount: uint32 = 0

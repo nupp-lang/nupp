@@ -200,7 +200,7 @@ anonymous or named, because the value the library holds names the function's
 id:
 
 ```nupp:fragment
-server:onMessage(function(message: string): nil
+server:onmessage(function(message: string): nil
     -- body may be reloaded
 end)
 ```

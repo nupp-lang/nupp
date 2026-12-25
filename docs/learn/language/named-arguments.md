@@ -189,7 +189,7 @@ end
 
 local point = Point(x = 1, y = 2)
 local {x, y as vertical} = point
-const {x as fixedX: number} = point
+const {x as fixedx: number} = point
 ```
 
 `as` names the local; it does not rename the source field. These are shallow

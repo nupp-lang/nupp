@@ -97,7 +97,7 @@ narrows all the way there:
 ```nupp
 local type Mode = "read" | "write"
 
-local function asMode(v: unknown): Mode
+local function asmode(v: unknown): Mode
     if v == "read" or v == "write" then
         return v -- narrowed to Mode
     end
@@ -175,12 +175,12 @@ and a `never` variadic parameter takes no extra arguments at all:
 ```nupp:refused
 local type Bailer = function(msg: string): never
 
-local function noExtras(a: integer, ...: never): integer
+local function noextras(a: integer, ...: never): integer
     return a
 end
 
-noExtras(1) -- fine
-noExtras(1, "oops") -- NUPP2006: argument 2: string is not a never
+noextras(1) -- fine
+noextras(1, "oops") -- NUPP2006: argument 2: string is not a never
 ```
 
 Because it fits anywhere, a `never`-returning call also satisfies a literal

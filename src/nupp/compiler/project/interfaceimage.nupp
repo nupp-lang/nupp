@@ -154,7 +154,7 @@ local function copyDefinition(definition: any): any?
         associated = definition.associated,
         cdefIdentity = definition.cdefIdentity,
         bitWidth = definition.bitWidth,
-        -- An `@aot` function's identity for a native call from another module,
+        -- A `@gpu` function's identity for a native call from another module,
         -- and whether its signature keeps it out of Lua's reach.
         aotNativeOnly = definition.aotNativeOnly,
     }

@@ -10,8 +10,7 @@ mask:
 local array = table.Array
 local span = bytes.span
 
-@aot
-local function countQuotes(borrows source: span.Span<uint8>): uint32
+local function quotes(borrows source: span.Span<uint8>): uint32
     local species = simd.species(array.uint8)
     local found: uint32 = 0
     for at, active in species:over(#source) do
@@ -2351,8 +2350,7 @@ end
 ----------------------------------------------------------------------------
 
 --[[
-Where a kernel runs as ordinary Lua -- under `aot = "off"`, in the retained body
-beside an emitted artifact, in a function that is not `@aot` -- the species
+In scalar execution the species
 `simd.species` returns is the one below, and the code generator routes every
 operator and method whose operand the checker typed as a vector or a mask
 through `simd.lane`. A preferred species is one lane wide, since there are no
@@ -3524,8 +3522,7 @@ end
 --- A kernel with its own scalar loop asks
 --- `simd.vectors` for the species, which is nil where there are none.
 ---
---- The lane count is decided when the enclosing `@aot` function is lowered,
---- once per artifact tier. The argument must be one of the standard
+--- The argument must be one of the standard
 --- witnesses or an alias of one; the checker refuses any other expression.
 --- @export
 simd.species = (function(element: any, lanes: any): any

@@ -907,7 +907,7 @@ record types.Nominal
     privateFields: {[string]: boolean}?
 
     --- A struct holding a vector, a mask, or another such struct: a value that
-    --- exists inside `@aot` functions only, never in storage or in Lua.
+    --- exists inside `@gpu` functions only, never in storage or in Lua.
     nativeOnly: boolean?
 
     --- Canonical module that may access private fields.

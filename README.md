@@ -12,11 +12,11 @@ that can compile hot functions as they run. Nupp also supports
 ```nupp
 local type Percent = types.range(integer, 0, 100)
 
-local function salePrice(cents: integer, discount: Percent): integer
+local function price(cents: integer, discount: Percent): integer
     return cents * (100 - discount) // 100
 end
 
-print(salePrice(2500, 20))  -- 2000
+print(price(2500, 20))  -- 2000
 ```
 
 The [range](docs/learn/language/types/constrained.md) is inclusive.

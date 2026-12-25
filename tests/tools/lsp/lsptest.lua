@@ -1984,20 +1984,20 @@ function M.deprecatedApisReachHoverCompletionAndSemanticTokens()
     assert(semanticAt["2:14"] == 4, "deprecated use has deprecated modifier")
 end
 
--- A built-in annotation like `@aot` has no declaration in the project to jump
+-- A built-in annotation like `@gpu` has no declaration in the project to jump
 -- to, so hover falls back to a one-line blurb and a link to where it is
 -- actually documented, and go-to-definition finds nothing to fabricate. The
 -- same holds for an expression annotation and, one level down, for a built-in
--- annotation's own member (`target` on `@aot`), which has no field declaration
+-- annotation's own member (`value` on `@syntax`), which has no field declaration
 -- either.
 function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition()
     local cases = {
         {
-            name = "aot-demo.nupp",
-            source = "@aot\nlocal function double(x: integer): integer\n    return x * 2\nend\nreturn double\n",
+            name = "gpu-demo.nupp",
+            source = "@gpu\nlocal function double(x: integer): integer\n    return x * 2\nend\nreturn double\n",
             position = {line = 0, character = 2},
-            blurbs = {"ahead-of-time compilation contract"},
-            link = "https://nupp.org/api#annotation-aot",
+            blurbs = {"GPU map kernel"},
+            link = "https://nupp.org/api#annotation-gpu",
         },
         {
             name = "unsafe-expression.nupp",
@@ -2007,12 +2007,11 @@ function M.builtinAnnotationHoverLinksToDocsWithNoFabricatedDefinition()
             link = "https://nupp.org/api#annotation-unsafe",
         },
         {
-            name = "aot-target-demo.nupp",
-            source = '@aot(target = "cpu")\nlocal function double(x: integer): integer\n'
-            .. "    return x * 2\nend\nreturn double\n",
-            position = {line = 0, character = 7},
-            blurbs = {"target:", "execution family"},
-            link = "https://nupp.org/api#annotation-aot",
+            name = "syntax-value-demo.nupp",
+            source = '@syntax(value = "json")\nlocal data = [[{}]]\nreturn data\n',
+            position = {line = 0, character = 10},
+            blurbs = {"value:", "embedded language name"},
+            link = "https://nupp.org/api#annotation-syntax",
         },
     }
     local messages = {{jsonrpc = "2.0", id = 1, method = "initialize", params = {}}}
@@ -5197,7 +5196,7 @@ function M.aDidChangeBurstAppliesTheLastFullText()
     )
 end
 
-function M.artifactDiscoveryNamesAotKernel()
+function M.artifactDiscoveryNamesGpuKernel()
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     local answer = artifactSession(
@@ -5205,7 +5204,7 @@ function M.artifactDiscoveryNamesAotKernel()
         "kernel.nupp",
         [[
 local i32 = require("math.i32")
-@aot
+@gpu
 local function double(value: int32): int32
     return i32.rotateleft(value, 1)
 end

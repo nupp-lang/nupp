@@ -83,6 +83,17 @@ function M.editionTwoSpellsSizedTypesShort()
     testAssert.eq(#errorsOf(src, 1) > 0, true, "and are not names in edition 1")
 end
 
+function M.aTypeThePackageDeclaresWithABuiltinsLongNameIsThatTypeInEditionTwo()
+    local alias = "local type int32 = string\nlocal name: int32 = 'x'\nreturn name\n"
+    testAssert.eq(#withCode(alias, 2, "NUPP2153"), 0, "no short name is offered for the package's own int32")
+    noErrors(alias, 2, "edition 2 reads it as the package's alias")
+    local numbered = "local type number = string\nlocal n: number = 'x'\nreturn n\n"
+    testAssert.eq(#withCode(numbered, 2, "NUPP2152"), 0, "a declared number is no retired number")
+    noErrors(numbered, 2, "and is the package's type")
+    testAssert.eq(#withCode("local small: int32 = 1\nreturn small\n", 2, "NUPP2153"), 1, "the builtin's name is refused")
+    testAssert.eq(#errorsOf(alias, 1) > 0, true, "edition 1 still reads int32 as the builtin")
+end
+
 function M.aLongSizedNameIsRewrittenToItsShortOneInEditionTwo()
     local src = "local small: int32 = 1\nlocal wide: float64 = 0.5\nreturn small, wide\n"
     local found = withCode(src, 2, "NUPP2153")
@@ -261,14 +272,70 @@ function M.libraryPositionsCountFromZeroInEditionTwo()
     testAssert.eq((run("return (\"hello\"):sub(1, 3)\n", 1)), "hel", "edition 1 counts from 1")
 end
 
-function M.aFunctionThatReportsPositionsIsRefusedInEditionTwo()
+function M.findReportsPositionsFromZeroInEditionTwo()
+    local first, last = run("return string.find(\"hello\", \"ll\")\n", 2)
+    testAssert.eq(first, 2, "the match starts at position 2")
+    testAssert.eq(last, 3, "and ends at 3")
+    first, last = run("return string.find(\"hello\", \"ll\")\n", 1)
+    testAssert.eq(first, 3, "edition 1 reports from 1")
+    testAssert.eq(last, 4, "to the last byte")
+    first, last = run("return (\"hello\"):find(\"l\", 3)\n", 2)
+    testAssert.eq(first, 3, "a method's init is a position from 0 too")
+    testAssert.eq(last, 3, "and so is what it reports")
+    local start, finish, key = run("return string.find(\"key=v\", \"(%a+)=\")\n", 2)
+    testAssert.eq(start, 0, "a match at the front starts at 0")
+    testAssert.eq(finish, 3, "its end counts from 0")
+    testAssert.eq(key, "key", "and its captures follow")
+    testAssert.eq(run("return string.find(\"abc\", \"z\")\n", 2), nil, "a miss is nil")
+    local src = "local s = \"hello\"\nlocal from, to = s:find(\"ll\")\nif from and to then\n"
+        .. "    return s:sub(from, to)\nend\nreturn nil\n"
+    testAssert.eq(run(src, 2), "ll", "what find reports is what sub reads")
+    testAssert.eq(run(src, 1), "ll", "in either edition")
+end
+
+function M.ipairsAsAValueCountsFromZeroInEditionTwo()
+    local src = "local a: {i64} = {5, 6}\nlocal step = ipairs(a)\nlocal out: {i64} = {}\nfor i, v in step do\n"
+        .. "    out[#out] = i * 10 + v\nend\nreturn out[0], out[1]\n"
+    local a, b = run(src, 2)
+    testAssert.eq(a, 5, "the iterator starts at position 0")
+    testAssert.eq(b, 16, "and then 1")
+end
+
+function M.unpackMatchAndDecodingCountFromZeroInEditionTwo()
+    local a, b = run("return table.unpack({1, 2, 3}, 1, 2)\n", 2)
+    testAssert.eq(a, 2, "table.unpack's range counts from 0")
+    testAssert.eq(b, 3, "to its last position")
+    a, b = run("return table.unpack({1, 2, 3}, 1, 2)\n", 1)
+    testAssert.eq(a, 1, "edition 1 counts from 1")
+    testAssert.eq(b, 2, "to its last position")
+    testAssert.eq(run("return string.match(\"a1b2\", \"%d\", 2)\n", 2), "2", "match's init is a position")
+    testAssert.eq(run("return string.match(\"a1b2\", \"%d\", 2)\n", 1), "1", "from 1 in edition 1")
+    local codepoint, after = run("return utf8.decodeat(\"A\\u{20AC}\", 1)\n", 2)
+    testAssert.eq(codepoint, 0x20ac, "decodeat reads the scalar at offset 1")
+    testAssert.eq(after, 4, "and reports the offset after it from 0")
+    codepoint, after = run("return utf8.decodeat(\"A\\u{20AC}\", 2)\n", 1)
+    testAssert.eq(codepoint, 0x20ac, "edition 1 reads it at offset 2")
+    testAssert.eq(after, 5, "and reports 5")
+    local before, at = run("local text = require(\"utf8\")\nreturn text.decodebefore(\"A\\u{20AC}\", 4)\n", 2)
+    testAssert.eq(before, 0x20ac, "decodebefore through a local binding of the module")
+    testAssert.eq(at, 1, "reports where the scalar starts, from 0")
+end
+
+function M.aPositionTheLibraryCannotMoveIsRefusedInEditionTwo()
     for _, src in ipairs({
-        "local at = string.find(\"ab\", \"b\")\nreturn at\n",
-        "local at = (\"ab\"):find(\"b\")\nreturn at\n",
-        "local step = ipairs({1})\nreturn step\n",
+        "local at = string.find(\"ab\", \"()b\")\nreturn at\n",
+        "local at = (\"ab\"):find(\"(b)()\")\nreturn at\n",
+        "local at = string.index(\"ab\", \"b\")\nreturn at\n",
     }) do
         testAssert.eq(#withCode(src, 2, "NUPP2156"), 1, "refused\n" .. src)
         testAssert.eq(#withCode(src, 1, "NUPP2156"), 0, "edition 1 reads 1-based positions\n" .. src)
+    end
+    for _, src in ipairs({
+        "local at = string.find(\"a()b\", \"()\", 1, true)\nreturn at\n",
+        "local at = string.find(\"ab\", \"[()]b\")\nreturn at\n",
+        "local at = string.find(\"ab\", \"%(%)b\")\nreturn at\n",
+    }) do
+        testAssert.eq(#withCode(src, 2, "NUPP2156"), 0, "no position capture\n" .. src)
     end
 end
 
@@ -295,16 +362,23 @@ function M.aStringMadeFromBytesIsCheckedInEditionTwo()
         .. "lease:commit(2)\nreturn buffer:tostring()\n"
     testAssert.eq(run(buffered:format(0, 1, 105), 2), "hi", "a buffer of text makes a string")
     local refused = raised(buffered:format(0, 1, 255), 2)
-    testAssert(refused and refused:find("invalid UTF-8", 1, true), "a buffer's bytes are checked as they become a string")
+    testAssert(
+        refused and refused:find("invalid UTF-8", 1, true),
+        "a buffer's bytes are checked as they become a string"
+    )
     testAssert.eq(run(buffered:format(1, 2, 255), 1), "h\255", "edition 1 makes any string of a buffer")
 end
 
 function M.aStringReadFromAFileIsCheckedInEditionTwo()
     local dir = tempProject({["text.txt"] = "caf\195\169\n", ["binary.bin"] = "a\255\n"})
     local text, binary = fs.join(dir, "text.txt"), fs.join(dir, "binary.bin")
+
     local function reading(path, how)
-        return ('local f = assert(io.open(%q, "rb"))\nlocal got = %s\nf:close()\nreturn tostring(got)\n'):format(path, how)
+        return (
+            'local f = assert(io.open(%q, "rb"))\nlocal got = %s\nf:close()\nreturn tostring(got)\n'
+        ):format(path, how)
     end
+
     testAssert.eq(run(reading(text, 'f:read("a")'), 2), "caf\195\169\n", "a file of text reads")
     testAssert.eq(run(reading(binary, 'f:read("a")'), 1), "a\255\n", "edition 1 reads any bytes")
     for _, how in ipairs({'f:read("a")', 'f:read("l", "l")', 'f:lines()()'}) do

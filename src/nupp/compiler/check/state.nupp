@@ -495,10 +495,10 @@ export record Checker
     --- The `@nosuspend` region check, which judges after inference settles.
     nosuspend: any
 
-    --- The `@aot` source subset walk, run on a body once it has been checked.
+    --- The `@gpu` source subset walk, run on a body once it has been checked.
     aot: any
 
-    --- Native-only `@aot` entries: marked at the annotation, refused where Lua
+    --- Native-only `@gpu` entries: marked at the annotation, refused where Lua
     --- would use one.
     nativeOnly: any
 

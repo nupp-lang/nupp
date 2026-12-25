@@ -12,7 +12,7 @@ local gpu = io.gpu
 
 -- Small conformance kernels separate storage binding and scalar-uniform
 -- failures before the full GEMM makes either one look like a zero result.
-@aot(target = "gpu")
+@gpu
 local function copyProbe(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>): nil
     assert2(#output == #input)
     for i = 1, #output do
@@ -20,7 +20,7 @@ local function copyProbe(exclusive output: span.WriteSpan<float>, borrows input:
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function fillProbe(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>, value: float): nil
     assert2(#output == #input)
     for i = 1, #output do
@@ -31,7 +31,7 @@ end
 -- Keep the complete GEMM ABI but avoid its loop and index arithmetic. This
 -- distinguishes missing span metadata or trailing scalar uniforms from a
 -- failure in the matrix body itself.
-@aot(target = "gpu")
+@gpu
 local function abiProbe(
     exclusive output: span.WriteSpan<float>,
     borrows a: span.Span<float>,
@@ -57,7 +57,7 @@ local function abiProbe(
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function loopProbe(
     exclusive output: span.WriteSpan<float>,
     borrows input: span.Span<float>,
@@ -75,7 +75,7 @@ local function loopProbe(
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function fmaProbe(
     exclusive output: span.WriteSpan<float>,
     borrows a: span.Span<float>,
@@ -87,7 +87,7 @@ local function fmaProbe(
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function uintUniformProbe(
     exclusive output: span.WriteSpan<float>,
     borrows input: span.Span<float>,
@@ -103,7 +103,7 @@ local function uintUniformProbe(
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function fixedLoopProbe(exclusive output: span.WriteSpan<float>, borrows input: span.Span<float>): nil
     assert2(#output == #input)
     for i = 1, #output do
@@ -117,7 +117,7 @@ local function fixedLoopProbe(exclusive output: span.WriteSpan<float>, borrows i
     end
 end
 
-@aot(target = "gpu")
+@gpu
 local function gemmNaive(
     exclusive c: span.WriteSpan<float>,
     borrows a: span.Span<float>,
@@ -177,7 +177,7 @@ end
 -- One 16 by 16 output tile per 256-lane workgroup. Each load phase writes one
 -- disjoint shared slot, and the following compute phase reads only indices
 -- whose complete uint32 range the compiler proves lies inside that tile.
-@aot(target = "gpu")
+@gpu
 local function gemmTiled(
     exclusive c: span.WriteSpan<float>,
     borrows a: span.Span<float>,
@@ -333,7 +333,7 @@ end
 -- Dense batched output with independently strided A and B inputs. A zero batch
 -- stride broadcasts one matrix across every batch; transposes are represented
 -- by exchanging the row/inner or inner/column strides.
-@aot(target = "gpu")
+@gpu
 local function gemmBatched(
     exclusive c: span.WriteSpan<float>,
     borrows a: span.Span<float>,

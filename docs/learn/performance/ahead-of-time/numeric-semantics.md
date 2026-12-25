@@ -2,14 +2,12 @@
 order: 634
 ---
 
-# AOT numeric semantics
+# Numeric semantics
 
-AOT arithmetic preserves the observable guarantees of ordinary Nupp unless the
-source opts into a named relaxation. Verification checks the lowered IR before
-any target-specific code is produced.
+The operand types determine the width of an operation. Use an explicit conversion
+to change width and `@relax` to permit a specific floating-point optimization.
 
 ```nupp
-@aot
 local function add(left: float32, right: float32): float32
     return math.f32.add(left, right)
 end
@@ -32,10 +30,7 @@ end
 
 Numeric `for` loops evaluate their start and stop once, in source order, before
 entering the loop. Assigning the visible loop variable does not change the next
-iteration. CPU AOT preserves this behavior for the admitted implicit step of
-one, including signed counter limits, `uint32` bounds and binary64 bounds.
-Explicit steps remain a positioned refusal. A loop whose index is assigned
-must use a separately proved cursor for span access. GPU counted loops retain
+iteration. GPU counted loops retain
 their [narrower signed-int32 contract](gpu.md).
 
 Ordinary `math.min` and `math.max` choose the first operand on ties or
@@ -128,8 +123,7 @@ and narrower -- a value at or above 2^31 does not survive it.
 
 A bitwise operator needs neither. Established `uint32` operands keep their
 unsigned range through `&`, `|`, `~`, `<<`, `>>`, and unary `~`; an exact
-in-range literal can supply the other operand. Ordinary code and `@aot`
-bodies agree, including results with bit 31 set. Established signed or mixed
+in-range literal can supply the other operand. This includes results with bit 31 set. Established signed or mixed
 operands retain the signed `int32` result. Arithmetic right shift remains
 signed. Nothing has to be wrapped back to the width it never left:
 
@@ -218,7 +212,7 @@ earliest position. The predicate reducers `any`, `all` and `count` take a mask
 of the lanes they test beside the mask of the lanes that are active.
 
 A floating-point reducer accumulates in the element its constructor names.
-`orderedSum(initial)` is binary64; `orderedSum(array.float32, initial)` is
+`orderedsum(initial)` is binary64; `orderedsum(array.float32, initial)` is
 binary32 under every contract, rounding after every operation as `math.f32`
 does: an ordered binary32 sum rounds after every lane, a pairwise one at every
 node of the tree, a compensated one keeps its total and its compensation in
@@ -276,7 +270,6 @@ local struct Code
     value: int32
 end
 
-@aot
 local function classify(
     exclusive output: span.WriteSpan<Code>,
     borrows input: span.Span<Code>
@@ -296,11 +289,10 @@ end
 
 A [do expression](../../language/do-expressions.md) may contain locals, branches,
 and supported loops. `yield` supplies its result and exits the nearest value
-block, including through nested loops. `return` exits the AOT function, while
+block, including through nested loops. `return` exits the function, while
 `break` and `continue` keep their authored loop targets.
 
 ```nupp
-@aot
 local function classify(value: number): number
     return do
         if value < 0 then return -1 end

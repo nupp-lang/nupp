@@ -61,6 +61,21 @@ local type Node = cst.Node
 --- @param indexer the indexer being built
 --- @param at the field node a duplicate is reported at
 --- @param which "read" or "write"
+
+--- Whether a scope the checker is in declares a type `name`, which edition 2
+--- reads as that type rather than as a builtin edition 1 spells so.
+local function declaresType(c: any, name: string): boolean
+    local scope = c.scope
+    while scope do
+        if scope.types[name] or (scope.pending and scope.pending[name]) then
+            return true
+        end
+        scope = scope.parent
+    end
+
+    return false
+end
+
 local function setIndexer(
     c: state.Checker,
     indexer: {[string]: any},
@@ -1540,7 +1555,11 @@ export function install(c: state.Checker): nil
             local t, def, lookupErr, moduleName, visibility = editiontypes.builtin(c.edition, name), nil
             if c.edition == 2 then
                 local short = editiontypes.shortName(name)
-                if short then
+                if (short or t == T.number) and declaresType(c, name) then
+                    -- Edition 2 has no builtin of this name, so a type the
+                    -- package declares with it is that type.
+                    t = nil
+                elseif short then
                     c.diag("NUPP2153", base, ("edition 2 spells %s as %s"):format(name, short), {
                         c.edits.fix(("write `%s`"):format(short), c.edits.replaceToken(base, short))
                     })

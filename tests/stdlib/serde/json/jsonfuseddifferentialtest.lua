@@ -9,7 +9,7 @@
 -- decoder, and it states the same contract -- the first error in byte order, and
 -- the one-based position of the byte that raised it.
 --
--- Nothing here builds anything. The `@aot` body runs as ordinary Nupp, which is the
+-- Nothing here builds anything. The decoder runs as ordinary Nupp, which is the
 -- same source and the same answers. Every literal below is ASCII, so a byte sequence
 -- under test is written as an escape and never as itself.
 

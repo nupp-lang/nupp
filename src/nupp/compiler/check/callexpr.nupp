@@ -2169,10 +2169,11 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         end
         local ot = c.infer(receiver)
         if c.edition == 2 then
-            if editionutf8.rewriteMethod(c, node, ot) then
+            -- What a method makes or reports is passed through the function that
+            -- checks it or moves its positions, and the call is typed as one.
+            if editionutf8.rewriteMethod(c, node, ot) or editionindex.rewriteMethod(c, node, ot) then
                 return handlers.call(node as any)
             end
-            editionindex.rewriteMethod(c, node, ot)
         end
         -- `o?.:m()` tolerates a nil receiver and `o:m?.()` a nil method; either check
         -- makes the whole call optional, and both drop the nil they check for before

@@ -21,9 +21,9 @@ end
 local type Decode = function(string): Ast & function({Token}): Ast
 
 local decode: Decode = nil as any
-local fromText: Ast = decode("name")
-local fromTokens: Ast = decode({Token(kind = "name")})
-return fromText, fromTokens
+local fromtext: Ast = decode("name")
+local fromtokens: Ast = decode({Token(kind = "name")})
+return fromtext, fromtokens
 ```
 
 Selection is exact: the call is an error unless exactly one entry accepts it.
@@ -98,28 +98,28 @@ local record Ast
     source: string
 end
 
-local function parseText(text: string): Ast
+local function parsetext(text: string): Ast
     return Ast(source = text)
 end
 
-local function parseTokens(tokens: {Token}): Ast
+local function parsetokens(tokens: {Token}): Ast
     return Ast(source = tokens[1].kind)
 end
 
 local record Decoder
     function decode(self, text: string): Ast
-        return parseText(text)
+        return parsetext(text)
     end
 
     function decode(self, tokens: {Token}): Ast
-        return parseTokens(tokens)
+        return parsetokens(tokens)
     end
 end
 
 local decoder = Decoder()
-local textAst = decoder:decode("name")
-local tokenAst = decoder:decode({Token(kind = "name")})
-return textAst, tokenAst
+local textast = decoder:decode("name")
+local tokenast = decoder:decode({Token(kind = "name")})
+return textast, tokenast
 ```
 
 The visible type of `decode` is an intersection of its callable signatures. The
@@ -163,10 +163,10 @@ local record Decoder
 end
 
 local decoder = Decoder()
-local fromText: function(string): string = function(text: string): string
+local fromtext: function(string): string = function(text: string): string
     return decoder:decode(text)
 end
-return fromText("ready")
+return fromtext("ready")
 ```
 
 The adapter is explicit about which parameter pack it exposes and remains an
@@ -431,9 +431,9 @@ local record Value
     end
 end
 
-local fromNumber = Value(42)
-local fromText = Value("ready")
-return fromNumber.text, fromText.text
+local fromnumber = Value(42)
+local fromtext = Value("ready")
+return fromnumber.text, fromtext.text
 ```
 
 `Value(...)` applies the same exact-one rule and directly invokes the
@@ -476,14 +476,14 @@ end
 
 local decoder = Decoder()
 
-local function decodeDynamic(input: any): Ast
+local function decodedynamic(input: any): Ast
     if type(input) == "string" then
         return decoder:decode(input as string)
     end
     return decoder:decode(input as {Token})
 end
 
-return decodeDynamic("ready")
+return decodedynamic("ready")
 ```
 
 That dispatcher exists because the program asked for a dynamic facade. Typed

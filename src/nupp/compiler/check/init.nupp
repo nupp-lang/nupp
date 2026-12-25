@@ -844,7 +844,7 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCa
             then
                 publish(S.field(view, field, "name").text, S.field(view, field, "value"))
                 -- A member that is a declared name publishes a definition of its
-                -- own, at the key, carrying the facts an `@aot` declaration has for
+                -- own, at the key, carrying the facts a `@gpu` declaration has for
                 -- a native call from another module. The key is a name apart from
                 -- the local's: `return {hi = greet}` exports `hi`, so an importer's
                 -- member access refers to the key, not to the declaration, and a
@@ -1264,7 +1264,7 @@ function checkMod.check(
     c.unused = unused.install(c)
     c.discard = discard.install(c)
     c.nosuspend = nosuspendMod.install(c)
-    -- The source subset an `@aot` body may be. See nupp.compiler.check.aot.
+    -- The source subset a `@gpu` body may be. See nupp.compiler.check.aot.
     c.aot = aotMod.install(c)
     c.effectRegions = effectregionsMod.install(c)
     c.typeFunctionEvaluator = function(helper, arguments, helpers)

@@ -110,7 +110,7 @@ end
 --- it to the platform loader. That is what makes the output tree relocatable:
 --- the path the build wrote is either absolute, which ships a program that runs
 --- on one machine, or relative to where the build ran, which ships one that runs
---- from one directory. `@aot` code has been named this way since it existed; the
+--- from one directory. Native code has been named this way since it existed; the
 --- mechanism was always general and a C dependency's library is the other thing
 --- a build produces and ships.
 ---
