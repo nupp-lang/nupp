@@ -24,9 +24,11 @@ and an owned or unboxed placement, which the lowering does not write yet.
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
 
---- An object the typed interpreter builds: the `NEW` opcode and class that
---- place it, and its reference and raw word counts.
+--- An object the typed interpreter builds: its record's declaration key, the
+--- `NEW` opcode and class that place it, and its reference and raw word
+--- counts.
 export record Object
+    type: string
     opcode: string
     class: string
     refs: integer
@@ -79,6 +81,7 @@ local function layout(made: constructionsites.Construction): Object?
     end
 
     return Object(
+        type = made.key,
         opcode = proof.opcode as string,
         class = proof.class,
         refs = refs,

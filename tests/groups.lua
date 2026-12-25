@@ -200,7 +200,7 @@ stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelisting
 docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest bytecodeverifytest
-framerootstest placementtest typedrecordstest unwindtest instantiationstest
+framerootstest placementtest typedrecordstest typedsectionstest unwindtest instantiationstest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"

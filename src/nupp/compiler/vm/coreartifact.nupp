@@ -8,6 +8,7 @@ module nupp.compiler.vm.coreartifact
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local sections = require("nupp.compiler.vm.typedsections")
 -- The constant-word tag of a v8 string constant; the payload is its offset.
 local STRING_CONSTANT = 0x7ffe000000000000
 -- A wide integer constant (past the 48-bit immediate) over its eight bytes'
@@ -49,7 +50,11 @@ export const constants = {
     MAGIC = 0x0001007070754E1B,
     RELOCATE_FUNCTION = 1,
     RELOCATE_MODULE = 2,
-    RELOCATION_SHIFT = 48
+    RELOCATION_SHIFT = 48,
+    TYPED_HEADER_WORDS = sections.constants.TYPED_HEADER_WORDS,
+    TYPE_WORDS = sections.constants.TYPE_WORDS,
+    TYPED_ROW_WORDS = sections.constants.TYPED_ROW_WORDS,
+    TYPE_RECORD = sections.constants.TYPE_RECORD
 }
 
 -- The flag a call's diagnostic carries for the kind of name it gives the
@@ -143,6 +148,29 @@ export const fields = {
         "diagnostics",
         "diagnosticCount",
         "identities"
+    },
+    DescriptorV5 = {
+        "version",
+        "bytes",
+        "ownerCount",
+        "entry",
+        "records",
+        "signatures",
+        "signatureCount",
+        "contracts",
+        "contractCount",
+        "targets",
+        "instanceBound",
+        "frameDepth",
+        "dispatch",
+        "handlerCount",
+        "moduleCount",
+        "modules",
+        "format",
+        "diagnostics",
+        "diagnosticCount",
+        "identities",
+        "typed"
     },
     CallDiagnostic = {"method", "name", "forward"},
     Function = {
@@ -306,6 +334,12 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     if identities then
         descriptorName = "DescriptorV4"
     end
+    -- One with typed functions carries the typed image's tables too.
+    local typedBlock = sections.block(code.functions)
+    if typedBlock ~= nil then
+        assert(identities, "typed functions need their identities")
+        descriptorName = "DescriptorV5"
+    end
     local cursor = layouts[descriptorName].size
     local recordOffset = cursor
     cursor += #records * layouts.Function.size
@@ -320,6 +354,10 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     local identityOffset = cursor
     if identities then
         cursor += #records * constants.IDENTITY_WORDS * WORD_BYTES
+    end
+    local typedOffset = cursor
+    if typedBlock ~= nil then
+        cursor += #typedBlock.words * WORD_BYTES
     end
     local targetOffset = cursor
     cursor += #records * 8
@@ -409,6 +447,16 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
                     stringOrder[#stringOrder + 1] = text
                     cursor += 8 + ((#text + 8) // 8) * 8
                 end
+            end
+        end
+    end
+    if typedBlock ~= nil then
+        for _, named in ipairs(typedBlock.strings) do
+            local text = named.text
+            if stringOffsets[text] == nil then
+                stringOffsets[text] = cursor
+                stringOrder[#stringOrder + 1] = text
+                cursor += 8 + ((#text + 8) // 8) * 8
             end
         end
     end
@@ -506,6 +554,9 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     end
     if identities then
         descriptor.identities = identityOffset
+    end
+    if typedBlock ~= nil then
+        descriptor.typed = typedOffset
     end
     record(descriptorName, 0, descriptor)
     local scalars = {["true"] = constants.TRUE, ["false"] = constants.FALSE, ["nil"] = constants.NIL}
@@ -640,6 +691,20 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
             end
         end
         run(identityOffset, words)
+    end
+    if typedBlock ~= nil then
+        -- The block's offsets count from the artifact's start.
+        local words: {int64} = {}
+        for index, value in ipairs(typedBlock.words) do
+            words[index] = value
+        end
+        for _, at in ipairs(typedBlock.offsets) do
+            words[at] = (words[at] + typedOffset) as integer
+        end
+        for _, named in ipairs(typedBlock.strings) do
+            words[named.at] = STRING_CONSTANT | assert(stringOffsets[named.text])
+        end
+        run(typedOffset, words)
     end
     if version >= 8 then
         local raised: {int64} = {#raiseList}

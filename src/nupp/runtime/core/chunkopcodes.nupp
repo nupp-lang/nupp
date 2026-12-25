@@ -20,6 +20,10 @@ export const KNOWN: uint64 = 8192ULL
 export const INTEGER_REGISTERS: uint64 = 16ULL
 export const FLOAT_REGISTERS: uint64 = 24ULL
 export const VECTOR_REGISTERS: uint64 = 32ULL
+-- The kind of typed pool entry a typed opcode's signed word names, by its
+-- code from this bit; 0 for none.
+export const POOL_SHIFT: uint64 = 40ULL
+export const POOL_MASK: uint64 = 7ULL
 
 -- The encoded capacities a raw chunk is admitted against: the slots a
 -- register operand may name, the arguments a call stages after its
@@ -197,21 +201,21 @@ export function shape(op: uint64): uint64
     elseif op == SET_IDX then
         return 0x300EULL
     elseif op == 61ULL then -- TYPED_CALL
-        return 0x3202ULL
+        return 0x50000003002ULL
     elseif op == 62ULL then -- TYPED_CALLIMPORT
-        return 0x3202ULL
+        return 0x50000003002ULL
     elseif op == 63ULL then -- TYPED_CALLF
         return 0x3002ULL
     elseif op == 64ULL then -- TYPED_CALLI
         return 0x3002ULL
     elseif op == 65ULL then -- TYPED_CALLC
-        return 0x3202ULL
+        return 0x60000003002ULL
     elseif op == 66ULL then -- TYPED_PANIC
         return 0x2002ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
-        return 0x23204ULL
+        return 0x40000023004ULL
     elseif op == 68ULL then -- TYPED_ANYCAST_F64
-        return 0x2003204ULL
+        return 0x40002003004ULL
     elseif op == 69ULL then -- TYPED_LOADF_I64
         return 0x23004ULL
     elseif op == 70ULL then -- TYPED_LOADF_F64
@@ -271,9 +275,9 @@ export function shape(op: uint64): uint64
     elseif op == 97ULL then -- TYPED_SPANSET_V_CITED
         return 0x4300AULL
     elseif op == 98ULL then -- TYPED_NEW_FRAME
-        return 0x3202ULL
+        return 0x40000003002ULL
     elseif op == 99ULL then -- TYPED_NEW_REGION
-        return 0x3202ULL
+        return 0x40000003002ULL
     elseif op == NEW_CLOSURE then
         return 0x3106ULL
     elseif op == NEW_CELL then
@@ -285,9 +289,9 @@ export function shape(op: uint64): uint64
     elseif op == GET_UPVAL then
         return 0x3002ULL
     elseif op == 105ULL then -- TYPED_NEW_OWNED
-        return 0x3202ULL
+        return 0x40000003002ULL
     elseif op == 106ULL then -- TYPED_NEW_GC
-        return 0x3202ULL
+        return 0x40000003002ULL
     elseif op == 107ULL then -- TYPED_REGION_OPEN
         return 0x23000ULL
     elseif op == 108ULL then -- TYPED_REGION_CLOSE

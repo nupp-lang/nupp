@@ -4512,7 +4512,7 @@ end
 -- The constructions a graph's build made, by the final id of each value
 -- (`finalIds`), with the record's fields and the proof placement gives the
 -- site in checked program `p`. A value two constructions made, or a
--- construction of anything but a record, keeps none.
+-- construction of anything but a record with a run-time key, keeps none.
 local function madeBy(
     p: any,
     constructions: {[integer]: any},
@@ -4527,12 +4527,19 @@ local function madeBy(
     for value, node in pairs(constructions) do
         local t = node.inferredType
         local proof = proofs[node]
-        if proof ~= nil and t ~= nil and t.tag == "nominal" and t.declKind == "record" then
+        local declared = t ~= nil and t.tag == "nominal" and t.declKind == "record" and (t.origin or t) or nil
+        local key = declared ~= nil and declared.runtimeDeclarationKey or nil
+        if proof ~= nil and key ~= nil then
             local fields: {constructionsites.Field} = {}
             for _, name in ipairs(t.fieldOrder or {}) do
                 fields[#fields + 1] = constructionsites.Field(name = name, kind = fieldWord(t.byname[name]))
             end
-            local made = constructionsites.Construction(name = t.name, fields = fields, proof = proof)
+            local made = constructionsites.Construction(
+                name = t.name,
+                key = key as string,
+                fields = fields,
+                proof = proof
+            )
             for _, id in ipairs(finalIds(value)) do
                 if out[id] ~= nil then
                     disputed[id] = true

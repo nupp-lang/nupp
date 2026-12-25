@@ -1200,6 +1200,81 @@ export function base(c: voidptr, id: uint64): uint64
     return native.load64(native.pointer(bases), native.index(id * 8ULL))
 end
 
+-- The typed block of the validated artifact at `d`, or zero when it carries
+-- none.
+export function descriptorTyped(d: voidptr): uint64
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
+        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV5>()
+    then
+        return 0ULL
+    end
+
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV5>("typed"))
+end
+
+-- The typed rows by function id of the validated artifact at `d`, or zero
+-- when it carries none.
+export function descriptorTypedRows(d: voidptr): uint64
+    local block = descriptorTyped(d)
+    if block == 0ULL then
+        return 0ULL
+    end
+    local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))
+    local types = native.load64(native.pointer(block), native.index(TYPED_TYPES * 8ULL))
+
+    return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + types * TYPE_WORDS) * 8ULL
+end
+
+-- The program's typed rows by function id, or zero when it carries none.
+export function typedRows(c: voidptr): uint64
+    local rows = native.load64(c, native.fieldOffset<Catalog>("typed"))
+    if rows ~= 0ULL then
+        return rows
+    end
+
+    return descriptorTypedRows(native.loadPointer(c, native.fieldOffset<Catalog>("data")))
+end
+
+-- Word `part` (TYPED_POOL, TYPED_POOL_COUNT or TYPED_LAYOUT) of function
+-- `id`'s typed row, its offsets from `base(c, id)`. 0 when the program
+-- carries no typed rows.
+export function typedWord(c: voidptr, id: uint64, part: uint64): uint64
+    local rows = typedRows(c)
+    if rows == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(rows), native.index((id * TYPED_ROW_WORDS + part) * 8ULL))
+end
+
+-- The address of entry `index` of function `id`'s typed pool, whose words
+-- are its kind and its value, or zero past the pool's end.
+export function poolEntry(c: voidptr, id: uint64, index: uint64): uint64
+    if index >= typedWord(c, id, TYPED_POOL_COUNT) then
+        return 0ULL
+    end
+
+    return base(c, id) + typedWord(c, id, TYPED_POOL) + index * POOL_ENTRY_WORDS * 8ULL
+end
+
+-- The address of the C signature row a typed pool entry of function `id`
+-- names by `csig`. Its table is the one of the artifact that holds the
+-- function, so a loaded chunk's ids are its own.
+export function csigRow(c: voidptr, id: uint64, csig: uint64): uint64
+    local block = descriptorTyped(native.pointer(base(c, id)))
+
+    return block + (TYPED_HEADER_WORDS + csig * CSIG_WORDS) * 8ULL
+end
+
+-- The address of the type row a typed pool entry of function `id` names by
+-- `typeId`, in the same artifact's table.
+export function typeRow(c: voidptr, id: uint64, typeId: uint64): uint64
+    local block = descriptorTyped(native.pointer(base(c, id)))
+    local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))
+
+    return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + typeId * TYPE_WORDS) * 8ULL
+end
+
 -- Fills fresh `info` and `plan` for function `id` from its record at
 -- `record`, whose code is at `code` and whose signature takes `nparams`.
 -- Answers 1, or 0 when the plan refuses the function.

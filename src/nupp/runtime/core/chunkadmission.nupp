@@ -201,12 +201,30 @@ local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
     return true
 end
 
--- Whether the operands `shape` marks fit a function of `size` instructions,
--- `nv` values, `nk` constants and the integers, floats and vectors `counts`
--- holds (16 bits each, the integers lowest): registers, constants, branch
--- targets and modules.
+-- Whether signed word `index` names an entry of kind `kind` in function
+-- `owner`'s typed pool. A program without typed sections has no pool, so it
+-- names none.
+local function pooled(d: voidptr, owner: uint64, index: uint64, kind: uint64): boolean
+    local rows = catalog.descriptorTypedRows(d)
+    if rows == 0ULL then
+        return false
+    end
+    local row = native.offset(native.pointer(rows), native.index(owner * catalog.TYPED_ROW_WORDS * WORD))
+    if index >= native.load64(row, native.index(catalog.TYPED_POOL_COUNT * WORD)) then
+        return false
+    end
+    local entry = native.load64(row, native.index(catalog.TYPED_POOL * WORD)) + index * catalog.POOL_ENTRY_WORDS * WORD
+
+    return native.load64(d, native.index(entry)) == kind
+end
+
+-- Whether the operands `shape` marks fit function `owner` of `size`
+-- instructions, `nv` values, `nk` constants and the integers, floats and
+-- vectors `counts` holds (16 bits each, the integers lowest): registers,
+-- constants, typed pool entries, branch targets and modules.
 local function operands(
     d: voidptr,
+    owner: uint64,
     at: uint64,
     pc: uint64,
     size: uint64,
@@ -234,6 +252,10 @@ local function operands(
         or shape & opcodes.CONSTANT_OPERAND ~= 0ULL and signedAt(d, at) >= nk
         or shape & opcodes.BRANCH_OPERAND ~= 0ULL and not lands(signedAt(d, at), pc, size)
     then
+        return false
+    end
+    local pool = (shape >> opcodes.POOL_SHIFT) & opcodes.POOL_MASK
+    if pool ~= 0ULL and not pooled(d, owner, signedAt(d, at), pool) then
         return false
     end
     if shape & opcodes.MODULE_OPERAND ~= 0ULL then
@@ -312,7 +334,7 @@ local function scan(
             if shape == 0ULL
                 or relocated
                 and (next >= count or not relocates(native.load64(words, native.index(next * WORD)), shape, at))
-                or not operands(d, at, pc, size, nv, counts, nk, shape)
+                or not operands(d, owner, at, pc, size, nv, counts, nk, shape)
                 or not windows(d, op, at, nv)
             then
                 return 0ULL

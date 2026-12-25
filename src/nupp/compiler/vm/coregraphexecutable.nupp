@@ -12,6 +12,7 @@ local coretyping = require("nupp.compiler.vm.coretyping")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
+local sections = require("nupp.compiler.vm.typedsections")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
@@ -737,6 +738,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local staged = stagedSlots(g, catalog, callBase, typedClass)
     local instructions, positions, starts, patches, calls = {}, {}, {}, {}, {}
     local constants = copy(g.constants)
+    -- What its typed instructions name, beside today's constants.
+    local pool: {sections.Entry} = {}
 
     local function integerConstant(value: integer): integer
         local text = imagebytes.widetextbytes(tostring(value))
@@ -853,7 +856,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         local scratchRegister = integer and intScratch or floatScratch
         local raw = integer and "i" or "f"
         if access.kind == "new" then
-            emit({object.opcode, physical(dst as integer), object.refs, object.raws, 0}, position)
+            local type = sections.recordType(pool, object.type)
+            emit({object.opcode, physical(dst as integer), object.refs, object.raws, type}, position)
         elseif access.kind == "store" then
             local class = "." .. object.class:upper()
             local from = args[3]
@@ -1458,7 +1462,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         requires = requires,
         anyModule = anyModule,
         lands = lands or checks and keeps,
-        closureCount = closureCount
+        closureCount = closureCount,
+        typed = typedValues
+        and sections.Sections(pool = pool, layout = sections.layout(highest + 1, intCount, floatCount))
+        or nil
     }
 end
 
@@ -1756,6 +1763,9 @@ local function described(result: any, catalog: any): nil
         end
         if owner ~= nil then
             fn.digest, fn.symbol = digests[owner.scope.name] or "", keys[owner] or ""
+        end
+        if fn.typed ~= nil then
+            sections.identify(fn.typed as sections.Sections, digests)
         end
     end
 end
