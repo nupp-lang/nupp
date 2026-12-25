@@ -1346,6 +1346,1172 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = ""
+    },
+    {
+        name = "MOV.X",
+        constant = "MOV_X",
+        number = 110,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SPLAT.I8X16",
+        constant = "SPLAT_I8X16",
+        number = 111,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SPLAT.I16X8",
+        constant = "SPLAT_I16X8",
+        number = 112,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SPLAT.I32X4",
+        constant = "SPLAT_I32X4",
+        number = 113,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SPLAT.I64X2",
+        constant = "SPLAT_I64X2",
+        number = 114,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SPLAT.F32X4",
+        constant = "SPLAT_F32X4",
+        number = 115,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "f", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SPLAT.F64X2",
+        constant = "SPLAT_F64X2",
+        number = 116,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "f", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "INSERT.I8X16",
+        constant = "INSERT_I8X16",
+        number = 117,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "INSERT.I16X8",
+        constant = "INSERT_I16X8",
+        number = 118,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "INSERT.I32X4",
+        constant = "INSERT_I32X4",
+        number = 119,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "INSERT.I64X2",
+        constant = "INSERT_I64X2",
+        number = 120,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "INSERT.F32X4",
+        constant = "INSERT_F32X4",
+        number = 121,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "f", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "INSERT.F64X2",
+        constant = "INSERT_F64X2",
+        number = 122,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "f", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LANE.I8X16",
+        constant = "LANE_I8X16",
+        number = 123,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LANE.I16X8",
+        constant = "LANE_I16X8",
+        number = 124,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LANE.I32X4",
+        constant = "LANE_I32X4",
+        number = 125,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LANE.I64X2",
+        constant = "LANE_I64X2",
+        number = 126,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LANE.F32X4",
+        constant = "LANE_F32X4",
+        number = 127,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LANE.F64X2",
+        constant = "LANE_F64X2",
+        number = 128,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "EQ.I8X16",
+        constant = "EQ_I8X16",
+        number = 129,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "EQ.I16X8",
+        constant = "EQ_I16X8",
+        number = 130,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "EQ.I32X4",
+        constant = "EQ_I32X4",
+        number = 131,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "EQ.I64X2",
+        constant = "EQ_I64X2",
+        number = 132,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "EQ.F32X4",
+        constant = "EQ_F32X4",
+        number = 133,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "EQ.F64X2",
+        constant = "EQ_F64X2",
+        number = 134,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LT.I8X16",
+        constant = "LT_I8X16",
+        number = 135,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LT.I16X8",
+        constant = "LT_I16X8",
+        number = 136,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LT.I32X4",
+        constant = "LT_I32X4",
+        number = 137,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LT.I64X2",
+        constant = "LT_I64X2",
+        number = 138,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LT.F32X4",
+        constant = "LT_F32X4",
+        number = 139,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LT.F64X2",
+        constant = "LT_F64X2",
+        number = 140,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "AND.X",
+        constant = "AND_X",
+        number = 141,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "OR.X",
+        constant = "OR_X",
+        number = 142,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "XOR.X",
+        constant = "XOR_X",
+        number = 143,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ANDN.X",
+        constant = "ANDN_X",
+        number = 144,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MASK.I8X16",
+        constant = "MASK_I8X16",
+        number = 145,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MASK.I16X8",
+        constant = "MASK_I16X8",
+        number = 146,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MASK.I32X4",
+        constant = "MASK_I32X4",
+        number = 147,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MASK.I64X2",
+        constant = "MASK_I64X2",
+        number = 148,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MASK.F32X4",
+        constant = "MASK_F32X4",
+        number = 149,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MASK.F64X2",
+        constant = "MASK_F64X2",
+        number = 150,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SHUFFLE.I8X16",
+        constant = "SHUFFLE_I8X16",
+        number = 151,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ADD.I8X16",
+        constant = "ADD_I8X16",
+        number = 152,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ADD.I16X8",
+        constant = "ADD_I16X8",
+        number = 153,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ADD.I32X4",
+        constant = "ADD_I32X4",
+        number = 154,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ADD.I64X2",
+        constant = "ADD_I64X2",
+        number = 155,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ADD.F32X4",
+        constant = "ADD_F32X4",
+        number = 156,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ADD.F64X2",
+        constant = "ADD_F64X2",
+        number = 157,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SUB.I8X16",
+        constant = "SUB_I8X16",
+        number = 158,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SUB.I16X8",
+        constant = "SUB_I16X8",
+        number = 159,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SUB.I32X4",
+        constant = "SUB_I32X4",
+        number = 160,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SUB.I64X2",
+        constant = "SUB_I64X2",
+        number = 161,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SUB.F32X4",
+        constant = "SUB_F32X4",
+        number = 162,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SUB.F64X2",
+        constant = "SUB_F64X2",
+        number = 163,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MUL.I8X16",
+        constant = "MUL_I8X16",
+        number = 164,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MUL.I16X8",
+        constant = "MUL_I16X8",
+        number = 165,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MUL.I32X4",
+        constant = "MUL_I32X4",
+        number = 166,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MUL.I64X2",
+        constant = "MUL_I64X2",
+        number = 167,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MUL.F32X4",
+        constant = "MUL_F32X4",
+        number = 168,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MUL.F64X2",
+        constant = "MUL_F64X2",
+        number = 169,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "WADD.I8X16",
+        constant = "WADD_I8X16",
+        number = 170,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "WADD.I16X8",
+        constant = "WADD_I16X8",
+        number = 171,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "WADD.I32X4",
+        constant = "WADD_I32X4",
+        number = 172,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "WADD.I64X2",
+        constant = "WADD_I64X2",
+        number = 173,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "DIV.F32X4",
+        constant = "DIV_F32X4",
+        number = 174,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "DIV.F64X2",
+        constant = "DIV_F64X2",
+        number = 175,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "x", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1},
+            {class = "x", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "REDUCE.I8X16.ADD",
+        constant = "REDUCE_I8X16_ADD",
+        number = 176,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "REDUCE.I16X8.ADD",
+        constant = "REDUCE_I16X8_ADD",
+        number = 177,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "REDUCE.I32X4.ADD",
+        constant = "REDUCE_I32X4_ADD",
+        number = 178,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "REDUCE.I64X2.ADD",
+        constant = "REDUCE_I64X2_ADD",
+        number = 179,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "REDUCE.F32X4.ADD",
+        constant = "REDUCE_F32X4_ADD",
+        number = 180,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "REDUCE.F64X2.ADD",
+        constant = "REDUCE_F64X2_ADD",
+        number = 181,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "x", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "YIELD.V",
+        constant = "YIELD_V",
+        number = 182,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "AWAIT.V",
+        constant = "AWAIT_V",
+        number = 183,
+        extended = false,
+        flow = "next",
+        fields = {{class = "v", mode = "def", offset = 1, bytes = 1}},
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
     }
 }
 

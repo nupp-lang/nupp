@@ -26,6 +26,14 @@ export type Family = {
     --- index. `out` before a register's class marks the one it defines.
     operands: {[string]: string},
 
+    --- The operand fields that name vector registers, written as
+    --- `operands` writes a register: `x`, or `t` for a vector type (`X`,
+    --- or a lane shape such as `I32X4`), after `out` for the one it
+    --- defines. They are kept out of `operands` because the generator of
+    --- a compiler built before the vector window refuses them there, and
+    --- a newer one builds from the same family files.
+    vectors: {[string]: string}?,
+
     --- Where execution goes after it: `next` (the default), `jump`,
     --- `branch` (the next instruction or its jump's target) or `stop`.
     flow: string?,

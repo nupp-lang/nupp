@@ -1,0 +1,589 @@
+-- The typed bytecode contract's vector opcodes
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes): a case for each
+-- declaration of the vector families (src/nupp/runtime/typed/handlers/vector*.nupp) at
+-- each vector type, the reductions over a masked tail, and the integer forms' overflow
+-- traps. No source lowers to a vector opcode yet, so each case runs its instructions as
+-- a typed function's body (conformance.runCode) and compares every lane of the answer
+-- with this file's model of it.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local ANCHOR = "typed-bytecode#typed-opcodes"
+
+-- A vector type: its lane count and width, whether its lanes are floats,
+-- and the integer type of the same lane width a mask is read as.
+local type Lanes = {
+    name: string,
+    lanes: integer,
+    bits: integer,
+    float: boolean,
+    view: string
+}
+
+const I8X16: Lanes = {name = "I8X16", lanes = 16, bits = 8, float = false, view = "I8X16"}
+const I16X8: Lanes = {name = "I16X8", lanes = 8, bits = 16, float = false, view = "I16X8"}
+const I32X4: Lanes = {name = "I32X4", lanes = 4, bits = 32, float = false, view = "I32X4"}
+const I64X2: Lanes = {name = "I64X2", lanes = 2, bits = 64, float = false, view = "I64X2"}
+const F32X4: Lanes = {name = "F32X4", lanes = 4, bits = 32, float = true, view = "I32X4"}
+const F64X2: Lanes = {name = "F64X2", lanes = 2, bits = 64, float = true, view = "I64X2"}
+const TYPES: {Lanes} = {I8X16, I16X8, I32X4, I64X2, F32X4, F64X2}
+const INTEGERS: {Lanes} = {I8X16, I16X8, I32X4, I64X2}
+const FLOATS: {Lanes} = {F32X4, F64X2}
+
+-- The largest integer a lane of `t` holds.
+local function largest(t: Lanes): integer
+    if t.bits == 64 then
+        return math.maxinteger
+    end
+
+    return (1 << (t.bits - 1)) - 1
+end
+
+-- The float32 nearest `value`, ties to even, for a value in float32's normal
+-- range or zero.
+local function round32(value: number): number
+    if value == 0 then
+        return value
+    end
+    local magnitude = value < 0 and -value or value
+    local scale = 1.0
+    while magnitude >= 16777216.0 do
+        magnitude = magnitude / 2.0
+        scale = scale * 2.0
+    end
+    while magnitude < 8388608.0 do
+        magnitude = magnitude * 2.0
+        scale = scale / 2.0
+    end
+    local whole = math.floor(magnitude)
+    local rest = magnitude - whole
+    if rest > 0.5 or rest == 0.5 and whole % 2 == 1 then
+        whole = whole + 1
+    end
+    local rounded = whole * scale
+
+    return value < 0 and -rounded or rounded
+end
+
+-- The bits of `value` as a float of `width` bits, for a value that is one:
+-- normal, or positive zero.
+local function floatBits(value: number, width: integer): integer
+    if value == 0 then
+        return 0
+    end
+    local sign = value < 0 and 1 or 0
+    local magnitude = value < 0 and -value or value
+    local exponent = 0
+    while magnitude >= 2.0 do
+        magnitude = magnitude / 2.0
+        exponent = exponent + 1
+    end
+    while magnitude < 1.0 do
+        magnitude = magnitude * 2.0
+        exponent = exponent - 1
+    end
+    if width == 64 then
+        local fraction = math.tointeger((magnitude - 1.0) * 4503599627370496.0) as integer
+
+        return (sign << 63) | ((exponent + 1023) << 52) | fraction
+    end
+    local fraction = math.tointeger((magnitude - 1.0) * 8388608.0) as integer
+
+    return (sign << 31) | ((exponent + 127) << 23) | fraction
+end
+
+-- The bits lane `value` of `t` takes.
+local function laneBits(t: Lanes, value: number): integer
+    if t.float then
+        return floatBits(value, t.bits)
+    end
+    if t.bits == 64 then
+        return value as integer
+    end
+
+    return (value as integer) & ((1 << t.bits) - 1)
+end
+
+-- The vector of `lanes` as its low and high 64 bits.
+local function words(t: Lanes, lanes: {number}): (integer, integer)
+    local out: {integer} = {0, 0}
+    for index, value in ipairs(lanes) do
+        local at = (index - 1) * t.bits
+        local word = at // 64 + 1
+        out[word] = out[word] | (laneBits(t, value) << (at % 64))
+    end
+
+    return out[1], out[2]
+end
+
+-- `count` lanes, lane `i` (from zero) `f(i)`.
+local function lanesOf(count: integer, f: function(integer): number): {number}
+    local out: {number} = {}
+    for index = 0, count - 1 do
+        out[index + 1] = f(index)
+    end
+
+    return out
+end
+
+-- Each case's left and right operands, the same for every vector type of a
+-- kind: integers no product of which overflows a lane, and floats that are
+-- exact at their width, among them a float32 sum that ties.
+local function left(t: Lanes): {number}
+    if t == F32X4 then
+        return {1.0, 1.5, 16777216.0, 13421773.0 / 134217728.0}
+    elseif t == F64X2 then
+        return {1.5, -0.1}
+    elseif t == I64X2 then
+        return {-(1 << 40), (1 << 41) + 5}
+    end
+    -- Steps of 7 from -50, 1000 from -3000 or 10^8 from -1.5 * 10^8.
+    local step: integer = t.bits == 8 and 7 or t.bits == 16 and 1000 or 100000000
+    local start: integer = t.bits == 8 and -50 or t.bits == 16 and -3000 or -150000000
+
+    return lanesOf(t.lanes, function(index: integer): number
+        return start + step * index
+    end)
+end
+
+local function right(t: Lanes): {number}
+    if t == F32X4 then
+        return {1.0 / 16777216.0, -0.25, 1.0, 3.0}
+    elseif t == F64X2 then
+        return {0.25, 3.0}
+    end
+
+    return lanesOf(t.lanes, function(index: integer): number
+        return index % 5 - 2
+    end)
+end
+
+-- Lanes equal to `left`'s in even lanes and greater in odd ones.
+local function other(t: Lanes): {number}
+    local base = left(t)
+
+    return lanesOf(t.lanes, function(index: integer): number
+        local value = base[index + 1]
+        if index % 2 == 0 then
+            return value
+        elseif t == F32X4 then
+            return round32(value + 2.0)
+        end
+
+        return value + (t.float and 2.0 or 2)
+    end)
+end
+
+-- A lane of `t` as the float lane or integer reads it: a float32 rounded.
+local function lane(t: Lanes, value: number): number
+    if t == F32X4 then
+        return round32(value)
+    end
+
+    return value
+end
+
+-- A program under construction: its instructions, a jump to the shared
+-- failure written `"@fail"`.
+local type Program = {code: {{any}}}
+
+local function program(): Program
+    return {code = {{"ENTER", 4, 4, 4}}}
+end
+
+local function emit(p: Program, instruction: {any}): nil
+    p.code[#p.code + 1] = instruction
+end
+
+-- Vector slot `slot` holding `lanes` of `t`.
+local function vector(p: Program, t: Lanes, slot: integer, lanes: {number}): nil
+    local low, high = words(t, lanes)
+    emit(p, {"KI64", 0, low})
+    emit(p, {"SPLAT.I64X2", slot, 0})
+    emit(p, {"KI64", 0, high})
+    emit(p, {"INSERT.I64X2", slot, slot, 0, 1})
+end
+
+-- Checks that scalar slot 1 holds `expected`, answering `failure` if not.
+local function scalar(p: Program, float: boolean, expected: number, failure: integer): nil
+    if float then
+        emit(p, {"KF64", 2, floatBits(expected, 64)})
+    else
+        emit(p, {"KI64", 2, expected as integer})
+    end
+    emit(p, {"KINT", 3, failure})
+    emit(p, {float and "JNE.F64" or "JNE.I64", 1, 2, "@fail"})
+end
+
+-- Checks that each lane of vector slot `slot`, read as `t`, is `expected`'s.
+local function check(p: Program, t: Lanes, slot: integer, expected: {number}): nil
+    for index, value in ipairs(expected) do
+        emit(p, {"LANE." .. t.name, 1, slot, index - 1})
+        scalar(p, t.float, value, index)
+    end
+end
+
+-- Runs `p` and raises unless every check held: the program answers 0, or
+-- the number of the first check that failed.
+local function holds(p: Program): nil
+    emit(p, {"KINT", 3, 0})
+    emit(p, {"BOX.I", 0, 3})
+    emit(p, {"Ret", 0})
+    local failure = #p.code - 2
+    for index, instruction in ipairs(p.code) do
+        for at, operand in ipairs(instruction) do
+            if operand == "@fail" then
+                instruction[at] = failure - index
+            end
+        end
+    end
+    test.eq(conformance.runCode(p.code), 0)
+end
+
+-- Runs `p`, which must trap with an integer overflow.
+local function traps(p: Program): nil
+    emit(p, {"BOX.I", 0, 3})
+    emit(p, {"Ret", 0})
+    local ok, failure = pcall(conformance.runCode, p.code)
+    test(not ok, "the program runs to its end")
+    test(tostring(failure):find("integer overflow", 1, true) ~= nil, tostring(failure))
+end
+
+-- The lanes of `a` and `b` combined by `f`.
+local function zip(a: {number}, b: {number}, f: function(number, number): number): {number}
+    local out: {number} = {}
+    for index = 1, #a do
+        out[index] = f(a[index], b[index])
+    end
+
+    return out
+end
+
+-- Each lane `-1` where `f` holds of `a` and `b` and `0` where it does not.
+local function maskOf(a: {number}, b: {number}, f: function(number, number): boolean): {number}
+    return zip(a, b, function(x: number, y: number): number
+        return f(x, y) and -1 or 0
+    end)
+end
+
+-- The mask of the first `count` of `t`'s lanes.
+local function firstLanes(t: Lanes, count: integer): {number}
+    return lanesOf(t.lanes, function(index: integer): number
+        return index < count and -1 or 0
+    end)
+end
+
+local function viewOf(t: Lanes): Lanes
+    for _, candidate in ipairs(TYPES) do
+        if candidate.name == t.view then
+            return candidate
+        end
+    end
+
+    return t
+end
+
+---------------------------------------------------------------------------
+-- Moves and lanes
+---------------------------------------------------------------------------
+
+conformance.case(ANCHOR, "MOV.X copies a vector slot", function(): nil
+    local p = program()
+    vector(p, I64X2, 0, left(I64X2))
+    emit(p, {"MOV.X", 2, 0})
+    check(p, I64X2, 2, left(I64X2))
+    holds(p)
+end)
+
+for _, t in ipairs(TYPES) do
+    conformance.case(ANCHOR, "SPLAT." .. t.name .. " fills every lane with a scalar", function(): nil
+        local p = program()
+        local value: number = t.float and 0.1 or -3
+        if t.float then
+            emit(p, {"KF64", 0, floatBits(value, 64)})
+        else
+            emit(p, {"KI64", 0, value as integer})
+        end
+        emit(p, {"SPLAT." .. t.name, 2, 0})
+        check(
+            p,
+            t,
+            2,
+            lanesOf(t.lanes, function(_: integer): number
+                return lane(t, value)
+            end)
+        )
+        holds(p)
+    end)
+
+    conformance.case(ANCHOR, "INSERT." .. t.name .. " replaces the lane its number names", function(): nil
+        local p = program()
+        local value: number = t.float and 0.5 or 9
+        vector(p, t, 0, left(t))
+        if t.float then
+            emit(p, {"KF64", 0, floatBits(value, 64)})
+        else
+            emit(p, {"KI64", 0, value as integer})
+        end
+        -- A lane number past the count is taken modulo it.
+        emit(p, {"INSERT." .. t.name, 2, 0, 0, 2 * t.lanes - 1})
+        local expected = left(t)
+        expected[t.lanes] = value
+        check(p, t, 2, expected)
+        holds(p)
+    end)
+
+    conformance.case(ANCHOR, "LANE." .. t.name .. " reads each lane", function(): nil
+        local p = program()
+        vector(p, t, 0, left(t))
+        check(p, t, 0, left(t))
+        holds(p)
+    end)
+end
+
+---------------------------------------------------------------------------
+-- Arithmetic
+---------------------------------------------------------------------------
+
+local OPERATIONS: {[string]: function(number, number): number} = {
+    ADD = function(a: number, b: number): number
+        return a + b
+    end,
+    SUB = function(a: number, b: number): number
+        return a - b
+    end,
+    MUL = function(a: number, b: number): number
+        return a * b
+    end,
+    DIV = function(a: number, b: number): number
+        return a / b
+    end
+}
+
+-- A case for `op` over `t`: the lanes of left and right combined.
+local function arithmetic(op: string, t: Lanes): nil
+    conformance.case(ANCHOR, op .. "." .. t.name .. " combines the lanes one by one", function(): nil
+        local p = program()
+        vector(p, t, 0, left(t))
+        vector(p, t, 1, right(t))
+        emit(p, {op .. "." .. t.name, 2, 0, 1})
+        check(
+            p,
+            t,
+            2,
+            zip(left(t), right(t), function(a: number, b: number): number
+                return lane(t, (OPERATIONS[op] as function(number, number): number)(a, b))
+            end)
+        )
+        holds(p)
+    end)
+end
+
+for _, op in ipairs({"ADD", "SUB", "MUL"}) do
+    for _, t in ipairs(TYPES) do
+        arithmetic(op, t)
+    end
+end
+for _, t in ipairs(FLOATS) do
+    arithmetic("DIV", t)
+end
+
+for _, t in ipairs(INTEGERS) do
+    conformance.case(ANCHOR, "WADD." .. t.name .. " wraps each lane at its width", function(): nil
+        local p = program()
+        local top = largest(t)
+        vector(
+            p,
+            t,
+            0,
+            lanesOf(t.lanes, function(_: integer): number
+                return top
+            end)
+        )
+        local steps = lanesOf(t.lanes, function(index: integer): number
+            return index + 1
+        end)
+        vector(p, t, 1, steps)
+        emit(p, {"WADD." .. t.name, 2, 0, 1})
+        -- The largest integer and `k` more wraps to the least and `k - 1`.
+        check(
+            p,
+            t,
+            2,
+            lanesOf(t.lanes, function(index: integer): number
+                return -top - 1 + index
+            end)
+        )
+        holds(p)
+    end)
+
+    for _, op in ipairs({"ADD", "SUB", "MUL"}) do
+        conformance.case(ANCHOR, op .. "." .. t.name .. " traps when a lane overflows", function(): nil
+            local p = program()
+            local top = largest(t)
+            -- The least integer less one, and the largest plus one or twice.
+            local first: number = op == "SUB" and -top - 1 or top
+            local second: number = op == "MUL" and 2 or 1
+            vector(
+                p,
+                t,
+                0,
+                lanesOf(t.lanes, function(_: integer): number
+                    return first
+                end)
+            )
+            vector(
+                p,
+                t,
+                1,
+                lanesOf(t.lanes, function(_: integer): number
+                    return second
+                end)
+            )
+            emit(p, {op .. "." .. t.name, 2, 0, 1})
+            traps(p)
+        end)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Comparisons, masks and bitwise operations
+---------------------------------------------------------------------------
+
+for _, t in ipairs(TYPES) do
+    for _, pair in ipairs({{"EQ", "equal"}, {"LT", "less"}}) do
+        local op = pair[1]
+        conformance.case(
+            ANCHOR,
+            op .. "." .. t.name .. " answers the mask of the " .. pair[
+                2
+            ] .. " lanes",
+            function(): nil
+                local p = program()
+                vector(p, t, 0, left(t))
+                vector(p, t, 1, other(t))
+                emit(p, {op .. "." .. t.name, 2, 0, 1})
+                check(
+                    p,
+                    viewOf(t),
+                    2,
+                    maskOf(left(t), other(t), function(a: number, b: number): boolean
+                        if op == "EQ" then
+                            return a == b
+                        end
+
+                        return a < b
+                    end)
+                )
+                holds(p)
+            end
+        )
+    end
+
+    conformance.case(ANCHOR, "MASK." .. t.name .. " sets the lanes a tail covers", function(): nil
+        local p = program()
+        emit(p, {"KINT", 0, t.lanes - 1})
+        emit(p, {"MASK." .. t.name, 2, 0})
+        check(p, viewOf(t), 2, firstLanes(viewOf(t), t.lanes - 1))
+        holds(p)
+    end)
+end
+
+conformance.case(ANCHOR, "MASK.I32X4 sets no lane for a count below one and every lane past the count", function(): nil
+    local p = program()
+    emit(p, {"KINT", 0, -3})
+    emit(p, {"MASK.I32X4", 2, 0})
+    check(p, I32X4, 2, firstLanes(I32X4, 0))
+    emit(p, {"KINT", 0, 9})
+    emit(p, {"MASK.I32X4", 2, 0})
+    check(p, I32X4, 2, firstLanes(I32X4, 4))
+    holds(p)
+end)
+
+local BITWISE: {[string]: function(integer, integer): integer} = {
+    AND = function(a: integer, b: integer): integer
+        return a & b
+    end,
+    OR = function(a: integer, b: integer): integer
+        return a | b
+    end,
+    XOR = function(a: integer, b: integer): integer
+        return a ~ b
+    end,
+    ANDN = function(a: integer, b: integer): integer
+        return a & ~b
+    end
+}
+
+for _, op in ipairs({"AND", "OR", "XOR", "ANDN"}) do
+    conformance.case(ANCHOR, op .. ".X combines all 128 bits", function(): nil
+        local p = program()
+        vector(p, I32X4, 0, left(I32X4))
+        vector(p, I32X4, 1, right(I32X4))
+        emit(p, {op .. ".X", 2, 0, 1})
+        local leftLow, leftHigh = words(I32X4, left(I32X4))
+        local rightLow, rightHigh = words(I32X4, right(I32X4))
+        local combine = BITWISE[op] as function(integer, integer): integer
+        check(p, I64X2, 2, {combine(leftLow, rightLow), combine(leftHigh, rightHigh)})
+        holds(p)
+    end)
+end
+
+conformance.case(ANCHOR, "SHUFFLE.I8X16 picks each byte by its selector", function(): nil
+    local p = program()
+    vector(p, I8X16, 0, left(I8X16))
+    -- Byte `n` takes byte `15 - n`: the vector reversed.
+    local selector = 0
+    for index = 0, 15 do
+        selector = selector | ((15 - index) << (4 * index))
+    end
+    emit(p, {"SHUFFLE.I8X16", 2, 0, selector})
+    local source = left(I8X16)
+    check(
+        p,
+        I8X16,
+        2,
+        lanesOf(16, function(index: integer): number
+            return source[16 - index]
+        end)
+    )
+    holds(p)
+end)
+
+---------------------------------------------------------------------------
+-- Reductions over a masked tail
+---------------------------------------------------------------------------
+
+for _, t in ipairs(TYPES) do
+    conformance.case(ANCHOR, "REDUCE." .. t.name .. ".ADD sums the lanes a tail's mask keeps", function(): nil
+        local p = program()
+        vector(p, t, 0, left(t))
+        emit(p, {"KINT", 0, t.lanes - 1})
+        emit(p, {"MASK." .. t.name, 1, 0})
+        emit(p, {"AND.X", 2, 0, 1})
+        emit(p, {"REDUCE." .. t.name .. ".ADD", 1, 2})
+        local lanes = left(t)
+        local sum = lanes[1]
+        for index = 2, t.lanes - 1 do
+            sum = lane(t, sum + lanes[index])
+        end
+        scalar(p, t.float, sum, 1)
+        holds(p)
+    end)
+end
+
+conformance.case(ANCHOR, "REDUCE.I8X16.ADD traps when the sum leaves the lanes' range", function(): nil
+    local p = program()
+    vector(
+        p,
+        I8X16,
+        0,
+        lanesOf(16, function(_: integer): number
+            return 100
+        end)
+    )
+    emit(p, {"REDUCE.I8X16.ADD", 1, 0})
+    traps(p)
+end)
+
+return conformance.suite()

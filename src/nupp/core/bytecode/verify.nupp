@@ -23,11 +23,12 @@ order. A slot operand indexes the window of its field's class:
 | `i` | integers | `raw` |
 | `f` | floats | `raw` |
 | `v` | values | `box` or a `ref.*` kind |
+| `x` | vectors | `vec` |
 
-and the vector window's slots are `vec`. A `j` operand is a displacement in
-words from the word after its instruction, which must start an instruction of
-the function; a `k` operand indexes the constant pool; an `n` operand is a
-number the instruction alone uses.
+A `j` operand is a displacement in words from the word after its
+instruction, which must start an instruction of the function; a `k` operand
+indexes the constant pool; an `n` operand is a number the instruction alone
+uses.
 
 It checks:
 
@@ -192,7 +193,7 @@ local function valueKind(kind: string): boolean
 end
 
 local function register(class: string): boolean
-    return class == "i" or class == "f" or class == "v"
+    return class == "i" or class == "f" or class == "v" or class == "x"
 end
 
 local function refuse(fn: Function, word: integer, why: string): never
@@ -288,6 +289,8 @@ local function slotOperand(
         count, window = windows.integers, "integer"
     elseif class == "f" then
         count, window = windows.floats, "float"
+    elseif class == "x" then
+        count, window = windows.vectors, "vector"
     else
         count, window = windows.values, "value"
     end

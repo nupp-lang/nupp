@@ -206,6 +206,40 @@ function M.operandsTheirPlaceCannotHoldAreRefused(): nil
     )
 end
 
+-- A sample family of one vector type, NOP.I32X4, with operands `operands`.
+local function vectorFamily(operands: string): string
+    local typed = (FAMILY:gsub('name = "NOP",', 'name = "NOP",\n    types = {"I32X4"},'))
+    local declared = (typed:gsub("operands = {}", operands))
+
+    return (declared:gsub("function nop%(", "function nopI32x4("))
+end
+
+function M.vectorTypesNameVectorRegisters(): nil
+    local vector = vectorFamily('operands = {c = "i"},\n    vectors = {a = "out t", b = "x"}')
+    local outputs: any = declarations.generate({
+        list = HEADER .. "NOP.I32X4\n",
+        families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vector}
+    })
+    local written = outputs[declarations.TABLE_PATH] as string
+    test(written:find('{class = "x", mode = "def", offset = 1, bytes = 1}', 1, true) ~= nil, written)
+    test(written:find('{class = "x", mode = "use", offset = 2, bytes = 1}', 1, true) ~= nil, written)
+    test(written:find('{class = "i", mode = "use", offset = 3, bytes = 1}', 1, true) ~= nil, written)
+end
+
+function M.vectorRegistersAreDeclaredUnderVectorsAlone(): nil
+    for _, case in ipairs({
+        {'operands = {a = "out t"}', "NOP.I32X4 operand a holds `out t`"},
+        {'operands = {},\n    vectors = {a = "i"}', "NOP.I32X4 operand a holds `i`"},
+        {'operands = {a = "i"},\n    vectors = {a = "t"}', "NOP.I32X4 declares operand a twice"}
+    }) do
+        local problem = refusal({
+            list = HEADER .. "NOP.I32X4\n",
+            families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vectorFamily(case[1])}
+        }) or ""
+        test(problem:find(case[2], 1, true) ~= nil, problem)
+    end
+end
+
 function M.rolesAndPoolKindsAreTheVerifiersToRead(): nil
     -- What a role or a constant names reaches the compiler's table.
     local calling = FAMILY:gsub("operands = {}", "operands = {d = \"k\"},\n    role = \"call\"")

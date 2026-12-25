@@ -13,6 +13,7 @@ local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
+local definitionkeys = require("nupp.compiler.vm.definitionkeys")
 local issued = setmetatable({}, {__mode = "k"})
 local bounds = schema.limits()
 local frameGet = assert(bytecode.coreOnly().FrameGet)
@@ -1679,13 +1680,23 @@ export function definition(owner: any): ({integer}, string)
 end
 
 -- Each function of `result` with a chunk name, defined where its checked
--- owner in `catalog` is.
+-- owner in `catalog` is; and every function's identity, its module's
+-- interface digest (the empty string where the build records none) and its
+-- definition key, as a link of the program's pieces gives them.
 local function described(result: any, catalog: any): nil
     local owners = catalog and catalog.owners or {}
+    local keys = catalog and definitionkeys.of(catalog) or {}
+    local digests: {[string]: string} = {}
+    for _, module in ipairs(catalog and catalog.modules or {}) do
+        digests[module.name] = module.interface or ""
+    end
     for _, fn in ipairs(result.functions) do
         local owner = owners[(fn.owner as integer) + 1]
         if fn.chunk ~= nil and owner ~= nil then
             fn.defined, fn.source = definition(owner)
+        end
+        if owner ~= nil then
+            fn.digest, fn.symbol = digests[owner.scope.name] or "", keys[owner] or ""
         end
     end
 end

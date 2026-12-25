@@ -15,10 +15,11 @@ export const MODULE_OPERAND: uint64 = 1024ULL
 export const BRANCH_OPERAND: uint64 = 2048ULL
 export const FALLS: uint64 = 4096ULL
 export const KNOWN: uint64 = 8192ULL
--- A typed opcode's integer and float registers: a bit per byte, from
--- these.
+-- A typed opcode's integer, float and vector registers: a bit per byte,
+-- from these.
 export const INTEGER_REGISTERS: uint64 = 16ULL
 export const FLOAT_REGISTERS: uint64 = 24ULL
+export const VECTOR_REGISTERS: uint64 = 32ULL
 
 -- The encoded capacities a raw chunk is admitted against: the slots a
 -- register operand may name, the arguments a call stages after its
@@ -85,17 +86,135 @@ export const TYPED_LE_F64: uint64 = 51ULL
 export const TYPED_EQ_F64: uint64 = 52ULL
 export const TYPED_WADD_I64: uint64 = 53ULL
 export const TYPED_SADD_I64: uint64 = 54ULL
+export const TYPED_POPCNT_I32: uint64 = 55ULL
 export const RET: uint64 = 56ULL
+export const TYPED_POPCNT_I64: uint64 = 57ULL
 export const NEW_TABLE: uint64 = 58ULL
 export const GET_IDX: uint64 = 59ULL
 export const SET_IDX: uint64 = 60ULL
+export const TYPED_CALL: uint64 = 61ULL
+export const TYPED_CALLIMPORT: uint64 = 62ULL
+export const TYPED_CALLF: uint64 = 63ULL
+export const TYPED_CALLI: uint64 = 64ULL
+export const TYPED_CALLC: uint64 = 65ULL
+export const TYPED_PANIC: uint64 = 66ULL
+export const TYPED_ANYCAST_I64: uint64 = 67ULL
+export const TYPED_ANYCAST_F64: uint64 = 68ULL
+export const TYPED_LOADF_I64: uint64 = 69ULL
+export const TYPED_LOADF_F64: uint64 = 70ULL
+export const TYPED_LOADF_V: uint64 = 71ULL
+export const TYPED_STOREF_I64_GC: uint64 = 72ULL
+export const TYPED_STOREF_F64_GC: uint64 = 73ULL
+export const TYPED_STOREF_V_GC: uint64 = 74ULL
+export const TYPED_STOREF_I64_FRAME: uint64 = 75ULL
+export const TYPED_STOREF_F64_FRAME: uint64 = 76ULL
+export const TYPED_STOREF_V_FRAME: uint64 = 77ULL
+export const TYPED_STOREF_I64_REGION: uint64 = 78ULL
+export const TYPED_STOREF_F64_REGION: uint64 = 79ULL
+export const TYPED_STOREF_V_REGION: uint64 = 80ULL
+export const TYPED_STOREF_I64_OWNED: uint64 = 81ULL
+export const TYPED_STOREF_F64_OWNED: uint64 = 82ULL
+export const TYPED_SPANLEN: uint64 = 83ULL
+export const TYPED_SPANGET_I64_BOUNDS: uint64 = 84ULL
+export const TYPED_SPANGET_F64_BOUNDS: uint64 = 85ULL
 export const NOT: uint64 = 86ULL
+export const TYPED_SPANGET_V_BOUNDS: uint64 = 87ULL
 export const LEN: uint64 = 88ULL
+export const TYPED_SPANSET_I64_BOUNDS: uint64 = 89ULL
+export const TYPED_SPANSET_F64_BOUNDS: uint64 = 90ULL
+export const TYPED_SPANSET_V_BOUNDS: uint64 = 91ULL
+export const TYPED_SPANGET_I64_CITED: uint64 = 92ULL
+export const TYPED_SPANGET_F64_CITED: uint64 = 93ULL
+export const TYPED_SPANGET_V_CITED: uint64 = 94ULL
+export const TYPED_SPANSET_I64_CITED: uint64 = 95ULL
+export const TYPED_SPANSET_F64_CITED: uint64 = 96ULL
+export const TYPED_SPANSET_V_CITED: uint64 = 97ULL
+export const TYPED_NEW_FRAME: uint64 = 98ULL
+export const TYPED_NEW_REGION: uint64 = 99ULL
 export const NEW_CLOSURE: uint64 = 100ULL
 export const NEW_CELL: uint64 = 101ULL
 export const GET_CELL: uint64 = 102ULL
 export const SET_CELL: uint64 = 103ULL
 export const GET_UPVAL: uint64 = 104ULL
+export const TYPED_NEW_OWNED: uint64 = 105ULL
+export const TYPED_NEW_GC: uint64 = 106ULL
+export const TYPED_REGION_OPEN: uint64 = 107ULL
+export const TYPED_REGION_CLOSE: uint64 = 108ULL
+export const TYPED_DROP: uint64 = 109ULL
+export const TYPED_MOV_X: uint64 = 110ULL
+export const TYPED_SPLAT_I8X16: uint64 = 111ULL
+export const TYPED_SPLAT_I16X8: uint64 = 112ULL
+export const TYPED_SPLAT_I32X4: uint64 = 113ULL
+export const TYPED_SPLAT_I64X2: uint64 = 114ULL
+export const TYPED_SPLAT_F32X4: uint64 = 115ULL
+export const TYPED_SPLAT_F64X2: uint64 = 116ULL
+export const TYPED_INSERT_I8X16: uint64 = 117ULL
+export const TYPED_INSERT_I16X8: uint64 = 118ULL
+export const TYPED_INSERT_I32X4: uint64 = 119ULL
+export const TYPED_INSERT_I64X2: uint64 = 120ULL
+export const TYPED_INSERT_F32X4: uint64 = 121ULL
+export const TYPED_INSERT_F64X2: uint64 = 122ULL
+export const TYPED_LANE_I8X16: uint64 = 123ULL
+export const TYPED_LANE_I16X8: uint64 = 124ULL
+export const TYPED_LANE_I32X4: uint64 = 125ULL
+export const TYPED_LANE_I64X2: uint64 = 126ULL
+export const TYPED_LANE_F32X4: uint64 = 127ULL
+export const TYPED_LANE_F64X2: uint64 = 128ULL
+export const TYPED_EQ_I8X16: uint64 = 129ULL
+export const TYPED_EQ_I16X8: uint64 = 130ULL
+export const TYPED_EQ_I32X4: uint64 = 131ULL
+export const TYPED_EQ_I64X2: uint64 = 132ULL
+export const TYPED_EQ_F32X4: uint64 = 133ULL
+export const TYPED_EQ_F64X2: uint64 = 134ULL
+export const TYPED_LT_I8X16: uint64 = 135ULL
+export const TYPED_LT_I16X8: uint64 = 136ULL
+export const TYPED_LT_I32X4: uint64 = 137ULL
+export const TYPED_LT_I64X2: uint64 = 138ULL
+export const TYPED_LT_F32X4: uint64 = 139ULL
+export const TYPED_LT_F64X2: uint64 = 140ULL
+export const TYPED_AND_X: uint64 = 141ULL
+export const TYPED_OR_X: uint64 = 142ULL
+export const TYPED_XOR_X: uint64 = 143ULL
+export const TYPED_ANDN_X: uint64 = 144ULL
+export const TYPED_MASK_I8X16: uint64 = 145ULL
+export const TYPED_MASK_I16X8: uint64 = 146ULL
+export const TYPED_MASK_I32X4: uint64 = 147ULL
+export const TYPED_MASK_I64X2: uint64 = 148ULL
+export const TYPED_MASK_F32X4: uint64 = 149ULL
+export const TYPED_MASK_F64X2: uint64 = 150ULL
+export const TYPED_SHUFFLE_I8X16: uint64 = 151ULL
+export const TYPED_ADD_I8X16: uint64 = 152ULL
+export const TYPED_ADD_I16X8: uint64 = 153ULL
+export const TYPED_ADD_I32X4: uint64 = 154ULL
+export const TYPED_ADD_I64X2: uint64 = 155ULL
+export const TYPED_ADD_F32X4: uint64 = 156ULL
+export const TYPED_ADD_F64X2: uint64 = 157ULL
+export const TYPED_SUB_I8X16: uint64 = 158ULL
+export const TYPED_SUB_I16X8: uint64 = 159ULL
+export const TYPED_SUB_I32X4: uint64 = 160ULL
+export const TYPED_SUB_I64X2: uint64 = 161ULL
+export const TYPED_SUB_F32X4: uint64 = 162ULL
+export const TYPED_SUB_F64X2: uint64 = 163ULL
+export const TYPED_MUL_I8X16: uint64 = 164ULL
+export const TYPED_MUL_I16X8: uint64 = 165ULL
+export const TYPED_MUL_I32X4: uint64 = 166ULL
+export const TYPED_MUL_I64X2: uint64 = 167ULL
+export const TYPED_MUL_F32X4: uint64 = 168ULL
+export const TYPED_MUL_F64X2: uint64 = 169ULL
+export const TYPED_WADD_I8X16: uint64 = 170ULL
+export const TYPED_WADD_I16X8: uint64 = 171ULL
+export const TYPED_WADD_I32X4: uint64 = 172ULL
+export const TYPED_WADD_I64X2: uint64 = 173ULL
+export const TYPED_DIV_F32X4: uint64 = 174ULL
+export const TYPED_DIV_F64X2: uint64 = 175ULL
+export const TYPED_REDUCE_I8X16_ADD: uint64 = 176ULL
+export const TYPED_REDUCE_I16X8_ADD: uint64 = 177ULL
+export const TYPED_REDUCE_I32X4_ADD: uint64 = 178ULL
+export const TYPED_REDUCE_I64X2_ADD: uint64 = 179ULL
+export const TYPED_REDUCE_F32X4_ADD: uint64 = 180ULL
+export const TYPED_REDUCE_F64X2_ADD: uint64 = 181ULL
+export const TYPED_YIELD_V: uint64 = 182ULL
+export const TYPED_AWAIT_V: uint64 = 183ULL
 export const DATA_GET: uint64 = 244ULL
 export const DATA_PUT: uint64 = 245ULL
 export const DATA_NEW: uint64 = 246ULL
@@ -221,18 +340,96 @@ export function shape(op: uint64): uint64
         return 0xE3000ULL
     elseif op == TYPED_SADD_I64 then
         return 0xE3000ULL
+    elseif op == TYPED_POPCNT_I32 then
+        return 0x63000ULL
     elseif op == RET then
         return 0x2002ULL
+    elseif op == TYPED_POPCNT_I64 then
+        return 0x63000ULL
     elseif op == NEW_TABLE then
         return 0x3002ULL
     elseif op == GET_IDX then
         return 0x300EULL
     elseif op == SET_IDX then
         return 0x300EULL
+    elseif op == TYPED_CALL then
+        return 0x3202ULL
+    elseif op == TYPED_CALLIMPORT then
+        return 0x3202ULL
+    elseif op == TYPED_CALLF then
+        return 0x3002ULL
+    elseif op == TYPED_CALLI then
+        return 0x3002ULL
+    elseif op == TYPED_CALLC then
+        return 0x3202ULL
+    elseif op == TYPED_PANIC then
+        return 0x2002ULL
+    elseif op == TYPED_ANYCAST_I64 then
+        return 0x23204ULL
+    elseif op == TYPED_ANYCAST_F64 then
+        return 0x2003204ULL
+    elseif op == TYPED_LOADF_I64 then
+        return 0x23004ULL
+    elseif op == TYPED_LOADF_F64 then
+        return 0x2003004ULL
+    elseif op == TYPED_LOADF_V then
+        return 0x3006ULL
+    elseif op == TYPED_STOREF_I64_GC then
+        return 0x43002ULL
+    elseif op == TYPED_STOREF_F64_GC then
+        return 0x4003002ULL
+    elseif op == TYPED_STOREF_V_GC then
+        return 0x3006ULL
+    elseif op == TYPED_STOREF_I64_FRAME then
+        return 0x43002ULL
+    elseif op == TYPED_STOREF_F64_FRAME then
+        return 0x4003002ULL
+    elseif op == TYPED_STOREF_V_FRAME then
+        return 0x3006ULL
+    elseif op == TYPED_STOREF_I64_REGION then
+        return 0x43002ULL
+    elseif op == TYPED_STOREF_F64_REGION then
+        return 0x4003002ULL
+    elseif op == TYPED_STOREF_V_REGION then
+        return 0x3006ULL
+    elseif op == TYPED_STOREF_I64_OWNED then
+        return 0x43002ULL
+    elseif op == TYPED_STOREF_F64_OWNED then
+        return 0x4003002ULL
+    elseif op == TYPED_SPANLEN then
+        return 0x23004ULL
+    elseif op == TYPED_SPANGET_I64_BOUNDS then
+        return 0xA3004ULL
+    elseif op == TYPED_SPANGET_F64_BOUNDS then
+        return 0x2083004ULL
     elseif op == NOT then
         return 0x3006ULL
+    elseif op == TYPED_SPANGET_V_BOUNDS then
+        return 0x83006ULL
     elseif op == LEN then
         return 0x3006ULL
+    elseif op == TYPED_SPANSET_I64_BOUNDS then
+        return 0xC3002ULL
+    elseif op == TYPED_SPANSET_F64_BOUNDS then
+        return 0x8043002ULL
+    elseif op == TYPED_SPANSET_V_BOUNDS then
+        return 0x4300AULL
+    elseif op == TYPED_SPANGET_I64_CITED then
+        return 0xA3004ULL
+    elseif op == TYPED_SPANGET_F64_CITED then
+        return 0x2083004ULL
+    elseif op == TYPED_SPANGET_V_CITED then
+        return 0x83006ULL
+    elseif op == TYPED_SPANSET_I64_CITED then
+        return 0xC3002ULL
+    elseif op == TYPED_SPANSET_F64_CITED then
+        return 0x8043002ULL
+    elseif op == TYPED_SPANSET_V_CITED then
+        return 0x4300AULL
+    elseif op == TYPED_NEW_FRAME then
+        return 0x3202ULL
+    elseif op == TYPED_NEW_REGION then
+        return 0x3202ULL
     elseif op == NEW_CLOSURE then
         return 0x3106ULL
     elseif op == NEW_CELL then
@@ -242,6 +439,164 @@ export function shape(op: uint64): uint64
     elseif op == SET_CELL then
         return 0x3006ULL
     elseif op == GET_UPVAL then
+        return 0x3002ULL
+    elseif op == TYPED_NEW_OWNED then
+        return 0x3202ULL
+    elseif op == TYPED_NEW_GC then
+        return 0x3202ULL
+    elseif op == TYPED_REGION_OPEN then
+        return 0x23000ULL
+    elseif op == TYPED_REGION_CLOSE then
+        return 0x23000ULL
+    elseif op == TYPED_DROP then
+        return 0x3002ULL
+    elseif op == TYPED_MOV_X then
+        return 0x600003000ULL
+    elseif op == TYPED_SPLAT_I8X16 then
+        return 0x200043000ULL
+    elseif op == TYPED_SPLAT_I16X8 then
+        return 0x200043000ULL
+    elseif op == TYPED_SPLAT_I32X4 then
+        return 0x200043000ULL
+    elseif op == TYPED_SPLAT_I64X2 then
+        return 0x200043000ULL
+    elseif op == TYPED_SPLAT_F32X4 then
+        return 0x204003000ULL
+    elseif op == TYPED_SPLAT_F64X2 then
+        return 0x204003000ULL
+    elseif op == TYPED_INSERT_I8X16 then
+        return 0x600083000ULL
+    elseif op == TYPED_INSERT_I16X8 then
+        return 0x600083000ULL
+    elseif op == TYPED_INSERT_I32X4 then
+        return 0x600083000ULL
+    elseif op == TYPED_INSERT_I64X2 then
+        return 0x600083000ULL
+    elseif op == TYPED_INSERT_F32X4 then
+        return 0x608003000ULL
+    elseif op == TYPED_INSERT_F64X2 then
+        return 0x608003000ULL
+    elseif op == TYPED_LANE_I8X16 then
+        return 0x400023000ULL
+    elseif op == TYPED_LANE_I16X8 then
+        return 0x400023000ULL
+    elseif op == TYPED_LANE_I32X4 then
+        return 0x400023000ULL
+    elseif op == TYPED_LANE_I64X2 then
+        return 0x400023000ULL
+    elseif op == TYPED_LANE_F32X4 then
+        return 0x402003000ULL
+    elseif op == TYPED_LANE_F64X2 then
+        return 0x402003000ULL
+    elseif op == TYPED_EQ_I8X16 then
+        return 0xE00003000ULL
+    elseif op == TYPED_EQ_I16X8 then
+        return 0xE00003000ULL
+    elseif op == TYPED_EQ_I32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_EQ_I64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_EQ_F32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_EQ_F64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_LT_I8X16 then
+        return 0xE00003000ULL
+    elseif op == TYPED_LT_I16X8 then
+        return 0xE00003000ULL
+    elseif op == TYPED_LT_I32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_LT_I64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_LT_F32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_LT_F64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_AND_X then
+        return 0xE00003000ULL
+    elseif op == TYPED_OR_X then
+        return 0xE00003000ULL
+    elseif op == TYPED_XOR_X then
+        return 0xE00003000ULL
+    elseif op == TYPED_ANDN_X then
+        return 0xE00003000ULL
+    elseif op == TYPED_MASK_I8X16 then
+        return 0x200043000ULL
+    elseif op == TYPED_MASK_I16X8 then
+        return 0x200043000ULL
+    elseif op == TYPED_MASK_I32X4 then
+        return 0x200043000ULL
+    elseif op == TYPED_MASK_I64X2 then
+        return 0x200043000ULL
+    elseif op == TYPED_MASK_F32X4 then
+        return 0x200043000ULL
+    elseif op == TYPED_MASK_F64X2 then
+        return 0x200043000ULL
+    elseif op == TYPED_SHUFFLE_I8X16 then
+        return 0x600003000ULL
+    elseif op == TYPED_ADD_I8X16 then
+        return 0xE00003000ULL
+    elseif op == TYPED_ADD_I16X8 then
+        return 0xE00003000ULL
+    elseif op == TYPED_ADD_I32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_ADD_I64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_ADD_F32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_ADD_F64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_SUB_I8X16 then
+        return 0xE00003000ULL
+    elseif op == TYPED_SUB_I16X8 then
+        return 0xE00003000ULL
+    elseif op == TYPED_SUB_I32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_SUB_I64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_SUB_F32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_SUB_F64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_MUL_I8X16 then
+        return 0xE00003000ULL
+    elseif op == TYPED_MUL_I16X8 then
+        return 0xE00003000ULL
+    elseif op == TYPED_MUL_I32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_MUL_I64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_MUL_F32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_MUL_F64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_WADD_I8X16 then
+        return 0xE00003000ULL
+    elseif op == TYPED_WADD_I16X8 then
+        return 0xE00003000ULL
+    elseif op == TYPED_WADD_I32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_WADD_I64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_DIV_F32X4 then
+        return 0xE00003000ULL
+    elseif op == TYPED_DIV_F64X2 then
+        return 0xE00003000ULL
+    elseif op == TYPED_REDUCE_I8X16_ADD then
+        return 0x400023000ULL
+    elseif op == TYPED_REDUCE_I16X8_ADD then
+        return 0x400023000ULL
+    elseif op == TYPED_REDUCE_I32X4_ADD then
+        return 0x400023000ULL
+    elseif op == TYPED_REDUCE_I64X2_ADD then
+        return 0x400023000ULL
+    elseif op == TYPED_REDUCE_F32X4_ADD then
+        return 0x402003000ULL
+    elseif op == TYPED_REDUCE_F64X2_ADD then
+        return 0x402003000ULL
+    elseif op == TYPED_YIELD_V then
+        return 0x3006ULL
+    elseif op == TYPED_AWAIT_V then
         return 0x3002ULL
     elseif op == DATA_GET then
         return 0x300EULL

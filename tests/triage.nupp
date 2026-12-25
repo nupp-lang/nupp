@@ -133,6 +133,8 @@ conformanceincrementaltest    | keep        | -                     | the increm
 conformancelanguagetest       | keep        | -                     | the language core contract, a case or more for each of its sections
 conformancememorytest         | keep        | -                     | the typed bytecode contract's field, element and allocation opcodes, a case for each declaration of their families
 conformanceplacementtest      | keep        | -                     | the placement and collector contract, a case or more for each of its sections
+conformancesuspendtest        | keep        | -                     | the typed bytecode contract's suspension opcodes, a case for each declaration of their family and the frames they suspend
+conformancevectortest         | keep        | -                     | the typed bytecode contract's vector opcodes, a case for each declaration of the vector families at each vector type
 conststrtest                  | port        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
 contractprojecttest           | port        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure; drop the process starts a direct call can replace
 corebuildoutputtest           | port        | -                     | the tools: accepts the complete report with expected progress and marks; accepts the actual build reporter without running a build
