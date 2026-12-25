@@ -12,6 +12,7 @@ local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local fixed = require("nupp.compiler.types.fixedwidth")
 local state = require("nupp.compiler.check.state")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
 local isA = relations.isA
 
@@ -225,8 +226,9 @@ export function install(c: state.Checker): Ops
         end
 
         local rawTarget = T.unwrapOwnership(target)
-        if rawTarget == T.float and node and node.kind == "number" then
-            local value = tonumber((node.token.text:gsub("_", ""):gsub("[Ll]+$", "")))
+        local view = c.view
+        if rawTarget == T.float and node and F.NumberLit.is(view, node) then
+            local value = tonumber((F.NumberLit.token(view, node).text:gsub("_", ""):gsub("[Ll]+$", "")))
             if value ~= nil then
                 node.wideIntegerLiteralTag = nil
                 node.wideIntegerLiteralText = nil
@@ -238,10 +240,25 @@ export function install(c: state.Checker): Ops
         if ok and node and (rawTarget.tag == "int64" or rawTarget.tag == "uint64") then
             local literal = T.unwrapOwnership(source)
             local inner = node
-            while inner and (inner.kind == "paren" or inner.kind == "unop" and inner.op and inner.op.kind == "-") do
-                inner = inner.kind == "paren" and inner.expr or inner.operand
+
+            local function minus(unop: any): boolean
+                local op = F.Unop.op(view, unop)
+
+                return op ~= nil and op.kind == "-"
             end
-            if inner and inner.kind == "number" and literal.tag == "literal" and type(literal.constant) == "number" then
+
+            while inner and (F.Paren.is(view, inner) or F.Unop.is(view, inner) and minus(inner)) do
+                if F.Paren.is(view, inner) then
+                    inner = F.Paren.expr(view, inner)
+                else
+                    inner = F.Unop.operand(view, inner)
+                end
+            end
+            if inner
+                and F.NumberLit.is(view, inner)
+                and literal.tag == "literal"
+                and type(literal.constant) == "number"
+            then
                 node.wideIntegerLiteralTag = rawTarget.tag
                 node.wideIntegerLiteralText = math.type(literal.constant) == "integer" and tostring(literal.constant)
                     or ("%.0f"):format(literal.constant)

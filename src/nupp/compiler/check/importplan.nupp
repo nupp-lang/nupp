@@ -14,8 +14,11 @@ binding is reused only where it already holds the module at every use.
 ]]
 module nupp.compiler.check.importplan
 
-local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
+
+local type View = syntaxview.View
 
 --- One inline path, and what replaces it once the plan has run.
 export type Use = {
@@ -45,14 +48,27 @@ export type Use = {
 --- What the file needs: the edits, applied together.
 export type Plan = {edits: {any}}
 
-local function walk(node: any, visit: function(any): nil): nil
-    if not node or cst.isToken(node) then
+local function walk(view: View, node: any, visit: function(any): nil): nil
+    if not node or syntaxview.isToken(node) then
         return
     end
     visit(node)
-    for _, child in ipairs(node) do
-        walk(child, visit)
+    for _, child in ipairs(syntaxview.children(view, node)) do
+        walk(view, child, visit)
     end
+end
+
+-- The `module` statement the file opens with, as `cst.declaredModule` finds it.
+local function moduleStatement(view: View, root: any): any
+    for _, block in ipairs(root and F.Chunk.blocks(view, root) or {}) do
+        for _, stat in ipairs(F.Block.stats(view, block) or {}) do
+            if F.ModuleStmt.is(view, stat) then
+                return stat
+            end
+        end
+    end
+
+    return nil
 end
 
 --- `const {type Name as Alias} = require("module")`, or a value selection.
@@ -73,7 +89,7 @@ end
 --- The names a fresh import must not take: every bare name written in the file
 --- outside the paths being replaced, every global, and the leaf of every qualified
 --- declaration, which binds that name within its own body.
-local function occupiedNames(tokens: {any}, root: any, env: any, uses: {Use}): {[string]: boolean}
+local function occupiedNames(view: View, tokens: {any}, root: any, env: any, uses: {Use}): {[string]: boolean}
     local occupied: {[string]: boolean} = {}
     local previous = nil
     local useIndex: integer = 1
@@ -95,9 +111,13 @@ local function occupiedNames(tokens: {any}, root: any, env: any, uses: {Use}): {
     end
     -- Importing Reader must not make `record process.Reader is Reader` resolve its
     -- contract to the record being declared.
-    walk(root, function(node: any): nil
-        if (node.kind == "recordDecl" or node.kind == "typeAlias" or node.kind == "cdefStruct") and node.name then
-            occupied[node.name.text] = true
+    walk(view, root, function(node: any): nil
+        local name = F.RecordDecl.is(view, node) and F.RecordDecl.name(view, node)
+            or F.TypeAlias.is(view, node) and F.TypeAlias.name(view, node)
+            or F.CdefStruct.is(view, node) and F.CdefStruct.name(view, node)
+            or nil
+        if name then
+            occupied[name.text] = true
         end
     end)
 
@@ -106,12 +126,12 @@ end
 
 --- Whether the file assigns the global `require`. A local declared later is fine;
 --- an assignment to the global could change what the import calls.
-local function assignsRequire(root: any): boolean
+local function assignsRequire(view: View, root: any): boolean
     local found = false
-    walk(root, function(node: any): nil
-        if node.kind == "assignStmt" then
-            for _, lhs in ipairs(node.targets or {}) do
-                if lhs.kind == "name" and lhs.token.text == "require" then
+    walk(view, root, function(node: any): nil
+        if F.AssignStmt.is(view, node) then
+            for _, lhs in ipairs(F.AssignStmt.targets(view, node) or {}) do
+                if F.NameExpr.is(view, lhs) and F.NameExpr.token(view, lhs).text == "require" then
                     found = true
                 end
             end
@@ -123,7 +143,13 @@ end
 
 --- The top-level module bindings a path may reuse, by module: initialized before
 --- every use, never assigned, and the only definition of their name.
-local function reusableBindings(tokens: {any}, root: any, uses: {Use}, shadowedRequire: boolean): {[string]: string}
+local function reusableBindings(
+    view: View,
+    tokens: {any},
+    root: any,
+    uses: {Use},
+    shadowedRequire: boolean
+): {[string]: string}
     local existing: {[string]: string} = {}
     local assigned: {[string]: boolean} = {}
     local definitions: {[string]: {[any]: boolean}} = {}
@@ -135,31 +161,37 @@ local function reusableBindings(tokens: {any}, root: any, uses: {Use}, shadowedR
             definitions[token.text] = set
         end
     end
-    walk(root, function(node: any): nil
-        local targets = node.kind == "assignStmt" and node.targets
-            or node.kind == "compoundAssign" and {node.target}
-            or {}
+    walk(view, root, function(node: any): nil
+        local targets: {any} = {}
+        if F.AssignStmt.is(view, node) then
+            targets = F.AssignStmt.targets(view, node) or {}
+        elseif F.CompoundAssign.is(view, node) then
+            targets = {F.CompoundAssign.target(view, node)}
+        end
         for _, target in ipairs(targets) do
-            if target.kind == "name" then
-                assigned[target.token.text] = true
+            if F.NameExpr.is(view, target) then
+                assigned[F.NameExpr.token(view, target).text] = true
             end
         end
     end)
-    for _, block in ipairs(root.blocks or {}) do
-        for _, stat in ipairs(block.stats or {}) do
-            local value = stat.kind == "localStmt" and stat.exprs and #stat.exprs == 1 and stat.exprs[1]
-            local token = stat.kind == "localStmt" and #stat.names == 1 and stat.names[1]
+    for _, block in ipairs(F.Chunk.blocks(view, root) or {}) do
+        for _, stat in ipairs(F.Block.stats(view, block) or {}) do
+            local isLocal = F.LocalStmt.is(view, stat)
+            local exprs = isLocal and F.LocalStmt.exprs(view, stat) or nil
+            local names = isLocal and F.LocalStmt.names(view, stat) or {}
+            local value = isLocal and exprs and #exprs == 1 and exprs[1]
+            local token = isLocal and #names == 1 and names[1]
             local moduleName = value
                 and (
                     value.requiredModule
                     or not shadowedRequire and #(value.qualifiedMembers or {}) == 0 and value.qualifiedModule
                 )
-            if stat.kind == "localStmt" and not stat.pattern and moduleName and token then
+            if isLocal and not F.LocalStmt.pattern(view, stat) and moduleName and token then
                 local count = 0
                 for _ in pairs(definitions[token.text] or {}) do
                     count = count + 1
                 end
-                local last = cst.lastToken(stat)
+                local last = syntaxview.lastToken(view, stat)
                 local ready = last ~= nil
                 for _, use in ipairs(uses) do
                     if not use.text and use.moduleName == moduleName and last and last.offset >= use.first then
@@ -182,7 +214,7 @@ end
 --- docblock stays with the declaration it documents.
 ---
 --- @return the offset, and whether it follows a module header
-local function insertionPoint(source: string, tokens: {any}, root: any): (integer?, boolean)
+local function insertionPoint(view: View, source: string, tokens: {any}, root: any): (integer?, boolean)
     local function afterHeader(token: any): integer
         local ending = token.offset + #token.text
         local newline = source:find("\n", ending, true) or #source + 1
@@ -200,9 +232,9 @@ local function insertionPoint(source: string, tokens: {any}, root: any): (intege
 
     local insertion: integer = 1
     local afterModule = false
-    local _, moduleNode = cst.declaredModule(root)
+    local moduleNode = moduleStatement(view, root)
     if moduleNode then
-        local last = cst.lastToken(moduleNode)
+        local last = syntaxview.lastToken(view, moduleNode)
         if not last then
             return nil, false
         end
@@ -276,11 +308,19 @@ end
 --- @param uses the inline paths, in source order
 --- @param shadowedRequire whether a lexical `require` is anywhere in the file
 --- @return the edits, or nil when the file cannot safely take an import
-export function plan(source: string, tokens: {any}, root: any, env: any, uses: {Use}, shadowedRequire: boolean): Plan?
-    if assignsRequire(root) then
+export function plan(
+    view: View,
+    source: string,
+    tokens: {any},
+    root: any,
+    env: any,
+    uses: {Use},
+    shadowedRequire: boolean
+): Plan?
+    if assignsRequire(view, root) then
         return nil
     end
-    local occupied = occupiedNames(tokens, root, env, uses)
+    local occupied = occupiedNames(view, tokens, root, env, uses)
 
     local function allocate(preferred: string): string
         local base = preferred:gsub("[^%w_]", "_")
@@ -299,7 +339,7 @@ export function plan(source: string, tokens: {any}, root: any, env: any, uses: {
         return name
     end
 
-    local existing = reusableBindings(tokens, root, uses, shadowedRequire)
+    local existing = reusableBindings(view, tokens, root, uses, shadowedRequire)
     local runtimeMembers, typeMembers = {}, {}
     for _, use in ipairs(uses) do
         if use.runtime then
@@ -339,7 +379,7 @@ export function plan(source: string, tokens: {any}, root: any, env: any, uses: {
 
     local edits: {any} = {}
     if #declarations > 0 then
-        local insertion, afterModule = insertionPoint(source, tokens, root)
+        local insertion, afterModule = insertionPoint(view, source, tokens, root)
         if not insertion then
             return nil
         end

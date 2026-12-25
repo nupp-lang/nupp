@@ -14,6 +14,8 @@ module nupp.compiler.check.annotate
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local relations = require("nupp.compiler.types.relations")
 local state = require("nupp.compiler.check.state")
 local annotationMod = require("nupp.compiler.annotations")
@@ -47,6 +49,18 @@ export type Ops = {
 --- @return the operations the walk calls
 export function install(c: state.Checker): Ops
     local ops = {}
+    local view = c.view
+    local fieldOf = syntaxview.field
+
+    -- The `name` an application, argument or declaration carries, whatever its kind.
+    local function nameOf(node: any): any
+        return fieldOf(view, node, "name")
+    end
+
+    -- The value an annotation argument holds.
+    local function exprOf(arg: any): any
+        return fieldOf(view, arg, "expr")
+    end
 
     function ops.annotationType(expr: any): cst.Tname?
         local names: {lexer.Token} = {}
@@ -54,11 +68,14 @@ export function install(c: state.Checker): Ops
         local function collect(node: any): boolean
             if not node then
                 return false
-            elseif node.kind == "name" and node.token then
-                names[#names + 1] = node.token
+            elseif F.NameExpr.is(view, node) and F.NameExpr.token(view, node) then
+                names[#names + 1] = F.NameExpr.token(view, node)
                 return true
-            elseif node.kind == "dotIndex" and node.name and collect(node.obj) then
-                names[#names + 1] = node.name
+            elseif F.DotIndex.is(view, node)
+                and F.DotIndex.name(view, node)
+                and collect(F.DotIndex.obj(view, node))
+            then
+                names[#names + 1] = F.DotIndex.name(view, node)
                 return true
             end
 
@@ -80,19 +97,19 @@ export function install(c: state.Checker): Ops
     --- can leave a name node without its token, so an annotation argument written
     --- against a half-parsed declaration reads as absent rather than crashing the run.
     function ops.nameText(expr: cst.Node?): string?
-        if not expr or expr.kind ~= "name" then
+        if not expr or not F.NameExpr.is(view, expr) then
             return nil
         end
-        local tok = expr.token
+        local tok = F.NameExpr.token(view, expr)
 
         return tok and tok.text or nil
     end
 
     function ops.stringValue(expr)
-        if not expr or expr.kind ~= "string" then
+        if not expr or not F.StringLit.is(view, expr) then
             return nil
         end
-        local text = expr.token.text
+        local text = F.StringLit.token(view, expr).text
         local quote = text:sub(1, 1)
         if (quote == '"' or quote == "'") and text:sub(-1) == quote then
             return text:sub(2, -2)
@@ -105,16 +122,16 @@ export function install(c: state.Checker): Ops
         if not expr then
             return false
         end
-        local kind = expr.kind
+        local kind = syntaxview.kind(view, expr)
         if kind == "string" or kind == "number" or kind == "nilExpr" or kind == "trueExpr" or kind == "falseExpr" then
             return true
         end
         if kind ~= "tableExpr" then
             return false
         end
-        for _, field in ipairs(expr.fields or {}) do
-            if field.kind == "fieldItem" or field.kind == "fieldNamed" then
-                if not constantAnnotationExpr(field.value) then
+        for _, field in ipairs(F.TableExpr.fields(view, expr) or {}) do
+            if F.FieldItem.is(view, field) or F.FieldNamed.is(view, field) then
+                if not constantAnnotationExpr(fieldOf(view, field, "value")) then
                     return false
                 end
             else
@@ -132,7 +149,7 @@ export function install(c: state.Checker): Ops
         if not expr then
             return nil
         end
-        local kind = expr.kind
+        local kind = syntaxview.kind(view, expr)
         if kind == "nilExpr" then
             return nil
         elseif kind == "trueExpr" then
@@ -140,7 +157,8 @@ export function install(c: state.Checker): Ops
         elseif kind == "falseExpr" then
             return false
         elseif kind == "number" or kind == "string" then
-            local text = expr.token and expr.token.text or (kind == "number" and "0" or '""')
+            local token = fieldOf(view, expr, "token")
+            local text = token and token.text or (kind == "number" and "0" or '""')
             local chunk = loadstring("return " .. text)
             if chunk then
                 local ok, value = pcall(chunk)
@@ -151,12 +169,13 @@ export function install(c: state.Checker): Ops
             return text
         elseif kind == "tableExpr" then
             local value, nextIndex = {}, 1
-            for _, field in ipairs(expr.fields or {}) do
-                if field.kind == "fieldItem" then
-                    value[nextIndex] = constantAnnotationValue(field.value)
+            for _, field in ipairs(F.TableExpr.fields(view, expr) or {}) do
+                if F.FieldItem.is(view, field) then
+                    value[nextIndex] = constantAnnotationValue(F.FieldItem.value(view, field))
                     nextIndex = nextIndex + 1
-                elseif field.kind == "fieldNamed" then
-                    value[field.name and field.name.text or ""] = constantAnnotationValue(field.value)
+                elseif F.FieldNamed.is(view, field) then
+                    local name = F.FieldNamed.name(view, field)
+                    value[name and name.text or ""] = constantAnnotationValue(F.FieldNamed.value(view, field))
                 end
             end
             return value
@@ -177,11 +196,11 @@ export function install(c: state.Checker): Ops
                 if arg.annotationReferenceType then
                     entry.kind = "type"
                     entry.type = arg.annotationReferenceType
-                elseif arg.expr and arg.expr.kind == "nilExpr" then
+                elseif exprOf(arg) and F.NilExpr.is(view, exprOf(arg)) then
                     entry.kind = "nil"
                 else
                     entry.kind = "value"
-                    entry.value = constantAnnotationValue(arg.expr)
+                    entry.value = constantAnnotationValue(exprOf(arg))
                 end
                 reflected.arguments[#reflected.arguments + 1] = entry
             end
@@ -194,18 +213,20 @@ export function install(c: state.Checker): Ops
         if not expr then
             return nil
         end
-        if expr.kind == "name" then
-            return {expr.token.text}, {expr.token}
+        if F.NameExpr.is(view, expr) then
+            local token = F.NameExpr.token(view, expr)
+            return {token.text}, {token}
         end
-        if expr.kind ~= "dotIndex" then
+        if not F.DotIndex.is(view, expr) then
             return nil
         end
-        local names, tokens = annotationReferencePath(expr.obj)
+        local names, tokens = annotationReferencePath(F.DotIndex.obj(view, expr))
         if not names then
             return nil
         end
-        names[#names + 1] = expr.name.text
-        tokens[#tokens + 1] = expr.name
+        local name = F.DotIndex.name(view, expr)
+        names[#names + 1] = name.text
+        tokens[#tokens + 1] = name
 
         return names, tokens
     end
@@ -216,9 +237,13 @@ export function install(c: state.Checker): Ops
     -- the type definition gives the LSP the same navigation data as a type annotation
     -- in source code.
     local function resolveAnnotationReference(application, member, arg)
-        local names, tokens = annotationReferencePath(arg.expr)
+        local names, tokens = annotationReferencePath(exprOf(arg))
         if not names then
-            c.diag("NUPP2115", arg.expr, ("@%s.%s must be a type reference"):format(application.name.text, member.name))
+            c.diag(
+                "NUPP2115",
+                exprOf(arg),
+                ("@%s.%s must be a type reference"):format(nameOf(application).text, member.name)
+            )
             return nil, false
         end
 
@@ -255,22 +280,22 @@ export function install(c: state.Checker): Ops
         local message = lookupErr
             and ("ambiguous type reference %q; use a module-qualified name"):format(table.concat(names, "."))
             or ("unknown type reference %q"):format(table.concat(names, "."))
-        c.diag("NUPP2115", arg.expr, message)
+        c.diag("NUPP2115", exprOf(arg), message)
 
         return nil, false
     end
 
     local function annotationTargets(application)
         local targets = nil
-        for _, arg in ipairs(application.annotationArgs or {}) do
-            if not arg.name or arg.name.text ~= "targets" or targets then
+        for _, arg in ipairs(fieldOf(view, application, "annotationArgs") or {}) do
+            if not nameOf(arg) or nameOf(arg).text ~= "targets" or targets then
                 c.diag("NUPP2114", arg, "@annotation accepts one named argument: targets")
-            elseif not arg.expr or arg.expr.kind ~= "tableExpr" then
+            elseif not exprOf(arg) or not F.TableExpr.is(view, exprOf(arg)) then
                 c.diag("NUPP2114", arg, "@annotation targets must be an array of target names")
             else
                 targets = {}
-                for _, field in ipairs(arg.expr.fields or {}) do
-                    local value = field.kind == "fieldItem" and ops.stringValue(field.value) or nil
+                for _, field in ipairs(F.TableExpr.fields(view, exprOf(arg)) or {}) do
+                    local value = F.FieldItem.is(view, field) and ops.stringValue(F.FieldItem.value(view, field)) or nil
                     if not value then
                         c.diag("NUPP2114", field, "annotation targets must be string literals")
                     else
@@ -292,17 +317,17 @@ export function install(c: state.Checker): Ops
         local provided = {}
         local positional = nil
 
-        for _, arg in ipairs(application.annotationArgs or {}) do
+        for _, arg in ipairs(fieldOf(view, application, "annotationArgs") or {}) do
             local member
-            if arg.name then
-                member = members[arg.name.text]
+            if nameOf(arg) then
+                member = members[nameOf(arg).text]
                 if not member then
-                    c.diag("NUPP2115", arg.name, ("@%s has no member %q"):format(definition2.name, arg.name.text))
+                    c.diag("NUPP2115", nameOf(arg), ("@%s has no member %q"):format(definition2.name, nameOf(arg).text))
                 elseif provided[member.name] then
                     c.diag(
                         "NUPP2115",
-                        arg.name,
-                        ("@%s member %q was supplied twice"):format(definition2.name, arg.name.text)
+                        nameOf(arg),
+                        ("@%s member %q was supplied twice"):format(definition2.name, nameOf(arg).text)
                     )
                 end
             elseif positional then
@@ -315,14 +340,14 @@ export function install(c: state.Checker): Ops
             end
 
             if member and not provided[member.name] then
-                if arg.name and member.definition then
-                    c.markToken(arg.name, member.definition, member.type, "property")
-                elseif arg.name and member.doc then
+                if nameOf(arg) and member.definition then
+                    c.markToken(nameOf(arg), member.definition, member.type, "property")
+                elseif nameOf(arg) and member.doc then
                     -- Same stand-in as the annotation name itself: a built-in member
                     -- has no field declaration to point at, so hover gets a blurb
                     -- instead of nothing and go-to-definition stays empty.
                     c.markToken(
-                        arg.name,
+                        nameOf(arg),
                         {name = member.name, kind = "property", doc = member.doc, docsPath = member.docsPath},
                         member.type,
                         "property"
@@ -333,17 +358,17 @@ export function install(c: state.Checker): Ops
                 if member.reference then
                     actual, hasActual = resolveAnnotationReference(application, member, arg)
                 else
-                    if not constantAnnotationExpr(arg.expr) then
-                        c.diag("NUPP2115", arg.expr, "annotation values must be compile-time constants")
+                    if not constantAnnotationExpr(exprOf(arg)) then
+                        c.diag("NUPP2115", exprOf(arg), "annotation values must be compile-time constants")
                     end
-                    actual, hasActual = c.infer(arg.expr), true
+                    actual, hasActual = c.infer(exprOf(arg)), true
                 end
                 if hasActual then
                     local ok, why = isA(actual, member.type)
                     if not ok then
                         c.diag(
                             "NUPP2115",
-                            arg.expr,
+                            exprOf(arg),
                             (
                                 "@%s.%s: %s is not a %s%s"
                             ):format(
@@ -369,19 +394,19 @@ export function install(c: state.Checker): Ops
     end
 
     function ops.validateAnnotation(application, target, owner)
-        local annotation = c.annotationRegistry:get(application.name.text)
+        local annotation = c.annotationRegistry:get(nameOf(application).text)
         local resolutionError = nil
         if c.env
             and c.env.resolveProjectAnnotation
             and (not annotation or annotation.source and annotation.source ~= c.filename)
         then
-            annotation, resolutionError = c.env.resolveProjectAnnotation(c.env, c.filename, application.name.text)
+            annotation, resolutionError = c.env.resolveProjectAnnotation(c.env, c.filename, nameOf(application).text)
         end
         if not annotation then
             if resolutionError then
-                c.diag("NUPP2111", application.name, resolutionError)
+                c.diag("NUPP2111", nameOf(application), resolutionError)
             else
-                c.diag("NUPP2111", application.name, ("unknown annotation @%s"):format(application.name.text))
+                c.diag("NUPP2111", nameOf(application), ("unknown annotation @%s"):format(nameOf(application).text))
             end
             return nil, false
         end
@@ -391,14 +416,14 @@ export function install(c: state.Checker): Ops
             annotationSite = annotationSite.name.definition
         end
         if annotationSite then
-            c.markToken(application.name, annotationSite, nil, "annotation")
+            c.markToken(nameOf(application), annotationSite, nil, "annotation")
         elseif annotation.doc then
             -- A built-in has no declaration a project can navigate to; give hover
             -- something to read instead of leaving the token unmarked. There is
             -- deliberately no `.token`/`.filename` here, so go-to-definition finds
             -- nothing to jump to rather than fabricating a location.
             c.markToken(
-                application.name,
+                nameOf(application),
                 {name = annotation.name, kind = "annotation", doc = annotation.doc, docsPath = annotation.docsPath},
                 nil,
                 "annotation"
@@ -411,60 +436,68 @@ export function install(c: state.Checker): Ops
             accepts = annotation.builtin and annotation.targetSet.type
         elseif application.propertyCapabilityAttachment then
             accepts = annotation.builtin
-                and (application.name.text == "readonly" or application.name.text == "writeonly")
+                and (nameOf(application).text == "readonly" or nameOf(application).text == "writeonly")
                 and (
-                    target.kind == "tshapeField" and annotation.targetSet.field
-                    or (target.kind == "tmap" or target.kind == "tmapped") and annotation.targetSet.indexer
+                    F.TshapeField.is(view, target) and annotation.targetSet.field
+                    or (F.Tmap.is(view, target) or F.Tmapped.is(view, target)) and annotation.targetSet.indexer
                 )
         elseif application.expressionAttachment then
             local direct = target
-            while direct and direct.kind == "paren" do
-                direct = direct.expr
+            while direct and F.Paren.is(view, direct) do
+                direct = F.Paren.expr(view, direct)
             end
             accepts = annotation.builtin
                 and annotation.targetSet.expression
                 and direct
-                and direct.kind ~= "funcExpr"
-                and direct.kind ~= "shortfn"
+                and not F.FuncExpr.is(view, direct)
+                and not F.Shortfn.is(view, direct)
         end
         if not accepts then
             c.diag(
                 "NUPP2112",
-                application.name,
+                nameOf(application),
                 (
                     "@%s may attach only to: %s"
-                ):format(application.name.text, c.annotationRegistry:describeTargets(annotation)),
+                ):format(nameOf(application).text, c.annotationRegistry:describeTargets(annotation)),
                 nil,
                 {
-                    help = application.name.text == "unsafe"
+                    help = nameOf(application).text == "unsafe"
                     and "annotate operations inside a function body; use return @unsafe expression or yield @unsafe expression"
                     or "expression targets require explicit compiler support"
                 }
             )
             valid = false
         end
-        if annotation.arguments == "none" and application.open then
-            c.diag("NUPP2112", application.name, ("@%s does not take arguments"):format(application.name.text))
+        if annotation.arguments == "none" and fieldOf(view, application, "open") then
+            c.diag("NUPP2112", nameOf(application), ("@%s does not take arguments"):format(nameOf(application).text))
             valid = false
         elseif annotation.arguments == "names" then
             local function derivePath(expr)
                 if not expr then
                     return false
                 end
-                if expr.kind == "name" then
+                if F.NameExpr.is(view, expr) then
                     return true
                 end
+                if not F.DotIndex.is(view, expr) or not derivePath(F.DotIndex.obj(view, expr)) then
+                    return false
+                end
+                local name = F.DotIndex.name(view, expr)
 
-                return expr.kind == "dotIndex" and derivePath(expr.obj) and expr.name and expr.name.text ~= nil
+                return name and name.text ~= nil
             end
 
-            for _, arg in ipairs(application.annotationArgs or {}) do
-                local qualifiedProvider = annotation.qualifiedNames and derivePath(arg.expr)
-                if arg.name
-                    or not arg.expr
-                    or (arg.expr.kind ~= "name" and arg.expr.kind ~= "string" and not qualifiedProvider)
+            for _, arg in ipairs(fieldOf(view, application, "annotationArgs") or {}) do
+                local qualifiedProvider = annotation.qualifiedNames and derivePath(exprOf(arg))
+                if nameOf(arg)
+                    or not exprOf(arg)
+                    or (
+                        not F.NameExpr.is(view, exprOf(arg))
+                        and not F.StringLit.is(view, exprOf(arg))
+                        and not qualifiedProvider
+                    )
                 then
-                    c.diag("NUPP2112", arg, ("@%s arguments must be names or strings"):format(application.name.text))
+                    c.diag("NUPP2112", arg, ("@%s arguments must be names or strings"):format(nameOf(application).text))
                     valid = false
                 end
             end
@@ -474,17 +507,19 @@ export function install(c: state.Checker): Ops
         if annotation.reserved and valid then
             c.diag(
                 "NUPP2113",
-                application.name,
-                ("@%s is reserved for %s, which is not implemented"):format(application.name.text, annotation.reserved)
+                nameOf(application),
+                (
+                    "@%s is reserved for %s, which is not implemented"
+                ):format(nameOf(application).text, annotation.reserved)
             )
         end
-        if (application.name.text == "annotationvalue" or application.name.text == "ref")
+        if (nameOf(application).text == "annotationvalue" or nameOf(application).text == "ref")
             and not (owner and owner.isAnnotationDefinition)
         then
             c.diag(
                 "NUPP2114",
                 application,
-                ("@%s is valid only on an annotation definition member"):format(application.name.text)
+                ("@%s is valid only on an annotation definition member"):format(nameOf(application).text)
             )
             valid = false
         end
@@ -499,8 +534,9 @@ export function install(c: state.Checker): Ops
             end
             if reflected and reflected.name == "deprecated" then
                 targetAny.deprecation = annotationMod.deprecationOf({reflected})
-                if targetAny.name and cst.isToken(targetAny.name) then
-                    targetAny.name.deprecation = targetAny.deprecation
+                local targetName = nameOf(target)
+                if targetName and syntaxview.isToken(targetName) then
+                    targetName.deprecation = targetAny.deprecation
                 end
             end
         end
@@ -509,9 +545,9 @@ export function install(c: state.Checker): Ops
     end
 
     function ops.defineAnnotation(application, declaration)
-        local name = declaration.name.text
+        local name = nameOf(declaration).text
         if c.annotationDefinitions[name] then
-            c.diag("NUPP2114", declaration.name, ("annotation @%s is already defined in this file"):format(name))
+            c.diag("NUPP2114", nameOf(declaration), ("annotation @%s is already defined in this file"):format(name))
             return
         end
         c.annotationDefinitions[name] = true
@@ -522,9 +558,9 @@ export function install(c: state.Checker): Ops
         local nominal = declaration.resolvedType
         local members, order = {}, {}
         local singleValue = nil
-        for _, entry in ipairs(declaration.entries or {}) do
-            if entry.kind == "fieldDecl" then
-                local name = entry.name.text
+        for _, entry in ipairs(fieldOf(view, declaration, "entries") or {}) do
+            if F.FieldDecl.is(view, entry) then
+                local name = F.FieldDecl.name(view, entry).text
                 local member = {
                     name = name,
                     type = nominal and nominal.byname[name] or T.any,
@@ -537,14 +573,14 @@ export function install(c: state.Checker): Ops
                 }
                 members[name] = member
                 order[#order + 1] = name
-                for _, attached in ipairs(entry.annotations or {}) do
-                    if attached.name.text == "annotationvalue" then
+                for _, attached in ipairs(F.FieldDecl.annotations(view, entry) or {}) do
+                    if nameOf(attached).text == "annotationvalue" then
                         if singleValue then
                             c.diag("NUPP2114", attached, "an annotation has only one @annotationvalue member")
                         else
                             singleValue = name
                         end
-                    elseif attached.name.text == "ref" then
+                    elseif nameOf(attached).text == "ref" then
                         member.reference = true
                     end
                 end
@@ -564,7 +600,7 @@ export function install(c: state.Checker): Ops
             local reserved = c.annotationRegistry:get(name)
             c.diag(
                 "NUPP2114",
-                declaration.name,
+                nameOf(declaration),
                 reserved and reserved.builtin and ("annotation @" .. name .. " is reserved by Nupp") or err,
                 nil,
                 reserved

@@ -38,6 +38,8 @@ See `docs/learn/performance/ahead-of-time/index.md`.
 
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
 
 --- A node of the tree being checked.
@@ -94,10 +96,17 @@ local BECAUSE: {
 --- @return the operation the pragma calls once a body has been checked
 export function install(c: state.Checker): Ops
     local ops = {}
+    local view = c.view
+    local field = syntaxview.field
+
+    -- The parenthesized arguments of a call's argument list, or none.
+    local function argumentsOf(args: any): {any}
+        return args ~= nil and (field(view, args, "exprs") or {}) or {}
+    end
 
     --- Reports a declined construct.
     local function decline(node: Node, kind: string): nil
-        local at = cst.firstToken(node) or node
+        local at = syntaxview.firstToken(view, node) or node
         c.diag("NUPP2903", at, ("%s has no AOT IR representation; %s"):format(DECLINED[kind], BECAUSE[kind]))
     end
 
@@ -105,30 +114,30 @@ export function install(c: state.Checker): Ops
     ---
     --- @param node the body, or a node within it
     function ops.body(node: any): nil
-        if node == nil or cst.isToken(node) then
+        if node == nil or syntaxview.isToken(node) then
             return
         end
-        local body = (node as any).body
+        local body = field(view, node, "body")
 
-        local function exactCall(current: cst.Call): any?
-            local callee = current.obj
+        local function exactCall(current: any): any?
+            local callee = F.Call.obj(view, current)
             local exact = callee ~= nil and (callee as any).exactCallExport or nil
-            if exact == nil and callee ~= nil and callee.kind == "dotIndex" then
-                local indexed = callee as cst.DotIndex
-                local base = indexed.obj
+            if exact == nil and callee ~= nil and F.DotIndex.is(view, callee) then
+                local base = F.DotIndex.obj(view, callee)
+                local name = F.DotIndex.name(view, callee)
                 local baseExact = base ~= nil and (base as any).exactCallExport or nil
-                if baseExact ~= nil and indexed.name ~= nil then
-                    exact = {identity = baseExact.identity .. "." .. indexed.name.text,}
+                if baseExact ~= nil and name ~= nil then
+                    exact = {identity = baseExact.identity .. "." .. name.text,}
                 end
-                local token = base ~= nil and base.kind == "name" and (base as cst.NameExpr).token or nil
+                local token = base ~= nil and F.NameExpr.is(view, base) and F.NameExpr.token(view, base) or nil
                 local definition = token ~= nil and (token as any).definition or nil
                 local moduleName = definition ~= nil and definition.requiredModule or nil
-                if exact == nil and moduleName ~= nil and indexed.name ~= nil then
-                    exact = {identity = moduleName .. "." .. indexed.name.text,}
+                if exact == nil and moduleName ~= nil and name ~= nil then
+                    exact = {identity = moduleName .. "." .. name.text,}
                 end
             end
-            if exact == nil and callee ~= nil and callee.kind == "name" then
-                local token = (callee as cst.NameExpr).token
+            if exact == nil and callee ~= nil and F.NameExpr.is(view, callee) then
+                local token = F.NameExpr.token(view, callee)
                 local definition = token ~= nil and (token as any).definition or nil
                 exact = definition ~= nil and definition.exactCallExport or nil
             end
@@ -145,10 +154,10 @@ export function install(c: state.Checker): Ops
 
         --- The declaration identity of a local name expression.
         local function localIdentity(current: any): any?
-            if current == nil or current.kind ~= "name" then
+            if current == nil or not F.NameExpr.is(view, current) then
                 return nil
             end
-            local token = (current as cst.NameExpr).token
+            local token = F.NameExpr.token(view, current)
 
             return token ~= nil and ((token as any).definition or token) or nil
         end
@@ -165,10 +174,10 @@ export function install(c: state.Checker): Ops
             local doRegions: {[integer]: boolean} = {}
 
             local function constructor(current: any): (string?, string?, integer?)
-                if current == nil or current.kind ~= "call" then
+                if current == nil or not F.Call.is(view, current) then
                     return nil, nil, nil
                 end
-                local exact = exactCall(current as cst.Call)
+                local exact = exactCall(current)
                 local identity = exact ~= nil and apiidentity.canonical(exact.identity) or nil
                 if identity ~= nil then
                     local key = identity:lower()
@@ -182,17 +191,18 @@ export function install(c: state.Checker): Ops
             end
 
             local function diagnose(current: any, message: string): nil
-                c.diag("NUPP2904", cst.firstToken(current) or current, message)
+                c.diag("NUPP2904", syntaxview.firstToken(view, current) or current, message)
             end
 
-            local function use(call: cst.MethodCall, region: integer?): nil
-                local identity = localIdentity(call.obj)
+            local function use(call: any, region: integer?): nil
+                local identity = localIdentity(F.MethodCall.obj(view, call))
                 local state_ = identity ~= nil and states[identity] or nil
-                if state_ == nil or call.name == nil then
+                local name = F.MethodCall.name(view, call)
+                if state_ == nil or name == nil then
                     return
                 end
-                local method = call.name.text
-                local arguments = call.args ~= nil and ((call.args as cst.Args).exprs or {}) or {}
+                local method = name.text
+                local arguments = argumentsOf(F.MethodCall.args(view, call))
                 if method == state_.contribution and #arguments == state_.arity + 1 then
                     -- A masked contribution: the region is the `do` block
                     -- around it, and the verifier holds each sequence in it
@@ -226,10 +236,10 @@ export function install(c: state.Checker): Ops
 
             local scan: function(any, integer?): nil
             scan = function(current: any, region: integer?): nil
-                if current == nil or cst.isToken(current) then
+                if current == nil or syntaxview.isToken(current) then
                     return
                 end
-                local kind = current.kind
+                local kind = syntaxview.kind(view, current)
                 if kind == "localFuncStmt"
                     or kind == "funcStmt"
                     or kind == "inlineMethod"
@@ -244,14 +254,14 @@ export function install(c: state.Checker): Ops
                     nextRegion = nextRegion + 1
                     local nestedRegion = nextRegion
                     doRegions[nestedRegion] = true
-                    for _, child in ipairs(current as {any}) do
+                    for _, child in ipairs(syntaxview.items(view, current)) do
                         scan(child, nestedRegion)
                     end
                     return
                 end
                 if kind == "localStmt" then
-                    local local_ = current as cst.LocalStmt
-                    local names, expressions = local_.names or {}, local_.exprs or {}
+                    local names = F.LocalStmt.names(view, current) or {}
+                    local expressions = F.LocalStmt.exprs(view, current) or {}
                     if #names == 1 and #expressions == 1 then
                         local order, contribution, arity = constructor(expressions[1])
                         if order ~= nil then
@@ -274,14 +284,14 @@ export function install(c: state.Checker): Ops
                         end
                     end
                 elseif kind == "methodCall" then
-                    use(current as cst.MethodCall, region)
+                    use(current, region)
                 end
-                for _, child in ipairs(current as {any}) do
+                for _, child in ipairs(syntaxview.items(view, current)) do
                     scan(child, region)
                 end
             end
 
-            for _, statement in ipairs(body and body.stats or {}) do
+            for _, statement in ipairs(body and field(view, body, "stats") or {}) do
                 scan(statement, nil)
             end
 
@@ -296,39 +306,40 @@ export function install(c: state.Checker): Ops
 
         local walk: function(any, boolean?): nil
         walk = function(current: any, inWorkgroup: boolean?): nil
-            if current == nil or cst.isToken(current) then
+            if current == nil or syntaxview.isToken(current) then
                 return
             end
-            local kind = (current as Node).kind
-            if current.expressionAnnotations or (kind == "pragmaStmt" and current.name.text == "unsafe") then
+            local kind = syntaxview.kind(view, current)
+            if current.expressionAnnotations
+                or (kind == "pragmaStmt" and F.PragmaStmt.name(view, current).text == "unsafe")
+            then
                 decline(current as Node, "unsafe")
                 return
             end
             if kind == "call" then
-                local call = current as cst.Call
-                local callee = call.obj
-                local exact = exactCall(call)
+                local callee = F.Call.obj(view, current)
+                local exact = exactCall(current)
                 if exact ~= nil and apiidentity.canonical(exact.identity) == "io.gpu.workgroups" then
                     walk(callee, false)
-                    local args = call.args ~= nil and ((call.args as cst.Args).exprs or {}) or {}
+                    local args = argumentsOf(F.Call.args(view, current))
                     walk(args[1], false)
                     walk(args[2], false)
                     local callback = args[3]
-                    if callback ~= nil and callback.kind == "funcExpr" then
-                        walk((callback as cst.FuncExpr).body, true)
+                    if callback ~= nil and F.FuncExpr.is(view, callback) then
+                        walk(F.FuncExpr.body(view, callback), true)
                     else
                         walk(callback, false)
                     end
                     return
                 end
             elseif kind == "methodCall" and inWorkgroup == true then
-                local call = current as cst.MethodCall
-                if call.name ~= nil and call.name.text == "run" then
-                    walk(call.obj, true)
-                    local args = call.args ~= nil and ((call.args as cst.Args).exprs or {}) or {}
+                local name = F.MethodCall.name(view, current)
+                if name ~= nil and name.text == "run" then
+                    walk(F.MethodCall.obj(view, current), true)
+                    local args = argumentsOf(F.MethodCall.args(view, current))
                     local callback = args[1]
-                    if callback ~= nil and callback.kind == "funcExpr" then
-                        walk((callback as cst.FuncExpr).body, true)
+                    if callback ~= nil and F.FuncExpr.is(view, callback) then
+                        walk(F.FuncExpr.body(view, callback), true)
                     else
                         walk(callback, true)
                     end
@@ -344,7 +355,7 @@ export function install(c: state.Checker): Ops
                 local raw = constructed ~= nil and T.unwrapOwnership(constructed) or nil
                 local origin = raw ~= nil and raw.tag == "nominal" and ((raw as any).origin or raw) or nil
                 if origin ~= nil and origin.declKind == "struct" and origin.nativeOnly == true then
-                    for _, child in ipairs(current as {any}) do
+                    for _, child in ipairs(syntaxview.items(view, current)) do
                         walk(child, inWorkgroup)
                     end
                     return
@@ -357,7 +368,7 @@ export function install(c: state.Checker): Ops
 
                 return
             end
-            for _, child in ipairs(current as {any}) do
+            for _, child in ipairs(syntaxview.items(view, current)) do
                 walk(child, inWorkgroup)
             end
         end

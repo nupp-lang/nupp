@@ -9,6 +9,8 @@ constant meets.
 module nupp.compiler.check.editions
 
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 local editiontypes = require("nupp.compiler.check.editiontypes")
 local editiontables = require("nupp.compiler.check.editiontables")
 local editionconstants = require("nupp.compiler.check.editionconstants")
@@ -16,19 +18,28 @@ local editionconstants = require("nupp.compiler.check.editionconstants")
 --- The constants that do not fit the type they meet. A negated literal is
 --- judged as the negation, so `-128` fits `i8`.
 local function reportConstants(c: state.Checker): nil
+    local view = c.view
+
+    -- The operand of a negation, when `node` is one.
+    local function negated(node: any): any
+        if not F.Unop.is(view, node) then
+            return nil
+        end
+        local op = F.Unop.op(view, node)
+
+        return op and op.kind == "-" and F.Unop.operand(view, node) or nil
+    end
+
     for _, node in ipairs(c.editionConstants) do
-        if node.kind == "unop"
-            and node.op
-            and node.op.kind == "-"
-            and node.operand
-            and node.operand.kind == "number"
-        then
-            node.operand.negatedConstant = node
+        local operand = negated(node)
+        if operand and F.NumberLit.is(view, operand) then
+            operand.negatedConstant = node
         end
     end
     for _, node in ipairs(c.editionConstants) do
-        local literal = node.kind == "number" and not node.negatedConstant and node
-            or node.kind == "unop" and node.operand and node.operand.negatedConstant == node and node.operand
+        local operand = F.Unop.is(view, node) and F.Unop.operand(view, node) or nil
+        local literal = F.NumberLit.is(view, node) and not node.negatedConstant and node
+            or operand and operand.negatedConstant == node and operand
             or nil
         local why = literal and editionconstants.problem(literal, literal ~= node, node.expectedResult)
         if why then
@@ -72,8 +83,8 @@ local function reportNumbers(c: state.Checker): nil
 end
 
 --- The `)` closing a function's parameters, where its result annotation goes.
-local function closingParen(body: any): any
-    for _, child in ipairs(body) do
+local function closingParen(view: syntaxview.View, body: any): any
+    for _, child in ipairs(syntaxview.items(view, body)) do
         if type(child) == "table" and child.text == ")" then
             return child
         end
@@ -88,9 +99,10 @@ export function refuseUntypedReturns(c: state.Checker, stat: any, body: any): ni
     if not body then
         return
     end
-    for _, returned in ipairs(stat.exprs or {}) do
-        if returned and returned.kind == "tableExpr" and #(returned.fields or {}) == 0 then
-            local close = closingParen(body)
+    local view = c.view
+    for _, returned in ipairs(syntaxview.field(view, stat, "exprs") or {}) do
+        if returned and F.TableExpr.is(view, returned) and #(F.TableExpr.fields(view, returned) or {}) == 0 then
+            local close = closingParen(view, body)
             local fixes = close
                 and {c.edits.fix("annotate the result `{any}`", c.edits.replaceToken(close, "): {any}"))}
                 or nil

@@ -1109,7 +1109,7 @@ function checkMod.check(
         -- Fixes and the missing-require advice read the parse and the project index
         -- rather than anything the walk builds, so they are made once here and
         -- asked. See nupp.compiler.check.fixits.
-        edits = fixits.new(result, env),
+        edits = fixits.new(result, env, view),
         diags = {},
         moduleType = nil,
         moduleExports = opts and opts.initialExports

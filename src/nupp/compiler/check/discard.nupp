@@ -44,8 +44,12 @@ in scope, and the sweep runs after the fixpoint. See
 module nupp.compiler.check.discard
 
 local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
+
+local type View = syntaxview.View
+local isToken = syntaxview.isToken
 
 --- Defines the operations the walk uses to judge discarded call results.
 export type Ops = {
@@ -63,25 +67,27 @@ export type Ops = {
 -- not a reason to have called.
 local EFFECTFUL = {"yields", "raises", "writes", "shapes", "metatables", "escapes", "calls"}
 
-local INDEXES = {dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true,}
+-- The indexing forms, each with the object it indexes.
+local INDEXES: {{
+    is: function(View, any): boolean,
+    obj: function(View, any): any
+}} = {F.DotIndex, F.BracketIndex, F.SafeIndex, F.SafeBracket}
 
--- Whether the body hands anything back. Read from the source rather than from the
--- inferred type, because a body that returns nothing and a body whose result is `any`
--- are the same type and are not the same question. A nested body owns its own returns,
--- so the walk stops where one begins.
-local function returnsAValue(body: any): boolean
-    if not body or cst.isToken(body) then
-        return false
+-- What `node` indexes when it is an index, or nil.
+local function indexed(view: View, node: any): any
+    for _, form in ipairs(INDEXES) do
+        if form.is(view, node) then
+            return form.obj(view, node)
+        end
     end
-    local kind = body.kind
-    if kind == "funcbody" or kind == "shortfn" then
-        return false
-    end
-    if kind == "returnStmt" and #(body.exprs or {}) > 0 then
-        return true
-    end
-    for _, child in ipairs(body) do
-        if returnsAValue(child) then
+
+    return nil
+end
+
+-- Whether `node` is an index.
+local function isIndex(view: View, node: any): boolean
+    for _, form in ipairs(INDEXES) do
+        if form.is(view, node) then
             return true
         end
     end
@@ -89,20 +95,55 @@ local function returnsAValue(body: any): boolean
     return false
 end
 
-local function functionReturnsAValue(body: any): boolean
-    if body and body.kind == "shortfn" and body.expr then
+-- Whether the body hands anything back. Read from the source rather than from the
+-- inferred type, because a body that returns nothing and a body whose result is `any`
+-- are the same type and are not the same question. A nested body owns its own returns,
+-- so the walk stops where one begins.
+local function returnsAValue(view: View, body: any): boolean
+    if not body or isToken(body) then
+        return false
+    end
+    if F.Funcbody.is(view, body) or F.Shortfn.is(view, body) then
+        return false
+    end
+    if F.ReturnStmt.is(view, body) and #(F.ReturnStmt.exprs(view, body) or {}) > 0 then
+        return true
+    end
+    for _, child in ipairs(syntaxview.children(view, body)) do
+        if returnsAValue(view, child) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The block a function body runs, for a `funcbody` or a block-bodied `shortfn`.
+local function block(view: View, body: any): any
+    if F.Shortfn.is(view, body) then
+        return F.Shortfn.body(view, body)
+    end
+    if F.Funcbody.is(view, body) then
+        return F.Funcbody.body(view, body)
+    end
+
+    return nil
+end
+
+local function functionReturnsAValue(view: View, body: any): boolean
+    if body and F.Shortfn.is(view, body) and F.Shortfn.expr(view, body) then
         return true
     end
 
-    return returnsAValue(body and body.body)
+    return returnsAValue(view, body and block(view, body))
 end
 
-local function bodyContents(body: any): any
-    if body and body.kind == "shortfn" then
-        return body.body or body.expr
+local function bodyContents(view: View, body: any): any
+    if body and F.Shortfn.is(view, body) then
+        return F.Shortfn.body(view, body) or F.Shortfn.expr(view, body)
     end
 
-    return body and body.body or nil
+    return body and block(view, body) or nil
 end
 
 -- Whether the signature admits a value. `nil` is how a function spells returning
@@ -133,7 +174,7 @@ end
 
 -- Every definition the body binds itself, parameters included. Assigning to one of
 -- these writes a slot that dies with the call; assigning to anything else does not.
-local function ownBindings(body: any): any
+local function ownBindings(view: View, body: any): any
     local own = {}
 
     local function remember(tok: any)
@@ -142,27 +183,34 @@ local function ownBindings(body: any): any
         end
     end
 
+    local function rememberParams(params: {any})
+        for _, param in ipairs(params) do
+            remember(syntaxview.field(view, param, "name"))
+        end
+    end
+
     local function walk(node: any)
-        if not node or cst.isToken(node) then
+        if not node or isToken(node) then
             return
         end
-        local kind = node.kind
-        if kind == "funcbody" or kind == "shortfn" then
-            for _, param in ipairs(node.params or {}) do
-                remember(param.name)
-            end
-        elseif kind == "localStmt" then
-            for _, name in ipairs(node.names or {}) do
+        if F.Funcbody.is(view, node) then
+            rememberParams(F.Funcbody.params(view, node) or {})
+        elseif F.Shortfn.is(view, node) then
+            rememberParams(F.Shortfn.params(view, node) or {})
+        elseif F.LocalStmt.is(view, node) then
+            for _, name in ipairs(F.LocalStmt.names(view, node) or {}) do
                 remember(name)
             end
-        elseif kind == "localFuncStmt" or kind == "fornumStmt" then
-            remember(node.name)
-        elseif kind == "forinStmt" then
-            for _, name in ipairs(node.names or {}) do
+        elseif F.LocalFuncStmt.is(view, node) then
+            remember(F.LocalFuncStmt.name(view, node))
+        elseif F.FornumStmt.is(view, node) then
+            remember(F.FornumStmt.name(view, node))
+        elseif F.ForinStmt.is(view, node) then
+            for _, name in ipairs(F.ForinStmt.names(view, node) or {}) do
                 remember(name)
             end
         end
-        for _, child in ipairs(node) do
+        for _, child in ipairs(syntaxview.children(view, node)) do
             walk(child)
         end
     end
@@ -175,8 +223,8 @@ end
 -- Whether anything in the body writes where the caller could see it. A nested body is
 -- walked with the rest: it may run before the call returns, and one that does not still
 -- only makes this answer more cautious.
-local function writesOutward(body: any): boolean
-    local own = ownBindings(body)
+local function writesOutward(view: View, body: any): boolean
+    local own = ownBindings(view, body)
     local found = false
 
     local function judge(target: any)
@@ -184,8 +232,8 @@ local function writesOutward(body: any): boolean
             return
         end
         local base = target
-        while base and INDEXES[base.kind] do
-            base = base.obj
+        while base and isIndex(view, base) do
+            base = indexed(view, base)
         end
         if base ~= target then
             -- A write through an index reaches whatever the base refers to, and what
@@ -193,28 +241,28 @@ local function writesOutward(body: any): boolean
             found = true
             return
         end
-        if base.kind ~= "name" then
+        if not F.NameExpr.is(view, base) then
             found = true
             return
         end
-        local tok = base.token
+        local tok = F.NameExpr.token(view, base)
         if not tok or not tok.definition or not own[tok.definition] then
             found = true
         end
     end
 
     local function walk(node: any)
-        if found or not node or cst.isToken(node) then
+        if found or not node or isToken(node) then
             return
         end
-        if node.kind == "assignStmt" then
-            for _, target in ipairs(node.targets or {}) do
+        if F.AssignStmt.is(view, node) then
+            for _, target in ipairs(F.AssignStmt.targets(view, node) or {}) do
                 judge(target)
             end
-        elseif node.kind == "compoundAssign" then
-            judge(node.target)
+        elseif F.CompoundAssign.is(view, node) then
+            judge(F.CompoundAssign.target(view, node))
         end
-        for _, child in ipairs(node) do
+        for _, child in ipairs(syntaxview.children(view, node)) do
             walk(child)
         end
     end
@@ -242,8 +290,10 @@ export function install(c: state.Checker): Ops
     ---
     --- @param call the call expression the statement is
     function ops.statement(call: any)
-        local callee = call and call.obj
-        local tok = callee and (callee.token or callee.name) or nil
+        local view = c.view
+        local field = syntaxview.field
+        local callee = call and field(view, call, "obj")
+        local tok = callee and (field(view, callee, "token") or field(view, callee, "name")) or nil
         if not tok or not tok.definition then
             return
         end
@@ -273,10 +323,11 @@ export function install(c: state.Checker): Ops
                 if inert[body] == nil then
                     -- A function that returns nothing discards nothing, whatever else
                     -- is true of it.
-                    inert[body] = functionReturnsAValue(body)
+                    local view = c.view
+                    inert[body] = functionReturnsAValue(view, body)
                         and signatureAdmitsAValue(known.definition and known.definition.type)
                         and closed(queries, known.summary)
-                        and not writesOutward(bodyContents(body))
+                        and not writesOutward(view, bodyContents(view, body))
                 end
                 if inert[body] then
                     local at = known.definition and known.definition.token

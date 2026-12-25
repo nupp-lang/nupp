@@ -41,6 +41,8 @@ module nupp.compiler.check.undocumentedraise
 local cst = require("nupp.compiler.syntax.cst")
 local docblock = require("nupp.compiler.syntax.docblock")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
 --- Defines the operations the walk uses for documented function bodies.
 export type Ops = {
@@ -60,22 +62,22 @@ export type Ops = {
 -- built-in `error` counts: a local with that name is an ordinary call, not evidence
 -- that the body raises.
 local function raisesAt(c: state.Checker, node: any): any
-    if not node or cst.isToken(node) then
+    local view = c.view
+    if not node or syntaxview.isToken(node) then
         return nil
     end
-    local kind = node.kind
-    if kind == "funcbody" or kind == "shortfn" then
+    if F.Funcbody.is(view, node) or F.Shortfn.is(view, node) then
         return nil
     end
-    if kind == "call" then
-        local callee = node.obj
-        local tok = callee and callee.kind == "name" and callee.token or nil
+    if F.Call.is(view, node) then
+        local callee = F.Call.obj(view, node)
+        local tok = callee and F.NameExpr.is(view, callee) and F.NameExpr.token(view, callee) or nil
         local global = c.env and c.env.globals and c.env.globals.error or nil
         if tok and tok.text == "error" and global and tok.definition == global.definition then
             return tok
         end
     end
-    for _, child in ipairs(node) do
+    for _, child in ipairs(syntaxview.children(view, node)) do
         local at = raisesAt(c, child)
         if at then
             return at
@@ -153,6 +155,17 @@ export function install(c: state.Checker): Ops
         end
     end
 
+    local view = c.view
+    local field = syntaxview.field
+
+    -- What a diagnostic about `stat` calls it and where it lands: its name as written
+    -- and the name's last token, which for `function query.Q:get` is `get`.
+    local function named(stat: any): (any, any)
+        local name = field(view, stat, "name")
+
+        return name, name and syntaxview.lastToken(view, name) or nil
+    end
+
     function ops.checkParams(stat: any, params: {any})
         local info, documented = docblock.of(stat)
         if not documented then
@@ -161,11 +174,12 @@ export function install(c: state.Checker): Ops
         record(stat, info)
         local parameters = {}
         for _, param in ipairs(params or {}) do
-            local name = param.name and param.name.text or nil
+            local paramName = field(view, param, "name")
+            local name = paramName and paramName.text or nil
             -- A vararg written with a mode, `borrows ...: any`, keeps the mode token
             -- ahead of the dots, so the dots are found rather than assumed first.
             if not name then
-                for _, child in ipairs(param) do
+                for _, child in ipairs(syntaxview.items(view, param)) do
                     if (child as any).kind == "..." then
                         name = "..."
                     end
@@ -173,12 +187,9 @@ export function install(c: state.Checker): Ops
             end
             -- `self` is also a type name, so a receiver in a function type is parsed
             -- as an unnamed parameter whose type is the contextual `self` binder.
-            if not name
-                and param.type
-                and param.type.kind == "tname"
-                and (param.type as any).base
-                and (param.type as any).base.text == "self"
-            then
+            local paramType = field(view, param, "type")
+            local base = paramType and F.Tname.is(view, paramType) and F.Tname.base(view, paramType) or nil
+            if not name and base and base.text == "self" then
                 name = "self"
             end
             if name then
@@ -187,11 +198,12 @@ export function install(c: state.Checker): Ops
         end
         for name in pairs(info.params) do
             if not parameters[name] then
-                local label = stat.name and (stat.name.text or cst.textOf(stat.name):gsub("%s+", ""))
+                local name, last = named(stat)
+                local label = name and (name.text or syntaxview.textOf(view, name):gsub("%s+", ""))
                     or "this declaration"
                 c.diag(
                     "NUPP1007",
-                    stat.name and cst.lastToken(stat.name) or stat,
+                    name and last or stat,
                     ("@param %s names no parameter of %s"):format(name, label),
                     nil,
                     {help = "remove the @param line or spell a declared parameter's name"}
@@ -211,16 +223,17 @@ export function install(c: state.Checker): Ops
         if not stat or not body then
             return
         end
-        ops.checkParams(stat, body.params or {})
+        ops.checkParams(stat, field(view, body, "params") or {})
         local info, documented = docblock.of(stat)
-        local raiseTok = raisesAt(c, body.body)
+        local raiseTok = raisesAt(c, field(view, body, "body"))
         if not raiseTok or not documented or #info.raises > 0 then
             return
         end
-        local label = stat.name and (cst.textOf(stat.name):gsub("%s+", "")) or "this function"
+        local name, last = named(stat)
+        local label = name and (syntaxview.textOf(view, name):gsub("%s+", "")) or "this function"
         -- The name it answers to, not the table it hangs off: `function query.Q:get` is
         -- reported at `get`, the way every other diagnostic about a member is.
-        local at = stat.name and cst.lastToken(stat.name) or stat
+        local at = name and last or stat
         c.diag("NUPP2506", at, ("%s raises, but its documentation does not say when"):format(label), nil, {
             help = "add an @raises line saying what makes it raise",
             related = {c.related(raiseTok, "raises here")}
@@ -234,8 +247,9 @@ export function install(c: state.Checker): Ops
         local restore = c.scope
         for _, entry in ipairs(written) do
             local stat, raise = entry.stat, entry.raise
-            local at = stat.name and cst.lastToken(stat.name) or stat
-            local label = stat.name and (cst.textOf(stat.name):gsub("%s+", "")) or "this declaration"
+            local name, last = named(stat)
+            local at = name and last or stat
+            local label = name and (syntaxview.textOf(view, name):gsub("%s+", "")) or "this declaration"
             local spelling = raise.type
             local node = spelling ~= "" and typeNode(spelling, at) or nil
             local resolved = nil
