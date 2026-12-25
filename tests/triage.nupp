@@ -39,7 +39,7 @@ end
 local RECORD: {string} = {
     -- a to f
     [==[
-absoluteentrytest             | port        | -                     | the tools: `nupp run` must derive an entry file's module identity from the project, independently of how the command line spells its path; keeps the process starts that test argument parsing
+absoluteentrytest             | keep        | -                     | the tools: `nupp run` must derive an entry file's module identity from the project, independently of how the command line spells its path; keeps the process starts that test argument parsing
 allocatorcontracttest         | keep        | -                     | the standard library: growable storage uses both providers; system arena and limit use matching cleanup
 allowtest                     | port        | -                     | the checker: prelude warnings do not become type errors; every diagnostic carries a severity
 analysisquerytest             | port        | -                     | the project model: its cases
@@ -242,7 +242,7 @@ logtest                       | port        | -                     | the standa
 lspclitest                    | port        | -                     | the tools: Command-line semantic operations, driven through the real launcher; keeps the process starts that test stdout and stderr
 lsptest                       | port        | -                     | the tools: Exercises framed JSON-RPC against LSP sessions and the stdio server; keeps the process starts that test stdout and stderr
 materializeirtest             | port        | -                     | comptime and derive: renders a direct value without source fragments; renders a hygienic factory on one line; drop the process starts a direct call can replace
-materializeobservetest        | port        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
+materializeobservetest        | keep        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
 mathnamespacetest             | port        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
 memberstest                   | port        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
 methodtest                    | port        | -                     | the checker: record methods type at call sites; self is bound inside methods
@@ -344,7 +344,7 @@ projectclinktest              | port        | -                     | the projec
 projectcrossaggregatetest     | keep        | -                     | the project model: an aggregate build reports every platform refused
 projectcrosscontracttest      | keep        | -                     | the project model: a binary for a selected platform is refused before building
 projectctest                  | port        | -                     | the project model: c dependency builds shared library and bindings; c dependency builds static archive; drop the process starts a direct call can replace
-projectexportedlayouttest     | port        | -                     | the project model: exported layout changes invalidate only their readers; drop the process starts a direct call can replace
+projectexportedlayouttest     | keep        | -                     | the project model: exported layout changes invalidate only their readers
 projectfilesystemtest         | port        | -                     | the project model: project fixtures write nested paths literally; canonical paths follow links and keep missing ones observable; drop the process starts a direct call can replace
 projectfixpointtest           | port        | -                     | the project model: binary fixpoint reads the platform named host output; core fixpoint agrees over every stage artifact; drop the process starts a direct call can replace
 projectgeneratortest          | port        | -                     | the project model: compile dependencies opt in without changing old type manifests; a failing generator reports what it printed; drop the process starts a direct call can replace
@@ -356,7 +356,7 @@ projectmanifesttest           | port        | -                     | the projec
 projectmaterializationtest    | port        | -                     | the project model: persists versioned materialization products and observations; carried runtime artifacts require current source and emitted bytes; drop the process starts a direct call can replace
 projectmoduletest             | port        | -                     | the project model: module checks against partial cycle interfaces are checked again; rechecking a carried module keeps its types; drop the process starts a direct call can replace
 projectnativetest             | port        | -                     | the project model: subprocess preserves empty arguments; workspace binary uses its transitive dependency and picks up private edits; drop the process starts a direct call can replace
-projectpathtest               | port        | -                     | the project model: windows mkdir uses native path and is idempotent; windows absolute paths are not modules under the current root; drop the process starts a direct call can replace
+projectpathtest               | keep        | -                     | the project model: windows mkdir uses native path and is idempotent; windows absolute paths are not modules under the current root
 projectprocesstest            | keep        | -                     | the project model: isolated process stops at its wall clock deadline; isolated process captures a completed response
 projectsyntaxtest             | port        | -                     | the project model: pkg config flags use shell word quoting without running a shell; shell words reject incomplete quoting and escapes; drop the process starts a direct call can replace
 projecttasktest               | port        | -                     | the project model: named task runs its argv without building by default; named task runs from its configured working directory; drop the process starts a direct call can replace
@@ -413,7 +413,7 @@ spanloweringtest              | port        | -                     | lowering: 
 specializationcontracttest    | retire-with | optimizing-tier       | checks the old route's specialization contract, which optimizing-tier deletes
 spiinterfacetest              | port        | -                     | the standard library: generic pack contracts compare by their parameter positions; generic provider ctypes retain their binder identity; drop the process starts a direct call can replace
 spirepresentationtest         | keep        | -                     | integration: facades retain selected representation members; missing storage structs use the table fallback
-sqliteclosuretest             | port        | -                     | the tools: The builtin closure harness (`builtinclosure.lua`) for SQLite: a program that does not reach `sqlite` carries none of its modules, its library, its notice or a symbol of SQLite's; one that does carries them all; and stripping it, or building for a host that cannot provide it, fails naming the chain; drop the process starts a direct call can replace
+sqliteclosuretest             | keep        | -                     | the tools: The builtin closure harness (`builtinclosure.lua`) for SQLite: a program that does not reach `sqlite` carries none of its modules, its library, its notice or a symbol of SQLite's; one that does carries them all; and stripping it, or building for a host that cannot provide it, fails naming the chain
 sqlitefacadetest              | port        | -                     | the standard library: What the sqlite library does before it calls SQLite: the arguments it refuses, the error it raises rendered and named, and the checker refusing a statement that would outlive its connection; drop the process starts a direct call can replace
 sqliteheadertest              | port        | -                     | the tools: The SQLite declarations the native core binds by hand (`nupp.runtime.core.sqlitecodec`) against the pinned header, as `nupp import-c` reads it; drop the process starts a direct call can replace
 standardostest                | port        | -                     | the standard library: file operations remain usable without a clock provider; preserves the host table and caches immutable system info
