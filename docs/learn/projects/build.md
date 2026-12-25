@@ -122,6 +122,14 @@ or `ipairs` outside a loop header, is refused (`NUPP2156`). A position held as
 an integer does not cross an edition boundary: an edition 1 offset passed to
 edition 2 code is one off.
 
+Edition 2 strings are text: valid UTF-8. A string an edition 2 module makes
+from bytes, with `string.char` or a bytes value's `tostring()`, reads from a
+file, with `io.read`, `io.lines` or an open file's `read` and `lines`, or
+receives from a C function as a `cstring`, is checked where it is made, and one
+that is not UTF-8 raises an error there that names `bytes`, where binary data
+belongs. A literal, and a string made from other strings, is text already.
+Edition 1 strings hold any bytes.
+
 ## Targets and outputs
 
 A target names its kind, where execution starts, and the inputs it needs:

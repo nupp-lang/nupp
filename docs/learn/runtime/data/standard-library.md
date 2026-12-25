@@ -183,6 +183,13 @@ beginning and maps directly onto a native byte range. An element view, a
 string or [](utf8), use 1-based positions, as a Lua array and
 `string.sub` do. Do not pass a `string.find` position to a buffer method.
 
+That is edition 1. An edition 2 package counts every position from 0, text
+included: `string.sub` and `string.byte` take 0-based positions, and a function
+that reports a 1-based one, such as `string.find`, is refused. Its strings are
+valid UTF-8, checked where a file, C or a byte value makes one, so binary data
+lives in a `bytes.Buffer` or `bytes.SharedBytes` rather than a string. See
+[Editions](../../projects/build.md#editions).
+
 ## Errors and ownership
 
 Check each operation's return signature before handling a failure. The typed
