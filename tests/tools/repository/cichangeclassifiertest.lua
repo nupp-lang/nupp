@@ -1393,7 +1393,7 @@ function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface()
         "src/nupp/tools/benchrunner.nupp",
         "src/nupp/tools/cli/bench.nupp",
         "tests/tools/bench/benchrunnertest.lua",
-        "tests/tools/bench/process/replication/benchrunnertest.lua",
+        "tests/tools/bench/process/benchrunnertest.lua",
         "tests/helpers/benchprocess.lua",
         "tests/fixtures/bench_fixed_records.nupp",
     }) do
@@ -1465,23 +1465,7 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface()
     local groups = dofile("tests/groups.lua")
     local gated = groups["measurement"]
     test(gated ~= nil, "the measurement group should exist")
-    local expected = {
-        benchrunnertest = true,
-        benchgpuprocesstest = true,
-        benchrecordsprocesstest = true,
-        benchschemaprocesstest = true,
-        benchprotocolprocesstest = true,
-        benchsuiteprocesstest = true,
-        benchhistoryprocesstest = true,
-        benchpilotprocesstest = true,
-        benchselectionprocesstest = true,
-    }
-    test.eq(#gated, 9, "all independent process packages retain their measurement gate")
-    for _, name in ipairs(gated) do
-        test(expected[name], name .. " should be a gated benchmark process package")
-        expected[name] = nil
-    end
-    test(next(expected) == nil, "every process package is gated")
+    test.eq(table.concat(gated, ","), "benchrunnertest", "the runner suite is the one measurement gate")
     test.eq(table.concat(groups["tier-up"], ","), "petieruptest")
 
     for name, members in pairs(groups) do

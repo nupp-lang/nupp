@@ -120,19 +120,7 @@ local groups = {
     -- account, the statistics, the fork merge rules -- stays in `benchtest` and runs on
     -- every change, so what this gates is the cost of starting processes rather than
     -- the cover for anything a compiler change can reach.
-    [
-        "measurement"
-    ] = {
-        "benchgpuprocesstest",
-        "benchrecordsprocesstest",
-        "benchschemaprocesstest",
-        "benchprotocolprocesstest",
-        "benchsuiteprocesstest",
-        "benchhistoryprocesstest",
-        "benchpilotprocesstest",
-        "benchrunnertest",
-        "benchselectionprocesstest"
-    },
+    ["measurement"] = {"benchrunnertest"},
     ["tier-up"] = {"petieruptest"},
 
     -- The Nupp-authored interpreter core: the lowering, the glue and the object
@@ -371,16 +359,6 @@ scopes.projecttasktest = "integration"
 scopes.projectsyntaxtest = "component"
 
 scopes.deriveprovidertest = "component"
-
--- Independent packages retain the original suite obligations.
-scopes.benchgpuprocesstest = "integration"
-scopes.benchrecordsprocesstest = "integration"
-scopes.benchschemaprocesstest = "integration"
-scopes.benchprotocolprocesstest = "integration"
-scopes.benchsuiteprocesstest = "integration"
-scopes.benchhistoryprocesstest = "integration"
-scopes.benchpilotprocesstest = "integration"
-scopes.benchselectionprocesstest = "integration"
 
 -- Independent packages retain the original suite obligations.
 scopes.bundlefactorytest = "delivery"
@@ -725,21 +703,10 @@ conformance/placement-and-collector
 conformance/typed-bytecode
 ]]
 )
-enable(
-    "benchmark",
-    [[
+enable("benchmark", [[
 stdlib/debug
-tools/bench/process/gpu
-tools/bench/process/history
-tools/bench/process/pilot
-tools/bench/process/protocol
-tools/bench/process/records
-tools/bench/process/replication
-tools/bench/process/schema
-tools/bench/process/selection
-tools/bench/process/suite
-]]
-)
+tools/bench/process
+]])
 enable(
     "evaluations",
     [[
@@ -921,14 +888,6 @@ local processes = {
         processnativetest = "signals",
         -- A built binary or bundle runs as a process, and its exit and output are the
         -- subject: bundles, a project's binary, the bridge and the benchmark harness.
-        benchgpuprocesstest = "exit codes",
-        benchhistoryprocesstest = "exit codes",
-        benchpilotprocesstest = "exit codes",
-        benchprotocolprocesstest = "exit codes",
-        benchrecordsprocesstest = "exit codes",
-        benchschemaprocesstest = "exit codes",
-        benchselectionprocesstest = "exit codes",
-        benchsuiteprocesstest = "exit codes",
         buildtest = "exit codes",
         builtinpackagetest = "exit codes",
         bundlebuffertest = "exit codes",

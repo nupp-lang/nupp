@@ -3148,15 +3148,7 @@ local SHELLING = {
     fmtoptionclitest = true,
     fmtcacheclitest = true,
 
-    benchgpuprocesstest = true,
-    benchrecordsprocesstest = true,
-    benchschemaprocesstest = true,
-    benchprotocolprocesstest = true,
-    benchsuiteprocesstest = true,
-    benchhistoryprocesstest = true,
     benchrunnertest = true,
-    benchpilotprocesstest = true,
-    benchselectionprocesstest = true,
 
     projecthashtest = true,
     projectaotscopetest = true,

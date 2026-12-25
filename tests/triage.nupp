@@ -62,16 +62,8 @@ associatedtoolingtest         | port        | -                     | the tools:
 authorcheckstest              | port        | -                     | the tools: The author checks (scripts/author-checks.lua), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
 automaticdestructiontest      | port        | -                     | the checker: repeat conditions can read body owners before cleanup; repeat continue closes each owner once around the condition
 base64test                    | port        | -                     | the standard library: Behavioral tests for binary Base64 encoding
-benchgpuprocesstest           | merge       | benchrunnertest       | one case of the bench runner's process boundary
-benchhistoryprocesstest       | merge       | benchrunnertest       | one case of the bench runner's process boundary
-benchpilotprocesstest         | merge       | benchrunnertest       | one case of the bench runner's process boundary
 benchprojectstest             | port        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; drop the process starts a direct call can replace
-benchprotocolprocesstest      | merge       | benchrunnertest       | one case of the bench runner's process boundary
-benchrecordsprocesstest       | merge       | benchrunnertest       | one case of the bench runner's process boundary
-benchrunnertest               | port        | -                     | the tools: replicated run keeps every fork and fixes the work across them; against alternates order names the executable and fails a checksum mismatch; keeps the process starts that test exit codes
-benchschemaprocesstest        | merge       | benchrunnertest       | one case of the bench runner's process boundary
-benchselectionprocesstest     | merge       | benchrunnertest       | one case of the bench runner's process boundary
-benchsuiteprocesstest         | merge       | benchrunnertest       | one case of the bench runner's process boundary
+benchrunnertest               | port        | -                     | the tools: the bench runner's process boundary: case listing, selection, suites, replication, the pilot, comparisons, history, baseline schemas and GPU cost files; keeps the process starts that test exit codes
 benchtest                     | port        | -                     | the standard library: bundled benchmark checks with its final names without checkout module roots; every top level nupp benchmark uses the harness
 bigbackingstest               | port        | -                     | integration: A program may hold many more large tables than the runtime once kept page mappings for: on the core each array part past 4,096 words is a mapping of its own, and the ledger used to refuse the 4,097th
 binderidentitytest            | port        | -                     | the type system: string domain constants render non string values; shadowed binders do not collide
