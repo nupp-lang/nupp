@@ -159,7 +159,7 @@
     {"suite": "homesampletest", "path": "tests/tools/docs/homesampletest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
     {"suite": "hostfacadestest", "path": "tests/integration/stdlib/hostfacadestest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "hotreloadguaranteetest", "path": "tests/integration/reload/hotreloadguaranteetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
-    {"suite": "hotreloadtest", "path": "tests/integration/reload/hotreloadtest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},
+    {"suite": "hotreloadtest", "path": "tests/integration/reload/hotreloadtest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "httpnativetest", "path": "tests/stdlib/io/net/httpnativetest.nupp", "outcome": "load-error", "cause": "a Nupp suite, which the runner loads only on the VM"},
     {"suite": "imagebytestest", "path": "tests/imagebytestest.lua", "outcome": "passed", "tests": 5, "passed": 5, "failed": 0},
     {"suite": "importctest", "path": "tests/compiler/interop/importctest.lua", "outcome": "bound", "cause": "bound: still running at the bound"},

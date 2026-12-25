@@ -6,7 +6,10 @@ local loader: any = require
 
 local suites: any = {
     cheadertest = loader("compiler.interop.cheadertest"),
-    hotreloadtest = loader("integration.reload.hotreloadtest"),
+    hotreloadwatchtest = require("tests.integration.reload.hotreloadwatchtest"),
+    hotreloadsessiontest = require("tests.integration.reload.hotreloadsessiontest"),
+    hotreloadnativetest = require("tests.integration.reload.hotreloadnativetest"),
+    hotreloadtest = require("tests.integration.reload.hotreloadtest"),
 }
 
 local guarantees: any = {
@@ -19,45 +22,48 @@ local guarantees: any = {
     },
     {
         claim = "function identity, module state, and captured cells survive commit",
-        cases = {{"hotreloadtest", "retainedFunctionUsesPatchedBodyAndCapturedCell"}},
+        cases = {{"hotreloadwatchtest", "retainedFunctionUsesPatchedBodyAndCapturedCell"}},
     },
-    {claim = "unloaded modules are not patched", cases = {{"hotreloadtest", "sessionSkipsUnloadedChangedModules"}},},
+    {
+        claim = "unloaded modules are not patched",
+        cases = {{"hotreloadsessiontest", "sessionSkipsUnloadedChangedModules"}},
+    },
     {
         claim = "named and anonymous functions and record methods retain identity",
         cases = {
-            {"hotreloadtest", "retainedFunctionUsesPatchedBodyAndCapturedCell"},
-            {"hotreloadtest", "anonymousClosuresArePatchIdentities"},
-            {"hotreloadtest", "inlineRecordMethodKeepsItsPublicIdentity"},
+            {"hotreloadwatchtest", "retainedFunctionUsesPatchedBodyAndCapturedCell"},
+            {"hotreloadwatchtest", "anonymousClosuresArePatchIdentities"},
+            {"hotreloadwatchtest", "inlineRecordMethodKeepsItsPublicIdentity"},
         },
     },
-    {claim = "a changed body may add closures", cases = {{"hotreloadtest", "aChangedBodyMayAddAClosure"}},},
+    {claim = "a changed body may add closures", cases = {{"hotreloadwatchtest", "aChangedBodyMayAddAClosure"}},},
     {
         claim = "every call after a commit enters the newest body",
         cases = {
-            {"hotreloadtest", "selfRecursionUsesNewPrivateImplementation"},
-            {"hotreloadtest", "mutualRecursionUsesTheNewestPartnerSlot"},
+            {"hotreloadwatchtest", "selfRecursionUsesNewPrivateImplementation"},
+            {"hotreloadwatchtest", "mutualRecursionUsesTheNewestPartnerSlot"},
         },
     },
     {
         claim = "type errors reject a candidate without replacing the old generation",
         cases = {
-            {"hotreloadtest", "sessionRechecksLoadedModulesAfterDeclarationChanges"},
+            {"hotreloadsessiontest", "sessionRechecksLoadedModulesAfterDeclarationChanges"},
             {"hotreloadtest", "cliWatchCommitsAndKeepsTheLastGoodGeneration"},
         },
     },
     {
         claim = "a patch lands whole or not at all",
         cases = {
-            {"hotreloadtest", "refusedMultiFunctionEditPublishesNothing"},
-            {"hotreloadtest", "refusedStageOrPublishLeavesTheSessionOnItsGeneration"},
+            {"hotreloadwatchtest", "refusedMultiFunctionEditPublishesNothing"},
+            {"hotreloadwatchtest", "refusedStageOrPublishLeavesTheSessionOnItsGeneration"},
         },
     },
     {
         claim = "loaded semantic dependencies are rechecked at their dependency boundary",
         cases = {
-            {"hotreloadtest", "sessionRejectsSemanticSignatureChangesWithTheSameSpelling"},
-            {"hotreloadtest", "sessionNamesTheImportedModuleWhoseInterfaceChanged"},
-            {"hotreloadtest", "sessionIgnoresUnrelatedDeclarationChanges"},
+            {"hotreloadsessiontest", "sessionRejectsSemanticSignatureChangesWithTheSameSpelling"},
+            {"hotreloadsessiontest", "sessionNamesTheImportedModuleWhoseInterfaceChanged"},
+            {"hotreloadnativetest", "sessionIgnoresUnrelatedDeclarationChanges"},
         },
     },
     {
@@ -65,7 +71,7 @@ local guarantees: any = {
         cases = {
             {"cheadertest", "headerProvenanceNamesTheDirectInput"},
             {"cheadertest", "preprocessorProvenanceIncludesNestedHeaders"},
-            {"hotreloadtest", "sessionObservesHeaderSemanticsAndIgnoresComments"},
+            {"hotreloadnativetest", "sessionObservesHeaderSemanticsAndIgnoresComments"},
             {"hotreloadtest", "sessionTracksPreprocessedHeaderClosure"},
             {"hotreloadtest", "headerDependencyClosureGrowsAndShrinksAfterNoChange"},
         },
@@ -73,47 +79,47 @@ local guarantees: any = {
     {
         claim = "mapped native artifacts load exactly and require restart when replaced",
         cases = {
-            {"hotreloadtest", "sessionPinsAndObservesMappedNativeArtifacts"},
+            {"hotreloadnativetest", "sessionPinsAndObservesMappedNativeArtifacts"},
             {"hotreloadtest", "cliWatchRequiresRestartForMappedNativeReplacement"},
         },
     },
     {
         claim = "unmapped native loader names are reported as unverified",
-        cases = {{"hotreloadtest", "sessionReportsUnmappedNativeIdentityOnce"}},
+        cases = {{"hotreloadnativetest", "sessionReportsUnmappedNativeIdentityOnce"}},
     },
     {
         claim = "structural, C, capture, signature and layout changes name why restart is required",
         cases = {
-            {"hotreloadtest", "sessionReportsStructuralChangesAsRestartRequired"},
-            {"hotreloadtest", "sessionRejectsChangedCLayoutsBeforePatching"},
-            {"hotreloadtest", "rejectedCaptureChangeLeavesOldGenerationRunning"},
-            {"hotreloadtest", "sessionRefusesSignatureAndDeclarationChanges"},
-            {"hotreloadtest", "sessionRefusesRecordLayoutChanges"},
+            {"hotreloadsessiontest", "sessionReportsStructuralChangesAsRestartRequired"},
+            {"hotreloadsessiontest", "sessionRejectsChangedCLayoutsBeforePatching"},
+            {"hotreloadwatchtest", "rejectedCaptureChangeLeavesOldGenerationRunning"},
+            {"hotreloadwatchtest", "sessionRefusesSignatureAndDeclarationChanges"},
+            {"hotreloadwatchtest", "sessionRefusesRecordLayoutChanges"},
         },
     },
     {
         claim = "keyed C dependencies ignore order and reject changed or newly used ABI",
         cases = {
-            {"hotreloadtest", "sessionKeysCDeclarationsIndependentOfOrder"},
-            {"hotreloadtest", "sessionKeysCFunctionsByDecodedLibraryAndSymbol"},
-            {"hotreloadtest", "sessionRejectsChangedCLayoutsBeforePatching"},
-            {"hotreloadtest", "sessionRejectsNewCUseMissingFromTheRunningModule"},
-            {"hotreloadtest", "sessionKeepsRawFfiDeclarationsOnTheConservativeFallback"},
+            {"hotreloadsessiontest", "sessionKeysCDeclarationsIndependentOfOrder"},
+            {"hotreloadsessiontest", "sessionKeysCFunctionsByDecodedLibraryAndSymbol"},
+            {"hotreloadsessiontest", "sessionRejectsChangedCLayoutsBeforePatching"},
+            {"hotreloadsessiontest", "sessionRejectsNewCUseMissingFromTheRunningModule"},
+            {"hotreloadsessiontest", "sessionKeepsRawFfiDeclarationsOnTheConservativeFallback"},
         },
     },
     {
         claim = "derive provider filesystem inputs are observed and invalidate consumers",
         cases = {
-            {"hotreloadtest", "sessionTracksDeriveProviderFilesystemInputs"},
-            {"hotreloadtest", "deriveProviderFilesystemInputsRequireLiteralPaths"},
-            {"hotreloadtest", "deriveProviderFilesystemInputsStayInsideTheProject"},
+            {"hotreloadnativetest", "sessionTracksDeriveProviderFilesystemInputs"},
+            {"hotreloadnativetest", "deriveProviderFilesystemInputsRequireLiteralPaths"},
+            {"hotreloadnativetest", "deriveProviderFilesystemInputsStayInsideTheProject"},
         },
     },
     {
         claim = "an active call finishes on the implementation it entered",
-        cases = {{"hotreloadtest", "activeCallFinishesOnTheImplementationItEntered"}},
+        cases = {{"hotreloadwatchtest", "activeCallFinishesOnTheImplementationItEntered"}},
     },
-    {claim = "a body that only moved is no change", cases = {{"hotreloadtest", "movedLinesAreNoChange"}},},
+    {claim = "a body that only moved is no change", cases = {{"hotreloadsessiontest", "movedLinesAreNoChange"}},},
 }
 
 local M = {}

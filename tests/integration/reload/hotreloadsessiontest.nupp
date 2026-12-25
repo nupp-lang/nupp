@@ -1,0 +1,450 @@
+-- The compiler matches a changed module's functions to their running
+-- definitions. These exercise the session directly: what it treats as no
+-- change, what it rechecks, and what it refuses or restarts for.
+local loader: any = require
+
+local testAssert = require("assert")
+local compiler: any = loader("nupp.compiler.vm.corechunk")
+local {temporaryProject, write, newSession, loadedCompilerSession, guard} = require("tests.helpers.hotreload")
+
+local M = {}
+
+function M.thePublicReloadNamespaceKeepsItsCanonicalTypedPollResult(): nil
+    local parser = loader("nupp.compiler.syntax.parser")
+    local checker = loader("helpers.fragment")
+    local environment = loader("nupp.compiler.project.env").new(".")
+    local parsed = parser.parse(
+        [[
+local generation: integer = debug.reload.generation()
+local outcome: debug.reload.ReloadPoll = debug.reload.poll()
+local kind: string = outcome.kind
+local previous: integer? = outcome.basegeneration
+assert(previous == nil or previous >= 0)
+assert(generation >= 0 and kind ~= "")
+]],
+        "canonicalreload.nupp"
+    )
+    testAssert.eq(#parsed.errors, 0)
+    local diagnostics = checker.check(parsed, "canonicalreload.nupp", environment)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+end
+
+function M.nativeManifestKeepsLexicalCaptureSlotsAcrossBodyEdits(): nil
+    local function compile(expression: any, before: any)
+        local text = [[
+module watched
+local left: integer = 3
+local right: integer = 7
+export function outer(): integer
+    %s
+    local function inner(): integer
+        return %s
+    end
+    return inner()
+end
+export function sibling(): integer
+    return 40
+end
+]]
+        local built, problem = compiler.compileWatched(text:format(before, expression), "watched.nupp")
+        assert(built, problem)
+        local functions: any = {}
+        for _, fn in ipairs(built.manifest.functions) do
+            functions[fn.key] = fn
+        end
+
+        return functions
+    end
+
+    local original = compile("(left - right) as integer", "")
+    local edited = compile("(right - left) as integer", "local added = function(): integer return 1 end")
+    for _, key in ipairs({"outer", "outer/inner"}) do
+        local a, b = original[key], edited[key]
+        testAssert.eq(#a.captures, 2, key)
+        testAssert.eq(#b.captures, 2, key)
+        for slot, capture in ipairs(a.captures) do
+            testAssert.eq(b.captures[slot], capture, key .. " capture slot")
+        end
+        testAssert.eq(b.signature, a.signature, key .. " call signature")
+    end
+    assert(edited["outer/inner"].implementation ~= original["outer/inner"].implementation)
+    assert(edited.sibling.index ~= original.sibling.index)
+    testAssert.eq(edited.sibling.implementation, original.sibling.implementation, "unchanged sibling")
+    testAssert.eq(edited[""].implementation, original[""].implementation, "unchanged initializer")
+end
+
+function M.directCallRestartsWhenAnUnchangedCalleeLosesItsEscapeGuarantee(): nil
+    local function source(store: any, callBody: any)
+        return (
+            [[
+local held: {[string]: integer}? = nil
+
+local function inspect(value: {[string]: integer}): integer
+    %s
+    local previous = held
+    if previous then
+        return previous.value or 0
+    end
+    return value.value or 0
+end
+
+local function read(value: {[string]: integer}): integer
+    return inspect(value)
+end
+
+local function call(value: {[string]: integer}): integer
+    %s
+end
+
+return call
+]]
+        ):format(store, callBody or "return read(value)")
+    end
+
+    local dir = temporaryProject({["main.nupp"] = source("")})
+    local path = dir .. "/main.nupp"
+    local session = newSession(dir)
+    local initial = session:initial({path})
+    testAssert.eq(initial.kind, "initial", initial.diagnostics and initial.diagnostics[1].msg)
+    local manifest = initial.entryManifest
+    session:loaded(manifest.module, initial.generation, manifest)
+    local previous = assert(manifest.escapeAssumptions.read, "the caller must have a direct escape proof")
+    testAssert.eq(previous.summary.escape.retains, 0)
+
+    write(path, source("", "return read ~= nil and (value.value or 1) or 0"))
+    session:diskChanged(path, 2)
+    local edited = session:prepare({path})
+    testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].msg)
+    session:committed(edited.generation)
+    local retained = session.running[manifest.module].escapeAssumptions.read
+    assert(retained == previous, "an earlier caller body keeps its escape proof")
+
+    write(path, source("held = value"))
+    session:diskChanged(path, 3)
+    local changed = session:initial({path})
+    testAssert.eq(changed.kind, "initial", changed.diagnostics and changed.diagnostics[1].msg)
+    local replacement = assert(changed.entryManifest.escapeAssumptions.read)
+    testAssert.eq(replacement.implementation, previous.implementation, "read still calls the same definition")
+    testAssert.eq(replacement.summary.escape.retains, 1, "the checked caller sees the new retention")
+
+    local rejected = session:prepare({path})
+    testAssert.eq(rejected.kind, "restart-required")
+    testAssert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].msg)
+    testAssert.eq(session.generation, edited.generation)
+    testAssert.eq(session.running[manifest.module].escapeAssumptions.read.summary.escape.retains, 0)
+end
+
+function M.movedLinesAreNoChange(): nil
+    local before = "local function value(): integer\n   return 1\nend\nreturn value"
+    local dir = temporaryProject({["main.nupp"] = before})
+    local path = dir .. "/main.nupp"
+    local session = loadedCompilerSession(dir, path)
+    write(path, "-- a comment\n\n" .. before)
+    session:diskChanged(path, 2)
+    testAssert.eq(session:prepare({path}).kind, "no-change")
+end
+
+function M.sessionSkipsUnloadedChangedModules(): nil
+    local dir = temporaryProject({
+        ["main.nupp"] = "local function main(): integer return 1 end\nreturn main",
+        ["later.nupp"] = "local function later(): integer return 1 end\nreturn later",
+    })
+    local mainPath = dir .. "/main.nupp"
+    local laterPath = dir .. "/later.nupp"
+    local session = loadedCompilerSession(dir, mainPath)
+    write(laterPath, "local function later(): integer return 2 end\nreturn later")
+    session:diskChanged(laterPath, 2)
+    local result = session:prepare({laterPath})
+    testAssert.eq(result.kind, "no-change", "an unloaded module has no running code to patch")
+end
+
+function M.sessionReportsStructuralChangesAsRestartRequired(): nil
+    local before = "local function value(): integer return 1 end\nreturn value"
+    local dir = temporaryProject({["main.nupp"] = before})
+    local path = dir .. "/main.nupp"
+    local session = loadedCompilerSession(dir, path)
+    write(path, "local added: integer = 2\n" .. before)
+    session:diskChanged(path, 2)
+    local result = session:prepare({path})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
+    testAssert.eq(result.reason.kind, "source-structure")
+    testAssert.eq(result.reason.dependency, "main")
+    testAssert.eq(result.reason.path, path)
+end
+
+function M.sessionRestartsBeforeAChangedSoALayoutCanReachLiveStorage(): nil
+    local before = table.concat(
+        {
+            "local soa = table.Array",
+            "local ffi = require('ffi')",
+            "local struct Particle",
+            "   x: float",
+            "   y: float",
+            "end",
+            "local function fingerprint(): string",
+            "   return soa.layoutof(ffi.typeof<Particle>()).fingerprint",
+            "end",
+            "return fingerprint",
+        },
+        "\n"
+    )
+    local dir = temporaryProject({["main.nupp"] = before})
+    local path = dir .. "/main.nupp"
+    local session = loadedCompilerSession(dir, path)
+
+    write(path, (before:gsub("y: float", "y: int32")))
+    session:diskChanged(path, 2)
+    local result = session:prepare({path})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
+end
+
+function M.sessionRechecksLoadedModulesAfterDeclarationChanges(): nil
+    local dir = temporaryProject({
+        ["globals.nupp"] = "global type Watched = number\n",
+        [
+            "main.nupp"
+        ] = table.concat(
+            {"local function add(value: Watched): number", "   return value + 1", "end", "return add",},
+            "\n"
+        ),
+    })
+    local mainPath = dir .. "/main.nupp"
+    local globalsPath = dir .. "/globals.nupp"
+    local session = loadedCompilerSession(dir, mainPath)
+
+    write(globalsPath, "global type Watched = string\n")
+    session:diskChanged(globalsPath, 2)
+    local result = session:prepare({globalsPath})
+    testAssert.eq(result.kind, "diagnostics", "dependent is type-checked before patching")
+    assert(result.diagnostics[1].code:match("^NUPP[123]"), "expected a fatal type diagnostic")
+end
+
+function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling(): nil
+    local dir = temporaryProject({
+        ["globals.nupp"] = "global type Watched = int32\n",
+        [
+            "main.nupp"
+        ] = table.concat(
+            {"local function identity(value: Watched): Watched", "   return value", "end", "return identity",},
+            "\n"
+        ),
+    })
+    local mainPath = dir .. "/main.nupp"
+    local globalsPath = dir .. "/globals.nupp"
+    local session = loadedCompilerSession(dir, mainPath)
+
+    write(globalsPath, "global type Watched = int64\n")
+    session:diskChanged(globalsPath, 2)
+    local result = session:prepare({globalsPath})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
+    testAssert.eq(result.reason.kind, "project-declaration")
+    testAssert.eq(result.reason.dependency, "Watched")
+    testAssert.eq(result.reason.path, globalsPath)
+    testAssert.eq(result.reason.consumer, "main")
+    assert(result.diagnostics[1].msg:find(globalsPath, 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:find("required by main", 1, true), result.diagnostics[1].msg)
+end
+
+function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
+    for _, guarded in ipairs({false, true}) do
+        local body = "return dependency.identity(value)"
+        if guarded then
+            body = "@noalloc do " .. body .. " end"
+        end
+        local dir = temporaryProject({
+            [
+                "dependency.nupp"
+            ] = "local M = {}\nfunction M.identity(value: integer): integer return value end\nreturn M",
+            [
+                "main.nupp"
+            ] = "local dependency = require('dependency')\nlocal function work(value: integer): integer "
+            .. body
+            .. " end\nreturn work",
+        })
+        local path = dir .. "/dependency.nupp"
+        local session = loadedCompilerSession(dir, dir .. "/main.nupp")
+        write(
+            path,
+            "local M = {}\nfunction M.identity(value: integer): integer local allocated = {value}; return value end\nreturn M"
+        )
+        session:diskChanged(path, 2)
+        local result = session:prepare({path})
+        testAssert.eq(result.kind, guarded and "diagnostics" or "no-change")
+        if guarded then
+            local found = false
+            for _, diagnostic in ipairs(result.diagnostics) do
+                found = found or diagnostic.code == "NUPP2710"
+            end
+            assert(found, "changed inferred effects revalidate loaded caller guards")
+        end
+    end
+end
+
+function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
+    local dir = temporaryProject({
+        [
+            "dependency.nupp"
+        ] = table.concat(
+            {"local M = {}", "function M.identity(value: int32): int32 return value end", "return M",},
+            "\n"
+        ),
+        ["main.nupp"] = "local dependency = require('dependency')\nreturn dependency.identity\n",
+    })
+    local mainPath = dir .. "/main.nupp"
+    local dependencyPath = dir .. "/dependency.nupp"
+    local session = loadedCompilerSession(dir, mainPath)
+
+    write(
+        dependencyPath,
+        table.concat({"local M = {}", "function M.identity(value: int64): int64 return value end", "return M",}, "\n")
+    )
+    session:diskChanged(dependencyPath, 2)
+    local result = session:prepare({dependencyPath})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.reason.kind, "module-interface")
+    testAssert.eq(result.reason.dependency, "dependency")
+    testAssert.eq(result.reason.path, dependencyPath)
+    testAssert.eq(result.reason.consumer, "main")
+    assert(result.diagnostics[1].msg:find("module interface dependency", 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:find(dependencyPath, 1, true), result.diagnostics[1].msg)
+end
+
+function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
+    local dir = temporaryProject({
+        [
+            "native.nupp"
+        ] = table.concat({"cdef struct hot_point", "   value: int32", "end", "return {hot_point = hot_point}",}, "\n"),
+        ["main.nupp"] = table.concat({"local native = require('native')", "return native.hot_point",}, "\n"),
+    })
+    local mainPath = dir .. "/main.nupp"
+    local nativePath = dir .. "/native.nupp"
+    local session = loadedCompilerSession(dir, mainPath)
+
+    write(
+        nativePath,
+        table.concat({"cdef struct hot_point", "   value: int64", "end", "return {hot_point = hot_point}",}, "\n")
+    )
+    session:diskChanged(nativePath, 2)
+    local result = session:prepare({nativePath})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.diagnostics[1].code, "NUPP5001")
+    testAssert.eq(result.reason.kind, "c-declaration")
+    testAssert.eq(result.reason.dependency, "hot_point")
+    testAssert.eq(result.reason.path, nativePath)
+    testAssert.eq(result.reason.consumer, "main")
+    assert(result.diagnostics[1].msg:find("C declarations in module hot_point", 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:find(nativePath, 1, true), result.diagnostics[1].msg)
+end
+
+function M.sessionKeysCDeclarationsIndependentOfOrder(): nil
+    local before = table.concat(
+        {
+            "cdef function hot_first(value: int32): int32",
+            "cdef function hot_second(value: int32): int32",
+            "local function value(n: int32): int32 return hot_first(n) end",
+            "return value",
+        },
+        "\n"
+    )
+    local after = table.concat(
+        {
+            "cdef function hot_second(value: int32): int32",
+            "cdef function hot_first(value: int32): int32",
+            "local function value(n: int32): int32 return hot_first(n) end",
+            "return value",
+        },
+        "\n"
+    )
+    local dir = temporaryProject({["main.nupp"] = before})
+    local path = dir .. "/main.nupp"
+    local session = loadedCompilerSession(dir, path)
+
+    write(path, after)
+    session:diskChanged(path, 2)
+    -- Order is not part of the keyed C comparison, and a declaration is nothing
+    -- the module's top level runs, so moving one changes nothing that is running.
+    local result = session:prepare({path})
+    testAssert.eq(result.kind, "no-change", "declaration order is not part of keyed C ABI semantics")
+end
+
+function M.sessionKeysCFunctionsByDecodedLibraryAndSymbol(): nil
+    local before = table.concat(
+        {
+            "cdef function hot_library_value(): int32 from 'hot-one'",
+            "local function value(): int32 return 1 end",
+            "return value",
+        },
+        "\n"
+    )
+    local equivalent = before:gsub("'hot%-one'", '"hot-one"')
+    local changed = equivalent:gsub('"hot%-one"', '"hot-two"')
+    local dir = temporaryProject({["main.nupp"] = before})
+    local path = dir .. "/main.nupp"
+    local session = loadedCompilerSession(dir, path)
+
+    write(path, equivalent)
+    session:diskChanged(path, 2)
+    testAssert.eq(session:prepare({path}).kind, "no-change", "equivalent library literal spelling changes C identity")
+
+    write(path, changed)
+    session:diskChanged(path, 3)
+    local result = session:prepare({path})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.reason.kind, "c-declaration")
+    testAssert.eq(result.reason.dependency, "hot_library_value")
+end
+
+function M.sessionRejectsNewCUseMissingFromTheRunningModule(): nil
+    local before = table.concat({"local function value(n: int32): int32 return n end", "return value",}, "\n")
+    local after = table.concat(
+        {
+            "local function value(n: int32): int32",
+            "   cdef function hot_late(value: int32): int32",
+            "   return hot_late(n)",
+            "end",
+            "return value",
+        },
+        "\n"
+    )
+    local dir = temporaryProject({["main.nupp"] = before})
+    local path = dir .. "/main.nupp"
+    local session = loadedCompilerSession(dir, path)
+
+    write(path, after)
+    session:diskChanged(path, 2)
+    local result = session:prepare({path})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.reason.kind, "c-declaration")
+    testAssert.eq(result.reason.dependency, "hot_late")
+end
+
+function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
+    local before = table.concat(
+        {
+            "local ffi = require('ffi')",
+            "local function declare(): nil",
+            "   ffi.cdef('int hot_raw(int value);')",
+            "end",
+            "return declare",
+        },
+        "\n"
+    )
+    local after = before:gsub("int hot_raw", "long hot_raw")
+    local dir = temporaryProject({["main.nupp"] = before})
+    local path = dir .. "/main.nupp"
+    local session = loadedCompilerSession(dir, path)
+
+    write(path, after)
+    session:diskChanged(path, 2)
+    local result = session:prepare({path})
+    testAssert.eq(result.kind, "restart-required")
+    testAssert.eq(result.reason.kind, "c-declaration")
+    testAssert.eq(result.reason.identity, "<module-wide C fallback>")
+end
+
+guard(M)
+
+return M

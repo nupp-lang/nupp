@@ -1681,7 +1681,7 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
     -- load them; anything else beside it keeps the broad run.
     local suites = {
         ["tests/stdlib/serde/serdetest.nupp"] = "return {}",
-        ["tests/integration/reload/hotreloadtest.lua"] = "return {}",
+        ["tests/integration/reload/hotreloadtest.nupp"] = "return {}",
         ["tests/compiler/interop/cheadertest.lua"] = "return {}",
         [
             "tests/integration/reload/hotreloadguaranteetest.nupp"
@@ -1693,7 +1693,7 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion()
     local one = localPolicy.select({"tests/stdlib/serde/serdetest.nupp"}, suites)
     test(not one.all and #one.groups == 0)
     test.eq(table.concat(one.suites, ","), "cichangeclassifiertest,serdetest,testcachetest")
-    local required = localPolicy.select({"tests/integration/reload/hotreloadtest.lua"}, suites)
+    local required = localPolicy.select({"tests/integration/reload/hotreloadtest.nupp"}, suites)
     test.eq(
         table.concat(required.suites, ","),
         "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest"

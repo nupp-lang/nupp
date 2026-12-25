@@ -219,7 +219,10 @@ handlerordertest              | keep        | -                     | An xpcall'
 hashstreamtest                | port        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys; 117 s on the reference runner, over the 60 s cap
 hostfacadestest               | keep        | -                     | integration: generator namespace preserves the host random function; system reports executing abi without workers
 hotreloadguaranteetest        | keep        | -                     | integration: One executable index from the public hot-reload promises to the tests that enforce them
-hotreloadtest                 | port        | -                     | integration: The compiler matches a changed module's functions to their running definitions; drop the process starts a direct call can replace
+hotreloadnativetest           | keep        | -                     | integration: a hot-reload session tracks raw FFI declarations, derive provider files, C headers and pinned native libraries
+hotreloadsessiontest          | keep        | -                     | integration: a hot-reload session treats moved lines as no change, rechecks loaded modules and refuses or restarts for interface changes
+hotreloadtest                 | keep        | -                     | integration: the watch command in a child compiler commits compatible edits, keeps the last good generation and restarts for replaced native libraries; keeps the process starts that test exit codes
+hotreloadwatchtest            | keep        | -                     | integration: a watched program in this process keeps function identity and captured cells across commits and refuses what it cannot take
 httpnativetest                | keep        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
 importctest                   | port        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; drop the process starts a direct call can replace
