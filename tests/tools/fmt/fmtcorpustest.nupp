@@ -18,23 +18,24 @@
 -- To add a case, write the input, run the suite once with NUPP_FMT_CORPUS_WRITE=1
 -- to record what the formatter does with it, and read the recorded output before
 -- committing it. A golden nobody read is a record of a bug as readily as of a rule.
-local fmt = require("nupp.tools.fmt")
+local loader: any = require
+local fmt: any = loader("nupp.tools.fmt")
 local formatter = fmt.new()
-local lexer = require("nupp.compiler.syntax.lexer")
-local parser = require("nupp.compiler.syntax.parser")
+local lexer: any = loader("nupp.compiler.syntax.lexer")
+local parser: any = loader("nupp.compiler.syntax.parser")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local CORPUS = HERE .. "/tools/fmt/corpus"
 local WRITE = os.getenv("NUPP_FMT_CORPUS_WRITE") == "1"
 
-local function readFile(path)
+local function readFile(path: any): any
     local file = assert(io.open(path, "rb"), "cannot read " .. path)
     local text = file:read("*a")
     file:close()
     return text
 end
 
-local function writeFile(path, text)
+local function writeFile(path: any, text: any): any
     local file = assert(io.open(path, "wb"), "cannot write " .. path)
     file:write(text)
     file:close()
@@ -42,9 +43,9 @@ end
 
 -- Case names come from the directory listing, so the suite reports one test per
 -- case and a new file needs no registration anywhere.
-local function cases()
+local function cases(): any
     local found = {}
-    local fs = require("nupp.compiler.fs")
+    local fs = loader("nupp.compiler.fs")
     for entry in fs.children(CORPUS) do
         if not entry:match("%.") then
             for name in fs.children(CORPUS .. "/" .. entry) do
@@ -73,7 +74,7 @@ end
 -- widen it deliberately rather than by accident.
 local CLOSERS = {["}"] = true, [")"] = true, ["]"] = true}
 
-local function tokens(source)
+local function tokens(source: any): ...any
     local kept = {}
     for _, token in ipairs(lexer.lex(source)) do
         if token.kind ~= "eof" then
@@ -92,7 +93,7 @@ local function tokens(source)
     return table.concat(out, "\2")
 end
 
-local function firstDifference(got, want)
+local function firstDifference(got: any, want: any): any
     local gotLines, wantLines = {}, {}
     for line in (got .. "\n"):gmatch("(.-)\n") do
         gotLines[#gotLines + 1] = line
@@ -111,7 +112,7 @@ local function firstDifference(got, want)
     return "no line differs, so the difference is in the trailing newline"
 end
 
-local M = {}
+local M: {[string]: any} = {}
 
 for _, entry in ipairs(cases()) do
     local base = CORPUS .. "/" .. entry.category .. "/" .. entry.case

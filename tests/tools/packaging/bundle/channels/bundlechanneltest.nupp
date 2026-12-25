@@ -1,11 +1,11 @@
-local fixture = require("helpers.bundlefixture")
-local NUPP = fixture.NUPP
-local tempProject = fixture.tempProject
-local run = fixture.run
+local loader: any = require
+local fixture: any = loader("helpers.bundlefixture")
+local NUPP: any = fixture.NUPP
+local tempProject: any = fixture.tempProject
+local run: any = fixture.run
 
-local test = require("helpers.bundlefixture").test
-local EXECUTABLE = require("helpers.bundlefixture").EXECUTABLE
-local BUILT = require("helpers.bundlefixture").BUILT
+local test: any = loader("helpers.bundlefixture").test
+local EXECUTABLE: any = loader("helpers.bundlefixture").EXECUTABLE
 
 local M = {}
 
@@ -345,7 +345,7 @@ print("channel-stress-ok", SEEDS, jobs.collects(), workerCollects)
 ]==]
 
 -- A word of the bridge's input, little-endian.
-local function word(value)
+local function word(value: any): ...any
     local bytes = {}
     for at = 0, 7 do
         bytes[at + 1] = string.char((value >> (at * 8)) & 255)
@@ -372,7 +372,7 @@ local STRESS_RUNS = NIGHTLY
 -- of STRESS_RUNS. Windows packages the bridge with its bundle, which then
 -- takes no input words, and has no perl to bound a run; the collector and
 -- the channel provider are the same Nupp there.
-local function stressRuns(dir)
+local function stressRuns(dir: any): any
     if package.config:sub(1, 1) == "\\" then
         return
     end
@@ -412,7 +412,7 @@ local function stressRuns(dir)
     end
 end
 
-function M.aStampedBinaryParksChannelWaitsWithoutBlockingSiblingTasks()
+function M.aStampedBinaryParksChannelWaitsWithoutBlockingSiblingTasks(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -635,7 +635,7 @@ end
         "the stress cases hold unstressed: " .. output
     )
     stressRuns(dir)
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

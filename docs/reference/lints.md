@@ -755,7 +755,7 @@ editor does with it.
 
 ### Lint tests
 
-`tests/compiler/check/allowtest.lua` has the harness for level resolution.
+`tests/compiler/check/allowtest.nupp` has the harness for level resolution.
 `checkOf(src, {lints = ...})` returns the diagnostics with a project
 configuration applied, which is how the level, the category override and
 `@allow` are covered. A lint that spans files wants

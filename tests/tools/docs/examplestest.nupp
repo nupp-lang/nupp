@@ -18,26 +18,27 @@
 --
 -- ```nupp:fragment
 -- ```nupp:refused
-local parser = require("nupp.compiler.syntax.parser")
-local check = require("nupp.compiler.check")
-local envMod = require("nupp.compiler.project.env")
-local fs = require("nupp.compiler.fs")
-local syntax = require("nupp.compiler.syntax.docsyntax")
-local lexer = require("nupp.compiler.syntax.lexer")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local envMod: any = loader("nupp.compiler.project.env")
+local fs: any = loader("nupp.compiler.fs")
+local syntax: any = loader("nupp.compiler.syntax.docsyntax")
+local lexer: any = loader("nupp.compiler.syntax.lexer")
 
-local HERE = require("helpers.paths").absoluteTests
+local HERE: any = loader("helpers.paths").absoluteTests
 local ROOT = HERE:match("^(.*)/[^/]+$")
 
 -- Runs Nupp `source` as a program on the VM, through `nupp run` on a copy
 -- under build/: its exit status and what it wrote.
-local function runOnVm(root, name, source)
+local function runOnVm(root: any, name: any, source: any): (any, any)
     local directory = root .. "/build/doc-examples"
-    assert(require("nupp.compiler.fs").mkdir(directory))
+    assert(loader("nupp.compiler.fs").mkdir(directory))
     local path = directory .. "/" .. name:gsub("[^%w]", "_") .. ".nupp"
     local file = assert(io.open(path, "wb"))
     file:write(source, "\n")
     file:close()
-    local status, _, _, output = require("helpers.incli").run({"run", path}, {
+    local status, _, _, output = loader("helpers.incli").run({"run", path}, {
         cwd = root,
         descriptors = true,
         merge = true
@@ -55,8 +56,8 @@ local LINTS = {["unused-binding"] = "off", ["discarded-result"] = "off"}
 
 -- The files under ROOT's directories `roots` whose names end in one of
 -- `suffixes`, relative to ROOT and sorted, as `find` listed them.
-local function listed(roots, suffixes)
-    local fs = require("nupp.compiler.fs")
+local function listed(roots: any, suffixes: any): any
+    local fs = loader("nupp.compiler.fs")
     local paths = {}
     for _, root in ipairs(roots) do
         for _, path in ipairs(fs.listFiles(ROOT .. "/" .. root)) do
@@ -76,7 +77,7 @@ end
 -- The fenced `nupp` blocks among `lines`, each with the line its fence opened on and
 -- the options written after the language. A closing fence is at least as long as the
 -- opening one, the rule a page showing a fence inside a fence relies on.
-local function fencedBlocks(lines, language)
+local function fencedBlocks(lines: any, language: any): any
     language = language or "nupp"
     local blocks, open = {}, nil
     for number, line in ipairs(lines) do
@@ -109,7 +110,7 @@ local function fencedBlocks(lines, language)
     return blocks
 end
 
-local function fileLines(text)
+local function fileLines(text: any): any
     local lines = {}
     for line in (text .. "\n"):gmatch("([^\n]*)\n") do
         lines[#lines + 1] = line
@@ -121,7 +122,7 @@ end
 -- A source file's comment text, line for line: a `---` or `--` line without its
 -- marker, a `--[[ ]]` body as written, and `false` for a line of code, which ends any
 -- fence a docblock left open.
-local function commentLines(text)
+local function commentLines(text: any): any
     -- `closer` is the `]]`, `]=]` and so on the open block comment ends at, so a header
     -- opened with `--[==[` may show a `[[...]]` string inside it.
     local lines, closer = {}, nil
@@ -137,7 +138,7 @@ local function commentLines(text)
         else
             local level, opened = line:match("^%s*%-%-%[(=*)%[(.*)$")
             if opened then
-                local close = "]" .. level .. "]"
+                local close = "]" .. (level or "") .. "]"
                 if opened:find(close, 1, true) then
                     lines[#lines + 1] = false
                 else
@@ -161,7 +162,7 @@ end
 -- What a block is checked as. A caption naming a file keeps that file's extension, so
 -- a `.nupp` view is checked as Nupp; anything
 -- else is a strict file of its own, outside every source root.
-local function exampleName(where, block)
+local function exampleName(where: any, block: any): any
     local caption = block.options:match("%[([^%]]+)%]")
     local file = caption and caption:match("^([%w%._/%-]+%.nupp)")
     local stem = ("/nupp-examples/" .. where):gsub("[^%w/%-_]", "_")
@@ -172,11 +173,11 @@ local function exampleName(where, block)
     return stem .. "_" .. block.line .. ".nupp"
 end
 
-local function marked(block, marker)
+local function marked(block: any, marker: any): any
     return block.options:find(":" .. marker, 1, true) ~= nil
 end
 
-local function errorsOf(env, name, text)
+local function errorsOf(env: any, name: any, text: any): any
     local result = parser.parse(text, name)
     local diagnostics = #result.errors > 0 and result.errors or check.check(result, name, env, {lints = LINTS})
     local errors = {}
@@ -190,7 +191,7 @@ local function errorsOf(env, name, text)
 end
 
 -- Checks every block and returns one line per example that is wrong.
-local function examine(env, where, blocks, problems, counts)
+local function examine(env: any, where: any, blocks: any, problems: any, counts: any): any
     for _, block in ipairs(blocks) do
         local tokens = lexer.lex(block.text)
         for index, token in ipairs(tokens) do
@@ -226,20 +227,25 @@ local function examine(env, where, blocks, problems, counts)
                     #problems + 1
                 ] = (
                     "%s:%d: %s %s"
-                ):format(where, block.line + (first.line or 0), first.code or "?", tostring(first.msg):gsub("\n.*", ""))
+                ):format(
+                    where,
+                    block.line + (first.line or 0),
+                    first.code or "?",
+                    (tostring(first.msg):gsub("\n.*", ""))
+                )
             end
         end
     end
 end
 
-local ENV = nil
+local ENV: any = nil
 
-local function environment()
+local function environment(): any
     ENV = ENV or envMod.new(ROOT)
     return ENV
 end
 
-function M.everyGuideExampleChecks()
+function M.everyGuideExampleChecks(): nil
     local problems, counts = {}, {checked = 0}
     for _, path in ipairs(listed({"docs"}, {".md"})) do
         examine(
@@ -263,7 +269,7 @@ function M.everyGuideExampleChecks()
     )
 end
 
-function M.tourExamplesCheckWithTheirEarlierDeclarations()
+function M.tourExamplesCheckWithTheirEarlierDeclarations(): nil
     local path = "docs/getting-started/tour.md"
     local blocks = fencedBlocks(fileLines(assert(fs.readFile(ROOT .. "/" .. path))))
     local pieces = {}
@@ -281,7 +287,7 @@ end
 
 -- Generated Lua is documentation too. Parse it without running examples that may
 -- open files, start processes, or wait for a network peer.
-function M.everyLuaExampleParses()
+function M.everyLuaExampleParses(): nil
     local problems, checked = {}, 0
     for _, path in ipairs(listed({"docs", "src"}, {".md", ".nupp"})) do
         local text = assert(fs.readFile(ROOT .. "/" .. path))
@@ -307,14 +313,14 @@ function M.everyLuaExampleParses()
     assert(#problems == 0, "Lua examples do not parse:\n  " .. table.concat(problems, "\n  "))
 end
 
-function M.fenceMarkersMustMatchAndCanUseTildes()
+function M.fenceMarkersMustMatchAndCanUseTildes(): nil
     local blocks = fencedBlocks(fileLines("~~~nupp\nlocal x = 1\n```\n~~~~\n```lua\nreturn 2\n```\n"))
     assert(#blocks == 1 and blocks[1].text == "local x = 1\n```\n", "a different marker does not close the fence")
     local lua = fencedBlocks(fileLines("~~~lua\nreturn 2\n~~~~\n"), "lua")
     assert(#lua == 1 and assert(loadstring(lua[1].text))() == 2, "tilde Lua examples are reached")
 end
 
-function M.everyModuleDocblockExampleChecks()
+function M.everyModuleDocblockExampleChecks(): nil
     local problems, counts = {}, {checked = 0}
     for _, path in ipairs(listed({"src"}, {".nupp"})) do
         examine(
@@ -340,7 +346,7 @@ end
 
 -- These self-contained examples use only memory. Running the actual docblock
 -- catches forwarding shims whose declarations check but whose values are missing.
-function M.pureFacadeExamplesRunTheirAssertions()
+function M.pureFacadeExamplesRunTheirAssertions(): nil
     for _, path in ipairs({
         "src/bytes/span.nupp",
         "src/types/reflect.nupp",
@@ -361,12 +367,12 @@ end
 
 -- The markers are read off the fence the way the documentation renderer reads its
 -- own options, so a marked block still renders as the Nupp it is.
-function M.aMarkedFenceStillRendersAsNupp()
+function M.aMarkedFenceStillRendersAsNupp(): nil
     local blocks = fencedBlocks(
         fileLines("```nupp:fragment\nlocal x = 1\n```\n```nupp [a.nupp]:refused\nreturn 1\n```\n")
     )
     assert(#blocks == 2 and marked(blocks[1], "fragment") and marked(blocks[2], "refused"), "both markers are read")
-    local html = require("nupp.tools.doc.html")
+    local html = loader("nupp.tools.doc.html")
     local rendered = html.markdownHtml and html.markdownHtml("```nupp:fragment\nlocal x = 1\n```\n") or nil
     if rendered then
         assert(not rendered:find(":fragment", 1, true), "the marker is not shown: " .. rendered)

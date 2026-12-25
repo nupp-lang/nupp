@@ -1,31 +1,32 @@
+local loader: any = require
 local testAssert = require("assert")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local lexer: any = loader("nupp.compiler.syntax.lexer")
 
-local HERE = require("helpers.paths").tests
+local HERE: any = loader("helpers.paths").tests
 local ROOT = HERE .. "/.."
 
-local function parseExpr(src)
+local function parseExpr(src: any): (any, any)
     local result = parser.parse("return " .. src)
     local ret = result.root.blocks[1].stats[1]
     return ret.exprs[1], result.errors
 end
 
 -- Dumps the expression parse of `src` and asserts it parsed without errors.
-local function exprDump(src)
+local function exprDump(src: any): ...any
     local e, errors = parseExpr(src)
     testAssert.eq(#errors, 0, "unexpected parse errors for " .. src)
     return cst.dump(e)
 end
 
-local function assertRoundtrip(src)
+local function assertRoundtrip(src: any): any
     local result = parser.parse(src)
     testAssert.eq(cst.textOf(result.root), src, "round-trip failed for " .. ("%q"):format(src))
     return result
 end
 
-local function applyFix(source, fix)
+local function applyFix(source: any, fix: any): any
     local edits = {}
     for index, edit in ipairs(fix.edits) do
         edits[index] = edit
@@ -42,7 +43,7 @@ end
 
 local M = {}
 
-function M.protocolClausesBeforeResultsKeepTheExistingPacks()
+function M.protocolClausesBeforeResultsKeepTheExistingPacks(): nil
     for _, signature in ipairs({"(start: number) yields(number, string) resumes(boolean): string",}) do
         local source = "local type Producer = function"
             .. signature
@@ -60,7 +61,7 @@ function M.protocolClausesBeforeResultsKeepTheExistingPacks()
     end
 end
 
-function M.protocolClausesAfterResultsHaveMachineApplicableFixes()
+function M.protocolClausesAfterResultsHaveMachineApplicableFixes(): nil
     for _, source in ipairs({
         "local type Producer = function(number): string yields(number, string) resumes(boolean)",
         "local function worker(start: number): string yields(number) resumes(boolean) return 'done' end",
@@ -69,7 +70,7 @@ function M.protocolClausesAfterResultsHaveMachineApplicableFixes()
         "local function worker(): string borrows(state) yields(number) resumes(boolean) return 'done' end",
     }) do
         local result = assertRoundtrip(source)
-        local diagnostic
+        local diagnostic: any
         for _, problem in ipairs(result.errors) do
             if problem.msg == "coroutine protocol clauses must precede the result type" then
                 diagnostic = problem
@@ -85,7 +86,7 @@ function M.protocolClausesAfterResultsHaveMachineApplicableFixes()
     end
 end
 
-function M.protocolClausesBeforeResultsParseLiteralsAndMethods()
+function M.protocolClausesBeforeResultsParseLiteralsAndMethods(): nil
     local source = [[
 local callback = function(start: number) yields(number) resumes(boolean): string return 'done' end
 local record Feed
@@ -95,7 +96,7 @@ function Feed:next() yields() resumes(number): boolean return true end
 ]]
     local result = assertRoundtrip(source)
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
-    local kinds = require("nupp.tools.lsp.semantic").syntaxKinds(result)
+    local kinds = loader("nupp.tools.lsp.semantic").syntaxKinds(result)
     for _, token in ipairs(result.tokens) do
         if token.text == "yields" or token.text == "resumes" then
             testAssert.eq(kinds[token], "nuppKeyword", "coroutine clauses retain semantic highlighting")
@@ -103,12 +104,12 @@ function Feed:next() yields() resumes(number): boolean return true end
     end
 end
 
-function M.yieldsRemainsAnOrdinaryFunctionNameInTheBody()
+function M.yieldsRemainsAnOrdinaryFunctionNameInTheBody(): nil
     local result = assertRoundtrip("local function worker(): nil yields(1) end")
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
 end
 
-function M.protocolClausesStillRequireResumesAndRefuseDuplicates()
+function M.protocolClausesStillRequireResumesAndRefuseDuplicates(): nil
     for _, source in ipairs({
         "local function f() yields(number): string return 'done' end",
         "local type F = function() yields(number): string",
@@ -120,7 +121,7 @@ function M.protocolClausesStillRequireResumesAndRefuseDuplicates()
     end
 end
 
-function M.switchExpressionsUseDoBoundary()
+function M.switchExpressionsUseDoBoundary(): nil
     local src = table.concat(
         {
             "local label = switch status do",
@@ -152,7 +153,7 @@ function M.switchExpressionsUseDoBoundary()
     testAssert.eq(second.cases[1].expr.body.stats[2].kind, "yieldStmt")
 end
 
-function M.switchAndYieldRemainContextual()
+function M.switchAndYieldRemainContextual(): nil
     local src = table.concat(
         {
             "local switch = function(value) return value end",
@@ -187,7 +188,7 @@ function M.switchAndYieldRemainContextual()
     testAssert.eq(body[5].kind, "yieldStmt")
 end
 
-function M.sealedInterfaceModifier()
+function M.sealedInterfaceModifier(): nil
     local source = table.concat(
         {
             "sealed interface exported.Token end",
@@ -217,7 +218,7 @@ end
 -- `sealed` is contextual, as `record` and `type` are: it modifies a declaration only
 -- where one follows, and is an ordinary name everywhere else, in plain Lua and in
 -- Nupp alike. Level 0 reserves no identifier level 1 did not inherit from Lua.
-function M.sealedIsAnOrdinaryNameOutsideADeclaration()
+function M.sealedIsAnOrdinaryNameOutsideADeclaration(): nil
     local sources = {
         "local sealed = 1\nprint(sealed)",
         "local t = {sealed = 1}\nt.sealed = 2\nprint(t.sealed, t:sealed())",
@@ -232,7 +233,7 @@ function M.sealedIsAnOrdinaryNameOutsideADeclaration()
     end
 end
 
-function M.cdefUnionAndBitfieldRoundtrip()
+function M.cdefUnionAndBitfieldRoundtrip(): nil
     local source = "cdef union Value\n   flags: uint32 : 3\n   number: number\nend\n"
     local result = assertRoundtrip(source)
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "")
@@ -244,7 +245,7 @@ end
 -- Nesting past what any pass can walk is a syntax error rather than a Lua stack
 -- overflow: five thousand parentheses used to end the process with a traceback.
 -- The refused file still round-trips, as one error statement.
-function M.nestingTooDeepIsASyntaxError()
+function M.nestingTooDeepIsASyntaxError(): nil
     local deep = "return " .. ("("):rep(5000) .. "1" .. (")"):rep(5000) .. "\n"
     local ok, result = pcall(parser.parse, deep)
     assert(ok, "the parser does not throw: " .. tostring(result))
@@ -261,10 +262,10 @@ end
 
 -- A fresh host has its platform's initial stack, independent of the runner's
 -- worker stack. Exercise that entry without rebuilding or packaging a program.
-function M.freshHostStackReachesTheParserNestingGuard()
+function M.freshHostStackReachesTheParserNestingGuard(): nil
     local runtime, image = os.getenv("NUPP_VM_BINARY"), os.getenv("NUPP_VM_CLI_IMAGE")
     testAssert.suite.requirecapability("vm-hosted-cli", runtime ~= nil and image ~= nil)
-    local process = require("io.internal.process")
+    local process = loader("io.internal.process")
     local depth = 5000
     local source = "return " .. ("("):rep(depth) .. "1" .. (")"):rep(depth) .. "\n"
     local child, problem = process.spawn({runtime, "run", image, "nupp.compiler.syntax.parser", "parse", source}, {
@@ -279,14 +280,14 @@ function M.freshHostStackReachesTheParserNestingGuard()
     testAssert.eq(result.output, "record\n")
 end
 
-function M.fileInnerAnnotationsAreRecorded()
+function M.fileInnerAnnotationsAreRecorded(): nil
     local result = parser.parse("@!internal\n@!nofmt\nlocal x=1\n")
     testAssert.eq(#result.errors, 0, "inner annotations parse")
     testAssert.eq(result.root.documentationInternal, true, "internal marker")
     testAssert.eq(result.root.formatDisabled, true, "nofmt marker")
 end
 
-function M.ownershipWordsStayContextual()
+function M.ownershipWordsStayContextual(): nil
     local src = table.concat(
         {
             "local takes, borrows, exclusive, retains, releases, unsafe, owned, borrowed, pinned = 1, 2, 3, 4, 5, 6, 7, 8, 9",
@@ -310,7 +311,7 @@ function M.ownershipWordsStayContextual()
 end
 
 -- Construction uses ordinary calls; new is an ordinary identifier everywhere.
-function M.newIsAnOrdinaryIdentifier()
+function M.newIsAnOrdinaryIdentifier(): nil
     local result = assertRoundtrip("local new = function(x) return x end\nlocal held = new\nreturn new(1), held(2)")
     testAssert.eq(#result.errors, 0)
     local stats = result.root.blocks[1].stats
@@ -318,7 +319,7 @@ function M.newIsAnOrdinaryIdentifier()
     testAssert.eq(stats[3].exprs[1].kind, "call")
 end
 
-function M.newDoesNotIntroduceConstruction()
+function M.newDoesNotIntroduceConstruction(): nil
     local result = assertRoundtrip("local value = new Point()")
     local stats = result.root.blocks[1].stats
     testAssert.eq(stats[1].exprs[1].kind, "name")
@@ -327,7 +328,7 @@ function M.newDoesNotIntroduceConstruction()
     assert(#parser.parse("local value = new Point").errors > 0)
 end
 
-function M.borrowedReturnsAcceptMultipleSources()
+function M.borrowedReturnsAcceptMultipleSources(): nil
     local result = parser.parse(
         "local function pair(borrows a: any, borrows b: any): any borrows(a, b) return {a, b} end",
         "test"
@@ -343,7 +344,7 @@ end
 -- not optional. The first slot of a result pack is where they read worst — the source
 -- list closes just before the comma separating the results — so it is the shape worth
 -- pinning.
-function M.borrowedSourcesAreAlwaysParenthesised()
+function M.borrowedSourcesAreAlwaysParenthesised(): nil
     local result = parser.parse("local ref: function(borrows b: any): (any borrows (b), integer)", "test")
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "")
     local pack = result.root.blocks[1].stats[1].types[1].returnPack
@@ -358,7 +359,7 @@ function M.borrowedSourcesAreAlwaysParenthesised()
     assert(bare.errors[1].msg:find("borrow sources", 1, true), bare.errors[1].msg)
 end
 
-function M.cdefOutputsUseTheOrdinaryBorrowRelation()
+function M.cdefOutputsUseTheOrdinaryBorrowRelation(): nil
     local result = parser.parse(
         table.concat(
             {
@@ -376,7 +377,7 @@ function M.cdefOutputsUseTheOrdinaryBorrowRelation()
     testAssert.eq(relation.params[2].text, "right")
 end
 
-function M.resultRelationsAttachToTheirFixedPackSlots()
+function M.resultRelationsAttachToTheirFixedPackSlots(): nil
     local result = parser.parse(
         table.concat(
             {
@@ -395,7 +396,7 @@ function M.resultRelationsAttachToTheirFixedPackSlots()
     testAssert.eq(stats[2].types[1].returnPack.types[2].param.text, "source")
 end
 
-function M.precedenceArithmetic()
+function M.precedenceArithmetic(): nil
     testAssert.eq(exprDump("1 + 2 * 3"), "(binop (number 1) + (binop (number 2) * (number 3)))")
     testAssert.eq(exprDump("-x^2"), "(unop - (binop (name x) ^ (number 2)))")
     testAssert.eq(exprDump("not a == b"), "(binop (unop not (name a)) == (name b))")
@@ -408,12 +409,12 @@ function M.precedenceArithmetic()
     testAssert.eq(exprDump("a or b ?? c"), "(binop (binop (name a) or (name b)) ?? (name c))")
 end
 
-function M.precedenceRightAssoc()
+function M.precedenceRightAssoc(): nil
     testAssert.eq(exprDump("a .. b .. c"), "(binop (name a) .. (binop (name b) .. (name c)))")
     testAssert.eq(exprDump("2 ^ 3 ^ 4"), "(binop (number 2) ^ (binop (number 3) ^ (number 4)))")
 end
 
-function M.customaryOperators()
+function M.customaryOperators(): nil
     -- The customary spellings parse to the classic nodes, at the classic
     -- precedence, so only the token text records which form was written.
     testAssert.eq(exprDump("a && b || c"), "(binop (binop (name a) && (name b)) || (name c))")
@@ -422,7 +423,7 @@ function M.customaryOperators()
     assertRoundtrip("x = a && !b || c != d")
 end
 
-function M.shortFunctions()
+function M.shortFunctions(): nil
     testAssert.eq(exprDump("|a, b| -> a + b"), "(shortfn | (param a) , (param b) | -> (binop (name a) + (name b)))")
     testAssert.eq(exprDump("x -> x * 2"), "(shortfn (param x) -> (binop (name x) * (number 2)))")
     -- `||` is one token; operand position is what makes it an empty list
@@ -446,7 +447,7 @@ function M.shortFunctions()
     testAssert.eq(exprDump("|...args| -> args.n"), "(shortfn | (param ... args) | -> (dotIndex (name args) . n))")
 end
 
-function M.namedVarargs()
+function M.namedVarargs(): nil
     local src = "local function collect(first, ...args: number) " .. "return args.n, ... end"
     local result = assertRoundtrip(src)
     testAssert.eq(#result.errors, 0, "named vararg should parse")
@@ -458,7 +459,7 @@ function M.namedVarargs()
     assert(#spaced.errors > 0, "named vararg must be contiguous")
 end
 
-function M.continueStatements()
+function M.continueStatements(): nil
     local result = assertRoundtrip(
         table.concat(
             {
@@ -493,7 +494,7 @@ function M.continueStatements()
     )
 end
 
-function M.returnEndsItsBlock()
+function M.returnEndsItsBlock(): nil
     local legal = assertRoundtrip(
         table.concat(
             {"local function f(n)", "   if n then return 1 else return 2 end", "end", "do return end", "return f;",},
@@ -529,7 +530,7 @@ function M.returnEndsItsBlock()
     )
 end
 
-function M.interpolatedStringsParse()
+function M.interpolatedStringsParse(): nil
     testAssert.eq(exprDump("`n is ${n}!`"), "(istring `n is ${ (name n) }!`)")
     testAssert.eq(
         exprDump("`${a} + ${b} = ${a + b}`"),
@@ -552,14 +553,14 @@ function M.interpolatedStringsParse()
     testAssert.eq(cst.textOf(trailingEscape.root), "`\\")
 end
 
-function M.dedentStringsStayContextualAndLossless()
+function M.dedentStringsStayContextualAndLossless(): nil
     testAssert.eq(exprDump("dedent [[\n   ready\n   ]]"), "(dedentString dedent [[\n   ready\n   ]])")
     local ordinary = exprDump("dedent[1]")
     testAssert.eq(ordinary, "(bracketIndex (name dedent) [ (number 1) ])")
     assertRoundtrip("local text = dedent [=[\n   ]] stays raw\n   ]=]\n")
 end
 
-function M.precedenceBitLayers()
+function M.precedenceBitLayers(): nil
     -- | < ~ < & < shift, and .. binds tighter than shift (Lua 5.3 layering)
     testAssert.eq(
         exprDump("1 | 2 ~ 3 & 4 << 5"),
@@ -569,7 +570,7 @@ function M.precedenceBitLayers()
     testAssert.eq(exprDump("a ~>> 2 >> 1"), "(binop (binop (name a) ~>> (number 2)) >> (number 1))")
 end
 
-function M.ternary()
+function M.ternary(): nil
     testAssert.eq(exprDump("a ? b : c"), "(ternary (name a) ? (name b) : (name c))")
     -- right-associative chaining
     testAssert.eq(
@@ -580,7 +581,7 @@ function M.ternary()
     testAssert.eq(exprDump("a or b ? c : d"), "(ternary (binop (name a) or (name b)) ? (name c) : (name d))")
 end
 
-function M.ternaryMethodCallRestriction()
+function M.ternaryMethodCallRestriction(): nil
     -- ':' in the second arm belongs to the ternary, not a method call [CS-2]
     testAssert.eq(exprDump("x ? f : o:m()"), "(ternary (name x) ? (name f) : (methodCall (name o) : m (args ( ))))")
     -- parenthesized method call in the second arm is fine
@@ -590,7 +591,7 @@ function M.ternaryMethodCallRestriction()
     )
 end
 
-function M.safeNavigation()
+function M.safeNavigation(): nil
     testAssert.eq(exprDump("t?.a?.b"), "(safeIndex (safeIndex (name t) ?. a) ?. b)")
     testAssert.eq(exprDump("t?.[k]"), "(safeBracket (name t) ?. [ (name k) ])")
     testAssert.eq(exprDump("f?.(x)"), "(safeCall (name f) ?. (args ( (name x) )))")
@@ -608,7 +609,7 @@ function M.safeNavigation()
     assertRoundtrip("a?.b += 1")
 end
 
-function M.compoundAssignment()
+function M.compoundAssignment(): nil
     local ops = {"+=", "-=", "*=", "/=", "//=", "%=", "&=", "|=", "~=", "<<=", ">>=", "~>>=", "..="}
     for _, op in ipairs(ops) do
         local src = ("x %s 1"):format(op)
@@ -629,7 +630,7 @@ function M.compoundAssignment()
     assertRoundtrip("local a = 1\na != 2")
 end
 
-function M.safeMethodCallsAndTheTernary()
+function M.safeMethodCallsAndTheTernary(): nil
     -- [CS-2]: a method call in the second arm needs parentheses. The safe
     -- spellings are no exception, which is what LuaJIT does.
     local result = parser.parse("x = c ? o?.:m() : y")
@@ -639,7 +640,7 @@ function M.safeMethodCallsAndTheTernary()
     assertRoundtrip("x = c ? o?.:m() : y")
 end
 
-function M.suffixesAndCalls()
+function M.suffixesAndCalls(): nil
     testAssert.eq(
         exprDump("a.b[c]:m(1)"),
         "(methodCall (bracketIndex (dotIndex (name a) . b) [ (name c) ]) " .. ": m (args ( (number 1) )))"
@@ -648,7 +649,7 @@ function M.suffixesAndCalls()
     testAssert.eq(exprDump("f{1}"), "(call (name f) (args (tableExpr { (fieldItem (number 1)) })))")
 end
 
-function M.statementForms()
+function M.statementForms(): nil
     local src = table.concat(
         {
             "local a, b = 1, 'two'",
@@ -681,7 +682,7 @@ function M.statementForms()
     )
 end
 
-function M.constDeclarations()
+function M.constDeclarations(): nil
     local src = table.concat(
         {
             "const answer: integer = 42",
@@ -703,7 +704,7 @@ function M.constDeclarations()
     testAssert.eq(#assertRoundtrip("const(1)").errors, 0)
 end
 
-function M.constFieldDeclarations()
+function M.constFieldDeclarations(): nil
     local src = table.concat(
         {
             "local M = {}",
@@ -728,7 +729,7 @@ function M.constFieldDeclarations()
     testAssert.eq(positional.errors[1].code, "NUPP1005", "deep const fields require stable names")
 end
 
-function M.comptimeTypeAliasesAreDeclarations()
+function M.comptimeTypeAliasesAreDeclarations(): nil
     local source = table.concat(
         {
             "@comptime local type Field = {name: string, read: type?}",
@@ -753,7 +754,7 @@ function M.comptimeTypeAliasesAreDeclarations()
     assert(stats[4].kind == "exportStmt" and stats[4].stat.comptimeOnly)
 end
 
-function M.removedKeywordFormsAreNotMigrationGrammar()
+function M.removedKeywordFormsAreNotMigrationGrammar(): nil
     for _, case in ipairs({
         {source = "local callback: nosuspend function(): nil"},
         {source = "local callback: sendable function(): nil"},
@@ -774,7 +775,7 @@ function M.removedKeywordFormsAreNotMigrationGrammar()
         {source = "local type R = {writeonly [integer]: integer}"},
     }) do
         local result = parser.parse(case.source, "removed-keyword-form.nupp")
-        if case.ordinary then
+        if (case as any).ordinary then
             testAssert.eq(result.root.blocks[1].stats[1].kind, "localStmt", case.source)
         else
             assert(#result.errors > 0, case.source)
@@ -787,7 +788,7 @@ function M.removedKeywordFormsAreNotMigrationGrammar()
     testAssert.eq(#annotated.errors, 0)
 end
 
-function M.recoveryMissingPieces()
+function M.recoveryMissingPieces(): nil
     local cases = {
         "local = 5",
         "if x then return 1",
@@ -804,7 +805,7 @@ function M.recoveryMissingPieces()
     end
 end
 
-function M.recoveryContinuesParsing()
+function M.recoveryContinuesParsing(): nil
     -- The statement after a broken one must still be recognized.
     local result = assertRoundtrip("local = 5\nreturn 99")
     assert(#result.errors > 0)
@@ -814,13 +815,13 @@ function M.recoveryContinuesParsing()
     testAssert.eq(cst.dump(last.exprs[1]), "(number 99)")
 end
 
-function M.strayEndAtTopLevel()
+function M.strayEndAtTopLevel(): nil
     local result = assertRoundtrip("end return 1")
     assert(#result.errors > 0)
     testAssert.eq(cst.textOf(result.root), "end return 1")
 end
 
-function M.syntaxDiagnosticsHaveCodesSpansAndFoundTokens()
+function M.syntaxDiagnosticsHaveCodesSpansAndFoundTokens(): nil
     local result = assertRoundtrip("local value =\nlocal next = (1 + )")
     assert(#result.errors >= 2, "both malformed expressions are reported")
     testAssert.eq(result.errors[1].code, "NUPP1004", "expression code")
@@ -837,13 +838,13 @@ function M.syntaxDiagnosticsHaveCodesSpansAndFoundTokens()
     assert(last.msg:find("found end of file", 1, true), last.msg)
 end
 
-function M.selfParseClean()
+function M.selfParseClean(): nil
     for _, rel in ipairs({
         "src/nupp/compiler/syntax/lexer.nupp",
         "src/nupp/compiler/syntax/cst.nupp",
         "src/nupp/compiler/syntax/parser.nupp",
-        "tests/compiler/syntax/lexer/lexertest.lua",
-        "tests/compiler/syntax/parsertest.lua",
+        "tests/compiler/syntax/lexer/lexertest.nupp",
+        "tests/compiler/syntax/parsertest.nupp",
         "tests/run.lua",
     }) do
         local f = assert(io.open(ROOT .. "/" .. rel))
@@ -863,7 +864,7 @@ end
 
 -- Two generic closes are one shift token to the lexer. The inner list takes the
 -- token and the outer takes a zero-width stand-in, so the source still prints back.
-function M.nestedGenericsCloseWithOneShiftToken()
+function M.nestedGenericsCloseWithOneShiftToken(): nil
     assertRoundtrip("local a: Box<Box<integer>> = x\n")
     assertRoundtrip("local b: Box<Box<Box<string>>> = x\n")
     assertRoundtrip("local c: Box<Box<Box<Box<string>>>> = x\n")
@@ -872,7 +873,7 @@ function M.nestedGenericsCloseWithOneShiftToken()
     assertRoundtrip("local f = a >> b >> c\n")
 end
 
-function M.nestedGenericsParseWithoutErrors()
+function M.nestedGenericsParseWithoutErrors(): nil
     local result = parser.parse("local a: Box<Box<integer>> = x\n")
     testAssert.eq(
         #result.errors,
@@ -884,7 +885,7 @@ end
 -- The second half of a `>>` closes the outer list whatever follows it: a postfix,
 -- a union or intersection, a separator, or a member projection all used to run
 -- into the shift token's leftover half and report a missing `>`.
-function M.halfClosedGenericsAcceptWhatFollows()
+function M.halfClosedGenericsAcceptWhatFollows(): nil
     local sources = {
         "local a: Box<Box<integer>>? = nil\n",
         "local b: Box<Box<integer>> | nil = nil\n",
@@ -910,7 +911,7 @@ end
 
 -- An assignment to something that is not a place is reported at that target,
 -- not at whatever statement happens to follow the right-hand side.
-function M.unassignableTargetIsReportedAtTheTarget()
+function M.unassignableTargetIsReportedAtTheTarget(): nil
     local plain = parser.parse("local t = {}\nf() = 1\nprint(2)\n")
     testAssert.eq(#plain.errors, 1, "one error for the call target")
     testAssert.eq(plain.errors[1].msg, "cannot assign to this expression")
@@ -927,7 +928,7 @@ end
 
 -- A bare return list continues past a comma into anything a type can start with,
 -- literal types included: the list once knew fewer starts than the type rule.
-function M.bareReturnListsAcceptLiteralTypes()
+function M.bareReturnListsAcceptLiteralTypes(): nil
     local sources = {
         "local function f(): string, 1\n    return \"a\", 1\nend\n",
         "local function g(): string, `x`\n    return \"a\", `x`\nend\n",
@@ -942,7 +943,7 @@ function M.bareReturnListsAcceptLiteralTypes()
 end
 
 -- An unmatched second half is still reported rather than silently swallowed.
-function M.strayHalfCloseIsReported()
+function M.strayHalfCloseIsReported(): nil
     local result = parser.parse("local w: Box<integer>> = 1\n")
     testAssert.eq(cst.textOf(result.root), "local w: Box<integer>> = 1\n")
     testAssert.eq(#result.errors > 0, true, "a stray > went unreported")
@@ -951,7 +952,7 @@ end
 -- `if NAME = EXPR then` and `elseif NAME = EXPR then` carry the name and the
 -- `=` on the clause, with the expression where a condition goes; a name that
 -- is a condition on its own, or the start of one, is still a condition.
-function M.ifClausesBindANameFollowedByEquals()
+function M.ifClausesBindANameFollowedByEquals(): nil
     local src = table.concat(
         {
             "if a = f() then",
@@ -981,7 +982,7 @@ function M.ifClausesBindANameFollowedByEquals()
     testAssert.eq(clauses[4].cond.kind, "name")
 end
 
-function M.withAcquisitionSyntaxIsRejected()
+function M.withAcquisitionSyntaxIsRejected(): nil
     for _, source in ipairs({
         "with owner = acquire() do end",
         "with first = acquire(), second = acquire() do end",
@@ -996,7 +997,7 @@ function M.withAcquisitionSyntaxIsRejected()
     testAssert.eq(#ordinary.errors, 0)
 end
 
-function M.legacyOwnershipFormsHaveMachineApplicableFixes()
+function M.legacyOwnershipFormsHaveMachineApplicableFixes(): nil
     for _, case in ipairs({
         {source = "local raw = @unsafe release owner", fixed = "local raw = @unsafe own.release(owner)",},
         {
@@ -1015,7 +1016,7 @@ function M.legacyOwnershipFormsHaveMachineApplicableFixes()
     end
 end
 
-function M.unsafeOwnershipAlwaysNeedsItsExplicitMarker()
+function M.unsafeOwnershipAlwaysNeedsItsExplicitMarker(): nil
     for _, source in ipairs({
         'local value = release owner',
         'local value = adopt raw as Owner',
@@ -1030,7 +1031,7 @@ end
 -- A call's explicit type arguments are committed to by lookahead, so the arguments
 -- after them can still be missing. The node keeps its tokens and a missing argument
 -- list rather than being dropped along with its `<`.
-function M.aFailedExplicitTypeArgumentCallKeepsItsTokens()
+function M.aFailedExplicitTypeArgumentCallKeepsItsTokens(): nil
     for _, src in ipairs({"<.>(", "<...>(", "f<.>(", "local a = <.>(1)", "f<T>", "obj:m<T>"}) do
         assertRoundtrip(src)
     end
@@ -1038,7 +1039,7 @@ end
 
 -- A token quoted in a message spells bytes from 0x80 up in hex, so the message is
 -- valid UTF-8 even when the source is not.
-function M.messagesQuoteNonASCIIBytesInHex()
+function M.messagesQuoteNonASCIIBytesInHex(): nil
     local result = parser.parse("local \255 = 2", "latin1.nupp")
     for _, e in ipairs(result.errors) do
         testAssert.eq(e.msg:find("[\128-\255]"), nil, "ASCII message: " .. e.msg)
@@ -1053,7 +1054,7 @@ end
 -- A file's leading inner annotations belong to the file, not a statement: they set
 -- flags on the root and keep their tokens beside the tree, and the tree reprints the
 -- rest of the file.
-function M.innerAnnotationsSitBesideTheTree()
+function M.innerAnnotationsSitBesideTheTree(): nil
     local src = "@!internal\n@!nofmt\nlocal x = 1\n"
     local result = parser.parse(src, "inner.nupp")
     testAssert.eq(#result.errors, 0)

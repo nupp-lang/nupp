@@ -5,11 +5,12 @@
 -- place of its own entry module; one that does not, as the first case's, runs
 -- its entry module again, which tells the two apart by whether it has a
 -- request.
-local fixture = require("helpers.bundlefixture")
-local NUPP = fixture.NUPP
-local tempProject = fixture.tempProject
-local run = fixture.run
-local EXECUTABLE = fixture.EXECUTABLE
+local loader: any = require
+local fixture: any = loader("helpers.bundlefixture")
+local NUPP: any = fixture.NUPP
+local tempProject: any = fixture.tempProject
+local run: any = fixture.run
+local EXECUTABLE: any = fixture.EXECUTABLE
 
 local M = {}
 
@@ -66,7 +67,7 @@ end
 print("workers ok", #ids)
 ]]
 
-function M.aStampedBinaryRunsInstancesOfItselfOnWorkerThreads()
+function M.aStampedBinaryRunsInstancesOfItselfOnWorkerThreads(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -83,7 +84,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         local output, ranOk = run(dir, EXECUTABLE)
         assert(ranOk and output == "workers ok\t6\n", "every worker replies: " .. output)
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- The worker entry: each worker calls the module member its request names
@@ -222,7 +223,7 @@ local EXPECTED = table.concat(
     "\n"
 )
 
-function M.aStampedBinaryRunsModuleMembersOnWorkersInPlaceOfItsEntry()
+function M.aStampedBinaryRunsModuleMembersOnWorkersInPlaceOfItsEntry(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -240,7 +241,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         local output, ranOk = run(dir, EXECUTABLE)
         assert(ranOk and output == EXPECTED, "every worker runs its member: " .. output)
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 -- A closure literal written where a sendable function is taken is outlined
@@ -290,7 +291,7 @@ local ok, problem = closures.refused()
 print(ok, problem:find("cannot copy task captures", 1, true) ~= nil)
 ]==]
 
-function M.aStampedBinaryRunsCapturingClosuresOnWorkers()
+function M.aStampedBinaryRunsCapturingClosuresOnWorkers(): nil
     local dir = tempProject({
         [
             "nupp.lua"
@@ -309,7 +310,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         ranOk and output == "42\tlane!\t6\tx:true?\nfalse\ttrue\n",
         "captured closures run on workers and an uncopyable capture is refused: " .. output
     )
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 return M

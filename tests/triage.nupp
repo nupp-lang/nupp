@@ -44,7 +44,7 @@ allocatorcontracttest         | keep        | -                     | the standa
 allowtest                     | keep        | -                     | the checker: prelude warnings do not become type errors; every diagnostic carries a severity
 analysisquerytest             | keep        | -                     | the project model: its cases
 annotationtest                | port        | -                     | the parser: policy annotations compose across types declarations members and regions; type qualifiers preserve borrowed function results
-apiidentitytest               | port        | -                     | the checker: canonicalizes only registered public identities; preserves one nominal and one evaluator library; drop the process starts a direct call can replace
+apiidentitytest               | keep        | -                     | the checker: canonicalizes only registered public identities; preserves one nominal and one evaluator library
 apishortnamestest             | keep        | -                     | the checker: short math names keep the existing functions and contracts; soa alloc keeps the existing allocation operation
 argumentplucktest             | port        | -                     | the checker: a final function literal binds an explicit constructor callback; a final function literal fills the final parameter after named arguments
 asserttest                    | port        | -                     | the standard library: public helpers use final names without compatibility keys; describes different values
@@ -81,17 +81,17 @@ builtinregistrytest           | keep        | -                     | the tools:
 builtinwithouttest            | keep        | -                     | the tools: `nupp build --without NAME` and a target's `without = {...}`
 builtinyamltest               | keep        | -                     | the tools: The yaml builtin's closure (`builtinclosure.lua` over the registered entry): a program that requires serde.yaml carries its modules, nupp_yaml and the libyaml notice; programs that do not -- one printing, one using serde.json, whose serde does not require serde.yaml -- carry no YAML module, reference, library, notice or yaml_ symbol; `--without yaml` refuses the chain that reaches it; and a build
 bundlebuffertest              | keep        | -                     | the tools: buffer freeze selects the engine and feeds readers
-bundlechanneltest             | port        | -                     | the tools: a stamped binary parks channel waits without blocking sibling tasks; drop the process starts a direct call can replace
+bundlechanneltest             | keep        | -                     | the tools: a stamped binary parks channel waits without blocking sibling tasks
 bundleddeclstest              | port        | -                     | the project model: only implemented inspection and library calls are declared; ffi imports expose only the remaining host operations; drop the process starts a direct call can replace
-bundlededicatedtest           | port        | -                     | the tools: a stamped dedicated worker exchanges channels before returning; a coordinated checkpoint restores dedicated workers; drop the process starts a direct call can replace
+bundlededicatedtest           | keep        | -                     | the tools: a stamped dedicated worker exchanges channels before returning; a coordinated checkpoint restores dedicated workers
 bundleforktest                | keep        | -                     | the tools: a spawned child forking on a full scope does not deadlock
 bundlelifetimetest            | keep        | -                     | the tools: a long lived scope lists only the worker tasks it still owes
 bundleprovidertest            | keep        | -                     | the tools: a binary selects one provider for its mixed native closure
-bundleschedulertest           | port        | -                     | the tools: a stamped binary runs structured tasks on the shared scheduler; parked tasks resume from core checkpoints; drop the process starts a direct call can replace
+bundleschedulertest           | keep        | -                     | the tools: a stamped binary runs structured tasks on the shared scheduler; parked tasks resume from core checkpoints
 bundlescopetest               | keep        | -                     | the tools: task scopes own and cancel worker tasks
 bundlesignaturetest           | keep        | -                     | the tools: mach o packaging replaces the stub signature with a signable layout
 bundletest                    | port        | -                     | the tools: one bundle tree carries runs rebuilds and travels alone; a coroutine only task bundle does not acquire workers or time; drop the process starts a direct call can replace
-bundlethreadtest              | port        | -                     | the tools: Worker threads in the core's C bridge (native/corebridge/worker.h): a stamped binary starts instances of itself on threads of their own, each with its own heap, and reads back the replies they leave; drop the process starts a direct call can replace
+bundlethreadtest              | keep        | -                     | the tools: Worker threads in the core's C bridge (native/corebridge/worker.h): a stamped binary starts instances of itself on threads of their own, each with its own heap, and reads back the replies they leave
 bytecodeformattest            | keep        | -                     | the typed image format: every instruction form, EXT and WIDE, constant pools and frame layout tables round-trip
 cabitest                      | keep        | -                     | C interop: canonical identity is nominal and module qualified; description carries target layout and semantic fingerprints
 cachestamptest                | keep        | -                     | the project model: What a stored answer is stamped with, and where it is stored
@@ -178,9 +178,9 @@ evalsemanticstest             | keep        | -                     | integratio
 evalstest                     | keep        | -                     | integration: the evaluation harness is implemented and tested in nupp
 eventschecktest               | keep        | -                     | the checker: bus state is private; function literals adopt the slots modes
 eventstest                    | keep        | -                     | events: addressed synchronous delivery over pooled and arena-backed storage
-examplestest                  | port        | -                     | the tools: Every Nupp example the documentation shows, checked as the program it claims to be; drop the process starts a direct call can replace
+examplestest                  | keep        | -                     | the tools: Every Nupp example the documentation shows, checked as the program it claims to be
 exhausttest                   | keep        | -                     | the checker: a failing arm does not hide the dispatch; a dispatch missing a member is reported
-explaintest                   | port        | -                     | the tools: The worked examples in the diagnostic catalogue, compiled; drop the process starts a direct call can replace
+explaintest                   | keep        | -                     | the tools: The worked examples in the diagnostic catalogue, compiled
 ffitest                       | port        | -                     | integration: new returns the type it was given; a fieldless cdef struct is never allocated
 fieldcodecmaterializetest     | keep        | -                     | comptime and derive: materializes a keyed record codec from reflection; passes reflection through a typed comptime helper
 filecomponenttest             | port        | -                     | the standard library: builds files and line readers in a cold project; drop the process starts a direct call can replace
@@ -189,7 +189,7 @@ fileviewstest                 | port        | -                     | the standa
 fixedwidthtest                | port        | -                     | the type system: surface has fixed static results; value refinements require establishment; drop the process starts a direct call can replace
 fmtcacheclitest               | keep        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | keep        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing
-fmtcorpustest                 | port        | -                     | the tools: The formatter's golden corpus; drop the process starts a direct call can replace
+fmtcorpustest                 | keep        | -                     | the tools: The formatter's golden corpus
 fmtfuzztest                   | keep        | -                     | the tools: Idempotency fuzz for the formatter
 fmtlayouttest                 | keep        | -                     | the tools: unary vs binary; short functions and istrings
 fmtoptionclitest              | keep        | -                     | the tools: method call parens are on by default and the flag turns them off; manifest can turn method parens off project wide; keeps the process starts that test argument parsing
@@ -288,7 +288,7 @@ ownershiptest                 | port        | -                     | the checke
 packtest                      | keep        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | port        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; drop the process starts a direct call can replace
-parsertest                    | port        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes; drop the process starts a direct call can replace
+parsertest                    | keep        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes
 pathtest                      | port        | -                     | the standard library: `io.Path` through the real provider; drop the process starts a direct call can replace
 pebackgroundtest              | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The data a compile off the running task is sent and answers as (`nupp.compiler.pe.background`): what `encode` writes, `decode` reads back as it was
 pebuildertest                 | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The partial evaluator's graph builder: on-demand SSA, closed blocks, known values across joins, structured region identities and linear build time
@@ -339,7 +339,7 @@ processfiletest               | port        | -                     | the standa
 processnativetest             | port        | -                     | the standard library: The public process state machine joined to the real native provider; keeps the process starts that test signals
 processtest                   | port        | -                     | the standard library: drains both pipes and waits; writes and closes standard input; keeps the process starts that test exit codes
 programgraphtest              | retire-with | optimizing-tier       | builds the old route's program graph, which optimizing-tier deletes
-projectchecktest              | port        | -                     | the project model: store keeps what it was given and forgets nothing live; check reuses unchanged modules and still reports them; drop the process starts a direct call can replace
+projectchecktest              | keep        | -                     | the project model: store keeps what it was given and forgets nothing live; check reuses unchanged modules and still reports them
 projectclinktest              | keep        | -                     | the project model: c dependency links a static closure into its shared library; c dependency names its library relative to the module that loads it
 projectcrossaggregatetest     | keep        | -                     | the project model: an aggregate build reports every platform refused
 projectcrosscontracttest      | keep        | -                     | the project model: a binary for a selected platform is refused before building
@@ -372,7 +372,7 @@ quaterniontest                | port        | -                     | the standa
 raisestest                    | keep        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence
 recordcallabletest            | retire-with | optimizing-tier       | checks record callables in the old route's graph, which optimizing-tier deletes
-referencetest                 | port        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples; drop the process starts a direct call can replace
+referencetest                 | keep        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples
 reflectionnamestest           | port        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | keep        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
 reifiablerecordtest           | keep        | -                     | the checker: its cases
@@ -423,7 +423,7 @@ storetest                     | port        | -                     | the standa
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
-structtest                    | port        | -                     | the checker: grouped fields rejected; field validation; drop the process starts a direct call can replace
+structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
 suitebudgetstest              | keep        | -                     | holds each suite to the time budget `tests/budgets.lua` gives it
 suitetriagetest               | keep        | -                     | holds `tests/triage.nupp` to the suites on disk

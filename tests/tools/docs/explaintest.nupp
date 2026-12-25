@@ -3,12 +3,13 @@
 -- An example that no longer reports the code it is filed under is worse than no
 -- example, because it is read as authoritative. So every `wrong` is compiled and
 -- has to report its code, and every `right` is compiled and has to not.
-local explain = require("nupp.tools.explain")
-local json = require("testjson")
-local fs = require("nupp.compiler.fs")
+local loader: any = require
+local explain: any = loader("nupp.tools.explain")
+local json: any = loader("testjson")
+local fs: any = loader("nupp.compiler.fs")
 
-local HERE = require("helpers.paths").absoluteTests
-local incli = require("helpers.incli")
+local HERE: any = loader("helpers.paths").absoluteTests
+local incli: any = loader("helpers.incli")
 
 local M = {}
 
@@ -39,7 +40,7 @@ local M = {}
 -- one, among the heaviest in the run, needs to be.
 local reported = {}
 
-local function fileFor(index, which)
+local function fileFor(index: any, which: any): any
     return ("%s_%03d.nupp"):format(which, index)
 end
 
@@ -49,7 +50,7 @@ end
 --- Through `build` rather than `check`, because the generator reports too — the
 --- NUPP3 family is what a program that checks cleanly cannot be lowered to, so
 --- checking it would report nothing and the example would look wrong.
-local function reportedFor(aot, edition)
+local function reportedFor(aot: any, edition: any): any
     local key = (aot and "aot" or "plain") .. edition
     if reported[key] then
         return reported[key]
@@ -125,13 +126,13 @@ end
 
 -- The two examples import the same module. The manifest determines
 -- whether the client reaches it directly or only through schema.
-local function workspaceCodes(entry, which)
+local function workspaceCodes(entry: any, which: any): any
     local directory = assert(os.mktempdir("nupp-explain-workspace-"))
     local root = directory:tostring()
     local model = [[model = {kind = "project", path = "../model"}]]
     local schema = [[schema = {kind = "project", path = "../schema"}]]
 
-    local function writeProject(name, dependencies, path, source)
+    local function writeProject(name: any, dependencies: any, path: any, source: any): any
         local base = fs.join(root, name)
         local manifest = ('return {name = "%s", include = {"src"}, dependencies = {%s}}'):format(name, dependencies)
         assert(fs.writeFile(fs.join(base, "nupp.lua"), manifest))
@@ -142,7 +143,7 @@ local function workspaceCodes(entry, which)
     writeProject("schema", model, "schema.nupp", "module schema\nexport const value = 2\n")
     writeProject("client", which == "right" and schema .. ", " .. model or schema, "client.nupp", entry[which])
     local diagnostics = {}
-    local result = require("nupp.tools.build.project").check(fs.join(root, "client"), {diagnostics = diagnostics})
+    local result = loader("nupp.tools.build.project").check(fs.join(root, "client"), {diagnostics = diagnostics})
     directory:close()
     local codes = {}
     for _, diagnostic in ipairs(diagnostics) do
@@ -157,7 +158,7 @@ end
 
 --- Every code the compiler reports for one example. An AOT refusal is asked of a
 --- target that lowers, since otherwise its example would correctly report nothing.
-local function codesFor(entry, index, which)
+local function codesFor(entry: any, index: any, which: any): ...any
     if entry.code == "NUPP2103" then
         return workspaceCodes(entry, which)
     end
@@ -166,7 +167,7 @@ end
 
 -- Both catalogues read the same two bulk compiler reports. Keep them in one
 -- schedulable case so slicing cannot rebuild those projects in two processes.
-function M.everyWorkedExampleMatchesItsDiagnosticEntry()
+function M.everyWorkedExampleMatchesItsDiagnosticEntry(): nil
     local checked, problems = 0, {}
     for index, entry in ipairs(explain.entries) do
         if entry.wrong then
@@ -192,7 +193,7 @@ end
 -- above under one. NUPP2909 is one a check never reports, and the lowering
 -- refusals the structured AOT lowering published are retired with it: no program
 -- reports them, so none has an example.
-function M.everyAotRefusalACheckReportsHasAWorkedExample()
+function M.everyAotRefusalACheckReportsHasAWorkedExample(): nil
     local entry = assert(explain.lookup("NUPP2910"))
     assert(entry.aot == true, "NUPP2910 is marked as needing a target that lowers")
     assert(entry.wrong and entry.right, "NUPP2910 has both examples")
@@ -204,7 +205,7 @@ function M.everyAotRefusalACheckReportsHasAWorkedExample()
     assert(decoded.aot == true, "the command says which targets report it")
 end
 
-function M.everyCodeResolvesThroughItsFamilyAtLeast()
+function M.everyCodeResolvesThroughItsFamilyAtLeast(): nil
     -- A code nobody wrote an entry for still has to explain itself, or `explain`
     -- is only useful for the codes that needed it least.
     for _, code in ipairs({"NUPP0001", "NUPP1005", "NUPP2617", "NUPP3004", "NUPP4001"}) do
@@ -219,8 +220,8 @@ function M.everyCodeResolvesThroughItsFamilyAtLeast()
     end
 end
 
-function M.catalogCodesAreUniqueSortedAndConnected()
-    local previous
+function M.catalogCodesAreUniqueSortedAndConnected(): nil
+    local previous: any
     for _, code in ipairs(explain.codes()) do
         assert(not previous or previous < code, code .. " is duplicated or out of order")
         previous = code
@@ -233,12 +234,12 @@ function M.catalogCodesAreUniqueSortedAndConnected()
     end
 end
 
-function M.everyCodeTheCompilerCanEmitHasAReference()
+function M.everyCodeTheCompilerCanEmitHasAReference(): nil
     -- Scraped from the source, so a new code added without a family shows up here
     -- rather than as a diagnostic that cannot be looked up.
     -- Binary files are skipped: a build writes caches under src/.nupp, which are
     -- not source.
-    local fs = require("nupp.compiler.fs")
+    local fs = loader("nupp.compiler.fs")
     local codes = {}
     for _, path in ipairs(
         fs.listFiles(HERE .. "/../src", function(name)
@@ -265,8 +266,8 @@ end
 -- reference, a code's entry in the diagnostic index, or a heading that exists on
 -- the page it names. A pointer at a page must name the page and the heading, not
 -- merely reach the codes it is carried by.
-function M.everyDocsPointerLeadsToASection()
-    local reference = require("nupp.tools.reference")
+function M.everyDocsPointerLeadsToASection(): nil
+    local reference = loader("nupp.tools.reference")
     local root = HERE .. "/.."
     local pointers = {}
     for _, code in ipairs(explain.codes()) do
@@ -275,7 +276,7 @@ function M.everyDocsPointerLeadsToASection()
     for _, code in ipairs({"NUPP0001", "NUPP1005", "NUPP2617", "NUPP3004"}) do
         pointers[#pointers + 1] = {code, explain.lookup(code).docs}
     end
-    for _, lint in ipairs(require("nupp.compiler.lints").all) do
+    for _, lint in ipairs(loader("nupp.compiler.lints").all) do
         pointers[#pointers + 1] = {lint.code, explain.lookup(lint.code).docs}
     end
     local unresolved = {}
@@ -321,11 +322,11 @@ end
 -- A built-in annotation's hover links to where it is documented, and the link is
 -- derived from the same repository pointer a diagnostic's `docs` carries. So each has
 -- to be one `nupp reference --section` follows, and to name the page it reaches.
-function M.everyAnnotationHoverLinkLeadsToASection()
-    local reference = require("nupp.tools.reference")
-    local annotations = require("nupp.compiler.annotations")
+function M.everyAnnotationHoverLinkLeadsToASection(): nil
+    local reference = loader("nupp.tools.reference")
+    local annotations = loader("nupp.compiler.annotations")
     local registry = annotations.new(true)
-    annotations.hydrateBuiltins(registry, require("nupp.compiler.types"))
+    annotations.hydrateBuiltins(registry, loader("nupp.compiler.types"))
     local pointers = {}
     for name, definition in pairs(registry.byname) do
         if definition.docsPath then
@@ -354,7 +355,7 @@ function M.everyAnnotationHoverLinkLeadsToASection()
     end
     table.sort(unresolved)
     assert(#unresolved == 0, "hover links that lead nowhere:\n  " .. table.concat(unresolved, "\n  "))
-    local lsp = require("nupp.tools.lsp")
+    local lsp = loader("nupp.tools.lsp")
     assert(lsp.siteUrl("docs/api.md#annotation-gpu") == "https://nupp.org/api#annotation-gpu")
     assert(
         lsp.siteUrl(
@@ -366,17 +367,17 @@ end
 -- A lint is a code the compiler reports by name, and `explain --list` is where a
 -- reader finds what one means. A lint without an entry of its own falls back to
 -- the family's generic rule and is missing from the list.
-function M.everyLintHasAnEntryOfItsOwn()
+function M.everyLintHasAnEntryOfItsOwn(): nil
     local listed = {}
     for _, code in ipairs(explain.codes()) do
         listed[code] = true
     end
-    for _, lint in ipairs(require("nupp.compiler.lints").all) do
+    for _, lint in ipairs(loader("nupp.compiler.lints").all) do
         assert(listed[lint.code], lint.code .. " (" .. lint.name .. ") has no explain entry")
     end
 end
 
-function M.lookupIsCaseInsensitiveThroughTheCommand()
+function M.lookupIsCaseInsensitiveThroughTheCommand(): nil
     local _, out = incli.run({"explain", "nupp2119", "--json"})
     local decoded = json.decode(out)
     assert(decoded.code == "NUPP2119", "a lower case code resolves: " .. out)
@@ -384,14 +385,14 @@ function M.lookupIsCaseInsensitiveThroughTheCommand()
     assert(decoded.wrong and decoded.right, "with both examples")
 end
 
-function M.listRefusesACodeItWouldIgnore()
+function M.listRefusesACodeItWouldIgnore(): nil
     local code, _, _, both = incli.run({"explain", "--list", "NUPP2004"})
     local out = both .. "__exit__:" .. code
     assert(out:find("__exit__:2", 1, true), "a code beside --list is a usage error: " .. out)
     assert(out:find("does not take one", 1, true), "and says why: " .. out)
 end
 
-function M.malformedCodeIsAUsageErrorOnStderr()
+function M.malformedCodeIsAUsageErrorOnStderr(): nil
     local status, out, err = incli.run({"explain", "NUPP2wat"})
 
     assert(status ~= 0, "a malformed code fails")
@@ -399,8 +400,8 @@ function M.malformedCodeIsAUsageErrorOnStderr()
     assert(err:find("unknown diagnostic code NUPP2wat", 1, true), "stderr identifies the code: " .. err)
 end
 
-function M.jsonAndSchemaOutputAreByteStable()
-    local function output(arguments)
+function M.jsonAndSchemaOutputAreByteStable(): nil
+    local function output(arguments: any): any
         local _, out = incli.run(incli.words("explain " .. arguments))
         return out
     end

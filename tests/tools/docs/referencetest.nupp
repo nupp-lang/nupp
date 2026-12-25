@@ -1,3 +1,4 @@
+local loader: any = require
 local testAssert = require("assert")
 -- The compiler reference, held to what the compiler actually does.
 --
@@ -6,22 +7,22 @@ local testAssert = require("assert")
 -- strictly, every code it cites has to resolve, every lint has to appear, and
 -- every rendering has to describe the same compiler-owned sections.
 
-local reference = require("nupp.tools.reference")
-local explain = require("nupp.tools.explain")
-local lints = require("nupp.compiler.lints")
-local project = require("nupp.tools.build.project")
-local json = require("testjson")
-local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
+local reference: any = loader("nupp.tools.reference")
+local explain: any = loader("nupp.tools.explain")
+local lints: any = loader("nupp.compiler.lints")
+local project: any = loader("nupp.tools.build.project")
+local json: any = loader("testjson")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
 
-local HERE = require("helpers.paths").absoluteTests
-local incli = require("helpers.incli")
+local HERE: any = loader("helpers.paths").absoluteTests
+local incli: any = loader("helpers.incli")
 
-local M = {}
+local M: {[string]: any} = {}
 
 -- `nupp reference ARGUMENTS` from `directory`, in this process: what it
 -- printed on both streams and whether it succeeded.
-local function runCommand(directory, arguments)
+local function runCommand(directory: any, arguments: any): (any, any)
     local argv = incli.words("reference " .. arguments)
     local code, _, _, text = incli.run(argv, {cwd = directory})
 
@@ -29,7 +30,7 @@ local function runCommand(directory, arguments)
 end
 
 -- `nupp ARGV...`'s stdout and status, in this process.
-local function stdout(argv)
+local function stdout(argv: any): (any, any)
     local code, out = incli.run(argv)
 
     return out, code
@@ -42,7 +43,7 @@ end
 --- fact about this harness rather than about the example. A dotted module names
 --- directories the same way the compiler resolves it. Everything else is
 --- `sample`, which declares nothing and so can be called anything.
-local function examplePath(example)
+local function examplePath(example: any): any
     local declared = cst.declaredModule(parser.parse(example).root)
     if not declared then
         return "sample.nupp"
@@ -52,10 +53,10 @@ local function examplePath(example)
 end
 
 -- The section's example as a project of its own, companions and all.
-local function tempProject(section)
+local function tempProject(section: any): (any, any)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(require("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
     local manifest = assert(io.open(dir .. "/nupp.lua", "wb"))
     manifest:write('return {include = {"."}}\n')
     manifest:close()
@@ -73,7 +74,7 @@ local function tempProject(section)
     for name, source in pairs(context) do
         local companionParent = name:match("^(.*)/[^/]+$")
         if companionParent then
-            assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. companionParent))
+            assert(loader("nupp.compiler.fs").mkdir(dir .. "/" .. companionParent))
         end
         local companion = assert(io.open(dir .. "/" .. name, "wb"))
         companion:write(source)
@@ -82,7 +83,7 @@ local function tempProject(section)
     local relative = examplePath(section.example)
     local parent = relative:match("^(.*)/[^/]+$")
     if parent then
-        assert(require("nupp.compiler.fs").mkdir(dir .. "/" .. parent))
+        assert(loader("nupp.compiler.fs").mkdir(dir .. "/" .. parent))
     end
     local file = assert(io.open(dir .. "/" .. relative, "wb"))
     file:write(section.example)
@@ -92,16 +93,16 @@ local function tempProject(section)
 end
 
 --- Every diagnostic the compiler reports for one section's example.
-local function diagnosticsFor(section)
+local function diagnosticsFor(section: any): any
     local dir, relative = tempProject(section)
     local diagnostics = {}
     project.check(dir, {strict = true, paths = {dir .. "/" .. relative}, diagnostics = diagnostics,})
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 
     return diagnostics
 end
 
-function M.documentedModuleExamplesUseTheirCanonicalPaths()
+function M.documentedModuleExamplesUseTheirCanonicalPaths(): nil
     testAssert.eq(examplePath("--[[Shapes.]]\nmodule geom.shapes\n"), "geom/shapes.nupp")
 end
 
@@ -124,13 +125,13 @@ for _, section in ipairs(reference.sections) do
     end
 end
 
-function M.theReferenceContainsExamples()
+function M.theReferenceContainsExamples(): nil
     assert(exampleCount > 10, "expected the reference to carry examples")
 end
 
 -- The lint table is generated rather than written beside the lints, so a lint
 -- added without touching the reference still appears in it.
-function M.everyLintAppears()
+function M.everyLintAppears(): nil
     local markdown = reference.markdown()
     for _, lint in ipairs(lints.all) do
         assert(markdown:find(lint.name, 1, true), ("lint %s is missing from the reference"):format(lint.name))
@@ -138,7 +139,7 @@ function M.everyLintAppears()
     end
 end
 
-function M.theSkillCarriesLoadableFrontmatter()
+function M.theSkillCarriesLoadableFrontmatter(): nil
     local skill = reference.skill()
     testAssert.eq(skill:sub(1, 4), "---\n", "opens with frontmatter")
     assert(skill:find("\nname: nupp\n", 1, true), "names itself")
@@ -152,7 +153,7 @@ function M.theSkillCarriesLoadableFrontmatter()
     assert(skill:find("nupp test --coverage --report-json", closing, true), "makes coverage data queryable by agents")
 end
 
-function M.aSectionCanBeEjectedAsASkill()
+function M.aSectionCanBeEjectedAsASkill(): nil
     local text, ok = runCommand(HERE .. "/..", "--section types --format skill")
     assert(ok, "the section renders as a skill: " .. text)
     testAssert.eq(text:sub(1, 4), "---\n", "opens with frontmatter")
@@ -164,7 +165,7 @@ function M.aSectionCanBeEjectedAsASkill()
     testAssert.eq(byCode:sub(1, 4), "---\n", "--for honours the format too")
 end
 
-function M.chaptersAreDiscoverableAndFocused()
+function M.chaptersAreDiscoverableAndFocused(): nil
     local catalogue = reference.catalog()
     assert(catalogue:find("language", 1, true), "lists the language chapter")
     assert(catalogue:find("cli", 1, true), "lists the CLI chapter")
@@ -189,7 +190,7 @@ function M.chaptersAreDiscoverableAndFocused()
     assert(performanceSkill:find("performance regressions", 1, true), "describes the requests that load it")
 end
 
-function M.allJsonListsEverySectionItsMarkdownContains()
+function M.allJsonListsEverySectionItsMarkdownContains(): nil
     local payload = json.decode((stdout({"reference", "all", "--json"})))
     local expected = 0
     for _, chapter in ipairs(reference.chapters) do
@@ -207,15 +208,15 @@ function M.allJsonListsEverySectionItsMarkdownContains()
     end
 end
 
-function M.everyReferenceOutputBranchReportsWriteFailure()
+function M.everyReferenceOutputBranchReportsWriteFailure(): nil
     if package.config:sub(1, 1) == "\\" then
         require("assert").suite.skip("POSIX paths provide this failure seam")
     end
     local dir = os.tmpname()
     os.remove(dir)
     -- `locked` is a file, so nothing can be staged beneath it.
-    assert(require("nupp.compiler.fs").mkdir(dir))
-    assert(require("nupp.compiler.fs").writeFile(dir .. "/locked", ""))
+    assert(loader("nupp.compiler.fs").mkdir(dir))
+    assert(loader("nupp.compiler.fs").writeFile(dir .. "/locked", ""))
     local commands = {
         "--section types -o locked/section.md",
         "--section types --json -o locked/section.json",
@@ -232,13 +233,13 @@ function M.everyReferenceOutputBranchReportsWriteFailure()
             assert(output:find("nupp:", 1, true), command .. " reports the failed write: " .. output)
         end
     end
-    require("helpers.scratchdir").remove(dir)
+    loader("helpers.scratchdir").remove(dir)
 end
 
 --- A reader who knows which construct they are asking about should not have to
 --- load the chapter it lives in. The size is the whole point of the feature, so
 --- it is what the test asserts.
-function M.oneSectionIsSelectableAndFarSmallerThanItsChapter()
+function M.oneSectionIsSelectableAndFarSmallerThanItsChapter(): nil
     local chapter = stdout({"reference", "language"})
     local section = stdout({"reference", "--section", "types"})
     assert(section:find("# Types", 1, true), "the section prints under its heading")
@@ -249,7 +250,7 @@ function M.oneSectionIsSelectableAndFarSmallerThanItsChapter()
     )
 end
 
-function M.anAnnotationPointerNamesItsGeneratedDeclaration()
+function M.anAnnotationPointerNamesItsGeneratedDeclaration(): nil
     local out, code = stdout({"reference", "--section", "docs/api.md#annotation-gpu"})
     assert(code == 0, out)
     assert(out:find("# @gpu", 1, true), out)
@@ -259,8 +260,8 @@ function M.anAnnotationPointerNamesItsGeneratedDeclaration()
 end
 
 --- The loop a diagnostic half-closes: holding a code is enough to reach the prose.
-function M.aCodeReachesTheSectionsExplainingIt()
-    local reference = require("nupp.tools.reference")
+function M.aCodeReachesTheSectionsExplainingIt(): nil
+    local reference = loader("nupp.tools.reference")
     local checked = 0
     for _, chapter in ipairs(reference.chapters) do
         for _, section in ipairs(chapter.sections) do
@@ -282,8 +283,8 @@ function M.aCodeReachesTheSectionsExplainingIt()
 end
 
 --- Guessing is what the catalogue is meant to stop, so it has to name the slices.
-function M.theCatalogueNamesEverySection()
-    local reference = require("nupp.tools.reference")
+function M.theCatalogueNamesEverySection(): nil
+    local reference = loader("nupp.tools.reference")
     local catalogue = stdout({"reference"})
     assert(catalogue:find("Nupp reference chapters", 1, true), "bare command lists chapters")
     for _, chapter in ipairs(reference.chapters) do
@@ -296,7 +297,7 @@ end
 
 --- Two examples in this command's own help named sections that do not exist, and
 --- nothing noticed until they were tried by hand. An example is a promise.
-function M.everySectionExampleInTheHelpResolves()
+function M.everySectionExampleInTheHelpResolves(): nil
     local help = stdout({"reference", "--help"})
     local checked = 0
     for name in help:gmatch("nupp reference %-%-section ([^%s]+)") do
