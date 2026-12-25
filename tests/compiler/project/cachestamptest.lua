@@ -675,8 +675,9 @@ function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent()
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local shared = tempProject({})
-    local status = os.execute(("cd '%s' && NUPP_CACHE_DIR='%s' '%s' check > /dev/null 2>&1"):format(dir, shared, NUPP))
-    assert(status == 0, "the check itself has to pass")
+    local incli = require("helpers.incli")
+    local status, _, _, output = incli.run({"check"}, {cwd = dir, env = {NUPP_CACHE_DIR = shared}})
+    assert(status == 0, "the check itself has to pass: " .. output)
     assert(exists(shared .. "/headers.buf"), "headers were not stored where NUPP_CACHE_DIR named")
     assert(
         not exists(dir .. "/build/cache/headers.buf"),
@@ -707,10 +708,9 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn()
     })
 
     local function check(what)
-        local pipe = assert(io.popen(("cd '%s' && '%s' check %s 2>&1"):format(dir, NUPP, what or "")))
-        local output = pipe:read("*a")
-        local passed = pipe:close() and true or false
-        return passed, output
+        local incli = require("helpers.incli")
+        local status, _, _, output = incli.run(incli.words("check " .. (what or "")), {cwd = dir})
+        return status == 0, output
     end
 
     local store = require("nupp.compiler.project.store")

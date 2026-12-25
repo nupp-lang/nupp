@@ -1,5 +1,4 @@
 local fixture = require("helpers.deriveprovider")
-local process = require("nupp.compiler.process")
 local NUPP = fixture.NUPP
 local STRICT = fixture.STRICT
 
@@ -22,11 +21,11 @@ function M.runsAProviderNamingItsOwnModuleFromOutsideTheProject()
     file:write(source)
     file:close()
     local path = home .. "/main.nupp"
-    -- NUPP is canonical and so already absolute: a drive path on Windows, which
-    -- testing for a leading slash took for a relative one.
-    local checked, checkOutput = process.capture({NUPP, "check", path}, {cwd = elsewhere})
-    local status, output = process.capture({NUPP, "run", path}, {cwd = elsewhere})
-    os.execute("rm -rf '" .. home .. "' '" .. elsewhere .. "'")
+    local incli = require("helpers.incli")
+    local checked, _, _, checkOutput = incli.run({"check", path}, {cwd = elsewhere})
+    local status, output = incli.run({"run", path}, {cwd = elsewhere})
+    require("helpers.scratchdir").remove(home)
+    require("helpers.scratchdir").remove(elsewhere)
     assert(checked == 0, "the example checks from outside its directory:\n" .. checkOutput)
     assert(status == 0 and output == "<User>\n", "the example runs from outside its directory:\n" .. output)
 end

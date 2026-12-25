@@ -1026,9 +1026,8 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead()
         .. "local function search(text) return find(text, pattern) end\nreturn search\n"
     )
     source:close()
-    local pipe = assert(io.popen(("NO_COLOR= %q check %q 2>&1"):format(HERE .. "/../bin/nupp", dir .. "/patterns.lua")))
-    local out = pipe:read("*a")
-    pipe:close()
+    local incli = require("helpers.incli")
+    local _, _, _, out = incli.run({"check", dir .. "/patterns.lua"}, {env = {NO_COLOR = ""}})
     require("helpers.scratchdir").remove(dir)
     testAssert.eq(out, "", "the pattern reaches the worker and back unchanged")
 end
