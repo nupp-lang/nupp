@@ -1090,7 +1090,7 @@ function M.theAvoozlFetchIgnoresTheHooksGitDir(): nil
     test(cmd:find("'refs/tags/v1'", 1, true), cmd)
 end
 
-function M.aNewExportNothingOutsideItsModuleNamesFails()
+function M.aNewExportNothingOutsideItsModuleNamesFails(): nil
     local c = fixture(
         {["src/nupp/w.nupp"] = "export function old(): nil end\n", ["src/other/x.nupp"] = "local y = 1\n"},
         {
@@ -1113,7 +1113,7 @@ function M.aNewExportNothingOutsideItsModuleNamesFails()
     test.eq(uses.exports(fixture({}, {["docs/x.md"] = "x\n"}), context()).problems, nil)
 end
 
-function M.aDeletedFileOrSuiteStillNamedInScriptsFails()
+function M.aDeletedFileOrSuiteStillNamedInScriptsFails(): nil
     local c = fixture(
         {
             ["tests/a/gonetest.lua"] = "local M = {}\n",
@@ -1141,7 +1141,7 @@ function M.aDeletedFileOrSuiteStillNamedInScriptsFails()
     test.eq(#ctx.ran, 0)
 end
 
-function M.aDeletedCaseIsNamedInThePrBodyWithItsReplacementOrReason()
+function M.aDeletedCaseIsNamedInThePrBodyWithItsReplacementOrReason(): nil
     local triage = "retiredtest                   | retire-with | stencil-tier          | x\n"
     local c = fixture(
         {
