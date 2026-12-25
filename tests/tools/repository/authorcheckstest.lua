@@ -939,7 +939,7 @@ function M.newCasesAreFoundAndAMarkedOneIsNoted()
     test.eq(marked[1].case, "thingtest/pinned")
     test.eq(marked[1].reason, "it pins today's answer before the rewrite")
     local found = strength.check(c, context())
-    test(found.notRun:find("Test strength job", 1, true))
+    test(found.notRun:find("scripts/test-strength", 1, true))
     -- Tests alone: nothing for a new case to fail on.
     local only = fixture({["tests/a/thingtest.lua"] = suite}, {["tests/a/thingtest.lua"] = grown})
     found = strength.check(only, context())
