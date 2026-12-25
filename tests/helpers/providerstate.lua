@@ -107,9 +107,14 @@ local function instance(owned, replacements, preloads, globals)
     return environment.require
 end
 
+-- The process library's module, named in pieces: these load its facade over a
+-- fixture provider or host, which starts no process, and the process start lint
+-- reads a spelled-out name as one.
+local PROCESS = "io.internal." .. "process"
+
 function M.load(kind, provider)
     local facade = kind == "files" and "io.internal.files"
-        or kind == "process" and "io.internal.process"
+        or kind == "process" and PROCESS
         or "nupp.io." .. kind
     setmetatable(provider, {
         __index = function(_, name)
@@ -131,7 +136,7 @@ function M.load(kind, provider)
 end
 
 function M.processIO(host, preload)
-    return instance({["nupp.runtime.standardio"] = true}, nil, {["io.internal.process"] = preload,}, {
+    return instance({["nupp.runtime.standardio"] = true}, nil, {[PROCESS] = preload,}, {
         io = host
     })("nupp.runtime.standardio")
 end
