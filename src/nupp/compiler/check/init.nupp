@@ -60,6 +60,7 @@ local metatable = require("nupp.compiler.check.metatable")
 local completion = require("nupp.compiler.syntax.completion")
 local cst = require("nupp.compiler.syntax.cst")
 local checkpoint = require("nupp.compiler.syntax.checkpoint")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local annotationMod = require("nupp.compiler.annotations")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
@@ -1077,8 +1078,10 @@ function checkMod.check(
     -- Checker installers tie mutually recursive callbacks onto this private object
     -- before traversal begins. This assertion is the explicit initialization
     -- boundary; ordinary record construction requires every stored field.
+    local view = syntaxview.begin(result)
     local c = {
         result = result,
+        view = view,
         filename = filename,
         env = env,
         opts = opts,
@@ -2934,6 +2937,7 @@ function checkMod.check(
             if k == "recordDecl" and decl.name then
                 decl.documentationNode = stat
                 if #deriveApplications > 0 then
+                    syntaxview.detach(c.view, decl)
                     decl.deriveApplications = decl.deriveApplications or {}
                     for _, application in ipairs(deriveApplications) do
                         local seen = false

@@ -16,6 +16,7 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local generics = require("nupp.compiler.types.generics")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local editionindex = require("nupp.compiler.check.editionindex")
@@ -2202,6 +2203,8 @@ export function install(c: state.Checker): state.StatHandlers
                     hidden.text = ("__nuppLoopOwner%d"):format(c.loopOwnerCount)
                     hidden.definition = nil
                     stat.loopOwnerNames[j] = nameTok
+                    syntaxview.detach(c.view, stat)
+                    syntaxview.detach(c.view, stat.body)
                     stat.names[j] = hidden
                     for index, child in ipairs(stat) do
                         if child == nameTok then
@@ -2330,6 +2333,7 @@ export function install(c: state.Checker): state.StatHandlers
             -- kind: its fields are replaced raw, past the checks its record
             -- type puts on a store.
             local wrapper = stat as any
+            syntaxview.detach(c.view, wrapper)
             for key in pairs(wrapper) do
                 rawset(wrapper, key, nil)
             end

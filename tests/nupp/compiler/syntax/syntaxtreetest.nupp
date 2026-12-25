@@ -15,6 +15,8 @@ local cstflat = require("nupp.compiler.syntax.cstflat")
 local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local productions = require("nupp.compiler.syntax.productions")
 local generate = require("nupp.compiler.syntax.productions.generate")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local syntaxfields = require("nupp.compiler.syntax.syntaxfields")
 
 -- Constructs the compiler's own files rarely spell, so every production is read
 -- back at least once.
@@ -263,6 +265,15 @@ export function theGeneratedModuleIsCurrent(): nil
     )
 end
 
+export function theFieldsModuleIsCurrent(): nil
+    local wanted = fmt.format(generate.fieldsText(), generate.FIELDS_PATH)
+    test.eq(
+        fs.readFile(generate.FIELDS_PATH),
+        wanted,
+        "src/nupp/compiler/syntax/syntaxfields.nupp is stale: run ./bin/nupp task syntax-tree"
+    )
+end
+
 export function everyKindHasOneProduction(): nil
     local codes: {[string]: integer} = {}
     for code, item in ipairs(PRODUCTIONS) do
@@ -340,4 +351,76 @@ export function theBuildersWriteAReadableTree(): nil
     test.eq(syntaxtree.CallStmt.expr(tree, stmt), name)
     test.eq(syntaxtree.NameExpr.token(tree, name), 1)
     test.eq(postorder.text(tree, root), source)
+end
+
+-- Reads every node of `source` back through a view, against its record: each field
+-- answers what the record holds, a list field the same items, or nil where the
+-- record held none, and each node's items are the ones `ipairs` walks.
+local function viewBack(name: string, source: string)
+    local parsed = parser.parse(source, name)
+    local view = syntaxview.begin(parsed)
+    local readers = syntaxfields as any
+    for _, record in ipairs(view.records) do
+        local production = PRODUCTIONS[syntaxtree.KIND_CODES[record.kind]]
+        for _, field in ipairs(production.fields) do
+            local value = (record as any)[field.name]
+            local got = readers[production.name][field.name](view, record)
+            local label = name .. ": " .. production.name .. "." .. field.name
+            if field.list and value ~= nil then
+                test.eq(type(got), "table", label)
+                for key, item in pairs(value as {[any]: any}) do
+                    test.truthy(rawequal(got[key], item), label .. " keeps item " .. tostring(key))
+                end
+                for key in pairs(got as {[any]: any}) do
+                    test.truthy((value as {[any]: any})[key] ~= nil, label .. " adds no item " .. tostring(key))
+                end
+            else
+                test.truthy(rawequal(got, value), label)
+            end
+        end
+        local items = syntaxview.items(view, record)
+        test.eq(#items, #record, name .. ": a " .. record.kind .. " keeps its items")
+        for position, item in ipairs(record) do
+            test.truthy(rawequal(items[position], item), name .. ": a " .. record.kind .. " keeps its item order")
+        end
+    end
+    test.eq(syntaxview.textOf(view, parsed.root), source, name .. " reprints through its view")
+end
+
+export function aViewReadsEveryFieldAsItsRecordHoldsIt(): nil
+    for _, file in ipairs(corpus()) do
+        viewBack(file.name, file.source)
+    end
+end
+
+export function aViewReadsARewrittenOrMadeRecordFromItsFields(): nil
+    local parsed = parser.parse("f(a, b)\n", "view.nupp")
+    local view = syntaxview.begin(parsed)
+    local F = syntaxfields
+    local block = assert(F.Chunk.blocks(view, parsed.root))[1]
+    local stmt = assert(F.Block.stats(view, block))[1]
+    local call = F.CallStmt.expr(view, stmt)
+    local args = F.Call.args(view, call)
+    local exprs = assert(F.Args.exprs(view, args))
+    test.eq(#exprs, 2)
+
+    local ok, message = pcall(F.IfClause.cond, view, stmt)
+    test.eq(ok, false)
+    test.truthy(tostring(message):find("IfClause.cond read on a callStmt node", 1, true), tostring(message))
+
+    -- A record the checker rewrites is detached first, and then answers its own fields.
+    local rotated = {exprs[2], exprs[1]}
+    syntaxview.detach(view, args)
+    local written = args as any
+    written.exprs = rotated
+    test.truthy(rawequal(F.Args.exprs(view, args), rotated))
+    ok, message = pcall(F.IfClause.cond, view, args)
+    test.eq(ok, false)
+    test.truthy(tostring(message):find("IfClause.cond read on a args node", 1, true), tostring(message))
+
+    -- So does one the checker makes, which the arrays never held.
+    local token = F.NameExpr.token(view, exprs[1])
+    local made = {kind = "name", token = token}
+    test.truthy(rawequal(F.NameExpr.token(view, made), token))
+    test.eq(syntaxview.kind(view, made), "name")
 end

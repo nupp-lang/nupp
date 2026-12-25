@@ -18,6 +18,7 @@ local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
 local settypes = require("nupp.compiler.types.settypes")
 local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local lexer = require("nupp.compiler.syntax.lexer")
 local operators = require("nupp.compiler.check.operators")
 local predicate = require("nupp.compiler.types.predicate")
@@ -614,6 +615,7 @@ export function install(
         end
         -- What the rest of the compiler reads. Both spellings arrive here, and nothing
         -- downstream has cause to know which one was written.
+        syntaxview.detach(c.view, clause)
         clause.expr = test
 
         local built, why = predicate.build(test)

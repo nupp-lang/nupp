@@ -30,6 +30,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
 local relations = require("nupp.compiler.types.relations")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
 --- Which arguments of each library function are positions, by the 1-based index
 --- of the argument, and how many arguments the call must pass for them to be.
@@ -138,16 +139,18 @@ local function plusOne(node: any): any
 end
 
 --- Put `new` where `old` stands anywhere in the syntax under `parent`, outside
---- `skip`: a loop's names sit in a list of their own.
-local function replaceWithin(parent: any, old: any, new: any, skip: any): boolean
+--- `skip`: a loop's names sit in a list of their own. The node it changes is read
+--- from its record from then on.
+local function replaceWithin(view: syntaxview.View, parent: any, old: any, new: any, skip: any): boolean
     for index, child in ipairs(parent) do
         if child == old then
+            syntaxview.detach(view, parent)
             parent[index] = new
             return true
         elseif type(child) == "table"
             and child ~= skip
             and not isToken(child)
-            and replaceWithin(child, old, new, skip)
+            and replaceWithin(view, child, old, new, skip)
         then
             return true
         end
@@ -156,8 +159,10 @@ local function replaceWithin(parent: any, old: any, new: any, skip: any): boolea
     return false
 end
 
---- Put `new` where `old` stands among `parent`'s children.
-local function replaceChild(parent: any, old: any, new: any): nil
+--- Put `new` where `old` stands among `parent`'s children, which reads `parent` from
+--- its record from then on.
+local function replaceChild(view: syntaxview.View, parent: any, old: any, new: any): nil
+    syntaxview.detach(view, parent)
     for index, child in ipairs(parent) do
         if child == old then
             parent[index] = new
@@ -180,14 +185,14 @@ export function positional(t: T.Type): boolean
 end
 
 --- Rewrite the key of an edition 2 `a[i]` into the 1-based key it reads, once.
-export function shiftKey(node: any): nil
+export function shiftKey(view: syntaxview.View, node: any): nil
     local key = node.expr
     if node.editionShifted or not key or key.kind == "string" then
         return
     end
     node.editionShifted = true
     local shifted = plusOne(key)
-    replaceChild(node, key, shifted)
+    replaceChild(view, node, key, shifted)
     node.expr = shifted
 end
 
@@ -212,7 +217,7 @@ end
 
 --- Shift the position arguments `positions` names in the argument list `args`,
 --- counting from `first`, the index the library's first argument has there.
-local function shiftArguments(args: any, positions: Positions, first: integer): nil
+local function shiftArguments(view: syntaxview.View, args: any, positions: Positions, first: integer): nil
     local exprs = args and args.exprs
     if not exprs or #exprs + (first - 1) < positions.least then
         return
@@ -222,7 +227,7 @@ local function shiftArguments(args: any, positions: Positions, first: integer): 
         local argument = exprs[index]
         if argument and not fromEnd(argument) then
             local shifted = plusOne(argument)
-            replaceChild(args, argument, shifted)
+            replaceChild(view, args, argument, shifted)
             exprs[index] = shifted
         end
     end
@@ -252,7 +257,7 @@ export function rewriteCall(c: state.Checker, node: any): nil
     elseif global == "select" then
         local first = node.args and node.args.exprs and node.args.exprs[1]
         if first and first.kind ~= "string" then
-            shiftArguments(node.args, Positions(at = {1}, least = 1), 1)
+            shiftArguments(c.view, node.args, Positions(at = {1}, least = 1), 1)
         end
         return
     end
@@ -272,7 +277,7 @@ export function rewriteCall(c: state.Checker, node: any): nil
     local shifted = SHIFTED[library]
     local positions = shifted and shifted[name]
     if positions then
-        shiftArguments(node.args, positions, 1)
+        shiftArguments(c.view, node.args, positions, 1)
     end
 end
 
@@ -293,7 +298,7 @@ export function rewriteMethod(c: state.Checker, node: any, receiver: T.Type): ni
     local positions = shifted and shifted[name]
     if positions then
         -- The receiver is the library's first argument.
-        shiftArguments(node.args, positions, 2)
+        shiftArguments(c.view, node.args, positions, 2)
     end
 end
 
@@ -313,8 +318,10 @@ export function rewriteIpairsLoop(c: state.Checker, stat: any): nil
     end
     stat.editionShifted = true
     local hidden = tokenAt(index, "name", "__editionPosition" .. index.text)
+    syntaxview.detach(c.view, stat)
+    syntaxview.detach(c.view, body)
     stat.names[1] = hidden
-    replaceWithin(stat, index, hidden, body)
+    replaceWithin(c.view, stat, index, hidden, body)
     local value = binop(nameNode(index, hidden.text), "-", numberNode(index, 1), index)
     -- The written name keeps its own token, as the loop owner rewrite keeps it,
     -- so what it declares is the token the source holds.

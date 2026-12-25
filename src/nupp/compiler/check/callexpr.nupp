@@ -26,6 +26,7 @@ local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local ffiMod = require("nupp.compiler.check.ffi")
 local methodslots = require("nupp.compiler.check.methodslots")
 local native = require("nupp.compiler.native")
@@ -556,6 +557,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if not comptimeIntrinsic and callArgs and callArgs.typeArg and callArgs.ordinaryTypeArg then
             local original = callArgs.typeArg
             local ordinary = callArgs.ordinaryTypeArg
+            syntaxview.detach(c.view, callArgs)
             callArgs.typeArg = nil
             argExprs[1] = ordinary
             for position, child in ipairs(callArgs) do
@@ -2262,7 +2264,10 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 for index = 1, #originalExprs - 1 do
                     reordered[#reordered + 1] = originalExprs[index]
                 end
-                (callArgs as cst.Args).exprs = reordered
+                -- The arguments are read from their record while they stand rotated.
+                syntaxview.detach(c.view, callArgs)
+                local rotatedArgs = callArgs as cst.Args
+                rotatedArgs.exprs = reordered
                 local rotatedNode: any = node
                 rotatedNode.trailingCallableCall = true
                 rotatedNode.trailingCallableMember = member.text

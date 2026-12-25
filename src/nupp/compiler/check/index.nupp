@@ -1141,7 +1141,7 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         if c.edition == 2 and editionindex.positional(ot) then
             -- Edition 2 positions start at 0; the tree below reads edition 1's.
-            editionindex.shiftKey(node)
+            editionindex.shiftKey(c.view, node)
             key = node.expr as cst.Node
         end
         local it = c.infer(key)

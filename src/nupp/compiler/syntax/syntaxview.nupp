@@ -1,0 +1,451 @@
+--[[
+A parse's syntax read through its postorder arrays, answered in records
+(specs/todo/compiler/incremental-core.md, "Flat data").
+
+The checker writes what it finds on the records of the tree it checks, and the
+lowering, the language server and the analyses read it back from there. It
+moves onto the arrays one layer at a time: its syntax reads first, through the
+accessors `nupp.compiler.syntax.syntaxfields` generates, which take a record and
+answer records, so a handler changes how it reads syntax and nothing else.
+
+A record the parser made has a node index, and a field of it is read from the
+arrays. A record the checker made while checking, such as a loop's hidden header
+local, has none and is read from its own fields, and so is a source record a
+rewrite changed, once the rewrite has `detach`ed it.
+
+The arrays answer most fields exactly. Where a record's field holds what the
+arrays cannot say, such as a token error recovery inserted, a slot left empty in
+an aligned list, or a node outside the tree, the record's value is kept beside
+them when the view is made, so every read answers what the record held, a list
+field the record left unset answering nil.
+]]
+module nupp.compiler.syntax.syntaxview
+
+local cstflat = require("nupp.compiler.syntax.cstflat")
+local lexer = require("nupp.compiler.syntax.lexer")
+local postorder = require("nupp.compiler.syntax.postorder")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
+
+const FIELD_LIMIT = postorder.FIELD_LIMIT
+
+-- What `answers` keeps for a field the record left unset where the arrays name
+-- something, so the two can be told apart.
+const NONE = {}
+
+--- One parse's arrays and how they map onto its records, shared by every run over it.
+local type Arrays = {
+    tree: postorder.Tree,
+    tokens: {[integer]: any},
+    records: {any},
+    indexOf: {[any]: integer},
+
+    --- What a field's record value is where the arrays answer something else, by
+    --- `node * FIELD_LIMIT + field`.
+    answers: {[integer]: any},
+
+    --- The nodes whose array part the arrays do not reproduce item for item.
+    irregular: {[integer]: boolean}
+}
+
+--- One run's view of a parse.
+export type View = {
+    tree: postorder.Tree,
+    tokens: {[integer]: any},
+    records: {any},
+    indexOf: {[any]: integer},
+    answers: {[integer]: any},
+    irregular: {[integer]: boolean},
+
+    --- The source records this run rewrote, which are read from their fields from
+    --- then on.
+    detached: {[any]: boolean}
+}
+
+-- The items of `node` as the arrays hold them: its own written tokens and its
+-- children, in source order.
+local function flatItems(arrays: Arrays, node: integer): {any}
+    local tree, tokens, records = arrays.tree, arrays.tokens, arrays.records
+    local out: {any} = {}
+    local cursor = tree.firsts[node]
+
+    local function upTo(stop: integer)
+        for index = cursor, stop - 1 do
+            local tok = tokens[index]
+            if tok then
+                out[#out + 1] = tok
+            end
+        end
+    end
+
+    for _, kid in ipairs(postorder.children(tree, node)) do
+        upTo(tree.firsts[kid])
+        out[#out + 1] = records[kid]
+        if tree.ends[kid] > cursor then
+            cursor = tree.ends[kid]
+        end
+    end
+    upTo(tree.ends[node])
+
+    return out
+end
+
+local function sameList(a: {any}, b: {any}): boolean
+    for key, value in pairs(a) do
+        if b[key] ~= value then
+            return false
+        end
+    end
+    for key, value in pairs(b) do
+        if a[key] ~= value then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- What field `code` of `node` reads as from the arrays alone, in records.
+local function flatField(arrays: Arrays, node: integer, code: integer, field: syntaxtree.Field): any
+    local tree = arrays.tree
+    local kindCode = tree.kinds[node]
+    if field.list then
+        local out: {any} = {}
+        if field.token then
+            for _, cursor in ipairs(postorder.tokenList(tree, node, kindCode, code, field.name)) do
+                out[#out + 1] = arrays.tokens[cursor]
+            end
+        else
+            for _, cursor in ipairs(postorder.nodeList(tree, node, kindCode, code, field.name)) do
+                out[#out + 1] = arrays.records[cursor]
+            end
+        end
+        return out
+    end
+    if field.token then
+        local cursor = postorder.token(tree, node, kindCode, code, field.name)
+        return cursor and arrays.tokens[cursor] or nil
+    end
+    local cursor = postorder.child(tree, node, kindCode, code, field.name)
+
+    return cursor and arrays.records[cursor] or nil
+end
+
+local function build(parse: any): Arrays
+    local tree, tokens, records = cstflat.fromParse(parse)
+    local indexOf: {[any]: integer} = {}
+    for node, record in ipairs(records) do
+        indexOf[record] = node
+    end
+    local arrays: Arrays = {
+        tree = tree,
+        tokens = tokens,
+        records = records,
+        indexOf = indexOf,
+        answers = {},
+        irregular = {},
+    }
+    for node = 1, tree.count do
+        const record = records[node] as any
+        for code, field in ipairs(syntaxtree.FIELDS[tree.kinds[node]]) do
+            local value = record[field.name]
+            local flat = flatField(arrays, node, code, field)
+            local same = false
+            if field.list then
+                same = type(value) == "table" and sameList(value, flat)
+            else
+                same = value == flat
+            end
+            if not same then
+                arrays.answers[node * FIELD_LIMIT + code] = value == nil and NONE or value
+            end
+        end
+        local items: {any} = {}
+        for index, item in ipairs(record) do
+            items[index] = item
+        end
+        if not sameList(items, flatItems(arrays, node)) then
+            arrays.irregular[node] = true
+        end
+    end
+
+    return arrays
+end
+
+--- A view of `parse` for one run over it, made from the records as they stand.
+---
+--- The arrays are made again for every run rather than kept with the parse: a pass
+--- that rewrote a record and a restore that did not put all of it back would
+--- otherwise leave the arrays answering for a tree the records no longer hold.
+export function begin(parse: any): View
+    local arrays = build(parse)
+
+    return {
+        tree = arrays.tree,
+        tokens = arrays.tokens,
+        records = arrays.records,
+        indexOf = arrays.indexOf,
+        answers = arrays.answers,
+        irregular = arrays.irregular,
+        detached = {},
+    }
+end
+
+--- Marks `record` as rewritten by this run, so it is read from its fields from now on.
+export function detach(view: View?, record: any): nil
+    if view and record then
+        view.detached[record] = true
+    end
+end
+
+--- The node index `record` is read through, or nil for one read from its fields.
+export function at(view: View, record: any): integer?
+    local index = view.indexOf[record]
+    if index and not view.detached[record] then
+        return index
+    end
+
+    return nil
+end
+
+--- Whether `item` is a token rather than a node.
+export function isToken(item: any): boolean
+    return type(item) == "table" and item.trivia ~= nil
+end
+
+--- The `kind` of node `record`.
+export function kind(view: View, record: any): string
+    local index = at(view, record)
+    if index then
+        return view.tree.kindNames[view.tree.kinds[index]]
+    end
+
+    return record.kind
+end
+
+--- Whether node `record` is of kind code `code`, spelled `name`.
+export function is(view: View, record: any, code: integer, name: string): boolean
+    local index = at(view, record)
+    if index then
+        return view.tree.kinds[index] == code
+    end
+
+    return record ~= nil and record.kind == name
+end
+
+--- The items of node `record` in source order, its tokens and children both, as
+--- `ipairs(record)` walked them.
+export function items(view: View, record: any): {any}
+    local index = at(view, record)
+    if not index or view.irregular[index] then
+        return record
+    end
+
+    return flatItems(view as any, index)
+end
+
+--- The child nodes of `record`, in source order.
+export function children(view: View, record: any): {any}
+    local index = at(view, record)
+    if not index or view.irregular[index] then
+        local out: {any} = {}
+        for _, item in ipairs(record) do
+            if not isToken(item) then
+                out[#out + 1] = item
+            end
+        end
+        return out
+    end
+    local out: {any} = {}
+    for _, kid in ipairs(postorder.children(view.tree, index)) do
+        out[#out + 1] = view.records[kid]
+    end
+
+    return out
+end
+
+--- The first token under `item`, descending through first items as
+--- `cst.firstToken` does.
+export function firstToken(view: View, item: any): lexer.Token?
+    local cursor = item
+    while cursor and not isToken(cursor) do
+        cursor = items(view, cursor)[1]
+    end
+
+    return cursor as lexer.Token?
+end
+
+--- The last token under `item`, descending through last items as `cst.lastToken`
+--- does.
+export function lastToken(view: View, item: any): lexer.Token?
+    local cursor = item
+    while cursor and not isToken(cursor) do
+        local list = items(view, cursor)
+        cursor = list[#list]
+    end
+
+    return cursor as lexer.Token?
+end
+
+--- The source text of `item`, trivia included, as `cst.textOf` prints it.
+export function textOf(view: View, item: any): string
+    local parts: {string} = {}
+
+    local function walk(y: any)
+        if isToken(y) then
+            for index = 1, y.triviaCount do
+                parts[#parts + 1] = lexer.triviaText(y, index)
+            end
+            parts[#parts + 1] = y.text
+        else
+            for _, child in ipairs(items(view, y)) do
+                walk(child)
+            end
+        end
+    end
+
+    walk(item)
+
+    return table.concat(parts)
+end
+
+-- The field readers the generated accessors call. Each checks the kind the arrays
+-- hold, so a field of another kind is not readable; a record without an index is
+-- read by name.
+
+-- A record without an index is still held to its kind.
+local function byName(view: View, record: any, kindCode: integer, name: string, accessor: string): any
+    local wanted = view.tree.kindNames[kindCode]
+    if record.kind ~= wanted then
+        error(("%s read on a %s node"):format(accessor, tostring(record.kind)), 3)
+    end
+
+    return record[name]
+end
+
+local function answered(view: View, index: integer, code: integer): (boolean, any)
+    local kept = view.answers[index * FIELD_LIMIT + code]
+    if kept == nil then
+        return false, nil
+    end
+    if kept == NONE then
+        return true, nil
+    end
+
+    return true, kept
+end
+
+--- The node in field `code` of `record`, which is of kind code `kind`.
+export function node(view: View, record: any, kindCode: integer, code: integer, name: string, accessor: string): any
+    local index = at(view, record)
+    if not index then
+        return byName(view, record, kindCode, name, accessor)
+    end
+    const tree = view.tree
+    local child = postorder.child(tree, index, kindCode, code, accessor)
+    local kept, value = answered(view, index, code)
+    if kept then
+        return value
+    end
+
+    return child and view.records[child] or nil
+end
+
+--- The nodes in list field `code` of `record`.
+export function nodes(view: View, record: any, kindCode: integer, code: integer, name: string, accessor: string): {any}?
+    local index = at(view, record)
+    if not index then
+        return byName(view, record, kindCode, name, accessor)
+    end
+    const list = postorder.nodeList(view.tree, index, kindCode, code, accessor)
+    local kept, value = answered(view, index, code)
+    if kept then
+        return value
+    end
+    local out: {any} = {}
+    for position, child in ipairs(list) do
+        out[position] = view.records[child]
+    end
+
+    return out
+end
+
+--- The token in field `code` of `record`.
+export function token(view: View, record: any, kindCode: integer, code: integer, name: string, accessor: string): any
+    local index = at(view, record)
+    if not index then
+        return byName(view, record, kindCode, name, accessor)
+    end
+    local flat = postorder.token(view.tree, index, kindCode, code, accessor)
+    local kept, value = answered(view, index, code)
+    if kept then
+        return value
+    end
+
+    return flat and view.tokens[flat] or nil
+end
+
+--- The tokens in list field `code` of `record`.
+export function tokens(
+    view: View,
+    record: any,
+    kindCode: integer,
+    code: integer,
+    name: string,
+    accessor: string
+): {any}?
+    local index = at(view, record)
+    if not index then
+        return byName(view, record, kindCode, name, accessor)
+    end
+    const list = postorder.tokenList(view.tree, index, kindCode, code, accessor)
+    local kept, value = answered(view, index, code)
+    if kept then
+        return value
+    end
+    local out: {any} = {}
+    for position, flat in ipairs(list) do
+        out[position] = view.tokens[flat]
+    end
+
+    return out
+end
+
+-- Each kind code's field codes, by field name.
+local FIELD_CODES: {{[string]: integer}} = {}
+for kindCode, fields in ipairs(syntaxtree.FIELDS) do
+    local codes: {[string]: integer} = {}
+    for code, item in ipairs(fields) do
+        codes[item.name] = code
+    end
+    FIELD_CODES[kindCode] = codes
+end
+
+--- Field `name` of node `record`, whatever its kind: what `record[name]` held, read
+--- through the arrays, or nil for a kind without that field. For a read that
+--- reaches across kinds, as `node.name` on any node does; a read of one kind's
+--- field goes through that kind's accessor.
+export function field(view: View, record: any, name: string): any
+    local index = at(view, record)
+    if not index then
+        return record[name]
+    end
+    local tree = view.tree
+    local kindCode = tree.kinds[index]
+    local code = FIELD_CODES[kindCode][name]
+    if not code then
+        return nil
+    end
+    local item = syntaxtree.FIELDS[kindCode][code]
+    local accessor = tree.kindNames[kindCode] .. "." .. name
+    if item.list then
+        if item.token then
+            return tokens(view, record, kindCode, code, name, accessor)
+        end
+        return nodes(view, record, kindCode, code, name, accessor)
+    end
+    if item.token then
+        return token(view, record, kindCode, code, name, accessor)
+    end
+
+    return node(view, record, kindCode, code, name, accessor)
+end
