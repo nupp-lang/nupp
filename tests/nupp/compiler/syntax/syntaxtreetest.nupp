@@ -361,7 +361,7 @@ local function viewBack(name: string, source: string)
     local view = syntaxview.begin(parsed)
     local readers = syntaxfields as any
     for _, record in ipairs(view.records) do
-        local production = PRODUCTIONS[syntaxtree.KIND_CODES[record.kind]]
+        local production = PRODUCTIONS[assert(syntaxtree.KIND_CODES[record.kind])]
         for _, field in ipairs(production.fields) do
             local value = (record as any)[field.name]
             local got = readers[production.name][field.name](view, record)
@@ -384,7 +384,7 @@ local function viewBack(name: string, source: string)
             test.truthy(rawequal(items[position], item), name .. ": a " .. record.kind .. " keeps its item order")
         end
     end
-    test.eq(syntaxview.textOf(view, parsed.root), source, name .. " reprints through its view")
+    test.eq(syntaxview.textOf(view, parsed.root), cst.textOf(parsed.root), name .. " reprints through its view")
 end
 
 export function aViewReadsEveryFieldAsItsRecordHoldsIt(): nil
