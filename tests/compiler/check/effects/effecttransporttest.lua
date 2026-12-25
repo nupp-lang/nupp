@@ -142,7 +142,7 @@ function M.anUncontractedVisibleBodyThatCannotBeReadMayYield()
 end
 
 function M.nonCallUnknownOperationsDoNotPublishNoSuspend()
-    for _, expression in ipairs({"`${value}`", "value .. '!'"}) do
+    for _, expression in ipairs({"`${value}`", 'value .. "!"'}) do
         local exported = moduleTypeOf(
             table.concat(
                 {

@@ -1458,7 +1458,7 @@ function M.aConstructorClosesTheLiteralForm()
         },
         "\n"
     )
-    testAssert.eq(diagsOf(decl .. "\nlocal a = A {n = 1}"), "NUPP2208:7")
+    testAssert.eq(diagsOf(decl .. "\nlocal a = A({n = 1})"), "NUPP2208:7")
     assertClean(decl .. "\nlocal a = A(1)")
     -- `constructor` is contextual: a field may still be called one
     assertClean(
@@ -1506,7 +1506,7 @@ function M.fieldDefaultsMustBeClosedAndFitTheirFields()
                     "local seed = 3",
                     "local record Bad",
                     "    dynamic: integer = seed",
-                    "    wrong: integer = 'three'",
+                    "    wrong: integer = \"three\"",
                     "end",
                 },
                 "\n"

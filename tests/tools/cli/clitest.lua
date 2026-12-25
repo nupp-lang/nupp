@@ -860,7 +860,7 @@ function M.namesDecidableFromTheArgumentsAreUsageErrors()
     local template, templateCode = captureStatusAt(dir, "init nosuchtemplate")
     assert(templateCode == 2, "an unknown built-in template is a usage error: " .. template)
     assert(template:find("the built-ins are app", 1, true), "and names the built-ins: " .. template)
-    assert(template:find("Try \"nupp help init\"", 1, true), "and points at the usage: " .. template)
+    assert(template:find("Try 'nupp help init'", 1, true), "and points at the usage: " .. template)
     for _, name in ipairs({"1st", "end", "two words"}) do
         local rename, renameCode = captureStatusAt(dir, "lsp rename main.nupp 1 7 '" .. name .. "'")
         assert(renameCode == 2, name .. " is not an identifier, which argv decides: " .. rename)

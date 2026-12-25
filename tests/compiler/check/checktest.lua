@@ -594,7 +594,12 @@ function M.aPositionalLiteralIsATupleWhereOneIsExpected()
     testAssert.eq(
         diagsOf(
             table.concat(
-                {"local function take(t: {number, string}): number", "   return t[1]", "end", "return take({\"a\", 1})",},
+                {
+                    "local function take(t: {number, string}): number",
+                    "   return t[1]",
+                    "end",
+                    "return take({\"a\", 1})",
+                },
                 "\n"
             )
         ),
@@ -626,7 +631,10 @@ end
 function M.tuplesAreInvariantThroughAMutableView()
     testAssert.eq(
         diagsOf(
-            table.concat({"local t: {integer, string} = {1, \"a\"}", "local u: {number, string} = t", "return u",}, "\n")
+            table.concat(
+                {"local t: {integer, string} = {1, \"a\"}", "local u: {number, string} = t", "return u",},
+                "\n"
+            )
         ),
         "NUPP2001:2"
     )
@@ -837,7 +845,10 @@ function M.aDottedNameIsALiteralKeyOfAnIndexer()
     )
     testAssert.eq(
         diagsOf(
-            table.concat({"local type K = \"a\" | \"b\"", "local m: {[K]: integer} = {}", "m.c = 1", "return m.d",}, "\n")
+            table.concat(
+                {"local type K = \"a\" | \"b\"", "local m: {[K]: integer} = {}", "m.c = 1", "return m.d",},
+                "\n"
+            )
         ),
         "NUPP2004:3 NUPP2004:4"
     )
@@ -1321,7 +1332,10 @@ function M.entriesAfterAComputedKeyAreStillChecked()
     testAssert.eq((diagsOf("local t = {[\"a\"] = 1, b = \"no\" + 1}")), "NUPP2003:1")
     testAssert.eq((diagsOf("local t = {[\"a\"] = 1, \"no\" + 1}")), "NUPP2003:1")
     -- Every entry, not only the one after the first computed key.
-    testAssert.eq((diagsOf("local t = {[\"a\"] = 1, [\"b\"] = \"no\" + 1, [\"c\"] = \"no\" + 1}")), "NUPP2003:1 NUPP2003:1")
+    testAssert.eq(
+        (diagsOf("local t = {[\"a\"] = 1, [\"b\"] = \"no\" + 1, [\"c\"] = \"no\" + 1}")),
+        "NUPP2003:1 NUPP2003:1"
+    )
     assertClean("local t = {[\"a\"] = 1, [\"b\"] = 2}")
 end
 
@@ -1918,7 +1932,12 @@ function M.fallingOffTheEndNeedsAnOptionalResult()
     -- Running off the end returns nothing, so a declared result has to admit nil.
     local code, diags = diagsOf(
         table.concat(
-            {"local function maybe(flag: boolean): string", "    if flag then return \"s\" end", "end", "return maybe",},
+            {
+                "local function maybe(flag: boolean): string",
+                "    if flag then return \"s\" end",
+                "end",
+                "return maybe",
+            },
             "\n"
         )
     )

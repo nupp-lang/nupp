@@ -497,9 +497,9 @@ return Point(x = 2).x
         expected = "number:2"
     },
     {
-        -- operatortest / customaryOperatorsMeanTheClassicOnes: each skips its
-        -- right side as the word it stands for does.
-        name = "customaryOperators",
+        -- Each logical operator skips its right side when the left one decides,
+        -- as a value and as a condition.
+        name = "logicalOperators",
         text = [[
 local calls = 0
 local function told(value: any): any
@@ -507,13 +507,13 @@ local function told(value: any): any
     return value
 end
 local function pick(a: any, b: any): string
-    local both = a && told(b)
-    local either = a || told(b)
-    local out = tostring(both) .. tostring(either) .. tostring(!a) .. tostring(a != b)
-    if !a && b != nil || a == b then
+    local both = a and told(b)
+    local either = a or told(b)
+    local out = tostring(both) .. tostring(either) .. tostring(not a) .. tostring(a ~= b)
+    if not a and b ~= nil or a == b then
         out ..= "t"
     end
-    while !(a && b) || calls > 90 do
+    while not (a and b) or calls > 90 do
         out ..= "w"
         break
     end

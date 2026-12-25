@@ -321,7 +321,7 @@ function M.setContractReadsMembersThroughTheMetatable()
         "local ordinary = \"\"",
         "for key, value in pairs({a = 1, b = 2}) do ordinary = ordinary .. key .. value end",
         "return member(view, \"member\"), table.contains(view, \"count\"), contains(view, \"member\"),",
-        "    #selected, table.concat(seen, ','), savedKey, stopped, ordinary",
+        "    #selected, table.concat(seen, \",\"), savedKey, stopped, ordinary",
     })
     testAssert.eq(present, true)
     testAssert.eq(collision, false, "a record field is not a set element")

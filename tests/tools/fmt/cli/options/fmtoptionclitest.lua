@@ -11,7 +11,10 @@ local M = {}
 -- A method call left in its sugar form gets its parens back by default, which
 -- --no-method-parens turns off, leaving the sugar as written.
 function M.methodCallParensAreOnByDefaultAndTheFlagTurnsThemOff()
-    local dir = tempProject({["nupp.lua"] = 'return { include = { "src" } }\n', ["src/sugar.nupp"] = "obj:m({a = 1})\n",})
+    local dir = tempProject({
+        ["nupp.lua"] = 'return { include = { "src" } }\n',
+        ["src/sugar.nupp"] = "obj:m({a = 1})\n",
+    })
     local out, ok = run(dir, "fmt --check --no-method-parens")
     assert(ok and out == "", "already-formatted sugar passes the check: " .. out)
 

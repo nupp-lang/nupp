@@ -55,6 +55,7 @@ local function refused(src, want)
     testAssert.eq(cst.textOf(result.root), src, "refused text still round-trips")
     local lua = parser.parse(src, LUA)
     testAssert.eq(#lua.errors, 0, src .. " as Lua: " .. (lua.errors[1] and lua.errors[1].msg or ""))
+
     return result
 end
 
@@ -473,7 +474,10 @@ function M.shortFunctions()
         "(shortfn | (param a) | -> do (block (returnStmt return (name a))) end)"
     )
     -- as a call argument, the body stops at the argument comma
-    testAssert.eq(exprDump("f(|x| -> x, 1)"), "(call (name f) (args ( (shortfn | (param x) | -> (name x)) , (number 1) )))")
+    testAssert.eq(
+        exprDump("f(|x| -> x, 1)"),
+        "(call (name f) (args ( (shortfn | (param x) | -> (name x)) , (number 1) )))"
+    )
     -- nested/curried
     testAssert.eq(exprDump("|a| -> |b| -> a"), "(shortfn | (param a) | -> (shortfn | (param b) | -> (name a)))")
     -- '|' is still bitwise-or in operator position
@@ -524,7 +528,10 @@ function M.continueStatements()
         LUA
     )
     testAssert.eq(#result.errors, 0, "valid continue forms should parse")
-    local tight = parser.parse("for i = 1, 2 do if i > 1 then continue end end\nrepeat continue until true", "tight.nupp")
+    local tight = parser.parse(
+        "for i = 1, 2 do if i > 1 then continue end end\nrepeat continue until true",
+        "tight.nupp"
+    )
     testAssert.eq(#tight.errors, 0, tight.errors[1] and tight.errors[1].msg or "")
     refused("local continue = 1", "reserved")
 

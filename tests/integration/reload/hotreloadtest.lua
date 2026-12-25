@@ -786,49 +786,61 @@ end
 
 function M.sessionRechecksLoadedModulesAfterDeclarationChanges()
     local dir = temporaryProject({
-        ["globals.nupp"] = "global type Watched = number\n",
+        ["model.nupp"] = "local model = {}\ntype model.Watched = number\nreturn model\n",
         [
             "main.nupp"
         ] = table.concat(
-            {"local function add(value: Watched): number", "   return value + 1", "end", "return add",},
+            {
+                "local model = require(\"model\")",
+                "local function add(value: model.Watched): number",
+                "   return value + 1",
+                "end",
+                "return add",
+            },
             "\n"
         ),
     })
     local mainPath = dir .. "/main.nupp"
-    local globalsPath = dir .. "/globals.nupp"
+    local modelPath = dir .. "/model.nupp"
     local session = loadedCompilerSession(dir, mainPath)
 
-    write(globalsPath, "global type Watched = string\n")
-    session:diskChanged(globalsPath, 2)
-    local result = session:prepare({globalsPath})
+    write(modelPath, "local model = {}\ntype model.Watched = string\nreturn model\n")
+    session:diskChanged(modelPath, 2)
+    local result = session:prepare({modelPath})
     testAssert.eq(result.kind, "diagnostics", "dependent is type-checked before patching")
     assert(result.diagnostics[1].code:match("^NUPP[123]"), "expected a fatal type diagnostic")
 end
 
 function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling()
     local dir = temporaryProject({
-        ["globals.nupp"] = "global type Watched = int32\n",
+        ["model.nupp"] = "local model = {}\ntype model.Watched = int32\nreturn model\n",
         [
             "main.nupp"
         ] = table.concat(
-            {"local function identity(value: Watched): Watched", "   return value", "end", "return identity",},
+            {
+                "local model = require(\"model\")",
+                "local function identity(value: model.Watched): model.Watched",
+                "   return value",
+                "end",
+                "return identity",
+            },
             "\n"
         ),
     })
     local mainPath = dir .. "/main.nupp"
-    local globalsPath = dir .. "/globals.nupp"
+    local modelPath = dir .. "/model.nupp"
     local session = loadedCompilerSession(dir, mainPath)
 
-    write(globalsPath, "global type Watched = int64\n")
-    session:diskChanged(globalsPath, 2)
-    local result = session:prepare({globalsPath})
+    write(modelPath, "local model = {}\ntype model.Watched = int64\nreturn model\n")
+    session:diskChanged(modelPath, 2)
+    local result = session:prepare({modelPath})
     testAssert.eq(result.kind, "restart-required")
     testAssert.eq(result.diagnostics[1].code, "NUPP5001")
     testAssert.eq(result.reason.kind, "project-declaration")
     testAssert.eq(result.reason.dependency, "Watched")
-    testAssert.eq(result.reason.path, globalsPath)
+    testAssert.eq(result.reason.path, modelPath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].msg:find(globalsPath, 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].msg:find(modelPath, 1, true), result.diagnostics[1].msg)
     assert(result.diagnostics[1].msg:find("required by main", 1, true), result.diagnostics[1].msg)
 end
 
@@ -957,13 +969,13 @@ end
 function M.sessionKeysCFunctionsByDecodedLibraryAndSymbol()
     local before = table.concat(
         {
-            "cdef function hot_library_value(): int32 from \"hot-one\"",
+            "cdef function hot_library_value(): int32 from \"hot\\045one\"",
             "local function value(): int32 return 1 end",
             "return value",
         },
         "\n"
     )
-    local equivalent = before:gsub("'hot%-one'", '"hot-one"')
+    local equivalent = before:gsub("\\045", "-")
     local changed = equivalent:gsub('"hot%-one"', '"hot-two"')
     local dir = temporaryProject({["main.nupp"] = before})
     local path = dir .. "/main.nupp"
@@ -1072,9 +1084,9 @@ function M.sessionTracksDeriveProviderFilesystemInputs()
             "function M.labelValue(value: string): string return value end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Labelled>",
             "   local label = types.derive.file(\"schema.txt\")",
-            "   return types.derive.implement{methods = {",
-            "      label = types.derive.forward{helper = types.derive.helper(M, 'labelValue'), arguments = {types.derive.constant(label)}},",
-            "   }}",
+            "   return types.derive.implement({methods = {",
+            "      label = types.derive.forward({helper = types.derive.helper(M, \"labelValue\"), arguments = {types.derive.constant(label)}}),",
+            "   }})",
             "end",
             "@derive(M.derive)",
             "record M.Value",
@@ -1117,9 +1129,9 @@ function M.aDerivedMethodAnswersItsProviderFile()
             "function M.labelValue(value: string): string return value end",
             "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Labelled>",
             "   local label = types.derive.file(\"schema.txt\")",
-            "   return types.derive.implement{methods = {",
-            "      label = types.derive.forward{helper = types.derive.helper(M, 'labelValue'), arguments = {types.derive.constant(label)}},",
-            "   }}",
+            "   return types.derive.implement({methods = {",
+            "      label = types.derive.forward({helper = types.derive.helper(M, \"labelValue\"), arguments = {types.derive.constant(label)}}),",
+            "   }})",
             "end",
             "@derive(M.derive)",
             "record M.Value",
@@ -1205,17 +1217,18 @@ end
 
 function M.sessionIgnoresUnrelatedDeclarationChanges()
     local dir = temporaryProject({
-        ["globals.nupp"] = table.concat({"global type Watched = number", "global type Unused = number",}, "\n"),
-        ["main.nupp"] = "local value: Watched = 1\nreturn value\n",
+        ["model.nupp"] = "local model = {}\ntype model.Watched = number\nreturn model\n",
+        ["other.nupp"] = "local other = {}\ntype other.Unused = number\nreturn other\n",
+        ["main.nupp"] = "local model = require(\"model\")\nlocal value: model.Watched = 1\nreturn value\n",
     })
     local mainPath = dir .. "/main.nupp"
-    local globalsPath = dir .. "/globals.nupp"
+    local otherPath = dir .. "/other.nupp"
     local session = loadedCompilerSession(dir, mainPath)
 
-    write(globalsPath, table.concat({"global type Watched = number", "global type Unused = string",}, "\n"))
-    session:diskChanged(globalsPath, 2)
-    local result = session:prepare({globalsPath})
-    testAssert.eq(result.kind, "no-change", "unobserved declarations stop at the query boundary")
+    write(otherPath, "local other = {}\ntype other.Unused = string\nreturn other\n")
+    session:diskChanged(otherPath, 2)
+    local result = session:prepare({otherPath})
+    testAssert.eq(result.kind, "no-change", "a module nothing loaded requires stops at the query boundary")
 end
 
 function M.sessionObservesHeaderSemanticsAndIgnoresComments()
@@ -1745,7 +1758,7 @@ function M.cliWatchPatchesUnderARunningLoop()
             {
                 "local write = require(\"writer\")",
                 "local function message(): string",
-                "   return '" .. message .. "'",
+                "   return \"" .. message .. "\"",
                 "end",
                 "local function main(): nil",
                 "   for round = 1, 2 do",
@@ -1764,7 +1777,7 @@ function M.cliWatchPatchesUnderARunningLoop()
     end
 
     -- The program writes its own next version, in which only the bodies differ.
-    local second = program("version two", "''")
+    local second = program("version two", '""')
     local first = program("version one", string.format("%q", second))
     withProject({["writer.lua"] = WRITER, ["main.nupp"] = first}, function(dir)
         local status, output, stderr = runWatch(nupp, dir)

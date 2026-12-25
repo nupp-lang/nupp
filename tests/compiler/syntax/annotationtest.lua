@@ -337,7 +337,6 @@ function M.unknownAnnotationsAreErrors()
     -- Names the language once defined, or whose meaning moved into syntax, are
     -- ordinary unknown names now.
     for _, source in ipairs({
-        "@sealed\nlocal interface Token end",
         "@affine\nlocal interface Owner end",
         "local record Owner\n@terminal close: function(takes self: Owner): nil\nend",
         "@stable\nlocal service = 1",

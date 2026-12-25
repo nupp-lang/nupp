@@ -22,13 +22,13 @@ end
 function M.checkedInputsIgnoreUnreadBodiesAndTrackSemanticReads()
     fixture(function(root, write)
         local lexer = "module nupp.compiler.syntax.lexer\nexport function scan(): integer return 1 end\n"
-        local dependency = "module dep\nexport type Scalar = integer\nexport type Indexed = Shared\n"
+        local dependency = "module dep\nlocal shared = require(\"shared\")\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
         local generator = [[
 local gen = {}
 @comptime function gen.Shape(T: type): type return types.optional(T) end
 return gen
 ]]
-        local declaration = "global record Shared\n    value: integer\nend\n"
+        local declaration = "module shared\nexport record Shared\n    value: integer\nend\n"
         write("src/nupp/compiler/syntax/lexer.nupp", lexer)
         write("src/dep.nupp", dependency)
         write("src/gen.nupp", generator)
@@ -59,9 +59,9 @@ return value, dependency, shared
             for _, dependency in ipairs(project.projectDependencies(root .. "/src/dep.nupp")) do
                 indexed = indexed or dependency.name == "projectEntries" and dependency.key == "Shared"
             end
-            assert(indexed, "the imported module must observe the global declaration")
+            assert(indexed, "the imported module must observe the declaration it names")
             for _, dependency in ipairs(project.projectDependencies(path)) do
-                assert(dependency.key ~= "Shared", "the root must not directly observe the global declaration")
+                assert(dependency.key ~= "Shared", "the root must not directly observe that declaration")
             end
 
             return assert(inputs.digest(project, {path}, stable({target = "aarch64-apple-darwin", config = config})))

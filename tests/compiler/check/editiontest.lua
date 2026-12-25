@@ -90,7 +90,11 @@ function M.aTypeThePackageDeclaresWithABuiltinsLongNameIsThatTypeInEditionTwo()
     local numbered = "local type number = string\nlocal n: number = \"x\"\nreturn n\n"
     testAssert.eq(#withCode(numbered, 2, "NUPP2152"), 0, "a declared number is no retired number")
     noErrors(numbered, 2, "and is the package's type")
-    testAssert.eq(#withCode("local small: int32 = 1\nreturn small\n", 2, "NUPP2153"), 1, "the builtin's name is refused")
+    testAssert.eq(
+        #withCode("local small: int32 = 1\nreturn small\n", 2, "NUPP2153"),
+        1,
+        "the builtin's name is refused"
+    )
     testAssert.eq(#errorsOf(alias, 1) > 0, true, "edition 1 still reads int32 as the builtin")
 end
 

@@ -402,7 +402,7 @@ function M.windowsOnlyReusesPiecesForThePinnedSeedBuild()
     local probe = assert(job:match("id: seed%-inventory\n(.-)\n      %- name:"))
     test(probe:find("github.event_name == 'schedule'", 1, true))
     test(probe:find("lookup-only: true", 1, true))
-    test(probe:find("hashFiles(\"scripts/toolchain.pins\")", 1, true))
+    test(probe:find("hashFiles('scripts/toolchain.pins')", 1, true))
     local stage = assert(job:match("id: stage%-one\n(.-)\n      %- name:"))
     test(stage:find("steps.current.outputs.generation == ''", 1, true))
     test(stage:find("steps.seed-inventory.outputs.cache-hit == 'true'", 1, true))
@@ -847,7 +847,7 @@ function M.linuxX64HotLoopsStillExecuteWithRestoredGuestPieces()
     local check = assert(job:match("name: Run x86%-64 checked hot loops(.-)\n      %- name:"))
     test(check:find("if: matrix.check == 'hot-loops'\n", 1, true))
     test(check:find("--fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter", 1, true))
-    test(job:find("hashFiles(\".nupp/core-cli/current\", \"tests/compiler/pe/tierup/**\")", 1, true))
+    test(job:find("hashFiles('.nupp/core-cli/current', 'tests/compiler/pe/tierup/**')", 1, true))
     test(job:find("steps.guest-pieces.outputs.cache-hit != 'true'", 1, true))
     test(build:find('gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name linux-x64-hot-pieces', 1, true))
     test(build:find("steps.hot-pieces.outputs.key", 1, true))
@@ -1071,7 +1071,7 @@ function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs()
     local manifest = "editors/vscode/package.json"
     local checker = "editors/vscode/scripts/check-extension.js"
     local step = assert(compilerWorkflow():match("name: Check the VS Code manifest\n(.-)\n      %- name:"))
-    test(step:find('contains(steps.classify.outputs.selection, "\\"vscode-manifest\\"")', 1, true))
+    test(step:find('contains(steps.classify.outputs.selection, \'"vscode-manifest"\')', 1, true))
     test(step:find("run: node " .. checker, 1, true))
     for _, path in ipairs({manifest, checker}) do
         local selection = ci.classify({path})
@@ -1681,7 +1681,7 @@ function M.suiteDependenciesKeepLiteralImportsInEveryQuoteForm()
         local suites = {
             [path] = "return {}",
             ["tests/a/readertest.lua"] = "return require(" .. literal .. ")",
-            ["tests/compiler/pe/pepublishtest.lua"] = "return require(\"a.readertest\")",
+            ["tests/compiler/pe/pepublishtest.lua"] = "return require('a.readertest')",
         }
         local reached = policy.suitesReached({path}, suites)
         test.eq(table.concat(reached, " "), "leaftest pepublishtest readertest", literal)

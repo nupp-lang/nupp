@@ -161,7 +161,7 @@ end
 function M.constructionChecking()
     assertClean(VEC .. "local v = Vec2(1, 2)")
     assertClean(VEC .. "local v = Vec2()")
-    testAssert.eq((diagsOf(VEC .. "local v = Vec2 {x = 1, y = 2}")), "NUPP2202:5")
+    testAssert.eq((diagsOf(VEC .. "local v = Vec2({x = 1, y = 2})")), "NUPP2202:5")
     testAssert.eq((diagsOf(VEC .. "local v = Vec2(x = 1, y = 2)")), "NUPP2202:5 NUPP2202:5")
     testAssert.eq((diagsOf(VEC .. "local v = Vec2(\"no\")")), "NUPP2202:5")
     testAssert.eq((diagsOf(VEC .. "local v = Vec2(1, 2, 3)")), "NUPP2202:5")

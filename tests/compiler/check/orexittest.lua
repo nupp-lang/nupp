@@ -200,22 +200,15 @@ function M.theOrMayOpenAContinuationLine()
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
 end
 
---- The one program whose meaning this feature changes.
----
---- `continue` is an ordinary name everywhere but directly after `or`, so a file
---- holding a variable of that name now reads `a or continue` as the suffix. The
---- overlap is deliberate and is pinned here rather than left as a claim.
-function M.aVariableNamedContinueStillReadsAsAName()
-    local tree = parsed("local continue = 1\nlocal value = continue + continue\nreturn value\n")
+--- `continue` is reserved, so `a or continue` can only be the suffix.
+function M.aVariableCannotBeNamedContinue()
+    local failure = assertSyntaxError("local continue = 1\nreturn 1\n")
+    assert(failure.msg:find("name expected", 1, true), failure.msg)
+    local outside = assertSyntaxError("local value = nil or continue\nreturn value\n")
+    assert(outside.msg:find("no loop to continue", 1, true), outside.msg)
+    -- Plain Lua keeps the word as a name.
+    local tree = parser.parse("local continue = 1\nreturn continue + continue\n", "plain.lua")
     assert(#tree.errors == 0, tree.errors[1] and tree.errors[1].msg)
-    assert(
-        run("local continue = 1\nlocal value = continue + continue\nreturn value == 2\n") == true,
-        "a name spelled continue keeps its Lua meaning"
-    )
-    -- Directly after `or`, the same spelling is now the exit word, so this is a
-    -- loop exit rather than a disjunction and reports outside a loop.
-    local failure = assertSyntaxError("local continue = 1\nlocal value = nil or continue\nreturn value\n")
-    assert(failure.msg:find("no loop to continue", 1, true), failure.msg)
 end
 
 --- `break` and `continue` do not cross a function boundary or leave a loopless
@@ -261,10 +254,6 @@ return wrapped(1)
     local formatted = fmt.format(source)
     assert(fmt.format(formatted) == formatted, formatted)
     assert(formatted:find("or return", 1, true), "the exit stays beside its or: " .. formatted)
-    -- The customary spelling is left as written, as it is everywhere else.
-    local customary = fmt.format(HELPER .. "local value = ok(1) or return\n")
-    assert(customary:find("|| return", 1, true), customary)
-    assert(fmt.format(customary) == customary, customary)
     -- A suffix whose operand is broken across lines keeps the exit word on the
     -- last one, because the formatter never breaks at the suffix's own `or`.
     local wide = fmt.format(HELPER .. "local total = ok(1) " .. ("+ 100000 "):rep(14) .. "or return\n")

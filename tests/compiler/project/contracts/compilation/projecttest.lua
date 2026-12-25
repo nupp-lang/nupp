@@ -291,8 +291,14 @@ return {
 end
 
 function M.warmBuildInvalidatesOnlyReadersOfAChangedProjectType()
-    local model = table.concat({"global record ReflectedModel", "   name: string", "end", "return {}",}, "\n")
-    local unrelated = table.concat({"global record UnrelatedModel", "   value: number", "end", "return {}",}, "\n")
+    local model = table.concat(
+        {"local model = {}", "record model.ReflectedModel", "   name: string", "end", "return model",},
+        "\n"
+    )
+    local unrelated = table.concat(
+        {"local unrelated = {}", "record unrelated.UnrelatedModel", "   value: number", "end", "return unrelated",},
+        "\n"
+    )
     local dir = tempProject({
         ["nupp.lua"] = [[
 return {
@@ -306,8 +312,9 @@ return {
             "src/main.nupp"
         ] = table.concat(
             {
+                "local model = require(\"model\")",
                 "const SUMMARY = comptime do",
-                "   local info = types.reflect(ReflectedModel)",
+                "   local info = types.reflect(model.ReflectedModel)",
                 "   return info.fields[1].name",
                 "end",
                 "return SUMMARY",

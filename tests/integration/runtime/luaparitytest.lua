@@ -81,7 +81,9 @@ end
 -- function with no return does: a Nupp function declared to answer nil is
 -- one, whether it ends or returns bare.
 function M.aFunctionAnsweringNilGivesNoValues()
-    local function nothing() end
+    local function nothing()
+    end
+
     test.eq(select("#", nothing()), 0)
     local buffer = require("bytes").Buffer.create("abc")
     local close = buffer.close
@@ -98,14 +100,17 @@ function M.aLibraryFunctionAnsweringNothingGivesNoValues()
     test.eq(select("#", print()), 0, "print")
     test.eq(select("#", warn("@on")), 0, "warn")
     test.eq(#t, 2, "and each call still did its work")
+
     local function relay(...)
         return ...
     end
+
     test.eq(select("#", relay(table.insert(t, "c"))), 0, "a call given what it answers")
 end
 
 function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()
     local env = {marker = "env"}
+
     local function run(source)
         local chunk = assert(load(source, "=sandboxed", "t", env))
 
@@ -131,11 +136,15 @@ function M.aChunkGivenAnEnvironmentReadsAndWritesOnlyIt()
     test.eq(run("return io"), "shadowed", "a library name reads what was written")
 
     local wrote = nil
-    env.io = {stdout = {write = function(self, text)
-        wrote = text
+    env.io = {
+        stdout = {
+            write = function(self, text)
+                wrote = text
 
-        return self
-    end}}
+                return self
+            end
+        }
+    }
     run("io.stdout:write(\"through the environment\")")
     test.eq(wrote, "through the environment", "a method call reaches what the environment holds")
 

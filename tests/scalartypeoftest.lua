@@ -405,7 +405,7 @@ function M.equivalentLiteralsRetainTheirDecodedCheckedImport()
         local _, imported = next(described.scalartypes.imports)
         assert(imported and imported.loader.requiredModule == "ffi" and imported.definition.requiredModule == "ffi")
     end
-    compile(fixture([[local ffi=require "ffi"
+    compile(fixture([[local ffi=require("ffi")
 export function entry(): ctype<uint32> return ffi.typeof<uint32>() end]]))
 end
 

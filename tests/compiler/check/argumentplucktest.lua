@@ -414,17 +414,15 @@ function M.nestedMethodsGuardArgumentsAndSharePluckPrefixes()
     nestedBoth(
         [[
 local record Drawer
-    draw: function(self: Drawer, x: number, y: number) | nil
+    draw: function(self: Drawer, x: number, y: number): number
 end
 local drawer: Drawer | nil = nil
-local missingReceiver = drawer?.:draw?.({x, y} = entity.body.position)
-drawer = Drawer(draw = nil)
-local missingMethod = drawer?.:draw?.({x, y} = entity.body.position)
-drawer.draw = function(_, x: number, y: number): number return x + y end
-local value = true and drawer:draw?.({x} = entity.body.position, {y} = entity.body.position)
-return tostring(missingReceiver) .. ":" .. tostring(missingMethod) .. ":" .. tostring(value) .. ":" .. tostring(reads)
+local missingReceiver = drawer?.:draw({x, y} = entity.body.position)
+drawer = Drawer(draw = function(_, x: number, y: number): number return x + y end)
+local value = true and drawer?.:draw({x} = entity.body.position, {y} = entity.body.position)
+return tostring(missingReceiver) .. ":" .. tostring(value) .. ":" .. tostring(reads)
 ]],
-        "nil:nil:5:1"
+        "nil:5:1"
     )
 end
 
@@ -490,7 +488,7 @@ function M.returnedSafePluckUsesEarlyReturnsWithoutAWrapper()
     testAssert.eq(answer, 11)
 end
 
-function M.safeReceiverAndMethodPluckUsesStagedGuards()
+function M.safeReceiverPluckUsesAGuard()
     local answer = run(
         vector .. "\n" .. table.concat(
             {
@@ -498,7 +496,7 @@ function M.safeReceiverAndMethodPluckUsesStagedGuards()
                 "   position: Vec3",
                 "end",
                 "local record Drawer",
-                "   draw: function(self: Drawer, x: number, y: number) | nil",
+                "   draw: function(self: Drawer, x: number, y: number): number",
                 "end",
                 "local reads = 0",
                 "local calls = 0",
@@ -508,12 +506,12 @@ function M.safeReceiverAndMethodPluckUsesStagedGuards()
                 "   return position",
                 "end}) as Entity",
                 "local drawer: Drawer | nil = nil",
-                "drawer?.:draw?.({x, y} = entity.position)",
+                "drawer?.:draw({x, y} = entity.position)",
                 "drawer = Drawer(draw = function(_, x: number, y: number): number",
                 "   calls = calls + 1",
                 "   return x + y",
                 "end)",
-                "drawer?.:draw?.({x, y} = entity.position)",
+                "drawer?.:draw({x, y} = entity.position)",
                 "return reads * 10 + calls",
             },
             "\n"

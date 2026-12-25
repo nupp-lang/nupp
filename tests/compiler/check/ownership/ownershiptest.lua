@@ -2212,7 +2212,11 @@ function M.borrowedCArrayIndexingStillNeedsABound()
     testAssert.eq(
         codes(
             table.concat(
-                {"local text = \"bytes\"", "local pointer = ffi.cast<const uint8[?]>(text)", "local byte = pointer[0]",},
+                {
+                    "local text = \"bytes\"",
+                    "local pointer = ffi.cast<const uint8[?]>(text)",
+                    "local byte = pointer[0]",
+                },
                 "\n"
             )
         ),
@@ -8284,7 +8288,10 @@ events[#events + 1] = ok and "missed" or "caught"
         },
     }
     for _, case in ipairs(cases) do
-        local got = runGenerated(prelude .. case.body .. "return table.concat(events, \",\")", "for-header-" .. case.name)
+        local got = runGenerated(
+            prelude .. case.body .. "return table.concat(events, \",\")",
+            "for-header-" .. case.name
+        )
         testAssert.eq(got, case.want, case.name)
     end
 end

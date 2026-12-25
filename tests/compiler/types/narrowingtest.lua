@@ -218,10 +218,10 @@ function M.aGotoGuardNarrowsLikeABreak()
                 "for i = 1, 3 do",
                 "    local v = items[i]",
                 "    if v == nil then",
-                "        goto continue",
+                "        goto next",
                 "    end",
                 "    print(#v)",
-                "    ::continue::",
+                "    ::next::",
                 "end",
             },
             "\n"
@@ -395,7 +395,13 @@ end
 function M.nilChecksNarrowThroughFieldPaths()
     assertClean(
         CFG .. table.concat(
-            {"", "local c: Cfg = Cfg(name = \"test\")", "if c.port ~= nil then", "    local p: number = c.port", "end",},
+            {
+                "",
+                "local c: Cfg = Cfg(name = \"test\")",
+                "if c.port ~= nil then",
+                "    local p: number = c.port",
+                "end",
+            },
             "\n"
         )
     )
@@ -449,7 +455,14 @@ end
 function M.discriminantNarrowsAUnionOfShapes()
     assertClean(
         SHAPE .. table.concat(
-            {"", "if s.tag == \"circle\" then", "    local r: number = s.r", "else", "    local w: number = s.w", "end",},
+            {
+                "",
+                "if s.tag == \"circle\" then",
+                "    local r: number = s.r",
+                "else",
+                "    local w: number = s.w",
+                "end",
+            },
             "\n"
         )
     )
@@ -460,7 +473,14 @@ end
 function M.discriminantInvertsForInequality()
     assertClean(
         SHAPE .. table.concat(
-            {"", "if s.tag ~= \"circle\" then", "    local w: number = s.w", "else", "    local r: number = s.r", "end",},
+            {
+                "",
+                "if s.tag ~= \"circle\" then",
+                "    local w: number = s.w",
+                "else",
+                "    local r: number = s.r",
+                "end",
+            },
             "\n"
         )
     )
@@ -513,10 +533,10 @@ function M.narrowingReachesLaterConjuncts()
     local decl = table.concat(
         {
             "local record P",
-            "    tag: 'p'",
+            "    tag: \"p\"",
             "end",
             "local record F",
-            "    tag: 'f'",
+            "    tag: \"f\"",
             "    extra: U?",
             "end",
             "local type U = P | F",

@@ -115,15 +115,15 @@ function M.aDiscriminantCaseNarrowsTheValueItBelongsTo()
                 "",
                 "local function direct(s: Shape): number",
                 "   return switch s.kind do",
-                "      case 'circle' -> s.radius",
-                "      case 'square' -> s.side",
+                "      case \"circle\" -> s.radius",
+                "      case \"square\" -> s.side",
                 "   end",
                 "end",
                 "local function copied(s: Shape): number",
                 "   local kind = s.kind",
                 "   return switch kind do",
-                "      case 'circle' -> s.radius",
-                "      case 'square' -> s.side",
+                "      case \"circle\" -> s.radius",
+                "      case \"square\" -> s.side",
                 "   end",
                 "end",
                 "local square = Square(kind = \"square\", side = 4)",
@@ -141,8 +141,8 @@ function M.aDiscriminantCaseNarrowsTheValueItBelongsTo()
                 "",
                 "local function wrong(s: Shape): number",
                 "   return switch s.kind do",
-                "      case 'circle' -> s.side",
-                "      case 'square' -> s.radius",
+                "      case \"circle\" -> s.side",
+                "      case \"square\" -> s.radius",
                 "   end",
                 "end",
             },
@@ -381,7 +381,7 @@ end
 function M.stringAndSparseMapsHandleHitsAndMisses()
     local lines = {"local function word(value: string): string?", "   return switch value do",}
     for index = 1, 8 do
-        lines[#lines + 1] = ("      case 'k%d' -> %s"):format(index, index == 3 and "nil" or ("'v%d'"):format(index))
+        lines[#lines + 1] = ("      case \"k%d\" -> %s"):format(index, index == 3 and "nil" or ('"v%d"'):format(index))
     end
     lines[#lines + 1] = "      else -> \"miss\""
     lines[#lines + 1] = "   end"
@@ -445,7 +445,7 @@ function M.manySwitchesInOneChunkEachAnswer()
         lines[#lines + 1] = "   return switch value do"
         for caseIndex = 1, 8 do
             local result = functionIndex == 34 and caseIndex == 3 and "nil" or tostring(functionIndex * 100 + caseIndex)
-            lines[#lines + 1] = ("      case 'f%d-k%d' -> %s"):format(functionIndex, caseIndex, result)
+            lines[#lines + 1] = ("      case \"f%d-k%d\" -> %s"):format(functionIndex, caseIndex, result)
         end
         lines[#lines + 1] = "      else -> 0"
         lines[#lines + 1] = "   end"
@@ -498,14 +498,14 @@ function M.aNestedArmStaysLazyAndPlansIndependently()
             "local function choose(outer: number): string",
             "   return switch outer do",
             "      case 1 -> switch read() do",
-            "         case 'k1' -> \"v1\"",
-            "         case 'k2' -> \"v2\"",
-            "         case 'k3' -> \"v3\"",
-            "         case 'k4' -> \"v4\"",
-            "         case 'k5' -> \"v5\"",
-            "         case 'k6' -> \"v6\"",
-            "         case 'k7' -> \"v7\"",
-            "         case 'k8' -> \"v8\"",
+            "         case \"k1\" -> \"v1\"",
+            "         case \"k2\" -> \"v2\"",
+            "         case \"k3\" -> \"v3\"",
+            "         case \"k4\" -> \"v4\"",
+            "         case \"k5\" -> \"v5\"",
+            "         case \"k6\" -> \"v6\"",
+            "         case \"k7\" -> \"v7\"",
+            "         case \"k8\" -> \"v8\"",
             "         else -> \"inner-miss\"",
             "      end",
             "      case 2 -> \"outer-two\"",
@@ -581,7 +581,10 @@ function M.anOpenUnionDoesNotFitTheMembersItLists()
 
     -- a member still assigns into it, so writing one costs nothing at a call site
     local widening = diagnosticCodes(
-        table.concat({"local type Status = \"on\" | \"off\" | types.nonexhaustive()", "local status: Status = \"on\"",}, "\n")
+        table.concat(
+            {"local type Status = \"on\" | \"off\" | types.nonexhaustive()", "local status: Status = \"on\"",},
+            "\n"
+        )
     )
     testAssert.eq(widening, "", "a member of an open union fits it")
 
@@ -599,7 +602,7 @@ function M.numericCasesUseExactRuntimeEquality()
         {"9223372036854775807, 9223372036854775808.0", false},
         {"9007199254740992, 9007199254740993", false},
         {"1.0000000000000002, 1.0000000000000004", false},
-        {"1, '1'", false},
+        {"1, \"1\"", false},
     }) do
         local codes = diagnosticCodes(
             "local selector: any = 0\nlocal value = switch selector do case " .. case[1] .. " -> 1 else -> 0 end"
@@ -961,7 +964,7 @@ local function any(xs: {integer}, f: function(integer): boolean): boolean
 end
 local function f(xs: {integer}): string
     return switch #xs > 0 do
-        case true where any(xs, x -> x > 2) -> "found"
+        case true where any(xs, |x| -> x > 2) -> "found"
         else -> "missing"
     end
 end
@@ -1038,12 +1041,15 @@ function M.aTaskStatusSwitchNeedsNoElse()
         "local tasks = require(\"coroutine\")",
         "local function label(task: tasks.Task<function(): integer>): string",
         "    return switch task:status() do",
-        "        case 'queued' -> \"waiting\"",
-        "        case 'running' -> \"busy\"",
-        "        case 'done' -> \"finished\"",
-        "        case 'failed' -> \"broken\"",
+        "        case \"queued\" -> \"waiting\"",
+        "        case \"running\" -> \"busy\"",
+        "        case \"done\" -> \"finished\"",
+        "        case \"failed\" -> \"broken\"",
     }
-    local complete = table.concat(head, "\n") .. "\n        case 'cancelled' -> \"stopped\"\n    end\nend\nprint(label)"
+    local complete = table.concat(
+        head,
+        "\n"
+    ) .. "\n        case \"cancelled\" -> \"stopped\"\n    end\nend\nprint(label)"
     testAssert.eq(diagnosticCodes(complete), "", "the five states cover the status")
     local missing = table.concat(head, "\n") .. "\n    end\nend\nprint(label)"
     testAssert.eq(diagnosticCodes(missing), "NUPP2140", "a missing state is not exhaustive")
@@ -1091,9 +1097,9 @@ const READ: "read" = "read"
 const WRITE: "write" = "write"
 local function choose(mode: string, enabled: boolean): string
     local action = switch mode do
-        case READ where enabled -> value -> value .. "!"
-        case (READ), WRITE -> value -> value
-        else -> value -> "other"
+        case READ where enabled -> |value| -> value .. "!"
+        case (READ), WRITE -> |value| -> value
+        else -> |value| -> "other"
     end
     return action(mode)
 end

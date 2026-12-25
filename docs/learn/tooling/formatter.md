@@ -251,12 +251,12 @@ parentheses. In a `.lua` file a method call left in its sugar form gets them
 back:
 
 ::: code-group
-```lua [Written]
+```lua:norun [Written]
 obj:configure{retries = 3}
 obj:log"starting"
 ```
 
-```lua [Formatted]
+```lua:norun [Formatted]
 obj:configure({retries = 3})
 obj:log("starting")
 ```

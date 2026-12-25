@@ -114,7 +114,10 @@ return {
     -- dependent's own bytes did not move.
     write(
         dir .. "/src/lib.nupp",
-        table.concat({"local function answer(): string", "   return \"one\"", "end", "return { answer = answer }",}, "\n")
+        table.concat(
+            {"local function answer(): string", "   return \"one\"", "end", "return { answer = answer }",},
+            "\n"
+        )
     )
     local broken = {}
     assert(project.check(dir, {stats = broken, diagnostics = {}}) ~= 0, "a broken interface fails the check")
@@ -717,7 +720,7 @@ function M.aReturnOfAnotherModulesSameNamedRecordRechecksTheReader()
             {
                 "module provider",
                 "",
-                "local " .. from .. " = require('" .. from .. "')",
+                "local " .. from .. " = require(\"" .. from .. "\")",
                 "",
                 "export function point(): " .. from .. ".Point",
                 "    return " .. from .. ".Point(" .. fields .. ")",
@@ -745,7 +748,7 @@ function M.aHeldRecordOfAnotherModulesSameNamedRecordRechecksTheReader()
             {
                 "module provider",
                 "",
-                "local " .. from .. " = require('" .. from .. "')",
+                "local " .. from .. " = require(\"" .. from .. "\")",
                 "",
                 "export record Holder",
                 "    p: " .. from .. ".Point",

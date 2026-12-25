@@ -129,8 +129,16 @@ function M.basicKinds()
     testAssert.eq(kindsOf("local x = 1 + 2"), "local name = number + number")
     testAssert.eq(kindsOf('return "s" .. [[l]]'), "return string .. string")
     testAssert.eq(kindsOf("const x = 1"), "name name = number", "const must remain a soft keyword")
-    testAssert.eq(kindsOf("local sealed interface Token end", "plain.lua"), "local name name name end", "sealed is a soft keyword in Lua")
-    testAssert.eq(kindsOf("local sealed interface Token end"), "local sealed interface name end", "and reserved in a .nupp file")
+    testAssert.eq(
+        kindsOf("local sealed interface Token end", "plain.lua"),
+        "local name name name end",
+        "sealed is a soft keyword in Lua"
+    )
+    testAssert.eq(
+        kindsOf("local sealed interface Token end"),
+        "local sealed interface name end",
+        "and reserved in a .nupp file"
+    )
 end
 
 function M.luajit3Operators()

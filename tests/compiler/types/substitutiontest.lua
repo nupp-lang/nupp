@@ -591,7 +591,8 @@ function M.anyArgumentsAreInferenceEvidence()
     )
     clean(body)
     reports(
-        body .. "\nlocal function extra<T, U>(value: Box<T>): U error(\"not reached\") end\nlocal missing = extra(value)",
+        body
+        .. "\nlocal function extra<T, U>(value: Box<T>): U error(\"not reached\") end\nlocal missing = extra(value)",
         "NUPP2148"
     )
 end

@@ -360,7 +360,7 @@ function M.nestsAndEnds()
 end
 
 function M.typedCallsDoNotHideUnknownCleanupOperations()
-    for _, expression in ipairs({"`${value.value}`", "value.value .. '!'"}) do
+    for _, expression in ipairs({"`${value.value}`", 'value.value .. "!"'}) do
         local refusals = diagnose(
             table.concat(
                 {

@@ -556,7 +556,10 @@ function M.keyAndIndexedMemberOperatorsRespectCapabilities()
     )
     testAssert.eq(
         codes(
-            table.concat({"local type Cell = {@readonly value: string}", "local bad: writekeyof Cell = \"value\"",}, "\n")
+            table.concat(
+                {"local type Cell = {@readonly value: string}", "local bad: writekeyof Cell = \"value\"",},
+                "\n"
+            )
         ),
         "NUPP2001"
     )
@@ -630,7 +633,10 @@ function M.constFunctionInferenceRequiresIdenticalKnownValues()
     )
     testAssert.eq(
         codes(
-            table.concat({"local function same<const S: string>(left: S, right: S): nil end", "same(\"x\", \"y\")",}, "\n")
+            table.concat(
+                {"local function same<const S: string>(left: S, right: S): nil end", "same(\"x\", \"y\")",},
+                "\n"
+            )
         ),
         "NUPP2131"
     )
@@ -781,8 +787,8 @@ function M.stringFormatDerivesArgumentsFromLiteralFormats()
                 "local decimal = string.format(\"%.2f\", 1.5)",
                 "local method = (\"%d\"):format(3)",
                 "local extended = string.format("
-                .. "'%a %A %c %d %i %o %u %x %X %e %E %f %g %G %p %q %s', "
-                .. "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, {}, true, 'text')",
+                .. "\"%a %A %c %d %i %o %u %x %X %e %E %f %g %G %p %q %s\", "
+                .. "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, {}, true, \"text\")",
                 "local flags = string.format(\"%-+#09.2f\", 1.5)",
                 "local many = string.format(\"%d%d%d%d%d%d%d%d%d\", 1, 2, 3, 4, 5, 6, 7, 8, 9)",
                 "local dynamic: string = \"%s\"",
@@ -842,7 +848,11 @@ function M.stringFormatDerivesArgumentsFromLiteralFormats()
         "NUPP2006",
         'invalid string.format directive starting at "%.100"'
     )
-    oneDiagnostic("local bad = (\"%d\"):format(\"three\")\nprint(bad)", "NUPP2006", "argument 1: string is not a number")
+    oneDiagnostic(
+        "local bad = (\"%d\"):format(\"three\")\nprint(bad)",
+        "NUPP2006",
+        "argument 1: string is not a number"
+    )
     oneDiagnostic(
         "local bad = string.format(\"%?\", \"wrong\")\nprint(bad)",
         "NUPP2006",
@@ -1139,8 +1149,8 @@ end
 function M.templateProductsHaveABoundedDiagnostic()
     local left, right = {}, {}
     for j = 1, 17 do
-        left[j] = ("'l%d'"):format(j)
-        right[j] = ("'r%d'"):format(j)
+        left[j] = ('"l%d"'):format(j)
+        right[j] = ('"r%d"'):format(j)
     end
     local source = table.concat(
         {

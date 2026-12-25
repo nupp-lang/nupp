@@ -183,7 +183,10 @@ function M.interfaceCutoffAcrossModules()
         "\n"
     )
     write(depPath, depV1)
-    write(mainPath, table.concat({"local dep = require(\"dep\")", "local x: number = dep.scale(21)", "return x",}, "\n"))
+    write(
+        mainPath,
+        table.concat({"local dep = require(\"dep\")", "local x: number = dep.scale(21)", "return x",}, "\n")
+    )
 
     local inc = incremental.new(dir)
     local r = inc.checkFile(mainPath)
@@ -376,7 +379,7 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules()
                 "local bridge = require(\"bridge\")",
                 "local binding: serde.Binding<model.Node> = bridge.binding()",
                 "local root = model.Node(name = \"root\", children = {",
-                "   model.Node(name = 'leaf', children = {}),",
+                "   model.Node(name = \"leaf\", children = {}),",
                 "})",
                 "return binding, root",
             },
@@ -433,7 +436,11 @@ function M.changingADeriveProviderReplansItsClaim()
     write(
         mainPath,
         table.concat(
-            {"local model = require(\"model\")", "local config = model.Config(value = \"x\")", "return config:debug()",},
+            {
+                "local model = require(\"model\")",
+                "local config = model.Config(value = \"x\")",
+                "return config:debug()",
+            },
             "\n"
         )
     )
@@ -471,7 +478,7 @@ function M.countedPointerLogicalSignaturesCrossModuleSummaries()
             "   borrows output: int32* countedBy(count),",
             "   borrows input: const int32* countedBy(count),",
             "   count: uint64",
-            ") from'missing-counted-fixture'",
+            ") from \"missing-counted-fixture\"",
             "local bodyOnly = 1",
             "return { copy = counted_copy, bodyOnly = bodyOnly }",
         },
@@ -600,10 +607,10 @@ function M.deriveDocumentationChangesInvalidateGeneratedBehavior()
                 "end",
                 "function M.returnText(text: string): string return text end",
                 "@comptime function M.derive(info: types.derive.Info): types.derive.Result<M.Documented>",
-                "   return types.derive.implement{methods = {documentation = types.derive.forward{",
-                "      helper = types.derive.helper(M, 'returnText'),",
-                "      arguments = {types.derive.constant(info.documentation or '')},",
-                "   }}}",
+                "   return types.derive.implement({methods = {documentation = types.derive.forward({",
+                "      helper = types.derive.helper(M, \"returnText\"),",
+                "      arguments = {types.derive.constant(info.documentation or \"\")},",
+                "   })}})",
                 "end",
                 "return M",
             },
@@ -684,7 +691,9 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
                 "\n"
             ),
             edit = function(dep)
-                return (dep:gsub("%(number, string%)", "(string, number)"):gsub("return 1, \"one\"", "return \"one\", 1"))
+                return (
+                    dep:gsub("%(number, string%)", "(string, number)"):gsub("return 1, \"one\"", "return \"one\", 1")
+                )
             end,
             code = "NUPP2001",
         },
@@ -705,10 +714,10 @@ function M.interfaceMetadataEditsRecheckTheirDependents()
         {
             label = "deprecation metadata on a project type",
             cache = false,
-            dep = table.concat({"global record Shared", "   value: number", "end",}, "\n"),
-            main = "local item: Shared? = nil\nreturn item\n",
+            dep = table.concat({"local dep = {}", "record dep.Shared", "   value: number", "end", "return dep",}, "\n"),
+            main = "local dep = require(\"dep\")\nlocal item: dep.Shared? = nil\nreturn item\n",
             edit = function(dep)
-                return '@deprecated(replacement = "Current")\n' .. dep
+                return (dep:gsub("record dep.Shared", '@deprecated(replacement = "Current")\nrecord dep.Shared'))
             end,
             code = "NUPP2513",
         },
@@ -784,7 +793,7 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles()
     os.remove(dir)
     os.execute("mkdir -p '" .. dir .. "'")
     local mainPath = dir .. "/main.nupp"
-    local globalsPath = dir .. "/globals.nupp"
+    local watchedPath = dir .. "/watched.nupp"
 
     local function write(path, text)
         local f = assert(io.open(path, "wb"))
@@ -792,20 +801,20 @@ function M.diskWatcherChangesInvalidateQueriesAndProjectFiles()
         f:close()
     end
 
-    write(mainPath, "local value: Watched = 1\nreturn value\n")
+    write(mainPath, "local watched = require(\"watched\")\nlocal value: watched.Watched = 1\nreturn value\n")
 
     local inc = incremental.new(dir)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "missing watched declaration starts as an error")
-    write(globalsPath, "global type Watched = number\n")
-    inc.diskChanged(globalsPath, 1)
+    write(watchedPath, "local watched = {}\ntype watched.Watched = number\nreturn watched\n")
+    inc.diskChanged(watchedPath, 1)
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "created disk file joins the project index")
 
-    write(globalsPath, "global type Watched = string\n")
-    inc.diskChanged(globalsPath, 2)
+    write(watchedPath, "local watched = {}\ntype watched.Watched = string\nreturn watched\n")
+    inc.diskChanged(watchedPath, 2)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2001", "changed disk file invalidates dependent checks")
 
-    os.remove(globalsPath)
-    inc.diskChanged(globalsPath, 3)
+    os.remove(watchedPath)
+    inc.diskChanged(watchedPath, 3)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "deleted disk file leaves the project index")
     os.execute("rm -rf '" .. dir .. "'")
 end
@@ -922,13 +931,14 @@ function M.projectIndexTracksOverlaysAndDependents()
     local modelPath = dir .. "/model.nupp"
     local mainPath = dir .. "/main.nupp"
     local modelFile = assert(io.open(modelPath, "wb"))
-    modelFile:write("local record Shared\n   value: number\nend\n")
+    modelFile:write("local model = {}\nlocal record Shared\n   value: number\nend\nreturn model\n")
     modelFile:close()
     local mainFile = assert(io.open(mainPath, "wb"))
     mainFile:write(
         table.concat(
             {
-                "local function read(item: Shared): number",
+                "local model = require(\"model\")",
+                "local function read(item: model.Shared): number",
                 "   local value: number = item.value",
                 "   return value",
                 "end",
@@ -941,9 +951,9 @@ function M.projectIndexTracksOverlaysAndDependents()
 
     local inc = incremental.new(dir)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "disk-private declaration is hidden")
-    inc.openDocument(modelPath, "global record Shared\n   value: number\nend\n")
+    inc.openDocument(modelPath, "local model = {}\nrecord model.Shared\n   value: number\nend\nreturn model\n")
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "unsaved export enters the project index")
-    inc.changeDocument(modelPath, "global record Shared\n   value: string\nend\n")
+    inc.changeDocument(modelPath, "local model = {}\nrecord model.Shared\n   value: string\nend\nreturn model\n")
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2001", "export change rechecks its dependent")
     inc.closeDocument(modelPath)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101", "closing the overlay restores disk visibility")
@@ -957,13 +967,13 @@ function M.newOverlayFilesJoinProjectIndex()
     os.execute("mkdir -p '" .. dir .. "'")
     local mainPath = dir .. "/main.nupp"
     local mainFile = assert(io.open(mainPath, "wb"))
-    mainFile:write("local value: Added?\nreturn value\n")
+    mainFile:write("local added = require(\"added\")\nlocal value: added.Added?\nreturn value\n")
     mainFile:close()
 
     local inc = incremental.new(dir)
     testAssert.eq(inc.checkFile(mainPath).diags[1].code, "NUPP2101")
     local addedPath = dir .. "/added.nupp"
-    inc.openDocument(addedPath, "global type Added = number\n")
+    inc.openDocument(addedPath, "local added = {}\ntype added.Added = number\nreturn added\n")
     testAssert.eq(#inc.checkFile(mainPath).diags, 0, "new unsaved file joins project index")
     inc.closeDocument(addedPath)
     testAssert.eq(
@@ -989,16 +999,23 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads()
         file:close()
     end
 
-    local reflected = table.concat({"global record Reflected", "   name: string", "end", "return {}",}, "\n")
-    local unrelated = table.concat({"global record Unrelated", "   value: number", "end", "return {}",}, "\n")
+    local reflected = table.concat(
+        {"local reflected = {}", "record reflected.Reflected", "   name: string", "end", "return reflected",},
+        "\n"
+    )
+    local unrelated = table.concat(
+        {"local unrelated = {}", "record unrelated.Unrelated", "   value: number", "end", "return unrelated",},
+        "\n"
+    )
     write(reflectedPath, reflected)
     write(unrelatedPath, unrelated)
     write(
         mainPath,
         table.concat(
             {
+                "local reflected = require(\"reflected\")",
                 "const SUMMARY = comptime do",
-                "   local info = types.reflect(Reflected)",
+                "   local info = types.reflect(reflected.Reflected)",
                 "   return info.fields[1].name",
                 "end",
                 "return SUMMARY",
@@ -1020,7 +1037,7 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads()
     )
     local coldChecks = inc.q.stats.checkModule
 
-    inc.changeDocument(reflectedPath, reflected:gsub("return {}", "local bodyOnly = 1\nreturn {}"))
+    inc.changeDocument(reflectedPath, reflected:gsub("return reflected", "local bodyOnly = 1\nreturn reflected"))
     testAssert.eq(#inc.checkFile(mainPath).diags, 0)
     testAssert.eq(
         inc.q.stats.checkModule,
@@ -1376,7 +1393,7 @@ function M.aMethodSignatureNamesWhatItsLocalsRequire()
         "return dep",
     })
     write("alias.nupp", {"local alias = {}", "record alias.T", "    s: string", "end", "return alias"})
-    write("thing.nupp", {"global record Thing", "    s: string", "end", "return {}"})
+    write("thing.nupp", {"local thing = {}", "record thing.Thing", "    s: string", "end", "return thing"})
     write("b.nupp", {
         "local m = {}",
         "local alias = require(\"pkg.dep\")",

@@ -789,7 +789,9 @@ function M.anErrorPassesAGenericFunctionThatHandedOn()
         {"answers", both .. bad .. "say(both(1, bad, 0))", "4"},
         {
             "handled",
-            both .. bad .. "say(xpcall(function(): any local r = both(1, bad, 3) say(\"after\") return r end, handler))",
+            both
+            .. bad
+            .. "say(xpcall(function(): any local r = both(1, bad, 3) say(\"after\") return r end, handler))",
             "h false handled bad"
         },
         {

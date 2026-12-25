@@ -270,7 +270,10 @@ function M.aComputedRequireArgumentIsChecked()
         (
             diagsOf(
                 table.concat(
-                    {"local registry = require(\"serde.json\")", "return require(registry.encodevalue(\"module.name\"))",},
+                    {
+                        "local registry = require(\"serde.json\")",
+                        "return require(registry.encodevalue(\"module.name\"))",
+                    },
                     "\n"
                 )
             )
@@ -2260,7 +2263,7 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors()
                 "do local client = http.Client.create() end",
                 "do",
                 "    local request = http.Request(",
-                "        url = assert(uri.URI.of('https://example.com')),",
+                "        url = assert(uri.URI.of(\"https://example.com\")),",
                 "        body = http.reader(io.Reader.of(\"body\"), 4, nil)",
                 "    )",
                 "end",
@@ -2690,7 +2693,11 @@ end
 function M.moduleRequireTyped()
     assertClean(
         table.concat(
-            {"local geom = require(\"fixtures.geom\")", "local p = geom.make(1, 2)", "local d: number = geom.dist2(p)",},
+            {
+                "local geom = require(\"fixtures.geom\")",
+                "local p = geom.make(1, 2)",
+                "local d: number = geom.dist2(p)",
+            },
             "\n"
         )
     )

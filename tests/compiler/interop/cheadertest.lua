@@ -417,7 +417,10 @@ function M.enumMembersAreExported()
     local res = assert(cheaderMod.load(path))
     testAssert.eq(T.tostring(res.exports.NUPP_MODE_ON), "int32")
     local file = dir .. "/probe.nupp"
-    local diags = diagnosticsAt(file, "local h = cheader(\"modes.h\")\nlocal rc: int32 = h.nupp_mode_set(h.NUPP_MODE_ON)")
+    local diags = diagnosticsAt(
+        file,
+        "local h = cheader(\"modes.h\")\nlocal rc: int32 = h.nupp_mode_set(h.NUPP_MODE_ON)"
+    )
     testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
     local result = parser.parse("local h = cheader(\"modes.h\")\nreturn h.NUPP_MODE_ON", dir .. "/probe.nupp")
     check.check(result, dir .. "/probe.nupp", env)

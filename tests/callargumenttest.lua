@@ -208,8 +208,8 @@ local function forwardingSource(name, member)
     return (
         [[
 module %s
-const host = require('nupp.runtime.hostcalls')
-local original: any = rawget(_G, 'io')
+const host = require("nupp.runtime.hostcalls")
+local original: any = rawget(_G, "io")
 local luaRead = original.%s
 local processInput: any = nil
 local function readFile(...: any): ...any
@@ -219,9 +219,9 @@ local function readFile(...: any): ...any
     return luaRead(...)
 end
 local function failure(): nil
-    host.argerror(1, 'io.read', 'invalid format', 2)
+    host.argerror(1, "io.read", "invalid format", 2)
 end
-readFile('x')
+readFile("x")
 failure()
 export = nil
 ]]

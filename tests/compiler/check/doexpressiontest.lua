@@ -307,11 +307,10 @@ obj.read = original
 local a = absent?.[do count = count + 1; yield 1 end]
 local b = absent?.(do count = count + 1; yield 1 end)
 local c = absent?.:read(do count = count + 1; yield 1 end)
-local d = obj:missing?.(do count = count + 1; yield 1 end)
 local e = obj?.:read(do count = count + 1; yield 3 end)
 absent?.:read(do count = count + 1; yield 3 end)
 obj?.:read(do yield 3 end)
-return value == 7 and a == nil and b == nil and c == nil and d == nil and e == 8 and count == 1
+return value == 7 and a == nil and b == nil and c == nil and e == 8 and count == 1
 ]]
         )
         assert(okay)

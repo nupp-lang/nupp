@@ -478,7 +478,7 @@ function M.anOutputPathThatIsNotLuacaseIsRefused()
     })
     assert(status ~= 0, "the path is refused")
     assertContains(output, "lowercase luacase, such as src/myheader.nupp")
-    assertContains(output, "Try \"nupp help import-c\"")
+    assertContains(output, "Try 'nupp help import-c'")
     assert(not io.open(dir .. "/src/My_Header.nupp", "rb"), "and nothing is written")
     os.execute("rm -rf '" .. dir .. "'")
 end

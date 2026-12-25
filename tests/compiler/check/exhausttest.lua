@@ -224,7 +224,14 @@ function M.theRemainingMembersNarrowInLaterBranches()
     testAssert.eq(
         diagsOf(
             COLOR .. table.concat(
-                {"", "local c: Color = nil as any", "if c == \"red\" then", "else", "    local still: Color = c", "end",},
+                {
+                    "",
+                    "local c: Color = nil as any",
+                    "if c == \"red\" then",
+                    "else",
+                    "    local still: Color = c",
+                    "end",
+                },
                 "\n"
             )
         ),

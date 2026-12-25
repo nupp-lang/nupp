@@ -37,6 +37,27 @@ release that makes them optional.
   anonymous module: the same scope rules, no importable name.
 - `ffi.declare` is the C declaration call. `cdef` is reserved.
 
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_modules_implicit["modules-implicit Make the module line optional"]
+    modules_implicit_checker["modules-implicit-checker Read every .nupp file as a declared module named after its path"]
+    modules_return_value["modules-return-value Accept return value as the module value"]
+    modules_global_plumbing["modules-global-plumbing Remove the project-global index"]
+  end
+  subgraph phase_modules_drop_lines["modules-drop-lines Remove module lines and reserve cdef"]
+    modules_pin["modules-pin Move the stage-zero pin past modules-implicit"]
+    modules_delete_lines["modules-delete-lines Delete every module line and refuse new ones"]
+    cdef_reserve["cdef-reserve Rename ffi.cdef to ffi.declare and reserve cdef"]
+  end
+  modules_implicit_checker --> modules_return_value
+  modules_return_value --> modules_global_plumbing
+  modules_global_plumbing --> modules_pin
+  modules_pin --> modules_delete_lines
+  modules_delete_lines --> cdef_reserve
+```
+<!-- /task-graph -->
+
 ## Tasks
 
 - [ ] `modules-implicit` Make the module line optional (**PHASE**)
@@ -49,6 +70,7 @@ release that makes them optional.
     - `resolveProjectType`, `resolveProjectValue`, the header's global entries and `NUPP2102`/`NUPP2104` are gone, with their tests.
 - [ ] `modules-drop-lines` Remove module lines and reserve `cdef` (**PHASE**)
   - [ ] `modules-pin` Move the stage-zero pin past `modules-implicit`
+    - The pinned seed builds a `src` file that has no `module` line.
   - [ ] `modules-delete-lines` Delete every `module` line and refuse new ones
     - `nupp check` offers the deletion as a fix.
   - [ ] `cdef-reserve` Rename `ffi.cdef` to `ffi.declare` and reserve `cdef`

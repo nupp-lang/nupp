@@ -88,7 +88,7 @@ function M.formatDirectivesAreCheckedAtTheCallSite()
     testAssert.eq(codesOf("debug.log.error(\"id %d\", 3)"), "", "a well-formed call is clean")
     testAssert.eq(codesOf("debug.log.error(\"id %d\")"), "NUPP2006", "a directive with no argument is reported")
     testAssert.eq(
-        codesOf("debug.log.info('%s and %d', 'a', 'b')"),
+        codesOf("debug.log.info(\"%s and %d\", \"a\", \"b\")"),
         "NUPP2006",
         "an argument of the wrong type is reported"
     )
@@ -103,9 +103,15 @@ function M.formatDirectivesAreCheckedAtTheCallSite()
         "",
         "a debug directive accepts types.Debug"
     )
-    testAssert.eq(codesOf("debug.log.debug(\"value=%?\", \"wrong\")"), "NUPP2006", "a debug directive requires types.Debug")
     testAssert.eq(
-        codesOf(table.concat({"local logger = debug.log.named(\"named\")", "logger:debug(\"value=%?\", \"wrong\")",}, "\n")),
+        codesOf("debug.log.debug(\"value=%?\", \"wrong\")"),
+        "NUPP2006",
+        "a debug directive requires types.Debug"
+    )
+    testAssert.eq(
+        codesOf(
+            table.concat({"local logger = debug.log.named(\"named\")", "logger:debug(\"value=%?\", \"wrong\")",}, "\n")
+        ),
         "NUPP2006",
         "a named logger requires the same contract"
     )
@@ -202,7 +208,7 @@ end
 
 function M.eachSeverityCarriesItsOwnIndex()
     for index, name in ipairs({"error", "warn", "info", "debug"}) do
-        local lines = logged(("debug.log.%s('m')"):format(name))
+        local lines = logged(("debug.log.%s(\"m\")"):format(name))
         testAssert.eq(lines[1].level, index, name .. " tests its own level")
     end
 end

@@ -164,7 +164,7 @@ function M.genericForChecksIteratorInputsAndNextControl()
                 "   local index = previous + 1",
                 "   return names[index] and index or nil, names[index]",
                 "end",
-                "for index, name in nextName, {'Ada', 'Lin'}, 0 do",
+                "for index, name in nextName, {\"Ada\", \"Lin\"}, 0 do",
                 "   print(index, name)",
                 "end",
                 "local record Counter",
@@ -423,8 +423,8 @@ function M.anInnerCallDoesNotSupplyTheEnclosingCallsResults()
                 "   return value and \"owned\" or nil",
                 "end",
                 "local function main(value: unknown, name: string): nil",
-                "   want(('%s %q'):format(maybe(value), name))",
-                "   want(('%s %q'):format(name, maybe(value)))",
+                "   want((\"%s %q\"):format(maybe(value), name))",
+                "   want((\"%s %q\"):format(name, maybe(value)))",
                 "   local formatted = (\"%s\"):format(maybe(value))",
                 "   want(formatted)",
                 "end",
@@ -441,7 +441,7 @@ end
 function M.aStringLiteralReachesTheStringLibrary()
     testAssert.eq(
         codes(
-            table.concat({"local function want(n: number): nil end", "want(('%s'):format(1))", "return want",}, "\n")
+            table.concat({"local function want(n: number): nil end", "want((\"%s\"):format(1))", "return want",}, "\n")
         ),
         "NUPP2006"
     )

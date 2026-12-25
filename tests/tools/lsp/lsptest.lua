@@ -1041,7 +1041,9 @@ function M.republishesDependentDiagnostics()
                 method = "textDocument/didChange",
                 params = {
                     textDocument = {uri = modelUri, version = 2},
-                    contentChanges = {{text = "local model = {}\nrecord model.Shared\n   value: string\nend\nreturn model\n",}}
+                    contentChanges = {
+                        {text = "local model = {}\nrecord model.Shared\n   value: string\nend\nreturn model\n",}
+                    }
                 }
             },
             {
@@ -1049,7 +1051,9 @@ function M.republishesDependentDiagnostics()
                 method = "textDocument/didChange",
                 params = {
                     textDocument = {uri = modelUri, version = 3},
-                    contentChanges = {{text = "local model = {}\nrecord model.Shared\n   value: number\nend\nreturn model\n",}}
+                    contentChanges = {
+                        {text = "local model = {}\nrecord model.Shared\n   value: number\nend\nreturn model\n",}
+                    }
                 }
             },
             {jsonrpc = "2.0", id = 2, method = "shutdown"},
@@ -1220,6 +1224,68 @@ function M.aDocumentOutsideTheWorkspaceIsStillChecked()
         "and checked, not merely parsed: " .. json.encode(published[1])
     )
     assert(#published[#published] == 0, "and rechecked when it changes")
+end
+
+-- A use in one file reports a declaration in another, so the related location
+-- has to name that other file.
+function M.crossFileDiagnosticsPublishRelatedInformation()
+    local projectDir = makeDir()
+    writeInto(projectDir, "nupp.lua", 'return {include = {"."}}\n')
+    writeInto(
+        projectDir,
+        "model.nupp",
+        table.concat(
+            {
+                "local model = {}",
+                "@deprecated(reason = \"renamed\", replacement = \"current\")",
+                "function model.legacy(): integer",
+                "   return 1",
+                "end",
+                "return model",
+                "",
+            },
+            "\n"
+        )
+    )
+    local source = "local model = require(\"model\")\nreturn model.legacy()\n"
+    writeInto(projectDir, "use.nupp", source)
+    local uri = fileUri(projectDir .. "/use.nupp")
+    local out = runSession(
+        {
+            {
+                jsonrpc = "2.0",
+                id = 1,
+                method = "initialize",
+                params = {rootUri = fileUri(projectDir), capabilities = {}}
+            },
+            {jsonrpc = "2.0", method = "initialized", params = {}},
+            {
+                jsonrpc = "2.0",
+                method = "textDocument/didOpen",
+                params = {textDocument = {uri = uri, languageId = "nupp", version = 1, text = source}}
+            },
+            {
+                jsonrpc = "2.0",
+                id = 10,
+                method = "textDocument/definition",
+                params = {textDocument = {uri = uri}, position = {line = 1, character = 15}}
+            },
+            {jsonrpc = "2.0", id = 2, method = "shutdown"},
+            {jsonrpc = "2.0", method = "exit"},
+        },
+        projectDir
+    )
+    local modelUri = fileUri(projectDir .. "/model.nupp")
+    local published = diagnosticsFor(out, uri)
+    local diagnostic = published[1] and published[1][1]
+    assert(diagnostic and diagnostic.code == "NUPP2513", "the deprecated use is published")
+    local related = diagnostic.relatedInformation or {}
+    assert(#related == 1, "the declaration reaches LSP related information")
+    assert(related[1].location.uri == modelUri, "and is located in the file that declares it")
+    assert(diagnostic.message:find("help:", 1, true), "LSP message preserves repair help")
+    local location = responseWithId(out, 10).result
+    assert(location and location.uri == modelUri, "the definition is in the file that declares it")
+    os.execute("rm -rf '" .. projectDir .. "'")
 end
 
 function M.definitionLocations()
@@ -4655,7 +4721,9 @@ function M.artifactsLowerTheBufferRatherThanTheFileOnDisk()
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", 'return {include = {"."}}\n')
     writeFile(projectDir .. "/unsaved.nupp", "return \"onDisk\"\n")
-    local result = artifactSession(projectDir, "unsaved.nupp", "return \"inBuffer\"\n", "nupp/artifact", {kind = "image"})
+    local result = artifactSession(projectDir, "unsaved.nupp", "return \"inBuffer\"\n", "nupp/artifact", {
+        kind = "image"
+    })
     os.execute("rm -rf '" .. projectDir .. "'")
     assert(result.available, "the buffer lowers")
     assertContains(result.text, "inBuffer", "the buffer's text is what was lowered")
