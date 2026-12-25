@@ -11,7 +11,9 @@ module nupp.compiler.storeeffects
 local cst = require("nupp.compiler.syntax.cst")
 local T = require("nupp.compiler.types")
 
-const MAX_PARAMS: integer = 30
+--- The most parameters a function can have and still get facts.
+export const MAX_PARAMS: integer = 30
+
 const MAX_RESULTS: integer = 16
 const MAX_NODES: integer = 2048
 const MAX_ROUNDS: integer = 16
@@ -34,6 +36,9 @@ export type Places = {
     --- The parameters given a value that no parameter reaches.
     receives: integer,
 
+    --- The parameters put into something the callee builds, even if it drops it.
+    held: integer,
+
     --- For each result, the parameters it may be, hold or lie inside.
     returns: {[integer]: integer},
 
@@ -41,10 +46,10 @@ export type Places = {
     elsewhere: integer
 }
 
-local unknown: Places = {top = true, into = {}, escapes = -1, receives = -1, returns = {}, elsewhere = -1}
+local unknown: Places = {top = true, into = {}, escapes = -1, receives = -1, held = -1, returns = {}, elsewhere = -1}
 
 local function none(): Places
-    return {top = false, into = {}, escapes = 0, receives = 0, returns = {}, elsewhere = 0}
+    return {top = false, into = {}, escapes = 0, receives = 0, held = 0, returns = {}, elsewhere = 0}
 end
 
 local empty: Places = none()
@@ -77,6 +82,7 @@ export function same(left: Places, right: Places): boolean
         or left.top == right.top
         and left.escapes == right.escapes
         and left.receives == right.receives
+        and left.held == right.held
         and left.elsewhere == right.elsewhere
         and sameMasks(left.into, right.into, MAX_PARAMS)
         and sameMasks(left.returns, right.returns, MAX_RESULTS)
@@ -166,6 +172,8 @@ export function declared(signature: any, receiver: string?): Places
         local mode = own == 0 and receiver or signature.paramModes and signature.paramModes[own] or "plain"
         local t = own > 0 and signature.params[own] or nil
         if not isCopied(t) then
+            -- A borrowed value may still go in a record the callee builds and drops.
+            places.held = places.held | bit
             if not lent[mode] then
                 places.escapes = places.escapes | bit
             end
@@ -204,6 +212,53 @@ export function declared(signature: any, receiver: string?): Places
     return places
 end
 
+-- The kind of declaration a value is typed by, or nil for a structural type.
+local function declaredKind(value: any): string?
+    local t = value and value.inferredType
+    local raw: any = t and T.unwrapOwnership(t)
+    if raw and raw.tag == "const" then
+        raw = raw.inner
+    end
+    if raw and raw.tag == "typevar" then
+        return "interface"
+    end
+
+    return raw and raw.tag == "nominal" and raw.declKind or nil
+end
+
+-- Whether a call may run a body other than the one its name declares: a value called
+-- through an interface may answer with its own.
+local function dispatches(call: any): boolean
+    local callee = call.obj
+    if call.unstableCall then
+        return true
+    elseif call.kind == "methodCall" then
+        local kind = declaredKind(callee)
+        return kind ~= "record" and kind ~= "struct"
+    end
+
+    return callee and callee.kind == "dotIndex" and declaredKind(callee.obj) == "interface" or false
+end
+
+--- The facts of one call: those of the body it runs where that is known, and what the
+--- callee's type states otherwise. A method's receiver is parameter 1.
+---
+--- @param known the visible callee, or nil
+export function ofCall(call: any, known: any): Places
+    if call.constructorEntry then
+        return unknown
+    end
+    local stores = known and not dispatches(call) and known.summary and known.summary.stores
+    if stores and not stores.top then
+        return stores
+    end
+    if call.kind == "methodCall" then
+        return declared(call.signatureType, call.receiverMode or "plain")
+    end
+
+    return declared(call.calleeType or call.signatureType)
+end
+
 ----------------------------------------------------------------------------
 -- What a body does
 ----------------------------------------------------------------------------
@@ -234,7 +289,8 @@ local acts: {
     returnStmt = true,
     call = true,
     methodCall = true,
-    safeCall = true
+    safeCall = true,
+    tableExpr = true
 }
 
 -- Library functions that only read their arguments. Their results are parts of them.
@@ -488,10 +544,18 @@ export function infer(
 
     local valueOf: function(any, integer): integer
 
+    -- Nothing in the body reads this back, so it starts no further round.
+    local function hold(value: integer): nil
+        places.held = places.held | value & ~ELSEWHERE
+    end
+
     -- Puts the value of one expression inside another, both ways: the container holds
     -- it from here on, and whatever is added to it later is inside the container.
     local function put(node: any, value: integer, container: any, target: integer): nil
         store(value, target)
+        if container and not positions[definition(container)] then
+            hold(value)
+        end
         for _, binding in ipairs(basesOf(container)) do
             widen(binding, value)
         end
@@ -514,20 +578,7 @@ export function infer(
     end
 
     local function facts(call: any): Places
-        if call.constructorEntry then
-            return unknown
-        end
-        local known = resolve(call)
-        local stores = known and known.summary and known.summary.stores
-        if stores and not stores.top then
-            return stores
-        end
-        local signature = call.calleeType or call.signatureType
-        if call.kind == "methodCall" then
-            return declared(call.signatureType, call.receiverMode or "plain")
-        end
-
-        return declared(signature)
+        return ofCall(call, resolve(call))
     end
 
     local function argument(args: {any}, index: integer): (any, integer)
@@ -615,6 +666,7 @@ export function infer(
                 end
                 mask = mask | valueOf(field.value or field, 1)
             end
+            hold(mask)
             return mask
         end
         local mask: integer = 0
@@ -674,16 +726,20 @@ export function infer(
             end
             return
         end
-        if called.escapes == 0 and called.receives == 0 and not next(called.into) then
+        if called.escapes == 0 and called.receives == 0 and called.held == 0 and not next(called.into) then
             return
         end
         for index = 1, MAX_PARAMS do
             local bit = 1 << (index - 1)
             local into = called.into[index] or 0
             local escapes, receives = called.escapes & bit ~= 0, called.receives & bit ~= 0
-            if into ~= 0 or escapes or receives then
+            local held = called.held & bit ~= 0
+            if into ~= 0 or escapes or receives or held then
                 local node, mask = argument(args, index)
                 if node then
+                    if held then
+                        hold(mask)
+                    end
                     if escapes then
                         put(node, mask, nil, ELSEWHERE)
                     end
@@ -727,7 +783,9 @@ export function infer(
             end
         elseif kind == "localFuncStmt" then
             widen(node.name.definition, ELSEWHERE)
-        elseif callKinds[kind] and not builds(node) then
+        elseif kind == "tableExpr" or builds(node) then
+            valueOf(node, 1)
+        elseif callKinds[kind] then
             visitCall(node)
         end
         if node.effectUnknownOperation and not callKinds[kind] then
@@ -805,20 +863,6 @@ end
 -- Running over a module
 ----------------------------------------------------------------------------
 
--- The kind of declaration a value is typed by, or nil for a structural type.
-local function declaredKind(value: any): string?
-    local t = value and value.inferredType
-    local raw: any = t and T.unwrapOwnership(t)
-    if raw and raw.tag == "const" then
-        raw = raw.inner
-    end
-    if raw and raw.tag == "typevar" then
-        return "interface"
-    end
-
-    return raw and raw.tag == "nominal" and raw.declKind or nil
-end
-
 --- Infers the facts of every function in one module, and leaves them on the
 --- summaries its callers and its interface read.
 ---
@@ -849,21 +893,16 @@ export function run(
             if pending[info] then
                 pending[info] = nil
 
-                -- An interface's own body is only a default, and the value called
-                -- through it may answer with another.
                 local function resolve(call: any): any
-                    if call.unstableCall then
+                    if dispatches(call) then
                         return nil
                     end
-                    local callee = call.obj
                     local found: any
                     if call.kind == "methodCall" then
                         local selected = call.methodEntry and call.methodEntry.declaration
-                        local target = selected and selected.effectInfo
+                        found = selected and selected.effectInfo
                             or call.name and call.name.definition and byDefinition[call.name.definition]
-                        local kind = declaredKind(callee)
-                        found = (kind == "record" or kind == "struct") and target or nil
-                    elseif not (callee and callee.kind == "dotIndex" and declaredKind(callee.obj) == "interface") then
+                    else
                         found = known(call, byDefinition)
                     end
                     if found and found.body then

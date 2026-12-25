@@ -21,9 +21,10 @@ defines to the class (nupp.core.bytecode.verify).
 
 "Stays in the body" is the local half of escape that the effect summaries
 leave out (nupp.compiler.analysis): every mention of the binding is the
-object of a field access, or an argument to a call whose summary the
-analysis can see whole and which neither keeps nor returns that parameter
-nor allocates, so it cannot capture the value in something it builds. A
+object of a field access, or an argument to a call that neither keeps nor
+returns that parameter nor puts it in something it builds. The store facts
+(nupp.compiler.storeeffects) say so for a callee whose body is known, and the
+effect summary for one that allocates nothing. A
 nested function that names it, an assignment to it, and every other use as a
 value fail closed, as do a construction not bound by `local` and a
 summary that widened to `top`. Storing the value into an object is such a
@@ -33,6 +34,7 @@ into a collected object is collected itself.
 module nupp.compiler.placement
 
 const cst = require("nupp.compiler.syntax.cst")
+const storeeffects = require("nupp.compiler.storeeffects")
 const types = require("nupp.compiler.types")
 
 --- The storage classes, in the order a site tries them.
@@ -125,9 +127,33 @@ local function rooted(paths: {[string]: any}?, name: string, numbered: boolean):
     return false
 end
 
+-- Whether the callee's store facts put its argument `index` nowhere: in no other
+-- argument, no result, and nothing it keeps or builds.
+local function leavesAlone(queries: Queries, call: any, index: integer): boolean
+    local places = storeeffects.ofCall(call, queries.callee(call))
+    local position = index + (call.kind == "methodCall" and 1 or 0)
+    if places.top or position < 1 or position > storeeffects.MAX_PARAMS then
+        return false
+    end
+    local bit = 1 << (position - 1)
+    if (places.escapes | places.held) & bit ~= 0 or (places.into[position] or 0) ~= 0 then
+        return false
+    end
+    for _, returned in pairs(places.returns) do
+        if returned & bit ~= 0 then
+            return false
+        end
+    end
+
+    return true
+end
+
 -- Nil when the call `call` lets its argument `index` stay in the caller's
 -- body, or why not. Argument 0 is a method call's receiver.
 local function borrows(queries: Queries, call: any, index: integer): string?
+    if leavesAlone(queries, call, index) then
+        return nil
+    end
     local known = queries.callee(call)
     local summary = known and known.summary or nil
     local visible, why = queries.visible(summary)

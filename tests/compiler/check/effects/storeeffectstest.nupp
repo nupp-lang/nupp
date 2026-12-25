@@ -98,6 +98,57 @@ local function expect(source: string, expected: {[string]: string}): nil
     end
 end
 
+-- A callee that drops what it builds keeps nothing, but the value was in it.
+function M.aValueInsideSomethingBuiltIsHeld(): nil
+    const module = checked(
+        "held",
+        PRELUDE
+        .. [[
+local function reads(a: Cell): integer
+    local other = Cell(n = a.n)
+    return other.n
+end
+local function wraps(a: Cell): integer
+    local items = {a}
+    return #items
+end
+local function puts(a: Cell): integer
+    local other = Cell(n = 1)
+    other.inside = a
+    return other.n
+end
+local function passes(a: Cell): integer
+    return wraps(a)
+end
+local record Watcher
+    function look(self, a: Cell): integer
+        return a.n
+    end
+end
+local interface Viewer
+    view: function(borrows self: Viewer, borrows a: Cell): integer
+end
+local function looks(watcher: Watcher, a: Cell): integer
+    return watcher:look(a)
+end
+local function views(viewer: Viewer, borrows a: Cell): integer
+    return viewer:view(a)
+end
+]]
+    )
+    const expected: {[string]: integer} = {reads = 0, wraps = 1, puts = 1, passes = 1, looks = 0, views = 3}
+    const found: {[string]: integer} = {}
+    for _, info in ipairs(module.result.analysis.functions) do
+        const name = info.definition and info.definition.name
+        if name then
+            found[name] = info.summary.stores.held
+        end
+    end
+    for name, held in pairs(expected) do
+        testAssert.eq(found[name], held, name)
+    end
+end
+
 function M.aStoreNamesTheParameterItWentInto(): nil
     expect(
         [[
