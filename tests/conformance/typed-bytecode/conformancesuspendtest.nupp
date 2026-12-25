@@ -2,8 +2,8 @@
 -- (specs/design/planning/rewrite-core/typed-bytecode.md#suspension): a case
 -- for each declaration of the suspension family
 -- (src/nupp/runtime/typed/handlers/suspend.nupp), a typed frame its
--- coroutine's resumer and a task's scheduler resume, and one a snapshot
--- writes out and restores
+-- coroutine's resumer, a task's scheduler and a task's driver resume, and
+-- ones a snapshot writes out and restores with their integer and vector slots
 -- (specs/design/planning/rewrite-core/typed-bytecode.md#canonical-suspended-frame).
 -- No source lowers to them yet, so each case runs its instructions as a typed
 -- function's body (conformance.runCode).
@@ -104,6 +104,67 @@ return answer
         )
     end
 )
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a suspended typed frame keeps its vector slots through a snapshot",
+    function(): nil
+        -- 40 and 2 sit in the lanes of vector slot 0 across the yield, with
+        -- the integer slots cleared, and their difference is answered once the
+        -- restored copy runs.
+        local code: {
+            {any}
+        } = {
+            {"ENTER", 2, 0, 1},
+            {"KINT", 0, 40},
+            {"KINT", 1, 2},
+            {"SPLAT.I64X2", 0, 0},
+            {"INSERT.I64X2", 0, 0, 1, 1},
+            {"KINT", 0, 0},
+            {"KINT", 1, 0},
+            {"YIELD.V", 1, 0},
+            {"LANE.I64X2", 0, 0, 0},
+            {"LANE.I64X2", 1, 0, 1},
+            {"SUB.I64", 0, 0, 1},
+            {"BOX.I", 1, 0},
+            {"Ret", 1}
+        }
+        test.eq(
+            conformance.runCode(
+                code,
+                [[
+const hostcalls = require("nupp.runtime.hostcalls")
+local co = coroutine.create(body)
+local ok, sent = coroutine.resume(co, 7)
+assert(ok and sent == 7 and coroutine.status(co) == "suspended")
+local restored = hostcalls.snapshotrestorethread(hostcalls.snapshotthreadstate(co))
+local resumed, answer = coroutine.resume(restored)
+assert(resumed, answer)
+return answer
+]]
+            ),
+            38
+        )
+    end
+)
+
+conformance.case("typed-bytecode#suspension", "AWAIT.V parks a task until its driver runs it again", function(): nil
+    -- The first run parks at the AWAIT; the second lands its value in the
+    -- AWAIT's slot, which the body answers.
+    test.eq(
+        conformance.runCode(
+            {{"ENTER", 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}},
+            [[
+const taskcalls = require("nupp.runtime.taskcalls")
+local task = taskcalls.new(body, {[0] = 1, 7})
+local parked = taskcalls.run(task, nil)
+local returned = taskcalls.run(task, 9)
+return tostring(parked[1]) .. " " .. tostring(returned[1]) .. " " .. tostring(returned[2])
+]]
+        ),
+        "3 1 9"
+    )
+end)
 
 conformance.case("typed-bytecode#suspension", "AWAIT.V parks nothing where no task runs and answers false", function(): nil
     test.eq(conformance.runCode({{"ENTER", 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}}, ON_THE_MAIN_THREAD), false)
