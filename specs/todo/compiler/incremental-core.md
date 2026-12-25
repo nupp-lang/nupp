@@ -162,13 +162,16 @@ order of declarations, which is what holds R3.
   a typed accessor per child, so a pass still reads `If.cond(tree, node)` by
   name and a field belonging to another kind is still not readable. The
   formatter, the language server and the checker read syntax only through the
-  accessors.
+  accessors. Until the record tree is deleted, the accessors answer from it, and
+  the arrays are built only for a reader that asks for node indexes.
 - **Interning** is one pool per kind of value (strings, symbols, paths and
   effect paths), sharded by hash so workers intern without a global lock.
   Equality of interned values is an integer comparison.
 - **Types** are interned into arrays of tag and operand range, so type
   equality is an ID comparison. Whether a record satisfies a structural
-  interface is cached by the pair of their type IDs.
+  interface is cached by the pair of their type IDs. The checker compares
+  interned types by identity until worker tables are shared; reading types from
+  the arrays comes with `incr-bodies`.
 
 The checker moves onto these representations one layer at a time, behind the
 accessors, so each step leaves the repository working.
@@ -311,10 +314,10 @@ graph TD
   - [ ] `incr-tokens` Lex into parallel token arrays (R4)
     - The lexer writes kind and start offset arrays with trivia tokens, and reprinting every `.nupp` file in the repository from its tokens gives its bytes back.
   - [ ] `incr-syntax` Parse into postorder syntax arrays (R4, R6)
-    - Productions are declared under `src/nupp/compiler/syntax/productions/`, the generator writes the node builders and accessors, and the formatter, the language server and the checker read syntax only through the accessors.
+    - Productions are declared under `src/nupp/compiler/syntax/productions/`, the generator writes the node builders and accessors, and the formatter, the language server and the checker read syntax only through the accessors, which may answer from the record tree until `incr-delete-record-syntax`.
     - `nupp fmt` over the repository is byte-identical before and after, and the phase PR records bytes per syntax node for the compiler's own sources before and after.
   - [ ] `incr-types` Intern types into flat arrays (R4)
-    - Type equality is an ID comparison, structural conformance is cached by the pair of type IDs, and the checker's suites pass on the flat types.
+    - Every type has a 32-bit ID that two types share exactly when they are the same type, across tables and runs; type equality across tables is an ID comparison; structural conformance is cached by the pair of type IDs; and the checker's suites pass.
 - [ ] `incr-declarations` Check one declaration at a time (**PHASE**)
   - [ ] `incr-signatures` Build parse, declarations and signature queries (R2)
     - Signatures are computed from syntax and named signatures alone, every body is checked against immutable signatures, and a body that tries to shape an exported signature is a diagnostic.
@@ -340,3 +343,4 @@ graph TD
     - The module-keyed graph in `project/incremental.nupp`, the module records in `project/edges.nupp`, `project/interfaceimage.nupp`, `project/preludecache.nupp` and the per-module diagnostics in `checks.buf` are gone, and nothing refers to them.
   - [ ] `incr-delete-record-syntax` Delete the record-tree syntax (R8)
     - `syntax/cst.nupp`'s record tree and the record token stream are gone, and `./bin/nupp duplicates` over `src/nupp/compiler/queries/`, `syntax/` and `project/` reports no duplication that should be shared.
+    - The parser writes the postorder arrays through the generated builders, and the accessors read them.
