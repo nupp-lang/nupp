@@ -333,15 +333,14 @@ function M.constDeclarationBindingsCannotBeReassigned()
 end
 
 function M.unknownAnnotationsAreErrors()
-    testAssert.eq(diagsOf("@inline local function f() end"), "NUPP2111")
+    testAssert.eq(diagsOf("@unrolled local function f() end"), "NUPP2111")
     -- Names the language once defined, or whose meaning moved into syntax, are
     -- ordinary unknown names now.
     for _, source in ipairs({
-        "@sealed\nlocal interface Token end",
         "@affine\nlocal interface Owner end",
         "local record Owner\n@terminal close: function(takes self: Owner): nil\nend",
         "@stable\nlocal service = 1",
-        "@spanabi(read = { values = 'count' })\ncdef function old(borrows values: const int32*, count: uint64)",
+        "@spanabi(read = { values = \"count\" })\ncdef function old(borrows values: const int32*, count: uint64)",
     }) do
         testAssert.eq(diagsOf(source), "NUPP2111", source)
     end
@@ -349,9 +348,9 @@ end
 
 function M.newAnnotationsCanBeDefined()
     local registry = annotations.new()
-    local definition, err = registry:define({name = "inline", arguments = "none", targets = {"function"},})
+    local definition, err = registry:define({name = "unrolled", arguments = "none", targets = {"function"},})
     assert(definition, err)
-    testAssert.eq(diagsOf("@inline local function f() end", registry), "")
+    testAssert.eq(diagsOf("@unrolled local function f() end", registry), "")
 end
 
 function M.fileDirectivesDoNotReserveUserAnnotationNames()
@@ -671,7 +670,7 @@ function M.annotationValuesAreCompileTimeConstants()
             "    @annotationvalue",
             "    text: string",
             "end",
-            "local runtime = 'no'",
+            "local runtime = \"no\"",
             "@documentation(runtime)",
             "local record User end",
         },
@@ -948,8 +947,6 @@ end
 
 function M.unsafeRejectsUnsupportedTargetsAndCannotBeRedefined()
     for _, source in ipairs({
-        "@unsafe local function f() end",
-        "@unsafe function f() end",
         "@unsafe local type T = number",
         "@unsafe local record R end",
         "@unsafe cdef function f()",
@@ -983,6 +980,45 @@ local a = @marker 1
     testAssert.eq(checked("local a = @allow(unused-binding) 1"), "NUPP2112")
 end
 
+function M.unsafeFunctionsNeedUnsafeAtEachCall()
+    local RAW = "@unsafe\nlocal function raw(n: integer): integer return n end\n"
+    testAssert.eq(checked(RAW .. "local a = raw(1)"), "NUPP2604", "a bare call is refused")
+    for _, call in ipairs({
+        "local a = @unsafe raw(1)",
+        "@unsafe local a = raw(1)",
+        "@unsafe do local a = raw(1) end",
+        "@unsafe print(raw(1))",
+    }) do
+        testAssert.eq(checked(RAW .. call), "", call)
+    end
+    -- The contract rides on the type, so a copy of the function needs it too.
+    testAssert.eq(checked(RAW .. "local copy = raw\nlocal a = copy(1)"), "NUPP2604", "a copied binding")
+    testAssert.eq(
+        checked(
+            RAW .. "local function run(f: function(integer): integer): integer return f(1) end\nlocal a = run(raw)"
+        ),
+        "NUPP2006",
+        "a plain function slot refuses an @unsafe function"
+    )
+    testAssert.eq(
+        checked(
+            RAW
+            .. "local function run(f: @unsafe function(integer): integer): integer return @unsafe f(1) end\n"
+            .. "local a = run(raw)"
+        ),
+        "",
+        "an @unsafe function slot accepts one"
+    )
+    -- As in Rust, the body is still checked operation by operation.
+    testAssert.eq(checked(POINTERS .. "@unsafe\nlocal function read(): integer return p[0] end"), "NUPP2604")
+    testAssert.eq(checked(POINTERS .. "@unsafe\nlocal function read(): integer return @unsafe p[0] end"), "")
+    testAssert.eq(
+        checked("local M = {}\n@unsafe\nfunction M.raw(): integer return 1 end\nlocal a = M.raw()\nreturn M"),
+        "NUPP2604",
+        "a module function"
+    )
+end
+
 function M.anonymousChecksKeepUnsafeBuiltinAndImmutable()
     local registry = annotations.new()
     local builtin = registry:get("unsafe")
@@ -1013,7 +1049,7 @@ end
 function M.unsafePreservesOtherRegionRestrictionsAndExits()
     testAssert.eq(checked('@nosuspend do @unsafe coroutine.yield() end'), 'NUPP2701')
     testAssert.eq(checked('@noalloc do @unsafe local value = {} end'), 'NUPP2710')
-    testAssert.eq(checked("@noraise do @unsafe error('failed') end"), 'NUPP2711')
+    testAssert.eq(checked("@noraise do @unsafe error(\"failed\") end"), 'NUPP2711')
     for _, body in ipairs({
         '@unsafe do return 1 end',
         '@unsafe if true then return 1 else return 2 end',
@@ -1029,7 +1065,7 @@ function M.unsafeCannotBypassGpuOrComptimeAdmission()
         local codes_ = checked("@gpu local function f(): number " .. body .. " end")
         assert(codes_:find("NUPP2903", 1, true), codes_)
     end
-    local codes_ = checked("local x = comptime do return @unsafe ffi.new('int[1]') end")
+    local codes_ = checked("local x = comptime do return @unsafe ffi.new(\"int[1]\") end")
     assert(codes_:find("NUPP2410", 1, true), codes_)
 end
 
@@ -1076,7 +1112,7 @@ local function forward(): integer, integer
     return @unsafe pair()
 end
 local c, d = forward()
-return a, b, values[1], values[2], chosen, c, d, table.concat(log, ',')
+return a, b, values[1], values[2], chosen, c, d, table.concat(log, ",")
 ]]
     local codes_, result = checked(source)
     testAssert.eq(codes_, "")

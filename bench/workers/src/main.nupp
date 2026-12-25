@@ -6,7 +6,7 @@ const jobs = require("jobs")
 const ffi = require("ffi")
 const tasks = require("coroutine")
 
-ffi.cdef[[uint64_t nuppNativeMonotonicNs(void);]]
+ffi.cdef([[uint64_t nuppNativeMonotonicNs(void);]])
 const C = ffi.C
 
 -- The host clock is part of this benchmark fixture, not measured work.

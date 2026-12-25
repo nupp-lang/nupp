@@ -115,7 +115,7 @@ return {
    build = {outDir = "out", entries = {"main"}, dependencies = {"tiny"}},
 }
 ]],
-        ["src/main.nupp"] = "local tiny = require('tiny')\nreturn tiny.tiny_add(2, 3)\n",
+        ["src/main.nupp"] = "local tiny = require(\"tiny\")\nreturn tiny.tiny_add(2, 3)\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
         ["native/tiny.c"] = "int tiny_add(int a, int b) { return a + b; }\n",
     })
@@ -160,7 +160,7 @@ return {
 }
 ]=]
         ):format(host, archive, hash.sha256(bytes), #bytes),
-        ["src/main.nupp"] = "local tiny = require('tiny')\nreturn tiny.tiny_add\n",
+        ["src/main.nupp"] = "local tiny = require(\"tiny\")\nreturn tiny.tiny_add\n",
         ["native/tiny.h"] = "int tiny_add(int a, int b);\n",
     })
     testAssert.eq(project.build(consumer), 0, "a verified prebuilt artifact is selected for this target")

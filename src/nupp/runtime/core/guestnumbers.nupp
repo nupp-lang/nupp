@@ -292,13 +292,13 @@ export function tonumber(ctx: voidptr, value: uint64): uint64
             strings.length(s),
             native.pointer(strings.descriptor(slotLifetime).base)
         )
-        local bits = native.load64(native.pointer(strings.descriptor(slotLifetime).base), 0)
+        local floatBits = native.load64(native.pointer(strings.descriptor(slotLifetime).base), 0)
         strings.release(slot)
         if parsed ~= 1 then
             return values.NIL
         end
 
-        return guestvalues.floatvalue(bits)
+        return guestvalues.floatvalue(floatBits)
     end
 end
 

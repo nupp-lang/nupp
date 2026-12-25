@@ -257,7 +257,7 @@ export function new(result: state.Parse, env: state.Env?): Edits
                     ] = {
                         stat = stat,
                         name = stat.names[1].text,
-                        module = text:match('^"(.*)"$') or text:match("^'(.*)'$")
+                        module = text:match("^\"(.*)\"$") or text:match("^'(.*)'$")
                     }
                 end
             end

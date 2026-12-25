@@ -158,7 +158,9 @@ end
 function suite.countsAreReportedAndDecideNothing(): nil
     local gate = rules.find("throughput-checkpoint") as rules.Gate
     local results = awfy(9.0, {["hotspot-c1"] = 10.0})
-    results.benchmarks[1].instructions = {
+    results.benchmarks[
+        1
+    ].instructions = {
         nupp = {{instructions = 4e9, cycles = 1e9}, {instructions = 6e9, cycles = 3e9}},
         ["hotspot-c1"] = {{instructions = 1e9, cycles = 1e9}, false},
     }
@@ -168,8 +170,15 @@ function suite.countsAreReportedAndDecideNothing(): nil
     test(text:find("| richards | nupp | 5 | 2 |", 1, true) ~= nil, text)
     test(text:find("| richards | hotspot-c1 | unavailable | unavailable |", 1, true) ~= nil, text)
     local encoded = report.json(verdict, "null")
-    test(encoded:find('"implementation": "nupp", "instructions": 5000000000, "cycles": 2000000000', 1, true) ~= nil, encoded)
-    test(encoded:find('"instructions": null, "cycles": null', 1, true) ~= nil, encoded)
+    test(
+        encoded:find(
+            "\"implementation\": \"nupp\", \"instructions\": 5000000000, \"cycles\": 2000000000",
+            1,
+            true
+        ) ~= nil,
+        encoded
+    )
+    test(encoded:find("\"instructions\": null, \"cycles\": null", 1, true) ~= nil, encoded)
 end
 
 function suite.countsWithoutACounterAreUnavailable(): nil

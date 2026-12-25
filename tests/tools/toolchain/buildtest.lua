@@ -106,7 +106,7 @@ local LIB = table.concat(
     "\n"
 )
 
-local APP = table.concat({"local lib = require('lib')", "print(lib.double(21))",}, "\n")
+local APP = table.concat({"local lib = require(\"lib\")", "print(lib.double(21))",}, "\n")
 
 function M.buildEmitsTheDependencyClosure()
     local dir = tempProject({["nupp.lua"] = binaryManifest(), ["lib.nupp"] = LIB, ["main.nupp"] = APP,})
@@ -281,11 +281,11 @@ function M.sourceInterfacesPreservePropertyCapabilities()
             "main.nupp"
         ] = table.concat(
             {
-                "local cell = require('cell')",
+                "local cell = require(\"cell\")",
                 "cell.value = 42",
                 "local value: string = cell.value",
-                "cell['answer'] = 42",
-                "local indexed: string? = cell['answer']",
+                "cell[\"answer\"] = 42",
+                "local indexed: string? = cell[\"answer\"]",
                 "local input: {@readonly value: string | integer} = cell",
                 "local output: {@writeonly value: string} = cell",
                 "return {value, indexed, input, output}",
@@ -703,7 +703,7 @@ end
 function M.checksModulesNothingRequires()
     local dir = tempProject({
         ["nupp.lua"] = SOURCE_SET_MANIFEST,
-        ["src/app/main.nupp"] = "print('main')\n",
+        ["src/app/main.nupp"] = "print(\"main\")\n",
         [
             "src/app/orphan.nupp"
         ] = "local orphan = {}\n\nfunction orphan.wrong(): string\n" .. "    return 42\nend\n\nreturn orphan\n",
@@ -726,8 +726,8 @@ return {
    }}},
 }
 ]],
-        ["src/app/main.nupp"] = "return require('shared.answer')\n",
-        ["src/app/plugin.nupp"] = "return {name = 'selected'}\n",
+        ["src/app/main.nupp"] = "return require(\"shared.answer\")\n",
+        ["src/app/plugin.nupp"] = "return {name = \"selected\"}\n",
         -- A static dependency is part of the target even when its file sits outside the
         -- selected directory.
         ["src/shared/answer.nupp"] = "return 42\n",

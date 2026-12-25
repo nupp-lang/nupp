@@ -48,7 +48,7 @@ record targetProfile.Profile
 
     --- What it has to be told to publish the retained symbols to the default
     --- namespace the VM resolves through.
-    export: {string}
+    exportSymbols: {string}
 end
 
 --- Returns the retain and export flags for the target's linker.
@@ -95,10 +95,10 @@ local function builtin(target: string): targetProfile.Profile?
             staticSymbolResolver = false,
             staticAot = false,
             forceLoad = {},
-            export = {}
+            exportSymbols = {}
         )
     end
-    local forceLoad, export = hostedLinking(system)
+    local forceLoad, exportSymbols = hostedLinking(system)
 
     return targetProfile.Profile(
         target = target,
@@ -109,7 +109,7 @@ local function builtin(target: string): targetProfile.Profile?
         staticSymbolResolver = true,
         staticAot = true,
         forceLoad = forceLoad,
-        export = export
+        exportSymbols = exportSymbols
     )
 end
 

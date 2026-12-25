@@ -26,7 +26,7 @@ local value = Credentials(
         error("redacted callback was used")
     end
 )
-local expected = 'Credentials { user = "ada", password = <redacted>, callback = <redacted> }'
+local expected = "Credentials { user = \"ada\", password = <redacted>, callback = <redacted> }"
 assert2(debug.render(binding, value) == expected)
 assert2(
     not pcall(function()
@@ -51,7 +51,7 @@ assert2(
         return json.codec(__serdeJson.defaultpolicy):encode(other, instance)
     end)
 )
-assert2(debug.render(other, instance) == 'Other { name = "second" }')
+assert2(debug.render(other, instance) == "Other { name = \"second\" }")
 local record Node
     name: string
     next: Node?
@@ -59,7 +59,7 @@ end
 local nodes = declarations.binding(Node)
 local cycle = Node(name = "root")
 cycle.next = cycle
-assert2(debug.render(nodes, cycle) == 'Node { name = "root", next = <cycle> }')
+assert2(debug.render(nodes, cycle) == "Node { name = \"root\", next = <cycle> }")
 local record Pair
     first: Node
     second: Node
@@ -118,5 +118,5 @@ assert2(
     debug.render(
         declarations.binding(MapOwner),
         MapOwner(values = {[2] = "two", [10] = "ten"})
-    ) == 'MapOwner { values = {[10LL] = "ten", [2LL] = "two"} }'
+    ) == "MapOwner { values = {[10LL] = \"ten\", [2LL] = \"two\"} }"
 )

@@ -246,15 +246,17 @@ local function open(id: uint64): Session
 
 ### Method parentheses
 
-A method call left in its sugar form gets its parentheses back:
+A `.nupp` file has no call sugar, so every call already carries its
+parentheses. In a `.lua` file a method call left in its sugar form gets them
+back:
 
 ::: code-group
-```nupp:fragment [Written]
+```lua:norun [Written]
 obj:configure{retries = 3}
 obj:log"starting"
 ```
 
-```nupp:fragment [Formatted]
+```lua:norun [Formatted]
 obj:configure({retries = 3})
 obj:log("starting")
 ```

@@ -20,6 +20,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editions = require("nupp.compiler.check.editions")
+local rangeloop = require("nupp.compiler.check.rangeloop")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -962,8 +963,8 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.returnStmt = function(stat: cst.ReturnStmt)
-        if c.result.declaredModuleName and #c.retStack == 0 then
-            c.diag("NUPP1002", stat, "a declared module exports declarations and has no top-level return")
+        if c.result.declaredModuleName and #c.retStack == 0 and stat ~= cst.moduleReturn(c.result.root) then
+            c.diag("NUPP1002", stat, "a module returns its value once, at the end of the file")
             return
         end
         local annotatedPack = c.retPackStack[#c.retPackStack]
@@ -1280,7 +1281,9 @@ export function install(c: state.Checker): state.StatHandlers
             -- table said its own surface and is left alone.
             local returned = stat.exprs and stat.exprs[1]
             local returnedName = returned and returned.kind == "name" and returned.token or nil
-            if c.moduleType == T.table_
+            if c.moduleType and c.moduleType.tag == "array" and cst.arrayExportLocal(c.result.root) then
+                c.moduleTypeFromFields = true
+            elseif c.moduleType == T.table_
                 and not c.moduleLocalAnnotated
                 and returnedName
                 and returnedName.text == c.moduleLocal
@@ -1776,6 +1779,7 @@ export function install(c: state.Checker): state.StatHandlers
         local st = c.infer(from)
         local et = c.infer(to)
         local stepT = stat.step and c.infer(stat.step) or nil
+        rangeloop.checkCount(c, stat)
         c.numericOperand(st, from, "for")
         c.numericOperand(et, to, "for")
         if stepT then
@@ -1921,6 +1925,10 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.forinStmt = function(stat: cst.ForinStmt)
+        if rangeloop.rewrite(c, stat) then
+            handlers.fornumStmt(stat as any)
+            return
+        end
         if c.edition == 2 then
             -- An edition 2 `ipairs` loop counts from 0.
             editionindex.rewriteIpairsLoop(c, stat)
@@ -2039,7 +2047,7 @@ export function install(c: state.Checker): state.StatHandlers
         local iterator = stat.exprs and stat.exprs[1]
         local callee = iterator and iterator.kind == "call" and iterator.obj or nil
         local calleeTok = callee and callee.kind == "name" and callee.token or nil
-        local global = c.env and c.env.globals and c.env.globals.ipairs or nil
+        local globalValue = c.env and c.env.globals and c.env.globals.ipairs or nil
         local args = nil
         if iterator and iterator.kind == "call" then
             args = iterator.args
@@ -2049,11 +2057,11 @@ export function install(c: state.Checker): state.StatHandlers
         local operandType = operand and c.refType(operand) or nil
         if calleeTok
             and calleeTok.text == "ipairs"
-            and global
-            and calleeTok.definition == global.definition
+            and globalValue
+            and calleeTok.definition == globalValue.definition
             and operand
-            and global.definition
-            and global.definition.constant
+            and globalValue.definition
+            and globalValue.definition.constant
             and operand.kind == "name"
             and operandType
             and operandType.tag == "array"

@@ -8,12 +8,20 @@ local fs = require("nupp.compiler.fs")
 local M = {}
 
 local SOURCES = {
-    ["src/top.nupp"] = "module top\nlocal middle = require('middle')\nexport function run(): integer return middle.value() end\n",
-    ["src/middle.nupp"] = "module middle\nlocal leaf = require('leaf')\nexport function value(): integer return leaf.one() + 1 end\n",
+    [
+        "src/top.nupp"
+    ] = "module top\nlocal middle = require(\"middle\")\nexport function run(): integer return middle.value() end\n",
+    [
+        "src/middle.nupp"
+    ] = "module middle\nlocal leaf = require(\"leaf\")\nexport function value(): integer return leaf.one() + 1 end\n",
     ["src/leaf.nupp"] = "module leaf\nexport function one(): integer return 1 end\n",
     ["src/other.nupp"] = "module other\nexport function two(): integer return 2 end\n",
-    ["src/ping.nupp"] = "module ping\nlocal pong = require('pong')\nexport function ping(): integer return pong.pong() end\n",
-    ["src/pong.nupp"] = "module pong\nlocal ping = require('ping')\nexport function pong(): integer return 2 end\nexport function back(): integer return ping.ping() end\n",
+    [
+        "src/ping.nupp"
+    ] = "module ping\nlocal pong = require(\"pong\")\nexport function ping(): integer return pong.pong() end\n",
+    [
+        "src/pong.nupp"
+    ] = "module pong\nlocal ping = require(\"ping\")\nexport function pong(): integer return 2 end\nexport function back(): integer return ping.ping() end\n",
 }
 
 local function fixture(callback)

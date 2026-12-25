@@ -1021,8 +1021,8 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead()
     -- reach `string.find`'s type function, which is evaluated in the worker.
     source:write(
         "local find = string.find\nlocal pattern\n"
-        .. "if _VERSION == 'Lua 5.1' then\n  pattern = '[^\\32-\\255]'\n"
-        .. "else\n  pattern = '[\\0-\\31]'\nend\n"
+        .. "if _VERSION == \"Lua 5.1\" then\n  pattern = \"[^\\32-\\255]\"\n"
+        .. "else\n  pattern = \"[\\0-\\31]\"\nend\n"
         .. "local function search(text) return find(text, pattern) end\nreturn search\n"
     )
     source:close()

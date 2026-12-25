@@ -324,9 +324,9 @@ end
 function M.carriedIfConditionsStartWithAnd()
     check(
         lines(
-            "if calleeTok and calleeTok.text == \"ipairs\" and global",
-            "    and calleeTok.definition == global.definition and operand",
-            "    and global.definition and global.definition.stable",
+            "if calleeTok and calleeTok.text == \"ipairs\" and globalTok",
+            "    and calleeTok.definition == globalTok.definition and operand",
+            "    and globalTok.definition and globalTok.definition.stable",
             "    and operand.kind == \"name\" and operandType",
             "    and operandType.tag == \"array\" then",
             "    stat.builtinIpairs = {operand = operand, type = operandType}",
@@ -335,11 +335,11 @@ function M.carriedIfConditionsStartWithAnd()
         lines(
             "if calleeTok",
             "    and calleeTok.text == \"ipairs\"",
-            "    and global",
-            "    and calleeTok.definition == global.definition",
+            "    and globalTok",
+            "    and calleeTok.definition == globalTok.definition",
             "    and operand",
-            "    and global.definition",
-            "    and global.definition.stable",
+            "    and globalTok.definition",
+            "    and globalTok.definition.stable",
             "    and operand.kind == \"name\"",
             "    and operandType",
             "    and operandType.tag == \"array\"",
@@ -407,7 +407,7 @@ end
 
 function M.unbreakableLineIsLeftLong()
     -- a single enormous string literal has nothing to break on
-    local src = "local s = '" .. ("x"):rep(140) .. "'\n"
+    local src = 'local s = "' .. ("x"):rep(140) .. '"\n'
     check(src, src)
 end
 
@@ -558,9 +558,9 @@ end
 function M.unicodeUsesDisplayColumns()
     -- Precomposed and combining characters each occupy one display column,
     -- irrespective of their UTF-8 byte count.
-    local precomposed = "local result = wrap('" .. ("é"):rep(52) .. "')\n"
+    local precomposed = "local result = wrap(\"" .. ("é"):rep(52) .. "\")\n"
     check(precomposed, precomposed, "precomposed width")
-    local combining = "local result = wrap('" .. ("é"):rep(52) .. "')\n"
+    local combining = "local result = wrap(\"" .. ("é"):rep(52) .. "\")\n"
     check(combining, combining, "combining width")
 
     local words = (("é "):rep(40)):gsub(" $", "")
@@ -568,10 +568,10 @@ function M.unicodeUsesDisplayColumns()
 
     -- East Asian wide characters occupy two columns, so merely counting code
     -- points would incorrectly leave this call on one line.
-    local wide = "local result = wrap('" .. ("界"):rep(50) .. "', fallback)\n"
+    local wide = "local result = wrap(\"" .. ("界"):rep(50) .. "\", fallback)\n"
     check(
         wide,
-        lines("local result = wrap(", "    '" .. ("界"):rep(50) .. "',", "    fallback", ")"),
+        lines("local result = wrap(", "    \"" .. ("界"):rep(50) .. "\",", "    fallback", ")"),
         "wide character width"
     )
 end

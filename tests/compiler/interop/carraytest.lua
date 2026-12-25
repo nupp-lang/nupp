@@ -44,9 +44,9 @@ function M.elementsAreReachableAndTyped()
 end
 
 function M.indexMustBeNumericAndElementTypeIsAStruct()
-    testAssert.eq(diagsOf(P .. "\nlocal ps = carray(P, 4)\nps['k'].x = 1"), "NUPP2004")
+    testAssert.eq(diagsOf(P .. "\nlocal ps = carray(P, 4)\nps[\"k\"].x = 1"), "NUPP2004")
     testAssert.eq(diagsOf(P .. "\nlocal q = carray(4, 8)"), "NUPP2401")
-    testAssert.eq(diagsOf(P .. "\nlocal q = carray(P, 'many')"), "NUPP2401")
+    testAssert.eq(diagsOf(P .. "\nlocal q = carray(P, \"many\")"), "NUPP2401")
     -- a record is not reifiable, so it cannot back a carray
     testAssert.eq(diagsOf("local record R\n    n: number\nend\nlocal q = carray(R, 2)"), "NUPP2401")
 end

@@ -642,7 +642,7 @@ function derive.install(c: state.Checker): derive.Ops
             annotations = input.annotations,
             hasConstructor = input.hasConstructor,
             owner = input.ownerType.descriptor.fingerprint,
-            interface = input.interfaceType and input.interfaceType.descriptor.fingerprint or "none",
+            ["interface"] = input.interfaceType and input.interfaceType.descriptor.fingerprint or "none",
             annotationTypes = {},
             fields = {},
             providerInputs = input.providerInputDescriptors,
@@ -1138,7 +1138,7 @@ function derive.install(c: state.Checker): derive.Ops
                             -- differ when compiler-owned records first derived a
                             -- package interface. The resolver has already retained
                             -- the stable source spelling used to claim the contract.
-                            recipe.interface = contract
+                            recipe["interface"] = contract
                                 and (
                                     item.stat.deriveInterfaceRuntimeNames
                                     and item.stat.deriveInterfaceRuntimeNames[contract]
@@ -1163,7 +1163,7 @@ function derive.install(c: state.Checker): derive.Ops
                                 arguments = recipe.arguments,
                                 paramNames = recipe.paramNames,
                                 provider = recipe.provider,
-                                interface = recipe.interface,
+                                ["interface"] = recipe["interface"],
                                 signature = recipe.signature,
                             }
                             plan.members[#plan.members + 1] = generatedMember
@@ -1647,7 +1647,7 @@ function derive.install(c: state.Checker): derive.Ops
 
         -- Publish the derive contract explicitly. Consumers compare this envelope;
         -- they do not infer behavior from mutable nominal member maps.
-        local interface = {}
+        local iface = {}
 
         local function memberLess(a, b)
             return a.namespace < b.namespace or a.namespace == b.namespace and a.name < b.name
@@ -1689,8 +1689,8 @@ function derive.install(c: state.Checker): derive.Ops
                 dependencies[#dependencies + 1] = dependency
             end
             table.sort(dependencies)
-            interface[
-                #interface + 1
+            iface[
+                #iface + 1
             ] = {
                 identity = n.deriveKey,
                 providers = n.deriveRecipe and n.deriveRecipe.providerABI or {},
@@ -1702,12 +1702,12 @@ function derive.install(c: state.Checker): derive.Ops
                 dependencies = dependencies,
             }
         end
-        table.sort(interface, function(a, b)
+        table.sort(iface, function(a, b)
             return a.identity < b.identity
         end)
-        c.result.deriveInterface = interface
-        local interfaceBytes = recipeCodec.canonical(interface)
-        c.moduleExports.deriveInterfaceFingerprint = #interface > 0
+        c.result.deriveInterface = iface
+        local interfaceBytes = recipeCodec.canonical(iface)
+        c.moduleExports.deriveInterfaceFingerprint = #iface > 0
             and hash.sha256("nupp.derive.interface\0v1\0" .. assert2(interfaceBytes))
             or nil
 

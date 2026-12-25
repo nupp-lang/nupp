@@ -47,7 +47,7 @@ function M.privateRecordFieldsBelongToTheirCanonicalModule()
             "function m.read<T>(secret: m.Secret<T>): T",
             "   return secret.value",
             "end",
-            "local secret = m.Secret(value = 7, label = 'seven')",
+            "local secret = m.Secret(value = 7, label = \"seven\")",
             "local value: number = m.read(secret)",
             "print(value)",
             "return m",
@@ -509,7 +509,7 @@ function M.falseIsAType()
             table.concat(
                 {
                     "local function find(s: string): integer | false",
-                    "    local at = s:find('b', 1, true)",
+                    "    local at = s:find(\"b\", 1, true)",
                     "    if at then return at end",
                     "    return false",
                     "end",
@@ -579,7 +579,7 @@ function M.aGenericFunctionPreservesItsArgumentType()
                     "local function keep<T>(x: T?): T?",
                     "    return x",
                     "end",
-                    "local n: N? = keep(N(kind = 'a'))",
+                    "local n: N? = keep(N(kind = \"a\"))",
                     "print(n and n.kind)",
                 },
                 "\n"
@@ -602,7 +602,7 @@ function M.narrowingKeepsATypeParameter()
                     "end",
                     "local function first<T>(xs: {N}, x: T?): T?",
                     "    if x ~= nil then",
-                    "        xs[#xs + 1] = N(kind = 'a')",
+                    "        xs[#xs + 1] = N(kind = \"a\")",
                     "    end",
                     "    return x",
                     "end",
@@ -621,8 +621,8 @@ end
 function M.anAliasedDiscriminantNarrowsTheOriginal()
     local decl = table.concat(
         {
-            "local type IfStat = {kind: 'ifStat', cond: string}",
-            "local type CallExpr = {kind: 'call', callee: string}",
+            "local type IfStat = {kind: \"ifStat\", cond: string}",
+            "local type CallExpr = {kind: \"call\", callee: string}",
             "local type Stat = IfStat | CallExpr",
         },
         "\n"
@@ -633,7 +633,7 @@ function M.anAliasedDiscriminantNarrowsTheOriginal()
                 {
                     "local function describe(n: Stat): string",
                     "    local kind = n.kind",
-                    "    if kind == 'ifStat' then",
+                    "    if kind == \"ifStat\" then",
                     "        return n.cond",
                     "    end",
                     "    return n.callee",
@@ -653,10 +653,10 @@ function M.anAliasedDiscriminantNarrowsTheOriginal()
                     "local function describe(n: Stat, other: Stat): string",
                     "    local kind = n.kind",
                     "    n = other",
-                    "    if kind == 'ifStat' then",
+                    "    if kind == \"ifStat\" then",
                     "        return n.cond",
                     "    end",
-                    "    return 'x'",
+                    "    return \"x\"",
                     "end",
                 },
                 "\n"
@@ -675,11 +675,11 @@ function M.aNamedFieldKeepsAStringDiscriminant()
         diagsOf(
             table.concat(
                 {
-                    "local type Circle = {tag: 'circle', r: number}",
-                    "local type Square = {tag: 'square', side: number}",
+                    "local type Circle = {tag: \"circle\", r: number}",
+                    "local type Square = {tag: \"square\", side: number}",
                     "local type Shape = Circle | Square",
-                    "local c: Shape = {tag = 'circle', r = 1}",
-                    "local q: Shape = {tag = 'square', side = 2}",
+                    "local c: Shape = {tag = \"circle\", r = 1}",
+                    "local q: Shape = {tag = \"square\", side = 2}",
                 },
                 "\n"
             )
@@ -711,15 +711,15 @@ function M.anAliasedDiscriminantNarrowsThroughAChain()
         diagsOf(
             table.concat(
                 {
-                    "local type A = {tag: 'a', x: string}",
-                    "local type B = {tag: 'b', y: string}",
-                    "local type C = {tag: 'c', z: string}",
+                    "local type A = {tag: \"a\", x: string}",
+                    "local type B = {tag: \"b\", y: string}",
+                    "local type C = {tag: \"c\", z: string}",
                     "local type U = A | B | C",
                     "local function f(u: U): string",
                     "    local tag = u.tag",
-                    "    if tag == 'a' then",
+                    "    if tag == \"a\" then",
                     "        return u.x",
-                    "    elseif tag == 'b' then",
+                    "    elseif tag == \"b\" then",
                     "        return u.y",
                     "    end",
                     "    return u.z",
@@ -740,12 +740,12 @@ function M.orUnionsWhatBothSidesProve()
         diagsOf(
             table.concat(
                 {
-                    "local type A = {tag: 'a', both: string}",
-                    "local type B = {tag: 'b', both: string}",
-                    "local type C = {tag: 'c', only: string}",
+                    "local type A = {tag: \"a\", both: string}",
+                    "local type B = {tag: \"b\", both: string}",
+                    "local type C = {tag: \"c\", only: string}",
                     "local type U = A | B | C",
                     "local function f(u: U): string",
-                    "    if u.tag == 'a' or u.tag == 'b' then",
+                    "    if u.tag == \"a\" or u.tag == \"b\" then",
                     "        return u.both",
                     "    end",
                     "    return u.only",
@@ -982,7 +982,7 @@ function M.methodsAreHoisted()
                     "    n: integer",
                     "end",
                     "function W:a(): integer",
-                    "    return self:b('no')",
+                    "    return self:b(\"no\")",
                     "end",
                     "function W:b(x: integer): integer",
                     "    return x",
@@ -1025,7 +1025,7 @@ function M.moduleFunctionsAreHoisted()
                 {
                     "local m = {}",
                     "function m.first(): integer",
-                    "    return m.second('wrong')",
+                    "    return m.second(\"wrong\")",
                     "end",
                     "function m.second(value: integer): integer",
                     "    return value",
@@ -1044,7 +1044,7 @@ function M.moduleFunctionsAreHoisted()
         diagsOf(
             table.concat(
                 {
-                    "local T = require('nupp.compiler.types')",
+                    "local T = require(\"nupp.compiler.types\")",
                     "local type Type = T.Type",
                     "local m = {}",
                     "function m.first(value: Type): Type",
@@ -1067,7 +1067,7 @@ function M.moduleFunctionsAreHoisted()
                     "local m = {}",
                     "if true then",
                     "    function m.first(): integer",
-                    "        return m.second('wrong')",
+                    "        return m.second(\"wrong\")",
                     "    end",
                     "    function m.second(value: integer): integer",
                     "        return value",
@@ -1108,21 +1108,21 @@ end
 -- that dispatches on `kind` is checked against the vocabulary rather than
 -- trusted with it: reading a field belonging to another kind is an error.
 function M.perKindNodesAreADiscriminatedUnion()
-    local cstModule = "local cst = require('nupp.compiler.syntax.cst')\n"
+    local cstModule = "local cst = require(\"nupp.compiler.syntax.cst\")\n"
     testAssert.eq(
         diagsOf(
             cstModule .. table.concat(
                 {
                     "local function describe(n: cst.Node): string",
                     "    local kind = n.kind",
-                    "    if kind == 'binop' then",
+                    "    if kind == \"binop\" then",
                     "        local op = n.op",
-                    "        return op and op.text or '?'",
-                    "    elseif kind == 'name' then",
+                    "        return op and op.text or \"?\"",
+                    "    elseif kind == \"name\" then",
                     "        local token = n.token",
-                    "        return token and token.text or '?'",
+                    "        return token and token.text or \"?\"",
                     "    end",
-                    "    return '?'",
+                    "    return \"?\"",
                     "end",
                 },
                 "\n"
@@ -1137,10 +1137,10 @@ function M.perKindNodesAreADiscriminatedUnion()
             cstModule .. table.concat(
                 {
                     "local function describe(n: cst.Node): string",
-                    "    if n.kind == 'name' then",
-                    "        return n.lhs and 'x' or 'y'",
+                    "    if n.kind == \"name\" then",
+                    "        return n.lhs and \"x\" or \"y\"",
                     "    end",
-                    "    return '?'",
+                    "    return \"?\"",
                     "end",
                 },
                 "\n"

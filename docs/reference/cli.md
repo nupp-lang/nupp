@@ -1114,13 +1114,13 @@ The text table has no code column; `--json` includes `code`, `default`, and
 
 ```text [nupp lints]
 lint                            category     level    summary
-customary-operator              style        warning  a customary operator where Lua has a word
 deprecated                      suspicious   warning  use of an API marked deprecated
 discarded-result                suspicious   warning  a call with nothing to do but return has its result dropped
 else-if                         style        warning  a conditional chain written as separate ifs
 erased-projection               suspicious   warning  an associated type was erased because inference did not reach its head
 exhaustiveness                  correctness  warning  a dispatch leaves members of a closed set unhandled
 exit-suffix-binding             suspicious   warning  a binding list takes more than one value from an exit suffix
+false-default                   correctness  error    an or selection that replaces an explicit false along with nil
 inline-module-path              style        warning  a project module reached by its full path instead of an import
 missing-require                 correctness  error    a project module is used without being required
 one-growable-arena              suspicious   warning  a function opens more than one growable arena
@@ -1249,10 +1249,10 @@ Options:
 ```text [nupp explain NUPP2119]
 NUPP2119  A declaration does not say where it lives
 
-A declaration is file-local (`local`), a member of a table (`record m.R`), or a
-project global (`global`). Plain Lua would have made it a global silently; Nupp
-asks instead, because a name that means one thing here and another elsewhere is
-worth one word to prevent.
+A declaration is file-local (`local`), exported from its module (`export`), or
+a member of a table (`record m.R`). Plain Lua would have made it a global
+silently; Nupp asks instead, because a name that means one thing here and
+another elsewhere is worth one word to prevent.
 
 Reports it:
 

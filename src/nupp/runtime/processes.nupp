@@ -255,7 +255,7 @@ end
 
 export function shellCommand(command: string): ({string}, string, boolean)
     if WINDOWS then
-        return {"cmd.exe", "/D", "/S", "/C", '"' .. command .. '"'}, "cmd.exe", true
+        return {"cmd.exe", "/D", "/S", "/C", "\"" .. command .. "\""}, "cmd.exe", true
     end
 
     return {"sh", "-c", command}, SHELL, false

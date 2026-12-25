@@ -139,7 +139,7 @@ end
 local function stringValue(n: any): string
     assert(n.kind == "string", "cemit: string literal expected")
     local quoted = n.token.text as string
-    local body = quoted:match('^"(.*)"$') or quoted:match("^'(.*)'$")
+    local body = quoted:match("^\"(.*)\"$") or quoted:match("^'(.*)'$")
 
     return assert(body, "cemit: simple string literal expected") as string
 end
@@ -280,11 +280,11 @@ local function fieldAccess(w: any, n: any, name: string): any
     if wanted == nil or #a < 2 then
         return nil
     end
-    local struct, field = fieldOffsetOf(w, a[2])
-    if struct == nil or field == nil or struct.tag ~= "nominal" or struct.byname == nil then
+    local structure, field = fieldOffsetOf(w, a[2])
+    if structure == nil or field == nil or structure.tag ~= "nominal" or structure.byname == nil then
         return nil
     end
-    local ft = types.fieldType(struct, field as string)
+    local ft = types.fieldType(structure, field as string)
     if ft == nil then
         return nil
     end
@@ -292,7 +292,7 @@ local function fieldAccess(w: any, n: any, name: string): any
     if wanted == "*" and fc:sub(-1) ~= "*" or wanted ~= "*" and fc ~= wanted then
         return nil
     end
-    local cname = types.structName(w.state, struct)
+    local cname = types.structName(w.state, structure)
     w.module.usesStructs[cname] = true
     if name:sub(1, 5) == "store" then
         local values = operands(w, {a[1], a[3]})
@@ -326,8 +326,8 @@ local function castTo(ctypeText: string): function(any, any, any): any
 end
 
 INTRINSIC.fieldOffset = function(w: any, n: any, a: any): any
-    local struct, field = fieldOffsetOf(w, n)
-    local cname = types.ctype(w.state, struct)
+    local structure, field = fieldOffsetOf(w, n)
+    local cname = types.ctype(w.state, structure)
     w.module.usesStructs[cname] = true
     return E("offsetof(" .. cname .. ", " .. names.field(field as string) .. ")")
 end

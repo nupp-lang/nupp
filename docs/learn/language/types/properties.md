@@ -41,10 +41,10 @@ supplies it:
 ```nupp:fragment
 local input: {
     @readonly value: string
-} = Cell{value = "ready"}
+} = Cell({value = "ready"})
 local output: {
     @writeonly value: string | integer
-} = Cell{value = "ready"}
+} = Cell({value = "ready"})
 ```
 
 The two declarations name one runtime property. They may use different types:

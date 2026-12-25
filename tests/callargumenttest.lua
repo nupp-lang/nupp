@@ -14,15 +14,15 @@ local function checked(source, moduleName)
         source
         or [[
 module nupp.core.callarguments
-const host = require('nupp.runtime.hostcalls')
+const host = require("nupp.runtime.hostcalls")
 local function failure(self: any, value: any): nil
-    host.argerror(2, '?', 'invalid format', 2)
+    host.argerror(2, "?", "invalid format", 2)
 end
 local box = {read = failure}
 local reader = box.read
-box:read('x')
-reader(box, 'x')
-pcall(reader, box, 'x')
+box:read("x")
+reader(box, "x")
+pcall(reader, box, "x")
 export = nil
 ]],
         path
@@ -208,8 +208,8 @@ local function forwardingSource(name, member)
     return (
         [[
 module %s
-const host = require('nupp.runtime.hostcalls')
-local original: any = rawget(_G, 'io')
+const host = require("nupp.runtime.hostcalls")
+local original: any = rawget(_G, "io")
 local luaRead = original.%s
 local processInput: any = nil
 local function readFile(...: any): ...any
@@ -219,9 +219,9 @@ local function readFile(...: any): ...any
     return luaRead(...)
 end
 local function failure(): nil
-    host.argerror(1, 'io.read', 'invalid format', 2)
+    host.argerror(1, "io.read", "invalid format", 2)
 end
-readFile('x')
+readFile("x")
 failure()
 export = nil
 ]]
@@ -298,14 +298,14 @@ function M.checkedStandardOsBindingForwardsOnlyItsIssuedHostCall()
     local input = checked(
         [[
 module nupp.runtime.standardos
-const host = require('nupp.runtime.hostcalls')
-local original: any = rawget(_G, 'os')
+const host = require("nupp.runtime.hostcalls")
+local original: any = rawget(_G, "os")
 local luaRemove = original.remove
 export function remove(value: any): ...any
     return luaRemove(value)
 end
 local function failure(): nil
-    host.argerror(1, 'os.remove', 'invalid argument', 2)
+    host.argerror(1, "os.remove", "invalid argument", 2)
 end
 remove(false)
 failure()

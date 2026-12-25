@@ -31,8 +31,8 @@ for _, bytes in ipairs({
     "<x></y>",
     "<x/><y/>",
     "<p:x/>",
-    '<x a="1" a="2"/>',
-    '<x xmlns:p="u" xmlns:q="u" p:a="1" q:a="2"/>',
+    "<x a=\"1\" a=\"2\"/>",
+    "<x xmlns:p=\"u\" xmlns:q=\"u\" p:a=\"1\" q:a=\"2\"/>",
     "<!DOCTYPE x><x/>",
     "<x>&unknown;</x>"
 }) do

@@ -1,0 +1,165 @@
+--[[
+The `false-default` lint: an `or` or `and`-`or` selection that silently turns an
+explicit `false` into something else.
+
+`and` and `or` select one of their operands, as in Lua, and most uses of that are
+exactly what they look like. Two shapes are not:
+
+- `x or d` where `x` may be `false` or `nil` and `d` can be neither. The author
+  wanted a default for a missing value, and an explicit `false` is replaced too:
+  `enabled or true` is never `false`. `x ?? d` replaces only `nil`.
+- `c and x or y` where `x` may be `false` and `y` cannot be. When `c` holds and
+  `x` is `false`, the result is `y`. `c ? x : y` selects `x`.
+
+Where the right side may itself be falsy, the expression is either boolean logic or
+replaces one falsy value with another, and neither loses the answer, so it is not
+reported.
+
+A condition only asks whether the result is truthy, which neither shape changes, so
+one is never reported. Writing `(c and x) or y` says the grouping is meant, and is
+not reported either.
+
+Candidates are registered as the walk infers each operator, while the statement's
+`@allow` is still in scope, and judged at the end of the file, once the walk over
+the whole tree has said which expressions are conditions.
+]]
+module nupp.compiler.check.falsedefault
+
+local cst = require("nupp.compiler.syntax.cst")
+local state = require("nupp.compiler.check.state")
+local T = require("nupp.compiler.types")
+local narrowing = require("nupp.compiler.types.narrowing")
+local relations = require("nupp.compiler.types.relations")
+
+const LINT = "false-default"
+
+export type Ops = {
+    @readonly selection: function(any, any, any),
+    @readonly sweep: function(any)
+}
+
+local FALSE_T = T.literal(false, T.boolean)
+
+-- Whether a value of `t` may be `false`. `any` says nothing either way, so it is not
+-- reported: the lint is about what the types prove.
+local function mayBeFalse(t: any): boolean
+    return t ~= nil and t ~= T.any and relations.isA(FALSE_T, t)
+end
+
+local function mayBeNil(t: any): boolean
+    return t ~= nil and (t == T.nil_ or t.tag == "union" and t.hasNil == true)
+end
+
+-- Whether `t` is known to be truthy, so `x or d` can never produce a falsy value.
+local function alwaysTruthy(t: any): boolean
+    if t == nil or t == T.any then
+        return false
+    end
+    local _, falsy = narrowing.truthiness(t)
+
+    return falsy == nil or falsy == T.never
+end
+
+local function isOperator(node: any, op: string): boolean
+    return node ~= nil and node.kind == "binop" and node.op ~= nil and node.op.kind == op
+end
+
+export function install(c: state.Checker): Ops
+    local ops = {}
+    local candidates: {any} = {}
+
+    --- Registers an `or` once both of its operands have been inferred.
+    ---
+    --- @param node the `or` expression
+    --- @param lt the type of its left operand
+    --- @param rt the type of its right operand
+    function ops.selection(node: any, lt: any, rt: any)
+        if c.suppressed(LINT) then
+            return
+        end
+        local lhs = node.lhs
+        if isOperator(lhs, "and") then
+            local selected = lhs.rhs and lhs.rhs.inferredType or nil
+            if mayBeFalse(selected) and alwaysTruthy(rt) then
+                candidates[#candidates + 1] = {node = node, shape = "ternary"}
+            end
+        elseif not isOperator(lhs, "or") and mayBeFalse(lt) and mayBeNil(lt) and alwaysTruthy(rt) then
+            -- A chain `a and x or b and y or z` is a written-out ternary, and the
+            -- false its middle carries came from a test rather than from a value.
+            candidates[#candidates + 1] = {node = node, shape = "default"}
+        end
+    end
+
+    -- Marks every expression whose value is only tested for truthiness.
+    local function markConditions(root: any): {[any]: boolean}
+        local conditions: {[any]: boolean} = {}
+
+        local function testOnly(node: any)
+            if not node or cst.isToken(node) then
+                return
+            end
+            conditions[node] = true
+            if node.kind == "paren" then
+                testOnly(node.expr)
+            elseif isOperator(node, "and") or isOperator(node, "or") then
+                testOnly(node.lhs)
+                testOnly(node.rhs)
+            elseif node.kind == "unop" and node.op and node.op.kind == "not" then
+                testOnly(node.operand)
+            end
+        end
+
+        local function walk(node: any)
+            if not node or cst.isToken(node) then
+                return
+            end
+            if node.cond ~= nil then
+                testOnly(node.cond)
+            end
+            if node.kind == "unop" and node.op and node.op.kind == "not" then
+                testOnly(node.operand)
+            end
+            for _, child in ipairs(node) do
+                walk(child)
+            end
+        end
+
+        walk(root)
+
+        return conditions
+    end
+
+    --- Reports every candidate that is used as a value.
+    ---
+    --- @param root the file's tree
+    function ops.sweep(root: any)
+        if #candidates == 0 then
+            return
+        end
+        local conditions = markConditions(root)
+        for _, candidate in ipairs(candidates) do
+            local node = candidate.node
+            if not conditions[node] then
+                if candidate.shape == "default" then
+                    c.diag(
+                        LINT,
+                        node.op or node,
+                        "`or` replaces an explicit false as well as nil, so this is never false",
+                        nil,
+                        {help = "write ?? to replace only nil"}
+                    )
+                else
+                    c.diag(
+                        LINT,
+                        node.op or node,
+                        "`and` ... `or` selects the right side when the middle value is false",
+                        nil,
+                        {help = "write c ? x : y, or (c and x) or y when that is meant"}
+                    )
+                end
+            end
+        end
+    end
+
+    return ops as Ops
+end

@@ -88,7 +88,7 @@ return {
 ]],
         [
             "src/main.nupp"
-        ] = table.concat({"local lib = require('lib')", "local value: number = lib.answer()", "return value",}, "\n"),
+        ] = table.concat({"local lib = require(\"lib\")", "local value: number = lib.answer()", "return value",}, "\n"),
         ["src/lib.nupp"] = libV1,
     })
 
@@ -114,7 +114,10 @@ return {
     -- dependent's own bytes did not move.
     write(
         dir .. "/src/lib.nupp",
-        table.concat({"local function answer(): string", "   return 'one'", "end", "return { answer = answer }",}, "\n")
+        table.concat(
+            {"local function answer(): string", "   return \"one\"", "end", "return { answer = answer }",},
+            "\n"
+        )
     )
     local broken = {}
     assert(project.check(dir, {stats = broken, diagnostics = {}}) ~= 0, "a broken interface fails the check")
@@ -165,7 +168,7 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = table.concat({"local D = require('dep')", "@noalloc do D.work() end",}, "\n"),
+        ["src/main.nupp"] = table.concat({"local D = require(\"dep\")", "@noalloc do D.work() end",}, "\n"),
         ["src/dep.nupp"] = allocating,
     })
 
@@ -332,7 +335,7 @@ return {
 ]],
         [
             "src/main.nupp"
-        ] = table.concat({"local lib = require('lib')", "local value: number = lib.answer()", "return value",}, "\n"),
+        ] = table.concat({"local lib = require(\"lib\")", "local value: number = lib.answer()", "return value",}, "\n"),
         [
             "src/lib.nupp"
         ] = table.concat(
@@ -340,7 +343,7 @@ return {
             "\n"
         ),
         -- Nothing requires this one, and it is wrong.
-        ["src/loose.nupp"] = table.concat({"local loose = {}", "local x: number = 'text'", "return loose",}, "\n"),
+        ["src/loose.nupp"] = table.concat({"local loose = {}", "local x: number = \"text\"", "return loose",}, "\n"),
     })
 
     -- What the named file requires is checked, because the named file's answer
@@ -410,17 +413,17 @@ function M.checkOfACycleAnswersAlikeInEveryOrderAndFromTheCache()
             ["nupp.lua"] = 'return {include = {"src"}}\n',
             [
                 "src/calls.nupp"
-            ] = "module calls\nconst native = require('native')\nexport const MAX: integer = "
+            ] = "module calls\nconst native = require(\"native\")\nexport const MAX: integer = "
             .. limit
             .. "\nexport function omits(given: integer): boolean\n"
             .. "    return given > MAX and native.ready()\nend\n",
             [
                 "src/native.nupp"
-            ] = "module native\nconst graph = require('graph')\n"
+            ] = "module native\nconst graph = require(\"graph\")\n"
             .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
             [
                 "src/graph.nupp"
-            ] = "module graph\nconst calls = require('calls')\nexport const MAX = calls.MAX\n"
+            ] = "module graph\nconst calls = require(\"calls\")\nexport const MAX = calls.MAX\n"
             .. "export function limit(): integer\n    return MAX\nend\n",
         }
     end
@@ -534,14 +537,14 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]],
-        ["src/main.nupp"] = "local reader = require('reader')\nreturn reader.value()\n",
+        ["src/main.nupp"] = "local reader = require(\"reader\")\nreturn reader.value()\n",
         [
             "src/reader.nupp"
         ] = table.concat(
             {
                 "module reader",
                 "",
-                "local provider = require('provider')",
+                "local provider = require(\"provider\")",
                 "",
                 "export function value(): integer",
                 "    return provider.point().x",
@@ -577,14 +580,14 @@ return {
    build = {outDir = "out", entries = {"main"}},
 }
 ]]
-    files["src/main.nupp"] = "local reader = require('reader')\nreturn reader.value()\n"
+    files["src/main.nupp"] = "local reader = require(\"reader\")\nreturn reader.value()\n"
     files[
         "src/reader.nupp"
     ] = table.concat(
         {
             "module reader",
             "",
-            "local provider = require('provider')",
+            "local provider = require(\"provider\")",
             "",
             "export function value(): integer",
             "    return " .. read,
@@ -654,7 +657,7 @@ function M.aFieldRenameTwoRecordsDownRechecksTheModuleThatReadsIt()
             {
                 "module provider",
                 "",
-                "local shapes = require('shapes')",
+                "local shapes = require(\"shapes\")",
                 "",
                 "export record Holder",
                 "    p: shapes.Point",
@@ -717,7 +720,7 @@ function M.aReturnOfAnotherModulesSameNamedRecordRechecksTheReader()
             {
                 "module provider",
                 "",
-                "local " .. from .. " = require('" .. from .. "')",
+                "local " .. from .. " = require(\"" .. from .. "\")",
                 "",
                 "export function point(): " .. from .. ".Point",
                 "    return " .. from .. ".Point(" .. fields .. ")",
@@ -745,7 +748,7 @@ function M.aHeldRecordOfAnotherModulesSameNamedRecordRechecksTheReader()
             {
                 "module provider",
                 "",
-                "local " .. from .. " = require('" .. from .. "')",
+                "local " .. from .. " = require(\"" .. from .. "\")",
                 "",
                 "export record Holder",
                 "    p: " .. from .. ".Point",

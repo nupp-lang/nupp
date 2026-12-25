@@ -124,37 +124,26 @@ propagates through resolved calls and across module boundaries, so a caller that
 needs uninterrupted control gets it without annotating every function on the
 path.
 
-### Non-suspending regions
+### Non-suspending functions
 
-`@nosuspend do` requires every call inside the region to prove that it cannot
-suspend:
+`@nosuspend` on a function requires every call in its body to prove that it
+cannot suspend:
 
 ```nupp
+@nosuspend
 local function commit(write: @nosuspend function(): nil): nil
-    @nosuspend do
-        write()
-    end
+    write()
 end
 
 print(commit)
 ```
 
-The region is lexical, static, and erased. It adds no runtime lock. An
+The check is lexical, static, and erased. It adds no runtime lock. An
 unresolved call is refused too, because the checker cannot prove the guarantee
-for a callee it cannot follow.
+for a callee it cannot follow. The annotation also sets the guarantee on the
+function's type, so the function fits a `@nosuspend function(...)` slot.
 
-The annotation also attaches to a loop. It covers the header, implicit
-iterator calls, body, and cleanup inside the loop:
-
-```nupp
-local total = 0
-@nosuspend for index = 1, 3 do
-    total = total + index
-end
-print(total)
-```
-
-This call path reaches `coroutine.yield`, so the region is reported, and the
+This call path reaches `coroutine.yield`, so the function is reported, and the
 report names the path from the call to the suspension:
 
 ```nupp:refused [pause.nupp]
@@ -162,7 +151,8 @@ local function pause(): nil
     coroutine.yield()
 end
 
-@nosuspend do
+@nosuspend
+local function tick(): nil
     pause()
 end
 ```
@@ -170,6 +160,9 @@ end
 ```text [nupp check pause.nupp]
 error: NUPP2701: `pause` may suspend, and this region forbids suspending
 ```
+
+`@nosuspend do ... end` and `@nosuspend` on a loop check the same thing for a
+block. They are being retired in favor of the function form.
 
 A cleanup running at a scope boundary is held to the same rule, because an
 obligation is being discharged there and the discharge cannot be left half done.
@@ -182,10 +175,9 @@ not visible:
 ```nupp
 local type Reporter = @nosuspend function(message: string): nil
 
+@nosuspend
 local function publish(report: Reporter): nil
-    @nosuspend do
-        report("committed")
-    end
+    report("committed")
 end
 
 print(publish)

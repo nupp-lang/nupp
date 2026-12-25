@@ -90,7 +90,7 @@ function M.check(c, ctx)
     end
     notes[#notes + 1] = #cases .. " new cases: " .. table.concat(cases, ", ")
 
-    return {notRun = "CI's Test strength job runs the new cases on the base", notes = notes}
+    return {notRun = "scripts/test-strength runs the new cases on the base by hand", notes = notes}
 end
 
 --- The diff coverage row, which waits on coverage of Nupp's own sources.

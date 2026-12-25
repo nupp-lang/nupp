@@ -6,21 +6,24 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local HERE = require("helpers.paths").tests
 local ROOT = HERE .. "/.."
 
-local function parseExpr(src)
-    local result = parser.parse("return " .. src)
+-- A .lua name keeps the Lua grammar the .nupp rules tighten [CS-27].
+local LUA = "legacy.lua"
+
+local function parseExpr(src, filename)
+    local result = parser.parse("return " .. src, filename)
     local ret = result.root.blocks[1].stats[1]
     return ret.exprs[1], result.errors
 end
 
 -- Dumps the expression parse of `src` and asserts it parsed without errors.
-local function exprDump(src)
-    local e, errors = parseExpr(src)
+local function exprDump(src, filename)
+    local e, errors = parseExpr(src, filename)
     testAssert.eq(#errors, 0, "unexpected parse errors for " .. src)
     return cst.dump(e)
 end
 
-local function assertRoundtrip(src)
-    local result = parser.parse(src)
+local function assertRoundtrip(src, filename)
+    local result = parser.parse(src, filename)
     testAssert.eq(cst.textOf(result.root), src, "round-trip failed for " .. ("%q"):format(src))
     return result
 end
@@ -40,6 +43,22 @@ local function applyFix(source, fix)
     return source
 end
 
+-- Asserts that a .nupp file refuses `src` with a message containing `want`, and
+-- that the same text still parses as Lua.
+local function refused(src, want)
+    local result = parser.parse(src, "tight.nupp")
+    local found = false
+    for _, e in ipairs(result.errors) do
+        found = found or (e.msg .. " " .. (e.help or "")):find(want, 1, true) ~= nil
+    end
+    assert(found, src .. ": " .. (result.errors[1] and result.errors[1].msg or "no error"))
+    testAssert.eq(cst.textOf(result.root), src, "refused text still round-trips")
+    local lua = parser.parse(src, LUA)
+    testAssert.eq(#lua.errors, 0, src .. " as Lua: " .. (lua.errors[1] and lua.errors[1].msg or ""))
+
+    return result
+end
+
 local M = {}
 
 function M.protocolClausesBeforeResultsKeepTheExistingPacks()
@@ -48,7 +67,7 @@ function M.protocolClausesBeforeResultsKeepTheExistingPacks()
             .. signature
             .. "\nlocal function worker"
             .. signature
-            .. " return 'done' end"
+            .. " return \"done\" end"
         local result = assertRoundtrip(source)
         testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
         local stats = result.root.blocks[1].stats
@@ -63,10 +82,10 @@ end
 function M.protocolClausesAfterResultsHaveMachineApplicableFixes()
     for _, source in ipairs({
         "local type Producer = function(number): string yields(number, string) resumes(boolean)",
-        "local function worker(start: number): string yields(number) resumes(boolean) return 'done' end",
-        "local callback = function(): string yields(number) resumes(boolean) return 'done' end",
+        "local function worker(start: number): string yields(number) resumes(boolean) return \"done\" end",
+        "local callback = function(): string yields(number) resumes(boolean) return \"done\" end",
         "local record Feed function next(self): boolean yields() resumes(number) return true end end",
-        "local function worker(): string borrows(state) yields(number) resumes(boolean) return 'done' end",
+        "local function worker(): string borrows(state) yields(number) resumes(boolean) return \"done\" end",
     }) do
         local result = assertRoundtrip(source)
         local diagnostic
@@ -87,7 +106,7 @@ end
 
 function M.protocolClausesBeforeResultsParseLiteralsAndMethods()
     local source = [[
-local callback = function(start: number) yields(number) resumes(boolean): string return 'done' end
+local callback = function(start: number) yields(number) resumes(boolean): string return "done" end
 local record Feed
     next: function(self) yields() resumes(number): boolean
 end
@@ -110,9 +129,9 @@ end
 
 function M.protocolClausesStillRequireResumesAndRefuseDuplicates()
     for _, source in ipairs({
-        "local function f() yields(number): string return 'done' end",
+        "local function f() yields(number): string return \"done\" end",
         "local type F = function() yields(number): string",
-        "local function f() yields() resumes(): string yields() resumes() return 'done' end",
+        "local function f() yields() resumes(): string yields() resumes() return \"done\" end",
         "local type F = function() yields() resumes(): string yields() resumes()",
     }) do
         local result = assertRoundtrip(source)
@@ -124,9 +143,9 @@ function M.switchExpressionsUseDoBoundary()
     local src = table.concat(
         {
             "local label = switch status do",
-            "   case 200 -> 'ok'",
-            "   case 301, 302 -> 'redirect'",
-            "   else -> 'other'",
+            "   case 200 -> \"ok\"",
+            "   case 301, 302 -> \"redirect\"",
+            "   else -> \"other\"",
             "end",
             "local area = switch shape do",
             "   case is Circle as circle {radius, name as label} -> do",
@@ -173,7 +192,7 @@ function M.switchAndYieldRemainContextual()
         },
         "\n"
     )
-    local result = assertRoundtrip(src)
+    local result = assertRoundtrip(src, LUA)
     testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "")
     local stats = result.root.blocks[1].stats
     testAssert.eq(stats[3].exprs[1].kind, "call")
@@ -185,6 +204,12 @@ function M.switchAndYieldRemainContextual()
     testAssert.eq(body[2].kind, "callStmt")
     testAssert.eq(body[3].kind, "callStmt")
     testAssert.eq(body[5].kind, "yieldStmt")
+    -- A .nupp file reserves `switch`, and its `yield` takes a table or string
+    -- as the value it yields.
+    refused("local switch = 1", "reserved")
+    local tight = parser.parse("local g = switch 1 do else -> do\n   yield {1}\nend end", "tight.nupp")
+    testAssert.eq(#tight.errors, 0, tight.errors[1] and tight.errors[1].msg or "")
+    testAssert.eq(tight.root.blocks[1].stats[1].exprs[1].elseCase.expr.body.stats[1].kind, "yieldStmt")
 end
 
 function M.sealedInterfaceModifier()
@@ -192,7 +217,6 @@ function M.sealedInterfaceModifier()
         {
             "sealed interface exported.Token end",
             "local sealed interface LocalToken end",
-            "global sealed interface GlobalToken end",
             "local interface Outer",
             "   sealed interface NestedToken end",
             "end",
@@ -205,31 +229,34 @@ function M.sealedInterfaceModifier()
     testAssert.eq(stats[1].sealedTok.text, "sealed")
     testAssert.eq(stats[2].visibility, "local")
     testAssert.eq(stats[2].sealedTok.text, "sealed")
-    testAssert.eq(stats[3].visibility, "global")
-    testAssert.eq(stats[3].sealedTok.text, "sealed")
-    testAssert.eq(stats[4].entries[1].sealedTok.text, "sealed")
+    testAssert.eq(stats[3].entries[1].sealedTok.text, "sealed")
 
     local invalid = parser.parse("local sealed record Token end")
     testAssert.eq(#invalid.errors, 1, "sealed record error")
     testAssert.eq(invalid.errors[1].code, "NUPP1002")
 end
 
--- `sealed` is contextual, as `record` and `type` are: it modifies a declaration only
--- where one follows, and is an ordinary name everywhere else, in plain Lua and in
--- Nupp alike. Level 0 reserves no identifier level 1 did not inherit from Lua.
+-- In a .lua file `sealed` is contextual, as `record` and `type` are: it modifies a
+-- declaration only where one follows, and is an ordinary name everywhere else. A
+-- .nupp file reserves it [CS-27], except as a bracketed key.
 function M.sealedIsAnOrdinaryNameOutsideADeclaration()
     local sources = {
         "local sealed = 1\nprint(sealed)",
         "local t = {sealed = 1}\nt.sealed = 2\nprint(t.sealed, t:sealed())",
         "local function sealed(sealed) return sealed end\nsealed = nil",
     }
-    for _, filename in ipairs({"plain.lua", "typed.nupp"}) do
+    for _, filename in ipairs({"plain.lua"}) do
         for _, src in ipairs(sources) do
             local result = parser.parse(src, filename)
             testAssert.eq(#result.errors, 0, filename .. ": " .. (result.errors[1] and result.errors[1].msg or ""))
             testAssert.eq(cst.textOf(result.root), src)
         end
     end
+    for _, src in ipairs(sources) do
+        refused(src, "reserved")
+    end
+    local bracketed = parser.parse('local t = {["sealed"] = 1}\nprint(t["sealed"])', "typed.nupp")
+    testAssert.eq(#bracketed.errors, 0, bracketed.errors[1] and bracketed.errors[1].msg or "")
 end
 
 function M.cdefUnionAndBitfieldRoundtrip()
@@ -398,7 +425,7 @@ end
 function M.precedenceArithmetic()
     testAssert.eq(exprDump("1 + 2 * 3"), "(binop (number 1) + (binop (number 2) * (number 3)))")
     testAssert.eq(exprDump("-x^2"), "(unop - (binop (name x) ^ (number 2)))")
-    testAssert.eq(exprDump("not a == b"), "(binop (unop not (name a)) == (name b))")
+    testAssert.eq(exprDump("(not a) == b"), "(binop (paren ( (unop not (name a)) )) == (name b))")
     -- A unary operator binds tighter than every binary one but `^`.
     testAssert.eq(exprDump("-a + b"), "(binop (unop - (name a)) + (name b))")
     testAssert.eq(exprDump("-a * b"), "(binop (unop - (name a)) * (name b))")
@@ -416,19 +443,28 @@ end
 function M.customaryOperators()
     -- The customary spellings parse to the classic nodes, at the classic
     -- precedence, so only the token text records which form was written.
-    testAssert.eq(exprDump("a && b || c"), "(binop (binop (name a) && (name b)) || (name c))")
+    testAssert.eq(exprDump("a && b || c", LUA), "(binop (binop (name a) && (name b)) || (name c))")
     testAssert.eq(exprDump("a and b or c"), "(binop (binop (name a) and (name b)) or (name c))")
-    testAssert.eq(exprDump("!a != b"), "(binop (unop ! (name a)) != (name b))")
-    assertRoundtrip("x = a && !b || c != d")
+    testAssert.eq(exprDump("!a != b", LUA), "(binop (unop ! (name a)) != (name b))")
+    assertRoundtrip("x = a && !b || c != d", LUA)
+    -- A .nupp file spells each one way, and the fix writes the word.
+    for written, classic in pairs({["&&"] = "and", ["||"] = "or", ["!="] = "~="}) do
+        local result = refused("x = a " .. written .. " b", "is written '" .. classic .. "'")
+        testAssert.eq(applyFix("x = a " .. written .. " b", result.errors[1].fixes[1]), "x = a " .. classic .. " b")
+    end
+    refused("x = !a", "'!' is written 'not'")
+    testAssert.eq(#parser.parse("f(|| -> 1)", "tight.nupp").errors, 0, "|| still opens a short function")
 end
 
 function M.shortFunctions()
     testAssert.eq(exprDump("|a, b| -> a + b"), "(shortfn | (param a) , (param b) | -> (binop (name a) + (name b)))")
-    testAssert.eq(exprDump("x -> x * 2"), "(shortfn (param x) -> (binop (name x) * (number 2)))")
+    testAssert.eq(exprDump("x -> x * 2", LUA), "(shortfn (param x) -> (binop (name x) * (number 2)))")
+    local bare = refused("f(x -> x)", "between pipes")
+    testAssert.eq(applyFix("f(x -> x)", bare.errors[1].fixes[1]), "f(|x| -> x)")
     -- `||` is one token; operand position is what makes it an empty list
     -- rather than `or`.
     testAssert.eq(exprDump("|| -> true"), "(shortfn || -> (trueExpr true))")
-    testAssert.eq(exprDump("a || || -> true"), "(binop (name a) || (shortfn || -> (trueExpr true)))")
+    testAssert.eq(exprDump("a || || -> true", LUA), "(binop (name a) || (shortfn || -> (trueExpr true)))")
     assertRoundtrip("local f = || -> true")
     assertRoundtrip("f(|| -> 1)")
     assertRoundtrip("local t = {|| -> 1}")
@@ -438,9 +474,12 @@ function M.shortFunctions()
         "(shortfn | (param a) | -> do (block (returnStmt return (name a))) end)"
     )
     -- as a call argument, the body stops at the argument comma
-    testAssert.eq(exprDump("f(x -> x, 1)"), "(call (name f) (args ( (shortfn (param x) -> (name x)) , (number 1) )))")
+    testAssert.eq(
+        exprDump("f(|x| -> x, 1)"),
+        "(call (name f) (args ( (shortfn | (param x) | -> (name x)) , (number 1) )))"
+    )
     -- nested/curried
-    testAssert.eq(exprDump("a -> b -> a"), "(shortfn (param a) -> (shortfn (param b) -> (name a)))")
+    testAssert.eq(exprDump("|a| -> |b| -> a"), "(shortfn | (param a) | -> (shortfn | (param b) | -> (name a)))")
     -- '|' is still bitwise-or in operator position
     testAssert.eq(exprDump("a | b"), "(binop (name a) | (name b))")
     testAssert.eq(exprDump("|...args| -> args.n"), "(shortfn | (param ... args) | -> (dotIndex (name args) . n))")
@@ -458,7 +497,23 @@ function M.namedVarargs()
     assert(#spaced.errors > 0, "named vararg must be contiguous")
 end
 
+-- The .nupp rules a .lua file is not held to [CS-27].
+function M.nuppFilesTightenTheLuaGrammar()
+    local quoted = refused("local s = 'it'", "double quotes")
+    testAssert.eq(applyFix("local s = 'it'", quoted.errors[1].fixes[1]), 'local s = "it"')
+    for _, word in ipairs({"continue", "export", "global", "interface", "sealed", "struct", "switch"}) do
+        refused("local t = {}\nt." .. word .. " = 1", word == "global" and "was removed" or "reserved")
+    end
+    local global = parser.parse("global record Shared end", "tight.nupp")
+    testAssert.eq(global.errors[1].msg, "'global' declarations were removed")
+    testAssert.eq(global.root.blocks[1].stats[1].visibility, "local", "and the declaration reads as a local one")
+    -- `record`, `type`, `new` and `match` stay contextual.
+    local contextual = parser.parse("local record, type, new, match = 1, 2, 3, 4", "tight.nupp")
+    testAssert.eq(#contextual.errors, 0, contextual.errors[1] and contextual.errors[1].msg or "")
+end
+
 function M.continueStatements()
+    -- In a .lua file `continue` is also a name; a .nupp file reserves it.
     local result = assertRoundtrip(
         table.concat(
             {
@@ -469,9 +524,16 @@ function M.continueStatements()
                 "repeat continue until true",
             },
             "\n"
-        )
+        ),
+        LUA
     )
     testAssert.eq(#result.errors, 0, "valid continue forms should parse")
+    local tight = parser.parse(
+        "for i = 1, 2 do if i > 1 then continue end end\nrepeat continue until true",
+        "tight.nupp"
+    )
+    testAssert.eq(#tight.errors, 0, tight.errors[1] and tight.errors[1].msg or "")
+    refused("local continue = 1", "reserved")
 
     local outside = assertRoundtrip("continue")
     testAssert.eq(outside.errors[1].msg, "no loop to continue")
@@ -595,13 +657,16 @@ function M.safeNavigation()
     testAssert.eq(exprDump("t?.[k]"), "(safeBracket (name t) ?. [ (name k) ])")
     testAssert.eq(exprDump("f?.(x)"), "(safeCall (name f) ?. (args ( (name x) )))")
     -- call sugar takes the operator too
-    testAssert.eq(exprDump('f?."lit"'), '(safeCall (name f) ?. (args "lit"))')
-    testAssert.eq(exprDump("f?.{1}"), "(safeCall (name f) ?. (args (tableExpr { (fieldItem (number 1)) })))")
+    testAssert.eq(exprDump('f?."lit"', LUA), '(safeCall (name f) ?. (args "lit"))')
+    testAssert.eq(exprDump("f?.{1}", LUA), "(safeCall (name f) ?. (args (tableExpr { (fieldItem (number 1)) })))")
     -- a method call carries a check on the receiver, on the method, or both
     testAssert.eq(exprDump("o?.:m(x)"), "(methodCall (name o) ?. : m (args ( (name x) )))")
-    testAssert.eq(exprDump("o:m?.(x)"), "(methodCall (name o) : m ?. (args ( (name x) )))")
-    testAssert.eq(exprDump("o?.:m?.(x)"), "(methodCall (name o) ?. : m ?. (args ( (name x) )))")
-    assertRoundtrip("local v = a?.b?.[c]?.d?.:e?.()")
+    testAssert.eq(exprDump("o:m?.(x)", LUA), "(methodCall (name o) : m ?. (args ( (name x) )))")
+    testAssert.eq(exprDump("o?.:m?.(x)", LUA), "(methodCall (name o) ?. : m ?. (args ( (name x) )))")
+    assertRoundtrip("local v = a?.b?.[c]?.d?.:e?.()", LUA)
+    -- A .nupp method call does not test for its method.
+    local method = refused("o:m?.(x)", "does not test for the method")
+    testAssert.eq(applyFix("o:m?.(x)", method.errors[1].fixes[1]), "o:m(x)")
     -- assignment targets and compound assignment accept the operator
     assertRoundtrip("a?.b = 1")
     assertRoundtrip("a?.[k] = 1")
@@ -612,13 +677,15 @@ function M.compoundAssignment()
     local ops = {"+=", "-=", "*=", "/=", "//=", "%=", "&=", "|=", "~=", "<<=", ">>=", "~>>=", "..="}
     for _, op in ipairs(ops) do
         local src = ("x %s 1"):format(op)
-        local result = assertRoundtrip(src)
+        local result = assertRoundtrip(src, op == "~=" and LUA or nil)
         testAssert.eq(#result.errors, 0, "compound " .. op .. " must parse")
         testAssert.eq(result.root.blocks[1].stats[1].kind, "compoundAssign", op)
     end
     -- `~=` stays inequality in expression position; only a statement reads it
     -- as xor-assign, and Lua has no assignment expression to confuse the two.
     testAssert.eq(exprDump("a ~= b"), "(binop (name a) ~= (name b))")
+    -- A .nupp file reads `~=` as inequality only.
+    refused("x ~= 1", "xor-assign is written")
     -- `!=` spells inequality and nothing else, so it is not xor-assign even
     -- though it shares a token kind with the operator that is. LuaJIT refuses
     -- `a != b` as a statement; so does this.
@@ -644,14 +711,22 @@ function M.suffixesAndCalls()
         exprDump("a.b[c]:m(1)"),
         "(methodCall (bracketIndex (dotIndex (name a) . b) [ (name c) ]) " .. ": m (args ( (number 1) )))"
     )
-    testAssert.eq(exprDump('f"lit"'), '(call (name f) (args "lit"))')
-    testAssert.eq(exprDump("f{1}"), "(call (name f) (args (tableExpr { (fieldItem (number 1)) })))")
+    testAssert.eq(exprDump('f"lit"', LUA), '(call (name f) (args "lit"))')
+    testAssert.eq(exprDump("f{1}", LUA), "(call (name f) (args (tableExpr { (fieldItem (number 1)) })))")
+    -- A .nupp file parenthesizes every call, and its fix adds the parentheses.
+    local sugar = refused('f"lit"', "parentheses")
+    testAssert.eq(applyFix('f"lit"', sugar.errors[1].fixes[1]), 'f("lit")')
+    refused("f{1}", "parentheses")
+    -- A ( that starts a line starts a statement rather than calling the line above.
+    local split = parser.parse("local a = f\n(g)()", "tight.nupp")
+    testAssert.eq(#split.root.blocks[1].stats, 2, "the ( begins its own statement")
+    testAssert.eq(split.root.blocks[1].stats[1].exprs[1].kind, "name")
 end
 
 function M.statementForms()
     local src = table.concat(
         {
-            "local a, b = 1, 'two'",
+            "local a, b = 1, \"two\"",
             "a, t.x, t[k] = b, 2, 3",
             "function mod.sub:method(p, ...) return p end",
             "local function helper() end",
@@ -708,7 +783,7 @@ function M.constFieldDeclarations()
         {
             "local M = {}",
             "const M.bar = {const BAZ = 123}",
-            "const... M.settings = {name = 'nupp', nested = {count = 0}}",
+            "const... M.settings = {name = \"nupp\", nested = {count = 0}}",
             "return M",
         },
         "\n"
@@ -733,7 +808,6 @@ function M.comptimeTypeAliasesAreDeclarations()
         {
             "@comptime local type Field = {name: string, read: type?}",
             "@comptime type Shared = {@readonly value: type}",
-            "@comptime global type Global = {write: type?}",
             "@comptime export type Public = {name: string}",
         },
         "\n"
@@ -749,8 +823,7 @@ function M.comptimeTypeAliasesAreDeclarations()
     assert(stats[1].kind == "typeAlias" and stats[1].comptimeOnly)
     assert(stats[1].visibility == "local" and stats[1].comptimeTok.text == "comptime")
     assert(stats[2].kind == "typeAlias" and stats[2].visibility == "module")
-    assert(stats[3].kind == "typeAlias" and stats[3].visibility == "global")
-    assert(stats[4].kind == "exportStmt" and stats[4].stat.comptimeOnly)
+    assert(stats[3].kind == "exportStmt" and stats[3].stat.comptimeOnly)
 end
 
 function M.removedKeywordFormsAreNotMigrationGrammar()

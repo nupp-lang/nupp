@@ -1,0 +1,65 @@
+-- `for i in range(n)`: 0 to n - 1, as the plain counting loop.
+local test = require("assert")
+
+local M = {}
+
+local function counted(n: integer): string
+    local out: {string} = {}
+    for i in range(n) do
+        out[#out + 1] = tostring(i)
+    end
+
+    return table.concat(out, " ")
+end
+
+function M.countsFromZeroToOneLess(): nil
+    test.eq(counted(4), "0 1 2 3")
+    test.eq(counted(1), "0")
+    test.eq(counted(0), "")
+    test.eq(counted(-3), "")
+end
+
+function M.theCountIsReadOnce(): nil
+    local limit: integer = 3
+    local reads = 0
+
+    local function count(): integer
+        reads += 1
+        return limit
+    end
+
+    local steps: integer = 0
+    for _ in range(count()) do
+        limit = 10
+        steps += 1
+    end
+    test.eq(steps, 3)
+    test.eq(reads, 1)
+end
+
+function M.theVariableIsAFreshInteger(): nil
+    local kept: {function(): integer} = {}
+    for i in range(3) do
+        if i == 1 then
+            continue
+        end
+        kept[#kept + 1] = || -> i
+    end
+    test.eq(#kept, 2)
+    test.eq(kept[1](), 0)
+    test.eq(kept[2](), 2)
+end
+
+function M.aRangeInScopeIsUsedInstead(): nil
+    local function range(n: integer): (function(any, integer): integer?, nil, integer)
+        return |_: any, at: integer| -> at < n and at + 1 or nil, nil, 0
+    end
+
+    local total: integer = 0
+    for i in range(3) do
+        total += i
+    end
+    test.eq(total, 6)
+end
+
+return M

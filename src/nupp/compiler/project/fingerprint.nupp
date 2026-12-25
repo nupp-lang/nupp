@@ -449,7 +449,7 @@ local function requiredBy(text: string, path: string): {string}, boolean, {strin
     local lexer = require("nupp.compiler.syntax.lexer")
     -- This generated startup guard initializes a service; it is not an import
     -- from the compiler subsystem being fingerprinted. Authored imports remain.
-    local guard = 'if not package.loaded["debug.log"] then require("debug.log") end;'
+    local guard = "if not package.loaded[\"debug.log\"] then require(\"debug.log\") end;"
     local prelude = text:find("local __nupp=_G.nupp or ", 1, true)
     if prelude then
         local start = text:find(guard, prelude, true)

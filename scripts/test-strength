@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run each new test case on the base, for CI's Test strength job: a case
+# Run each new test case on the base, for scripts/author-checks' list: a case
 # that passes there tests nothing the change did. Run it in a checkout of
 # the base commit with the change's test files over the base's, after its
 # compiler is prepared.

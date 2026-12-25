@@ -1,36 +1,23 @@
 name: Compiler matrix
 
+# The nightly run: every suite on every platform, the self-hosting fixpoint,
+# the external corpus, the benchmark runner, the GPU adapters and the C proofs.
+# A pull request and the merge queue run only checks.yml, which builds nothing.
+#
+# It runs on main unless main has not moved since the last nightly run
+# finished. Start it by hand on any branch or tag, as before a release:
+#
+#   gh workflow run compiler.yml --ref BRANCH
+#
+# A scheduled run keeps one open issue, "Nightly failures", listing the jobs
+# that failed. A failure is a bug and blocks the next release.
 on:
-  # The trunks only. A task branch is tested through its pull request, once
-  # the PR is ready: a bare branch or a draft PR runs nothing, so a spec built
-  # on one draft PR pays for one run when it is marked ready, not one per push.
-  # Work on a draft runs the focused suites locally (AGENTS.md).
-  push:
-    branches:
-      - main
-      - core-dev
-    # A pre-release tag (`v0.0.15-vm.1`) names a commit its branch push already
-    # tested; running the matrix again over the same commit buys nothing.
-    tags:
-      - "*"
-      - "!v*-*"
-  # Every ready pull request, from this repository or a fork. `classify` and
-  # `required-ci` decline a draft, so marking one ready starts its first run.
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-  # A merge queue waits for `required-ci` on the commit it would land.
-  merge_group:
-    types: [checks_requested]
   workflow_dispatch:
     inputs:
       macos:
         description: Run the full macOS suite and cold bootstrap
         type: boolean
-        default: false
-  # The affected-surface classifier is deliberately conservative, but it is a
-  # judgement all the same. Run the whole matrix nightly whatever changed, so a
-  # gap in the classification is found by this backstop rather than by a user.
-  # A failure here is a bug and blocks the next release; it is not a warning.
+        default: true
   schedule:
     - cron: "0 7 * * *"
 
@@ -171,7 +158,20 @@ jobs:
       mini-macos: ${{ steps.mini-route.outputs.macos }}
     steps:
 
+      # Every job waits for this one. The fetch takes about ten seconds, but
+      # one took 566 (run 51830017871), so a slow one is stopped and tried
+      # again. The classifier needs the history: it looks for the merge base
+      # with each trunk and the trunk's last green commit.
       - name: Check out the repository
+        id: checkout
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check out the repository again after a slow or failed fetch
+        if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -224,6 +224,18 @@ jobs:
           case "$REF" in
             refs/heads/main|refs/heads/core-dev|"refs/heads/$DEFAULT_BRANCH") trunk=true ;;
           esac
+
+          # Main has not moved since a nightly run finished on it.
+          if [ "$EVENT" = schedule ]; then
+            finished=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
+              -f event=schedule -f head_sha="$HEAD_SHA" -F per_page=10 --jq \
+              '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first | .html_url // empty') || finished=''
+            if [ -n "$finished" ]; then
+              echo "trunk-run=$finished" >> "$GITHUB_OUTPUT"
+              echo "[The last nightly run]($finished) tested this commit." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
 
           base=""
           if [ "$EVENT" = pull_request ]; then
@@ -550,6 +562,8 @@ jobs:
           SELECTED_WINDOWS_ARM64_COMPILER: >-
             ${{ steps.classify.outputs.gpu-windows == 'true'
             || contains(steps.classify.outputs.queue-builds, 'windows') }}
+          SELECTED_MEASUREMENT: ${{ contains(steps.classify.outputs.selection, '"measurement"') }}
+          SELECTED_TIER_UP: ${{ contains(steps.classify.outputs.selection, '"tier-up"') }}
           MACOS_FULL: ${{ env.NUPP_CI_MACOS_MODE == 'full' }}
           # The core's regression legs: a change the classifier gives the
           # `core` surface, or one whose reach it cannot narrow.
@@ -1736,6 +1750,14 @@ jobs:
             echo "NUPP_TEST_AOT_ARTIFACTS=$(cygpath -w "$dumps")"
           } >> "$GITHUB_ENV"
 
+      # The native gates are independent. Each runs once the leg is set up,
+      # even after an earlier one failed, so one run reports every failure.
+      # The failed step still fails the job.
+      - name: Mark the leg as set up
+        id: ready
+        shell: bash
+        run: echo "The leg is set up."
+
       - name: Restore the Windows checker's work
         id: windows-check
         if: matrix.kind == 'gates' && runner.os == 'Windows'
@@ -1748,7 +1770,7 @@ jobs:
       # Linux checks the compiler in fast-checks. The other platforms run
       # the same check alongside the native contracts on one runner.
       - name: Check the compiler
-        if: matrix.kind == 'gates' && runner.os != 'Linux'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.kind == 'gates' && runner.os != 'Linux' }}
         shell: bash
         run: ./bin/nupp check
 
@@ -1774,7 +1796,7 @@ jobs:
           key: *windows-check-key
 
       - name: Run the native platform bridge contracts
-        if: matrix.kind == 'gates'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.kind == 'gates' }}
         shell: bash
         run: ./scripts/core-bridge --test
 
@@ -1812,7 +1834,7 @@ jobs:
       # could be buried among thousands of unrelated cases. The lanes exclude
       # this group rather than repeating it.
       - name: Run the tl.lua oracle and import-c fixtures
-        if: matrix.kind == 'gates'
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.kind == 'gates' }}
         shell: bash
         run: |
           compiler_root=$PWD
@@ -1832,30 +1854,6 @@ jobs:
           fi
           export NUPP_XMLTS="$xmlts"
           ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=external-corpus
-
-      # Three minutes of starting child processes, and the only thing that can
-      # change what they answer is bench code. `measurement` is the surface every
-      # such path reaches -- the runner, its CLI, `src/nupp/bench/`, `bench/` and
-      # this suite itself -- so the classifier turning it off means nothing that
-      # could have moved the result went unrun.
-      #
-      # The rest of the bench surface is not gated. The `keep` intrinsic's
-      # lowering, the allocation account, the statistics and the fork merge rules
-      # live in `benchtest`, which the lanes run on every change, because a
-      # compiler change can break those without touching anything named above.
-      - name: Run the benchmark runner suite
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Linux'
-          && contains(needs.classify.outputs.selection, '"measurement"')
-        shell: bash
-        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=measurement
-
-      - name: Run the Linux checked guest tier suite
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Linux'
-          && contains(needs.classify.outputs.selection, '"tier-up"')
-        shell: bash
-        run: ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=tier-up
 
       # The Nupp-authored interpreter core: the handler sources lowered to CLIF,
       # compiled into an object by the glue, and the runtime's native contract
@@ -1971,6 +1969,12 @@ jobs:
         shell: bash
         run: bash .github/scripts/stage-leg-caches.sh --restore-project
 
+      # The benchmark runner's process suites and the checked guest tier have
+      # legs of their own, which the composer leaves out when the classifier did
+      # not select their surface. Every path that can move what those suites
+      # answer reaches it (`classify-changes.lua`). The rest of the bench
+      # surface is not gated: `benchtest` runs in the lanes on every change.
+      #
       # One shard of one lane. `core_pattern` already pipes to systemd-coredump
       # on the Linux image, but the soft limit is zero, so the kernel writes
       # nothing and the shell still says "core dumped". Raising it here is what
@@ -2155,16 +2159,12 @@ jobs:
           retention-days: 7
 
       - name: Select the Win64 SDK on the Windows ARM64 runner
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Windows'
-          && contains(needs.classify.outputs.selection, '"tier-up"')
+        if: matrix.kind == 'win64-tier'
         shell: pwsh
         run: ./.github/scripts/select-msvc-x64.ps1
 
       - name: Run the Windows x64 checked guest tier
-        if: >-
-          matrix.kind == 'gates' && runner.os == 'Windows'
-          && contains(needs.classify.outputs.selection, '"tier-up"')
+        if: matrix.kind == 'win64-tier'
         shell: bash
         run: |
           # The tier cases use the Win64 executor and its libuv-backed worker.
@@ -2608,7 +2608,7 @@ jobs:
   # job being skipped: a job the classifier selected and that did not succeed
   # fails this, and so does a classification that failed to happen at all.
   required-ci:
-    name: ${{ needs.classify.result == 'success' && needs.classify.outputs.trunk-run && 'Trunk run covers this commit' || 'required-ci' }}
+    name: ${{ needs.classify.result == 'success' && needs.classify.outputs.trunk-run && 'Trunk run covers this commit' || 'Nightly result' }}
     # Declined with `classify`, for the same event and the same reason: a run
     # that tested nothing has no status to give.
     if: >-
@@ -2753,3 +2753,24 @@ jobs:
           path: build/ci-record
           if-no-files-found: warn
           retention-days: 90
+
+  # One list of what the nightly run found, kept in one issue.
+  report:
+    name: Report the nightly failures
+    needs: required-ci
+    if: always() && github.event_name == 'schedule' && needs.required-ci.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v5
+
+      - name: Update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.required-ci.result }}
+        run: bash .github/scripts/report-nightly.sh

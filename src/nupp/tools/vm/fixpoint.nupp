@@ -16,7 +16,7 @@ export function seedRuntime(pair: string): string?
     if manifest == nil then
         return nil
     end
-    local format = (manifest as string):match('"format"%s*:%s*"([^"]+)"')
+    local format = (manifest as string):match("\"format\"%s*:%s*\"([^\"]+)\"")
 
     return format and SEED_FORMATS[format] or nil
 end

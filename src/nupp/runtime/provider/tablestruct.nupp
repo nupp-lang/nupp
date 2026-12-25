@@ -110,7 +110,7 @@ end
 export function scalar(kind: string): any
     local fixed: any = {}
     function fixed:new(): any
-        return kind == "boolean" and false or 0
+        return kind == "boolean" ? false : 0
     end
 
     fixed.zero = fixed.new

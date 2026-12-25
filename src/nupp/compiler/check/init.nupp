@@ -43,6 +43,9 @@ local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
 local aotMod = require("nupp.compiler.check.aot")
 local effectregionsMod = require("nupp.compiler.check.effectregions")
+local falsedefault = require("nupp.compiler.check.falsedefault")
+local inliningMod = require("nupp.compiler.check.inlining")
+local redeclare = require("nupp.compiler.check.redeclare")
 local analysis = require("nupp.compiler.analysis")
 local narrow = require("nupp.compiler.check.narrow")
 local fixedWidthCheck = require("nupp.compiler.check.fixedwidth")
@@ -373,9 +376,7 @@ local function reportModuleLocals(c: state.Checker, root: any, declaredModule: b
                 and (
                     actual.kind == "cdefStruct"
                     or actual.kind == "cdefFunc"
-                    or actual.kind == "recordDecl"
-                    and (actual.declKind == "record" or actual.declKind == "struct")
-                    and actual.visibility ~= "global"
+                    or actual.kind == "recordDecl" and (actual.declKind == "record" or actual.declKind == "struct")
                 )
             then
                 counted(actual, actual.declKind == "struct" and 2 or 1)
@@ -1050,7 +1051,6 @@ function checkMod.check(
         opts.strict = not opts.declarationFile and checkMod.strictByDefault(filename)
     end
     result.symbols = {}
-    result.implicitSideEffects = {}
     -- Effects are compiler-recognized runtime requirements. They are not manifest
     -- switches: the build derives its native feature set from them.
     result.effects = {}
@@ -1063,7 +1063,7 @@ function checkMod.check(
     result.edition = opts and opts.edition
         or env and env.editionForPath and filename and env.editionForPath(env, filename)
         or 1
-    local declaredModuleName, declaredModuleNode = cst.declaredModule(result.root)
+    local declaredModuleName, declaredModuleNode = cst.declaredModule(result.root, result.moduleName or "<anonymous>")
     result.declaredModuleName = declaredModuleName
     local registry = opts and opts.annotations or env and env.annotations or annotationMod.default()
     annotationMod.hydrateBuiltins(registry, T)
@@ -1224,6 +1224,8 @@ function checkMod.check(
     -- The source subset a `@gpu` body may be. See nupp.compiler.check.aot.
     c.aot = aotMod.install(c)
     c.effectRegions = effectregionsMod.install(c)
+    c.falseDefault = falsedefault.install(c)
+    c.inlining = inliningMod.install(c)
     c.typeFunctionEvaluator = function(helper, arguments, helpers)
         local program = comptime.sealTypeFunction(
             helper,
@@ -1651,9 +1653,6 @@ function checkMod.check(
                 local canonical = apiidentity.canonical(name)
                 return t, definitions[name] or definitions[canonical] or definitions[apiidentity.legacy(canonical)]
             end
-        end
-        if env and env.resolveProjectType then
-            return env.resolveProjectType(env, filename, name)
         end
 
         return nil
@@ -2552,10 +2551,6 @@ function checkMod.check(
     end
 
     local function checkTypeDeclaration(stat)
-        if declaredModuleName and stat.visibility == "global" then
-            c.diag("NUPP1002", stat.modifier or stat, "'global' is not allowed in a declared module; use 'export'")
-            stat.visibility = "local"
-        end
         if stat.kind == "recordDecl" and stat.declKind == "struct" then
             require("nupp.compiler.capabilities").demand(c, "structvalue", stat)
         end
@@ -2575,7 +2570,7 @@ function checkMod.check(
     local function exportAssignment(): any
         if not scannedModuleValue then
             scannedModuleValue = true
-            moduleValueAssignment = cst.exportAssignment(result.root)
+            moduleValueAssignment = cst.moduleValue(result.root)
         end
 
         return moduleValueAssignment
@@ -2603,12 +2598,12 @@ function checkMod.check(
             c.diag(
                 "NUPP2143",
                 nameTok,
-                ("exported \"%s\" carries a runtime value, and this module's value is `export =` instead"):format(name),
+                ("exported \"%s\" carries a runtime value, and this module returns a value of its own"):format(name),
                 nil,
                 {
                     help = exportedName ~= nil
                     and ("declare it on the module value as %s.%s, or assign it there"):format(exportedName, name)
-                    or "declare it on the module value, or drop `export =` and export the declarations",
+                    or "declare it on the module value, or drop the returned value and export the declarations",
                 }
             )
 
@@ -2644,10 +2639,6 @@ function checkMod.check(
     end
 
     statHandlers.exportStmt = function(wrapper)
-        if not declaredModuleName then
-            c.diag("NUPP1002", wrapper, "'export' is available only in a declared module")
-            return
-        end
         if c.scope ~= c.rootScope then
             c.diag("NUPP1002", wrapper, "an export declaration is allowed only at module top level")
             local nested = wrapper.stat
@@ -2681,9 +2672,6 @@ function checkMod.check(
         end
         stat.exported = true
         if stat.kind == "recordDecl" or stat.kind == "typeAlias" then
-            if stat.visibility == "global" then
-                c.diag("NUPP1002", stat.modifier or stat, "'global' is not allowed in a declared module")
-            end
             stat.visibility = "module"
             statHandlers[stat.kind](stat)
             local t = stat.resolvedType
@@ -2849,7 +2837,7 @@ function checkMod.check(
             return nil
         end
 
-        return tok.text:match('^"(.*)"$') or tok.text:match("^'(.*)'$")
+        return tok.text:match("^\"(.*)\"$") or tok.text:match("^'(.*)'$")
     end
 
     -- A nominal can outlive the check that declared it: a project-index skeleton keeps
@@ -3318,7 +3306,7 @@ function checkMod.check(
                 local hidden: {[string]: any} = {}
                 for later = (pending.at as integer) + 1, #runDeclarations do
                     local decl = runDeclarations[later]
-                    if decl.name and not c.qualifierOf(decl) and c.visibilityOf(decl) ~= "global" then
+                    if decl.name and not c.qualifierOf(decl) then
                         local key = c.declKey(decl)
                         local bound = c.scope.vars[key]
                         if bound and hidden[key] == nil then
@@ -3410,6 +3398,8 @@ function checkMod.check(
         for _, block in ipairs(result.root.blocks) do
             reportTypedLayer(c, block)
         end
+    elseif not opts.declarationFile then
+        redeclare.check(c, result.root)
     end
 
     -- Bind top-level statements in the root scope for module returns.
@@ -3423,8 +3413,7 @@ function checkMod.check(
         reportRedeclaredExports(c, result.root)
     end
     if declaredModuleName then
-        local assignment = cst.exportAssignment(result.root)
-        if not assignment then
+        if not cst.moduleValue(result.root) then
             local fields = {}
             for name, t in pairs(c.moduleFields) do
                 fields[#fields + 1] = {name = name, read = t}
@@ -3634,6 +3623,8 @@ function checkMod.check(
     c.privateExport.sweep()
     c.nativeOnly.sweep(result.root)
     inlinepath.sweep(c)
+    c.falseDefault.sweep(result.root)
+    c.inlining.sweep(result.root)
     -- These needed the whole file before they could answer, so they answer here and
     -- their diagnostics are put back in source order with everything else. A `@raises`
     -- type is among them: one may name a declaration written below the function that

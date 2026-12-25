@@ -75,8 +75,8 @@ local book = adapters.structure(Member(name = "Book"), {
 local books: serde.Binding<Book> = serde.Bound<Book, Member>(adapter = book)
 
 local bytes = plain:encode(books, Book(title = "Dune", tags = {"sf"}))
-assert(bytes == '{"title":"Dune","tags":["sf"]}')
-assert(plain:decode(books, '{"title":"Emma"}').title == "Emma")
+assert(bytes == [=[{"title":"Dune","tags":["sf"]}]=])
+assert(plain:decode(books, [=[{"title":"Emma"}]=]).title == "Emma")
 ```
 
 Every builder takes the member the value sits at, so the same scalar adapter
@@ -171,7 +171,7 @@ export const atom = scalars.atom
 --- local payload: serde.Binding<document.Document> = serde.Bound<document.Document, Member>(
 ---     adapter = adapters.document(Member(name = "payload"), document.adapter())
 --- )
---- assert(assert(plain:decode(payload, '{"any":[1,true]}'):get("any")):size() == 2)
+--- assert(assert(plain:decode(payload, [[{"any":[1,true]}]]):get("any")):size() == 2)
 --- ```
 ---
 --- @param member the member the value sits at
@@ -327,10 +327,10 @@ export const inspect = structures.inspect
 --- local pagesSlot = layout:adddefault(pages, adapters.float(pages, 64), function(): number return 0 end)
 --- local books = layout:binding()
 ---
---- local book = plain:decode(books, '{"title":"Dune"}')
+--- local book = plain:decode(books, [[{"title":"Dune"}]])
 --- assert(book:get(titleSlot) == "Dune" and book:get(pagesSlot) == 0)
 --- book:set(pagesSlot, 412)
---- assert(plain:encode(books, book) == '{"title":"Dune","pages":412}')
+--- assert(plain:encode(books, book) == [[{"title":"Dune","pages":412}]])
 --- ```
 export type Layout<M is core.Member> = indexed.Layout<M>
 

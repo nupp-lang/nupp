@@ -661,8 +661,10 @@ end
 local bits: bytes.Bitset = bytes.Bitset(64)
 local values: Pool<Value> = Pool(Value, 4)
 local qualified: table.Pool<Value> = table.Pool(Value, 4)
-local bytes: string = os.randombytes(0)
-return bits, values, qualified, bytes
+do
+    local bytes: string = os.randombytes(0)
+    return bits, values, qualified, bytes
+end
 ]]
     local parsed = parser.parse(source, "final-namespace-homes.nupp")
     testAssert.eq(#parsed.errors, 0)
@@ -1162,7 +1164,7 @@ view:close()
         escape:format("Reader", "reader"),
         escape:format("Writer", "writer"),
         closedUnder:format("reader", "read(1)"),
-        closedUnder:format("writer", "write('x')"),
+        closedUnder:format("writer", "write(\"x\")"),
         [[
 local function escape(): affine(io.Lines)
     local file = assert(io.open("input.bin", "rb"))

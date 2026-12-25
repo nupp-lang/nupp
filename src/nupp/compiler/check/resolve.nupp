@@ -1543,7 +1543,7 @@ export function install(c: state.Checker): nil
                 return T.any
             end
 
-            local t, def, lookupErr, moduleName, visibility = editiontypes.builtin(c.edition, name), nil
+            local t, def = editiontypes.builtin(c.edition, name), nil
             if c.edition == 2 then
                 local short = editiontypes.shortName(name)
                 if (short or t == T.number) and declaresType(c, name) then
@@ -1560,9 +1560,8 @@ export function install(c: state.Checker): nil
                     c.retiredNumbers[#c.retiredNumbers + 1] = node
                 end
             end
-            local conflicts: {any}?
             if not t then
-                t, def, lookupErr, moduleName, visibility, conflicts = c.lookupType(name)
+                t, def = c.lookupType(name)
             end
             c.markToken(base, def, t, def and def.kind or "type")
             if t and not compilerOnlyAliasAvailable(def, node, name) then
@@ -1604,11 +1603,7 @@ export function install(c: state.Checker): nil
                 -- runtime ctype is local, global, or project-exported
                 local namedType = T.unwrapOwnership(t)
                 if namedType.tag == "nominal" and namedType.declKind == "struct" then
-                    if moduleName and visibility ~= "global" then
-                        node.reified = ("require(%q).%s"):format(moduleName, name)
-                    else
-                        node.reified = name
-                    end
+                    node.reified = name
                     if namedType.cdefName then
                         node.cdefName = namedType.cdefName
                         node.cdefKind = namedType.cdefKind or "struct"
@@ -1620,7 +1615,7 @@ export function install(c: state.Checker): nil
                     -- an alias; the declaration it names is what is tested.
                     local origin = (namedType.origin or namedType) as any
                     local simple = ((origin.name or "") as string):match("[^.]+$") or origin.name
-                    if simple ~= name or (moduleName and visibility ~= "global") then
+                    if simple ~= name then
                         node.recordName = recordRuntimeName(namedType, c.result.moduleName)
                     else
                         node.recordName = name
@@ -1633,39 +1628,6 @@ export function install(c: state.Checker): nil
                     node.interfaceName = recordRuntimeName(namedType, c.result.moduleName)
                 end
                 return t
-            end
-            if lookupErr then
-                local related, seen = {}, {}
-                for _, entry in ipairs(conflicts or {}) do
-                    local definition = entry.definition
-                    local key = definition
-                        and (
-                            tostring(
-                                definition.filename
-                            ) .. ":" .. tostring(definition.token and definition.token.offset)
-                        )
-                        or tostring(entry)
-                    if not seen[key] then
-                        seen[key] = true
-                        local item = c.related(definition, "conflicting global type declared here")
-                        if item then
-                            related[#related + 1] = item
-                        end
-                    end
-                end
-                if not recoverForeign(node, ("annotated Lua type %q is ambiguous"):format(name)) then
-                    c.diag(
-                        "NUPP2102",
-                        node,
-                        ("ambiguous global type %q; a project global must be unique"):format(name),
-                        nil,
-                        {
-                            related = related,
-                            help = "make all but one declaration local or attach them " .. "to their module tables"
-                        }
-                    )
-                end
-                return T.any
             end
             local fixes = exportingModuleFixes(name, base)
             local spelling = c.edits.nameSpellingFix(base, visibleTypeNames())
@@ -2251,6 +2213,8 @@ export function install(c: state.Checker): nil
                     value = qualifyType(application, value, "noYield", written)
                 elseif written == "sendable" then
                     value = qualifyType(application, value, "sendable", written)
+                elseif written == "unsafe" then
+                    value = qualifyType(application, value, "unsafeCall", written)
                 elseif written == "comptime" and value.tag ~= "type" then
                     value = qualifyType(application, value, "comptimeOnly", written)
                 end

@@ -381,9 +381,9 @@ end
 function M.sourceNamesLikeTheIntrinsicsSurvive()
     local src = table.concat(
         {
-            "local __nuppNew = 'new'",
-            "local __nuppClear = 'clear'",
-            "local __nuppClone = 'clone'",
+            "local __nuppNew = \"new\"",
+            "local __nuppClear = \"clear\"",
+            "local __nuppClone = \"clone\"",
             "local value = table.new(0, 1)",
             "value.key = true",
             "local copy = table.clone(value)",
@@ -404,9 +404,9 @@ function M.clonesOneLevelDeep()
     local src = table.concat(
         {
             "local inner = {1, 2}",
-            "local source = {kind = 'point', inner = inner}",
+            "local source = {kind = \"point\", inner = inner}",
             "local copy = table.clone(source)",
-            "copy.kind = 'moved'",
+            "copy.kind = \"moved\"",
             "local other = table.clone({b = 2})",
             "return source, copy, other.b",
         },
@@ -422,7 +422,7 @@ end
 function M.cloneCarriesTheMetatableAcross()
     local src = table.concat(
         {
-            "local base = setmetatable({}, {__index = function() return 'from base' end})",
+            "local base = setmetatable({}, {__index = function() return \"from base\" end})",
             "local copy = table.clone(base)",
             "return copy.absent as string, getmetatable(copy) == getmetatable(base)",
         },

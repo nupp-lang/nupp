@@ -23,6 +23,7 @@ typed bytecode, profiles
   optimize    devirtualize and inline, value numbering and code motion, hoisting,
               range checks, partial escape analysis, vectorization
   allocate    linear scan on SSA
+  check       re-derive each removed bounds check and replay the allocation
   lower       the Backend record: selection, encoder, object writer
   publish     the bridge at run time; the image's native code section ahead of time
 ```
@@ -75,6 +76,11 @@ typed bytecode, profiles
 - R11. Everything this spec adds to `src/` uses only what the pinned seed
   understands, and the runtime keeps loading the pinned image's format, as
   [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler) requires.
+- R12. A checker separate from the passes and the allocator verifies each
+  compiled function's register allocation, exit maps, safepoint maps and
+  removed bounds checks before its code is published. A function it refuses
+  stays in the lower tier. Checking takes at most 10% of tier 2's compile
+  time, or code compiled at run time skips it by default.
 
 ## Design
 
@@ -200,6 +206,41 @@ named relaxation contract permits it, and no pass fuses a multiply and an add
 that the source did not write as `fma`. Range-check elimination keeps the
 check's panic at the same iteration where it cannot prove the access.
 
+### Checking compiled code
+
+The interpreter is the reference. The graph differential and the random
+graphs compare tier 2 with it on the inputs a test runs, and a checker covers
+what they can miss by verifying the code of each function tier 2 compiles. It
+may refuse correct code, and it never accepts a fact it cannot re-derive.
+
+| Checks | Starts from | Adds |
+| --- | --- | --- |
+| Register allocation | `s0/allocationcheck.nupp`, which replays an allocation and proves that each use and edge reads the value it names | Exit maps and safepoint maps: each location a frame state names holds that value, and every live reference is listed. Save slots, which it trusts today |
+| Removed bounds checks | The bytecode verifier's re-derivation of fact citations, [runtime contracts 3.4](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier) | The facts range-check elimination uses, checked on the final graph |
+
+An access with no bounds check cites the fact that proves it: the bytecode's
+own citation, or the compare, induction variable or refinement a pass used.
+Later passes carry the citation with the access, and a vector access cites a
+fact that covers every lane. The checker re-derives each citation from the
+final graph, so moving an access above the compare that proves it is caught
+too. It shares no analysis with the passes or the allocator.
+
+It runs on every compile, in tests, at run time and in release builds. In
+tests a refusal fails the test. At run time the function stays in tier 1 or
+the interpreter and is not requested again until its code changes. In a
+release build it stays bytecode. Both count refusals and name the function and
+the rule, so a refusal is not mistaken for slow code.
+
+Each part takes one pass over the function with bit sets for liveness.
+Today's allocation check scans every value at every edge, which is too slow to
+run on each compile. If checking stays above its 10% bar, code compiled at run
+time skips it by default, and tests and release builds keep it.
+
+It does not check selection, encoding or value numbering. Per-operation tests,
+the encoder's golden data and `opt-pass-check` cover those. Proving whole
+compiled functions is out of scope, because the tier makes new code on every
+run.
+
 ### Register allocation
 
 Tier 2 keeps the owned backend's allocator: linear scan over the block
@@ -289,6 +330,29 @@ themselves belong to the core rewrite's `core-throughput-measured`. Compile
 latency per function and per machine instruction, split by pass, is reported
 beside each run.
 
+### Agent optimization loop
+
+Once tier 2 runs, agents tune it in a loop. An agent profiles the gate
+fixtures, changes one pass, selection rule or runtime routine, and runs
+`bench/optimize/judge BASE`, which prints keep or reject with the reason. It
+keeps a change only when all of these hold:
+
+- the graph differential, `opt-pass-check` and the conformance suite pass, and
+  the checker refuses no function it accepted on BASE;
+- the change edits none of the tests, checkers, fixtures or `judge` itself;
+- the target benchmark runs fewer instructions, its time is no worse, and
+  neither gets worse on any other fixture or in tier 2's compile time, beyond
+  the noise of BASE measured against itself.
+
+Instruction counts pick out small changes that time cannot, and time stops a
+change that runs fewer but slower instructions. Where the machine has no
+instruction counter, time decides alone. Each kept change is one commit with
+its numbers, and a run lands as one PR.
+
+[Doppio](https://leanprover.github.io/doppio/) worked this way: its agents
+kept a change only when its proof checked and it ran fewer instructions, which
+cut the count by 43.9% in 40 hours.
+
 ### Deleted
 
 The last phase deletes:
@@ -320,6 +384,9 @@ untyped bytecode are the stencil tier's to delete.
 - **Keeping generated C for release builds.** It leaves two routes to match
   and a C toolchain on every build, and release code would not share tier 2's
   graph.
+- **Trusting tests alone for removed checks and allocation.** A wrong removed
+  check reads or writes out of bounds only on the input that reaches it, which
+  a random program may never produce.
 - **Writing every live value back at every safepoint.** It costs a store per
   live value per safepoint. Safepoint maps of reference spill slots cost a
   table, and exits read scalars where the allocator left them.
@@ -338,6 +405,7 @@ graph TD
     opt_guards["opt-guards Emit guards with frame states (R2)"]
     opt_deopt["opt-deopt Resume in tier 1 or the interpreter at a failed guard (R2)"]
     opt_safepoint_maps["opt-safepoint-maps Root tier 2's live references at safepoints"]
+    opt_allocation_check["opt-allocation-check Check every allocation before publishing it (R12)"]
   end
   subgraph phase_opt_calls["opt-calls Devirtualize and inline"]
     opt_type_analysis["opt-type-analysis Resolve interface calls by rapid type analysis (R3)"]
@@ -355,9 +423,11 @@ graph TD
     opt_pass_check["opt-pass-check Check each pass on random graphs (R4)"]
     opt_gvn["opt-gvn Number values globally and move code (R4)"]
     opt_licm["opt-licm Hoist loop-invariant code (R4)"]
-    opt_rce["opt-rce Eliminate the range checks refinements leave (R4)"]
+    opt_rce["opt-rce Eliminate the range checks refinements leave and check each removal (R4, R12)"]
   end
   subgraph phase_opt_checkpoint["opt-checkpoint Pass the throughput checkpoint"]
+    opt_check_cost["opt-check-cost Hold checking to 10% of compile time (R12)"]
+    opt_agent_loop["opt-agent-loop Tune tier 2 in a gated agent loop"]
     opt_checkpoint_measured["opt-checkpoint-measured Measure tier 2 against HotSpot limited to C1 (R8)"]
   end
   subgraph phase_opt_escape_and_vectors["opt-escape-and-vectors Remove allocations and vectorize"]
@@ -393,7 +463,8 @@ graph TD
   opt_profiles --> opt_guards
   opt_guards --> opt_deopt
   opt_deopt --> opt_safepoint_maps
-  opt_safepoint_maps --> opt_type_analysis
+  opt_safepoint_maps --> opt_allocation_check
+  opt_allocation_check --> opt_type_analysis
   opt_type_analysis --> opt_profile_inlining
   opt_profile_inlining --> opt_invalidation
   opt_invalidation --> opt_hot_reload
@@ -405,10 +476,12 @@ graph TD
   opt_perf --> opt_gvn
   opt_perf --> opt_licm
   opt_perf --> opt_rce
-  opt_pass_check --> opt_checkpoint_measured
-  opt_gvn --> opt_checkpoint_measured
-  opt_licm --> opt_checkpoint_measured
-  opt_rce --> opt_checkpoint_measured
+  opt_pass_check --> opt_check_cost
+  opt_gvn --> opt_check_cost
+  opt_licm --> opt_check_cost
+  opt_rce --> opt_check_cost
+  opt_check_cost --> opt_agent_loop
+  opt_agent_loop --> opt_checkpoint_measured
   opt_checkpoint_measured --> opt_escape
   opt_checkpoint_measured --> opt_slp
   opt_checkpoint_measured --> opt_loop_vectorize
@@ -458,6 +531,9 @@ graph TD
     - A site whose type alternates is recompiled once, at its third failure, and never assumed again, shown by an in-process test.
   - [ ] `opt-safepoint-maps` Root tier 2's live references at safepoints
     - Each tier 2 safepoint lists the spill slots of its live references, and a test that collects at every allocation during tier 2 code holding frame, region, owned and collected references gives the interpreter's result.
+  - [ ] `opt-allocation-check` Check every allocation before publishing it (R12)
+    - The allocation checker covers save slots, exit maps and safepoint maps, runs on every tier 2 compile in one pass over the function, and accepts every conformance function on both backends.
+    - In-process tests alter one location, save slot, exit map entry and safepoint entry of a valid allocation in turn, and the checker refuses each. A refused function runs in tier 1 or the interpreter to the interpreter's result, is not requested again, and is counted with its name and rule.
 - [ ] `opt-calls` Devirtualize and inline (**PHASE**)
   - [ ] `opt-type-analysis` Resolve interface calls by rapid type analysis (R3)
     - In a closed program a structural interface call with one constructed receiver type compiles to a direct call and one with up to four to a type switch, with no guard, each read from the graph by an in-process test.
@@ -487,9 +563,15 @@ graph TD
     - An in-process test reads one load and one arithmetic value where the graph had two equal ones with no store between, and the conformance suite agrees with the interpreter with the pass on and off.
   - [ ] `opt-licm` Hoist loop-invariant code (R4)
     - A value a loop does not change is computed in its preheader, read from the graph by an in-process test, and the conformance suite agrees with the interpreter with the pass on and off.
-  - [ ] `opt-rce` Eliminate the range checks refinements leave (R4)
+  - [ ] `opt-rce` Eliminate the range checks refinements leave and check each removal (R4, R12)
     - A counted loop over a `Span<T>` indexed by its induction variable has no bounds check in its graph, and an index that leaves the span still panics at the same iteration, each in an in-process test.
+    - Every access without a bounds check cites its fact, and the checker re-derives each one from the final graph of every conformance function and random graph. In-process tests move an access above its compare, widen its index and swap its span, and the checker refuses each.
 - [ ] `opt-checkpoint` Pass the throughput checkpoint (**PHASE**)
+  - [ ] `opt-check-cost` Hold checking to 10% of compile time (R12)
+    - Checking is a pass of its own in the compile latency report. Over the Are We Fast Yet functions it takes at most 10% of tier 2's compile time on both machines, or code compiled at run time skips it by default and the PR body says so with the numbers. No function in the fixtures is refused.
+  - [ ] `opt-agent-loop` Tune tier 2 in a gated agent loop
+    - `bench/optimize/judge BASE` applies the rules in [Agent optimization loop](#agent-optimization-loop). It rejects a planted wrong removed check, a change that runs fewer instructions in more time, a slower compile and an edit to a test, each shown once in the PR body.
+    - One run of at most 8 hours, on a machine and at a time no gate is running, records every change tried under `docs/evidence/agent-loop/` with its counts, times and verdict, and lands the kept ones.
   - [ ] `opt-checkpoint-measured` Measure tier 2 against HotSpot limited to C1 (R8)
     - `bench/gates/run --gate throughput-checkpoint` with tier 2 enabled reports a geometric mean at or below 1.0 on the M1 Mac mini and the x86-64 Linux host, and the phase PR records both reports with compile latency per machine instruction.
 - [ ] `opt-escape-and-vectors` Remove allocations and vectorize (**PHASE**) (**PARALLEL**)

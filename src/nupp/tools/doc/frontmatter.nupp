@@ -37,7 +37,7 @@ export function parse(source: string): {[string]: string}, string
             -- have read the colon in `ADR 0: Index` as a second key. Nothing here reads
             -- it as YAML, but the quotes are what an editor's highlighting expects, so
             -- they are accepted and dropped rather than rendered.
-            local quoted = value:match('^"(.*)"$') or value:match("^'(.*)'$")
+            local quoted = value:match("^\"(.*)\"$") or value:match("^'(.*)'$")
             fields[key] = quoted or value
         end
     end

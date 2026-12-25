@@ -45,6 +45,24 @@ function M.refusesACallThatSuspends()
     assert(refusals[1].msg:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].msg)
 end
 
+function M.aFunctionCanBeTheRegion()
+    local refusals = diagnose(
+        NOISY .. QUIET .. "@nosuspend\nlocal function f(): nil\n    quiet()\n    noisy()\nend\nreturn f"
+    )
+    testAssert.eq(#refusals, 1, "one refusal")
+    assert(refusals[1].msg:find("noisy", 1, true) ~= nil, "it names the callee: " .. refusals[1].msg)
+end
+
+function M.aNonsuspendingFunctionFitsANonsuspendingSlot()
+    local _, diags = diagnose(
+        QUIET
+        .. "@nosuspend\nlocal function f(): nil\n    quiet()\nend\n"
+        .. "local function run(g: @nosuspend function(): nil): nil\n    g()\nend\n"
+        .. "run(f)"
+    )
+    testAssert.eq(#diags, 0, "the annotation is on the type" .. (diags[1] and (": " .. diags[1].msg) or ""))
+end
+
 function M.directSuspendIsRefusedInANonsuspendingRegion()
     local refusals, diagnostics = diagnose(
         [[
@@ -267,7 +285,7 @@ function M.resolvesTheSelectedOverload()
             "local f: @nosuspend function(n: integer): (nil) & function(s: string): (nil) = nil as any",
             "@nosuspend do",
             "    f(1)",
-            "    f('x')",
+            "    f(\"x\")",
             "end",
         },
         "\n"
@@ -360,7 +378,7 @@ function M.nestsAndEnds()
 end
 
 function M.typedCallsDoNotHideUnknownCleanupOperations()
-    for _, expression in ipairs({"`${value.value}`", "value.value .. '!'"}) do
+    for _, expression in ipairs({"`${value.value}`", 'value.value .. "!"'}) do
         local refusals = diagnose(
             table.concat(
                 {
@@ -409,8 +427,8 @@ function M.acceptsAnAnnotatedPreludeCall()
             {
                 "@nosuspend do",
                 "    local n = math.floor(1.5)",
-                "    local s = string.rep('-', n)",
-                "    local t = table.concat({'a'}, ',')",
+                "    local s = string.rep(\"-\", n)",
+                "    local t = table.concat({\"a\"}, \",\")",
                 "    local b = math.i32.andbits(1, 2)",
                 "    local now = os.time()",
                 "    print(n, s, t, b, now)",
@@ -583,10 +601,10 @@ function M.aBodyAndReleaseFailureAreBothPreserved()
     local ok, problem = runGenerated(
         table.concat(
             {
-                "local h = {shutdown = function() error('release failed') end}",
+                "local h = {shutdown = function() error(\"release failed\") end}",
                 "local ok, problem = pcall(function()",
                 "    do local installation = require(\"coroutine.host\").install(h) ;",
-                "        error('body failed')",
+                "        error(\"body failed\")",
                 "    end",
                 "end)",
                 "return ok, tostring(problem)",
@@ -720,9 +738,9 @@ function M.refusesASuspendingGsubReplacement()
             {
                 "local function noisy(): string",
                 "    coroutine.yield()",
-                "    return 'x'",
+                "    return \"x\"",
                 "end",
-                "local out = string.gsub('aaa', 'a', function(): string",
+                "local out = string.gsub(\"aaa\", \"a\", function(): string",
                 "    return noisy()",
                 "end)",
                 "return out",
@@ -767,7 +785,7 @@ function M.allowsAComparatorThatReachesOnlyNoSuspendBuiltins()
             {
                 "local function key(value: number): integer",
                 "    if value ~= math.floor(value) then",
-                "        error('whole numbers only')",
+                "        error(\"whole numbers only\")",
                 "    end",
                 "    return value as integer",
                 "end",
@@ -913,7 +931,7 @@ function M.refusesAComparatorWhoseHelperConcatenatesAnAny()
     local found = comparatorRefusal({
         "local labels: {[integer]: any} = {}",
         "local function key(value: integer): integer",
-        "    local text = labels[value] .. '!'",
+        "    local text = labels[value] .. \"!\"",
         "    return #text",
         "end",
     })
@@ -1008,7 +1026,7 @@ function M.aMetamethodIsNotARegionByItself()
                 "end",
                 "function Thing.__tostring(_self: Thing): string",
                 "    noisy()",
-                "    return 'thing'",
+                "    return \"thing\"",
                 "end",
                 "return Thing",
             },

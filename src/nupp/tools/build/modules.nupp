@@ -52,7 +52,7 @@ local modules = {}
 -- and the hot session, and by the incremental query graph, which cannot
 -- require the build.
 modules.typeFingerprint = interfacehash.typeText
-modules.interface = interfacehash.interface
+modules.moduleInterface = interfacehash.moduleInterface
 modules.interfaceHash = interfacehash.interfaceHash
 
 type modules.RuntimeSourceLink = {
@@ -653,7 +653,7 @@ function modules.compileChecked(job: modules.CompileJob): modules.Compiled
         end
     end
     local checkedExports = result.exports or {}
-    local surface = modules.interface(
+    local surface = modules.moduleInterface(
         result.moduleType,
         checkedExports,
         external and job.sourceHash or nil,

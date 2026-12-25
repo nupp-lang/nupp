@@ -56,13 +56,6 @@ lints.all = {
         summary = "a pointer taken from a Lua string"
     ),
     lints.Lint(
-        name = "customary-operator",
-        code = "NUPP2504",
-        category = "style",
-        level = "warning",
-        summary = "a customary operator where Lua has a word"
-    ),
-    lints.Lint(
         name = "undocumented-raise",
         code = "NUPP2506",
         category = "suspicious",
@@ -152,6 +145,13 @@ lints.all = {
         category = "style",
         level = "warning",
         summary = "a project module reached by its full path instead of an import"
+    ),
+    lints.Lint(
+        name = "false-default",
+        code = "NUPP2521",
+        category = "correctness",
+        level = "error",
+        summary = "an or selection that replaces an explicit false along with nil"
     ),
 }
 

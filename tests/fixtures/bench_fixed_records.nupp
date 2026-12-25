@@ -11,7 +11,7 @@ end
 local listing = option("--cases-out")
 local file = assert(io.open(listing or option("--out"), "wb"))
 if listing then
-    file:write('{"name":"fixed"}\n{"name":"trend"}\n')
+    file:write("{\"name\":\"fixed\"}\n{\"name\":\"trend\"}\n")
 else
     local name = option("--case")
     assert(name == "fixed" or name == "trend", "unknown authored benchmark")

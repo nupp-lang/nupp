@@ -186,8 +186,8 @@ export function emit(
         [string]: string
     } = {
         [DARWIN] = ".section __DATA_CONST,__const\n",
-        [LINUX] = '.section .data.rel.ro,"aw",@progbits\n',
-        [WINDOWS] = '.section .rdata,"dr"\n'
+        [LINUX] = ".section .data.rel.ro,\"aw\",@progbits\n",
+        [WINDOWS] = ".section .rdata,\"dr\"\n"
     }
     local tableSymbol = prefix .. "dispatch"
     write(assert(sections[target]) .. ".p2align 3\n.globl " .. tableSymbol .. "\n" .. tableSymbol .. ":\n")
@@ -195,7 +195,7 @@ export function emit(
         write("  .quad " .. assert(symbols[stepHandlers.qualified(name)]) .. "\n")
     end
     if target == LINUX then
-        write('.section .note.GNU-stack,"",@progbits\n')
+        write(".section .note.GNU-stack,\"\",@progbits\n")
     end
 
     return #names, layoutHeader(built, target, linked.callBytes)

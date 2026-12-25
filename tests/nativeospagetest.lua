@@ -42,7 +42,7 @@ local function fixture(body, callback)
     end
     write(
         dir .. "/src/nupp/test/ospagefixture.nupp",
-        "module nupp.test.ospagefixture\nconst os = require('nupp.runtime.vm.os')\n" .. body
+        "module nupp.test.ospagefixture\nconst os = require(\"nupp.runtime.vm.os\")\n" .. body
     )
     local ok, result = pcall(function()
         local session = unit.session(

@@ -66,7 +66,7 @@ end
 if answer.label == "core!" then
     score = score + 16
 end
-if answer.global == 1 then
+if answer["global"] == 1 then
     score = score + 32
 end
 if cites(answer.caught, "source:25: chunk raised") then
@@ -101,7 +101,7 @@ if one == 2 and two == "two" then
     score = score + 16384
 end
 local again: any = make(1, "again")
-if again.global == 2 and again.total == 56 and helper.count() == 2 then
+if again["global"] == 2 and again.total == 56 and helper.count() == 2 then
     score = score + 32768
 end
 
@@ -177,9 +177,9 @@ local stood: any = setmetatable(
 )
 const instantiate = luaload.instanceLoader(instancePath)
 collectgarbage("collect")
-local first: any = instantiate(stood)
-local second: any = instantiate(stood)
-if first.bump() == 1 and first.bump() == 2 and second.bump() == 1 and first.now() == 5 then
+local firstMade: any = instantiate(stood)
+local secondMade: any = instantiate(stood)
+if firstMade.bump() == 1 and firstMade.bump() == 2 and secondMade.bump() == 1 and firstMade.now() == 5 then
     score = score + 4194304
 end
 

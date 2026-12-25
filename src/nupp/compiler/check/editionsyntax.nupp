@@ -84,12 +84,12 @@ export function globalNamed(c: state.Checker, node: any): string?
         return nil
     end
     local globals = c.env and c.env.globals
-    local global = globals and globals[token.text]
-    if not global then
+    local globalValue = globals and globals[token.text]
+    if not globalValue then
         return nil
     end
     local entry = c.lookupEntry(token.text)
-    if entry and entry.definition ~= global.definition then
+    if entry and entry.definition ~= globalValue.definition then
         return nil
     end
 

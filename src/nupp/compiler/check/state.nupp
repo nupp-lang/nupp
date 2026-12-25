@@ -219,8 +219,6 @@ export record Binding
     --- The module a `require` result names, so `x.f` reaches its exports.
     requiredModule: string?
 
-    globalModule: string?
-
     --- Results of one call that narrow together, and which of them this is.
     packCorrelation: any
 
@@ -499,6 +497,9 @@ export record Checker
 
     --- Allocation- and raising-free region checks, judged after effect inference.
     effectRegions: any
+
+    falseDefault: any
+    inlining: any
 
     --- How many `@nosuspend` regions enclose the statement being checked. A call whose
     --- callee may suspend is refused while this is above zero.

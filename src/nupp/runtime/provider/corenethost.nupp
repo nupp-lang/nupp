@@ -277,8 +277,8 @@ export function multicastLoop(socket: integer, enabled: boolean): (boolean, stri
     return changed(netcalls.number(MULTICAST_LOOP, socket, enabled and 1 or 0))
 end
 
-export function membership(socket: integer, group: string, interface: string, join: boolean): (boolean, string?)
-    return changed(netcalls.send(join and JOIN or LEAVE, socket, group .. "\n" .. interface .. "\n"))
+export function membership(socket: integer, group: string, iface: string, join: boolean): (boolean, string?)
+    return changed(netcalls.send(join and JOIN or LEAVE, socket, group .. "\n" .. iface .. "\n"))
 end
 
 local function counted(value: string): string

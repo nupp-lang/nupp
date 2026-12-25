@@ -37,6 +37,24 @@ function M.aLateDraftCannotCancelReadyChecks()
     end
 end
 
+-- A pull request and the merge queue wait for the short checks alone, and a
+-- nightly run started on a pull request's head cannot answer for them.
+function M.onlyTheShortChecksHoldUpAPullRequestOrTheQueue()
+    local checks = workflowText(".github/workflows/checks.yml")
+    test(checks:find("\n  pull_request:\n", 1, true) and checks:find("\n  merge_group:\n", 1, true))
+    test(checks:find("\n    name: required-ci\n", 1, true))
+    for _, build in ipairs({"actions/prepare", "bin/nupp", "core-cli", "needs:"}) do
+        test(not checks:find(build, 1, true), "the short checks use " .. build)
+    end
+    local triggers = compilerWorkflow():match("\non:\n(.-)\npermissions:")
+    test(triggers:find("schedule:", 1, true) and triggers:find("workflow_dispatch:", 1, true))
+    for _, event in ipairs({"pull_request:", "merge_group:", "push:"}) do
+        test(not triggers:find(event, 1, true), "the nightly run starts on " .. event)
+    end
+    test(not compilerWorkflow():find("name: required-ci\n", 1, true))
+    test(not compilerWorkflow():find("|| 'required-ci'", 1, true))
+end
+
 function M.onlyContendedPullRequestsAndFullBackgroundRunsLimitLinuxShards()
     local workflow = compilerWorkflow()
     local linux = assert(workflow:match("\n  integration%-linux:\n(.-)\n  %S"))
@@ -1627,10 +1645,6 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     local workflowText = workflowFile:read("*a"):gsub("\r\n", "\n")
     workflowFile:close()
     test(
-        workflowText:find("types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]", 1, true),
-        "a label added to or removed from an open pull request starts a run"
-    )
-    test(
         workflowText:find(
             "NUPP_CI_WINDOWS_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows') }}",
             1,
@@ -1671,6 +1685,52 @@ function M.aPullRequestKeepsAWindowsSubsetForRuntimeBridgeProcessAndBundleChange
     end
     for _, entry in ipairs(subset) do
         test(not entry.name:find("shared", 1, true) and not entry.name:find("isolated", 1, true), entry.name)
+    end
+end
+
+-- The benchmark process suites and the checked guest tier have legs of their
+-- own. Each runs when its surface is selected, also beside a suite-only
+-- change, and in no other leg.
+function M.selectedSurfacesRunInTheirOwnLegs()
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    local groups = dofile("tests/groups.lua")
+    local wanted = {
+        linux = {
+            ["tier-up"] = {select = "--case-shards=" .. table.concat(groups["tier-up"], ","), legs = 2},
+            measurement = {select = "--group=measurement", legs = 2},
+        },
+        ["windows-arm64"] = {["tier-up"] = {kind = "win64-tier", select = "", legs = 1}},
+        macos = {},
+    }
+
+    local function owned(legs, surface, plan)
+        local shards = {}
+        for _, leg in ipairs(legs) do
+            if leg.surface == surface then
+                test.eq(leg.kind, plan.kind or "lane")
+                test.eq(leg.select, plan.select)
+                test.eq(leg.shards, plan.legs)
+                test(not shards[leg.shard], leg.id .. " runs once")
+                shards[leg.shard] = true
+            end
+        end
+        test.eq(#shards, plan.legs, surface .. " runs every shard")
+    end
+
+    for _, platform in ipairs(composer.platforms) do
+        for _, leg in ipairs(composer.compose(platform, true, true)) do
+            test(not leg.surface, leg.name .. " runs only when its surface is selected")
+        end
+        for surface, plan in pairs(wanted[platform.key]) do
+            local selected = {[surface] = true}
+            local full = composer.compose(platform, false, false, false, selected)
+            owned(full, surface, plan)
+            test.eq(#full, #composer.compose(platform, false, false) + plan.legs, "no other surface's leg runs")
+            owned(composer.changedSuites(platform, {"filestest"}, groups, selected), surface, plan)
+            if platform.key == "windows-arm64" then
+                owned(composer.compose(platform, false, false, true, selected), surface, plan)
+            end
+        end
     end
 end
 

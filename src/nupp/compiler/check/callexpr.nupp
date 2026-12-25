@@ -177,14 +177,14 @@ local function stringFormatIntrinsic(c, callee): boolean
     end
     local base = callee.obj
     local token = base and base.kind == "name" and base.token or nil
-    local global = c.env and c.env.globals and c.env.globals.string
+    local globalValue = c.env and c.env.globals and c.env.globals.string
     local resolved = token and c.lookupEntry(token.text) or nil
 
     return token ~= nil
         and token.text == "string"
-        and global ~= nil
+        and globalValue ~= nil
         and resolved ~= nil
-        and resolved.definition == global.definition
+        and resolved.definition == globalValue.definition
 end
 
 local function debugFormatPlan(format: string): any
@@ -1117,7 +1117,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         -- constant type string is read by the compiler, so existing FFI code gets types
         -- without being rewritten. A string built at run time yields cdata rather than
         -- any, which keeps leaving the typed path visible.
-        local intrinsic = inferFfiIntrinsic(
+        local foreign = inferFfiIntrinsic(
             node,
             calleeName,
             baseName,
@@ -1127,8 +1127,8 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             argStr,
             calleeIdentity
         )
-        if intrinsic then
-            return intrinsic
+        if foreign then
+            return foreign
         end
         if callee and callee.kind == "dotIndex" then
             callee.callCallee = true
@@ -1197,8 +1197,8 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if callee and callee.fixedWidthCallableUntrusted == true then
             node.fixedWidthUntrustedResult = true
         end
-        local calleeEntry = callee and c.ownershipEntry(callee) or nil
-        local calleeFacts = calleeEntry and c.own.capabilityFacts(calleeEntry, nil, false) or nil
+        local capturedEntry = callee and c.ownershipEntry(callee) or nil
+        local calleeFacts = capturedEntry and c.own.capabilityFacts(capturedEntry, nil, false) or nil
         if calleeFacts and calleeFacts.capturedBorrowRoots then
             for _, root in ipairs(calleeFacts.roots or {}) do
                 if root.moved then
@@ -1614,7 +1614,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 and selector.token
                 or nil
             local selectorText = selectorToken and selectorToken.text or ""
-            local counts = selector and selector.kind == "string" and (selectorText == '"#"' or selectorText == "'#'")
+            local counts = selector and selector.kind == "string" and (selectorText == "\"#\"" or selectorText == "'#'")
             local selected: integer? = nil
             if selector and selector.kind == "number" then
                 selected = tonumber((selectorText:gsub("_", ""))) as integer

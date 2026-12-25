@@ -4,8 +4,8 @@ local cst = require("nupp.compiler.syntax.cst")
 local fmt = require("nupp.tools.fmt")
 
 -- Parses src, asserts clean parse + byte round-trip, returns the result.
-local function clean(src)
-    local result = parser.parse(src)
+local function clean(src, filename)
+    local result = parser.parse(src, filename)
     testAssert.eq(
         #result.errors,
         0,
@@ -18,8 +18,8 @@ local function clean(src)
     return result
 end
 
-local function firstStat(src)
-    return clean(src).root.blocks[1].stats[1]
+local function firstStat(src, filename)
+    return clean(src, filename).root.blocks[1].stats[1]
 end
 
 -- Dump of the type annotation on `local x: <TYPE>`.
@@ -34,7 +34,7 @@ function M.localAnnotations()
     testAssert.eq(s.kind, "localStmt")
     testAssert.eq(cst.dump(s.types[1]), "(tname number)")
     -- annotation on a middle binding only
-    local s2 = firstStat("local a, b: string, c = 1, 's', 2")
+    local s2 = firstStat("local a, b: string, c = 1, \"s\", 2")
     testAssert.eq(s2.types[1], nil)
     testAssert.eq(cst.dump(s2.types[2]), "(tname string)")
     testAssert.eq(s2.types[3], nil)
@@ -147,9 +147,9 @@ function M.contractDeclarationsAndInlineMethods()
 end
 
 function M.literalUnionAndTypeAlias()
-    local s = firstStat("local type Color = 'red' | 'green' | 'blue'")
+    local s = firstStat("local type Color = \"red\" | \"green\" | \"blue\"")
     testAssert.eq(s.kind, "typeAlias")
-    testAssert.eq(cst.dump(s.value), "(tunion (tliteral 'red') | (tliteral 'green') | (tliteral 'blue'))")
+    testAssert.eq(cst.dump(s.value), "(tunion (tliteral \"red\") | (tliteral \"green\") | (tliteral \"blue\"))")
     local n = firstStat("local type EntityId = uint32")
     testAssert.eq(n.kind, "typeAlias")
     testAssert.eq(cst.dump(n.value), "(tname uint32)")
@@ -162,20 +162,21 @@ function M.declarationVisibility()
     local exported = firstStat("type Exported = string")
     testAssert.eq(exported.kind, "typeAlias")
     testAssert.eq(exported.visibility, "module")
-    local global = firstStat("global record Shared\n   value: number\nend")
-    testAssert.eq(global.kind, "recordDecl")
-    testAssert.eq(global.visibility, "global")
+    local global = parser.parse("global record Shared\n   value: number\nend")
+    testAssert.eq(global.errors[1].msg, "'global' declarations were removed")
+    testAssert.eq(global.root.blocks[1].stats[1].visibility, "local")
 end
 
 function M.contextualKeywordsStayNames()
-    -- [CS-5]: none of the introducers are reserved words.
+    -- [CS-5]: none of the introducers are reserved words. `global` and `struct`
+    -- are names only in a .lua file [CS-27].
     testAssert.eq(firstStat("local record = 5").kind, "localStmt")
     testAssert.eq(firstStat("local def = 1").kind, "localStmt")
     testAssert.eq(firstStat("local type = 1").kind, "localStmt")
     testAssert.eq(firstStat("local newtype = 1").kind, "localStmt")
-    testAssert.eq(firstStat("global = 1").kind, "assignStmt")
+    testAssert.eq(firstStat("global = 1", "plain.lua").kind, "assignStmt")
     testAssert.eq(firstStat("type(x)").kind, "callStmt")
-    testAssert.eq(firstStat("local x = struct").kind, "localStmt")
+    testAssert.eq(firstStat("local x = struct", "plain.lua").kind, "localStmt")
     testAssert.eq(firstStat("local read = 1").kind, "localStmt")
     testAssert.eq(firstStat("local write = 1").kind, "localStmt")
     testAssert.eq(firstStat("local readonly = 1").kind, "localStmt")

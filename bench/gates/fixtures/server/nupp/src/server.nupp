@@ -61,7 +61,10 @@ local function answer(method: string, target: string, body: string): string
     local value = (previous or 0) + delta as integer
     counts[name] = value
 
-    return response("200 OK", '{"key":' .. json.encodevalue(name) .. ',"value":' .. value .. ',"size":' .. size .. "}")
+    return response(
+        "200 OK",
+        "{\"key\":" .. json.encodevalue(name) .. ",\"value\":" .. value .. ",\"size\":" .. size .. "}"
+    )
 end
 
 --- Answers requests on one connection until the peer closes it or asks to.

@@ -17,7 +17,7 @@ def failed:
   . != null and . != "success" and . != "skipped";
 
 def critical_job:
-  reduce (.[] | select(.completed_at and .conclusion != "skipped" and .name != "required-ci")) as $job
+  reduce (.[] | select(.completed_at and .conclusion != "skipped" and .name != "Nightly result")) as $job
     (null; if . == null or ($job.completed_at | epoch) > (.completed_at | epoch) then $job else . end)
   | .name;
 
