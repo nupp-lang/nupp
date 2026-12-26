@@ -256,30 +256,30 @@ graph TD
 
 ## Tasks
 
-- [ ] `metatables-replace` Replace metatables in Nupp source (**PHASE**)
-  - [ ] `metatables-operators` Define operators and calls in the declaration
+- [x] `metatables-replace` Replace metatables in Nupp source (**PHASE**)
+  - [x] `metatables-operators` Define operators and calls in the declaration
     - A record or class method named `__add`, `__sub`, `__mul`, `__div`, `__mod`, `__unm`, `__idiv`, `__pow`, `__band`, `__bor`, `__bxor`, `__shl`, `__shr`, `__bnot`, `__concat`, `__len`, `__call` or `__tostring` is checked against its protocol signature and applies to every value of the type. A test applies each operator to a typed value and to the same value through `any`. Assigning to the record's table after its first value fails.
     - `+`, `*`, `&`, `|` and `~` whose left operand has no method use the right operand's, statically and through `any`, so `2 * v` works. Every other operator with a method only on its right is an error.
     - A record without `__tostring` prints a generated form naming its type and fields.
   - [x] `metatables-internal` Route the standard library through one internal module
     - `nupp.internal.metatable` is the only module in `src/` that names `setmetatable` or `getmetatable`. Every other standard library, runtime and compiler use moves onto the internal module, marker records, records or explicit lookups. `./bin/nupp fixpoint` passes from the pinned seed.
-  - [ ] `metatables-equality` Define equality, hashing and order by method
+  - [x] `metatables-equality` Define equality, hashing and order by method
     - `__eq`, `__hash` and `__cmp` are checked against their signatures. `__hash` without `__eq`, `__eq` without `__hash` and `__cmp` without `__eq` are errors. `__lt` and `__le` are refused with a fix that rewrites them into `__cmp`.
     - All four comparisons derive from `__cmp`, typed and through `any`, and `table.sort` orders a list of such values. A record without `__eq` compares by identity.
     - A struct compares and hashes field by field unless it defines `__eq` and `__hash`, and a test shows both.
-  - [ ] `metatables-indexing` Define indexing and iteration by method
+  - [x] `metatables-indexing` Define indexing and iteration by method
     - `x[k]`, `x[k] = v`, `#x` and `for a, b in x` call `__index`, `__newindex`, `__len`, and `__iter` with its iterator's `__next`, typed and through `any`. `__newindex` must agree with `__index` on its key and value types. A method or field of the type is still reached by name.
-  - [ ] `metatables-literals` Construct values from table literals
+  - [x] `metatables-literals` Construct values from table literals
     - A `{...}` literal where a type with `__literal` is expected calls `__literal` with its entry count, then `__push` for each positional entry in order and `__newindex` for each keyed entry. A literal whose entries the type cannot take is refused.
-  - [ ] `metatables-interfaces` Publish the protocol interfaces
+  - [x] `metatables-interfaces` Publish the protocol interfaces
     - The prelude declares every interface in the design at the root, each satisfied structurally with `self` read as the satisfying type, and primitives satisfy `Eq`, `Hash` and `Ord`. `protocol.hash` and `protocol.compare` answer for primitives and protocol types alike.
     - A test builds a `HashMap<K is Hash, V>` and an `Array<T>` only from the protocol, with indexing, `#`, iteration and literal construction, and uses each typed and through `any`. A record with `__eq` and `__hash` keys the map.
-  - [ ] `metatables-cleanup` Close and drop values by method
+  - [x] `metatables-cleanup` Close and drop values by method
     - A type with `__close` or `__drop` is affine with that method as its cleanup: its owner's scope closes it, or its owner releases it, exactly once. A type that defines both is an error.
-  - [ ] `metatables-refuse` Refuse metatables in Nupp programs
+  - [x] `metatables-refuse` Refuse metatables in Nupp programs
     - Door: one-way: `setmetatable`, `getmetatable`, the `raw*` functions and `metamethod` leave the Nupp language.
     - A `.nupp` module outside the standard library that calls `setmetatable`, `getmetatable`, `rawequal`, `rawget`, `rawset` or `rawlen`, or declares a `metamethod`, gets the new diagnostic, with a fix for `raw*` and for a `metamethod` whose installation is in the same module. `.lua` input is unchanged. Every `.nupp` test is migrated, and `nupp check` of the repository reports none of the new codes.
-  - [ ] `metatables-docs` Document the replacements
+  - [x] `metatables-docs` Document the replacements
     - The language contract, the reference, `explain`, the library inventory, `lua-differences.md` and a rewritten metamethods page describe the method protocol, its root interfaces and `nupp.protocol`, and list the retired names with their migrations. No page teaches `setmetatable` for Nupp code.
 - [ ] `metatables-remove` Remove metatables from the runtime (**PHASE**)
   - [ ] `metatables-seed` Publish a seed that carries the replacements (**MANUAL**)

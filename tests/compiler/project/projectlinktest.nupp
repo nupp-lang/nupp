@@ -274,13 +274,13 @@ end
 return setmetatable(model, {})
 ]],
             [
-                "src/use.nupp"
+                "src/nupp/fixtures/use.nupp"
             ] = "module nupp.fixtures.use\nlocal model = require(\"nupp.fixtures.model\")\n"
             .. "local w: model.Wrapped = model.Wrapped(id = 1)\n",
         },
         function(dir)
             testAssert.eq(
-                #checkFile(projectEnv(dir), dir .. "/src/use.nupp"),
+                #checkFile(projectEnv(dir), dir .. "/src/nupp/fixtures/use.nupp"),
                 0,
                 "setmetatable(M, ...) still returns M"
             )
