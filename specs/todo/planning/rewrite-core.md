@@ -147,7 +147,7 @@ the waits its own spec names are met.
 | Stage | Specs | Why this place |
 | --- | --- | --- |
 | 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, test-suite-reset, then core-interpreter, incremental-core, nogc, snapshot-cards, regions, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core. |
-| 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, os-filesystem, compression, copy-reduction | They do not depend on the route being replaced. |
+| 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, os-filesystem, compression, copy-reduction, debugger's first release | They do not depend on the route being replaced. |
 | 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait to be re-pointed at the optimizing tier and the new collector, or are language features, which wait for core-interpreter. |
 
 device-track and performance-tuning have no stage. Take device-track whenever
@@ -167,6 +167,9 @@ These are the waits between specs beyond each member spec's own:
 - collector-and-barrier starts on snapshot-cards, and deletes the old collector
   paths only once regions lands, because `bytes.allocator` still uses a
   finalizer until then.
+- debugger's first release waits on no other spec. The waits of its later
+  parts are in its
+  [design](../../design/runtime/debugger-design.md#later-parts).
 - write-tracking, effect-bounds, error-handling and imports wait on
   core-interpreter, and on no performance gate.
 - performance-tuning waits on the tier each of its phases measures, and nothing
