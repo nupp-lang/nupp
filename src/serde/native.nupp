@@ -60,6 +60,7 @@ local contexts = require("nupp.serde.internal.context")
 local memos = require("nupp.serde.internal.memo")
 const {type Buffer} = require("nupp.io.internal.bytes")
 local metatable = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 --- Identifies this codec in a [](serde.Context) it attaches.
 export const identity: table = {}
@@ -188,7 +189,7 @@ local function integer(value: unknown): integer
 end
 
 local function nodeHeader(value: unknown): ({unknown}, integer, string)
-    assert(type(value) == "table" and metatable.get(value) == nil, "expected native node")
+    assert(type(value) == "table" and metatable.isplain(value), "expected native node")
     local node = value as {unknown}
     local size = #node
     for key in pairs(value as {[unknown]: unknown}) do
@@ -318,10 +319,7 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
         if kind == "numberToken" then
             json.numberToken(scalar)
         elseif kind == "bigInteger" then
-            assert(
-                scalar:match("^-?[0-9]+$") and (scalar == "0" or scalar == "-0" or scalar:match("^-?[1-9][0-9]*$")),
-                "invalid big integer"
-            )
+            assert(textscan.isplaininteger(scalar), "invalid big integer")
         end
     elseif kind == "boolean" then
         assert(size == 2 and type(node[2]) == "boolean", "invalid native boolean")
@@ -338,11 +336,7 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
     elseif kind == "decimal" then
         assert(size == 3, "invalid native decimal")
         local coefficient = text(node[2])
-        assert(
-            coefficient:match("^-?[0-9]+$")
-            and (coefficient == "0" or coefficient == "-0" or coefficient:match("^-?[1-9][0-9]*$")),
-            "invalid big integer"
-        )
+        assert(textscan.isplaininteger(coefficient), "invalid big integer")
         integer(node[3])
     elseif kind == "timestamp" then
         assert(size == 3, "invalid native timestamp")

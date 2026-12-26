@@ -8,6 +8,42 @@ local derive = require("nupp.derive")
 local terminal = require("nupp.cli.internal.terminal")
 local metatable = require("nupp.internal.metatable")
 const textparts = require("nupp.util.internal.textparts")
+local textscan = require("nupp.util.internal.textscan")
+
+local function isvisible(byte: integer): boolean
+    return not textscan.isspace(byte)
+end
+
+-- Whether a help line is one of the commands under its examples.
+local function isexample(line: string): boolean
+    return line:startswith("    ") and isvisible(line:byte(5) ?? 0x20)
+end
+
+-- `line` with each word as `write` answers it, and the space between kept.
+local function eachword(line: string, write: function(word: string): string): string
+    local parts: {string} = {}
+    local at: integer = 1
+    while at <= #line do
+        local start = textscan.run(line, textscan.isspace, at)
+        parts[#parts + 1] = line:sub(at, start - 1)
+        at = textscan.run(line, isvisible, start)
+        if at > start then
+            parts[#parts + 1] = write(line:sub(start, at - 1))
+        end
+    end
+
+    return table.concat(parts)
+end
+
+-- The name in `--name` or `-n`, or nil when there is none or a value follows.
+local function optionname(word: string): string?
+    if not word:startswith("-") or word:has("=") then
+        return nil
+    end
+    local name = word:sub(word:startswith("--") and #word > 2 and 3 or 2)
+
+    return name ~= "" and name or nil
+end
 
 --- Runtime-only settings for a CLI application.
 export type ApplicationOptions = {
@@ -476,8 +512,8 @@ export record Application
                     out[#out + 1] = word
                 end
             else
-                local wanted = word:match("^%-%-color=(.*)$")
-                if wanted == "always" or wanted == "never" or wanted == "auto" then
+                local wanted, asked = word:cutprefix("--color=")
+                if asked and (wanted == "always" or wanted == "never" or wanted == "auto") then
                     if colorSeen then
                         colorProblem = "color was both asked for and refused"
                     end
@@ -488,7 +524,7 @@ export record Application
                     end
                 else
                     out[#out + 1] = word
-                    local bare = word:match("^%-%-?([^=]+)$")
+                    local bare = optionname(word)
                     expectingValue = bare ~= nil and takesNext[bare] == true
                     if stopAtFirstArgument and word:sub(1, 1) ~= "-" then
                         literal = true
@@ -669,10 +705,10 @@ export record Application
             local line = raw
             if line == "Examples:" then
                 inExamples = true
-            elseif inExamples and line:match("^    %S") then
+            elseif inExamples and isexample(line) then
                 local position = 0
                 local command: Descriptor? = self.root
-                line = line:gsub("%S+", function(token: string): string
+                line = eachword(line, function(token: string): string
                     position = position + 1
                     if token == self:programname() then
                         return style.cyan(token)
@@ -699,11 +735,9 @@ export record Application
             lines[#lines + 1] = line
         end
         local rendered = table.concat(lines, "\n")
-        rendered = rendered:gsub("\n(Usage:)", "\n" .. style.strong("%1"))
-        rendered = rendered:gsub("\n(Commands:)", "\n" .. style.strong("%1"))
-        rendered = rendered:gsub("\n(Options:)", "\n" .. style.strong("%1"))
-        rendered = rendered:gsub("\n(Arguments:)", "\n" .. style.strong("%1"))
-        rendered = rendered:gsub("\n(Examples:)", "\n" .. style.strong("%1"))
+        for _, heading in ipairs({"Usage:", "Commands:", "Options:", "Arguments:", "Examples:"}) do
+            rendered = (rendered:replace("\n" .. heading, "\n" .. style.strong(heading)))
+        end
 
         return rendered
     end
@@ -750,7 +784,8 @@ export record Application
             elseif not literal and word == "--" then
                 literal = true
             elseif not literal and word:sub(1, 1) == "-" then
-                local bare = word:gsub("^%-%-?", "")
+                local undashed = (word:cutprefix("-"))
+                local bare = (undashed:cutprefix("-"))
                 local equals = bare:index("=")
                 local field = byName[equals and bare:sub(1, equals - 1) or bare]
                 if field ~= nil and field.arity == "required" and equals == nil then
@@ -765,8 +800,9 @@ export record Application
             index = index + 1
         end
         local field = expecting
-        local attachedName = prefix:match("^%-%-?([^=]+)=")
-        local attachedStem = attachedName and prefix:match("^(.-=)") or nil
+        local attached = prefix:index("=")
+        local attachedName = attached and optionname(prefix:sub(1, attached - 1)) or nil
+        local attachedStem = attachedName and prefix:sub(1, attached) or nil
         local valuePrefix = attachedStem and prefix:sub(#attachedStem + 1) or prefix
         if attachedName ~= nil then
             field = byName[attachedName]

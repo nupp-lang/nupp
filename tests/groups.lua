@@ -170,7 +170,7 @@ associatedcompletetest associatedcomposetest associatedconformancetest associate
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
 bindingpatterntest callableconstructiontest checktest declarationwitnessestest discardtest editiontest
 editionmigratetest
-doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest storeeffectstest
+doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
 methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
 packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
@@ -188,9 +188,10 @@ logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
-randomprogramstest fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest builderstest stencilstest stitchtest typedruntest bytecodeformattest bytecodeverifytest
-framerootstest allocationsitestest fallbackreporttest placementtest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
+randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest
+cichangeclassifiertest authorcheckstest
+toollayeringtest testrunnertest declarationstest builderstest stencilstest stitchtest firstcalltest typedruntest bytecodeformattest bytecodeverifytest
+framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -244,7 +245,7 @@ for name in (
     scopes[name] = "integration"
 end
 for name in (
-    "pooltest structpooltest randomtest stringhelperstest textpartstest nuppsuitetest windowtest gamepadtest"
+    "pooltest structpooltest randomtest stringhelperstest textpartstest textscantest nuppsuitetest windowtest gamepadtest"
 ):gmatch("%S+") do
     scopes[name] = "component"
 end

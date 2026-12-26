@@ -11,6 +11,8 @@ and then the chunk's bytes.
 ]]
 module nupp.runtime.chunkfiles
 
+local textscan = require("nupp.util.internal.textscan")
+
 -- The directory kept chunks are in.
 export const VARIABLE = "NUPP_CORE_CHUNKS"
 const MAGIC = "nupp-core-chunk"
@@ -46,7 +48,14 @@ end
 
 --- The name the chunk kept for source path `path` has in the directory.
 export function name(path: string): string
-    return (path:gsub("[^%w%.%-]", "_")) .. SUFFIX
+    local out: {string} = {}
+    for at = 1, #path do
+        local byte = path:byte(at) as integer
+        local kept = textscan.isalnum(byte) or byte == 0x2d or byte == 0x2e
+        out[at] = kept and path:sub(at, at) or "_"
+    end
+
+    return table.concat(out) .. SUFFIX
 end
 
 --- The name the chunk kept for text `text` itself has in the directory.
@@ -93,7 +102,8 @@ local function keptIn(directory: string?, magic: string, path: string?, text: st
     end
     local held = file:read("a") or ""
     file:close()
-    local header = held:match("^[^\n]*") as string
+    local stop = held:index("\n")
+    local header = stop and held:sub(1, stop - 1) or held
     if header ~= magic .. " " .. digest(text) .. " " .. tostring(#text) then
         return nil
     end

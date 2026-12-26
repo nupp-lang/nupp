@@ -13,6 +13,7 @@ C memory, which is what makes them reifiable.
 module nupp.compiler.check.declare
 
 local nativeonly = require("nupp.compiler.check.nativeonly")
+local nogc = require("nupp.compiler.check.nogc")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
@@ -274,12 +275,13 @@ local function affineClaim(super: T.Nominal): (boolean, T.Cleanup?, string?, boo
     return true, super.inherentCleanup, super.terminalMethod, true
 end
 
---- The same member with no suspension guarantee asked of it.
+--- The same member with no suspension or `@nogc` guarantee asked of it.
 ---
 --- A declaration's own methods are qualified only once the file's effects have
 --- settled, so what an interface asks on that score is held separately, after that,
 --- by `declare.checkEffectConformance`.
 local function withoutYieldGuarantee(t: Type): Type
+    t = nogc.withoutPromise(t)
     if t.tag == "func" then
         return T.withYields(t, true)
     elseif t.tag == "intersection" then
@@ -335,7 +337,13 @@ export function checkEffectConformance(c: state.Checker): nil
         local wants = obligation.want.tag == "intersection" and obligation.want.members or {obligation.want}
         local quietKeys: {[string]: boolean} = {}
         local quiet = 0
+        local clearKeys: {[string]: boolean} = {}
+        local clear = 0
         for _, want in ipairs(wants) do
+            if want.tag == "func" and want.noGc then
+                clearKeys[methodslots.parameters(dropSelf(want))] = true
+                clear = clear + 1
+            end
             if want.tag == "func" and want.noYield then
                 quietKeys[methodslots.parameters(dropSelf(want))] = true
                 quiet = quiet + 1
@@ -345,6 +353,13 @@ export function checkEffectConformance(c: state.Checker): nil
         for _, entry in ipairs(entries) do
             local body = entry.declaration and F.InlineMethod.body(c.view, entry.declaration)
             local summary = body and body.effectSummary
+            if body and clear > 0 and (#wants == 1 and #entries == 1 or clearKeys[entry.parameterKey]) then
+                c.nogc.hold(
+                    body,
+                    F.InlineMethod.name(c.view, entry.declaration),
+                    ("%s declares that %q"):format(T.tostring(obligation.super), name)
+                )
+            end
             local held = quiet > 0 and (#wants == 1 and #entries == 1 or quietKeys[entry.parameterKey])
             if held and summary and summary.yields == true then
                 c.diag(

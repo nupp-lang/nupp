@@ -1,9 +1,9 @@
 module nupp.compiler.apiidentity
 
-const textparts = require("nupp.util.internal.textparts")
-
 -- Public identities are independent of the source path carrying their declarations.
 -- Keep the preceding surface accepted until its compiler can bootstrap the move.
+
+const textparts = require("nupp.util.internal.textparts")
 
 local ROOTS: {
     [string]: string

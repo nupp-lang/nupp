@@ -326,6 +326,7 @@ export function runCore(root: string, outDir: string, say: function(line: string
         fs.mkdir(directory)
         local executor = stageRuntime(fs.dirname(previous), recipe.runtime)
         say(("stage %d: stage %d's compiler builds %s on the core"):format(index, index - 1, root))
+        env.NUPP_CORE_FEWER_JOBS = index == 3 and "1" or "0"
         local status = process.run(recipe.command(executor, previous, directory), {cwd = root, env = env})
         if status ~= 0 then
             return coreFailed(("stage %d did not build (status %d)"):format(index, status), stages)

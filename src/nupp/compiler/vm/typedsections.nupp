@@ -21,12 +21,13 @@ local type RecordType = {
     symbol: string
 }
 
---- One entry of a function's typed pool. It, its type and the sections that
---- hold it are plain tables, since an issued executable is compared and copied
---- as plain data (nupp.compiler.vm.coregraphexecutable).
+--- One entry of a function's typed pool: a `type`, or the number of an `i64`. It, its
+--- type and the sections that hold it are plain tables, since an issued executable is
+--- compared and copied as plain data (nupp.compiler.vm.coregraphexecutable).
 export type Entry = {
-    kind: "type",
-    type: RecordType
+    kind: "type" | "i64",
+    type: RecordType?,
+    value: integer?
 }
 
 --- A function's typed sections.
@@ -62,13 +63,27 @@ const WORD_BYTES = 8
 --- `key`, added when it has none.
 export function recordType(pool: {Entry}, key: string): integer
     for index, entry in ipairs(pool) do
-        if entry.type.symbol == key then
+        if entry.type ~= nil and entry.type.symbol == key then
             return index - 1
         end
     end
     pool[#pool + 1] = {kind = "type", type = {digest = "", symbol = key}}
 
     return #pool - 1
+end
+
+-- Where the size of an object keeps its raw words, past its references.
+const RAWS_SHIFT = 8
+
+--- Adds the pair of entries for the next object of a function's typed signature to its
+--- `pool`, which starts with one for its result, when that is an object, then one for
+--- each parameter that is, in order (nupp.runtime.core.objectadmission). `fields` is
+--- its record's run-time key and what follows from the layout, so it is no record's,
+--- and a reload compares it (nupp.runtime.core.guestreload). Then its `refs` and
+--- `raws`.
+export function passed(pool: {Entry}, fields: string, refs: integer, raws: integer): nil
+    pool[#pool + 1] = {kind = "type", type = {digest = "", symbol = fields}}
+    pool[#pool + 1] = {kind = "i64", value = refs | raws << RAWS_SHIFT}
 end
 
 --- The frame layout table of a function with `values` value slots, then
@@ -88,9 +103,10 @@ end
 --- `digests` by module name: the empty string where the build records none.
 export function identify(held: Sections, digests: {[string]: string}): nil
     for _, entry in ipairs(held.pool) do
-        local at = entry.type.symbol:index(RUNTIME_KEY)
-        if at ~= nil then
-            entry.type.digest = digests[entry.type.symbol:sub(1, at - 1)] or ""
+        local named = entry.type
+        local at = named ~= nil and named.symbol:index(RUNTIME_KEY) or nil
+        if named ~= nil and at ~= nil then
+            named.digest = digests[named.symbol:sub(1, at - 1)] or ""
         end
     end
 end
@@ -106,6 +122,11 @@ local function poolCode(kind: string): integer
     error("typed sections: no pool entry kind " .. kind, 0)
 end
 
+-- What the block numbers type `named` by.
+local function typeKey(named: RecordType): string
+    return named.digest .. "\0" .. named.symbol
+end
+
 --- The typed block of a program of `functions`, or nil when none is typed.
 export function block(functions: {any}): Block?
     local types: {RecordType} = {}
@@ -116,10 +137,10 @@ export function block(functions: {any}): Block?
         if held ~= nil then
             typed = true
             for _, entry in ipairs(held.pool) do
-                local key = entry.type.digest .. "\0" .. entry.type.symbol
-                if ids[key] == nil then
-                    ids[key] = #types
-                    types[#types + 1] = entry.type
+                local named = entry.type
+                if named ~= nil and ids[typeKey(named)] == nil then
+                    ids[typeKey(named)] = #types
+                    types[#types + 1] = named
                 end
             end
         end
@@ -153,7 +174,7 @@ export function block(functions: {any}): Block?
                 out.offsets[#out.offsets + 1] = row + 1
                 for _, entry in ipairs(held.pool) do
                     words[#words + 1] = poolCode(entry.kind)
-                    words[#words + 1] = ids[entry.type.digest .. "\0" .. entry.type.symbol] as integer
+                    words[#words + 1] = entry.type ~= nil and assert(ids[typeKey(entry.type)]) or assert(entry.value)
                 end
             end
             words[row + 3] = #words * WORD_BYTES

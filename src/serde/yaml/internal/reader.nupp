@@ -23,6 +23,7 @@ const documents = require("nupp.serde.internal.document")
 const core = require("nupp.serde.internal.value")
 const marks = require("nupp.serde.internal.json.values")
 local metatable = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 --- The bounds on what one decode reads.
 export type Options = {
@@ -130,11 +131,19 @@ local ESCAPES: {
 } = {["\""] = "\\\"", ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t",}
 
 local function quoted(text: string): string
-    local escaped = text:gsub("[%c\"\\]", function(character: string): string
-        return ESCAPES[character] or ("\\u%04x"):format(character:byte())
-    end)
+    local parts: {string} = {"\""}
+    local start = 1
+    for at = 1, #text do
+        local byte = text:byte(at) as integer
+        if textscan.iscontrol(byte) or byte == 0x22 or byte == 0x5c then
+            parts[#parts + 1] = text:sub(start, at - 1)
+            parts[#parts + 1] = ESCAPES[text:sub(at, at)] or ("\\u%04x"):format(byte)
+            start = at + 1
+        end
+    end
+    parts[#parts + 1] = text:sub(start) .. "\""
 
-    return "\"" .. escaped .. "\""
+    return table.concat(parts)
 end
 
 --- A key or an index as serde writes it in a path: `["name"]` or `[2]`.

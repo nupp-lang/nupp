@@ -3,6 +3,7 @@
 module io.internal.fileformat
 
 local arguments = require("io.internal.argumenterror")
+local textscan = require("nupp.util.internal.textscan")
 
 local function opened(child: any): nil
     if child.state.reaped then
@@ -170,13 +171,39 @@ local function line(input: any, keepnewline: boolean): (string?, string?)
     end
 end
 
+local function isnamebyte(byte: integer): boolean
+    return textscan.isalnum(byte) or byte == 0x5f
+end
+
+local function iswordbyte(byte: integer): boolean
+    return isnamebyte(byte) or byte == 0x28 or byte == 0x29
+end
+
+-- The sign `text` starts with, or "".
+local function signof(text: string): string
+    local first = string.sub(text, 1, 1)
+
+    return (first == "+" or first == "-") and first or ""
+end
+
+-- `text` without an exponent mark at its end that no digit follows.
+local function dropexponent(text: string): string
+    local mark = #text
+    if signof(string.sub(text, mark)) ~= "" then
+        mark -= 1
+    end
+    local letter = string.lower(string.sub(text, mark, mark))
+
+    return (letter == "e" or letter == "p") and string.sub(text, 1, mark - 1) or text
+end
+
 local function number(input: any): (number?, string?)
     local token: {string} = {}
     local current, reason = input:read(1)
     if current == nil then
         return nil, reason
     end
-    while current ~= "" and string.match(current, "%s") ~= nil do
+    while textscan.all(current, textscan.isspace) do
         current, reason = input:read(1)
         if current == nil then
             return nil, reason
@@ -193,7 +220,7 @@ local function number(input: any): (number?, string?)
     end
     local special = string.lower(current or "")
     if special == "n" or special == "i" then
-        while current ~= nil and current ~= "" and string.match(current, "[%w_()]") ~= nil do
+        while current ~= nil and textscan.all(current, iswordbyte) do
             take()
         end
     else
@@ -205,13 +232,13 @@ local function number(input: any): (number?, string?)
                 take()
             end
         end
-        local digits = hexadecimal and "%x" or "%d"
-        while current ~= nil and current ~= "" and string.match(current, digits) ~= nil do
+        local digits = hexadecimal and textscan.ishex or textscan.isdigit
+        while current ~= nil and textscan.all(current, digits) do
             take()
         end
         if current == "." then
             take()
-            while current ~= nil and current ~= "" and string.match(current, digits) ~= nil do
+            while current ~= nil and textscan.all(current, digits) do
                 take()
             end
         end
@@ -220,7 +247,7 @@ local function number(input: any): (number?, string?)
             if current == "+" or current == "-" then
                 take()
             end
-            while current ~= nil and current ~= "" and string.match(current, "%d") ~= nil do
+            while current ~= nil and textscan.all(current, textscan.isdigit) do
                 take()
             end
         end
@@ -234,19 +261,22 @@ local function number(input: any): (number?, string?)
     local value = tonumber(prefix)
     -- A malformed exponent is left unread, just as the host's numeric scanner does.
     if value == nil and special ~= "n" and special ~= "i" then
-        prefix = string.gsub(prefix, "[eEpP][+-]?$", "")
+        prefix = dropexponent(prefix)
         value = tonumber(prefix)
-        if value == nil and string.match(prefix, "^[+-]?0[xX]") ~= nil then
-            prefix = string.match(prefix, "^[+-]?0") or ""
+        local zero = #signof(prefix) + 1
+        if value == nil and string.lower(string.sub(prefix, zero, zero + 1)) == "0x" then
+            prefix = string.sub(prefix, 1, zero)
             value = tonumber(prefix)
         end
     end
     if special == "n" or special == "i" then
-        local signed = string.match(text, "^[+-]?") or ""
+        local signed = signof(text)
         local word = string.lower(string.sub(text, #signed + 1))
         local length = 0
         if string.sub(word, 1, 3) == "nan" then
-            length = #(string.match(word, "^nan%([%w_]*%)") or "nan")
+            -- C also writes `nan(chars)`.
+            local close = string.sub(word, 4, 4) == "(" and textscan.run(word, isnamebyte, 5) or 0
+            length = string.sub(word, close, close) == ")" and close or 3
             value = 0 / 0
         elseif string.sub(word, 1, 3) == "inf" then
             length = string.sub(word, 1, 8) == "infinity" and 8 or 3

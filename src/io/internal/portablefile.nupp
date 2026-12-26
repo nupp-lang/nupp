@@ -32,7 +32,9 @@ local function normalized(mode: string?): string
     end
     -- Lua accepts a binary marker before or after '+'. Browser storage is bytes
     -- in either case; it does not perform the host C library's text conversion.
-    if string.match(selected, "^[rwa]b?%+?$") == nil and string.match(selected, "^[rwa]%+b$") == nil then
+    -- The first letter is checked with the rest of the mode below.
+    local rest = selected:sub(2)
+    if rest ~= "" and rest ~= "b" and rest ~= "+" and rest ~= "b+" and rest ~= "+b" then
         error("bad argument #2 to 'open' (invalid mode)", 3)
     end
     selected = selected:replace("b", "")

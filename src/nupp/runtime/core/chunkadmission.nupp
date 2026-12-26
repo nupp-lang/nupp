@@ -17,7 +17,9 @@ module nupp.runtime.core.chunkadmission
 -- or apply.
 const native = require("nupp.runtime.vm.intrinsics")
 const catalog = require("nupp.runtime.core.guestcatalog")
+const objectadmission = require("nupp.runtime.core.objectadmission")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const frames = require("nupp.runtime.core.frames")
 const framearrays = require("nupp.runtime.core.framearrayaccess")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
@@ -201,26 +203,19 @@ local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
     return true
 end
 
+-- Whether entry `index` of function `owner`'s typed pool is of `kind`.
+local function poolHolds(d: voidptr, owner: uint64, index: uint64, kind: uint64): boolean
+    local entry = catalog.descriptorPoolEntry(d, owner, index)
+
+    return entry ~= 0ULL and native.load64(d, native.index(entry)) == kind
+end
+
 -- Whether the signed word of the instruction at `at` names an entry of the kind
 -- `shape` asks for in function `owner`'s typed pool, or `shape` asks for none.
--- A program without typed sections has no pool, so it names none.
 local function pooled(d: voidptr, owner: uint64, at: uint64, shape: uint64): boolean
     local kind = (shape >> opcodes.POOL_SHIFT) & opcodes.POOL_MASK
-    if kind == 0ULL then
-        return true
-    end
-    local index = signedAt(d, at)
-    local rows = catalog.descriptorTypedRows(d)
-    if rows == 0ULL then
-        return false
-    end
-    local row = native.offset(native.pointer(rows), native.index(owner * catalog.TYPED_ROW_WORDS * WORD))
-    if index >= native.load64(row, native.index(catalog.TYPED_POOL_COUNT * WORD)) then
-        return false
-    end
-    local entry = native.load64(row, native.index(catalog.TYPED_POOL * WORD)) + index * catalog.POOL_ENTRY_WORDS * WORD
 
-    return native.load64(d, native.index(entry)) == kind
+    return kind == 0ULL or poolHolds(d, owner, signedAt(d, at), kind)
 end
 
 -- Whether the operands `shape` marks fit a function of `size` instructions,
@@ -255,7 +250,8 @@ local function operands(
     if shape & opcodes.FALLS ~= 0ULL and pc + 1ULL >= size
         or shape & opcodes.CONSTANT_OPERAND ~= 0ULL and signedAt(d, at) >= nk
         or shape & opcodes.BRANCH_OPERAND ~= 0ULL and not lands(signedAt(d, at), pc, size)
-    then
+        -- A typed jump charges no budget, so none goes back.
+        or shape & opcodes.BRANCH_OPERAND ~= 0ULL and shape & opcodes.TYPED ~= 0ULL and signedAt(d, at) >= NEGATIVE then
         return false
     end
     if shape & opcodes.MODULE_OPERAND ~= 0ULL then
@@ -269,16 +265,29 @@ local function operands(
 end
 
 -- A typed signature (ENTER's word): a byte for how many parameters are of
--- each class, then the results, a count and two bits for each one's class.
+-- each class, then the results, a count and two bits for each one's class. When
+-- the one result is an object, its size follows, and with one result or none, a flag
+-- for each of the first value parameters that is an object (objectadmission). The
+-- function's typed pool starts with two entries for each, the result's first: a type
+-- that names its fields, which a reload compares (guestreload), and its size.
 const PARAMETER_BITS: uint64 = 8ULL
 const RESULTS_SHIFT: uint64 = 32ULL
 const RESULT_MASK: uint64 = 15ULL
 const RESULT_LIMIT: uint64 = 14ULL
 const RESULT_BITS: uint64 = 2ULL
 const CLASS_MASK: uint64 = 3ULL
+-- Where a typed call names its result's storage (frames.RESULT_ codes), past its
+-- vector slot.
+const DESTINATION_SHIFT: uint64 = 8ULL
 -- The register classes a signature numbers.
 const VALUE_CLASS: uint64 = 0ULL
 const CLASSES: uint64 = 4ULL
+-- The bits of a signature past the count of its results that say what they are, when
+-- there is one or none; and those of them that a result's class, and one that is an
+-- object, leave clear.
+const ONE_RESULT_MASK: uint64 = 0x7fffULL
+const CLASS_CLEAR: uint64 = 0x7ffcULL
+const OBJECT_CLEAR: uint64 = 15ULL
 
 -- How many of `signature`'s results are of `class`.
 local function resultsOf(signature: uint64, class: uint64): uint64
@@ -306,15 +315,54 @@ local function windowOf(nv: uint64, counts: uint64, class: uint64): uint64
     return (counts >> ((class - 1ULL) * COUNT_SHIFT)) & COUNT_MASK
 end
 
+-- Whether `signature`, of one result or none, says only what it can of the result.
+local function oneResult(signature: uint64): boolean
+    local said = (signature >> (RESULTS_SHIFT + 4ULL)) & ONE_RESULT_MASK
+    if (signature >> RESULTS_SHIFT) & RESULT_MASK == 0ULL then
+        return said == 0ULL
+    end
+
+    return said & CLASS_CLEAR == 0ULL
+        or objectadmission.resultLayout(signature) ~= 0ULL and said & OBJECT_CLEAR == VALUE_CLASS
+end
+
+-- Whether the objects `signature` names are among function `owner`'s value parameters
+-- and its typed pool starts with their pairs, each size one an object can have.
+local function objectsNamed(d: voidptr, owner: uint64, signature: uint64): boolean
+    local values = signature & BYTE_MASK
+    if values < objectadmission.PARAMETERS and objectadmission.parameterFlags(signature) >> values ~= 0ULL then
+        return false
+    end
+    local count = objectadmission.objectCount(signature)
+    local index: uint64 = 0ULL
+    while index < count do
+        if not poolHolds(d, owner, index * objectadmission.PAIR, catalog.POOL_TYPE)
+            or not poolHolds(d, owner, index * objectadmission.PAIR + 1ULL, catalog.POOL_I64)
+            or objectadmission.passedSize(d, owner, index) > objectadmission.SIZE_MASK
+        then
+            return false
+        end
+        index = index + 1ULL
+    end
+
+    return objectadmission.resultLayout(signature) == 0ULL
+        or objectadmission.passedSize(d, owner, 0ULL) == objectadmission.sizeOf(objectadmission.resultLayout(signature))
+end
+
 -- Whether a function of `size` instructions opens (ENTER, at `code`) with no
 -- typed entry, or with one inside it whose parameters its windows hold.
-local function entered(d: voidptr, code: uint64, size: uint64, nv: uint64, counts: uint64): boolean
+local function entered(d: voidptr, owner: uint64, code: uint64, size: uint64, nv: uint64, counts: uint64): boolean
     local entry = signedAt(d, code)
     local signature = native.load64(d, native.index(code + FUNCTION_FIELD))
     if entry == 0ULL then
         return signature == 0ULL
     end
     if entry >= size or signature >> RESULTS_SHIFT & RESULT_MASK > RESULT_LIMIT then
+        return false
+    end
+    if signature >> RESULTS_SHIFT & RESULT_MASK <= 1ULL
+        and (not oneResult(signature) or not objectsNamed(d, owner, signature))
+    then
         return false
     end
     local class: uint64 = 0ULL
@@ -365,7 +413,7 @@ end
 local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts: uint64, site: voidptr): boolean
     local target = native.load64(d, native.index(at + FUNCTION_FIELD))
     if target >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
-        or signedAt(d, at) > BYTE_MASK
+        or signedAt(d, at) >> DESTINATION_SHIFT > frames.RESULT_FORWARD
     then
         return false
     end
@@ -378,6 +426,10 @@ local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts:
         return false
     end
     local signature = native.load64(d, native.index(code + FUNCTION_FIELD))
+    -- Only an object has storage for the call to name.
+    if signedAt(d, at) >> DESTINATION_SHIFT ~= 0ULL and objectadmission.resultLayout(signature) == 0ULL then
+        return false
+    end
     local results = (signature >> RESULTS_SHIFT) & RESULT_MASK
     if results == 0ULL then
         results = 1ULL
@@ -413,7 +465,7 @@ local function typedReturn(
     if op == opcodes.TYPED_RET_N then
         return signedAt(d, at) <= BYTE_MASK and runs(d, at, nv, counts, signature, false)
     elseif op == opcodes.TYPED_RET_0 then
-        return results == 0ULL
+        return results & RESULT_MASK == 0ULL
     end
     local class: uint64 = VALUE_CLASS
     if op == opcodes.TYPED_RET_I then
@@ -424,7 +476,7 @@ local function typedReturn(
         class = 3ULL
     end
 
-    return results == 1ULL | class << 4ULL
+    return results & (RESULT_MASK | CLASS_MASK << 4ULL) == 1ULL | class << 4ULL
 end
 
 -- Whether relocation word `word` moves the operand of the instruction at
@@ -483,7 +535,7 @@ local function scan(
             | (byteAt(d, code, BYTE_C) << (COUNT_SHIFT + COUNT_SHIFT))
         entry = signedAt(d, code)
         signature = native.load64(d, native.index(code + FUNCTION_FIELD))
-        if not entered(d, code, size, nv, counts) then
+        if not entered(d, owner, code, size, nv, counts) then
             return 0ULL
         end
     end

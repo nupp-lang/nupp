@@ -104,7 +104,7 @@ local function rewriteStrings(value: any, rewrite: function(string): string): an
         copy[rewriteStrings(key, rewrite)] = rewriteStrings(item, rewrite)
     end
 
-    return metatable.set(copy, metatable.get(value))
+    return metatable.sametype(copy, value)
 end
 
 --- A record as it is kept: every path under `root` written from ROOT_MARK.

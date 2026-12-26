@@ -1,10 +1,5 @@
 module nupp.compiler.vm.opcodes
 
-const regex = require("regex")
-
-const CLASS = regex.compile("(?s)^([^:]+):(.+)$")
-const WORD = regex.compile([[^[vif]:[a-z]+@[0-9]+\+[0-9]+:[0-9]+:[0-9A-Za-z]+$]])
-
 --[[
 The opcodes a guest graph and the native graphs share with the core's
 bytecode, defined once: the class of each operand, which register operands an
@@ -43,6 +38,11 @@ The formulas:
 Flow is `next` (falls through), `branch` (may take its jump operand, else
 falls through), `jump` (always takes it) or `stop` (leaves the function).
 ]]
+
+const regex = require("regex")
+
+const CLASS = regex.compile("(?s)^([^:]+):(.+)$")
+const WORD = regex.compile([[^[vif]:[a-z]+@[0-9]+\+[0-9]+:[0-9]+:[0-9A-Za-z]+$]])
 
 --- One operand of an opcode as the table spells it.
 export record Operand

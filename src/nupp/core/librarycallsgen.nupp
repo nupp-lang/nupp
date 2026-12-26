@@ -124,7 +124,9 @@ export function scalars(): string
                     seenOperations[operation] = true
                     operations[#operations + 1] = operation
                 end
-                entries[#entries + 1] = {entry = entry, family = family, operation = operation}
+                -- librarycalls holds no constant for a subject of its own module.
+                local operand = group.output and tostring(entry.id) .. "ULL" or "calls." .. entry.name
+                entries[#entries + 1] = {entry = entry, operand = operand, family = family, operation = operation}
             end
         end
     end
@@ -149,7 +151,7 @@ export function scalars(): string
     lines[#lines + 1] = "-- The checked scalar family and operation, packed in high/low32 bits."
     lines[#lines + 1] = "export function selector(id: uint64): uint64"
     for index, row in ipairs(entries) do
-        lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " id == calls." .. row.entry.name .. " then"
+        lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " id == " .. row.operand .. " then"
         lines[
             #lines + 1
         ] = "        return " .. tostring(familyIds[row.family] * SELECTOR_BASE + operationIds[row.operation]) .. "ULL"

@@ -27,11 +27,12 @@ end
 local callables: codec.CallableBindings = {
     codeIdentity = function(): string
         local hex = hostcalls.snapshotcode(nil)
-        local digest = hex:gsub("..", function(pair: string): string
-            return string.char(assert(tonumber(pair, 16)) as integer)
-        end)
+        local digest: {string} = {}
+        for at = 1, #hex - 1, 2 do
+            digest[#digest + 1] = string.char(assert(tonumber(hex:sub(at, at + 1), 16)) as integer)
+        end
 
-        return digest
+        return table.concat(digest)
     end,
     functionId = function(value: any): integer?
         return hostcalls.snapshotfunctionid(value)
@@ -1123,7 +1124,7 @@ export function track(object: any, requested: string): nil
     if existing ~= nil then
         assert(existing == kind, "snapshot: the table is already tracked as " .. existing)
     else
-        assert(metatable.get(object) == nil, "snapshot: a tracked resource must start as a plain table")
+        assert(metatable.isplain(object), "snapshot: a tracked resource must start as a plain table")
         tracked[object] = kind
     end
 end

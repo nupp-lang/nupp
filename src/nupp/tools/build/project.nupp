@@ -1,7 +1,7 @@
 --[[
 Building what the manifest describes.
 
-A project's `nupp.lua` names targets; this resolves each one to the set of
+A project's manifest names targets; this resolves each one to the set of
 modules it reaches, compiles what has changed, copies the resources it declares,
 and writes the result. What counts as changed is answered by the content hashes
 in the build cache, not by timestamps.
@@ -11,6 +11,7 @@ module nupp.tools.build.project
 const {type Stats} = require("nupp.tools.build.modules")
 const {type Inc} = require("nupp.compiler.project.incremental")
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local process = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
 local cache = require("nupp.tools.build.cache")
@@ -218,7 +219,9 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
     local diagnostics = (opts as {diagnostics: {any}?}).diagnostics as {any}
     diagnostics[
         #diagnostics + 1
-    ] = require("nupp.tools.cli.report").runDiagnostic(code, message, nil, code == "NUPP0002" and "nupp.lua" or nil)
+    ] = require(
+        "nupp.tools.cli.report"
+    ).runDiagnostic(code, message, nil, code == "NUPP0002" and packagemanifest.named(".") or nil)
 end
 
 --- Removes the `previous` outputs of a target that `outputs` no longer has,

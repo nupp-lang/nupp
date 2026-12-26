@@ -102,7 +102,7 @@ local function copy(value: any, active: any?): any
     if retained then
         return retained
     end
-    need(metatable.get(value) == nil, "graph seal requires plain records")
+    need(metatable.isplain(value), "graph seal requires plain records")
     local visiting = active or {}
     need(not visiting[value], "graph seal rejects unissued cyclic records")
     visiting[value] = true
@@ -133,7 +133,7 @@ local function same(actual: any, saved: any): boolean
     if retained then
         return actual == retained
     end
-    if physical.retainIssued(actual) or metatable.get(actual) ~= nil then
+    if physical.retainIssued(actual) or not metatable.isplain(actual) then
         return false
     end
     for key, value in pairs(saved) do
@@ -306,7 +306,7 @@ export function verify(g: any): boolean
                 and held.physical.signature == held.signature
                 and physical.retainIssued(held.signature) == held.signature
                 and held.physical.values == held.values
-                and metatable.get(held.values) == nil,
+                and metatable.isplain(held.values),
                 "issued physical context changed"
             )
             for key, descriptor in pairs(held.valueMap) do
@@ -801,11 +801,11 @@ end
 export function validateHeapServices(result: any): nil
     local held = need(heapBuilds[result], "unissued heap service build")
     need(
-        metatable.get(result) == nil
+        metatable.isplain(result)
         and result.resolved == held.resolved
         and result.entries == held.entries
-        and metatable.get(result.resolved) == nil
-        and metatable.get(result.entries) == nil,
+        and metatable.isplain(result.resolved)
+        and metatable.isplain(result.entries),
         "heap service build changed"
     )
     validateSource(held.state)

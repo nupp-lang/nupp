@@ -21,6 +21,7 @@ const files = require("nupp.runtime.files")
 const corecallvalues = require("nupp.runtime.corecallvalues")
 const scalarSimd = require("nupp.runtime.provider.coresimd")
 const textparts = require("nupp.util.internal.textparts")
+local textscan = require("nupp.util.internal.textscan")
 
 -- The environment (Lua's _ENV) `load` was given for the chunk now starting.
 local pending: table? = nil
@@ -81,6 +82,8 @@ const ESCAPES: {
 -- The largest byte a decimal escape names, and the largest code point a
 -- `\u{...}` escape does.
 const BYTE_LIMIT = 255
+-- The digits a decimal escape reads at most.
+const MOST_DIGITS = 3
 const CODE_LIMIT = 0x7FFFFFFF
 
 -- Code point `code` in UTF-8, as Lua's `\u{...}` escape writes it, up to
@@ -106,7 +109,7 @@ end
 local function shortstring(body: string): string?
     local quote = body:sub(1, 1)
     local out: {string} = {}
-    local at = 2
+    local at: integer = 2
     while at <= #body do
         local c = body:sub(at, at)
         if c == quote then
@@ -120,24 +123,26 @@ local function shortstring(body: string): string?
                 out[#out + 1] = simple
                 at = at + 2
             elseif e == "x" then
-                local hex = body:match("^%x%x", at + 2)
-                if hex == nil then
+                local hex = body:sub(at + 2, at + 3)
+                if #hex < 2 or not textscan.all(hex, textscan.ishex) then
                     return nil
                 end
                 out[#out + 1] = string.char(tonumber(hex, 16) as integer)
                 at = at + 4
             elseif e == "z" then
-                at = at + 2 + #(body:match("^%s*", at + 2) as string)
+                at = textscan.run(body, textscan.isspace, at + 2)
             elseif e == "u" then
-                local hex = body:match("^{(%x+)}", at + 2)
-                local code = hex and tonumber(hex, 16) as integer?
-                if hex == nil or code == nil or code > CODE_LIMIT then
+                local stop = textscan.run(body, textscan.ishex, at + 3)
+                local hex = body:sub(at + 3, stop - 1)
+                local code = tonumber(hex, 16) as integer?
+                if body:byte(at + 2) ~= 0x7b or body:byte(stop) ~= 0x7d or code == nil or code > CODE_LIMIT then
                     return nil
                 end
                 out[#out + 1] = utf8bytes(code)
                 at = at + 4 + #hex
-            elseif e:match("^%d$") then
-                local digits = body:match("^%d%d?%d?", at + 1) as string
+            elseif textscan.all(e, textscan.isdigit) then
+                local stop = textscan.run(body, textscan.isdigit, at + 1)
+                local digits = body:sub(at + 1, math.min(stop - 1, at + MOST_DIGITS) as integer)
                 local code = tonumber(digits) as integer
                 if code > BYTE_LIMIT then
                     return nil
@@ -156,12 +161,17 @@ local function shortstring(body: string): string?
     return nil
 end
 
+local function isequals(byte: integer): boolean
+    return byte == 0x3d
+end
+
 -- The value of long string literal `body`, brackets included, or nil.
 local function longstring(body: string): string?
-    local level = body:match("^%[(=*)%[")
-    if level == nil then
+    local second = textscan.run(body, isequals, 2)
+    if body:byte() ~= 0x5b or body:byte(second) ~= 0x5b then
         return nil
     end
+    local level = body:sub(2, second - 1)
     local close = "]" .. level .. "]"
     local open = #level + 2
     if body:sub(-#close) ~= close or #body < open + #close then
@@ -179,14 +189,25 @@ local function longstring(body: string): string?
     return text
 end
 
+-- Whether `body` starts as a number does: a digit, after at most a minus sign
+-- and a point.
+local function startsnumber(body: string): boolean
+    local unsigned = (body:cutprefix("-"))
+    local digits = (unsigned:cutprefix("."))
+
+    return textscan.isdigit(digits:byte() ?? 0)
+end
+
 -- The value of a text chunk that only returns one literal (a number, a
 -- string, true, false or nil): what Lua's loaders answer for one without
 -- the compiler. Answers whether it is one, and the value.
 local function literal(text: string): (boolean, any)
-    local body = text:match("^%s*return%s+(.-)%s*;?%s*$")
-    if body == nil then
+    local rest, returns = textscan.trim(text):cutprefix("return")
+    if not returns or not textscan.isspace(rest:byte() ?? 0) then
         return false, nil
-    elseif body == "true" then
+    end
+    local body = textscan.trim((rest:cutsuffix(";")))
+    if body == "true" then
         return true, true
     elseif body == "false" then
         return true, false
@@ -200,7 +221,7 @@ local function literal(text: string): (boolean, any)
     elseif first == "[" then
         local value = longstring(body)
         return value ~= nil, value
-    elseif body:match("^%-?%.?%d") then
+    elseif startsnumber(body) then
         local value = tonumber(body)
         return value ~= nil, value
     end
@@ -214,7 +235,8 @@ local function chunkid(name: string): string
     if first == "=" or first == "@" then
         return name:sub(2)
     end
-    local line = name:match("^[^\n]*") as string
+    local stop = name:index("\n")
+    local line = stop and name:sub(1, stop - 1) or name
     if #line < #name or #line > SHOWN then
         return "[string \"" .. line:sub(1, SHOWN) .. "...\"]"
     end
@@ -617,7 +639,7 @@ const SIMD = "simd"
 local function searchpath(name: string, templates: string): string?
     local file = name:replace(".", "/")
     for _, template in ipairs(textparts.pieces(templates, ";")) do
-        local candidate = template:gsub("%?", file)
+        local candidate = (template:replace("?", file))
         local handle = io.open(candidate, "rb")
         if handle ~= nil then
             handle:close()
@@ -642,7 +664,7 @@ local function sourcefile(name: string): (string?, string?, boolean)
     local file = name:replace(".", "/")
     local root = checkout()
     for _, template in ipairs(SOURCE_TEMPLATES) do
-        local relative = template:gsub("%?", file)
+        local relative = (template:replace("?", file))
         local text = contents(relative)
         if text ~= nil then
             return relative, text, true
@@ -657,7 +679,7 @@ local function sourcefile(name: string): (string?, string?, boolean)
     local found = textCompiler()
     for _, directory in ipairs(found ~= nil and found.sourceRoots() or {}) do
         for _, template in ipairs(SOURCE_TEMPLATES) do
-            local path = directory .. "/" .. template:sub(#"src/" + 1):gsub("%?", file)
+            local path = directory .. "/" .. (template:sub(#"src/" + 1):replace("?", file))
             local text = contents(path)
             if text ~= nil then
                 return path, text, true

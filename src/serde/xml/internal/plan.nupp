@@ -18,6 +18,7 @@ local scalars = require("serde.xml.internal.scalars")
 local reflect = require("types.reflect")
 local byteapi = require("bytes")
 local metatable = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 local type Cursor = cursors.Cursor
 
@@ -165,10 +166,9 @@ export type Options = {
 
 local function wireName(name: string, naming: string?): string
     if naming == "snakecase" then
-        return name:gsub("(%u)(%u%l)", "%1_%2"):gsub("(%l)(%u)", "%1_%2"):lower()
+        return textscan.snakecase(name)
     elseif naming == "camelcase" then
-        local result = name:gsub("_([%a])", string.upper)
-        return result
+        return textscan.camelcase(name)
     end
 
     return name
@@ -712,8 +712,8 @@ end
 
 local function member(wire: string, field: string?, value: Value, fast: boolean, namespace: string?): Member
     local lit = literal(wire)
-    local prefix = string.match(wire, "^([^:]+):")
-    local declaration = prefix ~= nil and " xmlns:" .. (prefix as string) .. "=\"" or " xmlns=\""
+    local colon = wire:index(":") or 1
+    local declaration = colon > 1 and " xmlns:" .. wire:sub(1, colon - 1) .. "=\"" or " xmlns=\""
     local open = namespace ~= nil and "<" .. wire .. declaration .. escapeattribute(namespace) .. "\">"
         or "<" .. wire .. ">"
 
@@ -729,7 +729,7 @@ local function member(wire: string, field: string?, value: Value, fast: boolean,
         openfast = "^%s*<" .. lit .. ">",
         closefast = "^%s*</" .. lit .. "%s*>",
         uri = namespace,
-        localname = string.match(wire, "([^:]*)$") as string
+        localname = wire:sub((wire:rindex(":") or 0) + 1)
     )
 end
 

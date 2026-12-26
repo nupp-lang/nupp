@@ -4,6 +4,7 @@ local host = require("nupp.vm.process")
 local shared = require("io.internal.process.types")
 const byteio = require("nupp.io.internal.bytes")
 const span = require("bytes.span")
+local textscan = require("nupp.util.internal.textscan")
 const SIGNAL_BASE = 128
 const INT32_MIN = -2147483648
 const INT32_MAX = 2147483647
@@ -13,6 +14,18 @@ const ERROR_FILE_NOT_FOUND = 2
 -- alone, carrying no OS error, where Unix's exec answers ENOENT. No Unix
 -- failure reads this way, so it needs no platform test.
 const WINDOWS_PROGRAM_NOT_FOUND = "program not found"
+
+-- The number in the `(os error N)` a problem's text ends with, or nil.
+local function oserror(problem: string): number?
+    const MARK = "(os error "
+    local at = problem:rindex(MARK)
+    if at == nil or not problem:endswith(")") then
+        return nil
+    end
+    local digits = problem:sub(at + #MARK, -2)
+
+    return textscan.isinteger(digits) and tonumber(digits) or nil
+end
 
 -- Older VM hosts report a failed start by its reason alone; the core also
 -- returns the platform error code.
@@ -31,7 +44,7 @@ export function spawn(_: any, options: shared.SpawnOptions): (any?, any?, any?, 
     if child == nil and code == nil and problem ~= nil then
         -- The frozen host kept std::io::Error's complete display text, whose
         -- final suffix retains raw_os_error even though the result omitted it.
-        local legacy = tonumber(problem:match("%(os error (%-?%d+)%)$"))
+        local legacy = oserror(problem)
         if legacy ~= nil and legacy ~= 0 and legacy >= INT32_MIN and legacy <= INT32_MAX then
             code = legacy as integer
         elseif problem == WINDOWS_PROGRAM_NOT_FOUND then

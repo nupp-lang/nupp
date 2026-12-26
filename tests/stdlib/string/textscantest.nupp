@@ -1,0 +1,104 @@
+-- The scans stand in for Lua patterns, so each is compared with the pattern it
+-- replaced over every byte, or over every short text of the bytes that matter.
+local loader: any = require
+
+local textscan = loader("nupp.util.internal.textscan")
+
+local M = {}
+
+local function same(got: any, expected: any, what: string)
+    assert(got == expected, what .. ": got " .. tostring(got) .. ", expected " .. tostring(expected))
+end
+
+local function eachtext(alphabet: {string}, run: function(text: string))
+    for _, a in ipairs(alphabet) do
+        for _, b in ipairs(alphabet) do
+            for _, c in ipairs(alphabet) do
+                for _, d in ipairs(alphabet) do
+                    run(a .. b .. c .. d)
+                end
+            end
+        end
+    end
+end
+
+function M.classesHoldWhatThePatternsDid(): nil
+    local classes: {
+        {any}
+    } = {
+        {"isdigit", "%d"},
+        {"isoctal", "[0-7]"},
+        {"ishex", "%x"},
+        {"islowerhex", "[0-9a-f]"},
+        {"isupper", "%u"},
+        {"islower", "%l"},
+        {"isletter", "%a"},
+        {"isalnum", "%w"},
+        {"isspace", "%s"},
+        {"iscontrol", "%c"},
+        {"isschemebyte", "[A-Za-z0-9+.-]"}
+    }
+    for _, class in ipairs(classes) do
+        for byte = 0, 255 do
+            local expected = string.char(byte):match(class[2]) ~= nil
+            same(textscan[class[1]](byte), expected, class[1] .. " of " .. byte)
+        end
+    end
+end
+
+function M.runsCoverTheirClass(): nil
+    eachtext({"", "1", "a", " "}, function(text: string)
+        same(textscan.run(text, textscan.isdigit), #(text:match("^%d*") as string) + 1, "run of " .. text)
+        same(textscan.all(text, textscan.isdigit), text:match("^%d+$") ~= nil, "all of " .. text)
+        same(textscan.any(text, textscan.isdigit), text:find("%d") ~= nil, "any of " .. text)
+        same(textscan.hasany(text, "a "), text:find("[a ]") ~= nil, "hasany of " .. text)
+        same(textscan.trim(text), text:match("^%s*(.-)%s*$"), "trim of " .. text)
+        same(textscan.digitsin(text), text:match("%d+"), "digits in " .. text)
+        local expected = {}
+        for piece in text:gmatch("%d+") do
+            expected[#expected + 1] = piece
+        end
+        same(table.concat(textscan.runs(text, textscan.isdigit), "|"), table.concat(expected, "|"), "runs of " .. text)
+    end)
+    same(textscan.run("12a4", textscan.isdigit, 4), 5, "run from a byte")
+    same(textscan.run("12", textscan.isdigit, 3), 3, "run past the end")
+end
+
+function M.integersReadAsThePatternsDid(): nil
+    eachtext({"", "-", "0", "7", "+", "."}, function(text: string)
+        local integer = text:match("^%-?%d+$") ~= nil
+        local plain = integer and (text == "0" or text == "-0" or text:match("^-?[1-9][0-9]*$") ~= nil)
+        same(textscan.isinteger(text), integer, "integer " .. text)
+        same(textscan.isplaininteger(text), plain, "plain integer " .. text)
+    end)
+end
+
+function M.schemesAndTokensReadAsThePatternsDid(): nil
+    eachtext({"", "a", "9", "+", "-", ".", ":", "_"}, function(text: string)
+        same(textscan.isscheme(text), text:match("^[A-Za-z][A-Za-z0-9+.-]*$") ~= nil, "scheme " .. text)
+    end)
+    for byte = 0, 255 do
+        local text = "a" .. string.char(byte)
+        same(textscan.istoken(text), text:find("[^!#$%%&'*+%.^_`|~%w%-]") == nil, "token byte " .. byte)
+    end
+    same(textscan.istoken(""), false, "an empty token")
+end
+
+function M.namesChangeCaseAsThePatternsDid(): nil
+    eachtext({"", "a", "B", "C", "_", "1"}, function(text: string)
+        local snake = text:gsub("(%u)(%u%l)", "%1_%2"):gsub("(%l)(%u)", "%1_%2"):lower()
+        local camel = text:gsub("_(%a)", string.upper)
+        same(textscan.snakecase(text), snake, "snake case of " .. text)
+        same(textscan.camelcase(text), camel, "camel case of " .. text)
+    end)
+end
+
+function M.raisesLoseTheirPlace(): nil
+    local parts = {"", "C:", "a.lua", ":", "12", ": ", "\n", "why"}
+    eachtext(parts, function(text: string)
+        local expected = text:gsub("^%a:[^\n:]-:%d+: ", "", 1):gsub("^[^\n:]-:%d+: ", "", 1)
+        same(textscan.withoutplace(text), expected, "place of " .. text)
+    end)
+end
+
+return M

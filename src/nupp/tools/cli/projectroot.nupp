@@ -2,6 +2,7 @@
 module nupp.tools.cli.projectroot
 
 const fs = require("nupp.compiler.fs")
+const packagemanifest = require("nupp.compiler.packagemanifest")
 
 --- Selects the nearest manifest above the working directory. An explicit root
 --- uses exactly the named directory, including one without a manifest.
@@ -16,7 +17,7 @@ export function choose(requested: string?, quiet: boolean?): (string?, string?)
     else
         local directory = origin
         while true do
-            if fs.exists(fs.join(directory, "nupp.lua")) then
+            if packagemanifest.located(directory) ~= nil then
                 selected = directory
                 break
             end

@@ -7,6 +7,7 @@ module serde.xml.internal.doctype
 
 local chars = require("serde.xml.internal.chars")
 local text = require("serde.xml.internal.text")
+local textscan = require("nupp.util.internal.textscan")
 
 local find = string.find
 local sub = string.sub
@@ -16,6 +17,25 @@ local byte = string.byte
 const NAMEISH = "^([^%s%[%]>\"'/=<&%%;|,()?*+#]+)"
 
 const PUBID = "^[ \r\na-zA-Z0-9%-'()+,./:=?;!*#@$_%%]*$"
+
+local function isreferencebyte(byte: integer): boolean
+    return byte ~= 0x26 and byte ~= 0x3b
+end
+
+-- The names of the entity references in `value`, character references left out.
+local function entities(value: string): {string}
+    local found: {string} = {}
+    local at = value:index("&")
+    while at ~= nil do
+        local stop = textscan.run(value, isreferencebyte, at + 1)
+        if stop > at + 1 and value:byte(stop) == 0x3b and value:byte(at + 1) ~= 0x23 then
+            found[#found + 1] = value:sub(at + 1, stop - 1)
+        end
+        at = value:index("&", stop)
+    end
+
+    return found
+end
 
 export record Parser
     src: string
@@ -84,7 +104,7 @@ export record Parser
         local active: {[string]: boolean} = {}
 
         local function visit(textValue: string): nil
-            for entity in textValue:gmatch("&([^#;&][^;&]*);") do
+            for _, entity in ipairs(entities(textValue)) do
                 if text.reference(entity) == nil then
                     local found = self.declared[entity]
                     if found == nil then

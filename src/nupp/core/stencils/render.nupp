@@ -129,7 +129,10 @@ end
 
 local function memory(access: any, write: boolean): string
     need((access.write == true) == write, "a memory access against its contract")
-    local suffix = access.kind == "voidptr" and "Pointer" or tostring(need(WIDTH[access.width], "memory width"))
+    -- By width alone, C would convert a float to the integer it stores.
+    local suffix = access.kind == "voidptr" and "Pointer"
+        or access.kind == "float64" and "Float"
+        or tostring(need(WIDTH[access.width], "memory width"))
 
     return (write and "native_store" or "native_load") .. suffix
 end

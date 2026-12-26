@@ -7,6 +7,7 @@ Each call checks the retained provider's result before returning it.
 module nupp.util.internal.uuid
 
 local provider = require("nupp.runtime.uuidprovider")
+local textscan = require("nupp.util.internal.textscan")
 
 local function canonical(value: any, version: string): string
     if type(value) ~= "string" or #value ~= 36 then
@@ -18,9 +19,10 @@ local function canonical(value: any, version: string): string
         or value:sub(19, 19) ~= "-"
         or value:sub(24, 24) ~= "-"
         or #compact ~= 32
-        or compact:find("[^0-9a-f]") ~= nil
+        or not textscan.all(compact, textscan.islowerhex)
         or value:sub(15, 15) ~= version
-        or value:sub(20, 20):find("[89ab]") == nil then
+        or not ("89ab"):has(value:sub(20, 20))
+    then
         error("nupp: UUID provider returned an invalid version " .. version .. " UUID", 0)
     end
 

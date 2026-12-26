@@ -38,10 +38,10 @@ const CONSTANT = regex.compile("([0-9A-Za-z_]+)$")
 const LITERAL = regex.compile([=[^(?:([0-9A-Za-z_]+)[[:space:]]*=[[:space:]]*)?([0-9A-Za-z.]+)\n$]=])
 const SIGNATURE = regex.compile([=[^(\([^()]*(?:\([^()]*\)[^()]*)*\))[[:space:]]*:[[:space:]]*([0-9A-Za-z_]+)]=])
 
---- A handler to compile: its opcode, and the constant its arm tests for.
+--- A handler to compile: its opcode, and the number its arm tests for.
 export type Arm = {
     opcode: string,
-    constant: string,
+    number: integer,
 
     --- Whether execution goes on at the next instruction, so a handler that
     --- dispatches elsewhere, as a call does, comes back there.
@@ -825,9 +825,16 @@ local function returnsInside(body: any): boolean
     return false
 end
 
+-- The name a top-level function is declared by.
+local function functionName(node: any): string
+    local name = node.name
+
+    return (name.base and name.base.text or name.text) as string
+end
+
 -- Helper `node` of the step module: a function over nodes of the graph.
 local function helper(module: Module, node: any, out: {string}): nil
-    local name = node.name.text as string
+    local name = functionName(node)
     local signature = module.helpers[name] as Signature
     local params: {string} = {"b: Builder"}
     for index, param in ipairs(node.body.params) do
@@ -863,6 +870,10 @@ local function annotatedKind(node: any): string
     return token and token.text or "nil"
 end
 
+-- The function of the step module whose arms are the handlers. Every other
+-- function there is a helper, exported or not.
+const STEP = "step"
+
 -- Reads one top-level statement of the step module: what it requires, and its
 -- constants and helpers. The step function's arms go to `arms`.
 local function readTop(module: Module, node: any, helpers: {any}, arms: {[string]: any}, params: {any}): nil
@@ -879,12 +890,12 @@ local function readTop(module: Module, node: any, helpers: {any}, arms: {[string
             end
             module.constants[name] = constant
         end
-    elseif inner.kind == "localFuncStmt" then
+    elseif inner.kind == "localFuncStmt" or inner.kind == "funcStmt" and functionName(inner) ~= STEP then
         local kinds: {string} = {}
         for index, param in ipairs(inner.body.params) do
             kinds[index] = annotatedKind(param.type)
         end
-        module.helpers[inner.name.text] = {params = kinds, result = annotatedKind(inner.body.rets[1])}
+        module.helpers[functionName(inner)] = {params = kinds, result = annotatedKind(inner.body.rets[1])}
         helpers[#helpers + 1] = inner
     elseif inner.kind == "funcStmt" then
         for index, param in ipairs(inner.body.params) do
@@ -934,7 +945,7 @@ export function generate(step: string, wanted: {Arm}, runtime: {[string]: string
         helper(module, node, body)
     end
     for _, arm in ipairs(wanted) do
-        local source = arms[arm.constant]
+        local source = arms[tostring(arm.number)]
         if source == nil then
             error("declarations: the step module has no arm for " .. arm.opcode, 0)
         end

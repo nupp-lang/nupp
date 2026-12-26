@@ -629,6 +629,48 @@ function M.storesKeepThePointerDirection(): nil
     refusedIn(owning({"STOREF.V.GC", 0, 1, 0}), 4, "stores value slot 1, a ref.owned slot, into a collected object")
 end
 
+-- A result is on a caller's stack or the collected heap, and nothing but its own
+-- function's caller learns which.
+function M.aResultLeavesOnlyByBeingReturned(): nil
+    local kinds = {"ref.result", "ref.gc", "ref.frame", "ref.region", "box"}
+    local doing = function(instruction: {any}): any
+        return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
+    end
+    for _, fine in ipairs({
+        {"STOREF.V.GC", 0, 1, 0},
+        {"STOREF.V.GC", 0, 4, 0},
+        {"STOREF.V.GC", 0, 0, 0},
+        {"MOV.V", 0, 0}
+    } as {any}) do
+        test.eq(refusalIn(doing(fine)), "", fine[1])
+    end
+    refusedIn(doing({"STOREF.V.GC", 1, 0, 0}), 4, "stores value slot 0, a ref.result slot, into a collected object")
+    refusedIn(doing({"STOREF.V.FRAME", 2, 0, 0}), 4, "stores value slot 0, a ref.result slot, into a frame object")
+    refusedIn(doing({"STOREF.V.REGION", 3, 0, 0}), 4, "stores value slot 0, a ref.result slot, into a region object")
+    refusedIn(doing({"STOREF.V.GC", 0, 2, 0}), 4, "stores value slot 2, a ref.frame slot, into a result object")
+    refusedIn(doing({"MOV.V", 1, 0}), 4, "copies value slot 0, a ref.result slot, into value slot 1, a ref.gc slot")
+    refusedIn(doing({"RET.V", 2}), 4, "returns value slot 2, a ref.frame slot, which the return frees")
+    refusedIn(doing({"RET.V", 3}), 4, "returns value slot 3, a ref.region slot, which the return frees")
+end
+
+-- What a caller lent is somewhere in its storage, and is still the caller's.
+function M.aLentObjectIsKeptNowhere(): nil
+    local kinds = {"ref.param", "ref.gc", "ref.frame", "ref.result", "box"}
+    local doing = function(instruction: {any}): any
+        return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
+    end
+    for _, fine in ipairs({{"STOREF.V.GC", 0, 1, 0}, {"STOREF.V.GC", 0, 4, 0}, {"MOV.V", 0, 0}} as {any}) do
+        test.eq(refusalIn(doing(fine)), "", fine[1])
+    end
+    refusedIn(doing({"STOREF.V.GC", 1, 0, 0}), 4, "stores value slot 0, a ref.param slot, into a collected object")
+    refusedIn(doing({"STOREF.V.FRAME", 2, 0, 0}), 4, "stores value slot 0, a ref.param slot, into a frame object")
+    refusedIn(doing({"STOREF.V.GC", 3, 0, 0}), 4, "stores value slot 0, a ref.param slot, into a result object")
+    refusedIn(doing({"STOREF.V.GC", 0, 0, 0}), 4, "stores value slot 0, a ref.param slot, into a lent object")
+    refusedIn(doing({"STOREF.V.GC", 0, 3, 0}), 4, "stores value slot 3, a ref.result slot, into a lent object")
+    refusedIn(doing({"MOV.V", 1, 0}), 4, "copies value slot 0, a ref.param slot, into value slot 1, a ref.gc slot")
+    refusedIn(doing({"RET.V", 0}), 4, "returns value slot 0, a ref.param slot, which is the caller's")
+end
+
 function M.copiesKeepAReferenceInItsClass(): nil
     local kinds = {"ref.gc", "ref.frame", "ref.frame", "box", "ref.owned"}
     local copying = function(instruction: {any}): any
@@ -670,7 +712,7 @@ function M.spansHoldNoUncollectedReferenceUnlessUncollected(): nil
 end
 
 function M.allocationsDefineASlotOfTheirClass(): nil
-    local kinds = {"ref.frame", "ref.region", "ref.owned", "ref.gc"}
+    local kinds = {"ref.frame", "ref.region", "ref.owned", "ref.gc", "ref.result"}
     local allocating = function(instruction: {any}): any
         return {
             functions = {
@@ -685,6 +727,8 @@ function M.allocationsDefineASlotOfTheirClass(): nil
     test.eq(refusalIn(allocating({"NEW.REGION", 1, 0, 1, 0})), "")
     test.eq(refusalIn(allocating({"NEW.OWNED", 2, 1, 0})), "")
     test.eq(refusalIn(allocating({"NEW.GC", 3, 0, 1, 0})), "")
+    test.eq(refusalIn(allocating({"NEW.RESULT", 4, 0, 1, 0})), "")
+    refusedIn(allocating({"NEW.RESULT", 3, 0, 1, 0}), 4, "places a result object in value slot 3, a ref.gc slot")
     refusedIn(allocating({"NEW.FRAME", 3, 0, 1, 0}), 4, "places a frame object in value slot 3, a ref.gc slot")
     refusedIn(allocating({"NEW.GC", 0, 0, 1, 0}), 4, "places a gc object in value slot 0, a ref.frame slot")
     refusedIn(allocating({"NEW.OWNED", 1, 1, 0}), 4, "places an owned object in value slot 1, a ref.region slot")

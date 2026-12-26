@@ -9,6 +9,7 @@ const entropy = require("nupp.runtime.provider.coreentropy")
 local {type Hooks} = require("nupp.runtime.temporaryhooks")
 
 const descriptors = require("nupp.runtime.filesystemfd")
+local textparts = require("nupp.util.internal.textparts")
 const FILE_FLAGS = descriptors.WRITING + descriptors.CREATING + descriptors.EXCLUSIVE
 const PRIVATE_DIRECTORY_MODE = 448
 const INVALID = -22
@@ -31,7 +32,9 @@ local function rootDirectory(): string?
     end
     local path = tostring(template):replace("\\", "/")
 
-    return path:match("^(.*[/])[^/]+$")
+    local parent = textparts.parent(path, "/")
+
+    return parent and parent .. "/" or nil
 end
 
 local function candidate(directory: boolean, prefix: string, suffix: string, within: string): (string?, string?)

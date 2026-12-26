@@ -1,10 +1,10 @@
 module nupp.compiler.numbertext
 
+-- Exact numeric text for compiler constants and generated source.
+
 const regex = require("regex")
 
 const LITERAL = regex.compile("[.eE]")
-
--- Exact numeric text for compiler constants and generated source.
 
 export function literal(value: number): string
     if math.type(value) == "integer" then

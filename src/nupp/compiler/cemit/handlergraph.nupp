@@ -120,6 +120,9 @@ local function memoryAccessor(access: any): string
     local width: {[integer]: string} = {[1] = "8", [2] = "16", [4] = "32", [8] = "64"}
     if access.kind == "voidptr" then
         return access.write and "native_storePointer" or "native_loadPointer"
+    elseif access.kind == "float64" then
+        -- By width alone, C would convert the float to the integer it stores.
+        return access.write and "native_storeFloat" or "native_loadFloat"
     end
 
     return (access.write and "native_store" or "native_load") .. need(width[access.width], "memory width")

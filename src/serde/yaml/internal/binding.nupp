@@ -213,14 +213,13 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
             return core.Decimal(coefficient = self.value:integer().decimal, exponent = 0)
         end
         local text = ("%.17g"):format(self.value:float().value)
-        local mantissa, exponent = text:match("^([^eE]*)[eE]?(.*)$")
-        local whole, fraction = (mantissa as string):match("^([^.]*)%.?(.*)$")
-        local scale = (tonumber(exponent) or 0) as integer
+        local mark = text:index("e") or #text + 1
+        local mantissa = text:sub(1, mark - 1)
+        local point = mantissa:index(".") or #mantissa + 1
+        local fraction = mantissa:sub(point + 1)
+        local scale = (tonumber(text:sub(mark + 1)) or 0) as integer
 
-        return core.Decimal(
-            coefficient = (whole as string) .. (fraction as string),
-            exponent = scale - #(fraction as string)
-        )
+        return core.Decimal(coefficient = mantissa:sub(1, point - 1) .. fraction, exponent = scale - #fraction)
     end
 
     function readnumbertoken(exclusive self, member: M): string

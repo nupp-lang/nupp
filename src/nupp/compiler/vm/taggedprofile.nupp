@@ -1231,6 +1231,7 @@ export function hooks(keepRecords: boolean?): any
         -- Effect regions the checker holds the body to; nothing runs for them.
         noalloc = true,
         noraise = true,
+        nogc = true,
         -- Every call of an `@inline` function is expanded where it is made; the
         -- declaration itself compiles as any other.
         inline = true,

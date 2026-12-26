@@ -64,7 +64,7 @@ local function run(options: any): integer
     return code
 end
 
---- Remove build outputs configured in nupp.lua.
+--- Remove build outputs configured in the manifest.
 ---
 --- With no target, cleans every configured target output. Paths outside the
 --- project and paths that resolve to the project root are always rejected.

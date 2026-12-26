@@ -32,6 +32,7 @@ const assert2 = require("assert")
 local json = require("serde.json")
 local statistics = require("nupp.bench.internal.statistics")
 local recordio = require("nupp.bench.internal.record")
+local textscan = require("nupp.util.internal.textscan")
 
 --- The schema version of a written record. Bumped when a reader would otherwise
 --- misread an older file, and checked where a baseline is read.
@@ -384,6 +385,27 @@ local options = {
     iterations = nil as integer?,
 }
 
+local function isoptionbyte(byte: integer): boolean
+    return textscan.isalnum(byte) or byte == 0x2d
+end
+
+-- The name and the value of `--name=value` or `--name`, or nil.
+local function option(entry: string): (string?, string?)
+    if not entry:startswith("--") then
+        return nil, nil
+    end
+    local stop = textscan.run(entry, isoptionbyte, 3)
+    if stop == 3 then
+        return nil, nil
+    elseif stop > #entry then
+        return entry:sub(3), nil
+    elseif entry:byte(stop) ~= 0x3d then
+        return nil, nil
+    end
+
+    return entry:sub(3, stop - 1), entry:sub(stop + 1)
+end
+
 local function parseargs(): nil
     local argv = io.cli.args as {string}?
     if not argv then
@@ -392,10 +414,7 @@ local function parseargs(): nil
     local index: integer = 1
     while argv[index] do
         local entry = argv[index]
-        local name, value = entry:match("^%-%-([%w%-]+)=(.*)$")
-        if not name then
-            name = entry:match("^%-%-([%w%-]+)$")
-        end
+        local name, value = option(entry)
         if name == "list-cases" then
             options.list = true
         elseif name == "cases-out" then

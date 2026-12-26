@@ -20,6 +20,18 @@ export const LIMIT: integer = 8
 --- The name of the variant every opcode has.
 export const GENERIC = "generic"
 
+--- What the stitcher takes for an instruction that has no stencil: leaving for
+--- the interpreter there. It is no opcode, but has a stencil as one does.
+export const LEAVE: any = {
+    name = "LEAVE",
+    constant = "LEAVE",
+    flow = "stop",
+    fields = {},
+    allocates = false,
+    suspends = false,
+    role = "plain"
+}
+
 --- One variant: where each slot operand is, by its field: `s` a frame slot,
 --- `r0` up a cache register of its class (integers and references share
 --- four, floats have two), and `k` a 32-bit constant.
@@ -105,6 +117,7 @@ export function reachesFrame(opcode: any): boolean
         or opcode.name == "DROP"
         or opcode.name:startswith("REGION.")
         or opcode.name:startswith("NEW.")
+        or opcode.name:startswith("RET.")
         or opcode.role:startswith("call")
 end
 

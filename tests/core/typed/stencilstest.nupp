@@ -90,6 +90,7 @@ function M.theShippedTablesHaveEveryVariant(): nil
             wanted[#wanted + 1] = op.name .. " " .. one.name
         end
     end
+    wanted[#wanted + 1] = "LEAVE generic"
     for _, machine in ipairs(stencils.MACHINES) do
         local contents = stencils.shipped(machine)
         test.eq(contents.machine, machine)
@@ -166,6 +167,37 @@ function M.aVariantReadsEachOperandWhereItIs(): nil
     test.contains(text, "NUPP_HOLE_TARGET(NUPP_STENCIL_ARGS)")
     test.contains(text, "__builtin_expect")
     test.eq(next(branch.cold), nil, "a compare cannot fail")
+end
+
+-- A float in memory is its bits. An access chosen by its width alone would have C
+-- convert it to the integer it stores.
+function M.aFloatInMemoryKeepsItsBits(): nil
+    local pointer = "voidptr"
+    local graph = {
+        native = {abi = "handler", params = {1, 2, 3, 4, 5, 6}},
+        exactTypes = {pointer, pointer, pointer, pointer, pointer, pointer, "int64", "float64"},
+        blocks = {
+            {
+                id = 1,
+                params = {},
+                op = {"NativeConstant", "NativeLoad", "NativeStore"},
+                dst = {7, 8, 0},
+                args = {
+                    {"8"},
+                    {5, 7, {kind = "float64", width = 8, signed = false, write = false}},
+                    {6, 7, 8, {kind = "float64", width = 8, signed = false, write = true}}
+                },
+                pos = {0, 0, 0},
+                term = {kind = "nativeFail"}
+            }
+        }
+    }
+    local handlergraph: any = loader("nupp.compiler.cemit.handlergraph")
+    local stencilText = render.stencil({graph = graph, hot = graph.blocks, cold = {}, clobbers = {}}, "copy")
+    for _, text in ipairs({handlergraph.emit(graph, "copy"), stencilText}) do
+        test.contains(text, "v8 = native_loadFloat(v5, v7);")
+        test.contains(text, "native_storeFloat(v6, v7, v8);")
+    end
 end
 
 -- A handler graph of one block: the program counter's byte `offset` named by

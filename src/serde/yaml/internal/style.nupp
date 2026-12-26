@@ -10,6 +10,7 @@ without the C library.
 module serde.yaml.internal.style
 
 const resolve = require("serde.yaml.internal.resolve")
+local textscan = require("nupp.util.internal.textscan")
 
 -- YAML 1.1's Booleans and its merge and value keys, which a 1.1 reader would
 -- resolve a plain scalar to and the 1.2 core schema does not.
@@ -42,6 +43,19 @@ const INDICATORS = "-?:,[]{}#&*!|>'\"%@`"
 -- The most digits a float's shortest round-trip text needs.
 const FLOAT_DIGITS = 17
 
+local function isprintable(byte: integer): boolean
+    return byte >= 0x20 and byte <= 0x7e
+end
+
+-- Whether `text` starts as a number does, `.inf` and `.nan` included: after at
+-- most a sign, a digit, or a point and then a digit, an `i` or an `n`.
+local function startsnumber(text: string): boolean
+    local signed = text:startswith("-") or text:startswith("+")
+    local digits, pointed = (signed and text:sub(2) or text):cutprefix(".")
+
+    return textscan.isdigit(digits:byte() ?? 0) or pointed and digits ~= "" and ("iInN"):has(digits:sub(1, 1))
+end
+
 --- Whether `text`, written as a plain scalar, would read back as the same
 --- string under the YAML 1.2 core schema and under YAML 1.1.
 ---
@@ -58,25 +72,25 @@ export function plain(text: string): boolean
     end
     -- A number or a date to YAML 1.1, its sexagesimal and underscored forms
     -- included: anything that starts like one is quoted.
-    if text:match("^[-+]?%.?%d") or text:match("^[-+]?%.[iInN]") then
+    if startsnumber(text) then
         return false
     end
     if INDICATORS:has(text:sub(1, 1)) then
         return false
     end
-    if text:match("^%s") or text:match("%s$") then
+    if textscan.isspace(text:byte() as integer) or textscan.isspace(text:byte(-1) as integer) then
         return false
     end
     -- Only printable ASCII: line breaks, tabs, controls and every non-ASCII
     -- character go to the quoted style.
-    if text:find("[^ -~]") then
+    if not textscan.all(text, isprintable) then
         return false
     end
     if text:has(": ") or text:has(" #") or text:sub(-1) == ":" then
         return false
     end
     -- A flow indicator anywhere would end the scalar in a flow collection.
-    if text:find("[,%[%]{}]") then
+    if textscan.hasany(text, ",[]{}") then
         return false
     end
 
@@ -101,10 +115,10 @@ export function float(value: number): string
         end
     end
     -- A point before any exponent, so neither schema reads an integer.
-    if not text:has(".") and not text:find("[iInN]") then
-        local mantissa, exponent = text:match("^([^eE]*)([eE].*)$")
-        if mantissa ~= nil then
-            text = mantissa .. ".0" .. exponent
+    if not text:has(".") and not textscan.hasany(text, "iInN") then
+        local mark = text:index("e")
+        if mark ~= nil then
+            text = text:sub(1, mark - 1) .. ".0" .. text:sub(mark)
         else
             text = text .. ".0"
         end

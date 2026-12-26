@@ -34,7 +34,7 @@ local function recordFields(value: any): any
 end
 
 local function sameRecord(value: any, saved: any): nil
-    need(metatable.get(value) == nil, "issued physical record metatable changed")
+    need(metatable.isplain(value), "issued physical record metatable changed")
     for key, item in pairs(saved) do
         need(value[key] == item, "issued physical record field changed: " .. tostring(key))
     end
@@ -456,7 +456,7 @@ local function heapCallRoots(owner: any, node: any): (any, any)
     end
     for _, absent in pairs({facts = facts, capability = node.capabilityFacts}) do
         need(
-            type(absent) == "table" and metatable.get(absent) == nil and next(absent) == nil,
+            type(absent) == "table" and metatable.isplain(absent) and next(absent) == nil,
             "Heap formal requires absent expression facts"
         )
     end
@@ -908,7 +908,7 @@ end
 
 export function validateSignature(contract: any): boolean
     local held = need(signatures[contract], "unknown checked pointer signature")
-    need(metatable.get(contract) == nil, "issued physical record metatable changed")
+    need(metatable.isplain(contract), "issued physical record metatable changed")
     local owner = held.owner
     need(
         contract.owner == owner
@@ -2645,7 +2645,7 @@ export function validateCast(contract: any): boolean
     if #contract.source.ownership ~= 0 then
         require("nupp.compiler.vm.nativeunit").occurrence(held.owner, held.node)
     end
-    need(metatable.get(contract) == nil, "issued physical record metatable changed")
+    need(metatable.isplain(contract), "issued physical record metatable changed")
     need(
         contract.source == held.source and contract.target == held.target and contract.node == held.node,
         "pointer cast identity changed"
@@ -2874,7 +2874,7 @@ export function validateField(access: any): boolean
     if access.storage.machineKind == "voidptr" then
         require("nupp.compiler.vm.nativeunit").occurrence(held.owner, held.node)
     end
-    need(metatable.get(access) == nil, "issued physical record metatable changed")
+    need(metatable.isplain(access), "issued physical record metatable changed")
     need(held.node.obj == held.object and held.node.name == held.token, "checked field expression identity changed")
     if held.receiverRoots then
         validateRoots(held.receiverRoots)

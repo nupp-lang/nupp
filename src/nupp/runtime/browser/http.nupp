@@ -36,6 +36,7 @@ local http = {}
 local MAX_EXACT_INTEGER = 9007199254740991
 
 const messages = require("nupp.io.http.messages")
+local textscan = require("nupp.util.internal.textscan")
 
 type http.Capabilities = messages.Capabilities
 
@@ -77,8 +78,8 @@ local function copyHeaders(values: any, what: string): {[string]: string}
         if type(name) ~= "string"
             or type(value) ~= "string"
             or name == ""
-            or name:find("[\r\n:]") ~= nil
-            or value:find("[\r\n]") ~= nil
+            or textscan.hasany(name, "\r\n:")
+            or textscan.hasany(value, "\r\n")
         then
             error("nupp: HTTP headers need valid string names and values", 3)
         end
@@ -113,8 +114,8 @@ local function responseHeaders(values: any): ({[string]: {string}}?, string?)
             or type(pair[1]) ~= "string"
             or type(pair[2]) ~= "string"
             or pair[1] == ""
-            or pair[1]:find("[\r\n:]") ~= nil
-            or pair[2]:find("[\r\n]") ~= nil
+            or textscan.hasany(pair[1], "\r\n:")
+            or textscan.hasany(pair[2], "\r\n")
         then
             return nil, "browser HTTP host returned invalid response headers"
         end
@@ -264,7 +265,7 @@ record http.Client is contracts.Client
             error("nupp: HTTP request URL must use http or https", 2)
         end
         local method = request.method or "GET"
-        if type(method) ~= "string" or method == "" or method:find("[^!#$%%&'*+%.^_`|~%w%-]") ~= nil then
+        if type(method) ~= "string" or not textscan.istoken(method) then
             error("nupp: HTTP method is not a valid token", 2)
         end
         local headers: {any} = {}

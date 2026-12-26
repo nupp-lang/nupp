@@ -25,6 +25,7 @@ package and changes nothing. See specs/todo/language/editions-and-migration.md.
 ]]
 module nupp.tools.editionmigrate
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -1169,7 +1170,7 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     local envMod = require("nupp.compiler.project.env")
     local fs = require("nupp.compiler.fs")
     local edition = require("nupp.compiler.edition")
-    local manifestPath = root == "." and "nupp.lua" or root .. "/nupp.lua"
+    local manifestPath = packagemanifest.located(root) or fs.join(root, packagemanifest.FILE)
     local manifestSource = fs.readFile(manifestPath)
     if not manifestSource then
         local message = manifestPath .. " is not a package manifest"

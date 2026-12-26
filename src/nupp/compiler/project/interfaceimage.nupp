@@ -604,6 +604,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
         elseif tag == "func" then
             out.sendable = t.sendable or false
             out.unsafeCall = t.unsafeCall or false
+            out.noGc = t.noGc or false
             if t.equalities ~= nil then
                 out.equalities = {}
                 for index, equality in ipairs(t.equalities) do
@@ -1158,7 +1159,8 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 node.sendable == true,
                 node.borrowedResult,
                 equalities,
-                node.unsafeCall == true
+                node.unsafeCall == true,
+                node.noGc == true
             )
         elseif kind == "genericAlias" then
             made = T.genericAlias(

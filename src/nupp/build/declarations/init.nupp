@@ -30,7 +30,8 @@ const regex = require("regex")
 const textparts = require("nupp.util.internal.textparts")
 
 const TYPE_NAME = regex.compile([[^[^.]+\.([^.]+)]])
-const STEP = regex.compile([[declare\.Static<([^<>]*)>]])
+const TEXT = regex.compile([[declare\.Static<([^<>]*)>]])
+const TEXT_PATTERN = regex.compile("^local function")
 const MODULE = regex.compile([[\nconst [0-9A-Za-z_]+ = require\("(nupp\.runtime\.[0-9A-Za-z_.]+)"\)]])
 
 local {type Family} = require("nupp.build.declarations.families")
@@ -159,7 +160,7 @@ export function handlerName(opcode: string): string
     return table.concat(parts)
 end
 
---- The constant the step module numbers `opcode` under: `ADD.I64` is `ADD_I64`.
+--- The name the step module and C know `opcode` by: `ADD.I64` is `ADD_I64`.
 export function constantName(opcode: string): string
     return (opcode:replace(".", "_"))
 end
@@ -570,11 +571,13 @@ local function step(declared: {Family}, all: {Opcode}): string
     for _, family in ipairs(declared) do
         for _, helper in ipairs(family.helpers) do
             -- A binding time is the generator's to check; the step holds the type.
-            out[#out + 1] = (STEP:replace(inlined(helper, inline), "${1}"))
+            local text = TEXT:replace(inlined(helper, inline), "${1}")
+            -- A stencil calls a helper from outside the step's own C.
+            text = TEXT_PATTERN:replace(text, "export function", 1):replace("\nlocal function", "\nexport function", 1)
+            out[#out + 1] = text
             out[#out + 1] = ""
         end
     end
-    out[#out + 1] = "-- The primary opcodes, as opcodes.list numbers them."
     local byFamily: {[string]: Family} = {}
     for _, family in ipairs(declared) do
         byFamily[family.name] = family
@@ -586,9 +589,16 @@ local function step(declared: {Family}, all: {Opcode}): string
             extended[#extended + 1] = opcode
         else
             primary[#primary + 1] = opcode
-            out[#out + 1] = ("export const %s = %d"):format(constantName(opcode.name), opcode.number)
         end
     end
+    local numbered: {string} = {}
+    for index, opcode in ipairs(primary) do
+        numbered[index] = ("%s=%d"):format(constantName(opcode.name), opcode.number)
+    end
+    out[#out + 1] = "-- The primary opcodes, as opcodes.list numbers them, for what derives their"
+    out[#out + 1] = "-- handlers (nupp.compiler.pe.handlers). One constant, since a module may"
+    out[#out + 1] = "-- declare 200 top-level names, and there are nearly as many opcodes."
+    out[#out + 1] = ("export const OPCODES = %q"):format(table.concat(numbered, " "))
     out[#out + 1] = ""
     out[#out + 1] = "-- A handler for every opcode above, dispatching on the instruction's opcode"
     out[#out + 1] = "-- byte. Each derived handler is this function with that byte known."
@@ -597,7 +607,9 @@ local function step(declared: {Family}, all: {Opcode}): string
     ] = "export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, ctx: voidptr, frame: voidptr): uint64"
     out[#out + 1] = "    local opcode = program.readByte(pc, 0)"
     for index, opcode in ipairs(primary) do
-        out[#out + 1] = ("    %s opcode == %s then"):format(index == 1 and "if" or "elseif", constantName(opcode.name))
+        out[
+            #out + 1
+        ] = ("    %s opcode == %d then -- %s"):format(index == 1 and "if" or "elseif", opcode.number, opcode.name)
         if opcode.name == numbering.EXT_NAME and #extended > 0 then
             out[#out + 1] = "        local extension = program.readByte(pc, 1)"
             for position, inner in ipairs(extended) do
@@ -802,9 +814,7 @@ export function generate(sources: Sources): {[string]: string}
         local wanted: {builders.Arm} = {}
         for _, opcode in ipairs(all) do
             if opcode.name ~= numbering.EXT_NAME and not opcode.extended then
-                wanted[
-                    #wanted + 1
-                ] = {opcode = opcode.name, constant = constantName(opcode.name), continues = opcode.flow == "next"}
+                wanted[#wanted + 1] = {opcode = opcode.name, number = opcode.number, continues = opcode.flow == "next"}
             end
         end
         builderText = builders.generate(stepText, wanted, sources.runtime)

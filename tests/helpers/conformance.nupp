@@ -155,6 +155,22 @@ local function carried(name: string): any
     return loader(name)
 end
 
+local tiered = false
+
+-- Has typed programs run stitched code from their first call when the suites
+-- run for the typed interpreter with NUPP_CORE_JIT=1.
+local function stitch(): nil
+    if not tiered
+        and os.getenv("NUPP_CORE_JIT") == "1"
+        and carried("nupp.compiler.vm.coregraphexecutable").typedRequested()
+    then
+        if not carried("nupp.core.stitch.service").start() then
+            error("this runtime runs no stitched code", 0)
+        end
+        tiered = true
+    end
+end
+
 local function display(): string
     serial = serial + 1
 
@@ -165,21 +181,39 @@ end
 --- source to: the chunk, or nil and the compiler's message. `module` names
 --- it, by default after its path.
 local function compile(source: string, path: string, module: string?): (string?, string?)
+    stitch()
     module = module or (path:gsub("%.nupp$", ""))
 
     return carried("nupp.compiler.vm.corechunk").compileProgram(source, path, "@" .. path, module, nil, nil, true)
 end
 
---- Compiles `source` as a program and runs it, answering what its chunk returns.
+-- `compile` with the typed lowering on when `typed` is set, and off after.
+local function lowered(source: string, path: string, module: string?, typed: boolean): (string?, string?)
+    if not typed then
+        return compile(source, path, module)
+    end
+    local executable = carried("nupp.compiler.vm.coregraphexecutable")
+    executable.useTyped(true)
+    local ok, bytes, problem = pcall(compile, source, path, module)
+    executable.useTyped(false)
+    if not ok then
+        error(bytes, 0)
+    end
+
+    return bytes as string?, problem as string?
+end
+
+--- Compiles `source` as a program and runs it, answering what its chunk returns:
+--- with the typed lowering on when `typed` is set.
 ---
 --- @raises string with the compiler's message when the program does not compile
-export function run(source: string): any
+export function run(source: string, typed: boolean?): any
     if recorded ~= nil then
         recorded.programs[#recorded.programs + 1] = source
         skipLong(source)
     end
     local path = display()
-    local bytes, problem = compile(source, path)
+    local bytes, problem = lowered(source, path, nil, typed == true)
     if bytes == nil then
         error("does not compile: " .. tostring(problem), 0)
     end
@@ -192,10 +226,29 @@ export function run(source: string): any
 end
 
 -- A typed function, `body`, long enough to hold any case's code. Its body is
--- never run: `runCode` writes over it. A program reaches it as an `any`, since
--- a typed call needs the typed entry `runCode` writes over.
+-- never run: `runCode` writes over it. It makes a record only its fields see,
+-- read in a loop, which keeps it from the partial evaluator,
+-- so its typed pool's first entry is a type a `NEW` may name, and it holds
+-- tables, so its window has value slots free below its last four, where a
+-- metamethod's call is staged. A program reaches it as an `any`, since a
+-- typed call needs the typed entry `runCode` writes over.
 const CARRIER = (function(): string
-    local lines: {string} = {"local function typed(a: int64): int64", "    local t: int64 = a"}
+    local lines: {
+        string
+    } = {
+        "local record Carried",
+        "    count: int64",
+        "end",
+        "local function typed(a: int64): int64",
+        "    local made = Carried(count = a)",
+        "    local t: int64 = a",
+        "    for _ = 1, 2 do",
+        "        t = t + made.count",
+        "    end",
+        "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
+        "    first[a], second[a], third[a] = a, a, a",
+        "    t = t + #first + #second + #third"
+    }
     for _ = 1, 160 do
         lines[#lines + 1] = "    t = t + a"
     end
@@ -219,8 +272,9 @@ const DESCRIPTOR: {
 const RECORD: {
     words: integer,
     code: integer,
-    instructions: integer
-} = {words = 15, code = 5, instructions = 6}
+    instructions: integer,
+    values: integer
+} = {words = 15, code = 5, instructions = 6, values = 7}
 
 -- The little-endian word at byte `at` (from zero) of `bytes`.
 local function wordAt(bytes: string, at: integer): integer
@@ -241,24 +295,49 @@ local function carrier(main: string): string
     if cached ~= nil then
         return cached
     end
-    local executable = carried("nupp.compiler.vm.coregraphexecutable")
-    executable.useTyped(true)
     -- A carrier is named in the `nupp` namespace, so its program may call the
     -- runtime's internal modules a case drives a task or a snapshot by, which
     -- exist only as the core's own library calls.
     local path = display()
     local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
-    local ok, bytes, problem = pcall(compile, CARRIER .. main, path, module)
-    executable.useTyped(false)
-    if not ok then
-        error(bytes, 0)
-    end
+    local bytes, problem = lowered(CARRIER .. main, path, module, true)
     if bytes == nil then
         error("the carrier does not compile: " .. tostring(problem), 0)
     end
     carriers[main] = bytes as string
 
     return bytes as string
+end
+
+const BODY_OF_ONE = "return body(1)\n"
+
+-- Where `body`'s instructions start in `chunk`, how many it has and how many
+-- value slots its frame holds.
+local function bodyOf(chunk: string): (integer, integer, integer)
+    local enter = carried("nupp.compiler.vm.corebytecode").typedIds()["ENTER"] as integer
+    local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
+    local start: integer, count: integer, values: integer = -1, 0, 0
+    for id = 0, wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.owners * WORD) - 1 do
+        local record = records + id * RECORD.words * WORD
+        local at = CHUNK_HEADER + wordAt(chunk, record + RECORD.code * WORD)
+        local instructions = wordAt(chunk, record + RECORD.instructions * WORD)
+        -- The carrier is the longest typed function: `main`'s may be typed too.
+        if chunk:byte(at + 1) == enter and instructions > count then
+            start, count, values = at, instructions, wordAt(chunk, record + RECORD.values * WORD)
+        end
+    end
+    if start < 0 then
+        error("the carrier has no typed function", 0)
+    end
+
+    return start, count, values
+end
+
+--- How many value slots the frame `runCode` runs its code in holds.
+export function valueSlots(): integer
+    local _, _, values = bodyOf(carrier(BODY_OF_ONE))
+
+    return values
 end
 
 --- Runs `code` as the body of a typed function, `body`, and answers what the
@@ -276,22 +355,8 @@ export function runCode(code: {{any}}, main: string?): any
         skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
-    local chunk = carrier(main or "return body(1)\n")
-    local enter = bytecode.typedIds()["ENTER"] as integer
-    local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
-    local start, count = -1, 0
-    for id = 0, wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.owners * WORD) - 1 do
-        local record = records + id * RECORD.words * WORD
-        local at = CHUNK_HEADER + wordAt(chunk, record + RECORD.code * WORD)
-        local instructions = wordAt(chunk, record + RECORD.instructions * WORD)
-        -- The carrier is the longest typed function: `main`'s may be typed too.
-        if chunk:byte(at + 1) == enter and instructions > count then
-            start, count = at, instructions
-        end
-    end
-    if start < 0 then
-        error("the carrier has no typed function", 0)
-    end
+    local chunk = carrier(main or BODY_OF_ONE)
+    local start, count = bodyOf(chunk)
     if #code > count then
         error(("%d instructions do not fit the carrier's %d"):format(#code, count), 0)
     end
@@ -330,11 +395,11 @@ export function refuses(accepted: string, refused: string): nil
 end
 
 --- Raises unless running `source` raises at run time, with a message holding
---- `needle` when one is given.
+--- `needle` when one is given: with the typed lowering on when `typed` is set.
 ---
 --- @raises string when the program does not compile or runs to its end
-export function traps(source: string, needle: string?): nil
-    local passed, failure = pcall(run, source)
+export function traps(source: string, needle: string?, typed: boolean?): nil
+    local passed, failure = pcall(run, source, typed)
     if passed then
         error("runs to its end, but the contract traps", 0)
     end
@@ -382,6 +447,27 @@ export function opcodes(source: string, typed: boolean?): {[string]: integer}
     end
 
     return counts
+end
+
+--- Raises unless the typed lowering of `source` holds opcode `op` and the
+--- program answers `expected`. The opcode is read first, so a program is never
+--- run before its lowering is the typed one.
+---
+--- @raises string naming the opcode or the answer that differs
+export function lowersTo(op: string, source: string, expected: any): nil
+    local test = require("assert")
+    test((opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
+    test.eq(run(source, true), expected)
+end
+
+--- Raises unless the typed lowering of `source` holds opcode `op` and the
+--- program traps with `needle`.
+---
+--- @raises string naming the opcode or the trap that differs
+export function trapsIn(op: string, source: string, needle: string): nil
+    local test = require("assert")
+    test((opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
+    traps(source, needle, true)
 end
 
 --- The source lines the instructions of `source`'s lowering carry.

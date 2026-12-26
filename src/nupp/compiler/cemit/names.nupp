@@ -1,14 +1,14 @@
 module nupp.compiler.cemit.names
 
-const regex = require("regex")
-const textparts = require("nupp.util.internal.textparts")
-
-const PARENT = regex.compile([[([^.]+)\.([^.]+)$]])
-
 -- C names for what the native core's Nupp declares: a module's exports are
 -- `prefix_name`, its prefix the module's last segment (its parent's
 -- prepended where two modules share one); its constants `PREFIX_NAME`; a
 -- local keeps its own name unless C reserves it.
+
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const PARENT = regex.compile([[([^.]+)\.([^.]+)$]])
 
 -- What C reserves outright, which no identifier may be.
 const KEYWORDS = [[auto break case char const continue default do double else enum extern float for goto if inline

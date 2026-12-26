@@ -1,0 +1,145 @@
+--[[
+Functions that promise to stay off the collected heap
+(specs/todo/compiler/nogc.md#nogc).
+
+`@nogc` on a function, or on the function type or interface method a body is checked
+against, asks for the fact nupp.compiler.heapfacts infers. This pass holds what asked
+until the analysis has settled, then reports the first way each one reaches the
+collected heap. It changes no code.
+
+The promise is about where placement puts an allocation. The typed lowering doesn't
+yet put every one there, and today's interpreter puts none there, so a program that
+relied on `@nogc` now would be told something untrue. Until both do, only the
+compiler's own tests can write it (`allow`).
+]]
+module nupp.compiler.check.nogc
+
+local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local T = require("nupp.compiler.types")
+
+--- What the checker asks of this pass.
+export type Ops = {
+    --- Holds `body`, a function body or a short function, to the promise. `at` is
+    --- the token a report names, and `what` says what asked.
+    @readonly hold: function(body: any, at: any, what: string),
+    @readonly sweep: function(queries: any)
+}
+
+-- The most calls a report follows to the allocation.
+local MAX_CHAIN = 8
+
+local allowed = false
+
+--- Lets programs write `@nogc`, or stops them.
+export function allow(on: boolean): nil
+    allowed = on
+end
+
+--- Whether a program may write `@nogc`.
+export function available(): boolean
+    return allowed
+end
+
+--- The same member without the promise: a declaration's own method answers for it by
+--- its body.
+export function withoutPromise(t: T.Type): T.Type
+    if t.tag == "func" and (t as T.Func).noGc then
+        return T.funcWith(t as T.Func, {noGc = false})
+    elseif t.tag == "intersection" then
+        local members: {T.Type} = {}
+        for index, member in ipairs(t.members) do
+            members[index] = withoutPromise(member)
+        end
+
+        return T.intersection(members)
+    end
+
+    return t
+end
+
+export function install(c: state.Checker): Ops
+    local ops = {}
+    local held: {any} = {}
+    local view = c.view
+
+    function ops.hold(body: any, at: any, what: string)
+        if body ~= nil then
+            held[#held + 1] = {body = body, at = at, what = what}
+        end
+    end
+
+    -- The token at `reach` in `body`, and the function a call that starts there runs
+    -- when its body is in this file.
+    local function find(queries: any, body: any, reach: any): (any, any)
+        local token, callee = nil, nil
+
+        local function walk(node: any): nil
+            if node == nil or token ~= nil and callee ~= nil then
+                return
+            elseif syntaxview.isToken(node) then
+                if node.line == reach.line and node.col == reach.column then
+                    token = token or node
+                end
+                return
+            end
+            local first = syntaxview.firstToken(view, node)
+            if callee == nil and first ~= nil and first.line == reach.line and first.col == reach.column then
+                local info = queries ~= nil and queries.callee(node) or nil
+                if info ~= nil and info.body ~= nil and info.summary.heap ~= nil and info.summary.heap.reach ~= nil then
+                    callee = info
+                end
+            end
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                walk(child)
+            end
+        end
+
+        walk(body)
+
+        return token, callee
+    end
+
+    -- Where the callees of a report's call reach the heap in turn.
+    local function chain(queries: any, info: any): {any}?
+        local related: {any} = {}
+        local seen: {[any]: boolean} = {}
+        local current = info
+        while current ~= nil and not seen[current] and #related < MAX_CHAIN do
+            seen[current] = true
+            local reach = current.summary.heap.reach
+            local token, callee = find(queries, current.body, reach)
+            if token == nil then
+                break
+            end
+            related[
+                #related + 1
+            ] = {line = token.line, col = token.col, offset = token.offset, length = #token.text, msg = reach.reason}
+            current = callee
+        end
+
+        return #related > 0 and related or nil
+    end
+
+    function ops.sweep(queries: any)
+        for _, each in ipairs(held) do
+            local summary = each.body.effectSummary
+            local reach = summary ~= nil and summary.heap ~= nil and summary.heap.reach or nil
+            if reach ~= nil then
+                local token, callee = find(queries, each.body, reach)
+                c.diag(
+                    "NUPP2712",
+                    token or each.at or each.body,
+                    ("%s stays off the collected heap, but %s"):format(each.what, reach.reason),
+                    nil,
+                    {
+                        help = "keep the value in this function, take storage from the caller, or drop `@nogc`",
+                        related = callee ~= nil and chain(queries, callee) or nil
+                    }
+                )
+            end
+        end
+    end
+
+    return ops as Ops
+end

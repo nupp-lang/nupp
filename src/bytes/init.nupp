@@ -164,6 +164,7 @@ export const DigestFormat = digestapi.DigestFormat
 export const digest = digestapi.digest
 
 local macapi = require("nupp.digest.mac")
+local textscan = require("nupp.util.internal.textscan")
 export type Mac = macapi.Mac
 export const Mac = macapi.Mac
 export type MacFormat = macapi.MacFormat
@@ -221,7 +222,7 @@ export function hexdecode(text: string): (string?, string?)
     if #text % 2 ~= 0 then
         return nil, "hex input must contain an even number of digits"
     end
-    if text:find("[^0-9a-fA-F]") then
+    if text ~= "" and not textscan.all(text, textscan.ishex) then
         return nil, "hex input contains a non-hexadecimal digit"
     end
     local parts: {string} = {}

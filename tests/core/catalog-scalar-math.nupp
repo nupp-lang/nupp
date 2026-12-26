@@ -71,6 +71,10 @@ for position = 0, 63 do
     bit = bit << 1ULL
 end
 assert(trailingzeros(0x8000000080000100ULL) == 8)
+assert(math.u64.popcount(max) == 64 and math.u64.popcount(0ULL) == 0)
+assert(math.u64.leadingzeros(1ULL) == 63 and math.u64.leadingzeros(0ULL) == 64)
+assert(math.u64.rotateleft(high, 1) == 1ULL and math.u64.rotateright(1ULL, 65) == high)
+assert(math.u64.prefixxor(5ULL) == 3ULL and math.u64.prefixxor(1ULL) == max)
 local count: any = trailingzeros
 local countOK, counted = pcall(count, 0x8000000000000000ULL)
 assert(countOK and counted == 63)

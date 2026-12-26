@@ -142,7 +142,7 @@ export function wrap(view: View?, node: any, module: string, name: string, marke
         rawset(node, key, nil)
     end
     -- The made call stays a record of the production it was.
-    metatable.set(made, metatable.get(node))
+    metatable.sametype(made, node)
     local callee = libraryMember(at, module, name)
     local args = argsNode(at, {made})
     rawset(node, "kind", "call")

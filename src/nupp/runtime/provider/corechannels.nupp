@@ -51,6 +51,7 @@ local blockStorage = require("bytes.internal.allocatorstorage")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
 local metatables = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 cdef function nupp_channel_create(messages: uint64, bytes: uint64): int64
 cdef function nupp_channel_direction(endpoint: uint64): int64
@@ -221,13 +222,15 @@ local function writeArray(value: any): (string, integer)
 end
 
 local function readArray(bytes: string): any
-    local name, count, first = bytes:match("^(%w+):(%d+):()")
-    if name == nil then
+    local colon = textscan.run(bytes, textscan.isalnum)
+    local stop = textscan.run(bytes, textscan.isdigit, colon + 1)
+    if colon == 1 or bytes:byte(colon) ~= 0x3a or stop == colon + 1 or bytes:byte(stop) ~= 0x3a then
         error("nupp: a worker message is malformed", 0)
     end
-    local data = bytes:sub(first as integer)
+    local name, count = bytes:sub(1, colon - 1), bytes:sub(colon + 1, stop - 1)
+    local data = bytes:sub(stop + 1)
     local arrays: any = _G.require("nupp.array")
-    local made = arrays.alloc(storage.scalar(name as string), tonumber(count) as integer)
+    local made = arrays.alloc(storage.scalar(name), tonumber(count) as integer)
     if #data > 0 then
         storage.copy(rawget(made, "pointer"), data, #data)
     end
@@ -258,8 +261,13 @@ end
 local wrap: function(owner: any, handle: integer, direction: string): any
 
 local function readEndpoint(bytes: string): any
-    local handle, direction = bytes:match("^(%d+):(%d)$")
-    if handle == nil or direction == nil then
+    local colon = bytes:index(":") or 0
+    local handle, direction = bytes:sub(1, colon - 1), bytes:sub(colon + 1)
+    if colon == 0
+        or not textscan.all(handle, textscan.isdigit)
+        or #direction ~= 1
+        or not textscan.all(direction, textscan.isdigit)
+    then
         error("nupp: invalid transferred channel endpoint", 0)
     end
     local identity = tonumber(handle) as integer

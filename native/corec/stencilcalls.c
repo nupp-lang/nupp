@@ -1,0 +1,328 @@
+/**
+ * @file
+ * @brief The way into stitched code, out of it, and from it to the runtime.
+ */
+#include "stencilcalls.h"
+
+#include <stdbool.h>
+#include <string.h>
+
+/* clang-format off */
+
+/* Every runtime function a stencil calls: its result, its C name, its Nupp
+ * name, its parameters and its arguments. The last is the service scope for a
+ * function the runtime's C declares with one. stitchtest holds the list to the
+ * stencil tables. */
+#define STENCIL_CALLS(CALL) \
+        CALL(uint64_t, coreintegers_bitsOf, "nupp.runtime.core.coreintegers.bitsOf", \
+             (uint64_t value), \
+             (value)) \
+        CALL(uint64_t, coreintegers_floatToBits, "nupp.runtime.core.coreintegers.floatToBits", \
+             (uint64_t fbits), \
+             (fbits)) \
+        CALL(bool, coreintegers_integralFloat, "nupp.runtime.core.coreintegers.integralFloat", \
+             (uint64_t fbits), \
+             (fbits)) \
+        CALL(bool, coreintegers_isInteger, "nupp.runtime.core.coreintegers.isInteger", \
+             (uint64_t value), \
+             (value)) \
+        CALL(uint64_t, frameaccess_active, "nupp.runtime.core.frameaccess.active", \
+             (void *state), \
+             (state)) \
+        CALL(uint64_t, frameaccess_floats, "nupp.runtime.core.frameaccess.floats", \
+             (void *state, void *frame), \
+             (state, frame)) \
+        CALL(uint64_t, frameaccess_integers, "nupp.runtime.core.frameaccess.integers", \
+             (void *state, void *frame), \
+             (state, frame)) \
+        CALL(uint64_t, frameaccess_pc, "nupp.runtime.core.frameaccess.pc", \
+             (void *state, void *frame), \
+             (state, frame)) \
+        CALL(void, frameaccess_refresh, "nupp.runtime.core.frameaccess.refresh", \
+             (void *state, void *frame, void *ctx), \
+             (state, frame, ctx)) \
+        CALL(uint64_t, frameaccess_values, "nupp.runtime.core.frameaccess.values", \
+             (void *state, void *frame), \
+             (state, frame)) \
+        CALL(bool, frames_istyped, "nupp.runtime.core.frames.istyped", \
+             (void *frame), \
+             (frame)) \
+        CALL(uint64_t, frames_publish, "nupp.runtime.core.frames.publish", \
+             (void *state, void *caller, void *child, uint64_t resumed), \
+             (state, caller, child, resumed)) \
+        CALL(uint64_t, frames_returnTyped, "nupp.runtime.core.frames.returnTyped", \
+             (void *state, void *callee, uint64_t value, uint64_t integer, uint64_t number, uint64_t vector), \
+             (state, callee, value, integer, number, vector)) \
+        CALL(void, guesterrors_fault, "nupp.runtime.core.guesterrors.fault", \
+             (void *ctx, uint64_t kind, uint64_t culprit, uint64_t other), \
+             (ctx, kind, culprit, other)) \
+        CALL(uint64_t, guestops_callTable, "nupp.runtime.core.guestops.callTable", \
+             (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected, void *scope), \
+             (ctx, frame, pc, base, nargs, wanted, protected, scope)) \
+        CALL(uint64_t, guestops_charge, "nupp.runtime.core.guestops.charge", \
+             (void *ctx, void *frame, void *pc, void *scope), \
+             (ctx, frame, pc, scope)) \
+        CALL(void, guestops_checkpoint, "nupp.runtime.core.guestops.checkpoint", \
+             (void *ctx, void *frame, void *pc), \
+             (ctx, frame, pc)) \
+        CALL(void, guestops_fail, "nupp.runtime.core.guestops.fail", \
+             (void *ctx, void *frame, void *pc, uint64_t status, void *scope), \
+             (ctx, frame, pc, status, scope)) \
+        CALL(void, guestops_failure, "nupp.runtime.core.guestops.failure", \
+             (void *ctx, uint64_t status), \
+             (ctx, status)) \
+        CALL(uint64_t, guestops_prepareTyped, "nupp.runtime.core.guestops.prepareTyped", \
+             (void *ctx, void *frame, void *pc, uint64_t callee, uint64_t target, void *scope), \
+             (ctx, frame, pc, callee, target, scope)) \
+        CALL(uint64_t, guestops_resume, "nupp.runtime.core.guestops.resume", \
+             (void *ctx, void *frame, void *pc), \
+             (ctx, frame, pc)) \
+        CALL(uint64_t, guestops_state, "nupp.runtime.core.guestops.state", \
+             (void *ctx), \
+             (ctx)) \
+        CALL(void, guestops_typedRefused, "nupp.runtime.core.guestops.typedRefused", \
+             (void *ctx, void *frame, void *pc, uint64_t callee, void *scope), \
+             (ctx, frame, pc, callee, scope)) \
+        CALL(uint64_t, guestscope_integer, "nupp.runtime.core.guestscope.integer", \
+             (void *ctx, uint64_t bits, void *scope), \
+             (ctx, bits, scope)) \
+        CALL(uint64_t, guestscope_packValues, "nupp.runtime.core.guestscope.packValues", \
+             (void *ctx, void *source, uint64_t count, uint64_t extra, void *scope), \
+             (ctx, source, count, extra, scope)) \
+        CALL(void, guestscope_raise, "nupp.runtime.core.guestscope.raise", \
+             (void *ctx, uint64_t value, uint64_t level), \
+             (ctx, value, level)) \
+        CALL(void, guestscope_store, "nupp.runtime.core.guestscope.store", \
+             (void *ctx, uint64_t header, uint64_t index, uint64_t value, void *scope), \
+             (ctx, header, index, value, scope)) \
+        CALL(uint64_t, threads_park, "nupp.runtime.core.threads.park", \
+             (void *ctx, void *frame, void *pc, uint64_t slot, void *scope), \
+             (ctx, frame, pc, slot, scope)) \
+        CALL(uint64_t, threads_yieldValue, "nupp.runtime.core.threads.yieldValue", \
+             (void *ctx, void *frame, void *pc, uint64_t slot, uint64_t value, void *scope), \
+             (ctx, frame, pc, slot, value, scope)) \
+        CALL(uint64_t, typedstorage_closeRegion, "nupp.runtime.core.typedstorage.closeRegion", \
+             (void *ctx, uint64_t start), \
+             (ctx, start)) \
+        CALL(uint64_t, typedstorage_collectedObject, "nupp.runtime.core.typedstorage.collectedObject", \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
+        CALL(uint64_t, typedstorage_frameObject, "nupp.runtime.core.typedstorage.frameObject", \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
+        CALL(uint64_t, typedstorage_openRegion, "nupp.runtime.core.typedstorage.openRegion", \
+             (void *ctx), \
+             (ctx)) \
+        CALL(uint64_t, typedstorage_ownedObject, "nupp.runtime.core.typedstorage.ownedObject", \
+             (void *ctx, uint64_t raws), \
+             (ctx, raws)) \
+        CALL(uint64_t, typedstorage_regionObject, "nupp.runtime.core.typedstorage.regionObject", \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
+        CALL(void, typedstorage_releaseOwned, "nupp.runtime.core.typedstorage.releaseOwned", \
+             (void *ctx, uint64_t object), \
+             (ctx, object)) \
+        CALL(uint64_t, typedstorage_resultObject, "nupp.runtime.core.typedstorage.resultObject", \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
+        CALL(void, typedstorage_storeReference, "nupp.runtime.core.typedstorage.storeReference", \
+             (void *ctx, uint64_t object, uint64_t word, uint64_t value, void *scope), \
+             (ctx, object, word, value, scope)) \
+        CALL(uint64_t, step_boxedType, "nupp.runtime.typed.step.boxedType", \
+             (uint64_t value), \
+             (value)) \
+        CALL(uint64_t, step_foreignCall, "nupp.runtime.typed.step.foreignCall", \
+             (void *ctx, uint64_t descriptor, uint64_t pack, void *scope), \
+             (ctx, descriptor, pack, scope))
+
+/* clang-format on */
+
+#define DECLARE(result, name, symbol, parameters, arguments)                   \
+  extern result name parameters;
+
+STENCIL_CALLS(DECLARE)
+
+#if defined(_WIN32) && defined(__x86_64__)
+
+/* The runtime takes its arguments as Win64 functions do, so a stencil's call
+ * goes to one that takes them as System V functions do. */
+#define FROM_STENCIL(name) from##name
+#define PASS(result, name, symbol, parameters, arguments)                      \
+  static __attribute__((sysv_abi)) result FROM_STENCIL(name) parameters {      \
+    return name arguments;                                                     \
+  }
+
+STENCIL_CALLS(PASS)
+
+#else
+#define FROM_STENCIL(name) name
+#endif
+
+/* The offsets that leaving stitched code stores at. */
+_Static_assert(offsetof(struct stitchedexit, pc) == 0, "pc");
+_Static_assert(offsetof(struct stitchedexit, frame) == 8, "frame");
+_Static_assert(offsetof(struct stitchedexit, regs) == 16, "regs");
+_Static_assert(offsetof(struct stitchedexit, ints) == 24, "ints");
+_Static_assert(offsetof(struct stitchedexit, floats) == 32, "floats");
+
+/* Entering and leaving are written with the registers of the stencils'
+ * convention (nupp.core.stencils.convention) and not in C, whose compilers do
+ * not agree on what preserve_none is. They take what nuppstitchedenter is
+ * declared with. A stencil that jumps leaves the stack as
+ * it found it, so where the code leaves, `left` is where entering put it. */
+#define TEXT(symbol) #symbol
+#define PREFIXED(prefix, name) TEXT(prefix) #name
+#define SYMBOL(prefix, name) PREFIXED(prefix, name)
+#define LABEL(name) SYMBOL(__USER_LABEL_PREFIX__, name)
+#define ENTRY(name)                                                            \
+  ".text\n\t.p2align 4\n\t.globl " LABEL(name) "\n" LABEL(name) ":\n\t"
+
+extern void nuppstitchedleave (void);
+
+#if defined(__x86_64__)
+
+#ifdef _WIN32
+
+__asm__(ENTRY(nuppstitchedenter) "pushq %rbp\n\t"
+                                 "pushq %rbx\n\t"
+                                 "pushq %r12\n\t"
+                                 "pushq %r13\n\t"
+                                 "pushq %r14\n\t"
+                                 "pushq %r15\n\t"
+                                 "movq 88(%rsp), %rax\n\t"
+                                 "pushq %rdi\n\t"
+                                 "pushq %rsi\n\t"
+                                 "subq $168, %rsp\n\t"
+                                 "movaps %xmm6, 0(%rsp)\n\t"
+                                 "movaps %xmm7, 16(%rsp)\n\t"
+                                 "movaps %xmm8, 32(%rsp)\n\t"
+                                 "movaps %xmm9, 48(%rsp)\n\t"
+                                 "movaps %xmm10, 64(%rsp)\n\t"
+                                 "movaps %xmm11, 80(%rsp)\n\t"
+                                 "movaps %xmm12, 96(%rsp)\n\t"
+                                 "movaps %xmm13, 112(%rsp)\n\t"
+                                 "movaps %xmm14, 128(%rsp)\n\t"
+                                 "movaps %xmm15, 144(%rsp)\n\t"
+                                 "subq $8, %rsp\n\t"
+                                 "pushq %rax\n\t"
+                                 "movq $0, (%rax)\n\t"
+                                 "movq %rdx, %r12\n\t"
+                                 "movq %r8, %r13\n\t"
+                                 "movq %r9, %r14\n\t"
+                                 "callq *%rcx\n\t"
+                                 "addq $16, %rsp\n\t"
+                                 "movaps 0(%rsp), %xmm6\n\t"
+                                 "movaps 16(%rsp), %xmm7\n\t"
+                                 "movaps 32(%rsp), %xmm8\n\t"
+                                 "movaps 48(%rsp), %xmm9\n\t"
+                                 "movaps 64(%rsp), %xmm10\n\t"
+                                 "movaps 80(%rsp), %xmm11\n\t"
+                                 "movaps 96(%rsp), %xmm12\n\t"
+                                 "movaps 112(%rsp), %xmm13\n\t"
+                                 "movaps 128(%rsp), %xmm14\n\t"
+                                 "movaps 144(%rsp), %xmm15\n\t"
+                                 "addq $168, %rsp\n\t"
+                                 "popq %rsi\n\t"
+                                 "popq %rdi\n\t"
+                                 "popq %r15\n\t"
+                                 "popq %r14\n\t"
+                                 "popq %r13\n\t"
+                                 "popq %r12\n\t"
+                                 "popq %rbx\n\t"
+                                 "popq %rbp\n\t"
+                                 "retq\n\t");
+
+#else
+
+__asm__(ENTRY(nuppstitchedenter) "pushq %rbp\n\t"
+                                 "pushq %rbx\n\t"
+                                 "pushq %r12\n\t"
+                                 "pushq %r13\n\t"
+                                 "pushq %r14\n\t"
+                                 "pushq %r15\n\t"
+                                 "pushq %r8\n\t"
+                                 "movq $0, (%r8)\n\t"
+                                 "movq %rsi, %r12\n\t"
+                                 "movq %rdx, %r13\n\t"
+                                 "movq %rcx, %r14\n\t"
+                                 "callq *%rdi\n\t"
+                                 "addq $8, %rsp\n\t"
+                                 "popq %r15\n\t"
+                                 "popq %r14\n\t"
+                                 "popq %r13\n\t"
+                                 "popq %r12\n\t"
+                                 "popq %rbx\n\t"
+                                 "popq %rbp\n\t"
+                                 "retq\n\t");
+
+#endif
+
+__asm__(ENTRY(nuppstitchedleave) "movq 8(%rsp), %rax\n\t"
+                                 "movq %r15, (%rax)\n\t"
+                                 "movq %r12, 8(%rax)\n\t"
+                                 "movq %r13, 16(%rax)\n\t"
+                                 "movq %rdi, 24(%rax)\n\t"
+                                 "movq %rsi, 32(%rax)\n\t"
+                                 "retq\n\t");
+
+#elif defined(__aarch64__)
+
+__asm__(ENTRY(nuppstitchedenter) "stp x29, x30, [sp, #-176]!\n\t"
+                                 "mov x29, sp\n\t"
+                                 "stp x19, x20, [sp, #16]\n\t"
+                                 "stp x21, x22, [sp, #32]\n\t"
+                                 "stp x23, x24, [sp, #48]\n\t"
+                                 "stp x25, x26, [sp, #64]\n\t"
+                                 "stp x27, x28, [sp, #80]\n\t"
+                                 "stp d8, d9, [sp, #96]\n\t"
+                                 "stp d10, d11, [sp, #112]\n\t"
+                                 "stp d12, d13, [sp, #128]\n\t"
+                                 "stp d14, d15, [sp, #144]\n\t"
+                                 "str x4, [sp, #160]\n\t"
+                                 "str xzr, [x4]\n\t"
+                                 "mov x20, x1\n\t"
+                                 "mov x21, x2\n\t"
+                                 "mov x22, x3\n\t"
+                                 "blr x0\n\t"
+                                 "ldp x19, x20, [sp, #16]\n\t"
+                                 "ldp x21, x22, [sp, #32]\n\t"
+                                 "ldp x23, x24, [sp, #48]\n\t"
+                                 "ldp x25, x26, [sp, #64]\n\t"
+                                 "ldp x27, x28, [sp, #80]\n\t"
+                                 "ldp d8, d9, [sp, #96]\n\t"
+                                 "ldp d10, d11, [sp, #112]\n\t"
+                                 "ldp d12, d13, [sp, #128]\n\t"
+                                 "ldp d14, d15, [sp, #144]\n\t"
+                                 "ldp x29, x30, [sp], #176\n\t"
+                                 "ret\n\t");
+
+__asm__(ENTRY(nuppstitchedleave) "ldr x16, [sp, #160]\n\t"
+                                 "str x23, [x16]\n\t"
+                                 "stp x20, x21, [x16, #8]\n\t"
+                                 "stp x24, x25, [x16, #24]\n\t"
+                                 "ret\n\t");
+
+#else
+#error "stencils are built for x86-64 and arm64"
+#endif
+
+uint64_t nuppstencilcall (const char *name, size_t bytes) {
+  static const struct {
+    const char *name;
+    void (*address)(void);
+  } calls[] = {
+
+#define ADDRESS(result, name, symbol, parameters, arguments)                   \
+  {symbol, (void (*)(void))FROM_STENCIL(name)},
+      STENCIL_CALLS(ADDRESS){"NUPP_HOLE_EXIT", nuppstitchedleave},
+  };
+
+  for (size_t at = 0; at < sizeof(calls) / sizeof(calls[0]); at++) {
+    if (strlen(calls[at].name) == bytes &&
+        !memcmp(calls[at].name, name, bytes)) {
+      return (uint64_t)(uintptr_t)calls[at].address;
+    }
+  }
+
+  return 0;
+}

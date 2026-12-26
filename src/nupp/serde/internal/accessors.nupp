@@ -9,6 +9,7 @@ const reflect = require("types.reflect")
 
 const carrier = require("nupp.serde.internal.carrier")
 local metatable = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 local cacheKey: table = {}
 local create: function<T is own.Copyable>(target: Type<T>, info: types.reflect.Info, index: integer): Access<T>
@@ -50,7 +51,7 @@ local function checkValue(info: types.reflect.Info, index: integer, value: any, 
         if kind == "integer" then
             return true
         end
-        local width = assert2(tonumber(kind:match("%d+")))
+        local width = assert2(tonumber(textscan.digitsin(kind)))
         local signed = kind:sub(1, 1) == "i"
         local limit = 2 ^ (width - (signed and 1 or 0))
         return value >= (signed and -limit or 0) and value < limit

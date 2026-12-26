@@ -14,6 +14,7 @@ module assert
 
 local metatable = require("nupp.internal.metatable")
 const textparts = require("nupp.util.internal.textparts")
+local textscan = require("nupp.util.internal.textscan")
 
 --- Callable assertions and test-suite operations.
 --- @internal
@@ -99,9 +100,7 @@ local function show(value: any): string
 end
 
 local function indented(text: string, prefix: string): string
-    local out = text:gsub("\n", "\n" .. prefix)
-
-    return out
+    return (text:replace("\n", "\n" .. prefix))
 end
 
 local function difference(expected: any, actual: any, message: string?, where: string?): string
@@ -564,7 +563,7 @@ function suite.cases(rows: {any}, name: function(any, integer): string, run: fun
         local caseName = name(item, index)
         if type(caseName) ~= "string" or caseName == "" then
             fail("parameterized case names must be non-empty strings", 2)
-        elseif caseName:find("[%c]") then
+        elseif textscan.any(caseName, textscan.iscontrol) then
             fail("parameterized case names must not contain control characters", 2)
         elseif lifecycleNames[caseName] then
             fail("parameterized case name " .. show(caseName) .. " is reserved for a lifecycle hook", 2)

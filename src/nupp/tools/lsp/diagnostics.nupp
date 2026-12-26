@@ -13,8 +13,12 @@ that defines it.
 ]]
 module nupp.tools.lsp.diagnostics
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local text = require("nupp.tools.lsp.text")
 local wire = require("nupp.tools.lsp.wire")
+const regex = require("regex")
+
+const CHECK_AND_PUBLISH = regex.compile([[[^/\\]+$]])
 
 local isFatal = require("nupp.compiler.diagnostics").isFatal
 
@@ -180,7 +184,12 @@ export function install(s: Session): Api
             -- drops them rather than showing squiggles against text it no longer has,
             -- and one that sent no version is told none.
             local published = r.diags
-            local refused = aotRefusals(doc, path, root, r)
+            local refused: {any} = {}
+            if CHECK_AND_PUBLISH:find(path)?.text == packagemanifest.FILE and packagemanifest.isManifest(doc.text) then
+                published = require("nupp.tools.build.manifest").diagnose(doc.text, path)
+            else
+                refused = aotRefusals(doc, path, root, r)
+            end
             if #refused > 0 then
                 published = {}
                 for _, e in ipairs(r.diags or {}) do

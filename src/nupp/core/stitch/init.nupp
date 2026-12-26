@@ -30,7 +30,8 @@ const {type Stencil} = require("nupp.core.stencils.format")
 const {type Table} = require("nupp.core.stencils.format")
 const {type Variant} = require("nupp.core.stencils.variants")
 
---- One instruction: its opcode (nupp.core.bytecode.opcodes), its operands by
+--- One instruction: its opcode (nupp.core.bytecode.opcodes, or
+--- nupp.core.stencils.variants' LEAVE), its operands by
 --- the letter of their field, the index of the instruction its jump lands on
 --- and the address the runtime has it at.
 export type Instruction = {
@@ -47,7 +48,16 @@ export type Code = {
     instructions: {Instruction},
     values: integer,
     integers: integer,
-    pinned: {[string]: boolean}
+    pinned: {[string]: boolean},
+
+    --- The instructions the interpreter goes on in stitched code at that no
+    --- instruction here jumps to: the headers of loops it closes, and where a
+    --- typed call enters.
+    entries: {[integer]: boolean},
+
+    --- Whether the frame must hold every slot when an instruction fails,
+    --- because the function goes on after its own failures.
+    lands: boolean
 }
 
 --- Where one instruction is in the code. At a `flushed` position the frame
@@ -57,6 +67,10 @@ export type Position = {
     offset: integer,
     flushed: boolean,
     cached: {[string]: string},
+
+    --- Whether the code here holds however the program came to it: it is
+    --- flushed, and nothing is known of a slot from the code before.
+    entry: boolean,
 
     --- The variant of the stencil the instruction took.
     variant: string
@@ -167,13 +181,25 @@ local function spillAll(state: State, near: Instruction): nil
     end
 end
 
+-- Whether `opcode` has a way to fail, which its stencils have out of line.
+local function fails(state: State, opcode: any): boolean
+    local stencil = state.stencils.byName[opcode.name .. " " .. variants.GENERIC]
+
+    return stencil ~= nil and #stencil.cold > 0
+end
+
+-- Whether the frame must hold every slot where instruction `opcode` runs.
+local function reachesFrame(state: State, opcode: any): boolean
+    return variants.reachesFrame(opcode) or state.source.lands and fails(state, opcode)
+end
+
 -- Whether slot `name` is read after instruction `index` in its block, before
 -- it changes or the frame is written back.
 local function readLater(state: State, index: integer, name: string): boolean
     local instructions = state.source.instructions
     for at = index + 1, math.min(#instructions, index + LOOKAHEAD) do
         local instruction = instructions[at]
-        if state.starts[at] or variants.reachesFrame(instruction.opcode) then
+        if state.starts[at] or reachesFrame(state, instruction.opcode) then
             return false
         end
         local changes = false
@@ -332,7 +358,7 @@ end
 
 local function instructionAt(state: State, index: integer): nil
     local instruction = state.source.instructions[index]
-    local reaches = variants.reachesFrame(instruction.opcode)
+    local reaches = reachesFrame(state, instruction.opcode)
     local flushed = state.starts[index] or reaches
     if flushed then
         spillAll(state, instruction)
@@ -354,6 +380,7 @@ local function instructionAt(state: State, index: integer): nil
         offset = 0,
         flushed = flushed,
         cached = cache.snapshot(state.cache),
+        entry = state.starts[index] == true,
         variant = variant.name
     }
     prepare(state, instruction, variant, taken.stencil)
@@ -553,6 +580,9 @@ export function stitch(stencils: Table, source: Code, resolve: function(string):
         first = {},
         positions = {}
     }
+    for index in pairs(source.entries) do
+        state.starts[index] = true
+    end
     for index, instruction in ipairs(source.instructions) do
         if instruction.target ~= nil then
             state.starts[instruction.target as integer] = true

@@ -38,6 +38,10 @@ local isA = relations.isA
 local subtract = narrowing.subtract
 local rawType = T.unwrapOwnership
 
+-- The names of the call that declares C: `ffi.declare`, and `ffi.cdef` until
+-- `cdef` is reserved.
+const DECLARES: {[string]: boolean} = {declare = true, cdef = true}
+
 -- C declaration parsing is a native-only compiler service. Keep the import
 -- dynamic so an in-memory compiler that disables cinterop never packages it.
 local function cHeader(c: state.Checker): any
@@ -573,7 +577,7 @@ export function install(c: state.Checker): Intrinsic
             end
             return T.shape(fields)
         end
-        -- `pcall(ffi.cdef, "...")` is the same declaration wearing a guard, and the
+        -- `pcall(ffi.declare, "...")` is the same declaration wearing a guard, and the
         -- guard is there because redeclaring a name LuaJIT already holds raises. The
         -- block still declares, so the checker still has to see it; without this the
         -- idiom types `ffi.C` as if the file had declared nothing.
@@ -583,7 +587,7 @@ export function install(c: state.Checker): Intrinsic
             local member = callee and F.DotIndex.is(view, callee) and F.DotIndex.name(view, callee) or nil
             local namespace = member and nameToken(F.DotIndex.obj(view, callee)) or nil
             local subjectToken = stringToken(subject)
-            if member and member.text == "cdef" and namespace and namespace.text == "ffi" and subjectToken then
+            if member and DECLARES[member.text] and namespace and namespace.text == "ffi" and subjectToken then
                 local body = cdefBody(subjectToken.text)
                 local header = optionalHeader(c)
                 if body and header ~= nil then
@@ -596,9 +600,10 @@ export function install(c: state.Checker): Intrinsic
             end
         end
 
-        -- A literal ffi.cdef block declares to the compiler as well as to the runtime,
-        -- which is what lets the type strings that follow mean something at check time.
-        if baseName == "ffi" and memberName == "cdef" then
+        -- A literal ffi.declare block declares to the compiler as well as to the
+        -- runtime, which is what lets the type strings that follow mean something at
+        -- check time.
+        if baseName == "ffi" and DECLARES[memberName] then
             local args = argExprs
             local strTok = argStr
             local firstArg = args[1]

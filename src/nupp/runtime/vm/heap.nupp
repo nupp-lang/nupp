@@ -255,10 +255,11 @@ end
 --- cursor of its bump storage, the bytes its reservation maps from base,
 --- the guard gap past limit included, and the end of what is committed.
 --- A base of zero is a stack not yet
---- reserved. The first stack holds tagged values, which the walk reads
---- from its base to its cursor as root candidates; the others hold raw
---- bytes.
-export const DATA_STACKS: uint64 = 2ULL
+--- reserved. The first VALUE_STACKS hold tagged values, which the walk reads
+--- from base to cursor as root candidates; the last holds raw bytes.
+export const DATA_STACKS: uint64 = 3ULL
+
+export const VALUE_STACKS: uint64 = 2ULL
 
 export const DATA_STACK_BYTES: uint64 = 40ULL
 export const DATA_BASE: int64 = 0

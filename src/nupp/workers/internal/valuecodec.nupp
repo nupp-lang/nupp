@@ -3,6 +3,7 @@ module nupp.workers.internal.valuecodec
 
 local metatables = require("nupp.internal.metatable")
 const textparts = require("nupp.util.internal.textparts")
+local textscan = require("nupp.util.internal.textscan")
 
 -- Copied values crossing isolated execution states.
 --
@@ -172,8 +173,9 @@ end
 --- Resolves the record declaration table an address names in this Lua state.
 --- @raises string where the address is malformed or names no exported record here
 local function resolveRecord(address: string): any
-    local moduleName, memberPath = address:match("^(.-)%z(.+)$")
-    if moduleName == nil or moduleName == "" or memberPath == nil then
+    local cut = address:index("\0") or 0
+    local moduleName, memberPath = address:sub(1, cut - 1), address:sub(cut + 1)
+    if cut <= 1 or memberPath == "" then
         error("nupp: a worker value names an invalid record", 0)
     end
     for _, path in ipairs({moduleName, memberPath}) do
@@ -355,15 +357,16 @@ end
 local type Cursor = {at: integer}
 
 local function readLength(bytes: string, cursor: Cursor): integer
-    local digits, following = bytes:match("^(%d+):()", cursor.at)
-    if digits == nil then
+    local stop = textscan.run(bytes, textscan.isdigit, cursor.at)
+    local digits = bytes:sub(cursor.at, stop - 1)
+    if digits == "" or bytes:byte(stop) ~= 0x3a then
         error("nupp: a worker message is malformed", 0)
     end
     local length = tonumber(digits)
     if length == nil or length > #bytes or (#digits > 1 and digits:sub(1, 1) == "0") then
         error("nupp: a worker message is malformed", 0)
     end
-    cursor.at = following as integer
+    cursor.at = stop + 1
 
     return length as integer
 end

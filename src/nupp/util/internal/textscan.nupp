@@ -1,0 +1,341 @@
+--[[
+Classes of ASCII bytes, and the scans over them that library code makes. A
+program carries this module where importing `regex` would put the whole engine
+in it. No class holds a byte past ASCII.
+]]
+module nupp.util.internal.textscan
+
+--- Reports whether one byte belongs to a class.
+--- @export
+export type Class = function(byte: integer): boolean
+
+--- Reports whether a byte is a decimal digit.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function isdigit(byte: integer): boolean
+    return byte >= 0x30 and byte <= 0x39
+end
+
+--- Reports whether a byte is an octal digit.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function isoctal(byte: integer): boolean
+    return byte >= 0x30 and byte <= 0x37
+end
+
+--- Reports whether a byte is a hexadecimal digit in either case.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function ishex(byte: integer): boolean
+    local lower = byte | 0x20
+
+    return isdigit(byte) or lower >= 0x61 and lower <= 0x66
+end
+
+--- Reports whether a byte is a hexadecimal digit as `%x` writes one.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function islowerhex(byte: integer): boolean
+    return isdigit(byte) or byte >= 0x61 and byte <= 0x66
+end
+
+--- Reports whether a byte is an upper case letter.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function isupper(byte: integer): boolean
+    return byte >= 0x41 and byte <= 0x5a
+end
+
+--- Reports whether a byte is a lower case letter.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function islower(byte: integer): boolean
+    return byte >= 0x61 and byte <= 0x7a
+end
+
+--- Reports whether a byte is a letter.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function isletter(byte: integer): boolean
+    return isupper(byte) or islower(byte)
+end
+
+--- Reports whether a byte is a letter or a digit.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function isalnum(byte: integer): boolean
+    return isletter(byte) or isdigit(byte)
+end
+
+--- Reports whether a byte is a space, a tab or a line break.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function isspace(byte: integer): boolean
+    return byte == 0x20 or byte >= 0x09 and byte <= 0x0d
+end
+
+--- Reports whether a byte is a control character.
+---
+--- @param byte the byte to look at
+--- @return whether it is
+--- @export
+export function iscontrol(byte: integer): boolean
+    return byte < 0x20 or byte == 0x7f
+end
+
+--- Finds where a run of one class ends.
+---
+--- @param text the text to scan
+--- @param class the class of the run
+--- @param from the byte to start at, 1 when absent
+--- @return the first byte outside the class, one past the text's end when
+---     there is none, and `from` itself when the run is empty
+--- @export
+export function run(borrows text: string, class: Class, from: integer?): integer
+    local at: integer = from ?? 1
+    while at <= #text and class(text:byte(at) as integer) do
+        at += 1
+    end
+
+    return at
+end
+
+--- Reports whether every byte of a text belongs to a class.
+---
+--- @param text the text to scan
+--- @param class the class to hold it to
+--- @return whether it does, and false for an empty text
+--- @export
+export function all(text: string, class: Class): boolean
+    return text ~= "" and run(text, class) > #text
+end
+
+--- Reports whether a text holds a byte of a class.
+---
+--- @param text the text to scan
+--- @param class the class to look for
+--- @return whether it does
+--- @export
+export function any(text: string, class: Class): boolean
+    for at = 1, #text do
+        if class(text:byte(at) as integer) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Reports whether a text holds one of a few characters.
+---
+--- @param text the text to scan
+--- @param chars the ASCII characters to look for
+--- @return whether it does
+--- @export
+export function hasany(text: string, chars: string): boolean
+    for at = 1, #chars do
+        if text:has(chars:sub(at, at)) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Lists the runs of one class in a text.
+---
+--- @param text the text to scan
+--- @param class the class of the runs
+--- @return the runs, in order
+--- @export
+export function runs(text: string, class: Class): {string}
+    local found: {string} = {}
+    local at: integer = 1
+    while at <= #text do
+        local stop = run(text, class, at)
+        if stop > at then
+            found[#found + 1] = text:sub(at, stop - 1)
+        end
+        at = stop + 1
+    end
+
+    return found
+end
+
+--- Drops the ASCII white space around a text.
+---
+--- @param text the text to trim
+--- @return the text between
+--- @export
+export function trim(text: string): string
+    local start = run(text, isspace)
+    local finish = #text
+    while finish >= start and isspace(text:byte(finish) as integer) do
+        finish -= 1
+    end
+
+    return text:sub(start, finish)
+end
+
+--- Reports whether a text is a decimal integer: digits, after at most one
+--- minus sign.
+---
+--- @param text the text to look at
+--- @return whether it is one
+--- @export
+export function isinteger(borrows text: string): boolean
+    local start: integer = text:byte() == 0x2d and 2 or 1
+
+    return start <= #text and run(text, isdigit, start) > #text
+end
+
+--- Reports whether a text is a decimal integer with no zeros in front.
+---
+--- @param text the text to look at
+--- @return whether it is one, `0` and `-0` included
+--- @export
+export function isplaininteger(text: string): boolean
+    if not isinteger(text) then
+        return false
+    end
+    local start: integer = text:byte() == 0x2d and 2 or 1
+
+    return start == #text or text:byte(start) ~= 0x30
+end
+
+--- Answers the first number written in a text, as the 32 of `uint32`.
+---
+--- @param text the text to scan
+--- @return the digits, or nil when it has none
+--- @export
+export function digitsin(text: string): string?
+    return runs(text, isdigit)[1]
+end
+
+--- Reports whether a byte may follow the first letter of a URI scheme.
+---
+--- @param byte the byte to look at
+--- @return whether it may
+--- @export
+export function isschemebyte(byte: integer): boolean
+    return isalnum(byte) or byte == 0x2b or byte == 0x2d or byte == 0x2e
+end
+
+--- Reports whether a text is a URI scheme: a letter, then letters, digits,
+--- `+`, `-` and `.`.
+---
+--- @param text the text to look at
+--- @return whether it is one
+--- @export
+export function isscheme(text: string): boolean
+    return isletter(text:byte() ?? 0) and all(text, isschemebyte)
+end
+
+-- The characters of an HTTP token that are not letters or digits.
+const TOKEN_MARKS = "!#$%&'*+-.^_`|~"
+
+--- Reports whether a text is an HTTP token, as a method and a header name are.
+---
+--- @param text the text to look at
+--- @return whether it is one
+--- @export
+export function istoken(text: string): boolean
+    for at = 1, #text do
+        if not isalnum(text:byte(at) as integer) and not TOKEN_MARKS:has(text:sub(at, at)) then
+            return false
+        end
+    end
+
+    return text ~= ""
+end
+
+--- Writes a camel case name in snake case, as `HTTPPort` in `http_port`.
+---
+--- @param name the name to rewrite
+--- @return the name
+--- @export
+export function snakecase(name: string): string
+    local parts: {string} = {}
+    local start: integer = 1
+    for at = 2, #name do
+        local before = name:byte(at - 1) as integer
+        if isupper(name:byte(at) as integer)
+            and (islower(before) or isupper(before) and islower(name:byte(at + 1) ?? 0))
+        then
+            parts[#parts + 1] = name:sub(start, at - 1)
+            start = at
+        end
+    end
+    parts[#parts + 1] = name:sub(start)
+
+    return table.concat(parts, "_"):lower()
+end
+
+--- Writes a snake case name in camel case, as `http_port` in `httpPort`.
+---
+--- @param name the name to rewrite
+--- @return the name
+--- @export
+export function camelcase(name: string): string
+    local parts: {string} = {}
+    local at: integer = 1
+    while at <= #name do
+        if name:byte(at) == 0x5f and isletter(name:byte(at + 1) ?? 0) then
+            parts[#parts + 1] = name:sub(at + 1, at + 1):upper()
+            at += 2
+        else
+            parts[#parts + 1] = name:sub(at, at)
+            at += 1
+        end
+    end
+
+    return table.concat(parts)
+end
+
+-- The text after `NAME:LINE: `, where NAME starts at byte `from` and holds no
+-- colon and no line break, or nil.
+local function afterplace(text: string, from: integer): string?
+    local colon = text:index(":", from)
+    if colon == nil or text:sub(from, colon):has("\n") then
+        return nil
+    end
+    local stop = run(text, isdigit, colon + 1)
+    if stop == colon + 1 or text:sub(stop, stop + 1) ~= ": " then
+        return nil
+    end
+
+    return text:sub(stop + 2)
+end
+
+--- Drops the `FILE:LINE: ` that a raise puts in front of its reason, once with
+--- a Windows drive and once without.
+---
+--- @param problem the text of the raise
+--- @return the reason
+--- @export
+export function withoutplace(problem: string): string
+    local found = problem
+    if isletter(problem:byte() ?? 0) and problem:byte(2) == 0x3a then
+        found = afterplace(problem, 3) ?? problem
+    end
+
+    return afterplace(found, 1) ?? found
+end

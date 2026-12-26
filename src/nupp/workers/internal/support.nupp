@@ -60,8 +60,12 @@ export function callableAddress(
     if address == nil then
         return nil, nil
     end
-    local moduleName, member = address:match("^(.-)%z(.*)$")
-    scannedAddresses[fn] = {moduleName as string, member as string}
+    local cut = address:index("\0")
+    if cut == nil then
+        return nil, nil
+    end
+    local moduleName, member = address:sub(1, cut - 1), address:sub(cut + 1)
+    scannedAddresses[fn] = {moduleName, member}
 
     return moduleName, member
 end

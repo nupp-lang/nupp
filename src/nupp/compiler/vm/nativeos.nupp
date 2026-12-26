@@ -149,7 +149,7 @@ local function foreignKind(given: any): string
 end
 
 local function same(actual: any, expected: any): nil
-    need(type(actual) == "table" and metatable.get(actual) == nil, "plain contract required")
+    need(type(actual) == "table" and metatable.isplain(actual), "plain contract required")
     for key, value in pairs(actual) do
         need(expected[key] == value, "contract field changed")
     end

@@ -110,7 +110,7 @@ end
 
 local function held(signature: any): any
     local item = need(signatures[signature], "unissued service signature")
-    need(next(signature) == nil and metatable.get(signature) == nil, "service signature changed")
+    need(next(signature) == nil and metatable.isplain(signature), "service signature changed")
     need(
         unit.contains(item.owner)
         and item.owner.body == item.body
@@ -128,14 +128,14 @@ local heapEffectMaps = {"writes", "escapes", "shapes", "metatables"}
 local function heapEffectSnapshot(summary: any): any
     local saved = {source = summary, flags = {}, maps = {}}
     if summary ~= nil then
-        need(type(summary) == "table" and metatable.get(summary) == nil, "heap effect summary must be plain")
+        need(type(summary) == "table" and metatable.isplain(summary), "heap effect summary must be plain")
         for _, name in ipairs(heapEffectFlags) do
             saved.flags[name] = {value = summary[name]}
         end
         for _, name in ipairs(heapEffectMaps) do
             local values = summary[name]
             need(
-                values == nil or type(values) == "table" and metatable.get(values) == nil,
+                values == nil or type(values) == "table" and metatable.isplain(values),
                 "heap effect map must be plain"
             )
             local entries = {}
@@ -154,14 +154,14 @@ local function validateHeapEffect(saved: any, summary: any): nil
     if summary == nil then
         return
     end
-    need(metatable.get(summary) == nil, "heap effect checked summary changed")
+    need(metatable.isplain(summary), "heap effect checked summary changed")
     for _, name in ipairs(heapEffectFlags) do
         need(summary[name] == saved.flags[name].value, "heap effect checked summary flag changed")
     end
     for _, name in ipairs(heapEffectMaps) do
         local before, values = saved.maps[name], summary[name]
         need(
-            values == before.source and (values == nil or metatable.get(values) == nil),
+            values == before.source and (values == nil or metatable.isplain(values)),
             "heap effect checked summary map changed"
         )
         for key, value in pairs(values or {}) do
@@ -521,7 +521,7 @@ export function validatebuilderreturn(proof: any, holder: any, source: any, node
     local plan = need(builderplans[proof], "unissued Builder return plan")
     need(
         next(proof) == nil
-        and metatable.get(proof) == nil
+        and metatable.isplain(proof)
         and plan.item.owner == holder
         and plan.source == source
         and plan.node == node,
@@ -828,7 +828,7 @@ export function managedResult(sig: any, holder: any): any
         item.managedResult = proof
         managedResults[proof] = item
     end
-    need(next(proof) == nil and metatable.get(proof) == nil, "managed result obligation changed")
+    need(next(proof) == nil and metatable.isplain(proof), "managed result obligation changed")
 
     return proof
 end
@@ -919,7 +919,7 @@ export function validateHeapCallUse(proof: any, sig: any, caller: any, node: any
     local saved = need(heapUses[proof], "unissued Heap call-use obligation")
     need(
         next(proof) == nil
-        and metatable.get(proof) == nil
+        and metatable.isplain(proof)
         and saved.signature == sig
         and saved.caller == caller
         and saved.node == node
@@ -1559,10 +1559,10 @@ export function isFailure(g: any, term: any): boolean
         "foreign service failure"
     )
     need(
-        metatable.get(term) == nil
+        metatable.isplain(term)
         and term.kind == "nativeFail"
         and term.edges == saved.edges
-        and metatable.get(term.edges) == nil
+        and metatable.isplain(term.edges)
         and next(term.edges) == nil
         and term.pos == saved.position,
         "service failure changed"
@@ -2503,7 +2503,7 @@ export function validateManagedReturn(proof: any, holder: any, source: any, node
     local plan = need(managedPlans[proof], "unissued managed return plan")
     need(
         next(proof) == nil
-        and metatable.get(proof) == nil
+        and metatable.isplain(proof)
         and plan.item.owner == holder
         and plan.source == source
         and plan.node == node,
@@ -2518,7 +2518,7 @@ export function validateArenaReturn(proof: any, holder: any, source: any, node: 
     local plan = need(arenaPlans[proof], "unissued Arena return plan")
     need(
         next(proof) == nil
-        and metatable.get(proof) == nil
+        and metatable.isplain(proof)
         and plan.item.owner == holder
         and plan.source == source
         and plan.node == node,
@@ -2808,7 +2808,7 @@ export function unmanagedReturn(ctx: any, stage: any?): any
             proof = {}
             unmanaged[item.signature] = proof
         end
-        need(metatable.get(proof) == nil and next(proof) == nil, "unmanaged return capability changed")
+        need(metatable.isplain(proof) and next(proof) == nil, "unmanaged return capability changed")
         return proof
     end
     local kind = checked.rets[1].tag
@@ -2930,7 +2930,7 @@ export function returnTail(ctx: any, proof: any, term: any?): nil
     local item = need(graphs[ctx.g], "return plan requires an issued service graph")
     held(item.signature)
     need(
-        ctx.fn == item.owner and metatable.get(proof) == nil and next(proof) == nil,
+        ctx.fn == item.owner and metatable.isplain(proof) and next(proof) == nil,
         "return plan source or capability changed"
     )
     if unmanaged[item.signature] == proof then
@@ -3712,7 +3712,7 @@ export function validateScopedCall(proof: any, caller: any, node: any, dest: any
     local saved = need(scopedCalls[proof], "unissued scoped-call proof")
     need(
         next(proof) == nil
-        and metatable.get(proof) == nil
+        and metatable.isplain(proof)
         and saved.caller == caller
         and saved.node == node
         and saved.target == dest
@@ -3748,7 +3748,7 @@ export function validateIssued(value: any): nil
         value.moduleName == dest.scope.name
         and value.name == dest.name
         and value.source
-        and metatable.get(value.source) == nil
+        and metatable.isplain(value.source)
         and value.source.path == dest.scope.path
         and value.source.module == dest.scope.name
         and value.source.name == dest.name,
@@ -3758,7 +3758,7 @@ export function validateIssued(value: any): nil
         need(key == "path" or key == "module" or key == "name", "service source field added")
     end
     need(
-        metatable.get(value) == nil and metatable.get(value.params) == nil and #value.params == #call.kinds,
+        metatable.isplain(value) and metatable.isplain(value.params) and #value.params == #call.kinds,
         "service record shape changed"
     )
     for key, expected in pairs(call.fields) do
@@ -4034,7 +4034,8 @@ local function buildX64Startup(systemV: boolean): any
         "src/nupp/runtime/vm/os.nupp",
         "src/nupp/compiler/vm/nativeservice.nupp",
         "src/nupp/compiler/vm/nativeos.nupp",
-        "native/corebridge/main.c"
+        "native/corebridge/main.c",
+        "native/corebridge/codechannel.h"
     }
     if systemV then
         policy[#policy + 1] = "native/corebridge/hostposix.h"

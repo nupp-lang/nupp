@@ -42,7 +42,7 @@ export function run(args: any): integer
     local hostOs: any = os
     local program = executable(hostOs.getenv("NUPP_COMPILER_ROOT"), tostring(io.cli.args[0] or "nupp"))
     local arguments: any = forwarded(program, args)
-    metatable.set(arguments, metatable.get(rawget(_G, "arg")))
+    metatable.sametype(arguments, rawget(_G, "arg"))
     rawset(_G, "arg", arguments)
     io.cli.args = arguments
 

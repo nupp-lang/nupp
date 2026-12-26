@@ -138,7 +138,7 @@ local function copied(body: any, declared: any): any
             made[copy(key)] = copy(part)
         end
 
-        return metatable.set(made, metatable.get(value))
+        return metatable.sametype(made, value)
     end
 
     return copy(body)

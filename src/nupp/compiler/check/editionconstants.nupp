@@ -2,7 +2,8 @@
 Edition 2's numeric constants, held to the type they meet.
 
 A numeric literal in edition 2 is an untyped constant: exact until it meets a
-type, then that type, and `i64` or `f64` when nothing expects one. A constant
+type, then that type, and `i64` or `f64` when nothing expects one, or `u64`
+when it is written with the `ULL` suffix that says so. A constant
 the type cannot hold is an error at the literal rather than a wrap or a
 rounding, so `local small: u8 = 256` is refused where it is written.
 
@@ -124,14 +125,17 @@ export function problem(literal: any, negative: boolean, expected: T.Type?): str
     local digits = integerDigits(token.text)
     local written = (negative and "-" or "") .. token.text
     if digits then
-        local range = RANGES[target and target.tag or "int64"]
+        local unsigned = not negative and token.text:lower():endswith("ull")
+        local own = unsigned and "uint64" or "int64"
+        local range = RANGES[target and target.tag or own]
         if not range then
             -- An integer constant meeting a float type is that float.
             return nil
         end
         local limit = negative and range[1] or range[2]
         if greater(digits, limit) or negative and digits ~= "0" and range[1] == "0" then
-            return ("the constant %s does not fit %s"):format(written, spelled(target or T.integer))
+            local shown = target and spelled(target) or editiontypes.shortName(own)
+            return ("the constant %s does not fit %s"):format(written, shown)
         end
         return nil
     end

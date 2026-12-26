@@ -27,6 +27,7 @@ local utf8 = require("utf8")
 
 local contracts = require("io.internal.contracts")
 const textparts = require("nupp.util.internal.textparts")
+local textscan = require("nupp.util.internal.textscan")
 
 const DEFAULT_PORTS: {[string]: integer} = {http = 80, https = 443, ws = 80, wss = 443, ftp = 21,}
 
@@ -138,6 +139,10 @@ end
 -- Hosts
 ----------------------------------------------------------------------------
 
+local function isextended(byte: integer): boolean
+    return byte >= 0x80
+end
+
 local function ipv4Number(text: string): integer?
     if text == "" then
         return nil
@@ -154,8 +159,8 @@ local function ipv4Number(text: string): integer?
     if digits == "" then
         return 0
     end
-    local pattern = radix == 16 and "^%x+$" or radix == 8 and "^[0-7]+$" or "^%d+$"
-    if digits:match(pattern) == nil then
+    local class = radix == 16 and textscan.ishex or radix == 8 and textscan.isoctal or textscan.isdigit
+    if not textscan.all(digits, class) then
         return nil
     end
     -- Digit by digit rather than tonumber(digits, radix): that is C's strtoul,
@@ -172,10 +177,7 @@ local function ipv4Number(text: string): integer?
 end
 
 local function endsInANumber(text: string): boolean
-    local parts: {string} = {}
-    for part in (text .. "."):gmatch("([^.]*)%.") do
-        parts[#parts + 1] = part
-    end
+    local parts = text:split(".")
     if parts[#parts] == "" then
         if #parts == 1 then
             return false
@@ -191,10 +193,7 @@ local function endsInANumber(text: string): boolean
 end
 
 local function ipv4(text: string): (string?, string?)
-    local parts: {string} = {}
-    for part in (text .. "."):gmatch("([^.]*)%.") do
-        parts[#parts + 1] = part
-    end
+    local parts = text:split(".")
     if parts[#parts] == "" and #parts > 1 then
         parts[#parts] = nil
     end
@@ -419,7 +418,7 @@ local function parseHost(
         return encodeText(input, C0_SET), nil
     end
     local domain = percentDecode(input)
-    local international = domain:find("[\128-\255]") ~= nil
+    local international = textscan.any(domain, isextended)
     if not international then
         domain = domain:lower()
         international = ("." .. domain):has(".xn--")
@@ -458,7 +457,7 @@ end
 ----------------------------------------------------------------------------
 
 local function windowsDriveLetter(text: string, normalized: boolean): boolean
-    if #text ~= 2 or text:match("^%a") == nil then
+    if #text ~= 2 or not textscan.isletter(text:byte() as integer) then
         return false
     end
     local second = text:sub(2, 2)
@@ -504,6 +503,24 @@ local function copyPath(path: any): any
     return copy
 end
 
+-- `text` without the controls and spaces around it, and without any tab or line
+-- break inside.
+local function withoutcontrols(text: string): string
+    local start, finish = 1, #text
+    while start <= finish and (text:byte(start) as integer) <= 0x20 do
+        start += 1
+    end
+    while finish >= start and (text:byte(finish) as integer) <= 0x20 do
+        finish -= 1
+    end
+    local kept = text:sub(start, finish)
+    for _, blank in ipairs({"\t", "\n", "\r"}) do
+        kept = (kept:replace(blank, ""))
+    end
+
+    return kept
+end
+
 -- The URL record a UriParts value describes. An absent authority with a path
 -- that does not begin with `/` is an opaque path.
 local function fromParts(parts: contracts.UriParts): any
@@ -513,9 +530,7 @@ local function fromParts(parts: contracts.UriParts): any
     else
         local segments: {string} = {}
         if parts.path ~= "" then
-            for segment in (parts.path:sub(2) .. "/"):gmatch("([^/]*)/") do
-                segments[#segments + 1] = segment
-            end
+            segments = parts.path:sub(2):split("/")
         end
         path = segments
     end
@@ -649,7 +664,7 @@ export function parse(
         return nil, refused
     end
     local trusted = trustHosts == true
-    local input = text:gsub("^[%z\1- ]+", ""):gsub("[%z\1- ]+$", ""):gsub("[\t\n\r]", "")
+    local input = withoutcontrols(text)
     local baseUrl: any = base ~= nil and fromParts(base) or nil
     local url: any = {
         scheme = "",
@@ -678,7 +693,7 @@ export function parse(
         local eof = pointer > length
         local special = isSpecial(url.scheme)
         if state == SCHEME_START then
-            if c:match("^%a$") ~= nil then
+            if textscan.all(c, textscan.isletter) then
                 buffer[#buffer + 1] = c:lower()
                 state = SCHEME
             else
@@ -686,7 +701,7 @@ export function parse(
                 pointer = pointer - 1
             end
         elseif state == SCHEME then
-            if c:match("^[%w+.-]$") ~= nil then
+            if textscan.all(c, textscan.isschemebyte) then
                 buffer[#buffer + 1] = c:lower()
             elseif c == ":" then
                 url.scheme = table.concat(buffer)
@@ -860,7 +875,7 @@ export function parse(
                 buffer[#buffer + 1] = c
             end
         elseif state == PORT then
-            if c:match("^%d$") ~= nil then
+            if textscan.all(c, textscan.isdigit) then
                 buffer[#buffer + 1] = c
             elseif eof or c == "/" or c == "?" or c == "#" or (special and c == "\\") then
                 local collected = table.concat(buffer)

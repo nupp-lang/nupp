@@ -2,6 +2,7 @@ module nupp.compiler.vm.nativeunit
 
 const assert2 = require("assert")
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local physical = require("nupp.compiler.vm.nativephysical")
 local cst = require("nupp.compiler.syntax.cst")
 local construction = require("nupp.compiler.vm.construction")
@@ -154,7 +155,7 @@ local function token(fn: any): any
 end
 
 local function mapSame(actual: any, held: any): boolean
-    if type(actual) ~= "table" or metatables.get(actual) ~= nil then
+    if type(actual) ~= "table" or not metatables.isplain(actual) then
         return false
     end
     for key, value in pairs(held) do
@@ -262,12 +263,12 @@ local function validate(state: any, source: boolean): nil
     for _, saved in ipairs(state.scopes) do
         local scope = saved.scope
         need(
-            metatables.get(scope) == nil and scope.name == saved.name and scope.path == saved.path,
+            metatables.isplain(scope) and scope.name == saved.name and scope.path == saved.path,
             "module identity changed"
         )
         need(mapSame(scope.functions, saved.functions) and mapSame(scope.exports, saved.exports), "owner map changed")
         need(
-            scope.checkedExports == saved.checkedExports and metatables.get(scope.checkedExports) == nil,
+            scope.checkedExports == saved.checkedExports and metatables.isplain(scope.checkedExports),
             "checked export record changed"
         )
         need(
@@ -293,7 +294,7 @@ local function validate(state: any, source: boolean): nil
     end
     for fn, held in pairs(state.owners) do
         need(
-            metatables.get(fn) == nil and fn.node == held.node and fn.body == held.body and fn.scope == held.scope,
+            metatables.isplain(fn) and fn.node == held.node and fn.body == held.body and fn.scope == held.scope,
             "owner identity changed"
         )
         need(fn.definition == held.definition and token(fn).definition == held.definition, "owner definition changed")
@@ -412,7 +413,7 @@ export function session(projectRoot: string, requested: any, target: string, inc
     for _, path in ipairs(project.projectFiles()) do
         snapshot(path)
     end
-    local config = projectRoot .. "/nupp.lua"
+    local config = packagemanifest.located(projectRoot) or projectRoot .. "/" .. packagemanifest.FILE
     remember(config, read(config) or false)
     for name, path in pairs(requestedNames) do
         local checked = state.checked[path]
@@ -1083,11 +1084,11 @@ end
 -- original imported occurrence. There is no cached permission or skip flag.
 export function externalDeclarations(entry: any, sites: any): any
     local held = need(owners[entry], "external batch entry is outside sealed unit")
-    need(type(sites) == "table" and metatables.get(sites) == nil, "plain external site batch required")
+    need(type(sites) == "table" and metatables.isplain(sites), "plain external site batch required")
     validate(held.state, true)
     local result = {}
     for _, site in ipairs(sites) do
-        need(type(site) == "table" and metatables.get(site) == nil, "plain external site required")
+        need(type(site) == "table" and metatables.isplain(site), "plain external site required")
         local caller = need(owners[site.owner], "external batch caller is outside sealed unit")
         need(caller.state == held.state, "external batch caller belongs to another unit")
         need(result[site.call] == nil, "external batch occurrence repeated")

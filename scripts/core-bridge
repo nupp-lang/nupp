@@ -202,7 +202,9 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
     compile_win64 -DNUPP_CORE_NET -iquote "$common" \
         "$tests/netbridgecontracts.c" "$common/netbridge.c" "$common/tcp.c" \
         "$common/streamio.c" "$common/udp.c" "$common/uv.c" -o "$stage_native/net.exe"
-    for probe in socket-broker bridge-loader bridge-abi process tcp net; do
+    compile_win64 -Dnuppabiprobe=nupp_core_test_abi "$tests/stencilcontracts.c" \
+        "$tests/bridge-abi-win64.S" -o "$stage_native/stencil.exe"
+    for probe in socket-broker bridge-loader bridge-abi process tcp net stencil; do
         "$stage/$probe.exe" >&2
     done
     printf '%s\n' "$stage"
@@ -370,6 +372,10 @@ if [ "$test" = 1 ]; then
     check_floor "$OUT/nupp-core-contracts$pending"
     mv "$OUT/nupp-core-contracts$pending" "$OUT/nupp-core-contracts"
     "$OUT/nupp-core-contracts" >&2
+    compile "$ROOT/tests/core/stencilcontracts.c" "$abi_probe" -o "$OUT/nupp-stencil-contracts$pending"
+    check_floor "$OUT/nupp-stencil-contracts$pending"
+    mv "$OUT/nupp-stencil-contracts$pending" "$OUT/nupp-stencil-contracts"
+    "$OUT/nupp-stencil-contracts" >&2
     compile -Wl,-rpath,"$rpath" -iquote "$common" "$ROOT/tests/core/workercontracts.c" \
         "$common/worker.c" "$common/channel.c" \
         ${defaults:+"$defaults"} "$stage/lib/$uv_name" -o "$OUT/nupp-worker-contracts$pending"
