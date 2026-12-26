@@ -8,8 +8,6 @@ The source sees the imports it is given, the language's own globals and the stan
 library. It never sees the program's globals or its modules.
 
 ```nupp
-const compiler = require("compiler")
-
 const interfaces = compiler.imports<{i: integer}>()
 local unit, err = compiler.compile<integer>("10 + i", "sum", interfaces)
 if not unit then

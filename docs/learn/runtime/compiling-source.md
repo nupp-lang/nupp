@@ -6,8 +6,6 @@ through the checker a build uses, so a mistake is a diagnostic with a place in
 the source and never a surprise halfway through a run.
 
 ```nupp
-const compiler = require("compiler")
-
 const interfaces = compiler.imports<{i: integer}>()
 local unit, err = compiler.compile<integer>("10 + i", "sum", interfaces)
 if not unit then
