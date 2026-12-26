@@ -105,7 +105,7 @@ local function fn(instructions: {any}, codes: any?, edit: (function(any): nil)?)
         layout = {
             kinds = {"box", "raw", "raw"},
             structs = {},
-            safepoints = {{position = 3, live = {0}}},
+            safepoints = {{position = 6, live = {0}}},
             cleanups = {},
             suspends = false
         }
@@ -117,8 +117,9 @@ local function fn(instructions: {any}, codes: any?, edit: (function(any): nil)?)
     return made
 end
 
--- ENTER, a constant, a conversion, a box at word 3 and a jump back to word 1.
-local VALID = {{"ENTER", 1, 1, 0}, {"KINT", 0, 5}, {"I2F", 0, 0}, {"BOX.I", 0, 0}, {"JMP", -4}}
+-- ENTER, a constant, a conversion, a box at word 6 and a jump back to word 4:
+-- ENTER takes four words.
+local VALID = {{"ENTER", 1, 1, 0, 0, 0}, {"KINT", 0, 5}, {"I2F", 0, 0}, {"BOX.I", 0, 0}, {"JMP", -4}}
 
 -- What verifying `made` raises, or "" when it passes.
 local function refusal(made: any, codes: any?): string
@@ -152,7 +153,7 @@ function M.aWellFormedFunctionVerifies(): nil
     -- A whole image, and a widened operand in a larger frame.
     local wide = fn(
         {
-            {"ENTER", 300, 0, 0},
+            {"ENTER", 300, 0, 0, 0, 0},
             {"KINT", 299, 1},
             {"BOX.I", 0, 299},
             {"JMP", -5}
@@ -164,7 +165,7 @@ function M.aWellFormedFunctionVerifies(): nil
                 kinds[index + 1] = "raw"
             end
             made.layout.kinds = kinds
-            made.layout.safepoints = {{position = 4, live = {}}}
+            made.layout.safepoints = {{position = 7, live = {}}}
         end
     )
     test.eq(refusal(wide), "")
@@ -174,24 +175,37 @@ end
 function M.everyWordDecodesToAnOpcodeTheTableHolds(): nil
     refused(
         fn(VALID, nil, function(made: any): nil
-            made.code[3] = 0
+            made.code[6] = 0
         end),
-        2,
+        5,
         "no opcode is numbered 0"
     )
     refused(
         fn(VALID, nil, function(made: any): nil
-            made.code = {made.code[1], opcodes.BY_NAME["JLT.I64"].number}
+            made.code = {made.code[1], made.code[2], made.code[3], made.code[4], opcodes.BY_NAME["JLT.I64"].number}
         end),
-        1,
+        4,
         "cut short"
     )
 end
 
 function M.theFrameIsTheWindowPlanEnterGives(): nil
     refused(fn(replaced(1, {"KINT", 0, 5})), 0, "the first instruction is not ENTER")
-    refused(fn(replaced(2, {"ENTER", 1, 1, 0})), 1, "ENTER is not the first instruction")
-    refused(fn(replaced(1, {"ENTER", 2, 2, 0})), 0, "ENTER names 2 integer, 2 float and 0 vector slots of a frame of 3")
+    refused(fn(replaced(2, {"ENTER", 1, 1, 0, 0, 0})), 4, "ENTER is not the first instruction")
+    refused(
+        fn(
+            replaced(1, {
+                "ENTER",
+                2,
+                2,
+                0,
+                0,
+                0
+            })
+        ),
+        0,
+        "ENTER names 2 integer, 2 float and 0 vector slots of a frame of 3"
+    )
     refused(
         fn(VALID, nil, function(made: any): nil
             made.layout.kinds = {"raw", "raw", "raw"}
@@ -209,15 +223,15 @@ function M.theFrameIsTheWindowPlanEnterGives(): nil
 end
 
 function M.slotOperandsNameTheirClasssWindow(): nil
-    refused(fn(replaced(3, {"I2F", 0, 1})), 2, "operand 2 names integer slot 1 of 1")
-    refused(fn(replaced(3, {"I2F", 1, 0})), 2, "operand 1 names float slot 1 of 1")
-    refused(fn(replaced(4, {"BOX.I", 2, 0})), 3, "operand 1 names value slot 2 of 1")
+    refused(fn(replaced(3, {"I2F", 0, 1})), 5, "operand 2 names integer slot 1 of 1")
+    refused(fn(replaced(3, {"I2F", 1, 0})), 5, "operand 1 names float slot 1 of 1")
+    refused(fn(replaced(4, {"BOX.I", 2, 0})), 6, "operand 1 names value slot 2 of 1")
 end
 
 function M.vectorOperandsNameTheVectorWindow(): nil
     local function vectors(add: {any}): any
         return fn(
-            {{"ENTER", 1, 1, 2}, {"KINT", 0, 5}, {"I2F", 0, 0}, {"BOX.I", 0, 0}, add, {"JMP", -5}},
+            {{"ENTER", 1, 1, 2, 0, 0}, {"KINT", 0, 5}, {"I2F", 0, 0}, {"BOX.I", 0, 0}, add, {"JMP", -5}},
             FIXTURES,
             function(made: any): nil
                 made.layout.kinds = {"box", "raw", "raw", "vec", "vec"}
@@ -226,33 +240,33 @@ function M.vectorOperandsNameTheVectorWindow(): nil
     end
 
     test.eq(refusal(vectors({"XADD", 1, 0, 1}), FIXTURES), "")
-    refused(vectors({"XADD", 2, 0, 1}), 4, "operand 1 names vector slot 2 of 2", FIXTURES)
-    refused(vectors({"XADD", 0, 0, 2}), 4, "operand 3 names vector slot 2 of 2", FIXTURES)
+    refused(vectors({"XADD", 2, 0, 1}), 7, "operand 1 names vector slot 2 of 2", FIXTURES)
+    refused(vectors({"XADD", 0, 0, 2}), 7, "operand 3 names vector slot 2 of 2", FIXTURES)
 end
 
 function M.jumpsLandOnInstructionsOfTheFunction(): nil
     -- JLT.I64 takes two words, so a jump to its second lands inside it.
-    local branching = {{"ENTER", 1, 1, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -4}}
+    local branching = {{"ENTER", 1, 1, 0, 0, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -4}}
     local safe = function(made: any): nil
-        made.layout.safepoints = {{position = 3, live = {}}}
+        made.layout.safepoints = {{position = 6, live = {}}}
     end
     test.eq(refusal(fn(branching, nil, safe)), "")
     refused(
-        fn({{"ENTER", 1, 1, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -3}}, nil, safe),
-        4,
-        "lands on word 2"
+        fn({{"ENTER", 1, 1, 0, 0, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -3}}, nil, safe),
+        7,
+        "lands on word 5"
     )
-    refused(fn(replaced(5, {"JMP", 1})), 4, "lands on word 6")
-    refused(fn(replaced(5, {"JMP", -6})), 4, "lands on word -1")
+    refused(fn(replaced(5, {"JMP", 1})), 7, "lands on word 9")
+    refused(fn(replaced(5, {"JMP", -9})), 7, "lands on word -1")
 end
 
 function M.theLastInstructionDoesNotRunOffTheEnd(): nil
-    refused(fn({{"ENTER", 1, 1, 0}, {"KINT", 0, 5}}), 1, "runs off the end")
-    refused(fn({{"ENTER", 1, 1, 0}, {"JLT.I64", 0, 0, -3}}), 1, "runs off the end")
+    refused(fn({{"ENTER", 1, 1, 0, 0, 0}, {"KINT", 0, 5}}), 4, "runs off the end")
+    refused(fn({{"ENTER", 1, 1, 0, 0, 0}, {"JLT.I64", 0, 0, -3}}), 4, "runs off the end")
 end
 
 function M.constantsNameEntriesOfThePool(): nil
-    local reading = {{"ENTER", 1, 1, 0}, {"K.POOL", 0, 0}, {"JMP", -2}}
+    local reading = {{"ENTER", 1, 1, 0, 0, 0}, {"K.POOL", 0, 0}, {"JMP", -2}}
     test.eq(
         refusal(
             fn(reading, FIXTURES, function(made: any): nil
@@ -263,8 +277,8 @@ function M.constantsNameEntriesOfThePool(): nil
         ""
     )
     refused(
-        fn({{"ENTER", 1, 1, 0}, {"K.POOL", 0, 1}, {"JMP", -2}}, FIXTURES),
-        1,
+        fn({{"ENTER", 1, 1, 0, 0, 0}, {"K.POOL", 0, 1}, {"JMP", -2}}, FIXTURES),
+        4,
         "operand 2 names constant 1 of 1",
         FIXTURES
     )
@@ -273,7 +287,7 @@ function M.constantsNameEntriesOfThePool(): nil
             made.pool = {{kind = "f64", value = 7}}
             made.layout.safepoints = {}
         end),
-        1,
+        4,
         "operand 2 names constant 0 of kind f64, where K.POOL reads kind i64",
         FIXTURES
     )
@@ -284,62 +298,69 @@ function M.allocationsAndSuspensionsHaveSafepoints(): nil
         fn(VALID, nil, function(made: any): nil
             made.layout.safepoints = {}
         end),
-        3,
+        6,
         "BOX.I has no safepoint record"
     )
     refused(
         fn(VALID, nil, function(made: any): nil
-            made.layout.safepoints = {{position = 2, live = {}}}
+            made.layout.safepoints = {{position = 5, live = {}}}
         end),
-        3,
+        6,
         "BOX.I has no safepoint record"
     )
     refused(
         fn(VALID, nil, function(made: any): nil
-            made.layout.safepoints = {{position = 3, live = {}}, {position = 4, live = {}}, {position = 5, live = {}}}
+            made.layout.safepoints = {{position = 6, live = {}}, {position = 7, live = {}}, {position = 8, live = {}}}
         end),
-        5,
+        8,
         "a safepoint is recorded where no instruction starts"
     )
     refused(
         fn(VALID, nil, function(made: any): nil
-            made.layout.safepoints = {{position = 3, live = {1}}}
+            made.layout.safepoints = {{position = 6, live = {1}}}
         end),
-        3,
+        6,
         "names slot 1, which is not traced"
     )
     -- The first box is read after the second is made, so the second's
     -- safepoint must hold it; the box each defines is not yet live.
     local boxing = function(live: {integer}): any
         return fn(
-            {{"ENTER", 1, 1, 0}, {"KINT", 0, 5}, {"BOX.I", 0, 0}, {"BOX.I", 1, 0}, {"UNBOX.I", 0, 0}, {"JMP", -5}},
+            {
+                {"ENTER", 1, 1, 0, 0, 0},
+                {"KINT", 0, 5},
+                {"BOX.I", 0, 0},
+                {"BOX.I", 1, 0},
+                {"UNBOX.I", 0, 0},
+                {"JMP", -5}
+            },
             nil,
             function(made: any): nil
                 made.layout.kinds = {"box", "box", "raw", "raw"}
-                made.layout.safepoints = {{position = 2, live = {}}, {position = 3, live = live}}
+                made.layout.safepoints = {{position = 5, live = {}}, {position = 6, live = live}}
             end
         )
     end
     test.eq(refusal(boxing({0})), "")
-    refused(boxing({}), 3, "the safepoint leaves out live value slot 0")
+    refused(boxing({}), 6, "the safepoint leaves out live value slot 0")
 end
 
 function M.onlyASuspendingFunctionSuspends(): nil
-    local yielding = {{"ENTER", 1, 1, 0}, {"YIELD"}, {"BOX.I", 0, 0}, {"JMP", -3}}
+    local yielding = {{"ENTER", 1, 1, 0, 0, 0}, {"YIELD"}, {"BOX.I", 0, 0}, {"JMP", -3}}
     local points = function(suspends: boolean): function(any): nil
         return function(made: any): nil
             made.layout.suspends = suspends
-            made.layout.safepoints = {{position = 1, live = {0}}, {position = 2, live = {}}}
+            made.layout.safepoints = {{position = 4, live = {0}}, {position = 5, live = {}}}
         end
     end
     test.eq(refusal(fn(yielding, FIXTURES, points(true)), FIXTURES), "")
-    refused(fn(yielding, FIXTURES, points(false)), 1, "YIELD suspends in a function that may not", FIXTURES)
+    refused(fn(yielding, FIXTURES, points(false)), 4, "YIELD suspends in a function that may not", FIXTURES)
     refused(
         fn(yielding, FIXTURES, function(made: any): nil
             made.layout.suspends = true
-            made.layout.safepoints = {{position = 2, live = {}}}
+            made.layout.safepoints = {{position = 5, live = {}}}
         end),
-        1,
+        4,
         "YIELD has no safepoint record",
         FIXTURES
     )
@@ -430,17 +451,17 @@ end
 local function calling(opcode: string, entry: any, edit: (function(any): nil)?): any
     local caller = framed(
         {
-            {"ENTER", 0, 0, 0},
+            {"ENTER", 0, 0, 0, 0, 0},
             {opcode, 0, 1, 1, 0},
             {"JMP", "@3"}
         },
         {"box", "box"},
         function(made: any): nil
             made.pool = {entry}
-            made.layout.safepoints = {{position = 1, live = {}}}
+            made.layout.safepoints = {{position = 4, live = {}}}
         end
     )
-    local callee = framed({{"ENTER", 0, 0, 0}, {"JMP", "@2"}}, {"box"}, function(made: any): nil
+    local callee = framed({{"ENTER", 0, 0, 0, 0, 0}, {"JMP", "@2"}}, {"box"}, function(made: any): nil
         made.name = "callee"
         made.signature = {params = {"v"}, results = {"v"}, suspends = false}
     end)
@@ -460,21 +481,21 @@ function M.callsMatchTheSignaturesTheyCall(): nil
         calling("CALL", known, function(image: any): nil
             image.functions[2].signature.params = {"f"}
         end),
-        1,
+        4,
         "passes (v) to a function taking (f)"
     )
     refusedIn(
         calling("CALL", known, function(image: any): nil
             image.functions[2].signature.results = {}
         end),
-        1,
+        4,
         "takes (v) from a function giving ()"
     )
     refusedIn(
         calling("CALL", known, function(image: any): nil
             image.functions[2].signature = nil
         end),
-        1,
+        4,
         "calls function 1, which has no signature"
     )
     -- Ids past the image's functions are its imports, which CALLIMPORT calls
@@ -483,16 +504,16 @@ function M.callsMatchTheSignaturesTheyCall(): nil
         image.imports = {{params = {"v"}, results = {"v"}, suspends = false}}
     end
     test.eq(refusalIn(calling("CALLIMPORT", {kind = "function", value = 2}, imported)), "")
-    refusedIn(calling("CALLIMPORT", {kind = "function", value = 3}, imported), 1, "calls function 3 of 2 and 1 imports")
-    refusedIn(calling("CALL", {kind = "function", value = 2}, imported), 1, "calls function 2 of 2")
-    refusedIn(calling("CALLIMPORT", known, imported), 1, "imports function 1, one of the image's 2")
+    refusedIn(calling("CALLIMPORT", {kind = "function", value = 3}, imported), 4, "calls function 3 of 2 and 1 imports")
+    refusedIn(calling("CALL", {kind = "function", value = 2}, imported), 4, "calls function 2 of 2")
+    refusedIn(calling("CALLIMPORT", known, imported), 4, "imports function 1, one of the image's 2")
     -- A call names a function constant, and a call is a safepoint.
-    refusedIn(calling("CALL", {kind = "i64", value = 1}), 1, "of kind i64, where CALL reads kind function")
+    refusedIn(calling("CALL", {kind = "i64", value = 1}), 4, "of kind i64, where CALL reads kind function")
     refusedIn(
         calling("CALL", known, function(image: any): nil
             image.functions[1].layout.safepoints = {}
         end),
-        1,
+        4,
         "CALL has no safepoint record"
     )
     local alone = calling("CALL", known)
@@ -502,7 +523,7 @@ end
 
 function M.cCallsMatchTheirCSignature(): nil
     local entry = {kind = "csig", value = 0}
-    refusedIn(calling("CALLC", entry), 1, "calls C signature 0 of 0")
+    refusedIn(calling("CALLC", entry), 4, "calls C signature 0 of 0")
     test.eq(
         refusalIn(
             calling("CALLC", entry, function(image: any): nil
@@ -515,7 +536,7 @@ function M.cCallsMatchTheirCSignature(): nil
         calling("CALLC", entry, function(image: any): nil
             image.csigs = {{params = {"v", "v"}, results = {"v"}, suspends = false}}
         end),
-        1,
+        4,
         "passes (v) to a function taking (v, v)"
     )
 end
@@ -523,7 +544,7 @@ end
 -- A function that calls with `instruction` over value slots `kinds`, its
 -- safepoint at the call keeping `live`, then reads value slot `read`.
 local function callingThrough(instruction: {any}, kinds: {string}, live: {integer}, read: integer?): any
-    local instructions: {any} = {{"ENTER", 0, 0, 0}, instruction}
+    local instructions: {any} = {{"ENTER", 0, 0, 0, 0, 0}, instruction}
     if read ~= nil then
         instructions[#instructions + 1] = {"MOV.V", read, read}
     end
@@ -532,7 +553,7 @@ local function callingThrough(instruction: {any}, kinds: {string}, live: {intege
     return {
         functions = {
             framed(instructions, kinds, function(made: any): nil
-                made.layout.safepoints = {{position = 1, live = live}}
+                made.layout.safepoints = {{position = 4, live = live}}
             end)
         }
     }
@@ -546,21 +567,21 @@ function M.callsKeepTheirArgumentsAndResultsInTheValueWindow(): nil
     test.eq(refusalIn(callingThrough({"CALLI", 0, 1, 2, 4}, kinds, {})), "")
     refusedIn(
         callingThrough({"CALLF", 0, 3, 1}, kinds, {}),
-        1,
+        4,
         "calls with value slots 0 to 3, past a value window of 3"
     )
-    refusedIn(callingThrough({"CALLF", 1, 0, 2}, kinds, {}), 1, "calls with value slots 1 to 3")
+    refusedIn(callingThrough({"CALLF", 1, 0, 2}, kinds, {}), 4, "calls with value slots 1 to 3")
     -- Wanting no results still writes the first argument slot.
-    refusedIn(callingThrough({"CALLF", 2, 0, 0}, kinds, {}), 1, "calls with value slots 2 to 3")
+    refusedIn(callingThrough({"CALLF", 2, 0, 0}, kinds, {}), 4, "calls with value slots 2 to 3")
     local unmarked = callingThrough({"CALLF", 0, 1, 1}, kinds, {})
     unmarked.functions[1].layout.safepoints = {}
-    refusedIn(unmarked, 1, "CALLF has no safepoint record")
+    refusedIn(unmarked, 4, "CALLF has no safepoint record")
     -- The call defines the slots its results land in, so a read of one after
     -- it needs no record; a read of the callee does.
     test.eq(refusalIn(callingThrough({"CALLF", 0, 2, 2}, kinds, {}, 2)), "")
     test.eq(refusalIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {0}, 0)), "")
-    refusedIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {}, 0), 1, "the safepoint leaves out live value slot 0")
-    refusedIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {}, 2), 1, "the safepoint leaves out live value slot 2")
+    refusedIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {}, 0), 4, "the safepoint leaves out live value slot 0")
+    refusedIn(callingThrough({"CALLF", 0, 1, 1}, kinds, {}, 2), 4, "the safepoint leaves out live value slot 2")
 end
 
 function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
@@ -570,7 +591,7 @@ function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
     local entry = {kind = "function", value = 2}
     refusedIn(
         calling("CALLIMPORT", entry, suspending),
-        1,
+        4,
         "CALLIMPORT calls a function that may suspend in a function that may not"
     )
     test.eq(
@@ -593,36 +614,36 @@ end
 function M.storesKeepThePointerDirection(): nil
     local kinds = {"ref.gc", "ref.frame", "box", "ref.region"}
     local storing = function(instruction: {any}): any
-        return {functions = {framed({{"ENTER", 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
+        return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
     test.eq(refusalIn(storing({"STOREF.V.GC", 0, 2, 0})), "")
     test.eq(refusalIn(storing({"STOREF.V.GC", 0, 0, 1})), "")
     test.eq(refusalIn(storing({"STOREF.V.FRAME", 1, 3, 0})), "")
-    refusedIn(storing({"STOREF.V.GC", 0, 1, 0}), 1, "stores value slot 1, a ref.frame slot, into a collected object")
-    refusedIn(storing({"STOREF.V.GC", 0, 3, 0}), 1, "stores value slot 3, a ref.region slot, into a collected object")
-    refusedIn(storing({"STOREF.V.GC", 1, 2, 0}), 1, "stores into value slot 1, a ref.frame slot, as a gc object")
-    refusedIn(storing({"STOREF.V.FRAME", 0, 2, 0}), 1, "stores into value slot 0, a ref.gc slot, as a frame object")
+    refusedIn(storing({"STOREF.V.GC", 0, 1, 0}), 4, "stores value slot 1, a ref.frame slot, into a collected object")
+    refusedIn(storing({"STOREF.V.GC", 0, 3, 0}), 4, "stores value slot 3, a ref.region slot, into a collected object")
+    refusedIn(storing({"STOREF.V.GC", 1, 2, 0}), 4, "stores into value slot 1, a ref.frame slot, as a gc object")
+    refusedIn(storing({"STOREF.V.FRAME", 0, 2, 0}), 4, "stores into value slot 0, a ref.gc slot, as a frame object")
     local owning = function(instruction: {any}): any
-        return {functions = {framed({{"ENTER", 0, 0, 0}, instruction, {"JMP", "@3"}}, {"ref.gc", "ref.owned"})}}
+        return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, {"ref.gc", "ref.owned"})}}
     end
-    refusedIn(owning({"STOREF.V.GC", 0, 1, 0}), 1, "stores value slot 1, a ref.owned slot, into a collected object")
+    refusedIn(owning({"STOREF.V.GC", 0, 1, 0}), 4, "stores value slot 1, a ref.owned slot, into a collected object")
 end
 
 function M.copiesKeepAReferenceInItsClass(): nil
     local kinds = {"ref.gc", "ref.frame", "ref.frame", "box", "ref.owned"}
     local copying = function(instruction: {any}): any
-        return {functions = {framed({{"ENTER", 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
+        return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
     test.eq(refusalIn(copying({"MOV.V", 2, 1})), "")
     test.eq(refusalIn(copying({"MOV.V", 3, 0})), "")
-    refusedIn(copying({"MOV.V", 0, 1}), 1, "copies value slot 1, a ref.frame slot, into value slot 0, a ref.gc slot")
-    refusedIn(copying({"MOV.V", 3, 4}), 1, "copies value slot 4, a ref.owned slot, into value slot 3, a box slot")
+    refusedIn(copying({"MOV.V", 0, 1}), 4, "copies value slot 1, a ref.frame slot, into value slot 0, a ref.gc slot")
+    refusedIn(copying({"MOV.V", 3, 4}), 4, "copies value slot 4, a ref.owned slot, into value slot 3, a box slot")
 end
 
 function M.spansHoldNoUncollectedReferenceUnlessUncollected(): nil
     local kinds = {"ref.gc", "ref.frame", "box", "ref.region", "raw"}
     local storing = function(instruction: {any}): any
-        return {functions = {framed({{"ENTER", 1, 0, 0}, {"KINT", 0, 0}, instruction, {"JMP", "@4"}}, kinds)}}
+        return {functions = {framed({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 0}, instruction, {"JMP", "@4"}}, kinds)}}
     end
     test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 1, 0, 3})), "")
     test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 0, 0, 2})), "")
@@ -633,7 +654,7 @@ function M.spansHoldNoUncollectedReferenceUnlessUncollected(): nil
             0,
             1
         }),
-        2,
+        5,
         "stores value slot 1, a ref.frame slot, into a span in a ref.gc slot"
     )
     refusedIn(
@@ -643,7 +664,7 @@ function M.spansHoldNoUncollectedReferenceUnlessUncollected(): nil
             0,
             3
         }),
-        2,
+        5,
         "stores value slot 3, a ref.region slot, into a span in a box slot"
     )
 end
@@ -653,9 +674,9 @@ function M.allocationsDefineASlotOfTheirClass(): nil
     local allocating = function(instruction: {any}): any
         return {
             functions = {
-                framed({{"ENTER", 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds, function(made: any): nil
+                framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds, function(made: any): nil
                     made.pool = {{kind = "type", name = "sample"}}
-                    made.layout.safepoints = {{position = 1, live = {}}}
+                    made.layout.safepoints = {{position = 4, live = {}}}
                 end)
             }
         }
@@ -664,21 +685,21 @@ function M.allocationsDefineASlotOfTheirClass(): nil
     test.eq(refusalIn(allocating({"NEW.REGION", 1, 0, 1, 0})), "")
     test.eq(refusalIn(allocating({"NEW.OWNED", 2, 1, 0})), "")
     test.eq(refusalIn(allocating({"NEW.GC", 3, 0, 1, 0})), "")
-    refusedIn(allocating({"NEW.FRAME", 3, 0, 1, 0}), 1, "places a frame object in value slot 3, a ref.gc slot")
-    refusedIn(allocating({"NEW.GC", 0, 0, 1, 0}), 1, "places a gc object in value slot 0, a ref.frame slot")
-    refusedIn(allocating({"NEW.OWNED", 1, 1, 0}), 1, "places an owned object in value slot 1, a ref.region slot")
+    refusedIn(allocating({"NEW.FRAME", 3, 0, 1, 0}), 4, "places a frame object in value slot 3, a ref.gc slot")
+    refusedIn(allocating({"NEW.GC", 0, 0, 1, 0}), 4, "places a gc object in value slot 0, a ref.frame slot")
+    refusedIn(allocating({"NEW.OWNED", 1, 1, 0}), 4, "places an owned object in value slot 1, a ref.region slot")
 end
 
 function M.rawStoresNameTheirClassToo(): nil
     local kinds = {"ref.gc", "ref.owned", "ref.region", "raw"}
     local storing = function(instruction: {any}): any
-        return {functions = {framed({{"ENTER", 1, 0, 0}, {"KINT", 0, 7}, instruction, {"JMP", "@4"}}, kinds)}}
+        return {functions = {framed({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 7}, instruction, {"JMP", "@4"}}, kinds)}}
     end
     test.eq(refusalIn(storing({"STOREF.I64.GC", 0, 0, 1})), "")
     test.eq(refusalIn(storing({"STOREF.I64.OWNED", 1, 0, 0})), "")
     test.eq(refusalIn(storing({"STOREF.I64.REGION", 2, 0, 0})), "")
-    refusedIn(storing({"STOREF.I64.OWNED", 0, 0, 0}), 2, "stores into value slot 0, a ref.gc slot, as an owned object")
-    refusedIn(storing({"STOREF.I64.GC", 2, 0, 0}), 2, "stores into value slot 2, a ref.region slot, as a gc object")
+    refusedIn(storing({"STOREF.I64.OWNED", 0, 0, 0}), 5, "stores into value slot 0, a ref.gc slot, as an owned object")
+    refusedIn(storing({"STOREF.I64.GC", 2, 0, 0}), 5, "stores into value slot 2, a ref.region slot, as a gc object")
 end
 
 -- A loop over the span in value slot 0 that reads elements `cursor` and
@@ -686,7 +707,7 @@ end
 -- Integer slots: 0 cursor, 1 count, 2 room, 3 step, 4 the guarded sum, 5 an
 -- element. `change` edits the instructions before they are placed.
 local LOOP = {
-    {"ENTER", 6, 0, 0},
+    {"ENTER", 6, 0, 0, 0, 0},
     {"KINT", 0, 0},
     {"KINT", 2, 2},
     {"KINT", 3, 2},
@@ -855,7 +876,7 @@ function M.theLoaderChecksCallsAgainstTheInterface(): nil
     local words = section(image)
     local signature = {params = {"v"}, results = {"v"}, suspends = false}
     test.eq(loadRefusal(words, {signatures = {[2] = signature}}), "")
-    test(loadRefusal(words):find("verify: 0@1: calls function 1, which has no signature", 1, true) ~= nil)
+    test(loadRefusal(words):find("verify: 0@4: calls function 1, which has no signature", 1, true) ~= nil)
     local imported = section(calling("CALLIMPORT", {kind = "function", value = 2}))
     test.eq(loadRefusal(imported, {signatures = {[2] = signature}, imports = {signature}}), "")
     test(

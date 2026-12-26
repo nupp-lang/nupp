@@ -155,6 +155,22 @@ local function carried(name: string): any
     return loader(name)
 end
 
+local tiered = false
+
+-- Has typed programs run stitched code from their first call when the suites
+-- run for the typed interpreter with NUPP_CORE_JIT=1.
+local function stitch(): nil
+    if not tiered
+        and os.getenv("NUPP_CORE_JIT") == "1"
+        and carried("nupp.compiler.vm.coregraphexecutable").typedRequested()
+    then
+        if not carried("nupp.core.stitch.service").start() then
+            error("this runtime runs no stitched code", 0)
+        end
+        tiered = true
+    end
+end
+
 local function display(): string
     serial = serial + 1
 
@@ -165,6 +181,7 @@ end
 --- source to: the chunk, or nil and the compiler's message. `module` names
 --- it, by default after its path.
 local function compile(source: string, path: string, module: string?): (string?, string?)
+    stitch()
     module = module or (path:gsub("%.nupp$", ""))
 
     return carried("nupp.compiler.vm.corechunk").compileProgram(source, path, "@" .. path, module, nil, nil, true)
@@ -192,14 +209,16 @@ export function run(source: string): any
 end
 
 -- A typed function, `body`, long enough to hold any case's code. Its body is
--- never run: `runCode` writes over it.
+-- never run: `runCode` writes over it. A program reaches it as an `any`, since
+-- a typed call needs the typed entry `runCode` writes over.
 const CARRIER = (function(): string
-    local lines: {string} = {"local function body(a: int64): int64", "    local t: int64 = a"}
+    local lines: {string} = {"local function typed(a: int64): int64", "    local t: int64 = a"}
     for _ = 1, 160 do
         lines[#lines + 1] = "    t = t + a"
     end
     lines[#lines + 1] = "    return t"
     lines[#lines + 1] = "end"
+    lines[#lines + 1] = "local body: any = typed"
 
     return table.concat(lines, "\n") .. "\n"
 end)()

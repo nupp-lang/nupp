@@ -39,8 +39,8 @@ end
 local function heldRecord(checkpoint: any): any
     local frame = checkpoint[10]
     local found: any = nil
-    for slot = 1, frame[6] as integer do
-        local value = frame[6 + slot]
+    for slot = 1, frame[8] as integer do
+        local value = frame[8 + slot]
         if type(value) == "table" and rawget(value, "first") ~= nil then
             assert(found == nil or rawequal(value, found))
             found = value

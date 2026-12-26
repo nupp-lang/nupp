@@ -41,8 +41,8 @@ if os.getenv("NUPP_FRAME_ARRAYS") == "1" then
     local frame = saved[10]
     local right = payload("right")
     local count = 0
-    for slot = 1, frame[6] as integer do
-        if frame[6 + slot] == right then
+    for slot = 1, frame[8] as integer do
+        if frame[8 + slot] == right then
             count += 1
         end
     end

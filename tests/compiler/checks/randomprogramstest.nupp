@@ -1,0 +1,167 @@
+-- The random program check's own reading of what a program should answer, held
+-- to fixtures nobody computed with it: 64-bit words against the decimal values
+-- a calculator gives, and what a program logs against a program whose cleanup
+-- order is written out by hand.
+local test = require("assert")
+local words = require("tests.compiler.checks.random.words")
+local programs = require("tests.compiler.checks.random.programs")
+
+local M = {}
+
+const HIGHEST = words.from(-1)
+const TOP = words.of(0, 0, 0, 32768)
+
+function M.wordsReadAsTheirDecimalText(): nil
+    test.eq(words.text(HIGHEST), "18446744073709551615")
+    test.eq(words.signedText(HIGHEST), "-1")
+    test.eq(words.text(TOP), "9223372036854775808")
+    test.eq(words.signedText(TOP), "-9223372036854775808")
+    test.eq(words.text(words.from(0)), "0")
+    test.eq(words.hex(words.of(1, 2, 3, 4)), "0x0004000300020001")
+    test.eq(words.text(words.of(52719, 35243, 17767, 291)), "81985529216486895")
+end
+
+function M.arithmeticMatchesIntegerFixtures(): nil
+    local sum, over = words.add(TOP, words.from(1))
+    test.eq(words.text(sum), "9223372036854775809")
+    test(not over)
+    sum, over = words.add(HIGHEST, words.from(1))
+    test.eq(words.text(sum), "0")
+    test(over)
+    local difference, below = words.sub(TOP, words.from(1))
+    test.eq(words.text(difference), "9223372036854775807")
+    test(not below)
+    difference, below = words.sub(words.from(1), words.from(2))
+    test(below)
+    -- 4294967295 * 4294967297 = 2^64 - 1.
+    local product, left = words.mul(words.of(65535, 65535, 0, 0), words.of(1, 0, 1, 0))
+    test.eq(words.text(product), "18446744073709551615")
+    test(not left)
+    product, left = words.mul(TOP, words.from(2))
+    test.eq(words.text(product), "0")
+    test(left)
+end
+
+function M.divisionIsUnsigned(): nil
+    for _, case in ipairs({
+        {HIGHEST, words.from(10), "1844674407370955161", "5"},
+        {HIGHEST, words.from(3), "6148914691236517205", "0"},
+        {HIGHEST, TOP, "1", "9223372036854775807"},
+        {TOP, HIGHEST, "0", "9223372036854775808"},
+        {TOP, words.from(1000), "9223372036854775", "808"},
+    } as {{any}}) do
+        local quotient, rest = words.divide(case[1], case[2])
+        test.eq(words.text(quotient), case[3])
+        test.eq(words.text(rest), case[4])
+    end
+end
+
+function M.orderIsUnsigned(): nil
+    test.eq(words.compare(HIGHEST, words.from(1)), 1)
+    test.eq(words.compare(words.from(1), TOP), -1)
+    test.eq(words.compare(TOP, TOP), 0)
+end
+
+function M.bitsAndShifts(): nil
+    test.eq(words.text(words.shl(words.from(1), 63)), "9223372036854775808")
+    test.eq(words.text(words.shr(HIGHEST, 63)), "1")
+    test.eq(words.text(words.shr(TOP, 17)), "70368744177664")
+    test.eq(words.text(words.shl(words.from(5), 0)), "5")
+    test.eq(words.text(words.band(HIGHEST, words.from(255))), "255")
+    test.eq(words.text(words.bor(words.from(12), words.from(3))), "15")
+    test.eq(words.text(words.bxor(HIGHEST, words.from(1))), "18446744073709551614")
+end
+
+function M.fieldsKeepTheirLowBits(): nil
+    for _, case in ipairs({
+        {words.from(200), 8, true, "-56"},
+        {words.from(200), 8, false, "200"},
+        {words.from(-1), 16, false, "65535"},
+        {words.from(-129), 8, true, "127"},
+        {HIGHEST, 32, true, "-1"},
+        {TOP, 32, false, "0"},
+        {TOP, 64, true, "-9223372036854775808"},
+    } as {{any}}) do
+        test.eq(words.signedText(words.narrow(case[1], case[2], case[3])), case[4])
+    end
+end
+
+-- s1 opens 10, moves it into o2, which closes where o2 was declared; a loop
+-- closes each iteration's owner, and its break closes it too; the return
+-- leaves the pair's second owner to close before its first.
+local function handWritten(): programs.Program
+    local function owner(kind: string, name: string, id: integer, other: string?): programs.Statement
+        return programs.Statement(kind = kind, name = name, id = id, other = other)
+    end
+
+    return programs.Program(
+        scenarios = {
+            programs.Scenario(
+                family = "owners",
+                name = "s1",
+                argument = 1,
+                fields = {},
+                body = {
+                    owner("own", "o1", 10),
+                    programs.Statement(kind = "move", name = "o2", other = "o1"),
+                    programs.Statement(
+                        kind = "for",
+                        name = "i",
+                        count = 3,
+                        body = {
+                            owner("make", "o3", 20, "i"),
+                            programs.Statement(
+                                kind = "if",
+                                name = "i",
+                                at = 2,
+                                body = {programs.Statement(kind = "break")}
+                            )
+                        }
+                    ),
+                    owner("pair", "o4", 30),
+                    programs.Statement(kind = "refill", name = "o1", id = 40),
+                    programs.Statement(kind = "take", name = "o1"),
+                    programs.Statement(
+                        kind = "if",
+                        name = "p",
+                        at = 1,
+                        body = {programs.Statement(kind = "return", at = 5)}
+                    )
+                }
+            )
+        }
+    )
+end
+
+function M.aProgramLogsItsCleanupInReverse(): nil
+    test.eq(
+        table.concat(assert(programs.expected(handWritten())), "\n"),
+        "close 21\nclose 22\ntake 40\nclose 40\nclose 31\nclose 30\nclose 10\ns1 returned 5"
+    )
+end
+
+function M.aProgramWithNoAnswerHasNoExpectedLines(): nil
+    local program = handWritten()
+    table.remove(program.scenarios[1].body, 1)
+    test(programs.expected(program) == nil, "o2 takes an owner nothing opened")
+end
+
+function M.aSeedAlwaysDrawsTheSameProgram(): nil
+    test.eq(programs.source(programs.generate(7)), programs.source(programs.generate(7)))
+    test(programs.source(programs.generate(7)) ~= programs.source(programs.generate(8)))
+end
+
+function M.shrinkingKeepsOnlyWhatFails(): nil
+    local seed: integer = 1
+    while not programs.constructs(programs.generate(seed))["store"] do
+        seed += 1
+    end
+    local smallest = programs.shrink(programs.generate(seed), function(candidate: programs.Program): boolean
+        return programs.constructs(candidate)["store"] == true
+    end)
+    test.eq(#smallest.scenarios, 1)
+    test.eq(#smallest.scenarios[1].body, 1)
+    test.eq(smallest.scenarios[1].body[1].kind, "store")
+end
+
+return M

@@ -1,0 +1,8 @@
+{
+  "cold-self-build": 120,
+  "body-self-build": 20,
+  "layout-self-build": 45,
+  "first-diagnostic": 0.1,
+  "dev-binary": 0.5,
+  "peak-rss": 2.5
+}
