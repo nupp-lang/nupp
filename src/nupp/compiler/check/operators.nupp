@@ -130,6 +130,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local repeated = require("nupp.compiler.check.repeated")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
@@ -670,7 +671,9 @@ export function install(c: state.Checker): state.ExprHandlers
             lt, rt = c.infer(lhs), c.infer(rhs)
         end
         if protocolrewrite.comparison(c, node, lt, rt) then
-            return c.infer(node)
+            return repeated.keeping(c, {lhs, rhs}, function(): Type
+                return c.infer(node)
+            end)
         end
         if (logical[op] or op == "??") and (c.ownershipKind(lt) or c.ownershipKind(rt)) then
             c.diag("NUPP2602", node, "an ownership-bearing value cannot be selected by a logical operator", nil, {
