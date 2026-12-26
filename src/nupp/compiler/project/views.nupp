@@ -222,6 +222,39 @@ end
 --- The modules a check read, by the query it read them through.
 export type Reads = {[string]: {[string]: boolean}}
 
+--- What either of two steps of a check read.
+export function union(left: Reads, right: Reads): Reads
+    local reads: Reads = {}
+    for _, some in ipairs({left, right}) do
+        for kind, modules in pairs(some) do
+            local into = reads[kind] or {}
+            reads[kind] = into
+            for name in pairs(modules) do
+                into[name] = true
+            end
+        end
+    end
+
+    return reads
+end
+
+--- Every query the check of the module at `path` read, in typing it and in working
+--- out what its functions do.
+export function checkDeps(q: query.Q, path: string): {query.Dep}
+    local deps: {query.Dep} = {}
+    for _, name in ipairs({"typedModule", "checkModule"}) do
+        local byPath = q.memo[name]
+        local memo = byPath and byPath[path]
+        for _, dep in ipairs(memo and memo.deps or {}) do
+            if dep.name ~= "typedModule" then
+                deps[#deps + 1] = dep
+            end
+        end
+    end
+
+    return deps
+end
+
 --- What one check reads of other modules.
 export type Tracker = {
     reads: Reads,

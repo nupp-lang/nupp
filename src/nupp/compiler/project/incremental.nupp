@@ -782,7 +782,11 @@ export function new(rootDir: string, opts: table?): Inc
     -- read it makes is a dependency of the computation running it. `overrides`
     -- replaces the module name, strictness and lints a file of its own is checked
     -- with, for a caller checking text that is not the file's (`checkParsed`).
-    local function checkParsedModule(self: any, path: any, result: any, overrides: any): CheckResult
+    --
+    -- Answers what finishes the check: the walk that types the module is done here, and
+    -- what its functions do, which reads facts about functions elsewhere, is worked out
+    -- by the answer, as often as those facts change.
+    local function walkParsedModule(self: any, path: any, result: any, overrides: any): function(): CheckResult
         local seeded = {types = {}, typeDefs = {}, values = {}, valueDefs = {}, comptimeFunctions = {}}
         for _, entry in ipairs(self:get("projectPathEntries", path) or {}) do
             if entry.visibility == "module" and entry.type then
@@ -803,7 +807,7 @@ export function new(rootDir: string, opts: table?): Inc
         activeModules[path] = frame
         innermostCheck = frame
 
-        local tracked: views.Tracker = views.track(self, path, function(name: string): boolean
+        local function finishedModule(name: string): boolean
             local target = modulePath(self, name)
             local held = target and self.memo.checkModule and self.memo.checkModule[target]
 
@@ -812,7 +816,9 @@ export function new(rootDir: string, opts: table?): Inc
                 and held ~= nil
                 and held.value ~= nil
                 and held.value.partial == nil
-        end)
+        end
+
+        local tracked: views.Tracker = views.track(self, path, finishedModule)
 
         -- A required module's interface can hold another module's record, whose
         -- fields this module reads without requiring the module that declares it.
@@ -948,51 +954,76 @@ export function new(rootDir: string, opts: table?): Inc
         if overrides and overrides.strict ~= nil then
             fileStrict = overrides.strict
         end
-        local checked, diags, moduleType, exports = pcall(check.check, result, path, qenv, {
+        local finish: any = nil
+        local checked, problem = pcall(check.check, result, path, qenv, {
             moduleName = overrides and overrides.moduleName or envMod.moduleNameForPath(env, path),
             strict = fileStrict,
             lints = overrides and overrides.lints or nil,
             functionInspection = functionInspection,
             generatedSource = self:get("generatedSource", path),
             initialExports = seeded,
+            walked = function(rest: any): nil
+                finish = rest
+            end,
         })
 
         tracked.record(frame.partial == nil)
         activeModules[path] = nil
         innermostCheck = frame.parent
         if not checked then
-            error(diags, 0)
+            error(problem, 0)
         end
+        local walkedReads = tracked.reads
 
-        -- Not only for a file with a `module` line: two files providing one module
-        -- are refused whether or not either spells the name, and the refusal has to
-        -- surface from whichever of them is checked.
-        for _, diagnostic in ipairs(self:get("projectRegistrations", path)) do
-            local token = diagnostic.token or {}
-            diags[
-                #diags + 1
-            ] = {
-                code = "NUPP1002",
-                msg = diagnostic.msg,
-                filename = path,
-                severity = "error",
-                line = token.line or 0,
-                col = token.col or 0,
-                offset = token.offset or 0,
-                length = token.text and #token.text or 0,
-                related = diagnostic.related,
+        return function(): CheckResult
+            frame.parent = innermostCheck
+            activeModules[path] = frame
+            innermostCheck = frame
+            tracked = views.track(self, path, finishedModule)
+            local finished, diags, moduleType, exports = pcall(finish)
+            tracked.record(frame.partial == nil)
+            activeModules[path] = nil
+            innermostCheck = frame.parent
+            if not finished then
+                error(diags, 0)
+            end
+            -- Not only for a file with a `module` line: two files providing one module
+            -- are refused whether or not either spells the name, and the refusal has to
+            -- surface from whichever of them is checked.
+            for _, diagnostic in ipairs(self:get("projectRegistrations", path)) do
+                local token = diagnostic.token or {}
+                diags[
+                    #diags + 1
+                ] = {
+                    code = "NUPP1002",
+                    msg = diagnostic.msg,
+                    filename = path,
+                    severity = "error",
+                    line = token.line or 0,
+                    col = token.col or 0,
+                    offset = token.offset or 0,
+                    length = token.text and #token.text or 0,
+                    related = diagnostic.related,
+                }
+            end
+
+            return {
+                diags = diags,
+                moduleType = moduleType,
+                exports = exports,
+                result = result,
+                partial = frame.partial,
+                reads = views.union(walkedReads, tracked.reads),
             }
         end
-
-        return {
-            diags = diags,
-            moduleType = moduleType,
-            exports = exports,
-            result = result,
-            partial = frame.partial,
-            reads = tracked.reads,
-        }
     end
+
+    -- A module's types, which only what it reads of other modules' declarations can
+    -- change. `checkModule` finishes it, so a function elsewhere that starts to
+    -- allocate types none of its callers again.
+    q:define("typedModule", function(self: any, path: any): function(): CheckResult
+        return walkParsedModule(self, path, self:get("parse", path), nil)
+    end)
 
     local checkModule = function(self: any, path: any): CheckResult
         checkpoint()
@@ -1004,7 +1035,7 @@ export function new(rootDir: string, opts: table?): Inc
             return {diags = result.errors, moduleType = nil, syntax = true, result = result}
         end
 
-        return checkParsedModule(self, path, result, nil)
+        return self:get("typedModule", path)()
     end
 
     -- The announcement wraps the definition rather than living inside it, so every way
@@ -1490,6 +1521,10 @@ export function new(rootDir: string, opts: table?): Inc
         -- signatures and packs, even for calls that pass against an open interface.
         if result and result.partial and #q.stack == 0 and (settleCycles or refuses(result.diags)) then
             settling = {path = path, roots = result.partial}
+            local typed = q.memo.typedModule and q.memo.typedModule[path]
+            if typed then
+                typed.stale = true
+            end
             local rechecked, again = pcall(q.recompute, q, "checkModule", path)
             settling = nil
             if not rechecked then
@@ -1594,7 +1629,7 @@ export function new(rootDir: string, opts: table?): Inc
             end
         end
 
-        for _, dep in ipairs(memo and memo.deps or {}) do
+        for _, dep in ipairs(views.checkDeps(q, path)) do
             if kinds[dep.name] then
                 add(dep.key)
             end
@@ -1752,10 +1787,8 @@ export function new(rootDir: string, opts: table?): Inc
 
     local function apiProjectDependencies(path: string): {any}
         local checked = q:get("checkModule", path)
-        local byPath = q.memo.checkModule
-        local memo = byPath and byPath[path]
         local dependencies, seen = {}, {}
-        for _, dep in ipairs(memo and memo.deps or {}) do
+        for _, dep in ipairs(views.checkDeps(q, path)) do
             if PROJECT_QUERY[dep.name] then
                 local identity = dep.name .. "\0" .. tostring(dep.key)
                 if not seen[identity] then
@@ -1810,14 +1843,12 @@ export function new(rootDir: string, opts: table?): Inc
         fingerprint: string
     }}
         q:get("checkModule", path)
-        local byPath = q.memo.checkModule
-        local memo = byPath and byPath[path]
         local inputs: {{
             path: string,
             fingerprint: string
         }} = {}
         local seen: {[string]: boolean} = {}
-        for _, dep in ipairs(memo and memo.deps or {}) do
+        for _, dep in ipairs(views.checkDeps(q, path)) do
             if dep.name == "externalFile" and type(dep.key) == "string" and not seen[dep.key] then
                 seen[dep.key] = true
                 inputs[#inputs + 1] = {path = dep.key, fingerprint = externalFingerprint(dep.key)}
@@ -1832,7 +1863,7 @@ export function new(rootDir: string, opts: table?): Inc
 
     local function apiCheckParsed(path: string, parsed: any, overrides: any): (CheckResult, {any})
         local deps, result = q:observe(function(): any
-            return checkParsedModule(q, path, parsed, overrides)
+            return walkParsedModule(q, path, parsed, overrides)()
         end)
 
         return result, deps
