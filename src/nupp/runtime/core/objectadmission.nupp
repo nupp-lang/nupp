@@ -687,7 +687,7 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     then
         return false
     end
-    local reached: boolean
+    local reached = false
     if op == opcodes.TYPED_CALLT then
         reached = lends(w, d, at)
     else

@@ -694,6 +694,7 @@ graph TD
     - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
+    - A function cast from `any` to a function type is safe to call with any signature: the cast compares its type id, or its calls take the untyped entry and check each argument and result against the declared type, references as well as numbers. An in-process test calls one whose signature differs. Typed code is not the default before this holds.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
     - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
