@@ -574,9 +574,8 @@ local function bind(live: Live, name: string, boolean_: boolean): integer
     return at
 end
 
---- Compiles `made` for this processor and enters it from now on wherever its
---- bytecode is dispatched. Answers how many bytes of code it is.
-export function install(live: Live, made: Function): integer
+-- What compiling `made` places, and its graph in the backends' operations.
+local function placed(live: Live, made: Function): (any, any)
     local place = {
         code = made.code,
         opcodes = made.opcodes,
@@ -589,6 +588,24 @@ export function install(live: Live, made: Function): integer
     }
     local graph = lower.run(made.graph, place)
     flatverify.verify(graph)
+
+    return place, graph
+end
+
+--- The machine IR `made` is compiled from.
+export function machineOf(live: Live, made: Function): any
+    local _, graph = placed(live, made)
+
+    return graphstage.machineOf(flatverify.nested(graph, "handler"), {
+        machine = live.machine,
+        dispatch = context.DISPATCH_TABLE
+    })
+end
+
+--- Compiles `made` for this processor and enters it from now on wherever its
+--- bytecode is dispatched. Answers how many bytes of code it is.
+export function install(live: Live, made: Function): integer
+    local place, graph = placed(live, made)
     local emitted = graphstage.emit(flatverify.nested(graph, "handler"), {
         machine = live.machine,
         dispatch = context.DISPATCH_TABLE

@@ -332,7 +332,8 @@ scopes.nativecodecabittest = "integration"
 
 -- The owned native backend's own cases (nupp.compiler.backend).
 for name in (
-    "backendtest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"
+    "backendtest foreigncallstest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest "
+    .. "s0selectiontest"
 ):gmatch("%S+") do
     scopes[name] = "component"
 end
@@ -990,6 +991,7 @@ local processes = {
         cichangeclassifiertest = "stdout and stderr",
         clibrarypathstest = "stdout and stderr",
         fixedwidthtest = "stdout and stderr",
+        foreigncallstest = "stdout and stderr",
         importctest = "stdout and stderr",
         libcurlpintest = "stdout and stderr",
         pedifferentialtest = "stdout and stderr",

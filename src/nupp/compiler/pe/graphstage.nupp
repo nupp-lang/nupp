@@ -828,6 +828,29 @@ local function copied(value: any): any
     return out
 end
 
+--- The machine IR `emit` gives the backend of `target` for graph `g`, which is not
+--- changed.
+export function machineOf(g: any, target: any): any
+    -- No catalog issued this graph: a derived handler's is one the native
+    -- service issued for the step function, and a copy or a composition of
+    -- it is not. Its calls are bound by name where the code is placed.
+    local derived = copied(g)
+    derived.nativeService = nil
+    for _, b in ipairs(derived.blocks) do
+        for at, op in ipairs(b.op) do
+            if op == "NativeLeafCall" then
+                b.args[at][1].service = nil
+            end
+        end
+    end
+    local physical: string? = nil
+    if target.machine == X86_64 then
+        physical = target.windows == true and "x86_64-pc-windows-msvc" or "x86_64-unknown-linux-gnu"
+    end
+
+    return sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer, physical).machine
+end
+
 --- Handler-ABI graph `g`, one `compose` answered or a derived handler's
 --- own, as machine code through the owned backend, with no step between
 --- the graph and the backend. `target` is `{machine, dispatch, name}`:
@@ -867,29 +890,13 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
         started = now
     end
 
-    -- No catalog issued this graph: a derived handler's is one the native
-    -- service issued for the step function, and a copy or a composition of
-    -- it is not. Its calls are bound by name where the code is placed.
-    local derived = copied(g)
-    derived.nativeService = nil
-    for _, b in ipairs(derived.blocks) do
-        for at, op in ipairs(b.op) do
-            if op == "NativeLeafCall" then
-                b.args[at][1].service = nil
-            end
-        end
-    end
-    local physical: string? = nil
-    if target.machine == X86_64 then
-        physical = target.windows == true and "x86_64-pc-windows-msvc" or "x86_64-unknown-linux-gnu"
-    end
-    local result = sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer, physical)
+    local lowered = machineOf(g, target)
     lap("lower")
-    local allocation = backend.allocate.run(result.machine, target)
+    local allocation = backend.allocate.run(lowered, target)
     lap("allocate")
-    local code: any = backend.encode.run(result.machine, allocation, target)
+    local code: any = backend.encode.run(lowered, allocation, target)
     lap("select")
-    code.instructions = #result.machine.op
+    code.instructions = #lowered.op
 
     return code
 end

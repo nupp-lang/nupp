@@ -10,13 +10,14 @@ local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
 local unit = require("nupp.compiler.vm.nativeunit")
 local machine = require("nupp.compiler.backend.nativegraph")
-local selector = require("nupp.compiler.backend.x64.win64stack")
-local x64select = require("nupp.compiler.backend.x64.select")
+local backends = require("nupp.compiler.backend.list")
 local stepHandlers = require("nupp.compiler.pe.handlers")
 
 const LINUX = "x86_64-unknown-linux-gnu"
 const WINDOWS = "x86_64-pc-windows-msvc"
 const DARWIN = "x86_64-apple-darwin"
+
+local backend = assert(backends.find("x86_64"), "this build has no x86-64 backend")
 
 export type Import = {
     name: string,
@@ -31,7 +32,7 @@ export type Runtime = {
 
 export type Selected = {
     names: {string},
-    functions: {x64select.Result},
+    functions: {any},
     artifact: any
 }
 
@@ -82,10 +83,12 @@ end
 export function select(root: string, target: string): Selected
     local built, names, resolved = checkedGraphs(root, target)
     local context = built.session.module("nupp.runtime.core.context")
-    local systemV = target ~= WINDOWS
-    local functions: {x64select.Result} = {}
+    local options = {windows = target == WINDOWS}
+    local functions: {any} = {}
     for index, name in ipairs(names) do
-        functions[index] = x64select.run(lower(resolved[name], resolved, context, target).machine, systemV)
+        functions[
+            index
+        ] = backend.runtime.select(lower(resolved[name], resolved, context, target).machine, nil, options)
     end
 
     return {names = names, functions = functions, artifact = guestbuild.catalogInputs(built)}
@@ -113,13 +116,13 @@ export function emit(root: string, target: string, write: function(string): nil)
     for _, name in ipairs(names) do
         local item = resolved[name]
         local result = lower(item, resolved, context, target)
-        local links: {string} = {}
-        for index, symbol in ipairs(result.machine.importNames) do
+        local links: {[string]: string} = {}
+        for _, symbol in ipairs(result.machine.importNames) do
             if result.callees[symbol] then
-                links[index] = assert(symbols[symbol], "x64 runtime callee is missing: " .. symbol)
+                links[symbol] = assert(symbols[symbol], "x64 runtime callee is missing: " .. symbol)
             elseif result.osImports[symbol] then
                 local slot = nativeos.slot(result.osImports[symbol], item.owner)
-                links[index] = "nupp_x64_os_slot_" .. slot
+                links[symbol] = "nupp_x64_os_slot_" .. slot
                 usedSlots[slot] = true
             elseif symbol == "routine\0atomicload"
                 or symbol == "routine\0atomiccas"
@@ -127,7 +130,7 @@ export function emit(root: string, target: string, write: function(string): nil)
             then
                 -- The selector emits these routines inline. A relocation to this
                 -- symbol must fail to link.
-                links[index] = "nupp_inline_atomic_must_not_link"
+                links[symbol] = "nupp_inline_atomic_must_not_link"
             else
                 assert(symbol:sub(1, 8) == "foreign\0" or symbol:sub(1, 8) == "routine\0", symbol)
                 if imported[symbol] == nil then
@@ -135,10 +138,14 @@ export function emit(root: string, target: string, write: function(string): nil)
                     imports[#imports + 1] = {name = symbol, symbol = label}
                     imported[symbol] = label
                 end
-                links[index] = assert(imported[symbol])
+                links[symbol] = assert(imported[symbol])
             end
         end
-        local ok, assembly = pcall(selector.select, result.machine, assert(symbols[name]), links, systemV)
+        local ok, assembly = pcall(
+            backend.runtime.assembly,
+            {symbol = assert(symbols[name]), labels = links, machine = result.machine},
+            {windows = not systemV}
+        )
         if not ok then
             error(target .. " " .. name .. ": " .. tostring(assembly), 0)
         end
