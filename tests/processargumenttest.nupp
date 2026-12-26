@@ -42,7 +42,7 @@ end
     assert(#file.errors == 0)
     local ds, _, exports = checker.check(file, filePath, env, {moduleName = fileName, strict = false})
     for _, d in ipairs(ds) do
-        assert(d.severity ~= "error", d.msg)
+        assert(d.severity ~= "error", d.message)
     end
     local resolve = env.resolveModuleExports
     env.resolveModuleExports = function(self: any, name: any)
@@ -55,10 +55,10 @@ end
         .. "local value, problem = file.seek(self, %s)\nreturn value, problem\nend\nend\nexport = %s\n"
     ):format(moduleName, recordName, swapped and "offset, direction" or "direction, offset", recordName)
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = checker.check(parsed, path, env, {moduleName = moduleName, strict = false})
     for _, d in ipairs(diagnostics) do
-        assert(d.severity ~= "error", d.msg)
+        assert(d.severity ~= "error", d.message)
     end
     local p = recordfactory.describe(
         {

@@ -168,6 +168,7 @@ derivepublicprovidertest      | keep        | -                     | comptime a
 derivetecstest                | keep        | -                     | comptime and derive: runs the external tecs mcp request corpus
 derivetest                    | keep        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
 diagnosticgoldentest          | keep        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact
+diagnosticrecordtest          | keep        | -                     | the checker: a diagnostic holds byte offsets and its line comes from the text; a kept diagnostic does not move when another declaration is edited
 digestboundarytest            | keep        | -                     | independent boundary vectors
 digestprovidertest            | keep        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
 digesttest                    | keep        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
@@ -534,6 +535,7 @@ typedtest                     | keep        | -                     | the parser
 typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | keep        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; keeps the process starts its helpers make
 typeprovidertest              | keep        | -                     | comptime and derive: rejects malformed imported type descriptors; canonical type names keep private blueprints and retire preceding keys
+unitstest                     | keep        | -                     | the runtime: source compiles to a unit that runs as fresh instances; wrong source, results and imports are refused with their place
 unsignedtexttest              | keep        | -                     | A checked uint64 writes its unsigned decimal wherever text is made of it: tostring and `..` on either side
 unusedtest                    | keep        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
 unwindtest                    | keep        | -                     | the typed frame layout table: a panic runs each frame's cleanup records in release order up to its task boundary

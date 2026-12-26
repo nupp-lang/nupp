@@ -30,6 +30,8 @@ local moduleSurface = require("nupp.compiler.check.modulesurface")
 local relations = require("nupp.compiler.types.relations")
 local consteval = require("nupp.compiler.types.consteval")
 local lintRegistry = require("nupp.compiler.lints")
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local anchors = require("nupp.compiler.syntax.anchors")
 local fixits = require("nupp.compiler.check.fixits")
 local annotate = require("nupp.compiler.check.annotate")
 local ownership = require("nupp.compiler.check.ownership")
@@ -105,7 +107,7 @@ local type Child = cst.Child
 ----------------------------------------------------------------------------
 
 --- A thing to report about a file.
-export type Diagnostic = state.Diagnostic
+export type Diagnostic = diagnosticMod.Diagnostic
 
 --- What a condition proves, on each side of it.
 export type Facts = state.Facts
@@ -1080,6 +1082,17 @@ local function finalizeNominalEffects(c: state.Checker)
     c.moduleExports.nominalEffectFingerprint = table.concat(parts, "\0")
 end
 
+-- The root scope's own types: those the caller names for this check, copied because
+-- the walk declares into the table.
+local function seededTypes(given: {[string]: Type}?): {[string]: Type}
+    local types: {[string]: Type} = {}
+    for name, t in pairs(given or {}) do
+        types[name] = t
+    end
+
+    return types
+end
+
 ----------------------------------------------------------------------------
 -- The run
 ----------------------------------------------------------------------------
@@ -1096,6 +1109,7 @@ export function check(
     checkpoint.restore(checkedState)
     checkpoint.withdrawSpecialized(checkedState)
     checkedState.optimizationSyntax = nil
+    checkedState.compilerCalls = nil
     opts = opts or {} as state.Options
     if filename and filename:match("%.lua$") then
         require("nupp.compiler.annotatedlua").decorate(result, filename)
@@ -1173,7 +1187,8 @@ export function check(
         seenDefinitions = {},
         scope = state.Scope(
             vars = {},
-            types = {},
+            -- A unit compiled at run time names its import and result types.
+            types = seededTypes(opts.types),
             packTypes = {},
             typeDefs = {},
             pending = {},
@@ -1430,14 +1445,36 @@ export function check(
             return nil
         end
 
-        return {
-            message = message,
-            filename = relatedFilename or filename,
-            line = at.line,
-            col = at.col,
-            offset = at.offset,
-            length = #at.text
-        }
+        return diagnosticMod.Related(
+            span = diagnosticMod.Span(file = relatedFilename or filename or "", offset = at.offset, length = #at.text),
+            message = message
+        )
+    end
+
+    -- The one place a diagnostic's offsets become counts from the declaration
+    -- that holds them. `gathered`, where the check ends, turns them back.
+    local declared: diagnosticMod.Anchors? = nil
+    local ownFile = filename or ""
+
+    local function anchorsOf(file: string): diagnosticMod.Anchors?
+        if file ~= ownFile then
+            return env and env.anchorsOf and env.anchorsOf(file) or nil
+        end
+        if declared == nil then
+            declared = anchors.of(result.root)
+        end
+
+        return declared
+    end
+
+    c.keep = function(value: diagnosticMod.Diagnostic): nil
+        c.diags[#c.diags + 1] = diagnosticMod.store(value, anchorsOf)
+    end
+
+    c.placeOf = function(value: diagnosticMod.Stored): integer
+        local span = value.span
+
+        return span and diagnosticMod.absoluteFrom(span, anchorsOf(span.file)).offset or 0
     end
 
     c.diag = function(code, nodeOrTok, msg, fixes, details)
@@ -1453,27 +1490,20 @@ export function check(
             return
         end
         local at = cst.firstToken(nodeOrTok)
-        c.diags[
-            #c.diags + 1
-        ] = {
-            code = lint and lint.code or code,
-            lint = lint and S.field(view, lint, "name") or nil,
-            msg = msg,
-            filename = filename,
-            severity = severity,
-            line = at and at.line or 0,
-            col = at and at.col or 0,
-            offset = at and at.offset or 0,
-            length = at and #at.text or 0,
-            fixes = fixes and #fixes > 0 and fixes or nil,
-            help = details and details.help or nil,
-            notes = details and details.notes or nil,
-            related = details and details.related or nil,
-        }
+        c.keep(
+            diagnosticMod.at(filename, at and at.offset or 0, at and #at.text or 0, lint and lint.code or code, msg, {
+                lint = lint and S.field(view, lint, "name") or nil,
+                severity = severity,
+                fixes = fixes,
+                help = details and details.help or nil,
+                notes = details and details.notes or nil,
+                related = details and details.related or nil,
+            })
+        )
     end
 
     for _, diagnostic in ipairs(result.annotationWarnings or {}) do
-        c.diags[#c.diags + 1] = diagnostic
+        c.keep(diagnostic)
     end
 
     if declaredModuleNode and declaredModuleName then
@@ -3825,18 +3855,6 @@ export function check(
         c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
         editions.report(c)
         protocolrefusals.report(c)
-        -- By position, and at one position in the order they were reported: a sort
-        -- that is not stable answered differently on LuaJIT and the VM.
-        local reported: {[any]: integer} = {}
-        for index, diagnostic in ipairs(c.diags) do
-            reported[diagnostic] = index
-        end
-        table.sort(c.diags, function(a, b)
-            if a.offset ~= b.offset then
-                return a.offset < b.offset
-            end
-            return reported[a] < reported[b]
-        end)
         result.moduleExports = c.moduleExports
         result.cNamespaceType = c.cNamespaceType()
         reflection.bindRuntimeDeclarations(result.root, result.moduleName or result.declaredModuleName or "<chunk>")
@@ -3844,10 +3862,7 @@ export function check(
 
         -- Copies, so an answer kept from an earlier run is not rewritten by this one
         -- and can be compared with it.
-        local diags: {any} = {}
-        for index, diagnostic in ipairs(c.diags) do
-            diags[index] = diagnostic
-        end
+        local diags = diagnosticMod.gathered(c.diags, anchorsOf)
         local exports: any = {}
         for field, value in pairs(c.moduleExports as any) do
             exports[field] = value
@@ -3863,7 +3878,7 @@ export function check(
     if opts and opts.walked then
         opts.walked(finish)
 
-        return c.diags, c.moduleType, c.moduleExports
+        return diagnosticMod.gathered(c.diags, anchorsOf), c.moduleType, c.moduleExports
     end
 
     return finish()

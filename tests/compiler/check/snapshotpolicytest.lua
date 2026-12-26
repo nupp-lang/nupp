@@ -79,7 +79,7 @@ local function checked(dir, path, code)
         if diag.code == code then
             found[#found + 1] = diag
         elseif diag.severity == "error" then
-            errors[#errors + 1] = diag.code .. " " .. diag.msg
+            errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
     testAssert.eq(#errors, 0, "unexpected errors: " .. table.concat(errors, "; "))
@@ -125,7 +125,7 @@ function M.resolvingPoliciesAgainAnswersTheSame()
         for _ = 1, 2 do
             local diags = finish()
             for _, diag in ipairs(diags) do
-                testAssert.ne(diag.severity, "error", diag.code .. " " .. diag.msg)
+                testAssert.ne(diag.severity, "error", diag.code .. " " .. diag.message)
             end
             testAssert.eq(labels(parsed.restorePolicies), "Handle,Atlas", "each policy once, in order")
         end
@@ -239,7 +239,7 @@ export const handle = snapshot.policy<world.Handle, integer>({
     project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE, ["game/again.nupp"] = again}, function(dir)
         local _, found = checked(dir, "game/again.nupp", "NUPP2833")
         testAssert.eq(#found, 1, "the second policy is refused")
-        assert(found[1].msg:find('in module "game.restore"', 1, true), found[1].msg)
+        assert(found[1].message:find('in module "game.restore"', 1, true), found[1].message)
     end)
     local twice = RESTORE:gsub(
         "export const atlas = snapshot.policy<world.Atlas,",
@@ -276,7 +276,7 @@ export const handle = snapshot.policy<world.Handle, integer>({
     project({["game/world.nupp"] = WORLD, ["mods/fix.nupp"] = foreign}, function(dir)
         local parsed, found = checked(dir, "mods/fix.nupp", "NUPP2832")
         testAssert.eq(#found, 1, "another package cannot supply the policy")
-        assert(found[1].msg:find('package "game"', 1, true), found[1].msg)
+        assert(found[1].message:find('package "game"', 1, true), found[1].message)
         testAssert.eq(#parsed.restorePolicies, 0, "nothing is declared")
     end)
 end
@@ -377,7 +377,7 @@ export const random = snapshot.policy<math.Random, integer>({
     local errors = {}
     for _, diag in ipairs(diags) do
         if diag.severity == "error" then
-            errors[#errors + 1] = diag.code .. " " .. diag.msg
+            errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
     testAssert.eq(#errors, 0, table.concat(errors, "; "))
@@ -425,7 +425,7 @@ end
 function M.refusesACaptureThatReachesATypeNoPolicyCovers()
     local found = captureDiags(GAME)
     testAssert.eq(#found, 1, "the socket is refused once")
-    testAssert.eq(found[1].msg, "world.players[*].conn: Socket has no restore policy", "names the field path and type")
+    testAssert.eq(found[1].message, "world.players[*].conn: Socket has no restore policy", "names the field path and type")
     assert(found[1].help:find('in package "game"', 1, true), found[1].help)
 end
 
@@ -611,7 +611,7 @@ function M.whatALoopOverAnUntypedValueCallsIsStillJudged()
         for _ in os.execute("echo restored") as any do
         end]])
     testAssert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
-    assert(found[1].msg:find("preparing Log spawns a process", 1, true), found[1].msg)
+    assert(found[1].message:find("preparing Log spawns a process", 1, true), found[1].message)
 end
 
 function M.preparationMayNotWriteRequestOrSpawn()
@@ -625,7 +625,7 @@ function M.preparationMayNotWriteRequestOrSpawn()
     )
     local messages = {}
     for index, diag in ipairs(found) do
-        messages[index] = diag.msg
+        messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
     testAssert.eq(#found, 4, text)
@@ -649,7 +649,7 @@ end
     )
     local messages = {}
     for index, diag in ipairs(found) do
-        messages[index] = diag.msg
+        messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
     testAssert.eq(#found, 2, text)
@@ -679,7 +679,7 @@ end
         found = diags
     end)
     testAssert.eq(#found, 1, "a helper prepare calls is walked")
-    assert(found[1].msg:find("can create or truncate", 1, true), found[1].msg)
+    assert(found[1].message:find("can create or truncate", 1, true), found[1].message)
 end
 
 function M.aReopenHelperInAnotherModuleIsAdmittedOnlyWhenItReopens()
@@ -729,7 +729,7 @@ function M.preparationMayNotPassALastingFunctionOrAppend()
     )
     local messages = {}
     for index, diag in ipairs(found) do
-        messages[index] = diag.msg
+        messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
     testAssert.eq(#found, 2, text)
@@ -752,7 +752,7 @@ function M.aLocalFunctionPassedAsAValueIsWalked()
         found = diags
     end)
     testAssert.eq(#found, 1, "a function pcall runs is judged as called")
-    assert(found[1].msg:find("can create or truncate", 1, true), found[1].msg)
+    assert(found[1].message:find("can create or truncate", 1, true), found[1].message)
 end
 
 function M.aFunctionPassedThroughAnotherNameIsRefused()
@@ -774,7 +774,7 @@ function M.aFunctionPassedThroughAnotherNameIsRefused()
     )
     testAssert.eq(#found, 3, "values pcall and xpcall run that nothing proves")
     for _, diag in ipairs(found) do
-        assert(diag.msg:find("passes a function whose effects nothing proves", 1, true), diag.msg)
+        assert(diag.message:find("passes a function whose effects nothing proves", 1, true), diag.message)
     end
 end
 
@@ -806,7 +806,7 @@ end
         found = diags
     end)
     testAssert.eq(#found, 1, "the named prepare is walked")
-    assert(found[1].msg:find("preparing Log opens a file", 1, true), found[1].msg)
+    assert(found[1].message:find("preparing Log opens a file", 1, true), found[1].message)
 end
 
 function M.aPrepareTheCheckerCannotSeeIsRefused()
@@ -829,7 +829,7 @@ local helpers = require("game.helpers")
         end
     )
     testAssert.eq(#found, 1, "a prepare named from another module")
-    assert(found[1].msg:find("names a function whose body the checker cannot see", 1, true), found[1].msg)
+    assert(found[1].message:find("names a function whose body the checker cannot see", 1, true), found[1].message)
 end
 
 function M.aPolicyNamesItsTypeAsDeclared()

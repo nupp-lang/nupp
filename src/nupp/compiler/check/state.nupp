@@ -19,6 +19,7 @@ local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local diagnostic = require("nupp.compiler.diagnostic")
 
 --- A type, as nupp.compiler.types builds them.
 local type Type = T.Type
@@ -56,28 +57,6 @@ export type ModuleExports = {
     comptimeFunctions: {[string]: any},
     comptimeFunctionFingerprint: string?,
     callGuarantees: {[string]: any}?
-}
-
---- A thing to report about a file.
-export type Diagnostic = {
-    --- The stable NUPP code, which is what an @allow names.
-    code: string,
-
-    --- What to tell the reader.
-    msg: string,
-    filename: string?,
-
-    --- "error" stops the build; "warning" is advice and does not.
-    severity: string,
-    line: integer,
-    col: integer,
-    offset: integer,
-    length: integer,
-    help: string?,
-    notes: {string}?,
-    related: {any}?,
-    lint: string?,
-    fixes: {any}?
 }
 
 --- What a condition proves, on each side of it. `t` holds for the branch where the
@@ -438,8 +417,9 @@ export record Checker
 
     -- What has been found.
 
-    --- The diagnostics, in the order they were raised.
-    diags: {Diagnostic}
+    --- The diagnostics, in the order they were raised, each place counted from
+    --- the declaration that holds it.
+    diags: {diagnostic.Stored}
 
     --- The type of the file's top-level return, plus its runtime declarations.
     moduleType: Type?
@@ -669,8 +649,14 @@ export record Checker
     --- asked not to hear it.
     diag: function(code: string, at: cst.Child?, msg: string, fixes: any?, details: any?)
 
+    --- Adds a diagnostic made elsewhere, as it stands.
+    keep: function(value: diagnostic.Diagnostic): nil
+
+    --- The byte of the file a kept diagnostic starts at, or 0.
+    placeOf: function(value: diagnostic.Stored): integer
+
     --- Makes a labeled secondary source location for a diagnostic.
-    related: function(at: any, message: string, filename: string?): any?
+    related: function(at: any, message: string, filename: string?): diagnostic.Related?
 
     --- Whether a surrounding `@allow` has asked not to hear a lint. A lint reported
     --- somewhere other than where the walk is asks this where the walk is, because the

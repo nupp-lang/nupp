@@ -97,7 +97,7 @@ end
     for _, diagnostic in ipairs(diagnostics) do
         assert(
             diagnostic.severity == "warning" or diagnostic.severity == "note",
-            diagnostic.code .. ": " .. diagnostic.msg
+            diagnostic.code .. ": " .. diagnostic.message
         )
     end
     local box = assert(exports.types.Box)

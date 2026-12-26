@@ -11,7 +11,7 @@ local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env)) do
         out[j] = d.code
@@ -23,7 +23,7 @@ end
 local function messageOf(src: any): any
     local result = parser.parse(src, "test.nupp")
     local d = check.check(result, "test.nupp", env)[1]
-    return d and d.msg or ""
+    return d and d.message or ""
 end
 
 local COLOR = "local type Color = \"red\" | \"green\" | \"blue\""

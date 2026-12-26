@@ -112,6 +112,14 @@ local FAMILIES = {
         docs = "docs/learn/projects/hot-reload.md#changes-that-require-restart"
     },
     {
+        prefix = "NUPP6",
+        title = "Source compiled at run time",
+        summary = "A source given to the running compiler made no unit",
+        rule = "The `compiler` module could not make a unit for a reason outside the "
+        .. "source's own rules, which keep the codes a build reports them under.",
+        docs = "docs/learn/runtime/compiling-source.md#errors"
+    },
+    {
         prefix = "OPT",
         title = "Optimizer remarks",
         summary = "A retired optimizer remark",
@@ -2758,6 +2766,76 @@ ENTRIES[
     rule = "Hot reload replaces a watched module's callable bodies in place, but cannot rebind top-level executable statements or initializers, add, remove, rename or move a named declaration, change a callable's signature or capture set, change a record, struct, native or component layout, or repatch a function that took ownership of a cleanup-bearing capture. Loaded FFI declarations, native libraries, and values already built from them are likewise fixed for the life of the process. Any such edit is rejected with NUPP5001 and the previous generation keeps running until the process restarts.",
     related = {},
     docs = "docs/learn/projects/hot-reload.md#changes-that-require-restart",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP6001",
+    summary = "A type passed to the running compiler is missing or not known",
+    rule = "`compiler.compile`, `compiler.load` and `compiler.imports` pass the types written at the call to the running program. `compiler.imports` needs one, and none may name a type parameter of the function around the call, which has no one type when the program is built.",
+    related = {},
+    docs = "docs/learn/runtime/compiling-source.md#errors",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP6002",
+    summary = "A type passed to the running compiler cannot be read",
+    rule = "The types of a unit's imports and result reach the running compiler as data the build wrote. A compiler that reads another version of that data, or a declaration it cannot make, refuses the unit. Build the program with the compiler that runs it.",
+    related = {},
+    docs = "docs/learn/runtime/compiling-source.md#errors",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP6003",
+    summary = "A module compiled at run time is not the type asked for",
+    rule = "The value of a source given to `compiler.compile<T>` or `compiler.load<T>` must be a `T`. A module's exports are compared with it once they are checked, and a source that ends without a value gives `nil`.",
+    related = {},
+    docs = "docs/learn/runtime/compiling-source.md#errors",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP6004",
+    summary = "Checked source could not be turned into code",
+    rule = "The source passed the checker, and the compiler then failed to generate its code. This is a fault in the compiler rather than in the source.",
+    related = {},
+    docs = "docs/learn/runtime/compiling-source.md#errors",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP6005",
+    summary = "The program was packaged without the compiler",
+    rule = "`compiler.compile` and `compiler.load` need the compiler in the running program. A program built with `--without compiler`, or with `without = {\"compiler\"}` in its target, still runs its own code and gets this error for every source.",
+    related = {},
+    docs = "docs/learn/runtime/compiling-source.md#errors",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP6006",
+    summary = "A file to compile could not be read",
+    rule = "`compiler.load` could not open or read the file. The message carries the system's reason, such as a missing file.",
+    related = {"NUPP6007"},
+    docs = "docs/learn/runtime/compiling-source.md#errors",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP6007",
+    summary = "Permission to read a file to compile was refused",
+    rule = "The system did not let the process read the file `compiler.load` was given. Its permissions, or the limits the process runs under, keep it from being read.",
+    related = {"NUPP6006"},
+    docs = "docs/learn/runtime/compiling-source.md#errors",
 }
 
 ENTRIES[

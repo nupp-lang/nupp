@@ -12,7 +12,7 @@ local function clean(src: any, filename: string?): any
         0,
         "unexpected errors for " .. (
             "%q"
-        ):format(src) .. (result.errors[1] and (" (" .. result.errors[1].msg .. ")") or "")
+        ):format(src) .. (result.errors[1] and (" (" .. result.errors[1].message .. ")") or "")
     )
     testAssert.eq(cst.textOf(result.root), src, "round-trip")
 
@@ -164,7 +164,7 @@ function M.declarationVisibility(): nil
     testAssert.eq(exported.kind, "typeAlias")
     testAssert.eq(exported.visibility, "module")
     local declared = parser.parse("global record Shared\n   value: number\nend")
-    testAssert.eq(declared.errors[1].msg, "'global' declarations were removed")
+    testAssert.eq(declared.errors[1].message, "'global' declarations were removed")
     testAssert.eq(declared.root.blocks[1].stats[1].visibility, "local")
 end
 
