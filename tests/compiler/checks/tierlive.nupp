@@ -162,10 +162,11 @@ end
 
 local structs: {[string]: {[string]: integer}} = {}
 
+-- The bytes of each type a struct's field may have.
 const FIELD_BYTES: {[string]: integer} = {boolean = 1, uint8 = 1, uint16 = 2, uint32 = 4, uint64 = WORD, int64 = WORD}
 
 -- The byte of `field_` in struct `name` of the runtime module `moduleName`, read
--- from its source.
+-- from its source: each field is aligned to its size, as C lays it out.
 local function offsetOf(moduleName: string, name: string, field_: string): integer
     local key = moduleName .. "." .. name
     local offsets = structs[key]
@@ -680,18 +681,24 @@ export function install(live: Live, made: Function): integer
     for _, byte in ipairs(lower.entriesOf(place) as {integer}) do
         local pc = made.code + byte
         if live.marked[pc] ~= nil then
-            poke(live.places[pc] + WORD, wordBytes(at))
+            poke((live.places[pc] as integer) + WORD, wordBytes(at))
         else
             live.marked[pc] = field(bytesAt(pc, 1), 0, 1)
             assert(live.count < ENTRIES - 1, "too many entries")
-            live.places[pc] = live.entries + live.count * 2 * WORD
-            poke(live.places[pc], wordBytes(pc) .. wordBytes(at))
+            local place = live.entries + live.count * 2 * WORD
+            live.places[pc] = place
+            poke(place, wordBytes(pc) .. wordBytes(at))
             live.count += 1
             poke(pc, spare)
         end
     end
 
     return #bytes
+end
+
+--- The address of the instruction compiled code last left for.
+export function lastLeft(live: Live): integer
+    return peek(live.exits)
 end
 
 -- The bytes of the scope the runtime's services start with.

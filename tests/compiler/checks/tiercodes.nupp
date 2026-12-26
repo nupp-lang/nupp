@@ -189,8 +189,8 @@ export const ALTERNATES: Code = {
     code = callsTwice("CALLF"),
     source = [[
 local calls = require("nupp.runtime.stitchcalls")
-]] .. CALLERS:match(
-        "^(.-)local answers"
+]] .. (
+        CALLERS:match("^(.-)local answers") as string
     )
     .. [[
 if not calls.profile(true) then
