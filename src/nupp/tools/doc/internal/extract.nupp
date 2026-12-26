@@ -2260,6 +2260,35 @@ local function publishedLocal(declaration: any, items: {any}): any
     return nil
 end
 
+-- What `export a.b.{X, y}` publishes: an alias of each declaration, which the
+-- declaration's own documentation is then shown under.
+local function publishedItems(stat: any, moduleName: string, items: {any}): nil
+    local parts = {}
+    for _, part in ipairs(stat.publishedPath) do
+        parts[#parts + 1] = part.text
+    end
+    local source = table.concat(parts, ".")
+    for _, name in ipairs(stat.publishedNames) do
+        local value = ("require(%q).%s"):format(source, name.text)
+        items[
+            #items + 1
+        ] = {
+            name = name.text,
+            kind = "variable",
+            signature = "const " .. name.text .. " = " .. value,
+            aliasSource = value,
+            doc = parseDoc({}),
+            path = moduleName .. "." .. name.text,
+            line = name.line,
+            members = {},
+            params = {},
+            returns = {},
+            raises = {},
+            typeargs = {},
+        }
+    end
+end
+
 export function extract(source: string, path: string?, name: string, opts: Options?): Module?, {LexError}, {Module}?
     opts = opts or {} as Options
     local parsed = parser.parse(source, path)
@@ -2350,6 +2379,9 @@ export function extract(source: string, path: string?, name: string, opts: Optio
                         hiddenMembers[typePath .. "." .. entry.name.text] = true
                     end
                 end
+            end
+            if stat.kind == "exportStmt" and stat.publishedPath then
+                publishedItems(stat, name, result.items)
             end
             local info = parseDoc(docLines(stat))
             if info.tags.module then

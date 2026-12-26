@@ -3388,7 +3388,9 @@ export function parse(source: string, filename: string?): ParseResult
         for index, token in ipairs(path) do
             parts[index] = token.text
         end
-        local required = add(n, impliedRequire(table.concat(parts, "."), path[1]))
+        local required = impliedRequire(table.concat(parts, "."), path[1])
+        -- After the keyword, so the statement still ends at a token it wrote.
+        table.insert(n, 2, required)
         if n.pattern then
             n.patternSource = required
         else
@@ -3446,7 +3448,8 @@ export function parse(source: string, filename: string?): ParseResult
             local exported = cst.ExportStmt(kind = "exportStmt")
             exported.keyword = add(exported, implied("name", "export", name))
             exported.stat = add(exported, bound)
-            n.published[index] = add(n, exported)
+            n.published[index] = exported
+            table.insert(n, 1 + index, exported)
         end
 
         return n

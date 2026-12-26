@@ -175,7 +175,9 @@ export function textOf(view: View, item: any): string
             for index = 1, y.triviaCount do
                 parts[#parts + 1] = lexer.triviaText(y, index)
             end
-            parts[#parts + 1] = y.text
+            if not y.missing then
+                parts[#parts + 1] = y.text
+            end
         else
             for _, child in ipairs(items(view, y)) do
                 walk(child)

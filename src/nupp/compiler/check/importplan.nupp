@@ -13,6 +13,7 @@ must still be the builtin where the import lands, and an existing top-level modu
 binding is reused only where it already holds the module at every use.
 ]]
 
+local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
@@ -256,6 +257,18 @@ local function insertionPoint(view: View, source: string, tokens: {any}, root: a
             afterModule = false
         end
         index = index + 3
+    end
+    -- The file's own `import` statements stand above every other one.
+    local lastImport: any = nil
+    for _, stat in ipairs(root.blocks and root.blocks[1] and root.blocks[1].stats or {}) do
+        if not stat.importTok then
+            break
+        end
+        lastImport = stat
+    end
+    local closing = lastImport and cst.lastToken(lastImport)
+    if closing then
+        return afterHeader(closing), true
     end
     -- The file's documentation, and the namespace it names, stay above the imports.
     local first = tokens[index]

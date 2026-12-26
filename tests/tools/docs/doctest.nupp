@@ -4172,6 +4172,33 @@ end
     assert(item.doc.text == "Encodes bytes as text.")
 end
 
+function M.aPublishedDeclarationIsDocumentedWhereItIsPublic(): nil
+    local modules = aliasModel({
+        ["src/geom.nupp"] = "export geom.internal.shapes.{Point, origin}\n",
+        [
+            "src/geom/internal/shapes.nupp"
+        ] = [[
+--- A place.
+export record Point
+    --- How far along.
+    x: integer
+end
+
+--- The place everything is measured from.
+export function origin(): Point
+    return Point(x = 0)
+end
+]],
+    })
+    local point = assert(modules.geom.items[1])
+    assert(point.name == "Point" and point.kind == "record", tostring(point.kind))
+    assert(point.doc.text == "A place.", point.doc.text)
+    assert(point.members[1].name == "x")
+    local origin = assert(modules.geom.items[2])
+    assert(origin.kind == "function" and origin.path == "geom.origin")
+    assert(origin.doc.text == "The place everything is measured from.")
+end
+
 function M.ambientNamespaceSelfAliasesKeepTheirDeclarations(): nil
     local modules = aliasModel({
         ["src/schema/reflect.nupp"] = [[
