@@ -1037,5 +1037,5 @@ export function borrows(id: uint64): boolean
         or id == 256ULL
         or id == 257ULL
         or id == 258ULL
-        or id == 260ULL
+        or id == 277ULL
 end
