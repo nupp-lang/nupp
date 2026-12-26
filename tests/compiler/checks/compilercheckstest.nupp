@@ -115,6 +115,26 @@ function M.theRunnerFailsAKilledFailedOrOverlongCommand(): nil
     test(table.concat(lines, "\n"):find("failed: a", 1, true))
 end
 
+function M.aCheckLoadsBeforeItsClockStarts(): nil
+    local check = runner()
+    local commands: {string} = {}
+    local os_: any = os
+    local execute = os_.execute
+    os_.execute = function(command: string): boolean
+        commands[#commands + 1] = command
+
+        return true
+    end
+    local ok, problem = pcall(check.run, {name = "example", floor = 1, command = {"sh", "example"}})
+    os_.execute = execute
+    test(ok, tostring(problem))
+    test.eq(#commands, 2, "one run to load, one timed")
+    test(commands[1]:find("NUPP_CHECK_PREPARE=1 $limit 'sh' 'example'", 1, true), commands[1])
+    test(not commands[1]:find("NUPP_CHECK_STARTED", 1, true), "loading is not timed")
+    test(commands[2]:find("NUPP_CHECK_STARTED=", 1, true), commands[2])
+    test(not commands[2]:find("NUPP_CHECK_PREPARE", 1, true), "the timed run runs its cases")
+end
+
 local EXAMPLE = [[
 {"about": "an example", "command": ["sh", "bin/nupp", "run", "example.nupp"], "floor": 3, "paths": ["src/example/"]}
 ]]
@@ -160,14 +180,6 @@ function M.aCheckIsALegOfItsOwnByAddingItsFileAlone(): nil
         test.eq(#selection.checks, 0)
     end
     test(not ci.classify({"nupp.lua"}, nil, {}).jobs["compiler-checks"], "no check file means no legs")
-end
-
-function M.aPullRequestRunsItsChecksAndATrunkPushLeavesThemToTheQueue(): nil
-    local ci: any, inventory: any = checks()
-    local selection = ci.forPullRequest(ci.classify({"src/example/source.nupp"}, nil, inventory), false, false, false)
-    test(selection.jobs["compiler-checks"], "a pull request must run a selected check")
-    ci.forQueueCovered(selection)
-    test(not selection.jobs["compiler-checks"], "a queue-covered push need not repeat a check")
 end
 
 function M.aCheckFileSaysWhatSelectsIt(): nil

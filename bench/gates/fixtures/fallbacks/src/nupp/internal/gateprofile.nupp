@@ -1,0 +1,120 @@
+--[[
+Counts where an idiomatic fixture's program spends its instructions.
+
+    gateprofile FIXTURE PROGRAM SIZE
+
+Runs the program in a thread it steps `SLICE` instructions at a time, and at
+the end of each slice counts the function the innermost frame is in. It runs
+the program again until it has `ENOUGH` samples. Prints
+`{"samples": {"SOURCE:LINE": COUNT}, "missed": COUNT}`, where LINE is the one
+the function starts on.
+
+It counts instructions rather than time, so every machine takes the same
+samples of a program that does the same work. The time a library call takes
+counts for nothing.
+]]
+module nupp.internal.gateprofile
+
+local hostcalls = require("nupp.runtime.hostcalls")
+local json = require("serde.json")
+local workloads = require("fallbacks.workloads")
+
+--- Instructions between samples. A prime, so that a loop does not keep step
+--- with it.
+const SLICE: integer = 1009
+
+--- The samples a profile needs, so that one of them is well under the share
+--- that makes a function hot (`gates.fallbacks`).
+const ENOUGH: integer = 2000
+
+-- What a step answers first.
+const RETURNED: integer = 1
+const FAILED: integer = 2
+const PAUSED: integer = 5
+
+-- A thread whose innermost frame waits on a call that cannot be resumed has no
+-- state to read. It is stepped a little further, up to `RETRIES` times.
+const RETRY_SLICE: integer = 7
+const RETRIES: integer = 32
+
+-- Where a thread's state keeps its depth, its innermost thread and its frames,
+-- and where a frame keeps its closure (nupp.runtime.core.threads).
+const DEPTH: integer = 7
+const INNER: integer = 8
+const BEFORE_FRAMES: integer = 9
+const CLOSURE: integer = 3
+
+local function fail(message: string): never
+    io.stderr:write("gateprofile: ", message, "\n")
+    os.exit(2)
+    error(message)
+end
+
+-- The function `running` is in, as SOURCE:LINE.
+local function current(running: thread): string
+    local state: any = hostcalls.snapshotthreadstate(running)
+    if type(state[INNER]) == "thread" and state[INNER] ~= running then
+        state = hostcalls.snapshotthreadstate(state[INNER])
+    end
+    local frame: any = state[BEFORE_FRAMES + state[DEPTH] as integer]
+    local info: any = debug.getinfo(frame[CLOSURE], "S")
+
+    return ("%s:%d"):format((info.source as string):gsub("^@", ""), info.linedefined)
+end
+
+local args = io.cli.args
+local fixture, name = args[1], args[2]
+local size = math.tointeger(tonumber(args[3] or ""))
+if fixture == nil or name == nil or size == nil then
+    fail("usage: gateprofile FIXTURE PROGRAM SIZE")
+end
+local work = workloads.find(fixture, name, size) or fail(("no program %s in %s"):format(name, fixture))
+
+local running: thread = coroutine.create(work)
+local taken: integer = 0
+local samples: {[string]: integer} = {}
+local missed: integer = 0
+
+--- Steps the program `instructions` further and says whether it is still going.
+---
+--- @raises string when the program fails
+local function step(instructions: integer): boolean
+    local result = hostcalls.snapshotstepthread(running, instructions)
+    if result[1] == FAILED then
+        fail(tostring(result[2]))
+    elseif result[1] ~= PAUSED and result[1] ~= RETURNED then
+        fail("the program suspended itself")
+    end
+
+    return result[1] == PAUSED
+end
+
+--- Samples the program from its start to its end.
+---
+--- @raises string when the program fails
+local function profile(): nil
+    running = coroutine.create(work)
+    while step(SLICE) do
+        local read, found = pcall(current, running)
+        local tries: integer = 0
+        while not read and tries < RETRIES and step(RETRY_SLICE) do
+            read, found = pcall(current, running)
+            tries += 1
+        end
+        if read then
+            taken += 1
+            samples[found as string] = (samples[found as string] or 0) + 1
+        else
+            missed += 1
+        end
+    end
+end
+
+-- A program shorter than a slice never takes a sample, so the runs are limited.
+local runs: integer = 0
+while taken < ENOUGH and runs < ENOUGH do
+    profile()
+    runs += 1
+end
+
+io.stdout:write(json.encodevalue({samples = samples, missed = missed}), "\n")

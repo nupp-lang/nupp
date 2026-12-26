@@ -1,0 +1,219 @@
+module nupp.compiler.backend.x64.compare
+
+-- Comparisons, selects, and the ends of blocks with the comparisons their
+-- branches fuse with.
+
+const ir = require("nupp.compiler.backend.ir")
+const encoding = require("nupp.compiler.backend.x64.encode")
+const code = require("nupp.compiler.backend.x64.code")
+const scalar = require("nupp.compiler.backend.x64.scalar")
+const target = require("nupp.compiler.backend.x64.target")
+const state = require("nupp.compiler.backend.x64.state")
+
+const RAX = target.RAX
+const RCX = target.RCX
+const RDX = target.RDX
+const TMP = target.COPY
+const TMP2 = target.SCRATCH
+const FPTMP = target.FLOAT_COPY
+const FPTMP2 = target.FLOAT_SCRATCH
+const JE = "\x0f\x84"
+const JNE = "\x0f\x85"
+const EQUAL = ir.condition("eq")
+const NOT_EQUAL = ir.condition("ne")
+
+const OP_ICONST: 1 = ir.OP_ICONST as 1
+const OP_FCONST: 2 = ir.OP_FCONST as 2
+const OP_ISUB: 4 = ir.OP_ISUB as 4
+const OP_ICMP: 20 = ir.OP_ICMP as 20
+const OP_FCMP: 21 = ir.OP_FCMP as 21
+const OP_SELECT: 22 = ir.OP_SELECT as 22
+const OP_TRAP: 54 = ir.OP_TRAP as 54
+const OP_JUMP: 51 = ir.OP_JUMP as 51
+const OP_BRIF: 52 = ir.OP_BRIF as 52
+const OP_RETURN: 53 = ir.OP_RETURN as 53
+
+local integerCondition = {4, 5, 12, 14, 15, 13, 2, 6, 7, 3}
+-- UCOMIS sets ZF, CF and PF together for unordered operands.
+local floatCondition: {
+    [integer]: {integer}
+} = {
+    [ir.condition("eq")] = {4, 11, 0x22},
+    [ir.condition("ne")] = {5, 10, 0x0a},
+    [ir.condition("ord")] = {11},
+    [ir.condition("uno")] = {10},
+    [ir.condition("lt")] = {2, 11, 0x22},
+    [ir.condition("le")] = {6, 11, 0x22},
+    [ir.condition("gt")] = {7},
+    [ir.condition("ge")] = {3},
+    [ir.condition("ueq")] = {4},
+    [ir.condition("one")] = {5},
+    [ir.condition("un")] = {10},
+    [ir.condition("ltgt")] = {5}
+}
+
+local function set(s: state.State, condition: integer, result: integer): nil
+    state.emit(s, encoding.registers(8, string.char(0x0f, 0x90 + condition), 0, result))
+end
+
+local function compareInteger(s: state.State, x: integer, y: integer, bits: integer, immediate: integer?): nil
+    if immediate ~= nil then
+        state.emit(s, encoding.integerImmediate(x, 7, immediate))
+    else
+        state.emit(s, encoding.registers(bits, bits == 8 and "\x3a" or "\x3b", x, y))
+    end
+end
+
+--- Selects a comparison or a select.
+export function compare(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local b = s.b
+    local op, aux, kind, first, bits, srcBits = i.op, i.aux, i.kind, i.first, i.bits, i.srcBits
+    local mathWidth, x, y, immediate, dst = i.mathWidth, i.x, i.y, i.immediate, i.dst
+    local _ = switch op do
+        case OP_ICMP -> do
+            compareInteger(s, x, y, srcBits, immediate)
+            set(s, assert(integerCondition[aux], "x64: invalid integer condition"), dst)
+            scalar.narrow(b, dst, 8)
+            yield true
+        end
+        case OP_FCMP -> do
+            state.emit(s, encoding.registers(32, "\x0f\x2e", x, y, srcBits == 64 and "\x66" or nil))
+            local flags = assert(floatCondition[aux], "x64: invalid floating condition")
+            set(s, flags[1], dst)
+            if flags[2] ~= nil then
+                set(s, flags[2], RDX)
+                state.emit(s, encoding.registers(8, string.char(flags[3]), dst, RDX))
+            end
+            scalar.narrow(b, dst, 8)
+            yield true
+        end
+        case OP_SELECT -> do
+            local z = state.read(s, f.args[first + 2], RCX, FPTMP)
+            if ir.isFloat(kind) then
+                -- Both alternatives travel as bits so NaNs and -0 survive.
+                scalar.toBits(b, RAX, y, bits)
+                scalar.toBits(b, RDX, z, bits)
+                state.testRegister(s, x)
+                state.emit(s, encoding.registers(mathWidth, "\x0f\x44", RAX, RDX))
+                scalar.fromBits(b, dst, RAX, bits)
+            else
+                scalar.moveInteger(b, dst, y, 64)
+                state.testRegister(s, x)
+                state.emit(s, encoding.registers(64, "\x0f\x44", dst, z))
+            end
+            yield true
+        end
+        else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
+    end
+    i.dst = dst
+end
+
+--- Decides how the branch ending `block`, which `next` follows, reads its
+--- condition: from a register, or from the flags a comparison or the subtract
+--- before it sets.
+export function prepare(s: state.State, block: integer, next: integer): nil
+    local f = s.f
+    local branchAt = f.blockEnd[block]
+    local compareAt = branchAt - 1
+    local fused = compareAt >= f.blockStart[block]
+        and f.op[branchAt] == OP_BRIF
+        and f.op[compareAt] == OP_ICMP
+        and f.result[compareAt] == f.args[f.firstArg[branchAt]]
+        and s.uses[f.result[compareAt]] == 1
+    -- A preceding 64-bit subtract already sets ZF for its result.
+    -- Memory and register copies of that result leave the flags alone.
+    local previous = compareAt - 1
+    local condition = fused and f.aux[compareAt] or 0
+    local compareWithZero = fused and (condition == EQUAL or condition == NOT_EQUAL) and s.immediates[compareAt] == 0
+    if compareWithZero then
+        while previous >= f.blockStart[block] do
+            local op = f.op[previous]
+            if (op ~= OP_ICONST and op ~= OP_FCONST) or (s.uses[f.result[previous]] or 0) > 0 then
+                break
+            end
+            previous = previous - 1
+        end
+    end
+    local useArithmeticFlags = compareWithZero
+        and previous >= f.blockStart[block]
+        and f.op[previous] == OP_ISUB
+        and f.result[previous] == f.args[f.firstArg[compareAt]]
+    local ending = s.block
+    ending.next, ending.compareAt, ending.fused = next, compareAt, fused
+    ending.arithmeticFlags = useArithmeticFlags
+    ending.taken, ending.missed = JNE, JE
+end
+
+--- Selects the comparison a branch reads the flags of.
+export function fusedFlags(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local at, first = i.at, i.first
+    local block = s.block
+    local left, right = f.args[first], f.args[first + 1]
+    local immediate = s.immediates[at]
+    if not block.arithmeticFlags then
+        compareInteger(
+            s,
+            state.read(s, left, TMP, FPTMP),
+            immediate == nil and state.read(s, right, TMP2, FPTMP2) or 0,
+            scalar.width(f.valueKinds[left]),
+            immediate
+        )
+    end
+    local condition = assert(integerCondition[f.aux[at]], "x64: invalid branch condition")
+    block.taken = string.char(0x0f, 0x80 + condition)
+    block.missed = string.char(0x0f, 0x80 + (condition ~ 1))
+end
+
+--- Selects a block's end: a jump, a branch, a return or a trap.
+export function leave(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local a = s.a
+    local b = s.b
+    local block = s.block
+    local at, op, first = i.at, i.op, i.first
+    local _ = switch op do
+        case OP_JUMP -> do
+            state.edge(s, f.firstEdge[at], block.next)
+            yield true
+        end
+        case OP_BRIF -> do
+            local yes = f.firstEdge[at]
+            local no = yes + 1
+            if not block.fused then
+                state.testRegister(s, state.read(s, f.args[first], TMP, FPTMP))
+            end
+            if a.nmoves[no] == 0 and (f.edgeTarget[yes] == block.next or a.nmoves[yes] ~= 0) then
+                code.branch(b, block.missed, f.edgeTarget[no])
+                state.edge(s, yes, block.next)
+            elseif a.nmoves[yes] == 0 then
+                code.branch(b, block.taken, f.edgeTarget[yes])
+                state.edge(s, no, block.next)
+            else
+                local falseMoves = state.label(s)
+                code.branch(b, block.missed, falseMoves)
+                state.edge(s, yes, 0)
+                code.label(b, falseMoves)
+                state.edge(s, no, block.next)
+            end
+            yield true
+        end
+        case OP_RETURN -> do
+            local kinds = f.signature.results
+            local src: {integer}, dst: {integer} = {}, {}
+            assert(
+                #kinds < 2 or not ir.isFloat(kinds[1]) and not ir.isFloat(kinds[2]),
+                "x64: paired results require integers"
+            )
+            for i, kind in ipairs(kinds) do
+                src[i], dst[i] = a.location[f.args[first + i - 1]], state.resultRegister(kind, i)
+            end
+            state.move(s, src, dst, kinds)
+            state.resume(s)
+            yield true
+        end
+        case OP_TRAP -> state.emit(s, "\x0f\x0b")
+        else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
+    end
+end

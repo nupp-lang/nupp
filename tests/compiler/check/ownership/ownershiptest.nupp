@@ -57,29 +57,94 @@ local RESOURCE = table.concat(
 
 local M = {}
 
-function M.aCompoundAssignmentMovesAnOwnerOnce(): nil
-    local owner = [[
+-- An owner `item` and a `box`, and functions that consume them.
+local CONSUMERS = [[
 local record Item is own.Closeable
     n: integer
     function close(takes self): nil end
+end
+local record Box is own.Closeable
+    items: {integer}
+    function close(takes self): nil end
+end
+local record Row
+    n: integer
+end
+local record List<T>
+    held: {T}
+    function __literal(count: integer): List<T> return List(held = {}) end
+    function __push(self, value: T): nil self.held[#self.held + 1] = value end
+    function __index(self, at: integer): T return self.held[at] end
+    function __newindex(self, at: integer, value: T): nil self.held[at] = value end
 end
 local function take(takes item: Item): integer
     local n = item.n
     item:close()
     return n
 end
+local function eat(takes box: Box): integer
+    box:close()
+    return 1
+end
+local function view(borrows box: Box): {integer} return box.items end
+local function items(n: integer): {integer} return {n} end
+local function list(n: integer): List<integer> return {n} end
+local function row(n: integer): Row return Row(n = n) end
+local function each(n: integer): any return n end
+local item = Item(n = 2)
+local box = Box(items = {1})
+local total = 1
 ]]
-    assertClean(owner .. "local total = 1\nlocal item = Item(n = 2)\ntotal += take(item)\nprint(total)")
-    assertClean(owner .. "local list: {integer} = {1, 2}\nlocal item = Item(n = 2)\nlist[take(item)] += 1")
-    assertClean(
-        owner
-        .. "local function items(n: integer): {integer} return {n} end\n"
-        .. "local item = Item(n = 2)\nitems(take(item))[1] += 1"
-    )
-    testAssert.eq(
-        codes(owner .. "local total = 1\nlocal item = Item(n = 2)\ntotal += take(item) + take(item)\nprint(total)"),
-        "NUPP2601"
-    )
+
+function M.anExpressionMovesAnOwnerOnce(): nil
+    for _, statement in ipairs({
+        "total += take(item)",
+        "items(1)[take(item)] += 1",
+        "items(take(item))[1] += 1",
+        "items(take(item))[1] = 5",
+        "list(take(item))[1] = 5",
+        "list(take(item))[1] += 5",
+        "print(items(take(item))[1])",
+        "print(list(take(item))[1])",
+        "print(row(take(item)).n)",
+        "row(take(item)).n = 3",
+        "row(take(item)).n += 3",
+        "print((\"%s\"):format(take(item)))",
+        "print(string.format(\"%d %s\", 1, take(item)))",
+        "table.sort(items(take(item)))",
+        "print(math.floor(take(item)))",
+        "for _, x in ipairs(items(take(item))) do print(x) end",
+        "for x in each(take(item)) do print(x) end",
+        "local made: List<integer> = {take(item)}\nprint(made[1])",
+    }) do
+        testAssert.eq(codes(CONSUMERS .. statement), "", statement)
+    end
+end
+
+function M.aSecondMoveInOneExpressionIsRefused(): nil
+    for _, statement in ipairs({
+        "total += take(item) + take(item)",
+        "items(take(item))[take(item)] = 1",
+        "print(items(take(item))[take(item)])",
+        "print(string.format(\"%s %s\", take(item), take(item)))",
+        "local made: List<integer> = {take(item), take(item)}",
+    }) do
+        testAssert.eq(codes(CONSUMERS .. statement), "NUPP2601", statement)
+    end
+end
+
+function M.aContainerIsNotUsedAfterItsOwnerIsConsumed(): nil
+    for _, statement in ipairs({
+        "box.items[1] += eat(box)",
+        "box.items[1] = eat(box)",
+        "box.items[eat(box)] = 1",
+        "print(box.items[eat(box)])",
+        "view(box)[1] += eat(box)",
+        "view(box)[1] = eat(box)",
+        "print(view(box)[eat(box)])",
+    }) do
+        testAssert.eq(codes(CONSUMERS .. statement), "NUPP2601", statement)
+    end
 end
 
 function M.aCloseableBoundDestroysFactoryResultsOnEveryExit(): nil

@@ -61,8 +61,8 @@ local function refuse(path: string, name: string, node: any, why: string): nil
     error(("%s:%d: handler %s: %s"):format(path, first and first.line or 0, name, why), 0)
 end
 
--- The name a call's callee spells: `f`, or `module.f`; nil for anything else.
-local function calleeName(call: any): string?
+--- The name a call's callee spells: `f`, or `module.f`; nil for anything else.
+export function calleeName(call: any): string?
     local callee = call.obj
     if callee == nil then
         return nil
@@ -77,8 +77,8 @@ local function calleeName(call: any): string?
     return nil
 end
 
--- A call's arguments.
-local function arguments(call: any): {any}
+--- A call's arguments.
+export function arguments(call: any): {any}
     return call.args and call.args.exprs or {}
 end
 
@@ -97,9 +97,11 @@ local function walk(node: any, visit: function(any): nil): nil
     end
 end
 
---- Checks handler `name` of family file `path`, whose function body is
---- `body`, against `rules`; raises a `path:line:` refusal when it breaks one.
-export function check(path: string, name: string, body: any, rules: Rules): nil
+--- Whether an expression of function body `body` is static, as a function of
+--- the expression. `statics` holds the positions of its static parameters, and
+--- `pure` says whether a call of the name it is given has a static result where
+--- its arguments are.
+export function times(body: any, statics: {[integer]: boolean}, pure: function(string): boolean): function(any): boolean
     -- The locals of the body, each static until a dynamic value is put in it.
     local dynamic: {[string]: boolean} = {}
     local bound: {[string]: boolean} = {}
@@ -107,8 +109,7 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
         local text = param.name and param.name.text
         if text ~= nil then
             bound[text] = true
-            local statics = rules.statics[name]
-            if not (statics and statics[index]) then
+            if not statics[index] then
                 dynamic[text] = true
             end
         end
@@ -143,11 +144,7 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
             end
             case "call" -> do
                 local callee = calleeName(expr) or ""
-                local moduleName, field = callee:match("^([%w_]+)%.([%w_]+)$")
-                local pure = moduleName == "program"
-                    or moduleName == "native" and PURE_INTRINSICS[field or ""] == true
-                    or rules.helpers[callee] == true
-                if not pure then
+                if not pure(callee) then
                     return false
                 end
                 for _, argument in ipairs(arguments(expr)) do
@@ -186,6 +183,19 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
         return changed
     end
 
+    -- A local set again may be set on one side of a branch only.
+    local function reassign(targets: {any}): boolean
+        local changed = false
+        for _, token in ipairs(targets) do
+            if not dynamic[token.text] then
+                bound[token.text], dynamic[token.text] = true, true
+                changed = true
+            end
+        end
+
+        return changed
+    end
+
     local settled = false
     while not settled do
         settled = true
@@ -201,11 +211,11 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
                         targets[#targets + 1] = target.token
                     end
                 end
-                if bind(targets, node.exprs or {}) then
+                if reassign(targets) then
                     settled = false
                 end
             elseif node.kind == "compoundAssign" and node.target and node.target.kind == "name" then
-                if bind({node.target.token}, {node.value}) then
+                if reassign({node.target.token}) then
                     settled = false
                 end
             elseif node.kind == "fornumStmt" and node.var then
@@ -215,6 +225,20 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
             end
         end)
     end
+
+    return isStatic
+end
+
+--- Checks handler `name` of family file `path`, whose function body is
+--- `body`, against `rules`; raises a `path:line:` refusal when it breaks one.
+export function check(path: string, name: string, body: any, rules: Rules): nil
+    local isStatic = times(body, rules.statics[name] or {}, function(callee: string): boolean
+        local moduleName, field = callee:match("^([%w_]+)%.([%w_]+)$")
+
+        return moduleName == "program"
+            or moduleName == "native" and PURE_INTRINSICS[field or ""] == true
+            or rules.helpers[callee] == true
+    end)
 
     walk(body.body, function(node: any): nil
         local _ = switch node.kind do

@@ -17,8 +17,8 @@ codepoint value to its bytes.
 Offsets here count the way the calling package's edition counts string
 positions, so they compose with `string.sub` and `string.find` on the same text
 in either edition. An edition 1 package counts from 1, as Lua does. An edition 2
-package counts from 0: the checker passes `decodeat` and `decodebefore` each
-offset one more and gives back the offset they report one less, so the
+package counts from 0: the checker passes `decodeat`, `decodebefore` and `offset`
+each offset one more and gives back the offset they report one less, so the
 examples below read `utf8.decodeat("A€", 1)` there. In edition 1 this is the
 opposite of the zero-based offsets a [buffer](bytes.Buffer) uses, because those
 are offsets into storage rather than positions in text.
@@ -122,7 +122,7 @@ local function byteAt(borrows value: string | Span<uint8>, at: integer): integer
 end
 
 --- @raises string when at is not an integer, or is outside the value
-local function offset(borrows value: string | Span<uint8>, at: integer, allowEnd: boolean): integer
+local function checkedOffset(borrows value: string | Span<uint8>, at: integer, allowEnd: boolean): integer
     if at ~= math.floor(at) then
         error("nupp: UTF-8 byte offset must be an integer", 3)
     end
@@ -309,7 +309,7 @@ end
 export function decodeat(borrows value: string | Span<uint8>, byteoffset: integer): (integer?, integer)
     local source = value
 
-    return decode(source, offset(source, byteoffset, true))
+    return decode(source, checkedOffset(source, byteoffset, true))
 end
 
 --- Reads the codepoint ending just before a byte offset, and where it starts.
@@ -333,7 +333,7 @@ end
 --- @raises string when byteoffset is not an integer, or is outside the value
 export function decodebefore(borrows value: string | Span<uint8>, byteoffset: integer): (integer?, integer)
     local source = value
-    local at = offset(source, byteoffset, true)
+    local at = checkedOffset(source, byteoffset, true)
     if at == 1 then
         return nil, 1
     end
@@ -349,6 +349,67 @@ export function decodebefore(borrows value: string | Span<uint8>, byteoffset: in
     end
 
     return codepoint, start
+end
+
+--- Returns the byte offset where the `n`th codepoint from `init` starts, so a
+--- count of codepoints becomes a position `string.sub` reads.
+---
+--- A positive `n` counts forward with the codepoint at `init` as the first, a
+--- negative one counts back from the codepoint before `init`, and 0 answers the
+--- start of the codepoint that holds byte `init`.
+---
+--- ```nupp
+---
+--- assert(utf8.offset("A€B", 3) == 5)
+--- assert(utf8.offset("A€B", -1) == 5)
+--- ```
+---
+--- @param value the bytes to read
+--- @param n how many codepoints to count
+--- @param init the 1-based byte to count from: the first by default, or one past
+---     the end for a negative `n`
+--- @return the byte the codepoint starts at, one past the end for the codepoint
+---     after the last, or nil when the value has no such codepoint
+--- @raises string when init is not an integer, or is outside the value
+export function offset(borrows value: string | Span<uint8>, n: integer, init: integer?): integer?
+    local source = value
+    local length = byteLength(source)
+    local at = checkedOffset(source, init ?? (n > 0 and 1 or length + 1), true)
+    if n > 0 then
+        for _ = 2, n do
+            if at > length then
+                return nil
+            end
+            local _, nextAt = decode(source, at)
+            at = nextAt
+        end
+
+        return at
+    elseif n < 0 then
+        for _ = 1, -n do
+            local codepoint, start = decodebefore(source, at)
+            if codepoint == nil then
+                return nil
+            end
+            at = start
+        end
+
+        return at
+    end
+    -- The codepoint holding the byte starts at most three bytes before it and
+    -- ends after it. The earliest is asked first, since a byte inside one also
+    -- decodes on its own, as malformed.
+    for back = 3, 0, -1 do
+        local start = at - back
+        if start >= 1 then
+            local _, nextAt = decode(source, start)
+            if nextAt > at then
+                return start
+            end
+        end
+    end
+
+    return at
 end
 
 --- Encodes a codepoint as UTF-8 bytes.
@@ -545,11 +606,41 @@ end
 --- either through it.
 ---
 --- @param codepoint the scalar decoded, or nil at the end of the value
---- @param offset the offset reported, from 1
+--- @param at the offset reported, from 1
 --- @return the scalar decoded, or nil at the end of the value
 --- @return the offset, from 0
-export function decoded(codepoint: integer?, offset: integer): (integer?, integer)
-    return codepoint, offset - 1
+export function decoded(codepoint: integer?, at: integer): (integer?, integer)
+    return codepoint, at - 1
+end
+
+--- Returns the position `string.index`, `string.rindex` or [](utf8.offset)
+--- reported counted from 0, as the checker passes an edition 2 module's call of
+--- each through it.
+---
+--- @param at the position reported, from 1, or nil for none
+--- @return the position, from 0, or nil for none
+export function position(at: integer?): integer?
+    if at == nil then
+        return nil
+    end
+
+    return at - 1
+end
+
+--- Wraps the iterator `string.codes` gave so that the positions it yields count
+--- from 0, as the checker does for an edition 2 module's call.
+---
+--- @param next the iterator `string.codes` gave
+--- @return an iterator yielding each position, from 0, and the scalar there
+export function counted(next: function(): ((integer, integer) | (nil))): function(): ((integer, integer) | (nil))
+    return function(): ((integer, integer) | (nil))
+        local at, code = next()
+        if at == nil then
+            return nil
+        end
+
+        return at - 1, code as integer
+    end
 end
 
 --- Returns an iterator over the array part of `t` that yields each position
@@ -568,10 +659,9 @@ export function positions<V>(t: const{V}): function(): ((integer, V) | (nil))
         if value == nil then
             return nil
         end
-        local position = at
         at = at + 1
 
-        return position, value
+        return at - 1, value
     end
 end
 

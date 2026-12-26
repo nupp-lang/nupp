@@ -508,44 +508,6 @@ export function install(c: state.Checker): state.StatHandlers
         return false
     end
 
-    -- The parameters a declared `borrows` clause ties a result to, whether the
-    -- receiver is among them, and the result it is about: 0 when every fixed result
-    -- carries the same clause. Reads only what the signature writes, and reports
-    -- nothing, since the body's own check does.
-    local function declaredBorrows(
-        body: any,
-        paramNames: {string},
-        paramModes: {string},
-        method: boolean,
-        shared: boolean
-    ): ({integer}, boolean, integer?)
-        local clause, result = nil, nil
-        for at, ret in ipairs(S.field(view, body, "rets") or {}) do
-            if S.kind(view, ret) == "tborrows" and clause == nil then
-                clause, result = ret, at
-            end
-        end
-        if clause == nil then
-            return {}, false, nil
-        end
-        local sources: {integer} = {}
-        local receiver = false
-        for _, token in ipairs(S.field(view, clause, "params") or {S.field(view, clause, "param")}) do
-            for at, name in ipairs(paramNames) do
-                if name ~= token.text or paramModes[at] == "takes" then
-                    continue
-                end
-                if method and at == 1 then
-                    receiver = true
-                else
-                    sources[#sources + 1] = at
-                end
-            end
-        end
-
-        return sources, receiver, shared and 0 or result
-    end
-
     local function preservationResults(body, paramNames, paramTypes, resultTypes, paramModes, inferVisible, report)
         local byname, results, explicit = {}, {}, {}
         for j, name in ipairs(paramNames or {}) do
@@ -1054,6 +1016,174 @@ export function install(c: state.Checker): state.StatHandlers
         return true
     end
 
+    ---------------------------------------------------------------------
+    -- Result clauses
+    ---------------------------------------------------------------------
+
+    --- The parameter a written `x is T` result tests, and the type it tests for.
+    ---
+    --- @param report whether a clause that cannot hold is diagnosed here
+    local function writtenPredicate(body: any, params: any, report: boolean): any
+        local first = S.field(view, body, "rets") and S.field(view, body, "rets")[1]
+        if not first or S.kind(view, first) ~= "tpredicate" then
+            return nil
+        end
+        local want = S.field(view, first, "param").text
+        local at
+        for j, p in ipairs(S.field(view, body, "params") or {}) do
+            if S.field(view, p, "name") and S.field(view, p, "name").text == want then
+                at = j
+            end
+        end
+        if not at then
+            if report then
+                c.diag("NUPP2109", first, ("%s names no parameter of this function"):format(want))
+            end
+            return nil
+        end
+        local target = c.resolveType(S.field(view, first, "type"))
+        if isA(target, params[at]) or params[at] == T.any then
+            return {param = at, type = target}
+        end
+        if report then
+            c.diag(
+                "NUPP2110",
+                first,
+                ("%s cannot be a %s, so this predicate can never hold"):format(want, T.tostring(target))
+            )
+        end
+
+        return nil
+    end
+
+    --- The parameters a function's results borrow from, as its result clause names
+    --- them. A borrowed slot of `rets` is rewritten to a borrow.
+    ---
+    --- The relation states the result it is about, the way an owning or preserving
+    --- result does. A generic for wants its state in the second slot, so the clause
+    --- has to be readable anywhere a result can be written.
+    ---
+    --- @param found what the caller already settled: a `clause` and `result` that
+    --- stand for the written ones, whether every result is `shared`, whether the
+    --- receiver is borrowed without being named (`elided`), and whether to `report`
+    --- @return the one source, whether the receiver is one, several sources, the
+    --- borrowed result (0 for all of them), and the result pack
+    local function writtenBorrows(
+        body: any,
+        hasSelf: boolean,
+        paramNames: any,
+        paramModes: any,
+        rets: any,
+        retPack: any,
+        found: any
+    ): (integer?, boolean?, {integer}?, integer?, any)
+        local borrowsParam: integer? = nil
+        local borrowsSelf: boolean? = nil
+        local borrowsParams: {integer}? = nil
+        local borrowsResult: integer? = nil
+        if found.elided then
+            borrowsSelf = true
+        end
+        local borrowClause: any = nil
+        for result, ret in ipairs(S.field(view, body, "rets") or {}) do
+            if S.kind(view, ret) == "tborrows" then
+                if borrowClause then
+                    if found.report and not found.shared then
+                        c.diag("NUPP2621", ret, "multiple borrowed results must all name the same sources")
+                    end
+                else
+                    borrowClause, borrowsResult = ret, result
+                end
+            end
+        end
+        if found.clause then
+            borrowClause, borrowsResult = found.clause, found.result
+        end
+        if borrowClause then
+            local sources: {integer} = {}
+            for _, sourceToken in ipairs(
+                S.field(view, borrowClause, "params") or {S.field(view, borrowClause, "param")}
+            ) do
+                local want = sourceToken.text
+                local at
+                -- `self` is bound implicitly by a method, and is the receiver at the
+                -- call site rather than one of the declared parameters.
+                if want == "self" and hasSelf then
+                    borrowsSelf = true
+                else
+                    for j, name in ipairs(S.items(view, paramNames)) do
+                        if name == want then
+                            at = j
+                        end
+                    end
+                    if not at then
+                        if found.report then
+                            c.diag("NUPP2109", sourceToken, ("%s names no parameter of this function"):format(want))
+                        end
+                    elseif paramModes[at] ~= "takes" then
+                        sources[#sources + 1] = at as integer
+                    elseif found.report then
+                        c.diag(
+                            "NUPP2618",
+                            sourceToken,
+                            ("%s is consumed by this function, so its result cannot borrow from it"):format(want)
+                        )
+                    end
+                end
+            end
+            if #sources == 1 then
+                borrowsParam = sources[1]
+            else
+                borrowsParams = sources
+            end
+        end
+        -- An owning result that borrows keeps its owned type: it still has to be
+        -- discharged, and the borrow it holds is tracked on the value rather than in
+        -- the type, the way a lexical borrow is.
+        if borrowsParam or borrowsSelf or borrowsParams then
+            local slot = borrowsResult or 1
+            for at = found.shared and 1 or slot, found.shared and #rets or slot do
+                if rets[at] and rets[at].tag ~= "affine" then
+                    rets[at] = T.borrowed(rawType(rets[at]))
+                end
+            end
+        end
+        if found.shared then
+            borrowsResult = 0
+        end
+        if S.field(view, body, "returnPack") and not retPack.alternatives then
+            retPack = T.pack(rets, S.field(view, retPack, "tail"), retPack.modes)
+        end
+
+        return borrowsParam, borrowsSelf, borrowsParams, borrowsResult, retPack
+    end
+
+    --- Whether a method's borrowed first result names no source, so it can only be
+    --- its receiver's.
+    local function elidesSelfBorrow(body: any, hasSelf: boolean, first: any): boolean
+        local rets = S.field(view, body, "rets")
+
+        return hasSelf
+            and first ~= nil
+            and first.tag == "borrowed"
+            and not (rets and rets[1] and S.kind(view, rets[1]) == "tborrows")
+    end
+
+    -- Whether a body is one other modules call: a function the module exports, or one
+    -- of a type it does.
+    local function published(by: any): boolean
+        if type(by) ~= "table" then
+            return by == true
+        end
+        for _, t in pairs(c.moduleExports.types) do
+            if t == by then
+                return true
+            end
+        end
+
+        return false
+    end
+
     c.checkFuncbody = function(body, selfType)
         local savedBlockYields = c.blockYieldStack
         c.blockYieldStack = {}
@@ -1352,15 +1482,7 @@ export function install(c: state.Checker): state.StatHandlers
         -- container accessor is noise. The result stays explicitly a borrow, so a
         -- method returning a plain value is unaffected, and the body returns the value
         -- itself as it does under an explicit `borrows`.
-        local elidedSelfBorrow = selfType ~= nil
-            and annotated ~= nil
-            and annotated[1] ~= nil
-            and annotated[1].tag == "borrowed"
-            and not (
-                S.field(view, body, "rets")
-                and S.field(view, body, "rets")[1]
-                and S.kind(view, S.field(view, body, "rets")[1]) == "tborrows"
-            )
+        local elidedSelfBorrow = annotated ~= nil and elidesSelfBorrow(body, selfType ~= nil, annotated[1])
         if elidedSelfBorrow then
             annotated[1] = rawType(annotated[1])
             rets[1] = annotated[1]
@@ -1824,6 +1946,18 @@ export function install(c: state.Checker): state.StatHandlers
         end
         if not yieldPack and #protocolContext.yieldPacks > 0 then
             yieldPack = T.packUnion(protocolContext.yieldPacks)
+            if published(body.publishedBy) then
+                -- Its callers are checked against what is written here, whether or not
+                -- this body has been checked yet, so what it yields is not the body's
+                -- to add.
+                c.diag(
+                    "NUPP2163",
+                    body,
+                    ("this function yields %s, which its signature does not say"):format(T.tostringPack(yieldPack)),
+                    nil,
+                    {help = "write yields(...) and resumes(...) after its parameters"}
+                )
+            end
         end
         if not resumePack and yieldPack then
             resumePack = T.pack({}, {kind = "unknown", type = T.any})
@@ -1910,107 +2044,23 @@ export function install(c: state.Checker): state.StatHandlers
         -- is caught the ordinary way, as a value that does not fit `never`.
         local noreturn = c.alwaysRaises(S.field(view, body, "body"))
             and not c.returnsSomewhere(S.field(view, body, "body"))
-        local predicate
-        local first = S.field(view, body, "rets") and S.field(view, body, "rets")[1]
-        if first and S.kind(view, first) == "tpredicate" then
-            local want = S.field(view, first, "param").text
-            local at
-            for j, p in ipairs(S.field(view, body, "params") or {}) do
-                if S.field(view, p, "name") and S.field(view, p, "name").text == want then
-                    at = j
-                end
-            end
-            if not at then
-                c.diag("NUPP2109", first, ("%s names no parameter of this " .. "function"):format(want))
-            else
-                local target = c.resolveType(S.field(view, first, "type"))
-                if not (isA(target, params[at]) or params[at] == T.any) then
-                    c.diag(
-                        "NUPP2110",
-                        first,
-                        ("%s cannot be a %s, so this " .. "predicate can never hold"):format(want, T.tostring(target))
-                    )
-                else
-                    predicate = {param = at, type = target}
-                end
-            end
-        end
+        local predicate = writtenPredicate(body, params, true)
         local borrowsParam, borrowsSelf, borrowsParams, borrowsResult
-        if elidedSelfBorrow then
-            borrowsSelf = true
-        end
-        -- The relation states the result it is about, the way an owning or preserving
-        -- result does. A generic for wants its state in the second slot, so the clause
-        -- has to be readable anywhere a result can be written.
-        local borrowClause
-        for result, ret in ipairs(S.field(view, body, "rets") or {}) do
-            if S.kind(view, ret) == "tborrows" then
-                if borrowClause then
-                    if not sharedBorrow then
-                        c.diag("NUPP2621", ret, "multiple borrowed results must all name the same sources")
-                    end
-                else
-                    borrowClause, borrowsResult = ret as cst.Tborrows, result
-                end
-            end
-        end
-        if declaredBorrow then
-            borrowClause, borrowsResult = declaredBorrow, declaredBorrowResult
-        end
-        if borrowClause then
-            borrowsParams = {}
-            for _, sourceToken in ipairs(
-                S.field(view, borrowClause, "params") or {S.field(view, borrowClause, "param")}
-            ) do
-                local want = sourceToken.text
-                local found
-                -- `self` is bound implicitly by a method, and is the receiver at the
-                -- call site rather than one of the declared parameters.
-                if want == "self" and selfType then
-                    borrowsSelf = true
-                    found = true
-                else
-                    for j, name in ipairs(S.items(view, paramNames)) do
-                        if name == want then
-                            found = j
-                        end
-                    end
-                end
-                if not found then
-                    c.diag("NUPP2109", sourceToken, ("%s names no parameter of this function"):format(want))
-                elseif type(found) == "number" and paramModes[found] == "takes" then
-                    c.diag(
-                        "NUPP2618",
-                        sourceToken,
-                        ("%s is consumed by this function, so its result " .. "cannot borrow from it"):format(want)
-                    )
-                elseif type(found) == "number" then
-                    borrowsParams[#borrowsParams + 1] = found
-                end
-            end
-            if #borrowsParams == 1 then
-                borrowsParam, borrowsParams = borrowsParams[1], nil
-            end
-        end
-        -- An owning result that borrows keeps its owned type: it still has to be
-        -- discharged, and the borrow it holds is tracked on the value rather than in
-        -- the type, the way a lexical borrow is.
-        local borrowedSlot = borrowsResult or 1
-        if borrowsParam or borrowsSelf or borrowsParams then
-            local first = sharedBorrow and 1 or borrowedSlot
-            local last = sharedBorrow and #rets or borrowedSlot
-            for slot = first, last do
-                if rets[slot] and rets[slot].tag ~= "affine" then
-                    rets[slot] = T.borrowed(rawType(rets[slot]))
-                end
-            end
-        end
-        if sharedBorrow then
-            borrowsResult = 0
-        end
-        if S.field(view, body, "returnPack") and not retPack.alternatives then
-            retPack = T.pack(rets, S.field(view, retPack, "tail"), retPack.modes)
-        end
+        borrowsParam, borrowsSelf, borrowsParams, borrowsResult, retPack = writtenBorrows(
+            body,
+            selfType ~= nil,
+            paramNames,
+            paramModes,
+            rets,
+            retPack,
+            {
+                clause = declaredBorrow,
+                result = declaredBorrowResult,
+                shared = sharedBorrow,
+                elided = elidedSelfBorrow,
+                report = true,
+            }
+        )
 
         local preservesResults, explicitPreserves = preservationResults(
             body,
@@ -2108,20 +2158,18 @@ export function install(c: state.Checker): state.StatHandlers
             )
         end
         if selfType then
-            params[1] = receiverContract(c, body, selfType, explicitSelf)
-            local mode = "plain"
+            receiverContract(c, body, selfType, explicitSelf)
             if explicitSelf then
-                mode = inferredModes[1] or "borrows"
+                local mode = inferredModes[1] or "borrows"
                 if not declaredModes[1] and mode ~= "takes" and not pointerShaped(selfType) then
                     mode = "plain"
                 end
                 body.receiverMode = mode
             end
-            modes[1] = mode
-            paramNames[1] = "self"
         end
         local varargType = nil
         local paramPackTail = nil
+        local varargMode: any = nil
         local vararg = body and body.varargs or false
         for sourceIndex, p in ipairs(body and S.field(view, body, "params") or {}) do
             if p == explicitSelf then
@@ -2156,6 +2204,7 @@ export function install(c: state.Checker): state.StatHandlers
             else
                 -- `...` and `...rest`, with or without an element annotation
                 vararg = true
+                varargMode = S.field(view, p, "modeTok") and S.field(view, p, "modeTok").text or nil
                 if S.field(view, p, "type") then
                     if S.kind(view, S.field(view, p, "type")) == "tpack" then
                         local pack = c.resolvePack(S.field(view, p, "type"))
@@ -2169,7 +2218,11 @@ export function install(c: state.Checker): state.StatHandlers
         local paramPack = T.pack(
             params,
             paramPackTail
-            or (vararg and {kind = varargType and "homogeneous" or "unknown", type = varargType or T.any} or nil),
+            or (
+                vararg
+                and {kind = varargType and "homogeneous" or "unknown", type = varargType or T.any, mode = varargMode}
+                or nil
+            ),
             modes
         )
         local retPack = body and S.field(view, body, "returnPack") and c.resolvePack(S.field(view, body, "returnPack"))
@@ -2178,7 +2231,13 @@ export function install(c: state.Checker): state.StatHandlers
         -- terminal a result inherits has to be settled here too. Otherwise a caller
         -- reached through the published signature and one reached after the body was
         -- checked would disagree about the same declaration.
-        local rets = body and S.field(view, body, "returnPack") and retPack.head or {T.any}
+        local rets: any = {T.any}
+        if body and S.field(view, body, "returnPack") then
+            rets = {}
+            for j, ret in ipairs(T.pack(retPack.head, nil).head) do
+                rets[j] = ret
+            end
+        end
         local yieldPack = body and S.field(view, body, "yieldPack") and c.resolvePack(S.field(view, body, "yieldPack"))
             or nil
         local resumePack = body
@@ -2186,39 +2245,28 @@ export function install(c: state.Checker): state.StatHandlers
             and c.resolvePack(S.field(view, body, "resumePack"))
             or nil
         const equalities = typeEqualities.resolve(c, body and S.field(view, body, "equalities") or nil)
+        const predicate = writtenPredicate(body, params, false)
         c.popScope()
 
-        -- A result tied to a parameter is tied to it for a call reached before the
-        -- body is checked too: without the relation here, that call's result would
-        -- outlive what it borrows.
-        local shared = S.field(view, retPack, "tail") == nil
-            and not retPack.alternatives
-            and borrowResults.shared(view, body and S.field(view, body, "rets"))
-        local borrowed, borrowsSelf, borrowsResult = declaredBorrows(
-            body or {},
+        const elided = elidesSelfBorrow(body, selfType ~= nil, rets[1])
+        if elided then
+            rets[1] = rawType(rets[1])
+        end
+        local borrowsParam, borrowsSelf, borrowsParams, borrowsResult
+        borrowsParam, borrowsSelf, borrowsParams, borrowsResult, retPack = writtenBorrows(
+            body,
+            selfType ~= nil,
             paramNames,
             modes,
-            selfType ~= nil,
-            shared
+            rets,
+            retPack,
+            {
+                shared = S.field(view, retPack, "tail") == nil
+                and not retPack.alternatives
+                and borrowResults.shared(view, S.field(view, body, "rets")),
+                elided = elided,
+            }
         )
-        if #borrowed == 0 and not borrowsSelf and selfType ~= nil and rets[1] and rets[1].tag == "borrowed" then
-            -- A method's borrowed result with no source named borrows its receiver.
-            borrowsSelf = true
-        end
-        if #borrowed > 0 or borrowsSelf then
-            local first, last = borrowsResult or 1, borrowsResult or 1
-            if borrowsResult == 0 then
-                first, last = 1, #rets
-            end
-            const tied: {Type} = {}
-            for slot, ret in ipairs(rets) do
-                tied[slot] = slot >= first and slot <= last and ret.tag ~= "affine" and T.borrowed(rawType(ret)) or ret
-            end
-            rets = tied
-            if not retPack.alternatives then
-                retPack = T.pack(rets, S.field(view, retPack, "tail"), retPack.modes)
-            end
-        end
 
         local preservesResults, explicitPreserves = preservationResults(
             body,
@@ -2235,12 +2283,12 @@ export function install(c: state.Checker): state.StatHandlers
             rets,
             vararg,
             modes,
-            nil,
+            predicate,
             typeParams,
             typeBounds,
-            #borrowed == 1 and borrowed[1] or nil,
-            borrowsSelf or nil,
-            #borrowed > 1 and borrowed or nil,
+            borrowsParam,
+            borrowsSelf,
+            borrowsParams,
             nil,
             varargType,
             false,
@@ -2262,6 +2310,13 @@ export function install(c: state.Checker): state.StatHandlers
             borrowsResult,
             equalities
         )
+        if selfType then
+            -- The receiver joins the way it joins a checked method, so both name the
+            -- same sources and the same parameters.
+            declared = require(
+                "nupp.compiler.types.generics"
+            ).addSelf(declared, body.receiverContractType or selfType, body.receiverMode)
+        end
         if body.foreignOverloads and #body.foreignOverloads > 0 then
             local members = {declared}
             for _, overload in ipairs(S.items(view, body.foreignOverloads)) do
@@ -2276,9 +2331,9 @@ export function install(c: state.Checker): state.StatHandlers
     -- A function annotated `@nosuspend` promises it through its type as well, so it
     -- fits a `@nosuspend function(...)` slot wherever it is passed. One annotated
     -- `@unsafe` carries that too, so every call to it needs `@unsafe`.
-    local checkFuncbodyUndeclared = c.checkFuncbody
-    c.checkFuncbody = function(body, selfType)
-        local ft = checkFuncbodyUndeclared(body, selfType)
+    -- The signature published ahead of the body says the same, so a call written above
+    -- the declaration is held to it too.
+    local function promised(body: any, ft: Type): Type
         if body and (body as any).declaredNoSuspend then
             ft = T.withYields(ft, false)
         end
@@ -2287,6 +2342,16 @@ export function install(c: state.Checker): state.StatHandlers
         end
 
         return ft
+    end
+
+    local checkFuncbodyUndeclared = c.checkFuncbody
+    c.checkFuncbody = function(body, selfType)
+        return promised(body, checkFuncbodyUndeclared(body, selfType))
+    end
+
+    local signatureUndeclared = c.signatureOf
+    c.signatureOf = function(body, selfType)
+        return promised(body, signatureUndeclared(body, selfType))
     end
 
     c.apply.checkFuncbodyExpected = function(body, expected)
@@ -2342,6 +2407,7 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         local diagnosticsBefore = #c.diags
+        body.publishedBy = stat.exported == true
         local ft = c.checkFuncbody(body)
         local checkedBody: any = body
         local borrowed = checkedBody.borrowCaptures or {}
@@ -2499,6 +2565,7 @@ export function install(c: state.Checker): state.StatHandlers
             c.nosuspend.region({body = (body as cst.Funcbody).body})
             c.noSuspendDepth = c.noSuspendDepth + 1
         end
+        body.publishedBy = owner or stat.exported == true or ownerKey == c.moduleLocal
         local ft = c.checkFuncbody(body, selfType)
         if noSuspendContract then
             c.noSuspendDepth = c.noSuspendDepth - 1

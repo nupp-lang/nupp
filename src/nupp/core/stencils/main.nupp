@@ -1,0 +1,30 @@
+module nupp.core.stencils.main
+
+-- Writes the stencil tables with the pinned clang: `nupp task stencils`, or
+-- `nupp run` this file from the repository root.
+
+local fs = require("nupp.compiler.fs")
+local stencils = require("nupp.core.stencils")
+
+const ROOT = "."
+
+local clang, problem = stencils.findClang(ROOT)
+if clang == nil then
+    io.stderr:write(tostring(problem) .. "\n")
+    os.exit(1)
+end
+local sources = stencils.sources(stencils.runtime(ROOT))
+for _, machine in ipairs(stencils.MACHINES) do
+    local contents = stencils.build(ROOT, clang as string, machine, sources)
+    local path = stencils.tablePath(machine)
+    local wrote, why = fs.writeFileIfChanged(path, stencils.moduleText(contents))
+    if not wrote then
+        io.stderr:write(tostring(why) .. "\n")
+        os.exit(1)
+    end
+    local falls = 0
+    for _, stencil in ipairs(contents.stencils) do
+        falls += stencil.falls and 1 or 0
+    end
+    print(("%s: %d stencils, %d fall through"):format(path, #contents.stencils, falls))
+end

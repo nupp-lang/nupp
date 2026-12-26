@@ -1,0 +1,476 @@
+@!internal
+
+module nupp.runtime.stringhelpers
+
+--[[
+The plain-text string helpers, `string.index` to `string.fromcodes`, which
+`nupp.runtime.libraryvalues` puts in the `string` table and so on every string.
+
+They are written over the calls every compiler lowers as the core's own,
+`string.find` with plain text among them, so a program the pinned seed builds
+has them too. Every position is a byte counted from 1: an edition 2 caller's
+are moved by the checker (`nupp.compiler.check.editionindex`).
+]]
+
+-- The bytes of ASCII white space, and the leads of the rest of Unicode's
+-- White_Space.
+const SPACE = 0x20
+const TAB = 0x09
+const CARRIAGE_RETURN = 0x0d
+const LEAD_C2 = 0xc2
+const LEAD_E1 = 0xe1
+const LEAD_E2 = 0xe2
+const LEAD_E3 = 0xe3
+const NEXT_LINE = 0x85
+const NO_BREAK = 0xa0
+const OGHAM_SECOND = 0x9a
+const CONTINUATION_81 = 0x81
+const EN_QUAD_LAST = 0x8a
+const LINE_SEPARATOR = 0xa8
+const PARAGRAPH_SEPARATOR = 0xa9
+const NARROW_NO_BREAK = 0xaf
+const MATHEMATICAL_SPACE = 0x9f
+-- UTF-8's continuation bytes and the leads of each sequence length.
+const ASCII_END = 0x80
+const CONTINUATION_LOW = 0x80
+const CONTINUATION_HIGH = 0xbf
+const TWO_LEAD = 0xc2
+const THREE_LEAD = 0xe0
+const FOUR_LEAD = 0xf0
+const LEAD_END = 0xf5
+const SURROGATE_LEAD = 0xed
+const LAST_LEAD = 0xf4
+const THREE_LOW = 0xa0
+const SURROGATE_HIGH = 0x9f
+const FOUR_LOW = 0x90
+const FOUR_HIGH = 0x8f
+const TWO_PREFIX = 0xc0
+const THREE_PREFIX = 0xe0
+const FOUR_PREFIX = 0xf0
+const SCALAR_LIMIT = 0x110000
+const SURROGATE_FIRST = 0xd800
+const SURROGATE_LAST = 0xdfff
+const CONTINUATION = 0x40
+const TWO_LIMIT = 0x800
+const THREE_LIMIT = 0x10000
+
+-- A start offset as string.sub reads one: negative counts from the end.
+local function startat(init: integer, length: integer): integer
+    if init > 0 then
+        return init
+    elseif init == 0 or init < -length then
+        return 1
+    end
+
+    return length + init + 1
+end
+
+local function present(s: string, x: string, at: integer): boolean
+    for k = 1, #x do
+        if string.byte(s, at + k - 1) ~= string.byte(x, k) then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function refuse(position: integer, name: string, detail: string): never
+    error("bad argument #" .. tostring(position) .. " to '" .. name .. "' (" .. detail .. ")", 3)
+end
+
+export function index(s: string, x: string, init: integer?): integer?
+    local length = #s
+    local from = startat(init ?? 1, length)
+    if from > length + 1 then
+        return nil
+    end
+    if #x == 0 then
+        return from
+    end
+    local at = string.find(s, x, from, true)
+
+    return at
+end
+
+export function rindex(s: string, x: string, init: integer?): integer?
+    local length = #s
+    local last = startat(init ?? length + 1, length)
+    if last > length + 1 then
+        last = length + 1
+    end
+    if #x == 0 then
+        return last
+    end
+    if last > length - #x + 1 then
+        last = length - #x + 1
+    end
+    for at = last, 1, -1 do
+        if present(s, x, at) then
+            return at
+        end
+    end
+
+    return nil
+end
+
+export function has(s: string, x: string): boolean
+    return index(s, x) ~= nil
+end
+
+export function startswith(s: string, x: string): boolean
+    return #x <= #s and present(s, x, 1)
+end
+
+export function endswith(s: string, x: string): boolean
+    return #x <= #s and present(s, x, #s - #x + 1)
+end
+
+export function cutprefix(s: string, x: string): (string, boolean)
+    if startswith(s, x) then
+        return string.sub(s, #x + 1), true
+    end
+
+    return s, false
+end
+
+export function cutsuffix(s: string, x: string): (string, boolean)
+    if endswith(s, x) then
+        return string.sub(s, 1, #s - #x), true
+    end
+
+    return s, false
+end
+
+export function replace(s: string, old: string, replacement: string, n: integer?): (string, integer)
+    if #old == 0 then
+        refuse(2, "replace", "empty search string")
+    end
+    if n ~= nil and n < 0 then
+        refuse(4, "replace", "value out of range")
+    end
+    local parts: {string} = {}
+    local count: integer = 0
+    local cursor: integer = 1
+    local found: integer? = nil
+    if n ~= 0 then
+        found = index(s, old)
+    end
+    while found ~= nil do
+        parts[#parts + 1] = string.sub(s, cursor, found - 1)
+        parts[#parts + 1] = replacement
+        count += 1
+        cursor = found + #old
+        if count == n then
+            break
+        end
+        found = index(s, old, cursor)
+    end
+    if count == 0 then
+        return s, 0
+    end
+    parts[#parts + 1] = string.sub(s, cursor)
+
+    return table.concat(parts), count
+end
+
+export function split(s: string, sep: string, n: integer?): {string}
+    if #sep == 0 then
+        refuse(2, "split", "empty separator")
+    end
+    if n ~= nil and n < 1 then
+        refuse(3, "split", "value out of range")
+    end
+    local pieces: {string} = {}
+    local cursor: integer = 1
+    while #pieces + 1 ~= n do
+        local found = index(s, sep, cursor)
+        if found == nil then
+            break
+        end
+        pieces[#pieces + 1] = string.sub(s, cursor, found - 1)
+        cursor = found + #sep
+    end
+    pieces[#pieces + 1] = string.sub(s, cursor)
+
+    return pieces
+end
+
+export function count(s: string, x: string): integer
+    if #x == 0 then
+        refuse(2, "count", "empty search string")
+    end
+    local n: integer = 0
+    local found = index(s, x)
+    while found ~= nil do
+        n += 1
+        found = index(s, x, found + #x)
+    end
+
+    return n
+end
+
+-- The width of the white space scalar at byte `at` of `s`, or 0.
+local function spacewidth(s: string, at: integer): integer
+    local c = string.byte(s, at)
+    if c == SPACE or c >= TAB and c <= CARRIAGE_RETURN then
+        return 1
+    end
+    if c < ASCII_END or at + 1 > #s then
+        return 0
+    end
+    local d = string.byte(s, at + 1)
+    if c == LEAD_C2 then
+        return (d == NEXT_LINE or d == NO_BREAK) and 2 or 0
+    end
+    if at + 2 > #s then
+        return 0
+    end
+    local e = string.byte(s, at + 2)
+    local wide = c == LEAD_E1 and d == OGHAM_SECOND and e == CONTINUATION_LOW
+        or c == LEAD_E2
+        and d == CONTINUATION_LOW
+        and (
+            e >= CONTINUATION_LOW and e <= EN_QUAD_LAST
+            or e == LINE_SEPARATOR
+            or e == PARAGRAPH_SEPARATOR
+            or e == NARROW_NO_BREAK
+        )
+        or c == LEAD_E2 and d == CONTINUATION_81 and e == MATHEMATICAL_SPACE
+        or c == LEAD_E3 and d == CONTINUATION_LOW and e == CONTINUATION_LOW
+
+    return wide and 3 or 0
+end
+
+-- The width of the white space scalar ending at byte `finish`, after
+-- `first`, or 0.
+local function spacebefore(s: string, first: integer, finish: integer): integer
+    for width = 1, 3 do
+        if finish - width + 1 >= first and spacewidth(s, finish - width + 1) == width then
+            return width
+        end
+    end
+
+    return 0
+end
+
+export function fields(s: string): {string}
+    local pieces: {string} = {}
+    local cursor: integer = 1
+    while cursor <= #s do
+        local width = spacewidth(s, cursor)
+        if width ~= 0 then
+            cursor += width
+        else
+            local first = cursor
+            while cursor <= #s and spacewidth(s, cursor) == 0 do
+                cursor += 1
+            end
+            pieces[#pieces + 1] = string.sub(s, first, cursor - 1)
+        end
+    end
+
+    return pieces
+end
+
+local function continues(s: string, at: integer, low: integer, high: integer): boolean
+    local c = string.byte(s, at)
+
+    return c ~= nil and c >= low and c <= high
+end
+
+-- The unit at byte `at` of `s`: the scalar a valid UTF-8 sequence there
+-- spells and its width, or a byte that starts none, negated, and 1.
+local function decode(s: string, at: integer): (integer, integer)
+    local c = string.byte(s, at)
+    if c < ASCII_END then
+        return c, 1
+    end
+    if c < TWO_LEAD or c >= LEAD_END then
+        return -c, 1
+    end
+    if c < THREE_LEAD then
+        if not continues(s, at + 1, CONTINUATION_LOW, CONTINUATION_HIGH) then
+            return -c, 1
+        end
+
+        return (c - TWO_PREFIX) * CONTINUATION + string.byte(s, at + 1) - CONTINUATION_LOW, 2
+    end
+    local low: integer, high: integer = CONTINUATION_LOW, CONTINUATION_HIGH
+    if c == THREE_LEAD then
+        low = THREE_LOW
+    elseif c == SURROGATE_LEAD then
+        high = SURROGATE_HIGH
+    elseif c == FOUR_LEAD then
+        low = FOUR_LOW
+    elseif c == LAST_LEAD then
+        high = FOUR_HIGH
+    end
+    if c < FOUR_LEAD then
+        if not continues(s, at + 1, low, high) or not continues(s, at + 2, CONTINUATION_LOW, CONTINUATION_HIGH) then
+            return -c, 1
+        end
+        local d, e = string.byte(s, at + 1, at + 2)
+
+        return ((c - THREE_PREFIX) * CONTINUATION + d - CONTINUATION_LOW) * CONTINUATION + e - CONTINUATION_LOW, 3
+    end
+    if not continues(s, at + 1, low, high)
+        or not continues(s, at + 2, CONTINUATION_LOW, CONTINUATION_HIGH)
+        or not continues(s, at + 3, CONTINUATION_LOW, CONTINUATION_HIGH)
+    then
+        return -c, 1
+    end
+    local d, e, f = string.byte(s, at + 1, at + 3)
+
+    return (
+        ((c - FOUR_PREFIX) * CONTINUATION + d - CONTINUATION_LOW) * CONTINUATION + e - CONTINUATION_LOW
+    ) * CONTINUATION + f - CONTINUATION_LOW, 4
+end
+
+--- Each unit's position and scalar, a byte that starts no valid UTF-8 sequence
+--- negated.
+export function codes(s: string, init: integer?): function(): ((integer, integer) | (nil))
+    local cursor: integer = startat(init ?? 1, #s)
+    return function(): ((integer, integer) | (nil))
+        local at = cursor
+        if at > #s then
+            return nil
+        end
+        local scalar, width = decode(s, at)
+        cursor = at + width
+
+        return at, scalar
+    end
+end
+
+--- Each line up to a "\n", less one "\r" before it; a final "\n" ends the last
+--- line rather than starting an empty one.
+export function lines(s: string): function(): string?
+    local cursor: integer = 1
+    return function(): string?
+        local length = #s
+        if cursor > length then
+            return nil
+        end
+        local first = cursor
+        local last: integer = length
+        local found = index(s, "\n", first)
+        if found ~= nil then
+            last = found - 1
+            cursor = found + 1
+        else
+            cursor = length + 1
+        end
+        if last >= first and string.byte(s, last) == CARRIAGE_RETURN then
+            last -= 1
+        end
+
+        return string.sub(s, first, last)
+    end
+end
+
+-- The unit ending at byte `finish` of `s`, after `first`, and its width.
+local function decodebefore(s: string, first: integer, finish: integer): (integer, integer)
+    local back: integer = finish
+    while back > first and finish - back < 3 and continues(s, back, CONTINUATION_LOW, CONTINUATION_HIGH) do
+        back -= 1
+    end
+    local code, width = decode(s, back)
+    if back + width - 1 == finish then
+        return code, width
+    end
+
+    return decode(s, finish)
+end
+
+-- Whether the units of `chars` include `code`.
+local function holds(chars: string, code: integer): boolean
+    local at: integer = 1
+    while at <= #chars do
+        local other, width = decode(chars, at)
+        if other == code then
+            return true
+        end
+        at += width
+    end
+
+    return false
+end
+
+local function trimmed(s: string, chars: string?, front: boolean, back: boolean): string
+    local first: integer, finish: integer = 1, #s
+    while front and first <= finish do
+        local width: integer = 0
+        if chars == nil then
+            width = spacewidth(s, first)
+        else
+            local code, size = decode(s, first)
+            width = holds(chars, code) and size or 0
+        end
+        if width == 0 then
+            break
+        end
+        first += width
+    end
+    while back and finish >= first do
+        local width: integer = 0
+        if chars == nil then
+            width = spacebefore(s, first, finish)
+        else
+            local code, size = decodebefore(s, first, finish)
+            width = holds(chars, code) and size or 0
+        end
+        if width == 0 then
+            break
+        end
+        finish -= width
+    end
+
+    return string.sub(s, first, finish)
+end
+
+export function trim(s: string, chars: string?): string
+    return trimmed(s, chars, true, true)
+end
+
+export function trimstart(s: string, chars: string?): string
+    return trimmed(s, chars, true, false)
+end
+
+export function trimend(s: string, chars: string?): string
+    return trimmed(s, chars, false, true)
+end
+
+-- One scalar as UTF-8.
+local function encode(code: integer): string
+    if code < 0 or code >= SCALAR_LIMIT or code >= SURROGATE_FIRST and code <= SURROGATE_LAST then
+        refuse(1, "fromcodes", "not a Unicode scalar value")
+    end
+    if code < ASCII_END then
+        return string.char(code)
+    elseif code < TWO_LIMIT then
+        return string.char(TWO_PREFIX + code // CONTINUATION, CONTINUATION_LOW + code % CONTINUATION)
+    elseif code < THREE_LIMIT then
+        return string.char(
+            THREE_PREFIX + code // (CONTINUATION * CONTINUATION),
+            CONTINUATION_LOW + code // CONTINUATION % CONTINUATION,
+            CONTINUATION_LOW + code % CONTINUATION
+        )
+    end
+
+    return string.char(
+        FOUR_PREFIX + code // (CONTINUATION * CONTINUATION * CONTINUATION),
+        CONTINUATION_LOW + code // (CONTINUATION * CONTINUATION) % CONTINUATION,
+        CONTINUATION_LOW + code // CONTINUATION % CONTINUATION,
+        CONTINUATION_LOW + code % CONTINUATION
+    )
+end
+
+export function fromcodes(...: integer): string
+    local parts: {string} = {}
+    for at = 1, select("#", ...) do
+        parts[at] = encode((select(at, ...)))
+    end
+
+    return table.concat(parts)
+end

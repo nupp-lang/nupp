@@ -1,0 +1,856 @@
+module nupp.core.optimize.builder
+
+--[[
+What a handler's builder runs on: the graph under construction, with each
+frame slot a variable. The generated builders (nupp.core.optimize.builders,
+written by nupp.build.declarations) call this module's operations, one for each
+dynamic operation of their handler, and nupp.core.optimize.construct walks a
+function's bytecode calling them.
+
+SSA construction is on demand (Braun et al.): a read of a variable a block does
+not define becomes a parameter of the block, whose argument is read from each
+block that reaches it. Blocks are closed, so a value another block defines is
+carried the same way, as a variable of its own.
+
+The frame is written only where something may read it. A slot write is a
+definition, and every runtime call is a point the frame must be current at:
+`finish` stores there each slot written since the last such point on any path.
+A call that may write the frame, or move it, ends its block, and the next one
+reads slots from the frame again.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+--- A runtime function a handler calls. Its effect is `pure`; `safepoint`, which
+--- may collect and so reads the frame; `read`, which reads state no slot holds;
+--- or `opaque`, which may also write the frame.
+export type Runtime = {
+    module: string,
+    name: string,
+    params: {string},
+    result: string,
+    effect: string
+}
+
+--- The operands of a function's instructions, each a column by instruction:
+--- the bytes `a`, `b` and `c`, the signed 32 bits `d` and the 64 bits `w`.
+export type Operands = {
+    a: {integer},
+    b: {integer},
+    c: {integer},
+    d: {integer},
+    w: {integer}
+}
+
+--- What is assumed of the variables where the walk stands: a fact by variable.
+export type Facts = {[integer]: string}
+
+-- A point the frame must be current at: the block, the instruction it comes
+-- before (0 for the terminator), and the slots written in the block since the
+-- point before it. `first` is whether the block has no earlier one, so slots
+-- written ahead of the block are stored here too.
+local type Flush = {
+    block: integer,
+    before: integer,
+    written: {[integer]: integer},
+    first: boolean
+}
+
+export type Builder = {
+    graph: Graph,
+    operands: Operands,
+
+    --- The block being filled, 0 once it has ended.
+    current: integer,
+
+    --- The instruction being built, for source positions.
+    position: integer,
+
+    --- What is assumed here, never changed in place.
+    facts: Facts,
+
+    --- Continues at the instruction at byte `pc` (nupp.core.optimize.construct).
+    goTo: function(integer): nil,
+
+    -- Per block: each variable's last value, its value on entry, the edges
+    -- that reach it and the blocks they leave, whether every one is known,
+    -- and whether its slots are read from the frame.
+    definitions: {{[integer]: integer}},
+    entries: {{[integer]: integer}},
+    incoming: {{integer}},
+    sources: {{integer}},
+    closed: {boolean},
+    reloads: {boolean},
+
+    -- Per block, the variables of its parameters, in order.
+    carriers: {{integer}},
+
+    -- Each temporary variable's kind.
+    temporaries: {[integer]: string},
+    temporaryCount: integer,
+
+    flushes: {Flush},
+
+    -- Per block: the slots written since its last flush, and whether it has one.
+    written: {{[integer]: integer}},
+    flushed: {boolean},
+
+    -- Per block, the constants made in it by kind and value.
+    constants: {{[string]: integer}}
+}
+
+--- The bytes of one instruction.
+export const INSTRUCTION_BYTES = 16
+
+--- What the handler ABI passes, by position: the graph's parameters.
+export const ABI: {string} = {"voidptr", "voidptr", "voidptr", "voidptr", "voidptr", "voidptr"}
+
+-- A variable is a number: four times a slot plus its class, or for the last
+-- class four times a number of what else is carried: an ABI argument, then the
+-- temporaries, then every value of the graph.
+const VALUE_SLOT = 0
+const INTEGER_SLOT = 1
+const FLOAT_SLOT = 2
+const OTHER = 3
+const CLASSES = 4
+
+const REGS = 2
+const INTS = 3
+const FLOATS = 4
+const CTX = 5
+const FRAME = 6
+const FIRST_TEMPORARY = 8
+const FIRST_VALUE = 0x100000
+
+-- The kind of each slot class's variables, and the ABI argument its window
+-- starts at.
+const SLOT_KINDS: {[integer]: string} = {[VALUE_SLOT] = "value", [INTEGER_SLOT] = "int64", [FLOAT_SLOT] = "float64"}
+const SLOT_BASES: {[integer]: integer} = {[VALUE_SLOT] = REGS, [INTEGER_SLOT] = INTS, [FLOAT_SLOT] = FLOATS}
+
+--- The variable of value slot `slot`.
+export function valueSlot(slot: integer): integer
+    return slot * CLASSES + VALUE_SLOT
+end
+
+--- The variable of integer slot `slot`.
+export function integerSlot(slot: integer): integer
+    return slot * CLASSES + INTEGER_SLOT
+end
+
+--- The variable of float slot `slot`.
+export function floatSlot(slot: integer): integer
+    return slot * CLASSES + FLOAT_SLOT
+end
+
+local function other(number: integer): integer
+    return number * CLASSES + OTHER
+end
+
+local function isSlot(variable: integer): boolean
+    return variable % CLASSES ~= OTHER
+end
+
+-- The kind of the values variable `variable` holds.
+local function kindOf(b: Builder, variable: integer): string
+    if isSlot(variable) then
+        return SLOT_KINDS[variable % CLASSES] as string
+    end
+    local number = variable // CLASSES
+    if number >= FIRST_VALUE then
+        return b.graph.kinds[number - FIRST_VALUE]
+    elseif number >= FIRST_TEMPORARY then
+        return b.temporaries[variable] as string
+    end
+
+    return "voidptr"
+end
+
+--- A builder over a new graph, whose first block is entered as a handler is.
+export function new(operands: Operands, goTo: function(integer): nil): Builder
+    return {
+        graph = flat.new(ABI, "uint64"),
+        operands = operands,
+        current = 0,
+        position = 0,
+        facts = {},
+        goTo = goTo,
+        definitions = {},
+        entries = {},
+        incoming = {},
+        sources = {},
+        closed = {},
+        reloads = {},
+        carriers = {},
+        temporaries = {},
+        temporaryCount = 0,
+        flushes = {},
+        written = {},
+        flushed = {},
+        constants = {}
+    }
+end
+
+--- A new block, which nothing reaches yet.
+export function newBlock(b: Builder): integer
+    local at = flat.block(b.graph)
+    b.definitions[at], b.entries[at], b.constants[at] = {}, {}, {}
+    b.incoming[at], b.sources[at], b.carriers[at] = {}, {}, {}
+    b.closed[at], b.reloads[at], b.flushed[at] = false, false, false
+    b.written[at] = {}
+
+    return at
+end
+
+--- Fills block `at` from here on.
+export function enter(b: Builder, at: integer): nil
+    b.current = at
+end
+
+-- Notes that edge `edge` of block `from` reaches block `at`.
+local function reached(b: Builder, at: integer, from: integer, edge: integer): nil
+    if b.closed[at] then
+        error("graph builder: a closed block is reached again", 0)
+    end
+    b.incoming[at][#b.incoming[at] + 1] = edge
+    b.sources[at][#b.sources[at] + 1] = from
+end
+
+--- Ends the current block with terminator `name`.
+export function terminate(b: Builder, name: string, values: {any}, targets: {integer}): nil
+    local from = b.current
+    flat.terminate(b.graph, from, name, values, targets, b.position)
+    for index, target in ipairs(targets) do
+        reached(b, target, from, flat.edgeOf(b.graph, from, index))
+    end
+    b.current = 0
+end
+
+---------------------------------------------------------------------------
+-- Variables
+---------------------------------------------------------------------------
+
+local exitValue: function(Builder, integer, integer): integer
+
+-- Passes parameter `index` of closed block `at` its value on every edge. The
+-- places are already there, since reading one may add another parameter.
+local function pass(b: Builder, at: integer, index: integer): nil
+    local variable = b.carriers[at][index]
+    for place, edge in ipairs(b.incoming[at]) do
+        flat.setCarried(b.graph, edge, index, exitValue(b, b.sources[at][place], variable))
+    end
+end
+
+-- The value of `variable` on entry to block `at`.
+local function entryValue(b: Builder, at: integer, variable: integer): integer
+    local entries = b.entries[at]
+    local known = entries[variable]
+    if known ~= nil then
+        return known as integer
+    end
+    local g = b.graph
+    if b.reloads[at] and isSlot(variable) then
+        local base = entryValue(b, at, other(SLOT_BASES[variable % CLASSES] as integer))
+        local loaded = flat.prepend(g, at, "SlotLoad", kindOf(b, variable), b.position, base, variable // CLASSES)
+        entries[variable] = g.results[loaded]
+
+        return g.results[loaded]
+    end
+    if b.closed[at] and #b.incoming[at] == 0 then
+        error(("graph builder: block %d reads variable %d, which nothing defines"):format(at, variable), 0)
+    end
+    local id = flat.parameter(g, at, kindOf(b, variable))
+    entries[variable] = id
+    local carriers = b.carriers[at]
+    carriers[#carriers + 1] = variable
+    if b.closed[at] then
+        for _, edge in ipairs(b.incoming[at]) do
+            flat.carry(g, edge, 0)
+        end
+        pass(b, at, #carriers)
+    end
+
+    return id
+end
+
+exitValue = function(b: Builder, at: integer, variable: integer): integer
+    local defined = b.definitions[at][variable]
+    if defined ~= nil then
+        return defined as integer
+    end
+    -- A value is its own variable, defined where it stands.
+    local number = variable // CLASSES
+    if number >= FIRST_VALUE and not isSlot(variable) and b.graph.homes[number - FIRST_VALUE] == at then
+        return number - FIRST_VALUE
+    end
+
+    return entryValue(b, at, variable)
+end
+
+--- Says that every edge to block `at` is known, and passes each its arguments.
+export function seal(b: Builder, at: integer): nil
+    b.closed[at] = true
+    local count = #b.carriers[at]
+    for _, edge in ipairs(b.incoming[at]) do
+        for _ = 1, count do
+            flat.carry(b.graph, edge, 0)
+        end
+    end
+    for index = 1, count do
+        pass(b, at, index)
+    end
+end
+
+--- `id` as the current block reads it.
+export function use(b: Builder, id: integer): integer
+    local home = b.graph.homes[id]
+    if home == 0 or home == b.current then
+        return id
+    end
+
+    return exitValue(b, b.current, other(FIRST_VALUE + id))
+end
+
+--- The value variable `variable` holds here.
+export function read(b: Builder, variable: integer): integer
+    return exitValue(b, b.current, variable)
+end
+
+-- `facts` without what `lost` says is no longer known.
+local function without(facts: Facts, lost: function(integer): boolean): Facts
+    local kept: Facts = {}
+    local dropped = false
+    for variable, fact in pairs(facts) do
+        if lost(variable) then
+            dropped = true
+        else
+            kept[variable] = fact
+        end
+    end
+
+    return dropped and kept or facts
+end
+
+--- Sets variable `variable` to `id`, and forgets what was assumed of it.
+export function write(b: Builder, variable: integer, id: integer): nil
+    local held = use(b, id)
+    b.definitions[b.current][variable] = held
+    if isSlot(variable) then
+        b.written[b.current][variable] = held
+        if b.facts[variable] ~= nil then
+            b.facts = without(b.facts, function(known: integer): boolean
+                return known == variable
+            end)
+        end
+    end
+end
+
+--- Assumes `fact` of variable `variable` from here on, until it is written.
+export function assume(b: Builder, variable: integer, fact: string): nil
+    local held: Facts = {[variable] = fact}
+    for known, assumed in pairs(b.facts) do
+        if known ~= variable then
+            held[known] = assumed
+        end
+    end
+    b.facts = held
+end
+
+--- A new variable of `kind` that nothing has set.
+export function temporary(b: Builder, kind: string): integer
+    b.temporaryCount += 1
+    local made = other(FIRST_TEMPORARY + b.temporaryCount)
+    b.temporaries[made] = kind
+
+    return made
+end
+
+--- A new variable holding `id`: a handler's local that a branch may set again.
+export function variable(b: Builder, id: integer): integer
+    local made = temporary(b, b.graph.kinds[id])
+    write(b, made, id)
+
+    return made
+end
+
+--- The kind of variable `made`'s values.
+export function variableKind(b: Builder, made: integer): string
+    return kindOf(b, made)
+end
+
+---------------------------------------------------------------------------
+-- The ABI's arguments
+---------------------------------------------------------------------------
+
+--- Makes the first six parameters of block `at`, or for the first block the
+--- function's, the arguments a dispatch passes: the frame may have moved, so
+--- nothing known of it before is still known.
+export function begin(b: Builder, at: integer): nil
+    b.reloads[at] = true
+    for index = 1, #ABI do
+        local id = index
+        if at ~= 1 then
+            id = flat.parameter(b.graph, at, ABI[index])
+            b.carriers[at][index] = other(index)
+        end
+        b.definitions[at][other(index)] = id
+        b.entries[at][other(index)] = id
+    end
+end
+
+--- The value window's address.
+export function regs(b: Builder): integer
+    return read(b, other(REGS))
+end
+
+--- The integer window's address.
+export function ints(b: Builder): integer
+    return read(b, other(INTS))
+end
+
+--- The float window's address.
+export function floats(b: Builder): integer
+    return read(b, other(FLOATS))
+end
+
+--- The guest context.
+export function ctx(b: Builder): integer
+    return read(b, other(CTX))
+end
+
+--- The frame.
+export function frame(b: Builder): integer
+    return read(b, other(FRAME))
+end
+
+---------------------------------------------------------------------------
+-- Static operands
+---------------------------------------------------------------------------
+
+--- The byte at `offset` of the instruction at `pc`: operand `a`, `b` or `c`.
+export function readByte(b: Builder, pc: integer, offset: integer): integer
+    local operands = b.operands
+    local column = offset == 1 and operands.a or offset == 2 and operands.b or operands.c
+
+    return column[pc // INSTRUCTION_BYTES + 1]
+end
+
+--- Operand `d` of the instruction at `pc`.
+export function readSigned32(b: Builder, pc: integer, _: integer): integer
+    return b.operands.d[pc // INSTRUCTION_BYTES + 1]
+end
+
+--- Operand `w` of the instruction at `pc`, as an integer.
+export function readInteger(b: Builder, pc: integer, _: integer): integer
+    return b.operands.w[pc // INSTRUCTION_BYTES + 1]
+end
+
+---------------------------------------------------------------------------
+-- Operations
+---------------------------------------------------------------------------
+
+-- Appends operation `name`, giving a value of `kind`.
+local function compute(b: Builder, name: string, kind: string, first: any?, second: any?, third: any?): integer
+    return b.graph.results[flat.append(b.graph, b.current, name, kind, b.position, first, second, third)]
+end
+
+--- A constant of `kind`: `known` itself, or for a float its bits. A `voidptr`
+--- is the address of the instruction at byte `known` of the function.
+export function constant(b: Builder, kind: string, known: any): integer
+    local held = b.constants[b.current]
+    local key = kind .. tostring(known)
+    local made = held[key]
+    if made ~= nil then
+        return made as integer
+    end
+    local id = 0
+    if kind == "boolean" then
+        id = compute(b, "NativeBoolean", kind, known)
+    elseif kind == "voidptr" then
+        id = compute(b, "CodeAddress", kind, known)
+    elseif kind == "float64" then
+        id = compute(b, "NativeFloatFromBits", kind, constant(b, "uint64", known))
+    else
+        id = compute(b, "NativeConstant", kind, known)
+    end
+    held[key] = id
+
+    return id
+end
+
+-- The operations that undo each other: a word read as bits and back.
+const INVERSES: {
+    [string]: string
+} = {
+    ValueBits = "ValueOf",
+    ValueOf = "ValueBits",
+    NativeWordCast = "NativeWordCast",
+    NativeFloatBits = "NativeFloatFromBits"
+}
+
+--- Conversion `name` of `id` to `kind`; the value `id` was converted from
+--- where that undoes it.
+export function convert(b: Builder, name: string, kind: string, id: integer): integer
+    local g = b.graph
+    local from = use(b, id)
+    if name == "NativeWordCast" and g.kinds[from] == kind then
+        return from
+    end
+    local definition = g.definitions[from]
+    if definition ~= 0 and g.operations[definition] == INVERSES[name] then
+        local source = flat.argument(g, definition, 1) as integer
+        if g.kinds[source] == kind then
+            return source
+        end
+    end
+
+    return compute(b, name, kind, from)
+end
+
+const INTEGER_OPERATIONS: {
+    [string]: string
+} = {
+    ["+"] = "IAdd",
+    ["-"] = "ISub",
+    ["*"] = "NativeIMul",
+    ["&"] = "IAnd",
+    ["|"] = "IOr",
+    ["~"] = "IXor",
+    ["<<"] = "IShl",
+    [">>"] = "IShrU"
+}
+const FLOAT_OPERATIONS: {[string]: string} = {["+"] = "FAdd", ["-"] = "FSub", ["*"] = "FMul", ["/"] = "FDiv"}
+const UNSIGNED_DIVISIONS: {[string]: string} = {["//"] = "NativeUDiv", ["%"] = "NativeURem"}
+const COMPARISONS: {
+    [string]: boolean
+} = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
+
+--- Selects `yes` where `condition` holds and `no` where it does not.
+export function select(b: Builder, condition: integer, yes: integer, no: integer): integer
+    local chosen, declined = use(b, yes), use(b, no)
+
+    return compute(b, "NativeSelect", b.graph.kinds[chosen], use(b, condition), chosen, declined)
+end
+
+-- Division of integers as the language defines it: truncated, then stepped
+-- toward negative infinity when the remainder is not zero and its sign is not
+-- the divisor's.
+local function floorDivision(b: Builder, quotient: boolean, left: integer, right: integer): integer
+    local remainder = compute(b, "NativeSRem", "int64", left, right)
+    local zero = constant(b, "int64", 0)
+    local exact, stepped = remainder, 0
+    if quotient then
+        exact = compute(b, "NativeSDiv", "int64", left, right)
+        stepped = compute(b, "ISub", "int64", exact, constant(b, "int64", 1))
+    else
+        stepped = compute(b, "IAdd", "int64", remainder, right)
+    end
+    local signs = compute(b, "IXor", "int64", remainder, right)
+    local differ = compute(b, "NativeICmp", "boolean", signs, zero, "<")
+    local inexact = compute(b, "NativeICmp", "boolean", remainder, zero, "~=")
+
+    return select(b, inexact, select(b, differ, stepped, exact), exact)
+end
+
+--- `left op right`, both values of one kind.
+--- @raises string when the kind has no such operation
+export function binary(b: Builder, op: string, left: integer, right: integer): integer
+    local first, second = use(b, left), use(b, right)
+    local kind = b.graph.kinds[first]
+    if COMPARISONS[op] then
+        return compute(b, kind == "float64" and "NativeFCmp" or "NativeICmp", "boolean", first, second, op)
+    end
+    if op == "and" or op == "or" then
+        return compute(b, op == "and" and "IAnd" or "IOr", kind, first, second)
+    end
+    if kind == "int64" and (op == "//" or op == "%") then
+        return floorDivision(b, op == "//", first, second)
+    end
+    local name: string? = nil
+    if kind == "float64" then
+        name = FLOAT_OPERATIONS[op]
+    elseif kind == "uint64" then
+        name = INTEGER_OPERATIONS[op] or UNSIGNED_DIVISIONS[op]
+    elseif kind == "int64" then
+        name = INTEGER_OPERATIONS[op]
+    end
+    if name == nil then
+        error(("graph builder: no operator %s on %s"):format(op, kind), 0)
+    end
+
+    return compute(b, name as string, kind, first, second)
+end
+
+--- `left op known`, or `known op left` when `flipped`: `known` takes the
+--- value's kind, and is a float's bits.
+export function binaryKnown(b: Builder, op: string, left: integer, known: any, flipped: boolean): integer
+    local first = use(b, left)
+    local kind = b.graph.kinds[first]
+    local second = constant(b, kind, known)
+    if flipped then
+        return binary(b, op, second, first)
+    end
+
+    return binary(b, op, first, second)
+end
+
+--- `-id`, `~id` or `not id`.
+export function unary(b: Builder, op: string, id: integer): integer
+    local from = use(b, id)
+    local kind = b.graph.kinds[from]
+    if op == "not" then
+        return compute(b, "NativeICmp", "boolean", from, constant(b, "boolean", false), "==")
+    elseif op == "~" then
+        return compute(b, "INot", kind, from)
+    elseif kind == "float64" then
+        return compute(b, "FNeg", kind, from)
+    end
+
+    return compute(b, "ISub", kind, constant(b, kind, 0), from)
+end
+
+--- The address `offset` bytes past `base`.
+export function offset(b: Builder, base: integer, distance: integer): integer
+    return compute(b, "PointerOffset", "voidptr", use(b, base), use(b, distance))
+end
+
+--- The byte offset, size or alignment the runtime's layout names `text`.
+export function layout(b: Builder, kind: string, text: string): integer
+    return convert(b, "NativeWordCast", kind, compute(b, "NativeLayout", "int64", text))
+end
+
+--- The value of `kind` in the `width` bytes at `distance` from `base`.
+export function load(b: Builder, kind: string, width: integer, base: integer, distance: integer): integer
+    return compute(b, "NativeLoad", kind, use(b, base), use(b, distance), width)
+end
+
+--- Stores `id` in the `width` bytes at `distance` from `base`.
+export function store(b: Builder, width: integer, base: integer, distance: integer, id: integer): nil
+    flat.append(b.graph, b.current, "NativeStore", nil, b.position, use(b, base), use(b, distance), use(b, id), width)
+end
+
+---------------------------------------------------------------------------
+-- Slots
+---------------------------------------------------------------------------
+
+--- The bits of value slot `slot`.
+export function readValue(b: Builder, slot: integer): integer
+    return convert(b, "ValueBits", "uint64", read(b, valueSlot(slot)))
+end
+
+--- Sets value slot `slot` to the value whose bits are `bits`.
+export function writeValue(b: Builder, slot: integer, bits: integer): nil
+    write(b, valueSlot(slot), convert(b, "ValueOf", "value", bits))
+end
+
+--- Integer slot `slot`.
+export function readIntegerSlot(b: Builder, slot: integer): integer
+    return read(b, integerSlot(slot))
+end
+
+--- Sets integer slot `slot`.
+export function writeIntegerSlot(b: Builder, slot: integer, id: integer): nil
+    write(b, integerSlot(slot), convert(b, "NativeWordCast", "int64", id))
+end
+
+--- The bits of integer slot `slot`.
+export function readIntegerBits(b: Builder, slot: integer): integer
+    return convert(b, "NativeWordCast", "uint64", read(b, integerSlot(slot)))
+end
+
+--- Float slot `slot`.
+export function readFloat(b: Builder, slot: integer): integer
+    return read(b, floatSlot(slot))
+end
+
+--- Sets float slot `slot`.
+export function writeFloat(b: Builder, slot: integer, id: integer): nil
+    write(b, floatSlot(slot), id)
+end
+
+---------------------------------------------------------------------------
+-- Calls and flow
+---------------------------------------------------------------------------
+
+-- Says that the frame must be current ahead of instruction `before` of the
+-- current block, or of its terminator for 0.
+local function flush(b: Builder, before: integer): nil
+    local at = b.current
+    b.flushes[#b.flushes + 1] = {block = at, before = before, written = b.written[at], first = not b.flushed[at]}
+    b.written[at], b.flushed[at] = {}, true
+end
+
+--- Goes on in block `at`, when anything reaches here.
+export function reach(b: Builder, at: integer): nil
+    if b.current ~= 0 then
+        terminate(b, "jump", {}, {at})
+    end
+end
+
+--- Starts block `at`, which nothing more reaches, unless nothing did.
+export function settle(b: Builder, at: integer): nil
+    if #b.incoming[at] == 0 then
+        -- A block no path reaches still ends, since every block does.
+        b.current = at
+        b.closed[at] = true
+        terminate(b, "fail", {}, {})
+        return
+    end
+    seal(b, at)
+    b.current = at
+end
+
+--- Calls runtime function `callee` with `values`, a table the call keeps, and
+--- answers its result, 0 when it gives none.
+export function call(b: Builder, callee: Runtime, values: {integer}): integer
+    local list: {any} = {callee}
+    for index, id in ipairs(values) do
+        list[index + 1] = use(b, id)
+    end
+    local g = b.graph
+    local id = flat.appendList(
+        g,
+        b.current,
+        "RuntimeCall",
+        callee.result ~= "nil" and callee.result or nil,
+        b.position,
+        list
+    )
+    if callee.effect == "safepoint" or callee.effect == "opaque" then
+        flush(b, id)
+    end
+    if callee.effect == "opaque" then
+        local after = newBlock(b)
+        reach(b, after)
+        b.reloads[after] = true
+        settle(b, after)
+        b.facts = without(b.facts, function(known: integer): boolean
+            return known % CLASSES == VALUE_SLOT
+        end)
+    end
+
+    return g.results[id]
+end
+
+--- Branches on `condition`: goes on where it holds, and answers the block
+--- that runs where it does not.
+export function branch(b: Builder, condition: integer): integer
+    local holds, fails = newBlock(b), newBlock(b)
+    terminate(b, "branch", {use(b, condition)}, {holds, fails})
+    seal(b, holds)
+    seal(b, fails)
+    b.current = holds
+
+    return fails
+end
+
+--- Answers a failure a runtime call recorded.
+export function fail(b: Builder): nil
+    terminate(b, "fail", {}, {})
+end
+
+--- Leaves compiled code by a dispatch with the six arguments `values`, and
+--- goes on at each instruction of `resumes` a dispatch may come back to.
+export function leave(b: Builder, values: {integer}, resumes: {integer}): nil
+    flush(b, 0)
+    local passed: {any} = {}
+    for index, id in ipairs(values) do
+        passed[index] = use(b, id)
+    end
+    local blocks: {integer} = {}
+    for index in ipairs(resumes) do
+        blocks[index] = newBlock(b)
+        begin(b, blocks[index])
+    end
+    terminate(b, "leave", passed, blocks)
+    b.facts = {}
+    for index, pc in ipairs(resumes) do
+        b.closed[blocks[index]] = true
+        b.current = blocks[index]
+        b.goTo(pc)
+    end
+end
+
+---------------------------------------------------------------------------
+-- The frame
+---------------------------------------------------------------------------
+
+-- The slots each block may be entered with unwritten to the frame: those a
+-- block that reaches it leaves so.
+local function pendingOnEntry(b: Builder): {{[integer]: boolean}}
+    local pending: {{[integer]: boolean}} = {}
+    local successors: {{integer}} = {}
+    for at = 1, #b.graph.heads do
+        pending[at], successors[at] = {}, {}
+    end
+    for at, sources in ipairs(b.sources) do
+        for _, from in ipairs(sources) do
+            successors[from][#successors[from] + 1] = at
+        end
+    end
+    local work: {integer} = {}
+    for at = 1, #b.graph.heads do
+        work[at] = at
+    end
+    while #work > 0 do
+        local at = table.remove(work) as integer
+        for _, after in ipairs(successors[at]) do
+            local grew = false
+            for slot in pairs(b.written[at]) do
+                if not pending[after][slot] then
+                    pending[after][slot], grew = true, true
+                end
+            end
+            if not b.flushed[at] then
+                for slot in pairs(pending[at]) do
+                    if not pending[after][slot] then
+                        pending[after][slot], grew = true, true
+                    end
+                end
+            end
+            if grew then
+                work[#work + 1] = after
+            end
+        end
+    end
+
+    return pending
+end
+
+-- Stores value `id` in slot `variable` ahead of what `point` is for.
+local function writeBack(b: Builder, point: Flush, slot: integer, id: integer): nil
+    local g = b.graph
+    local base = exitValue(b, point.block, other(SLOT_BASES[slot % CLASSES] as integer))
+    if point.before == 0 then
+        flat.append(g, point.block, "SlotStore", nil, g.terminatorPositions[point.block], base, id, slot // CLASSES)
+    else
+        flat.insert(g, point.before, "SlotStore", nil, g.positions[point.before], base, id, slot // CLASSES)
+    end
+end
+
+--- Completes the graph once every block is sealed: writes the frame at every
+--- point it must be current at.
+export function finish(b: Builder): Graph
+    local pending = pendingOnEntry(b)
+    for _, point in ipairs(b.flushes) do
+        local slots: {integer} = {}
+        for slot in pairs(point.written) do
+            slots[#slots + 1] = slot
+        end
+        if point.first then
+            for slot in pairs(pending[point.block]) do
+                if point.written[slot] == nil then
+                    slots[#slots + 1] = slot
+                end
+            end
+        end
+        -- In slot order, so a function builds the same graph each time.
+        table.sort(slots)
+        for _, slot in ipairs(slots) do
+            local held = point.written[slot]
+            writeBack(b, point, slot, held ~= nil and held as integer or entryValue(b, point.block, slot))
+        end
+    end
+
+    return b.graph
+end

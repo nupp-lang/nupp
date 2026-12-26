@@ -670,7 +670,9 @@ export function copyValue(g: any, source: any): any
     -- No one incoming field access can authorize all paths through this phi.
     origins[target].field = nil
     origins[target].phi = true
-    origins[target].transport = {graph = metatable.set({g}, {__mode = "v"}), incoming = {}}
+    local graph = metatable.weak("v")
+    graph[1] = g
+    origins[target].transport = {graph = graph, incoming = {}}
 
     return target
 end
@@ -724,7 +726,11 @@ export function verifyTransport(g: any): nil
     -- expanding path walk or selecting one predecessor as the origin.
     for transport, inputs in pairs(incoming) do
         need(#inputs > 0, "physical phi lacks an incoming value")
-        transport.incoming = metatable.set(inputs, {__mode = "v"})
+        local held = metatable.weak("v")
+        for index, input in ipairs(inputs) do
+            held[index] = input
+        end
+        transport.incoming = held
     end
 end
 

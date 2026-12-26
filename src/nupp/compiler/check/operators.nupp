@@ -130,6 +130,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local repeated = require("nupp.compiler.check.repeated")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
@@ -670,7 +671,9 @@ export function install(c: state.Checker): state.ExprHandlers
             lt, rt = c.infer(lhs), c.infer(rhs)
         end
         if protocolrewrite.comparison(c, node, lt, rt) then
-            return c.infer(node)
+            return repeated.keeping(c, {lhs, rhs}, function(): Type
+                return c.infer(node)
+            end)
         end
         if (logical[op] or op == "??") and (c.ownershipKind(lt) or c.ownershipKind(rt)) then
             c.diag("NUPP2602", node, "an ownership-bearing value cannot be selected by a logical operator", nil, {
@@ -915,18 +918,19 @@ export function install(c: state.Checker): state.ExprHandlers
                 return c.applyContract(mm, {lt, rt}, {lhs, rhs}, node, "__eq")
             end
             if leftFamily == "Vector" or rightFamily == "Vector" then
-                local mmName = (op == "==" or op == "~=") and "__eq" or (op == "<" or op == ">") and "__lt" or "__le"
                 if leftFamily ~= "Vector" then
                     c.diag("NUPP2003", node, "an explicit SIMD comparison needs the vector on the left")
                     return T.any
                 end
-                local mm = c.metamethodOf(lt, mmName)
+                -- Every lane-wise comparison takes what `==` takes and answers a
+                -- mask, so one contract types all six.
+                local mm = c.metamethodOf(lt, "__eq")
                 if mm == nil then
                     c.diag("NUPP2003", node, "explicit SIMD comparison needs compatible vector operands")
                     return T.any
                 end
                 (node as any).simdIntrinsic = op
-                return c.applyContract(mm, {lt, rt}, {lhs, rhs}, node, mmName)
+                return c.applyContract(mm, {lt, rt}, {lhs, rhs}, node, "__eq")
             end
             if lt.tag == "int64" or lt.tag == "uint64" or rt.tag == "int64" or rt.tag == "uint64" then
                 capabilities.demand(c, "int64", opTok)

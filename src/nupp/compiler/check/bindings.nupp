@@ -27,6 +27,7 @@ local indexedViews = require("nupp.compiler.types.indexedviews")
 local settypes = require("nupp.compiler.types.settypes")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local repeated = require("nupp.compiler.check.repeated")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local editiontables = require("nupp.compiler.check.editiontables")
 local S = require("nupp.compiler.check.syntaxreads")
@@ -1639,10 +1640,7 @@ export function install(c: state.Checker): state.StatHandlers
     -- Compound assignment
     ---------------------------------------------------------------------
 
-    -- The target is checked as a read and as a write, and the operation names the
-    -- target and the value again, but each expression in them runs once. `settle`
-    -- keeps the type its first check gave one.
-    local function compoundAssign(stat: cst.CompoundAssign, settle: function(node: Node?, t: Type?): nil)
+    handlers.compoundAssign = function(stat: cst.CompoundAssign)
         local assignTarget, value, opTok = S.field(
             view,
             stat,
@@ -1651,39 +1649,21 @@ export function install(c: state.Checker): state.StatHandlers
         if not assignTarget or not value or not opTok then
             return
         end
-        -- The rewrite asks what type the container has.
-        local container = S.field(view, assignTarget, "obj")
-        if container and S.kind(view, assignTarget) == "bracketIndex" and not c.refType(container) then
-            settle(container, c.infer(container))
-        end
         if protocolrewrite.compound(c, stat) then
             c.checkStat(stat)
             return
         end
-
-        -- Read afresh each time: checking an index may put another key in its place.
-        local function operands(): {any}
-            return {S.field(view, assignTarget, "obj"), S.field(view, assignTarget, "expr")}
-        end
-
-        for _, operand in ipairs(operands()) do
-            if not c.settledTypes[operand] then
-                operand.inferredType = nil
-            end
-        end
-        local targetT = c.infer(assignTarget)
-        for _, operand in ipairs(operands()) do
-            settle(operand, operand.inferredType)
-        end
+        local targetT, moves = repeated.first(c, assignTarget)
         if constModuleField(assignTarget) then
             c.diag("NUPP2008", assignTarget, "cannot assign to const module field")
             return
         end
+        -- Compound assignment needs both capabilities.
+        local writeT: Type
         assignTarget.writeContext = true
-        local writeT = c.infer(assignTarget) -- compound assignment needs both capabilities
+        writeT, moves = repeated.again(c, assignTarget, moves)
         assignTarget.writeContext = nil
         local valueT = c.infer(value)
-        settle(value, valueT)
         local targetTok = S.kind(view, assignTarget) == "name" and S.field(view, assignTarget, "token") or nil
         if targetTok then
             local targetName = targetTok.text
@@ -1693,6 +1673,12 @@ export function install(c: state.Checker): state.StatHandlers
                 return
             end
         end
+        -- The value may have consumed what the target is stored in. An operation
+        -- reads the target, so that is how it is left.
+        local selects = opTok.kind == "??="
+        assignTarget.writeContext = selects or nil
+        repeated.again(c, assignTarget, moves)
+        assignTarget.writeContext = nil
         local op = S.kind(view, opTok):sub(1, -2) -- drop the '='
         local globals = c.env and c.env.globalTypes
         local contract = globals and globals.Set
@@ -1741,7 +1727,9 @@ export function install(c: state.Checker): state.StatHandlers
             token.kind, token.text = op, op
             -- Its operands are its children too, so it has a source position.
             local operation: any = {kind = "binop", op = token, lhs = assignTarget, rhs = value, assignTarget, value}
-            resultT = c.infer(operation)
+            resultT = repeated.keeping(c, {assignTarget, value}, function(): Type
+                return c.infer(operation)
+            end)
             local dynamic: any = stat
             dynamic.inferredType = resultT
             -- The operation as checked, for a backend that lowers the
@@ -1767,19 +1755,6 @@ export function install(c: state.Checker): state.StatHandlers
             if not ok and not reported then
                 c.diag("NUPP2001", stat, ("cannot assign compound result: %s"):format(why))
             end
-        end
-    end
-
-    handlers.compoundAssign = function(stat: cst.CompoundAssign)
-        local settled: {Node} = {}
-        compoundAssign(stat, function(node: Node?, t: Type?): nil
-            if node and t then
-                c.settledTypes[node] = t
-                settled[#settled + 1] = node
-            end
-        end)
-        for _, node in ipairs(settled) do
-            c.settledTypes[node] = nil
         end
     end
 

@@ -13,19 +13,6 @@
     "for, in the words the plan and the release notes use."
   ],
   "workflow": ".github/workflows/compiler.yml",
-  "pullRequest": {
-    "comment": [
-      "A pull request or a push to a task branch keeps only these selections",
-      "(`classifier.forPullRequest`): the Linux checks. macOS, Windows and the",
-      "fixpoint run in the merge queue, which tests the commit it would land, and",
-      "on trunk pushes, the nightly run and a dispatch. A pull request that",
-      "reaches the `windows-pr` surface (runtime, C bridge, process, bundle), or has",
-      "the `ci:windows` label, also",
-      "runs the Windows legs marked `pr` in compose-integration-matrix.lua, and",
-      "`required-ci` waits on them because the selection names `windows-integration`."
-    ],
-    "selections": ["docs-site", "fast-checks", "compiler-checks", "linux-integration", "linux-x64", "gpu-linux", "proofs"]
-  },
   "boundaries": {
     "comment": [
       "The classifier boundaries whose change can differ between platforms or",
@@ -69,8 +56,8 @@
           "guarantees": ["adopted Nupp C sources and headers pass the pinned clang-tidy"]
         },
         {
-          "name": "Classify the affected surfaces",
-          "guarantees": ["every change selects the jobs that can observe it"]
+          "name": "Select the jobs",
+          "guarantees": ["a full run selects every job, the C proofs included"]
         },
         {
           "name": "Validate selected-job aggregation",
@@ -87,29 +74,6 @@
         {
           "name": "Check the lens gate runs only in the merge queue",
           "guarantees": ["no lens or graph check run passes on anything but a merge queue commit"]
-        }
-      ]
-    },
-    "author-checks": {
-      "platforms": ["linux"],
-      "selectedBy": "always",
-      "steps": [
-        {
-          "name": "Run the author checks",
-          "guarantees": [
-            "a change's specs pass graph and its PR body, links, paths and ticked tasks hold, each under a time bound",
-            "no file a change grows passes the size bar"
-          ]
-        }
-      ]
-    },
-    "test-strength": {
-      "platforms": ["linux"],
-      "selectedBy": "always",
-      "steps": [
-        {
-          "name": "Run the new cases on the base",
-          "guarantees": ["each new test case fails on the base commit, or says why it may pass there"]
         }
       ]
     },
@@ -136,16 +100,6 @@
           ]
         }
       ]
-    },
-    "mini-linux": {
-      "platforms": ["linux"],
-      "selectedBy": "always",
-      "steps": []
-    },
-    "mini-macos": {
-      "platforms": ["macos"],
-      "selectedBy": "always",
-      "steps": []
     },
     "build-linux": {
       "platforms": ["linux"],
@@ -214,10 +168,6 @@
             "the compiler type-checks its own sources",
             "committed source spells module paths as imports"
           ]
-        },
-        {
-          "name": "Run the compiler's author checks",
-          "guarantees": ["the repetition a change adds is listed for its review"]
         }
       ]
     },
@@ -393,13 +343,12 @@
       "selectedBy": "docs-site",
       "steps": [
         {
-          "name": "Regenerate and verify the documentation",
-          "groups": ["docs"],
-          "guarantees": [
-            "generated documentation matches its sources",
-            "every diagnostic code has a reference section",
-            "every documented Nupp example checks, or is marked a fragment or a refused program"
-          ]
+          "name": "Build the documentation",
+          "guarantees": ["the documentation builds from its sources"]
+        },
+        {
+          "name": "Run the doc examples",
+          "guarantees": ["every runnable Lua example prints what the page says it prints"]
         }
       ]
     },

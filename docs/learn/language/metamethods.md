@@ -154,7 +154,7 @@ local record Scores
         return self.held[name] or 0
     end
 
-    function __newindex(self, name: string, score: integer)
+    function __newindex(self, name: string, score: integer): nil
         self.held[name] = score
     end
 end
@@ -232,7 +232,7 @@ local record Stack
         return Stack(held = {})
     end
 
-    function __push(self, value: integer)
+    function __push(self, value: integer): nil
         self.held[#self.held + 1] = value
     end
 
@@ -264,7 +264,7 @@ that is only released.
 local record Lease
     name: string
 
-    function __drop(takes self)
+    function __drop(takes self): nil
         print("released " .. self.name)
     end
 end

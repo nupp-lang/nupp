@@ -70,7 +70,7 @@ export function spawn(body: function(): nil): integer
 end
 
 --- Parks the running task for `millis` milliseconds.
-export function sleep(millis: number): nil
+export function sleep(millis: number) yields() resumes(any): nil
     if running == 0 then
         error("sleep: not in a task", 2)
     end

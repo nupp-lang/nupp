@@ -28,6 +28,20 @@ local REPORT_SCHEMA = {
         diagnostics = report.DIAGNOSTICS,
         file = {type = "string"},
         backend = {type = "string", enum = {"core"}},
+        fallbacks = {
+            type = "array",
+            description = "Under --fallbacks, each allocation left on the collected heap.",
+            items = {
+                type = "object",
+                properties = {
+                    ["function"] = {type = "string"},
+                    firstLine = {type = "integer", description = "The line the function starts on."},
+                    site = {type = "string", description = "FILE:LINE of the allocation."},
+                    reason = {type = "string"},
+                },
+                required = {"function", "firstLine", "site", "reason"},
+            },
+        },
         functions = {
             type = "array",
             items = {
@@ -138,6 +152,35 @@ local function run(options: any): integer
         return fail()
     end
     local coreinspect = require("nupp.compiler.vm.coreinspect")
+    if options.fallbacks then
+        local found, unread = coreinspect.fallbacks(".", path, source)
+        if found == nil then
+            return fail(report.TOOL_FAILED, unread and unread.message or "the file did not lower")
+        end
+        local rows: {any} = {}
+        for index, fallback in ipairs(found) do
+            local site = ("%s:%d"):format(path, fallback.line)
+            rows[
+                index
+            ] = {["function"] = fallback.name, firstLine = fallback.firstLine, site = site, reason = fallback.reason}
+            if not asJson then
+                io.write(("%s: %s: %s\n"):format(site, fallback.name, fallback.reason))
+            end
+        end
+        if asJson then
+            io.write(
+                report.encode({
+                    ok = true,
+                    file = path,
+                    diagnostics = {},
+                    functions = {},
+                    fallbacks = rows
+                }) .. "\n"
+            )
+        end
+
+        return 0
+    end
     local inspected, refused = coreinspect.inspect(".", path, source, options.core == "typed")
     if inspected == nil then
         return fail(report.TOOL_FAILED, refused and refused.message or "the file did not lower")
@@ -169,6 +212,7 @@ end
 ---     nupp bc src/main.nupp
 ---     nupp bc --json src/main.nupp
 ---     nupp bc --core typed src/main.nupp
+---     nupp bc --fallbacks src/main.nupp
 @cli("bc")
 @derive(cliModule.command)
 local record Bytecode
@@ -180,6 +224,10 @@ local record Bytecode
     --- whose arithmetic on numbers known by their types is unboxed.
     @cli(value = "CORE", constantaliases = {default = "default", typed = "typed"})
     core: "default" | "typed" = "default"
+
+    --- List each allocation the typed interpreter's form leaves on the collected heap,
+    --- and why, in place of the bytecode.
+    fallbacks: boolean = false
 
     --- Columns the listing may use. Defaults to the terminal's width.
     @cli(value = "COLUMNS")
