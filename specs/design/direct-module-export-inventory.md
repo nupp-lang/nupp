@@ -18,6 +18,16 @@ converting a module.
 - `src/nupp/compiler/annotations.nupp` — remaining.
 - `src/nupp/compiler/aot/target.nupp` — remaining.
 - `src/nupp/compiler/apiidentity.nupp` — remaining.
+- `src/nupp/compiler/backend/allocate.nupp` — remaining.
+- `src/nupp/compiler/backend/allocationcheck.nupp` — remaining.
+- `src/nupp/compiler/backend/arm64/encode.nupp` — remaining.
+- `src/nupp/compiler/backend/arm64/link.nupp` — remaining.
+- `src/nupp/compiler/backend/arm64/target.nupp` — remaining.
+- `src/nupp/compiler/backend/ir.nupp` — remaining.
+- `src/nupp/compiler/backend/literal.nupp` — remaining.
+- `src/nupp/compiler/backend/nativegraph.nupp` — remaining.
+- `src/nupp/compiler/backend/oracle.nupp` — remaining.
+- `src/nupp/compiler/backend/reader.nupp` — remaining.
 - `src/nupp/compiler/builtinextensions.nupp` — remaining.
 - `src/nupp/compiler/bundled.nupp` — remaining.
 - `src/nupp/compiler/bundledlist.nupp` — remaining.
@@ -42,17 +52,6 @@ converting a module.
 - `src/nupp/compiler/project/preludecache.nupp` — remaining.
 - `src/nupp/compiler/project/projectconfig.nupp` — remaining.
 - `src/nupp/compiler/runtime/extensions.nupp` — remaining.
-- `src/nupp/compiler/s0/allocate.nupp` — remaining.
-- `src/nupp/compiler/s0/allocationcheck.nupp` — remaining.
-- `src/nupp/compiler/s0/arm64.nupp` — remaining.
-- `src/nupp/compiler/s0/arm64target.nupp` — remaining.
-- `src/nupp/compiler/s0/ir.nupp` — remaining.
-- `src/nupp/compiler/s0/link.nupp` — remaining.
-- `src/nupp/compiler/s0/literal.nupp` — remaining.
-- `src/nupp/compiler/s0/nativegraph.nupp` — remaining.
-- `src/nupp/compiler/s0/oracle.nupp` — remaining.
-- `src/nupp/compiler/s0/reader.nupp` — remaining.
-- `src/nupp/compiler/s0/select.nupp` — remaining.
 - `src/nupp/compiler/shellsyntax.nupp` — remaining.
 - `src/nupp/compiler/stable.nupp` — retained, callable value. Checker and build caches invoke the memoization formatter directly. Protected by `cachestamptest.stableTextDoesNotDependOnCollidingKeyInsertionOrder`.
 - `src/nupp/compiler/syntax/cst.nupp` — remaining.
