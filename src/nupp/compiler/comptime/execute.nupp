@@ -909,7 +909,7 @@ evalMulti = function(state, node)
         local key = #args == 1 and typePath(argument) or nil
         local descriptor = key and state.reflections[key] or nil
         if not descriptor then
-            fail("NUPP2418", node, "types.reflect type information is unavailable in this comptime worker")
+            fail("NUPP2418", node, "types.reflect type information is unavailable in this comptime evaluation")
         end
         values = {n = 1, materializeProviders.reflect(state, descriptor, node)}
     elseif kind == "call" and intrinsicQualified and comptimeIntrinsic then

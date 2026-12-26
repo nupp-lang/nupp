@@ -90,7 +90,7 @@ local function evaluateTypeBlueprint(body: any): (any, any)
     assert(returned.kind == "returnStmt")
     local node = returned.exprs[1]
     assert(node.kind == "comptimeExpr")
-    local _, _, failure, envelope = comptime.evaluateDirect(node, node.body, {}, {}, {})
+    local _, _, failure, envelope = comptime.evaluate(node, node.body, {}, {}, {})
     if failure then
         error(("unexpected %s: %s"):format(failure.code, failure.message), 2)
     end
@@ -110,7 +110,7 @@ local function typeBlueprintFailure(body: any): any
     assert(returned.kind == "returnStmt")
     local node = returned.exprs[1]
     assert(node.kind == "comptimeExpr")
-    local _, _, failure = comptime.evaluateDirect(node, node.body, {}, {}, {})
+    local _, _, failure = comptime.evaluate(node, node.body, {}, {}, {})
     if not failure then
         error("expected the type blueprint to fail", 2)
     end
@@ -383,7 +383,7 @@ function M.separatesAuthoredTypeFailureFromEvaluatorFailure(): nil
     assert(returned.kind == "returnStmt")
     local node = returned.exprs[1]
     assert(node.kind == "comptimeExpr")
-    local _, _, failure = comptime.evaluateDirect(node, node.body, {}, {}, {})
+    local _, _, failure = comptime.evaluate(node, node.body, {}, {}, {})
     if not failure then
         error("expected an authored type failure", 2)
     end
@@ -982,44 +982,6 @@ function M.boundsAnEndlessLoop(): nil
     )
 end
 
-function M.recoversWhenTheWorkerCrashes(): nil
-    if (loader("nupp.compiler.targetlayout").hostKey() or ""):find("windows", 1, true) then
-        return
-    end
-    local root = os.tmpname()
-    os.remove(root)
-    assert(loader("nupp.compiler.fs").mkdir(root .. "/bin"))
-    local launcher = assert(io.open(root .. "/bin/nupp", "wb"))
-    launcher:write("#!/bin/sh\nkill -9 $$\n")
-    launcher:close()
-    -- rwxr-xr-x, so the worker can start the launcher that kills itself.
-    assert(loader("nupp.runtime.filesystem").chmod(root .. "/bin/nupp", 493))
-    local worker = loader("nupp.compiler.comptime.worker")
-    local _, failure = worker.evaluate("comptime do return 1 end", root .. "/bin/nupp")
-    loader("helpers.scratchdir").remove(root)
-    assert(failure and failure.message:find("crashed", 1, true), "the parent converts a worker crash into one failure")
-end
-
---- The worker protocol carries bytes, because a string is bytes.
----
---- JSON is a UTF-8 document format and a string literal's value is whatever the
---- program spelled -- lunajson writes `'[^\32-\255]'`, whose bytes are not text in
---- any encoding. Both directions are covered here: the result of this block
---- crosses back as data the parent decodes, and a checked project whose pattern
---- is that one crosses out as a type-function argument.
-function M.theWorkerProtocolCarriesBytesNoEncodingWouldRead(): nil
-    local worker = loader("nupp.compiler.comptime.worker")
-    local bytes = string.char(0, 31, 128, 255)
-    local quoted, failure = worker.evaluate(
-        ("comptime do return string.char(%d, %d, %d, %d) end"):format(bytes:byte(1, 4)),
-        HERE .. "/../bin/nupp"
-    )
-    testAssert.eq(failure and failure.message or nil, nil, "the response decodes")
-    local chunk = loadstring("return " .. tostring(quoted))
-    assert(chunk ~= nil, "the quoted result is a value: " .. tostring(quoted))
-    testAssert.eq(chunk(), bytes, "and it is the bytes the block returned")
-end
-
 function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
     local dir = os.tmpname()
     os.remove(dir)
@@ -1027,7 +989,7 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
     local source = assert(io.open(dir .. "/patterns.lua", "wb"))
     -- The shape lunajson has: one local bound to a control-byte pattern on one
     -- branch and a high-byte one on the other, then matched. Both literal types
-    -- reach `string.find`'s type function, which is evaluated in the worker.
+    -- reach `string.find`'s type function, evaluated at check time.
     source:write(
         "local find = string.find\nlocal pattern\n"
         .. "if _VERSION == \"Lua 5.1\" then\n  pattern = \"[^\\32-\\255]\"\n"
@@ -1038,22 +1000,7 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
     local incli = loader("helpers.incli")
     local _, _, _, out = incli.run({"check", dir .. "/patterns.lua"}, {env = {NO_COLOR = ""}})
     loader("helpers.scratchdir").remove(dir)
-    testAssert.eq(out, "", "the pattern reaches the worker and back unchanged")
-end
-
-function M.workerCancellationStopsIsolatedEvaluation(): nil
-    local worker = loader("nupp.compiler.comptime.worker")
-    local pumped = 0
-    local _, failure = worker.evaluate("comptime do while true do end end", HERE .. "/../bin/nupp", {}, {}, {}, {
-        pump = function()
-            pumped = pumped + 1
-        end,
-        cancelled = function()
-            return true
-        end,
-    })
-    assert(failure and failure.message:find("canceled", 1, true), "canceled worker reports a cancellation failure")
-    assert(pumped > 0, "the host is serviced while the worker is in flight")
+    testAssert.eq(out, "", "the pattern reaches the evaluator unchanged")
 end
 
 function M.boundsAComptimeStringSizeBomb(): nil
@@ -1274,7 +1221,7 @@ return graph.value, graph.nodes
 ]]
     local value, nodes = run("comptimetest.materializesACyclicOpaqueGraphAtAnExplicitBoundary", src)
     testAssert.eq(value, 18, "the provider lowers its canonical payload")
-    testAssert.eq(nodes, 2, "the cyclic graph crosses the worker as flat data")
+    testAssert.eq(nodes, 2, "the cyclic graph is kept as flat data")
     testAssert.eq(image(src):find("__materializationTest", 1, true), nil, "no opaque construction reaches runtime")
 end
 
@@ -1381,8 +1328,6 @@ end
 end
 
 function M.fingerprintsEquivalentOpaqueGraphsIdentically(): nil
-    local worker = loader("nupp.compiler.comptime.worker")
-    local executable = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/bin/nupp"
     local first = [[comptime do
        const a = nupp.__materializationTest.node(1)
        const b = nupp.__materializationTest.node(2)
@@ -1397,8 +1342,17 @@ function M.fingerprintsEquivalentOpaqueGraphsIdentically(): nil
        a:link(b)
        return a
    end]]
-    local _, failureA, envelopeA = worker.evaluate(first, executable)
-    local _, failureB, envelopeB = worker.evaluate(second, executable)
+
+    local function evaluated(source: string): (any, any)
+        local parsed = parser.parse("return " .. source, "opaque-graph-test.nupp")
+        local node = parsed.root.blocks[1].stats[1].exprs[1]
+        local _, _, failure, envelope = comptime.evaluate(node, node.body, {}, {}, {})
+
+        return failure, envelope
+    end
+
+    local failureA, envelopeA = evaluated(first)
+    local failureB, envelopeB = evaluated(second)
     testAssert.eq(failureA, nil, "first graph finalizes")
     testAssert.eq(failureB, nil, "second graph finalizes")
     testAssert.eq(envelopeA.fingerprint, envelopeB.fingerprint, "construction order does not enter the fingerprint")

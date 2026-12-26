@@ -18,13 +18,9 @@ local reflection = require("nupp.compiler.reflection")
 local typeblueprint = require("nupp.compiler.types.typeblueprint")
 local comptime = require(
     "nupp.compiler.comptime"
-) as {evaluateDeriveProviderDirect: function(any, any, any, any, string?): (any, any)}
+) as {evaluateDeriveProvider: function(any, any, any, any, string?): (any, any)}
 local standardSurface = require("nupp.compiler.standardsurface")
 local state = require("nupp.compiler.check.state")
-local hostOs: any = rawget(_G, "os")
-local getenv = hostOs and hostOs.getenv or function(): nil
-    return nil
-end
 local clock = hostOs and hostOs.clock or function(): number
     return 0
 end
@@ -730,28 +726,13 @@ export function install(c: state.Checker): Ops
             end
         end
         if not envelope then
-            local root = getenv("NUPP_COMPILER_ROOT")
-            local executable = root and root .. "/bin/nupp" or nil
-            local worker = c.env and c.env.compilerServices and c.env.compilerServices.comptimeworker or nil
-            if worker and executable and not getenv("NUPP_COMPTIME_WORKER_CHILD") then
-                worker = worker as {evaluateDeriveProvider: function(any, any, any, string?, string, any?): (any, any)}
-                envelope, evaluationFailure = worker.evaluateDeriveProvider(
-                    provider.sealedProgram,
-                    input,
-                    provider.sealedProgram.runtimeHelpers or {},
-                    provider.sealedProgram.providerModule,
-                    executable,
-                    c.env and c.env.host or nil
-                )
-            else
-                envelope, evaluationFailure = comptime.evaluateDeriveProviderDirect(
-                    provider.sealedProgram,
-                    input,
-                    c.comptimeFunctions,
-                    provider.sealedProgram.runtimeHelpers or {},
-                    provider.sealedProgram.providerModule
-                )
-            end
+            envelope, evaluationFailure = comptime.evaluateDeriveProvider(
+                provider.sealedProgram,
+                input,
+                c.comptimeFunctions,
+                provider.sealedProgram.runtimeHelpers or {},
+                provider.sealedProgram.providerModule
+            )
             if envelope then
                 providerMemo[memoKey] = envelope
                 if persistent then

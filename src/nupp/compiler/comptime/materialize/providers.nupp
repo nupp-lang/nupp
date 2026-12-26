@@ -383,7 +383,7 @@ export function lower(envelope: any, expected: any, env: any): any, Failure?, an
         or type(envelope.schema) ~= "number"
         or type(envelope.fingerprint) ~= "string"
     then
-        return nil, {code = "NUPP2415", message = "the comptime worker returned a malformed blueprint envelope"}
+        return nil, {code = "NUPP2415", message = "comptime evaluation returned a malformed blueprint envelope"}
     end
     if envelope.provider ~= "compiler-test" then
         if envelope.provider == "fieldcodec" then
