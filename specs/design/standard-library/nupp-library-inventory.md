@@ -157,14 +157,6 @@ shipped; the rest are proposed.
 | `nupp.snapshot` | `RestoreContext`, `SizeReport` |
 | `nupp.snapshot.RestoreContext` | `mode`, `path` |
 
-The [text patterns spec](../../todo/standard-library/nupp-text-patterns.md#tasks)
-also proposes these string helpers. The regular expression API appears
-in [Collections and text](#collections-and-text).
-
-| Owner | Operations | Types, fields and values |
-| --- | --- | --- |
-| `string` | `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `fromcodes`, `has`, `index`, `lines`, `replace`, `rindex`, `split`, `startswith`, `trim` |  |
-
 ## Globals and assertions
 
 | Owner | Decision | Operations | Types, fields and values |
@@ -187,7 +179,8 @@ in [Collections and text](#collections-and-text).
 | `regex.Match` | Keep | `get`, `span` | `start`, `stop`, `text` |
 | `regex.Options` | Keep |  | `cancelled`, `crlf`, `dotall`, `extended`, `ignorecase`, `lazy`, `multiline`, `nestlimit`, `patternlimit`, `repetitionlimit`, `sizelimit`, `unicode`, `worklimit` |
 | `regex.Regex` | Keep | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
-| `string` | Keep | `byte`, `char`, `format`, `len`, `lower`, `rep`, `reverse`, `sub`, `upper` |  |
+| `string` | Keep | `byte`, `char`, `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `format`, `fromcodes`, `has`, `index` |  |
+| `string` | Keep | `len`, `lines`, `lower`, `rep`, `replace`, `reverse`, `rindex`, `split`, `startswith`, `sub`, `trim`, `trimend`, `trimstart`, `upper` |  |
 | `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
 | `table` | Keep | `capacity`, `clear`, `clone`, `concat`, `contains`, `createset`, `fill`, `freeze`, `insert`, `isfrozen`, `keyset`, `move`, `new`, `newhashset` | `Array`, `Pool`, `Set` |
 | `table` | Keep | `pack`, `remove`, `reserve`, `setintersect`, `setsubtract`, `setunion`, `sort`, `unpack` |  |
@@ -198,7 +191,7 @@ in [Collections and text](#collections-and-text).
 | `table.Array.Layout` | Keep | `forcount` | `alignment`, `fields`, `fingerprint`, `name` |
 | `table.Array.SegmentLayout` | Keep |  | `bytecount`, `field`, `offset` |
 | `table.Pool` | Keep | `acquire`, `constructor`, `free`, `live`, `pages`, `release`, `reserve`, `reset`, `used` | `capacity` |
-| `utf8` | Keep | `checked`, `checkedall`, `checkedc`, `checkedlines`, `checkedvalues`, `decodeat`, `decodebefore`, `decoded`, `encode`, `found`, `isvalid`, `len`, `positions`, `truncate`, `validprefixlen` |  |
+| `utf8` | Keep | `checked`, `checkedall`, `checkedc`, `checkedlines`, `checkedvalues`, `counted`, `decodeat`, `decodebefore`, `decoded`, `encode`, `found`, `isvalid`, `len`, `offset`, `position`, `positions`, `truncate`, `validprefixlen` |  |
 
 ## Math and geometry
 
@@ -663,9 +656,10 @@ change, so a binding is the edition 1 function with its positions moved.
 | `string.match` | `init` is one more |
 | `utf8.codepoint` | The range is one more; a negative constant counts from the end |
 | `utf8.decodeat`, `utf8.decodebefore` | The offset is one more, and the offset reported, through `utf8.decoded`, one less |
-| `string.index`, `string.rindex` | Not in the library yet; refused until each lands with its binding |
-| `utf8.offset`, `utf8.codes` | Not in the library yet; refused until each lands with its binding |
-| `regex` `test`, `find`, `each`, `replace`, `split` | Not in the library yet; `text-regex` declares their `init` and match span bindings when it adds them |
+| `string.index`, `string.rindex` | `init` is one more, and the position reported, through `utf8.position`, one less |
+| `string.codes` | `init` is one more, and each position yielded, through `utf8.counted`, one less |
+| `utf8.offset` | `init` is one more, and the position reported, through `utf8.position`, one less |
+| `regex` `test`, `find`, `each`, `replace`, `split` | No binding yet, so they count from 1 in both editions; `text-edition-offsets` adds their `init` and match span bindings |
 
 ## Migration of retired public names
 

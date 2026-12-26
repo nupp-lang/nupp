@@ -54,9 +54,10 @@ must start with, when the pattern has them, let a search skip to where they
 occur, a lazy DFA finds each match's span, and only a pattern with groups
 then walks that span again for their captures. The DFA hands a search to a
 slower simulation where it cannot decide, such as a Unicode `\b` beside a
-non-ASCII scalar; ASCII-only `(?-u:\b)` avoids that. The DFA's states are
-built as searches reach them and kept with the compiled pattern, which is
-another reason to compile once and reuse it.
+non-ASCII scalar; ASCII-only `(?-u:\b)` avoids that. The first search builds
+what finds the matches, and later ones extend it, so compiling a pattern that
+is never searched with costs little, and compiling once and reusing it saves
+the rest.
 ]]
 module regex
 
@@ -71,6 +72,7 @@ const prefilter = require("regex.internal.prefilter")
 const text = require("regex.internal.text")
 const work = require("regex.internal.work")
 const {type Program} = require("regex.internal.program")
+const {type Ast} = require("regex.internal.syntax")
 const {type Scratch} = require("regex.internal.pikevm")
 const {type Prefilter, type Cursor} = require("regex.internal.prefilter")
 const {type Dfa} = require("regex.internal.dfa")
@@ -297,7 +299,11 @@ export record Regex
     --- Each named group's number.
     @readonly names: {[string]: integer}
 
-    @private _program: Program
+    --- The parsed pattern, until the first search lowers it. A program may
+    --- compile many patterns it never searches with.
+    @private _ast: Ast?
+
+    @private _program: Program?
     @private _scratch: Scratch
 
     --- Where a match could start, when that can be found faster than by
@@ -332,9 +338,28 @@ export record Regex
         return work.new(limit ?? math.maxinteger, self._cancelled)
     end
 
+    -- The program, lowered on the first search with what lets a search skip
+    -- to where a match could start.
+    function _lowered(self): Program
+        local ast = self._ast
+        if ast ~= nil then
+            local program = compiler.lower(ast)
+            local strings = self.groups == 0 and literals.exact(program, prefilter.MAXFEW) or nil
+            if strings ~= nil then
+                self._exact = prefilter.strings(strings)
+            end
+            self._prefilter = prefilter.build(program)
+            self._program = program
+            self._ast = nil
+        end
+
+        return self._program as Program
+    end
+
     -- A cursor for one pass of searches over a subject, or nil when the
     -- pattern has nothing for one to remember.
     function _cursor(self): Cursor?
+        self:_lowered()
         local filter = self._exact ?? self._prefilter
         if filter == nil then
             return nil
@@ -347,6 +372,7 @@ export record Regex
     -- the pattern has groups, so a match never searches again. `cursor`
     -- carries what earlier searches of `s` learned.
     function _locate(self, s: string, at: integer, cursor: Cursor?): {integer}?
+        local program = self:_lowered()
         local exact = self._exact
         if exact ~= nil then
             local position: integer = at
@@ -363,7 +389,6 @@ export record Regex
             end
         end
         local out: {integer} = {}
-        local program = self._program
         local slots = self.groups > 0 and program.slots or 2
         local account = self:_account()
         local forward = self:_dfas()
@@ -407,9 +432,9 @@ export record Regex
         end
         local forward = self._forward
         if forward == nil then
-            forward = dfa.new(self._program, false)
+            forward = dfa.new(self:_lowered(), false)
             self._forward = forward
-            self._backward = dfa.new(self._program, true)
+            self._backward = dfa.new(self:_lowered(), true)
         end
 
         return forward
@@ -450,7 +475,7 @@ export record Regex
             self._gaveup += 1
         end
 
-        return pikevm.search(self._program, self._scratch, s, at, false, 0, {}, account, self._prefilter, cursor)
+        return pikevm.search(self:_lowered(), self._scratch, s, at, false, 0, {}, account, self._prefilter, cursor)
     end
 
     --- The first match in `s` at or after `init`, or nil.
@@ -633,16 +658,12 @@ export function trycompile(source: string, options: Options?): (Regex?, Error?)
     for name, index in pairs(ast.names) do
         names[name] = index
     end
-    local program = compiler.lower(ast)
-    local strings = ast.groups == 1 and literals.exact(program, prefilter.MAXFEW) or nil
     local compiled = Regex(
         source = source,
         groups = ast.groups - 1,
         names = names,
-        _program = program,
+        _ast = ast,
         _scratch = pikevm.scratch(),
-        _prefilter = prefilter.build(program),
-        _exact = strings ~= nil and prefilter.strings(strings) or nil,
         _worklimit = selected.worklimit ~= nil and limit(selected.worklimit, 0, "worklimit") or nil,
         _cancelled = selected.cancelled
     )
