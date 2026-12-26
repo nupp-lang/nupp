@@ -179,6 +179,9 @@ A nested type's functions follow the outermost block and name the whole
 path: `function Outer.Inner.get(self)`. A type declared inside a function
 has its methods in that same function.
 
+A `cdef struct` block holds only fields already. Its functions are written
+outside like any struct's, as `function Pair.sum(self)`.
+
 A `@derive` adds methods without source, so R1 doesn't reach it. A function
 that repeats a derived name is refused, as today.
 
@@ -189,7 +192,7 @@ Small programs on the seed.12 sources show what has to change:
 | Form | Today |
 | --- | --- |
 | `function File.of(n: integer)`, static | Works |
-| `function File:next()` on a record, a struct or a type in a function | Works |
+| `function File:next()` on a record, a struct, a `cdef struct` or a type in a function | Works |
 | `function Vec2:__add(other: Vec2)` | Works |
 | `function File.next(self)` | Compiles, but isn't a method unless the block declares it, and `self` has no type |
 | `function Pool.get(self): T` | `T` is unknown |
@@ -263,7 +266,7 @@ graph TD
   - [ ] `methods-owner` Take self and type parameters from the type (R2, R3, R7)
     - Door: one-way: `function Type.name(self)` declares a method in packages outside this repository.
     - Methods, static functions and protocol methods on records, structs,
-      generic types, nested types and types inside a function check and run
+      `cdef struct`s, generic types, nested types and types inside a function check and run
       in in-process tests, with every mode of `self`.
     - Methods that call each other in either order keep their real types.
     - A repeated type parameter, a type from another module and a type in
