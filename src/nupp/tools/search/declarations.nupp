@@ -1,0 +1,679 @@
+--[[
+Every declaration a file makes, read from its parse.
+
+A name search has to answer before anything is checked, so what a file declares
+comes from its syntax alone: its functions, types, fields, methods and constants,
+exported or not, and the functions nested in another function. Each is listed
+under its path in the module, such as `File.close`, whether a method is written
+inside its type's block or after it.
+
+What a declaration refers to is kept as the dotted name it was written with, read
+through the file's own `require` locals. Whether that name is another module's
+declaration takes the project to answer, so the search answers it.
+]]
+module nupp.tools.search.declarations
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+
+--- What a declaration declares.
+export type Kind = "constant"
+    | "constructor"
+    | "field"
+    | "function"
+    | "interface"
+    | "method"
+    | "module"
+    | "record"
+    | "struct"
+    | "type"
+    | "variable"
+
+--- One declaration, as plain data that can be stored between commands.
+export type Declaration = {
+    name: string,
+    kind: Kind,
+
+    --- Its path in the module: `File.close`, or `install` for a top-level name. A
+    --- function nested in another is under that function's path.
+    path: string,
+
+    --- What tells apart two declarations of one path that are different things, such
+    --- as two local functions of one name. The declarations of one thing share it:
+    --- the overloads of a function, or a method's signature and its body.
+    key: string,
+
+    --- The path of the type a member belongs to.
+    owner: string?,
+
+    --- The byte its name starts at, or its first byte when it has no name.
+    offset: integer,
+
+    --- The declaration, from its first annotation to its end, as a half-open span.
+    from: integer,
+    to: integer,
+
+    --- Where its doc comment starts, when it has one.
+    doc: integer?,
+
+    --- The declaration without its body, on one line.
+    signature: string,
+
+    --- Whether another module can name it.
+    exported: boolean,
+
+    --- Whether it is an interface method with a body, which a type that declares no
+    --- method of its own by that name gets.
+    default: boolean?,
+
+    --- The dotted names of the interfaces a type names after `is`.
+    supers: {string}?,
+
+    --- The dotted name of the declaration this one is another name for.
+    target: string?,
+
+    --- Whether its initializer is a number, a string, a boolean or nil. Another
+    --- constant set to it is a value of its own rather than another name for it.
+    literal: boolean?
+}
+
+--- What one file declares.
+export type File = {
+    path: string,
+
+    --- The module the file is, or its path when it is none.
+    module: string,
+
+    --- Whether the parse had errors, in which case a declaration may be missing.
+    broken: boolean,
+
+    declarations: {Declaration}
+}
+
+--- A parse, as far as this module reads one.
+export type Parsed = {
+    root: cst.Chunk,
+    source: string,
+    errors: {any}
+}
+
+-- What a name bound at the top of the file stands for, as a dotted name.
+local type Bindings = {[string]: string}
+
+local type Site = {
+    name: lexer.Token?,
+    text: string?,
+    kind: Kind,
+    path: string,
+    owner: string?,
+    exported: boolean?,
+    default: boolean?,
+    supers: {string}?,
+    target: string?,
+    literal: boolean?,
+
+    --- The block that is not part of the signature.
+    body: any?,
+
+    --- Whether another declaration of this path is another thing.
+    distinct: boolean?
+}
+
+const TYPE_KINDS: {[string]: Kind} = {record = "record", interface = "interface", struct = "struct"}
+
+const LITERALS: {
+    [string]: boolean
+} = {number = true, string = true, dedentString = true, trueExpr = true, falseExpr = true, nilExpr = true}
+
+--- Whether `kind` is a type's, whose members are declared under its path.
+export function isType(kind: string): boolean
+    return TYPE_KINDS[kind] ~= nil
+end
+
+--- Whether a declaration of `kind` is something a call can name.
+export function isCallable(kind: string): boolean
+    return kind == "function" or kind == "method"
+end
+
+-- The byte `node`'s doc comment starts at: the run of comments that ends on the
+-- line above it.
+local function docStart(first: lexer.Token?): integer?
+    if first == nil then
+        return nil
+    end
+    local start: integer? = nil
+    local at: integer = first.offset
+    for index = first.triviaCount, 1, -1 do
+        local text = lexer.triviaText(first, index)
+        at = at - #text
+        if lexer.triviaKind(first, index) == "comment" then
+            if text:sub(1, 3) ~= "---" and text:sub(1, 3) ~= "--[" then
+                break
+            end
+            start = at
+        elseif text:find("\n[ \t\r]*\n") then
+            break
+        end
+    end
+
+    return start
+end
+
+-- The text of `node` on one line, without comments, stopping where `body` starts.
+local function signatureOf(node: any, body: any?): string
+    local parts: {string} = {}
+    local stopped = false
+
+    local function walk(item: any): nil
+        if stopped then
+            return
+        elseif item == body then
+            stopped = true
+        elseif cst.isToken(item) then
+            local token = item as lexer.Token
+            if #parts > 0 and token.triviaCount > 0 then
+                parts[#parts + 1] = " "
+            end
+            parts[#parts + 1] = token.text
+        else
+            for _, child in ipairs(item) do
+                walk(child)
+            end
+        end
+    end
+
+    walk(node)
+
+    return (table.concat(parts):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+end
+
+-- The dotted name `expr` spells, or nil when it is anything but names and dots.
+local function dotted(expr: any?): string?
+    if expr == nil then
+        return nil
+    elseif expr.kind == "name" and expr.token then
+        return expr.token.text
+    elseif expr.kind == "dotIndex" and expr.name then
+        local base = dotted(expr.obj)
+
+        return base and base .. "." .. expr.name.text or nil
+    elseif expr.kind == "paren" then
+        return dotted(expr.expr)
+    end
+
+    return nil
+end
+
+--- The module a `require("name")` expression names, or nil for any other.
+export function requiredModule(expr: any?): string?
+    if expr == nil or expr.kind ~= "call" or not expr.obj or expr.obj.kind ~= "name" then
+        return nil
+    end
+    local callee = expr.obj.token
+    if not callee or callee.text ~= "require" then
+        return nil
+    end
+    local args = expr.args
+    local first = args and args.exprs and args.exprs[1]
+    local text = first and first.kind == "string" and first.token and first.token.text or nil
+
+    return text and text:match("^[\"'](.*)[\"']$") or nil
+end
+
+-- The dotted name a type written as one name spells. `Pool<T>` answers when
+-- `generics` passes its own parameters straight through, since it then fixes none.
+local function namedType(value: any?, generics: any?): string?
+    if value == nil or value.kind ~= "tname" then
+        return nil
+    end
+    local arguments = value.typeArgs or {}
+    local parameters = generics and generics.names or {}
+    if #arguments ~= #parameters then
+        return nil
+    end
+    for index, argument in ipairs(arguments) do
+        if namedType(argument) ~= parameters[index].text then
+            return nil
+        end
+    end
+    local parts: {string} = {}
+    for _, child in ipairs(value) do
+        if cst.isToken(child) and (child as lexer.Token).kind == "name" then
+            parts[#parts + 1] = (child as lexer.Token).text
+        end
+    end
+
+    return #parts > 0 and table.concat(parts, ".") or nil
+end
+
+-- The dotted name a type names, whatever its arguments: what follows `is`.
+local function contractName(value: any): string?
+    if value.kind ~= "tname" then
+        return nil
+    end
+    local parts: {string} = {}
+    for _, child in ipairs(value) do
+        if cst.isToken(child) and (child as lexer.Token).kind == "name" then
+            parts[#parts + 1] = (child as lexer.Token).text
+        end
+    end
+
+    return #parts > 0 and table.concat(parts, ".") or nil
+end
+
+local function takesSelf(params: {any}?): boolean
+    local first = params and params[1]
+    if first == nil then
+        return false
+    elseif first.name then
+        return first.name.text == "self"
+    end
+    -- A function type may name its receiver by its type alone, `function(self)`.
+    local written = first.type or first
+
+    return written.kind == "tname" and contractName(written) == "self"
+end
+
+--- Reads what a parsed file declares.
+---
+--- @param path the file
+--- @param moduleName the module its path names, or nil when it names none
+export function of(path: string, moduleName: string?, parsed: Parsed): File
+    local root = parsed.root
+    local declared = cst.declaredModule(root, moduleName)
+    local module = moduleName or declared or path
+    local found: {Declaration} = {}
+    local file: File = {path = path, module = module, broken = #parsed.errors > 0, declarations = found}
+    local moduleLocal = declared and cst.exportedLocal(root) or cst.returnedLocal(root)
+    local bindings: Bindings = {}
+    -- The types the file declares, by path, and how often a path has been used by
+    -- something each declaration of is its own.
+    local types: {[string]: Declaration} = {}
+    local counts: {[string]: integer} = {}
+
+    -- A dotted name with its first part read through the file's own names.
+    local function resolved(name: string?): string?
+        if name == nil then
+            return nil
+        end
+        local first, rest = name:match("^([^.]+)(.*)$")
+        if first == moduleLocal and rest ~= "" then
+            return module .. rest
+        end
+
+        return first and (bindings[first] or module .. "." .. first) .. rest or nil
+    end
+
+    local function add(node: any, site: Site): Declaration
+        local first, last = cst.firstToken(node), cst.lastToken(node)
+        local from = first and first.offset or 1
+        local key = site.path
+        if site.distinct then
+            local count = (counts[key] or 0) + 1
+            counts[key] = count
+            key = count > 1 and key .. "#" .. count or key
+        end
+        local declaration: Declaration = {
+            name = site.name and site.name.text or site.text or "",
+            kind = site.kind,
+            path = site.path,
+            key = key,
+            owner = site.owner,
+            offset = site.name and site.name.offset or from,
+            from = from,
+            to = last and last.offset + #last.text or from,
+            doc = docStart(first),
+            signature = signatureOf(node, site.body),
+            exported = site.exported == true,
+            default = site.default,
+            supers = site.supers,
+            target = site.target,
+            literal = site.literal,
+        }
+        found[#found + 1] = declaration
+
+        return declaration
+    end
+
+    local statement: function(any, any, string?, boolean): nil
+
+    -- The functions declared inside `node`, under `parent`.
+    local function nested(node: any?, parent: string?): nil
+        if node == nil or cst.isToken(node) then
+            return
+        end
+        for _, child in ipairs(node) do
+            if not cst.isToken(child) then
+                local kind = (child as any).kind
+                if kind == "localFuncStmt" or kind == "funcStmt" then
+                    statement(child, child, parent, false)
+                else
+                    nested(child, parent)
+                end
+            end
+        end
+    end
+
+    local entry: function(owner: Declaration, node: any): nil
+
+    entry = function(owner: Declaration, node: any): nil
+        local kind = node.kind
+        local prefix = owner.path .. "."
+        -- A field written with a shape, `limits: {low: integer}`, has fields of its
+        -- own.
+        if (kind == "fieldDecl" or kind == "tshapeField") and node.name then
+            local written = node.type
+            local callable = written ~= nil and written.kind == "tfunc"
+            local made = add(node, {
+                name = node.name,
+                kind = callable and (takesSelf(written.params) and "method" or "function") or "field",
+                path = prefix .. node.name.text,
+                owner = owner.path,
+                exported = owner.exported and node.privacy == nil,
+            })
+            for _, field in ipairs(written ~= nil and written.kind == "tshape" and written.fields or {}) do
+                entry(made, field)
+            end
+        elseif kind == "inlineMethod" and node.name then
+            local made = add(node, {
+                name = node.name,
+                kind = takesSelf(node.body and node.body.params) and "method" or "function",
+                path = prefix .. node.name.text,
+                owner = owner.path,
+                exported = owner.exported,
+                default = owner.kind == "interface" or nil,
+                body = node.body and node.body.body,
+            })
+            nested(node.body, made.path)
+        elseif kind == "metamethodDecl" and node.name then
+            add(node, {
+                name = node.name,
+                kind = "method",
+                path = prefix .. node.name.text,
+                owner = owner.path,
+                exported = owner.exported,
+            })
+        elseif kind == "constructorDecl" then
+            local made = add(node, {
+                text = "constructor",
+                kind = "constructor",
+                path = prefix .. "constructor",
+                owner = owner.path,
+                exported = owner.exported,
+                body = node.body and node.body.body,
+            })
+            nested(node.body, made.path)
+        elseif kind == "associatedDecl" and node.name then
+            add(node, {
+                name = node.name,
+                kind = "type",
+                path = prefix .. node.name.text,
+                owner = owner.path,
+                exported = owner.exported,
+            })
+        elseif kind == "recordDecl" or kind == "typeAlias" or kind == "pragmaStmt" then
+            statement(node, node, owner.path, owner.exported)
+        end
+    end
+
+    -- The path a declaration named after `qualifiers` has, and whether they are the
+    -- table the module returns.
+    local function qualified(qualifiers: {lexer.Token}?, name: string, parent: string?): (string, boolean)
+        local parts: {string} = {}
+        if parent then
+            parts[1] = parent as string
+        end
+        local attached = false
+        for index, token in ipairs(qualifiers or {}) do
+            if index == 1 and token.text == moduleLocal and types[token.text] == nil then
+                attached = true
+            else
+                parts[#parts + 1] = token.text
+            end
+        end
+        parts[#parts + 1] = name
+
+        return table.concat(parts, "."), attached
+    end
+
+    local function typeStatement(outer: any, node: any, parent: string?, exported: boolean): nil
+        if not node.name then
+            return
+        end
+        local path, attached = qualified(node.qualifiers, node.name.text, parent)
+        local shown = exported or attached
+        if node.kind == "typeAlias" then
+            local target = resolved(namedType(node.value, node.generics))
+            add(outer, {
+                name = node.name,
+                kind = "type",
+                path = path,
+                owner = parent,
+                exported = shown,
+                target = target,
+            })
+            if target and not parent and not shown then
+                bindings[path] = target
+            end
+
+            return
+        end
+        local supers: {string} = {}
+        for _, contract in ipairs(node.supertypes or {}) do
+            local name = resolved(contractName(contract))
+            if name then
+                supers[#supers + 1] = name
+            end
+        end
+        local owner = add(outer, {
+            name = node.name,
+            kind = TYPE_KINDS[node.declKind or node.keyword and node.keyword.text or ""] or "record",
+            path = path,
+            owner = parent,
+            exported = shown,
+            supers = #supers > 0 and supers or nil,
+            body = node.entries and node.entries[1],
+        })
+        types[path] = owner
+        for _, item in ipairs(node.entries or {}) do
+            entry(owner, item)
+        end
+    end
+
+    local function functionStatement(outer: any, node: any, parent: string?, exported: boolean): nil
+        local names: {lexer.Token} = {}
+        for _, child in ipairs(node.name or {}) do
+            if cst.isToken(child) and (child as lexer.Token).kind == "name" then
+                names[#names + 1] = child as lexer.Token
+            end
+        end
+        local token = table.remove(names)
+        if token == nil then
+            return
+        end
+        local body = node.body and node.body.body
+        local path, attached = qualified(names, token.text, parent)
+        local holder = path:match("^(.*)%.[^.]*$")
+        local owner = #names > 0 and holder and types[holder] or nil
+        local made = add(outer, {
+            name = token,
+            kind = (node.name.method ~= nil or owner and takesSelf(node.body and node.body.params)) and "method"
+            or "function",
+            path = path,
+            owner = owner and holder or nil,
+            exported = exported or attached or owner ~= nil and owner.exported,
+            default = owner and owner.kind == "interface" or nil,
+            body = body,
+            distinct = parent ~= nil and #names == 0,
+        })
+        nested(body, made.path)
+    end
+
+    local function bindingStatement(outer: any, node: any, exported: boolean): nil
+        if node.patternSource then
+            local source = requiredModule(node.patternSource) or resolved(dotted(node.patternSource))
+            for _, item in ipairs(node.pattern or {}) do
+                local bound = item.alias or item.sourceName
+                if bound and source and item.sourceName then
+                    bindings[bound.text] = source .. "." .. item.sourceName.text
+                end
+            end
+
+            return
+        end
+        for index, name in ipairs(node.names or {}) do
+            local value = node.exprs and node.exprs[index]
+            local required = requiredModule(value)
+            local target = not required and resolved(dotted(value)) or nil
+            if exported or not required then
+                add(outer, {
+                    name = name,
+                    kind = node.isConst and "constant" or "variable",
+                    path = name.text,
+                    exported = exported,
+                    target = required or target,
+                    literal = value ~= nil and LITERALS[value.kind] or nil,
+                    distinct = not exported,
+                })
+            end
+            local names = required or target
+            if names then
+                bindings[name.text] = names
+            end
+        end
+    end
+
+    -- `M.name = value`, for the table the module returns.
+    local function memberStatement(node: any): nil
+        for index, assigned in ipairs(node.targets or {}) do
+            local holder = assigned.kind == "dotIndex" and dotted(assigned.obj) or nil
+            if holder and holder == moduleLocal and assigned.name then
+                local value = node.exprs and node.exprs[index]
+                add(node, {
+                    name = assigned.name,
+                    kind = value and value.kind == "funcExpr" and "function" or "variable",
+                    path = assigned.name.text,
+                    exported = true,
+                    target = resolved(dotted(value)),
+                    literal = value ~= nil and LITERALS[value.kind] or nil,
+                    body = value and value.kind == "funcExpr" and value.body and value.body.body or nil,
+                })
+            end
+        end
+    end
+
+    -- `return {name = value}`: another name for a declaration of this file, or
+    -- the same name made public.
+    local function returnedTable(node: any): nil
+        local value = cst.moduleReturn(root) == node and node.exprs[1] or nil
+        for _, field in ipairs(value and value.kind == "tableExpr" and value.fields or {}) do
+            local target = field.kind == "fieldNamed" and resolved(dotted(field.value)) or nil
+            if target then
+                local own = false
+                for _, declaration in ipairs(found) do
+                    if module .. "." .. declaration.path == target and declaration.name == field.name.text then
+                        declaration.exported = true
+                        own = true
+                    end
+                end
+                if not own then
+                    add(field, {
+                        name = field.name,
+                        kind = "variable",
+                        path = field.name.text,
+                        exported = true,
+                        target = target,
+                    })
+                end
+            end
+        end
+    end
+
+    local function localFunctionStatement(outer: any, node: any, parent: string?, exported: boolean): nil
+        if not node.name then
+            return
+        end
+        local body = node.body and node.body.body
+        local made = add(outer, {
+            name = node.name,
+            kind = "function",
+            path = (qualified(nil, node.name.text, parent)),
+            exported = exported,
+            body = body,
+            distinct = not exported,
+        })
+        nested(body, made.path)
+    end
+
+    -- `cdef function` and `cdef struct`.
+    local function foreignStatement(outer: any, node: any, exported: boolean): nil
+        if not node.name then
+            return
+        end
+        local made = add(outer, {
+            name = node.name,
+            kind = node.kind == "cdefFunc" and "function" or "struct",
+            path = node.name.text,
+            exported = exported,
+        })
+        for _, item in ipairs(node.entries or {}) do
+            entry(made, item)
+        end
+    end
+
+    statement = function(outer: any, wrapped: any, parent: string?, exported: boolean): nil
+        local node = wrapped
+        while node and (node.kind == "pragmaStmt" or node.kind == "exportStmt") do
+            exported = exported or node.kind == "exportStmt"
+            node = node.stat
+        end
+        if not node then
+            return
+        end
+        local _ = switch node.kind do
+            case "recordDecl", "typeAlias" -> do
+                typeStatement(outer, node, parent, exported)
+                yield true
+            end
+            case "funcStmt" -> do
+                functionStatement(outer, node, parent, exported)
+                yield true
+            end
+            case "localFuncStmt" -> do
+                localFunctionStatement(outer, node, parent, exported)
+                yield true
+            end
+            case "localStmt" -> do
+                bindingStatement(outer, node, exported)
+                nested(node, parent)
+                yield true
+            end
+            case "assignStmt" -> do
+                memberStatement(node)
+                nested(node, parent)
+                yield true
+            end
+            case "returnStmt" -> do
+                returnedTable(node)
+                nested(node, parent)
+                yield true
+            end
+            case "cdefFunc", "cdefStruct" -> do
+                foreignStatement(outer, node, exported)
+                yield true
+            end
+            else -> do
+                nested(node, parent)
+                yield true
+            end
+        end
+    end
+
+    for _, block in ipairs(root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            statement(stat, stat, nil, false)
+        end
+    end
+
+    return file
+end

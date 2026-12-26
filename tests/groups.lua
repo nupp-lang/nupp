@@ -187,7 +187,7 @@ substitutiontest typeleveltest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
-docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
+docheadingstest doclinkstest overloaddoctest duplicatestest searchtest compilercheckstest
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest
 cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest builderstest scalarpassestest stencilstest stitchtest firstcalltest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
@@ -694,6 +694,7 @@ stdlib/warn
 tools
 tools/coverage
 tools/lsp
+tools/search
 tools/toolchain/progress/cli
 tools/toolchain/progress/reporter
 ]]

@@ -1,0 +1,379 @@
+--[[
+What a search found, as `--json` documents it, line by line for `--json-lines`, and
+as text.
+
+`nupp grep` and `nupp lsp references --symbol` write the same document from here.
+]]
+module nupp.tools.search.report
+
+local json = require("serde.json")
+local cliReport = require("nupp.tools.cli.report")
+local search = require("nupp.tools.search")
+
+const STRING = {type = "string"}
+
+-- The fields every result has. A definition's range is its name.
+local function entry(description: string, more: {[string]: any}): any
+    local properties: {
+        [string]: any
+    } = {
+        name = {type = "string", description = "The full dotted name of the declaration."},
+        kind = STRING,
+        module = STRING,
+        file = {
+            type = "string",
+            description = "A path from the project root, or nupp: and a path for a file the compiler carries."
+        },
+        range = cliReport.RANGE,
+        text = STRING,
+    }
+    for name, schema in pairs(more) do
+        properties[name] = schema
+    end
+
+    return {
+        type = "object",
+        description = description,
+        properties = properties,
+        required = {"name", "kind", "module", "file", "range", "text"},
+    }
+end
+
+const USE = entry("One use. module, file, range and text say where it is, and name and kind what it uses.", {
+    relation = {
+        type = "string",
+        enum = {"call", "reference", "local", "interface", "any"},
+        description = "local goes through a local name. interface goes through an interface "
+        .. "and may reach the definition. any is a call on a value of unknown type."
+    },
+    through = {type = "string", description = "The local name a local use goes through."},
+    caller = {type = "string", description = "The function the use is in."},
+})
+
+const CALLER = entry("A function that calls the definition, or a module whose top level does.", {
+    calls = {type = "integer"},
+    interface = {type = "string", description = "The interface's method, for calls through one."},
+})
+
+const DEFINITION = entry("One declaration that has the name.", {
+    source = {type = "string", description = "With --show, the declaration from its doc comment to its end."},
+    public = {type = "array", items = STRING, description = "The names other modules publish it under."},
+    also = {
+        type = "array",
+        description = "Where else it is declared, as an overloaded function is.",
+        items = {
+            type = "object",
+            properties = {file = STRING, range = cliReport.RANGE, text = STRING, source = STRING},
+            required = {"file", "range", "text"},
+        },
+    },
+    members = {
+        type = "array",
+        description = "With --outline, a type's members or a module's exports.",
+        items = {
+            type = "object",
+            properties = {
+                name = STRING,
+                kind = STRING,
+                range = cliReport.RANGE,
+                text = STRING,
+                default = {type = "boolean", description = "Whether it is an interface method with a body."},
+            },
+            required = {"name", "kind", "range", "text"},
+        },
+    },
+    uses = {type = "array", items = USE},
+    callers = {type = "array", items = CALLER},
+    implementations = {
+        type = "array",
+        description = "The methods that implement an interface's method.",
+        items = entry("A method that implements the definition.", {})
+    },
+})
+
+--- The schema of the document `document` returns.
+export const SCHEMA: any = {
+    type = "object",
+    description = "What nupp grep found. With --json-lines each line is an object whose type is "
+    .. "definition, use, caller, any or end, beside the fields of that result. A use or a caller "
+    .. "names its definition, and end holds everything else in this document.",
+    properties = {
+        ok = cliReport.OK,
+        diagnostics = cliReport.DIAGNOSTICS,
+        query = STRING,
+        definitions = {type = "array", items = DEFINITION},
+        truncated = {
+            type = "boolean",
+            description = "Set when too many definitions have the name to list the uses of each."
+        },
+        unresolved = {
+            type = "object",
+            description = "Calls of a method of this name on values of unknown type.",
+            properties = {count = {type = "integer"}, uses = {type = "array", items = USE}},
+            required = {"count"},
+        },
+        incomplete = {type = "array", items = STRING, description = "Files with errors, whose uses may be missing."},
+        suggestions = {
+            type = "array",
+            items = STRING,
+            description = "Names that may have been meant, when nothing matches."
+        },
+    },
+    required = {"ok", "query", "definitions", "incomplete"},
+}
+
+--- What to say when nothing has the name.
+export function missing(result: search.Result): string
+    local suggestions = result.suggestions or {}
+    local said = ("nothing is named %s"):format(result.query)
+    if #suggestions == 0 then
+        return said
+    end
+
+    return said .. "; did you mean " .. table.concat(suggestions, ", ") .. "?"
+end
+
+--- `result` with every empty list marked as one, so that it is written as `[]`.
+export function document(result: search.Result): any
+    local definitions: {any} = {}
+    for _, definition in ipairs(result.definitions) do
+        local value: {[string]: any} = {}
+        for name, field in pairs(definition as any) do
+            value[name] = field
+        end
+        for _, name in ipairs({"uses", "callers", "implementations", "members"}) do
+            if value[name] then
+                value[name] = json.asarray(value[name])
+            end
+        end
+        definitions[#definitions + 1] = value
+    end
+
+    -- Every document that says it failed says why.
+    local failed = #result.definitions == 0
+    local diagnostics = failed and cliReport.diagnosticValues({
+        cliReport.runDiagnostic(cliReport.UNKNOWN_NAME, missing(result))
+    }) or nil
+
+    return {
+        ok = not failed,
+        diagnostics = diagnostics,
+        query = result.query,
+        definitions = json.asarray(definitions),
+        truncated = result.truncated,
+        unresolved = result.unresolved,
+        incomplete = json.asarray(result.incomplete),
+        suggestions = result.suggestions and json.asarray(result.suggestions) or nil,
+    }
+end
+
+local function line(kind: string, value: any, definition: string?): string
+    local fields: {[string]: any} = {type = kind, definition = definition}
+    for name, field in pairs(value) do
+        fields[name] = field
+    end
+
+    return json.encodevalue(fields) .. "\n"
+end
+
+--- Writes each result as a line of JSON as soon as it is known.
+export function lineListener(write: function(string): nil): search.Listener
+    return {
+        definition = function(definition: search.Definition): nil
+            local value: {[string]: any} = {}
+            for name, field in pairs(definition as any) do
+                -- The uses follow on lines of their own.
+                if name ~= "uses" then
+                    value[name] = field
+                end
+            end
+            write(line("definition", value))
+        end,
+        use = function(definition: search.Definition, use: search.Use): nil
+            write(line("use", use, definition.name))
+        end,
+        unresolved = function(use: search.Use): nil
+            write(line("any", use))
+        end,
+    }
+end
+
+--- Writes what `lineListener` could not say before the search was over.
+export function finishLines(result: search.Result, write: function(string): nil): nil
+    for _, definition in ipairs(result.definitions) do
+        for _, caller in ipairs(definition.callers or {}) do
+            write(line("caller", caller, definition.name))
+        end
+    end
+    local rest = document(result)
+    rest.definitions = nil
+    rest.unresolved = result.unresolved and {count = result.unresolved.count} or nil
+    write(line("end", rest))
+end
+
+--- Writes results for a reader, each as a path, a line number and the source line.
+export type Text = {
+    listener: search.Listener,
+
+    --- Writes what is left once the search is over.
+    finish: function(result: search.Result): nil
+}
+
+local function placed(value: any, detail: string?): string
+    return ("%s:%d    %s%s\n"):format(value.file, value.range.start.line, value.text, detail and "    " .. detail or "")
+end
+
+-- `app.pool.Closeable.close` as the reader knows it, `Closeable.close`.
+local function member(name: string): string
+    return name:match("([^.]+%.[^.]+)$") or name
+end
+
+local function plural(count: integer, word: string): string
+    return ("%d %s%s"):format(count, word, count == 1 and "" or "s")
+end
+
+--- Writes results as text through `write`.
+export function textWriter(write: function(string): nil, options: search.Options): Text
+    -- Uses are written as they are found under the definition last written. With more
+    -- than one definition they wait, so that each has its own uses below it.
+    local definitions: {search.Definition} = {}
+    local streamed: {[search.Definition]: boolean} = {}
+
+    local function head(definition: search.Definition): nil
+        local public = definition.public
+        write(placed(definition, public and "public name: " .. table.concat(public as {string}, ", ") or nil))
+        for _, site in ipairs(definition.also or {}) do
+            write(placed(site))
+        end
+    end
+
+    local function useLine(use: search.Use): string
+        local detail = use.relation == "local" and use.through and "through " .. use.through or nil
+
+        return placed(use, use.relation == "interface" and member(use.name) or detail)
+    end
+
+    local function wholeDefinition(definition: search.Definition): nil
+        if not definition.source then
+            head(definition)
+        else
+            write(("%s:%d\n%s\n"):format(definition.file, definition.range.start.line, definition.source as string))
+            for _, site in ipairs(definition.also or {}) do
+                write(("\n%s:%d\n%s\n"):format(site.file, site.range.start.line, site.source or site.text))
+            end
+        end
+        for _, item in ipairs(definition.members or {}) do
+            write(
+                (
+                    "%s:%d        %s%s\n"
+                ):format(definition.file, item.range.start.line, item.text, item.default and "    (default)" or "")
+            )
+        end
+    end
+
+    local function group(title: string, lines: {string}): nil
+        if #lines > 0 then
+            write("\n" .. title .. "\n" .. table.concat(lines))
+        end
+    end
+
+    local function rest(definition: search.Definition): nil
+        local direct: {string} = {}
+        local through: {string} = {}
+        for _, use in ipairs(definition.uses or {}) do
+            local into = use.relation == "interface" and through or direct
+            into[#into + 1] = useLine(use)
+        end
+        for _, caller in ipairs(definition.callers or {}) do
+            local into = caller.interface and through or direct
+            local counted = plural(caller.calls, "call")
+            into[
+                #into + 1
+            ] = placed(caller, caller.interface and counted .. " to " .. member(caller.interface as string) or counted)
+        end
+        if #direct > 0 and not streamed[definition] then
+            write("\n" .. table.concat(direct))
+        end
+        group("through an interface:", through)
+        local implementing: {string} = {}
+        for _, method in ipairs(definition.implementations or {}) do
+            implementing[#implementing + 1] = placed(method, member(method.name))
+        end
+        group("implemented by:", implementing)
+    end
+
+    return {
+        listener = {
+            definition = function(definition: search.Definition): nil
+                definitions[#definitions + 1] = definition
+                if options.show and #definitions > 1 then
+                    write("\n")
+                end
+                if #definitions == 1 or not definition.uses then
+                    wholeDefinition(definition)
+                end
+            end,
+            use = function(definition: search.Definition, use: search.Use): nil
+                if #definitions == 1 and use.relation ~= "interface" then
+                    if not streamed[definition] then
+                        streamed[definition] = true
+                        write("\n")
+                    end
+                    write(useLine(use))
+                end
+            end,
+            unresolved = function(use: search.Use): nil
+            end,
+        },
+        finish = function(result: search.Result): nil
+            for position, definition in ipairs(definitions) do
+                if position > 1 and definition.uses or position > 1 and definition.callers then
+                    write("\n")
+                    wholeDefinition(definition)
+                end
+                rest(definition)
+            end
+            if result.truncated then
+                write(
+                    (
+                        "\n%d definitions have this name. Qualify it, as in %s, to see the uses of one.\n"
+                    ):format(#result.definitions, member((result.definitions[1] as search.Definition).name))
+                )
+            end
+            local unresolved = result.unresolved
+            if unresolved and unresolved.uses then
+                local lines: {string} = {}
+                for _, use in ipairs(unresolved.uses or {}) do
+                    lines[#lines + 1] = placed(use)
+                end
+                group("on values of unknown type:", lines)
+            elseif unresolved then
+                write(
+                    (
+                        "\n%s of this name on values of unknown type. --any lists them.\n"
+                    ):format(plural(unresolved.count, "call"))
+                )
+            end
+            if #result.incomplete > 0 then
+                write(
+                    "\nThese files have errors, so uses in them may be missing:\n    " .. table.concat(
+                        result.incomplete,
+                        "\n    "
+                    ) .. "\n"
+                )
+            end
+        end,
+    }
+end
+
+--- Writes a whole result as text.
+export function writeText(result: search.Result, options: search.Options, write: function(string): nil): nil
+    local text = textWriter(write, options)
+    for _, definition in ipairs(result.definitions) do
+        text.listener.definition(definition)
+        for _, use in ipairs(#result.definitions == 1 and definition.uses or {}) do
+            text.listener.use(definition, use)
+        end
+    end
+    text.finish(result)
+end

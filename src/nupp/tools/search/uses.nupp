@@ -1,0 +1,447 @@
+--[[
+What one checked file uses.
+
+The checker leaves on each name the definition it resolved to. Those are read here
+into plain data that names the declaration by module and path, so what a file uses
+stays right when the declaring file is edited above the declaration, and can be
+stored beside the file's check.
+
+A local that holds one declaration and is never assigned again is followed, so a
+call through it is a use of what it holds. A function handed on as an argument or
+stored in a table is a use where it is handed on, and nothing past that is.
+]]
+module nupp.tools.search.uses
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local declarations = require("nupp.tools.search.declarations")
+
+--- How a use names what it uses.
+export type Relation = "any" | "call" | "local" | "reference"
+
+--- One use.
+export type Use = {
+    --- The byte the name starts at, and its length.
+    offset: integer,
+    length: integer,
+    relation: Relation,
+
+    --- The declaration used: its module, and its key in that module. A use of a
+    --- module as a whole has an empty key. A use of `any` has only `name`.
+    module: string?,
+    key: string?,
+
+    --- The member named on a value whose type isn't known.
+    name: string?,
+
+    --- The local a `local` use goes through.
+    through: string?,
+
+    --- Whether the use is a call, which a `local` use may or may not be.
+    call: boolean?,
+
+    --- The key of the function the use is in, or nil outside every function.
+    caller: string?
+}
+
+--- Answers what a file declares.
+export type Declared = function(path: string): declarations.File?
+
+--- The definition the checker leaves on a name.
+local type Definition = {
+    filename: string?,
+    token: any,
+    name: string?,
+    requiredModule: string?,
+    generatedIdentity: string?
+}
+
+local type Resolved = {
+    module: string,
+    key: string,
+    through: string?
+}
+
+-- How far a chain of locals that each hold the last is followed.
+const CHAIN: integer = 16
+
+-- What the syntax says about a file's names, by the byte each starts at.
+local type Roles = {
+    --- Names a call calls.
+    called: {[integer]: boolean},
+
+    --- Members read from a value, with the token that ends the value's own name, or
+    --- false for a value that isn't a name.
+    members: {[integer]: lexer.Token | false},
+
+    --- Locals set once to the declaration another name resolves to.
+    holds: {[integer]: lexer.Token},
+
+    --- Locals a pattern sets to a declaration.
+    selected: {[integer]: Definition},
+
+    --- The names a pattern takes from a module, with the declaration each is.
+    picked: {[integer]: Definition},
+
+    --- The same for a value, which the checker leaves no definition on: its module
+    --- and its name there.
+    chosen: {[integer]: Resolved},
+
+    --- The new names a pattern gives what it takes, which use nothing themselves.
+    aliases: {[integer]: boolean},
+
+    --- Locals assigned after they are declared.
+    assigned: {[integer]: boolean},
+
+    --- `require("name")` strings, with the module each names.
+    required: {[integer]: string},
+
+    --- Members a function statement declares.
+    declared: {[integer]: boolean}
+}
+
+-- The token that names what `expr` is, for a name or a dotted name.
+local function nameOf(expr: any?): lexer.Token?
+    if expr == nil then
+        return nil
+    elseif expr.kind == "name" then
+        return expr.token
+    elseif expr.kind == "dotIndex" or expr.kind == "safeIndex" then
+        return expr.name
+    elseif expr.kind == "paren" then
+        return nameOf(expr.expr)
+    end
+
+    return nil
+end
+
+-- A type written as one name with no arguments, by its last part.
+local function typeName(value: any?): lexer.Token?
+    if value == nil or value.kind ~= "tname" or #(value.typeArgs or {}) > 0 then
+        return nil
+    end
+    local last: lexer.Token? = nil
+    for _, child in ipairs(value) do
+        if cst.isToken(child) and (child as lexer.Token).kind == "name" then
+            last = child as lexer.Token
+        end
+    end
+
+    return last
+end
+
+local function rolesOf(root: any): Roles
+    local roles: Roles = {
+        called = {},
+        members = {},
+        holds = {},
+        selected = {},
+        picked = {},
+        chosen = {},
+        aliases = {},
+        assigned = {},
+        required = {},
+        declared = {},
+    }
+
+    local function assign(expr: any?): nil
+        local token = expr and expr.kind == "name" and expr.token or nil
+        local definition = token and token.definition or nil
+        local declared = definition and definition.token or nil
+        if declared then
+            roles.assigned[declared.offset] = true
+        end
+    end
+
+    local function member(node: any): nil
+        if node.name then
+            roles.members[node.name.offset] = nameOf(node.obj) or false
+        end
+    end
+
+    local function visit(node: any): nil
+        local _ = switch node.kind do
+            case "call", "safeCall" -> do
+                local callee = nameOf(node.obj)
+                if callee then
+                    roles.called[callee.offset] = true
+                end
+                local module = declarations.requiredModule(node)
+                if module then
+                    roles.required[node.args.exprs[1].token.offset] = module
+                end
+                yield true
+            end
+            case "methodCall" -> do
+                member(node)
+                if node.name then
+                    roles.called[node.name.offset] = true
+                end
+                yield true
+            end
+            case "dotIndex", "safeIndex" -> do
+                member(node)
+                yield true
+            end
+            case "localStmt" -> do
+                for index, name in ipairs(node.names or {}) do
+                    local held = nameOf(node.exprs and node.exprs[index])
+                    if held then
+                        roles.holds[name.offset] = held
+                    end
+                end
+                local source = node.patternSource
+                local holder = nameOf(source)
+                local module = declarations.requiredModule(source)
+                    or holder and holder.definition and (holder.definition as Definition).requiredModule
+                for _, item in ipairs(node.pattern or {}) do
+                    local bound = item.alias or item.sourceName
+                    if item.alias then
+                        roles.aliases[item.alias.offset] = true
+                    end
+                    if bound and module and not item.selectedDefinition then
+                        local value = {module = module as string, key = item.sourceName.text}
+                        roles.chosen[bound.offset] = value
+                        roles.chosen[item.sourceName.offset] = value
+                    elseif bound and item.selectedDefinition then
+                        roles.selected[bound.offset] = item.selectedDefinition
+                        roles.picked[item.sourceName.offset] = item.selectedDefinition
+                    end
+                end
+                yield true
+            end
+            case "typeAlias" -> do
+                local held = typeName(node.value)
+                if node.name and held then
+                    roles.holds[node.name.offset] = held
+                end
+                yield true
+            end
+            case "assignStmt" -> do
+                for _, assigned in ipairs(node.targets or {}) do
+                    assign(assigned)
+                end
+                yield true
+            end
+            case "compoundAssign" -> do
+                assign(node.target)
+                yield true
+            end
+            case "funcStmt" -> do
+                for _, child in ipairs(node.name or {}) do
+                    if cst.isToken(child) and (child as lexer.Token).kind == "name" then
+                        roles.declared[(child as lexer.Token).offset] = true
+                    end
+                end
+                yield true
+            end
+            else -> true
+        end
+        for _, child in ipairs(node) do
+            if not cst.isToken(child) then
+                visit(child)
+            end
+        end
+    end
+
+    visit(root)
+
+    return roles
+end
+
+--- Reads what the file at `path` uses.
+---
+--- @param result the file's parse, with what the checker left on its tokens
+--- @param declared answers what a file declares, this one included
+export function of(path: string, result: any, declared: Declared): {Use}
+    local found: {Use} = {}
+    local own = declared(path)
+    if own == nil then
+        return found
+    end
+    local roles = rolesOf(result.root)
+    -- Where each declaration's name stands, by file.
+    local sites: {[string]: {[integer]: string}} = {}
+    local named: {[string]: {[string]: string | false}} = {}
+
+    local function index(file: declarations.File): nil
+        local offsets: {[integer]: string} = {}
+        local names: {[string]: string | false} = {}
+        for _, declaration in ipairs(file.declarations) do
+            offsets[declaration.offset] = declaration.key
+            local known = names[declaration.name]
+            if known == nil then
+                names[declaration.name] = declaration.key
+            elseif known ~= declaration.key then
+                names[declaration.name] = false
+            end
+        end
+        sites[file.path] = offsets
+        named[file.path] = names
+    end
+
+    -- The declaration a definition points at. The definition of another file can
+    -- come from an earlier parse of it, so a name that stands once in the file is
+    -- found wherever it has moved to.
+    local function declarationAt(definition: Definition): Resolved?
+        local filename, token = definition.filename, definition.token
+        if definition.generatedIdentity or filename == nil or not token then
+            return nil
+        end
+        local file = declared(filename)
+        if file == nil then
+            return nil
+        end
+        if sites[file.path] == nil then
+            index(file)
+        end
+        local key = (sites[file.path] as {[integer]: string})[token.offset]
+        if key == nil and filename ~= path then
+            key = (named[file.path] as {[string]: string | false})[token.text] or nil
+        end
+
+        return key and {module = file.module, key = key} or nil
+    end
+
+    -- What a name is, following the locals that hold a declaration.
+    local function resolve(definition: Definition?, depth: integer): Resolved?
+        if definition == nil or depth > CHAIN then
+            return nil
+        end
+        local token = definition.token
+        if token and definition.filename == path and not roles.assigned[token.offset] then
+            local chosen = roles.chosen[token.offset]
+            if chosen then
+                return {module = chosen.module, key = chosen.key, through = token.text}
+            end
+            local selected = roles.selected[token.offset]
+            local held = roles.holds[token.offset]
+            local target = selected or held and held.definition or nil
+            local reached = target and target ~= definition and resolve(target as Definition, depth + 1) or nil
+            if reached then
+                return {module = reached.module, key = reached.key, through = token.text}
+            end
+        end
+
+        return declarationAt(definition)
+    end
+
+    -- The functions of the file, to find the one a use is in.
+    local functions: {declarations.Declaration} = {}
+    for _, declaration in ipairs(own.declarations) do
+        if declarations.isCallable(declaration.kind) or declaration.kind == "constructor" then
+            functions[#functions + 1] = declaration
+        end
+    end
+    table.sort(functions, function(a, b)
+        return a.from < b.from or (a.from == b.from and a.to > b.to)
+    end)
+    local entered: {declarations.Declaration} = {}
+    local following: integer = 1
+
+    -- Tokens are visited in order, so the functions around one are a stack.
+    local function callerAt(offset: integer): string?
+        while following <= #functions and functions[following].from <= offset do
+            entered[#entered + 1] = functions[following]
+            following = following + 1
+        end
+        while #entered > 0 and entered[#entered].to <= offset do
+            table.remove(entered)
+        end
+        local caller = entered[#entered]
+
+        return caller and caller.key or nil
+    end
+
+    local function add(token: lexer.Token, relation: Relation, use: Resolved?, name: string?): nil
+        found[
+            #found + 1
+        ] = {
+            offset = token.offset,
+            length = #token.text,
+            relation = relation,
+            module = use and use.module or nil,
+            key = use and use.key or nil,
+            name = name,
+            through = use and use.through or nil,
+            call = roles.called[token.offset] or nil,
+            caller = callerAt(token.offset),
+        }
+    end
+
+    -- A member of an untyped module table, which the checker leaves no definition
+    -- on. The table is a `require` local, or this file's own module.
+    local function moduleMember(token: lexer.Token): Resolved?
+        local holder = roles.members[token.offset]
+        local definition = holder and holder.definition as Definition? or nil
+        local module = definition and definition.requiredModule or nil
+        if not module and holder and result.moduleLocal and holder.text == result.moduleLocal then
+            module = own.module
+        end
+
+        return module and {module = module as string, key = token.text} or nil
+    end
+
+    -- Whether a token is where a local is declared, which uses nothing itself. A
+    -- name a pattern takes is both the local and a use of what it takes.
+    local function binds(token: any, picked: Definition?): boolean
+        local definition = token.definition
+
+        return picked == nil
+            and definition ~= nil
+            and definition.filename == path
+            and definition.token ~= nil
+            and definition.token.offset == token.offset
+    end
+
+    -- Whether nothing is known of the value a member is read from.
+    local function untyped(token: lexer.Token): boolean
+        local holder = roles.members[token.offset]
+        local held = holder and (holder as any).inferredType or nil
+
+        return held == nil or held.tag == "any" or held.tag == "unknown"
+    end
+
+    if sites[path] == nil then
+        index(own)
+    end
+    local mine = assert(sites[path])
+    for _, item in ipairs(result.tokens or {}) do
+        local token = item as any
+        local required = roles.required[token.offset]
+        if required then
+            add(token, "reference", {module = required, key = ""})
+        elseif token.kind == "name"
+            and mine[token.offset] == nil
+            and not roles.declared[token.offset]
+            and not roles.aliases[token.offset]
+        then
+            local relation: Relation = roles.called[token.offset] and "call" or "reference"
+            local picked = roles.picked[token.offset]
+            local definition = picked or token.definition
+            local chosen = roles.chosen[token.offset]
+            local use = chosen or resolve(definition, 1)
+            if not chosen and binds(token, picked) then
+                continue
+            elseif use then
+                add(token, use.through and "local" or relation, use)
+                -- A receiver of more than one type reaches a method of each.
+                for _, other in ipairs(token.additionalDefinitions or {}) do
+                    local further = resolve(other, 1)
+                    if further and (further.module ~= use.module or further.key ~= use.key) then
+                        add(token, relation, further)
+                    end
+                end
+            elseif token.definition == nil and roles.members[token.offset] ~= nil then
+                local held = moduleMember(token)
+                if held then
+                    add(token, relation, held)
+                elseif roles.called[token.offset] and token.inferredType == nil and untyped(token) then
+                    add(token, "any", nil, token.text)
+                end
+            end
+        end
+    end
+
+    return found
+end
