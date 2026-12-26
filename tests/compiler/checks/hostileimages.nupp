@@ -176,7 +176,7 @@ end
 -- Written images
 ---------------------------------------------------------------------------
 
-local body = conformance.bodyShape(GUARDED)
+local body = conformance.bodyShape(GUARDED, "objects")
 local lastValue = body.values - 1
 
 -- An `ENTER` for the slots above and no typed entry.
@@ -298,7 +298,7 @@ end
 
 -- Raises unless `code` loads and leaves what surrounds its frame as it was.
 local function runs(what: string, code: Code): nil
-    local ok, value = pcall(conformance.runCode, code, GUARDED)
+    local ok, value = pcall(conformance.runCode, code, GUARDED, "objects")
     if not ok then
         error(what .. ": " .. tostring(value), 0)
     elseif value ~= true then
@@ -307,7 +307,7 @@ local function runs(what: string, code: Code): nil
 end
 
 local function refused(what: string, code: Code): nil
-    local ok, problem = pcall(conformance.runCode, code, GUARDED)
+    local ok, problem = pcall(conformance.runCode, code, GUARDED, "objects")
     if ok or not isRefusal(problem) then
         error(what .. " is not refused: " .. tostring(problem), 0)
     end

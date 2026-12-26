@@ -100,8 +100,9 @@ function M.admissionNamesTheShippedIds()
         constants[name] = tonumber(value)
     end
     local shaped = {}
+    local shapes = assert(text:match("export function shape%b()(.-)\nend\n"), "no shape table")
     -- The typed opcodes it also shapes are the typed interpreter's own.
-    for name in text:gmatch("if op == ([%u_]+) then") do
+    for name in shapes:gmatch("if op == ([%u_]+) then") do
         if name:sub(1, 6) ~= "TYPED_" then
             shaped[#shaped + 1] = name
         end

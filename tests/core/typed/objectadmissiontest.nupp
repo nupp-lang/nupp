@@ -39,14 +39,14 @@ end)()
 
 -- Raises unless `code` loads and answers `expected`.
 local function accepted(name: string, code: Code, expected: any): nil
-    local ok, value = pcall(conformance.runCode, code, IN_A_COROUTINE)
+    local ok, value = pcall(conformance.runCode, code, IN_A_COROUTINE, "objects")
     test(ok, name .. ": " .. tostring(value))
     test.eq(value, expected, name)
 end
 
 -- Raises unless `load` refuses `code`.
 local function refused(name: string, code: Code): nil
-    local ok, problem = pcall(conformance.runCode, code)
+    local ok, problem = pcall(conformance.runCode, code, IN_A_COROUTINE, "objects")
     test(not ok, name .. " is admitted")
     test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
@@ -207,7 +207,7 @@ end
 -- instruction that makes it does not name.
 function M.noObjectSitsWhereACallIsStaged(): nil
     needsTypedRuntime()
-    local slots = conformance.bodyShape().values
+    local slots = conformance.bodyShape(IN_A_COROUTINE, "objects").values
 
     local function parked(slot: integer): Code
         return {ENTER, {"NEW.FRAME", slot, 0, 1, 0}, {"Add", 1, 1, 1}, {"Ret", 1}}
@@ -225,14 +225,12 @@ end
 function M.aHandlersPackIsATable(): nil
     needsTypedRuntime()
     for _, value in ipairs({{"BOX.I", 2, 0}, {"Nil", 2}, {"BOX.F", 2, 0}} as Code) do
-        local ok, problem = pcall(conformance.runCode, {
-            ENTER,
-            {"KINT", 0, 4096},
-            {"KF64", 0, 0},
-            value,
-            {"XPHandle", 2, 1, 0},
-            {"Ret", 1}
-        })
+        local ok, problem = pcall(
+            conformance.runCode,
+            {ENTER, {"KINT", 0, 4096}, {"KF64", 0, 0}, value, {"XPHandle", 2, 1, 0}, {"Ret", 1}},
+            IN_A_COROUTINE,
+            "objects"
+        )
         test(not ok and tostring(problem):find("attempt to index", 1, true) ~= nil, tostring(problem))
     end
 end

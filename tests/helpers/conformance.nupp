@@ -191,38 +191,53 @@ export function run(source: string): any
     return chunk
 end
 
--- A typed function, `body`, long enough to hold any case's code. Its body is
--- never run: `runCode` writes over it. It makes a record only its fields see,
--- read in a loop, which keeps it from the partial evaluator,
--- so its typed pool's first entry is a type a `NEW` may name, and it holds
--- tables, so its window has value slots free below its last four, where a
--- metamethod's call is staged. A program reaches it as an `any`, since a
--- typed call needs the typed entry `runCode` writes over.
-const CARRIER = (function(): string
-    local lines: {
-        string
-    } = {
-        "local record Carried",
-        "    count: int64",
-        "end",
-        "local function typed(a: int64): int64",
-        "    local made = Carried(count = a)",
-        "    local t: int64 = a",
-        "    for _ = 1, 2 do",
-        "        t = t + made.count",
-        "    end",
-        "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
-        "    first[a], second[a], third[a] = a, a, a",
-        "    t = t + #first + #second + #third"
-    }
-    for _ = 1, 160 do
-        lines[#lines + 1] = "    t = t + a"
-    end
-    lines[#lines + 1] = "    return t"
-    lines[#lines + 1] = "end"
-    lines[#lines + 1] = "local body: any = typed"
+--- Which function `runCode` writes its code over.
+export type Carrying = "plain" | "objects"
 
-    return table.concat(lines, "\n") .. "\n"
+-- Each is a typed function, `body`, long enough to hold any case's code. Its
+-- body is never run: `runCode` writes over it. A program reaches it as an `any`,
+-- since a typed call needs the typed entry `runCode` writes over.
+--
+-- `objects` also makes a record only its fields see, read in a loop, which keeps
+-- it from the partial evaluator, so its typed pool's first entry is a type a
+-- `NEW` may name. It holds tables, so its window has value slots free below its
+-- last four, where a metamethod's call is staged. The record's class is a
+-- variable `body` captures, and with it the whole of what classes are made with,
+-- so only a case that needs a type uses it: a snapshot of `body` would hold all
+-- of that. Its program holds other typed functions too, so it is longer.
+const CARRIERS: {[string]: string} = (function(): {[string]: string}
+    local function carrying(before: string, start: string, adds: integer): string
+        local lines: {string} = {before .. "local function typed(a: int64): int64", start}
+        for _ = 1, adds do
+            lines[#lines + 1] = "    t = t + a"
+        end
+        lines[#lines + 1] = "    return t"
+        lines[#lines + 1] = "end"
+        lines[#lines + 1] = "local body: any = typed"
+
+        return table.concat(lines, "\n") .. "\n"
+    end
+
+    return {
+        plain = carrying("", "    local t: int64 = a", 160),
+        objects = carrying(
+            "local record Carried\n    count: int64\nend\n",
+            table.concat(
+                {
+                    "    local made = Carried(count = a)",
+                    "    local t: int64 = a",
+                    "    for _ = 1, 2 do",
+                    "        t = t + made.count",
+                    "    end",
+                    "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
+                    "    first[a], second[a], third[a] = a, a, a",
+                    "    t = t + #first + #second + #third"
+                },
+                "\n"
+            ),
+            400
+        )
+    }
 end)()
 
 -- Where a loaded chunk keeps its functions (nupp.runtime.core.guestcatalog):
@@ -263,12 +278,13 @@ export function wordAt(bytes: string, at: integer): integer
     return value
 end
 
--- The carrier and each program after it, compiled with the typed lowering
+-- Each carrier and each program after it, compiled with the typed lowering
 -- on, once.
 local carriers: {[string]: string} = {}
 
-local function carrier(main: string): string
-    local cached = carriers[main]
+local function carrier(main: string, carrying: Carrying?): string
+    local program = assert(CARRIERS[carrying ?? "plain"]) .. main
+    local cached = carriers[program]
     if cached ~= nil then
         return cached
     end
@@ -279,7 +295,7 @@ local function carrier(main: string): string
     -- exist only as the core's own library calls.
     local path = display()
     local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
-    local ok, bytes, problem = pcall(compile, CARRIER .. main, path, module)
+    local ok, bytes, problem = pcall(compile, program, path, module)
     executable.useTyped(false)
     if not ok then
         error(bytes, 0)
@@ -287,7 +303,7 @@ local function carrier(main: string): string
     if bytes == nil then
         error("the carrier does not compile: " .. tostring(problem), 0)
     end
-    carriers[main] = bytes as string
+    carriers[program] = bytes as string
 
     return bytes as string
 end
@@ -346,8 +362,8 @@ local function bodyOf(chunk: string): Body
 end
 
 --- The function `runCode` writes its code over, before the program `main`.
-export function bodyShape(main: string?): Body
-    return bodyOf(carrier(main or BODY_OF_ONE))
+export function bodyShape(main: string?, carrying: Carrying?): Body
+    return bodyOf(carrier(main or BODY_OF_ONE, carrying))
 end
 
 --- Runs `code` as the body of a typed function, `body`, and answers what the
@@ -356,16 +372,17 @@ end
 --- nupp.compiler.vm.corebytecode encodes, such as `{"ADD.I32X4", 2, 0, 1}`;
 --- the first is `ENTER` and the last returns. Value slot 1 holds the
 --- function's one argument, after the function in slot 0, which `BOX.I 0`
---- and `Ret 0` may answer through once it is written.
+--- and `Ret 0` may answer through once it is written. Code that makes an object
+--- needs the `objects` carrier, whose pool has a type.
 ---
 --- @raises string when the code does not fit the carrier or what it raises
-export function runCode(code: {{any}}, main: string?): any
+export function runCode(code: {{any}}, main: string?, carrying: Carrying?): any
     if recorded ~= nil then
         recorded.codes[#recorded.codes + 1] = code
         skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
-    local chunk = carrier(main or BODY_OF_ONE)
+    local chunk = carrier(main or BODY_OF_ONE, carrying)
     local shape = bodyOf(chunk)
     local start, count = shape.start, shape.instructions
     if #code > count then
