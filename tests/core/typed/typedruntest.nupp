@@ -302,6 +302,7 @@ function M.everyWayRoundALoopClosesItsRegion(): nil
     )
 end
 
+-- A record a loop variable carries round keeps its ordinary table.
 function M.aRecordTheNextPassReadsIsKept(): nil
     same(
         passes(
