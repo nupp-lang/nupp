@@ -1554,7 +1554,7 @@ export function run(result: Target, checker: Reporter?): Facts
         end
     end
     result.analysis = {functions = functions, byDefinition = byDefinition, bodies = bodies}
-    local asked = analysis.queries(result.analysis)
+    local asked = bindQueries(result.analysis)
     if asked then
         heapfacts.run(functions, byDefinition, knownCall, bodyContents, asked, result.root)
     end
