@@ -138,7 +138,7 @@ function M.handlersKeepTheBindingTimeRules(): nil
         {"local taken = chosen(pc, true)", "a dynamic value reaches Static parameter 1 of chosen"},
         {
             "if ints == nil then\n        do\n            local n = (1 + (2 * (native.load(heap.allocate(ctx, 16)) + 3)))\n"
-                .. "        end\n    end",
+            .. "        end\n    end",
             "it calls heap.allocate"
         }
     }
