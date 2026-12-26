@@ -97,7 +97,11 @@ export type Builder = {
     flushed: {boolean},
 
     -- Per block, the constants made in it by kind and value.
-    constants: {{[string]: integer}}
+    constants: {{[string]: integer}},
+
+    --- By block a dispatch may come back to, the byte of the instruction it
+    --- comes back at.
+    resumes: {[integer]: integer}
 }
 
 --- The bytes of one instruction.
@@ -187,7 +191,8 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         flushes = {},
         written = {},
         flushed = {},
-        constants = {}
+        constants = {},
+        resumes = {}
     }
 end
 
@@ -766,6 +771,7 @@ export function leave(b: Builder, values: {integer}, resumes: {integer}): nil
     b.facts = {}
     for index, pc in ipairs(resumes) do
         b.closed[blocks[index]] = true
+        b.resumes[blocks[index]] = pc
         b.current = blocks[index]
         b.goTo(pc)
     end

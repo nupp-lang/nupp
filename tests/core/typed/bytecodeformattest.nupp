@@ -259,8 +259,8 @@ function M.frameLayoutTablesRoundTrip(): nil
         structs = {{first = 2, count = 3, layout = 17}, {first = 30, count = 10, layout = 4}},
         safepoints = {
             {position = 0, live = {}},
-            {position = 5, live = {2, 6, 37}},
-            {position = 9, live = {3, 4, 5, 33, 34}}
+            {position = 5, live = {2, 6, 35}},
+            {position = 9, live = {3, 4, 5, 31, 34}}
         },
         cleanups = {{slot = 5, kind = "affine"}, {slot = 1, kind = "defer"}},
         suspends = true

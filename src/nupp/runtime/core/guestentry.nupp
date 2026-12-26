@@ -32,12 +32,14 @@ export struct Binding
 end
 
 -- `segment` is the first chunk of the initializer's frame stack, over the
--- pool; chunks the stack grows into are mapped above it (`stacks`).
+-- pool; chunks the stack grows into are mapped above it (`stacks`). `stacks` is
+-- its data stacks, reserved on first use as a coroutine's are.
 export struct Storage
     state: frames.State
     segment: frames.Chunk
     root: frames.RootControl
     registry: instances.Registry
+    stacks: frames.DataStacks
 end
 
 -- Binding is seven homogeneous base/extent pairs. The closed builder checks
@@ -222,6 +224,11 @@ export function start(binding: voidptr, ordinal: uint64): uint64
     )
     native.store64(state, native.fieldOffset<frames.State>("helperBase"), base(binding, 5ULL))
     native.store64(state, native.fieldOffset<frames.State>("helperBytes"), extent(binding, 5ULL))
+    native.store64(
+        state,
+        native.fieldOffset<frames.State>("data"),
+        native.address(native.offset(storage, native.fieldOffset<Storage>("stacks")))
+    )
     local entry = native.load64(data, native.fieldOffset<catalog.DescriptorV1>("entry"))
     if version ~= 1ULL then
         local moduleOffset = native.load64(data, native.fieldOffset<catalog.Descriptor>("modules"))

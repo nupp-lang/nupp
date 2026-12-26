@@ -8,8 +8,11 @@ honors it. Each places its object in its own storage
 (nupp.runtime.core.typedstorage): a frame object on the values data stack,
 freed when the frame returns; a region object there too, above the start
 `REGION.OPEN` took, freed at once by `REGION.CLOSE`; an owned object in a host
-block `DROP` frees at its cleanup; and a collected object on today's heap, the
-only one that may collect, and so the only safepoint. `b` and `c` are the
+block `DROP` frees at its cleanup; and a collected object on today's heap.
+`NEW.RESULT` places an object its function returns, in whichever of its caller's
+frame, its caller's region and the collected heap the call asked for
+(specs/todo/compiler/nogc.md#caller-chosen-storage). It and `NEW.GC` may collect,
+and so are the safepoints. `b` and `c` are the
 object's reference and raw words and `d` its type, whose layout description
 they are until the image carries one.
 
@@ -61,6 +64,17 @@ export const NEW_OWNED = declare.family({
 export const NEW_GC = declare.family({
     name = "NEW",
     suffix = "GC",
+    operands = {a = "out v", b = "n", c = "n", d = "k"},
+    allocates = true,
+    suspends = false,
+    pool = "type"
+})
+
+--- Value slot `a` holding an object this function returns, where its caller asked
+--- for its result.
+export const NEW_RESULT = declare.family({
+    name = "NEW",
+    suffix = "RESULT",
     operands = {a = "out v", b = "n", c = "n", d = "k"},
     allocates = true,
     suspends = false,
@@ -164,6 +178,26 @@ export function newGc(
         fieldA(pc),
         typedstorage.collectedObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
     )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newResult(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local object = typedstorage.resultObject(ctx, native.word(fieldB(pc)), native.word(fieldC(pc)))
+    if object == 0ULL then
+        guesterrors.fault(ctx, guestscope.FAULT_STORAGE, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), object)
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end
