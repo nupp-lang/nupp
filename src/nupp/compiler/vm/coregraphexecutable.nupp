@@ -1442,6 +1442,16 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         yield nil
                     end
                     case "LibCall" -> do
+                        -- `error(value)` ends the function. One that lands errors
+                        -- goes on in its cleanups, so it keeps the call.
+                        if typedValues
+                            and #args == 2
+                            and args[1] == corelibrary.id("ERROR")
+                            and not (lands or checks)
+                        then
+                            emit({"PANIC", physical(args[2])}, position)
+                            yield nil
+                        end
                         for index = 2, #args do
                             emit({"Move", callBase + index - 1, physical(args[index])}, position)
                         end
