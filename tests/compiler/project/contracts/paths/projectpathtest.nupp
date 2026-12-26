@@ -65,4 +65,23 @@ function M.aPathThatClimbsOutOfItsRootIsNotAModuleBeneathIt(): nil
     test(inProject(".", "tests/../src/a.nupp"), "tests/../src/a.nupp is project source")
 end
 
+-- A build names a module by absolute path in a project the command calls ".".
+function M.anAbsolutePathInTheCurrentProjectKeepsItsEdition(): nil
+    local env = {roots = {".", "./src"}, config = {edition = 2}, rootDir = "."}
+    local inside = fixture.fs.absolute("src/nupp/compiler/edition.nupp")
+    test(compilerEnv.isProjectPath(env, inside), "an absolute path below the root is project source")
+    test.eq(compilerEnv.editionForPath(env, inside), 2, "and takes the project's edition")
+    test.eq(compilerEnv.editionForPath(env, "src/nupp/compiler/edition.nupp"), 2, "as its relative path does")
+    local built = fixture.fs.absolute("build/generated.nupp")
+    test(not compilerEnv.isProjectPath(env, built), "build output is still not project source")
+    local other = {roots = {"tests/../."}, config = {edition = 2}, rootDir = "tests/.."}
+    test.eq(compilerEnv.editionForPath(other, inside), 2, "a root written another way is the same root")
+    if inside:match("^%a:") ~= nil then
+        local swapped = inside:sub(1, 1):lower() .. inside:sub(2):gsub("/", "\\")
+        test.eq(compilerEnv.editionForPath(env, swapped), 2, "a drive letter's case and slashes name no other file")
+    end
+    local outside = fixture.fs.absolute("../elsewhere/module.nupp")
+    test.eq(compilerEnv.editionForPath(env, outside), 1, "nor is a path outside the root")
+end
+
 return M
