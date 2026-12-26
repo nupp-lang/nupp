@@ -229,17 +229,28 @@ const WORD = 8
 const INSTRUCTION = 16
 const DESCRIPTOR: {
     owners: integer,
-    records: integer
-} = {owners = 2, records = 4}
+    records: integer,
+    typed: integer
+} = {owners = 2, records = 4, typed = 20}
 const RECORD: {
     words: integer,
     code: integer,
     instructions: integer,
-    values: integer
-} = {words = 15, code = 5, instructions = 6, values = 7}
+    values: integer,
+    constants: integer
+} = {words = 15, code = 5, instructions = 6, values = 7, constants = 9}
+-- The typed block's header, C signature row, type row and function row, in
+-- words, and where in the last its pool's entry count is.
+const TYPED: {
+    header: integer,
+    signature: integer,
+    kind: integer,
+    row: integer,
+    count: integer
+} = {header = 3, signature = 4, kind = 3, row = 3, count = 1}
 
--- The little-endian word at byte `at` (from zero) of `bytes`.
-local function wordAt(bytes: string, at: integer): integer
+--- The little-endian word at byte `at` (from zero) of `bytes`.
+export function wordAt(bytes: string, at: integer): integer
     local value: integer = 0
     for index = WORD, 1, -1 do
         value = (value << 8) | bytes:byte(at + index)
@@ -279,33 +290,60 @@ end
 
 const BODY_OF_ONE = "return body(1)\n"
 
--- Where `body`'s instructions start in `chunk`, how many it has and how many
--- value slots its frame holds.
-local function bodyOf(chunk: string): (integer, integer, integer)
+--- The function `runCode` writes its code over: where its instructions start
+--- in the chunk, and how many instructions, value slots, constants and typed
+--- pool entries it has.
+export type Body = {
+    start: integer,
+    instructions: integer,
+    values: integer,
+    constants: integer,
+    pool: integer
+}
+
+-- How many entries function `id`'s typed pool has in `chunk`: none in one
+-- whose descriptor, which the records follow, ends before the typed block's word.
+local function poolCount(chunk: string, id: integer): integer
+    if wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD) <= DESCRIPTOR.typed * WORD then
+        return 0
+    end
+    local block = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.typed * WORD)
+    local signatures, kinds = wordAt(chunk, block + WORD), wordAt(chunk, block + 2 * WORD)
+    local rows = TYPED.header + signatures * TYPED.signature + kinds * TYPED.kind
+
+    return wordAt(chunk, block + (rows + id * TYPED.row + TYPED.count) * WORD)
+end
+
+local function bodyOf(chunk: string): Body
     local enter = carried("nupp.compiler.vm.corebytecode").typedIds()["ENTER"] as integer
     local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
-    local start: integer, count: integer, values: integer = -1, 0, 0
+    local found: integer, start: integer, count: integer = -1, 0, 0
     for id = 0, wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.owners * WORD) - 1 do
         local record = records + id * RECORD.words * WORD
         local at = CHUNK_HEADER + wordAt(chunk, record + RECORD.code * WORD)
         local instructions = wordAt(chunk, record + RECORD.instructions * WORD)
         -- The carrier is the longest typed function: `main`'s may be typed too.
         if chunk:byte(at + 1) == enter and instructions > count then
-            start, count, values = at, instructions, wordAt(chunk, record + RECORD.values * WORD)
+            found, start, count = id, at, instructions
         end
     end
-    if start < 0 then
+    if found < 0 then
         error("the carrier has no typed function", 0)
     end
+    local record = records + found * RECORD.words * WORD
 
-    return start, count, values
+    return {
+        start = start,
+        instructions = count,
+        values = wordAt(chunk, record + RECORD.values * WORD),
+        constants = wordAt(chunk, record + RECORD.constants * WORD),
+        pool = poolCount(chunk, found)
+    }
 end
 
---- How many value slots the frame `runCode` runs its code in holds.
-export function valueSlots(): integer
-    local _, _, values = bodyOf(carrier(BODY_OF_ONE))
-
-    return values
+--- The function `runCode` writes its code over, before the program `main`.
+export function bodyShape(main: string?): Body
+    return bodyOf(carrier(main or BODY_OF_ONE))
 end
 
 --- Runs `code` as the body of a typed function, `body`, and answers what the
@@ -324,7 +362,8 @@ export function runCode(code: {{any}}, main: string?): any
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
     local chunk = carrier(main or BODY_OF_ONE)
-    local start, count = bodyOf(chunk)
+    local shape = bodyOf(chunk)
+    local start, count = shape.start, shape.instructions
     if #code > count then
         error(("%d instructions do not fit the carrier's %d"):format(#code, count), 0)
     end

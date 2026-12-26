@@ -29,9 +29,17 @@ local function needsTypedRuntime(): nil
     end
 end
 
+-- Runs `body` in a coroutine: the main thread has no data stacks, where frame
+-- and region objects go.
+const IN_A_COROUTINE = [[
+return coroutine.wrap(function(): any
+    return body(1)
+end)()
+]]
+
 -- Raises unless `code` loads and answers `expected`.
 local function accepted(name: string, code: Code, expected: any): nil
-    local ok, value = pcall(conformance.runCode, code)
+    local ok, value = pcall(conformance.runCode, code, IN_A_COROUTINE)
     test(ok, name .. ": " .. tostring(value))
     test.eq(value, expected, name)
 end
@@ -189,7 +197,7 @@ end
 -- instruction that makes it does not name.
 function M.noObjectSitsWhereACallIsStaged(): nil
     needsTypedRuntime()
-    local slots = conformance.valueSlots()
+    local slots = conformance.bodyShape().values
 
     local function parked(slot: integer): Code
         return {ENTER, {"NEW.FRAME", slot, 0, 1, 0}, {"Add", 1, 1, 1}, {"Ret", 1}}
@@ -365,6 +373,53 @@ function M.aLoopClosesItsRegionEachPass(): nil
     accepted("an object made each pass", code, 7)
     refused("a store in the last pass's object", changed(code, 10, {"JMP", -6}))
     refused("a start the loop writes over", changed(code, 6, {"KINT", 0, 0}))
+end
+
+-- A long array a loaded chunk makes is a table, not a reservation on the
+-- values stack: a copy of its slot that outlives the array names no storage a
+-- frame object can be made over, whatever its raw words spell.
+function M.aChunksArrayNamesNoStackStorage(): nil
+    needsTypedRuntime()
+    const LENGTH = 40
+    -- What a reservation's leading word would be: an integer whose second byte
+    -- is the length, here one that reaches past the object it is in.
+    const FORGED = (0x7fff << 48) | (LENGTH << 8)
+    -- Were the arrays reservations, the second's address would be one of the
+    -- raw words of the object made where both were.
+    local code: Code = {
+        ENTER,
+        {"DataNew", 4, LENGTH},
+        {"DataNew", 2, LENGTH},
+        {"Move", 3, 2},
+        {"DataGet", 2, 2, 1, LENGTH, 1},
+        {"DataGet", 4, 4, 1, LENGTH, 1},
+        {"NEW.FRAME", 2, 0, 60, 0},
+        {"KI64", 0, FORGED}
+    }
+    for word = 0, 59 do
+        code[#code + 1] = {"STOREF.I64.FRAME", 2, 0, word}
+    end
+    code[#code + 1] = {"NEW.FRAME", 4, 0, 1, 0}
+    code[#code + 1] = {"KINT", 0, 7}
+    code[#code + 1] = {"STOREF.I64.FRAME", 4, 0, 0}
+    for position = 15, 35 do
+        code[#code + 1] = {"DataPut", 3, 1, position}
+    end
+    code[#code + 1] = {"LOADF.I64", 1, 4, 0}
+    code[#code + 1] = {"BOX.I", 1, 1}
+    code[#code + 1] = {"Ret", 1}
+    accepted("a write through the copy", code, 7)
+
+    local copied: Code = {
+        ENTER,
+        {"DataNew", 2, LENGTH},
+        {"Move", 3, 2},
+        {"DataGet", 4, 2, 1, LENGTH, 1},
+        {"DataPut", 3, 1, 1},
+        {"Len", 4, 3},
+        {"Ret", 4}
+    }
+    accepted("a table's length", copied, 1)
 end
 
 -- An opcode with a value operand states a rule, and a rule names an opcode.
