@@ -39,6 +39,10 @@ export type Plan = {
     --- The instructions that select as nothing.
     omitted: {[integer]: boolean},
 
+    --- The values those instructions would make, each folded into its
+    --- readers. Liveness still counts them across calls.
+    folded: {[integer]: boolean},
+
     --- An instruction fused with its producer: the producer's opcode, two
     --- encoding fields, then the operands of both.
     recipes: {[integer]: {integer}}
@@ -471,6 +475,19 @@ export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integ
     for at in pairs(dead) do
         omitted[at] = true
     end
+    local folded: {[integer]: boolean} = {}
+    for at in pairs(omitted) do
+        if f.result[at] ~= 0 then
+            folded[f.result[at]] = true
+        end
+    end
 
-    return {uses = uses, immediates = immediates, immediateArgs = immediateArgs, omitted = omitted, recipes = recipes}
+    return {
+        uses = uses,
+        immediates = immediates,
+        immediateArgs = immediateArgs,
+        omitted = omitted,
+        folded = folded,
+        recipes = recipes
+    }
 end

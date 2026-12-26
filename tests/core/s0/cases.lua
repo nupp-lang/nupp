@@ -180,6 +180,49 @@ block2():
             end
         },
         {
+            -- Saving lazily, literals their readers take as immediates are
+            -- live across the second call and made by no instruction,
+            -- more of them than the registers a call preserves.
+            name = "foldedacross",
+            text = identity
+            .. [[
+function %folded(i64, i64) -> i64 tail {
+    sig0 = (i64) -> i64 tail
+    fn0 = %identity sig0
+block0(v0: i64, v1: i64):
+    v2 = call fn0(v1)
+    v3 = iconst.i64 1
+    v4 = iconst.i64 2
+    v5 = iconst.i64 3
+    v6 = iconst.i64 4
+    v7 = iconst.i64 5
+    v8 = iconst.i64 6
+    v9 = iconst.i64 7
+    v10 = iconst.i64 8
+    v11 = iadd v2, v3
+    v12 = iadd v11, v4
+    v13 = iadd v12, v5
+    v14 = iadd v13, v6
+    v15 = iadd v14, v7
+    v16 = iadd v15, v8
+    v17 = iadd v16, v9
+    v18 = iadd v17, v10
+    v19 = call fn0(v18)
+    v20 = iadd v19, v3
+    v21 = iadd v20, v4
+    v22 = iadd v21, v5
+    v23 = iadd v22, v6
+    v24 = iadd v23, v7
+    v25 = iadd v24, v8
+    v26 = iadd v25, v9
+    v27 = iadd v26, v10
+    v28 = iadd v27, v0
+    return_call fn0(v28)
+}
+]],
+            runs = {{args = {1, 5}, result = 78}, {args = {-72, 0}, result = 0}}
+        },
+        {
             -- An `or` merged through a block parameter branches directly.
             name = "threading",
             text = [[

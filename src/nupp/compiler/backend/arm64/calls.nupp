@@ -33,7 +33,7 @@ export function call(s: state.State, i: state.Instruction): nil
     -- Saving lazily, what is live across the call goes to its slot first,
     -- while its register still holds it: the argument moves may not.
     for _, value in ipairs(s.lazy and not tail and a.callLive[at] or {}) do
-        if a.saveSlot[value] ~= 0 and not s.stored[value] then
+        if a.saveSlot[value] ~= 0 and not s.stored[value] and not s.plan.folded[value] then
             assert(s.current[value], "S0 select: a lazily saved value is stale before its store")
             state.memory(s, a.location[value], state.spillOffset(s, -a.saveSlot[value]), true)
             s.stored[value] = true
