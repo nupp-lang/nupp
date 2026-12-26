@@ -200,7 +200,7 @@ local function into(fill: @nogc function(out: {integer}): nil, out: {integer}): 
     fill(out)
 end
 @nogc
-local function own(fill: @nogc function(out: {integer}): nil): integer
+local function own(fill: @nogc function(borrows out: {integer}): nil): integer
     local out: {integer} = {}
     fill(out)
     return #out
