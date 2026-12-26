@@ -18,6 +18,7 @@
 
 /* A file only its owner reads. */
 #define PRIVATEMODE 0600
+
 /* Room for a report's name after its folder's. */
 #define NAMEROOM 64
 

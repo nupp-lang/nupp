@@ -8,10 +8,13 @@ local cst = require("nupp.compiler.syntax.cst")
 local variablerows = require("nupp.compiler.vm.variablerows")
 
 --- The places something in source starts and ends at.
-export type Extent = {from: variablerows.Place, till: variablerows.Place}
+export type Extent = {
+    from: variablerows.Place,
+    till: variablerows.Place
+}
 
 -- The declarations whose fields a program's values hold.
-const DATA: {[string]: boolean} = {record = true, struct = true}
+const DATA: {[string]: boolean} = {record = true, ["struct"] = true}
 
 --- Where `node` starts and ends.
 export function extent(node: any): Extent
