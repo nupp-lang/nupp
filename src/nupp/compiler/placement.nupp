@@ -8,7 +8,7 @@ tries the classes in order and takes the first its proof admits:
 
 | Class | Admitted when |
 | --- | --- |
-| Unboxed | nothing is allocated: a struct, a closure that captures nothing, or a constant `any` |
+| Unboxed | nothing is allocated: a struct, or an `any` that is a constant or no integer |
 | Frame | the value stays in the body that builds it |
 | Region | a scope the program names holds it; none can be named yet |
 | Owned | the value is affine and only leaves the body by being returned |
@@ -323,6 +323,44 @@ local function affine(t: any): boolean
     return t ~= nil and types.capabilityKind(types.capability(t)) == "affine"
 end
 
+-- The types whose values are never integers.
+const SLOTTED: {
+    [string]: boolean
+} = {
+    string = true,
+    boolean = true,
+    float = true,
+    ["nil"] = true,
+    array = true,
+    map = true,
+    table = true,
+    shape = true,
+    func = true
+}
+
+-- Whether a value of type `t` may be an integer, the one kind of value that can be too
+-- wide for a value slot.
+local function integral(t: any): boolean
+    local raw = t and types.unwrapOwnership(t)
+    while raw and raw.tag == "const" do
+        raw = types.unwrapOwnership(raw.inner)
+    end
+    if raw == nil then
+        return true
+    elseif raw.tag == "union" then
+        for _, member in ipairs(raw.members or {}) do
+            if integral(member) then
+                return true
+            end
+        end
+        return false
+    elseif raw.tag == "nominal" then
+        return raw.declKind ~= "record" and raw.declKind ~= "interface"
+    end
+
+    return not SLOTTED[raw.tag]
+end
+
 -- Why a site of each kind is never allocated, or why it is.
 local type Unboxing = function(site: allocationsites.Site): (string?, string)
 
@@ -347,10 +385,14 @@ export const RULES: {[string]: Unboxing} = {
         return nil, "its bytes are built at run time"
     end,
     closure = |site| -> do
-        return not site.captures and "it captures nothing, so one serves every use" or nil, "it captures a local"
+        return nil, site.captures and "it captures a local" or "each use makes a new one"
     end,
     any = |site| -> do
-        return site.constant and "it is a constant" or nil, "its value is known only at run time"
+        if site.constant then
+            return "it is a constant", ""
+        end
+        return not integral(site.node.inferredType) and "a value slot holds it as it is"
+        or nil, "it may be an integer too wide for a value slot"
     end
 }
 
@@ -405,8 +447,17 @@ export function decide(queries: Queries, site: Site): Proof
     end)
 end
 
+-- Why the kinds the lowering has no frame storage for go on the collected heap even
+-- when they stay in their body.
+const COLLECTED: {
+    [string]: string
+} = {
+    string = "a string built at run time is interned with the others",
+    closure = "a closure is made on the collected heap"
+}
+
 -- Nil when the value of `site` stays in its body, or why it does not.
-local function leaves(
+local function escaped(
     queries: Queries,
     found: allocationsites.Found,
     site: allocationsites.Site,
@@ -429,6 +480,16 @@ local function leaves(
     end
 
     return mention(queries, found.parents, site.node, site.kind, returning)
+end
+
+-- Nil when the value of `site` can go in frame storage, or why it can't.
+local function leaves(
+    queries: Queries,
+    found: allocationsites.Found,
+    site: allocationsites.Site,
+    returning: boolean
+): string?
+    return escaped(queries, found, site, returning) or COLLECTED[site.kind]
 end
 
 -- What each kind of allocation is called in a sentence.

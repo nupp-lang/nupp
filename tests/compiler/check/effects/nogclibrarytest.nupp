@@ -1,0 +1,160 @@
+-- The public standard library functions that stay off the collected heap
+-- (nupp.compiler.heapfacts), held to the list in nogclibrary.txt.
+--
+-- A function on the list that starts to allocate there fails the suite, and so does one
+-- that stops allocating and isn't listed. A function a module takes from another file
+-- and passes on isn't looked at. The list is one line a function: the module, the
+-- function, and the arguments it may grow. Write it again with
+--
+--     NUPP_NOGC_LIBRARY_WRITE=1 ./bin/nupp test nogclibrarytest
+local M = {}
+
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local environment: any = loader("nupp.compiler.project.env")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local test = loader("assert")
+local TESTS: string = loader("helpers.paths").tests
+
+const ROOT = TESTS .. "/.."
+const LIST = TESTS .. "/compiler/check/effects/nogclibrary.txt"
+const WRITE = os.getenv("NUPP_NOGC_LIBRARY_WRITE") == "1"
+
+local function read(path: string): string
+    local file = assert(io.open(path, "r"))
+    local text = file:read("a")
+    file:close()
+
+    return assert(text, path) as string
+end
+
+-- The name `node` declares: a method's own, or a function's with what it is in.
+local function nameOf(node: any): string
+    if cst.isToken(node.name) then
+        return node.name.text
+    end
+    local parts: {string} = {}
+    for _, token in ipairs(node.name) do
+        parts[#parts + 1] = token.text
+    end
+
+    return table.concat(parts)
+end
+
+-- Spells the parameters a function may grow, the first in bit 0.
+local function grown(grows: integer): string
+    local out = ""
+    for index = 1, 30 do
+        if grows & (1 << (index - 1)) ~= 0 then
+            out = out .. (out == "" and " grows " or ",") .. tostring(index)
+        end
+    end
+
+    return out
+end
+
+-- Adds to `found` a line for each function of `module` a program can name that stays
+-- off the collected heap, and answers how many it can name.
+local function gather(module: string, parsed: any, found: {string}): integer
+    local facts: {[any]: any} = {}
+    for _, info in ipairs(parsed.analysis.functions as {any}) do
+        facts[info.node] = info.summary
+    end
+    local named: integer = 0
+
+    local function visit(node: any, owner: string?): nil
+        if node == nil or cst.isToken(node) then
+            return
+        end
+        local summary = facts[node]
+        if summary ~= nil then
+            if node.name and (node.exported or owner ~= nil) then
+                named += 1
+                local fact = summary.heap
+                if fact ~= nil and fact.reach == nil then
+                    local name = (owner and owner .. ":" or "") .. nameOf(node)
+                    found[#found + 1] = module .. " " .. name .. grown(fact.grows)
+                end
+            end
+            return
+        end
+        local inner = owner
+        if node.exported and node.name then
+            inner = nameOf(node)
+        end
+        for _, child in ipairs(node) do
+            visit(child, inner)
+        end
+    end
+
+    visit(parsed.root, nil)
+
+    return named
+end
+
+-- The files of the standard library's modules, but for the compiler's namespace and
+-- what a library keeps to itself.
+local function sources(): {string}
+    local out: {string} = {}
+    for _, found in ipairs(os.glob(ROOT .. "/src/**/*.nupp") or {}) do
+        local path = tostring(found):gsub("\\", "/"):match("/src/([^/.].*)$") as string?
+        if path ~= nil
+            and not path:find("^nupp/")
+            and not path:find("internal/", 1, true)
+            and not path:find("/_", 1, true)
+            and not path:find("/.", 1, true)
+        then
+            out[#out + 1] = path
+        end
+    end
+    table.sort(out)
+
+    return out
+end
+
+function M.theListNamesWhatStaysOffTheHeap(): nil
+    local env = environment.new(ROOT, {cache = false, memoryOnly = true})
+    local found: {string} = {}
+    local named: integer = 0
+    for _, path in ipairs(sources()) do
+        local module = path:gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+        local parsed = parser.parse(read(ROOT .. "/src/" .. path), "src/" .. path)
+        check.check(parsed, "src/" .. path, env, {moduleName = module})
+        named += gather(module, parsed, found)
+    end
+    test(named > #found and #found > 0, ("%d of %d functions"):format(#found, named))
+    table.sort(found)
+    -- Overloads of a method share its line.
+    for index = #found, 2, -1 do
+        if found[index] == found[index - 1] then
+            table.remove(found, index)
+        end
+    end
+    if WRITE then
+        local file = assert(io.open(LIST, "w"))
+        file:write(table.concat(found, "\n") .. "\n")
+        file:close()
+        return
+    end
+    local now: {[string]: boolean} = {}
+    local listed: {[string]: boolean} = {}
+    local problems: {string} = {}
+    for _, line in ipairs(found) do
+        now[line] = true
+    end
+    for line in read(LIST):gmatch("[^\r\n]+") do
+        listed[line] = true
+        if not now[line] then
+            problems[#problems + 1] = line .. " no longer stays off the collected heap"
+        end
+    end
+    for _, line in ipairs(found) do
+        if not listed[line] then
+            problems[#problems + 1] = line .. " is missing from the list"
+        end
+    end
+    test.eq(table.concat(problems, "\n"), "")
+end
+
+return M

@@ -56,9 +56,22 @@ Library code allocates through the same sites. An array's backing store takes
 the class of the array it belongs to, so an array in frame storage grows in
 frame storage. The store it outgrew stays until the frame returns.
 
+An array, map, set or table goes in frame storage when only the function that
+makes it uses it, by index, length, `ipairs`, `pairs` or a library call that
+keeps it nowhere. It is on the function's own values data stack, so a table
+that outgrows what is left there moves to the collected heap, and the function's
+slots are rewritten to match. That is why no other function is lent one: it
+would hold the old address. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make one, and
+[a loaded chunk](core-interpreter.md#checking-objects) is held to the same uses.
+
+Placement answers what the lowering does. Until
+[`nogc-closures`](#tasks) and [`nogc-strings`](#tasks) land, a closure and a
+built string are collected wherever they go.
+
 A string in frame storage has its own bytes and is not interned. It equals and
 hashes as an interned string with the same bytes does, so no program can tell
-where a string lives.
+where a string lives. Every comparison of two strings by address has to change
+first.
 
 ### Caller-chosen storage
 
@@ -361,6 +374,10 @@ graph TD
     nogc_annotation["nogc-annotation Refuse a fallback under @nogc (R5)"]
     nogc_library_list["nogc-library-list Hold the standard library to its list (R6)"]
   end
+  subgraph phase_nogc_closures_and_strings["nogc-closures-and-strings Place closures and strings"]
+    nogc_closures["nogc-closures Keep a closure and its cells in frame storage (R1)"]
+    nogc_strings["nogc-strings Keep a built string in frame storage (R1)"]
+  end
   spec_core_interpreter[["spec core-interpreter"]]
   nogc_sites --> nogc_frame_growth
   nogc_frame_growth --> nogc_destinations
@@ -368,6 +385,8 @@ graph TD
   nogc_report --> nogc_fact
   nogc_fact --> nogc_annotation
   nogc_annotation --> nogc_library_list
+  nogc_library_list --> nogc_closures
+  nogc_closures --> nogc_strings
   spec_core_interpreter --> nogc_sites
 ```
 <!-- /task-graph -->
@@ -377,9 +396,9 @@ graph TD
 - [ ] `nogc-placement` Place every kind of allocation (**PHASE**)
   - [ ] `nogc-sites` Decide a class for every allocating operation (R1)
     - Depends on spec: `core-interpreter`
-    - In-process tests give an array, a map, a set, a built string, a closure and an `any` box that stays in its function a `NEW.FRAME` or a scalar replacement, and one of each that escapes a `NEW.GC` with its reason.
+    - In-process tests give an array, a map, a set and an `any` box that stays in its function frame storage or a scalar replacement, and one of each that escapes the collected heap with its reason.
     - The lowering fails on an allocating operation with no decision, shown by an in-process test that removes one kind's rule.
-    - A string in frame storage equals, hashes and sorts as an interned string with the same bytes, by an in-process test.
+    - A table that outgrows frame storage keeps every element, and a suspended task's tables survive a snapshot, each by an in-process test.
   - [x] `nogc-frame-growth` Grow frame storage by pages (R3)
     - A function that builds more than one page of frame objects keeps every object at its address and gives the pages back when it returns, by an in-process test that counts mapped pages across 1,000 calls.
     - An array in frame storage that grows past a page keeps its elements, and collecting at every allocation finds the references in every page, each by an in-process test.
@@ -406,3 +425,9 @@ graph TD
     - A function that allocates only frame storage passes, and its bytecode is the same with and without the annotation.
   - [ ] `nogc-library-list` Hold the standard library to its list (R6)
     - A checked-in list names every public standard library function whose report is empty, and an in-process test fails when one gains a fallback or a listed name is missing.
+- [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
+  - [ ] `nogc-closures` Keep a closure and its cells in frame storage (R1)
+    - A closure its own function alone calls, and the locals it captures, take no collected storage, and one that escapes does, with its reason, by an in-process test.
+    - A closure that captures nothing is made once, by an in-process test.
+  - [ ] `nogc-strings` Keep a built string in frame storage (R1)
+    - A string in frame storage equals, hashes and sorts as an interned string with the same bytes, by an in-process test.

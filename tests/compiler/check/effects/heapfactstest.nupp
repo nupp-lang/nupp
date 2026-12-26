@@ -251,6 +251,33 @@ end
     assert(printed ~= "clear", "a string built by the library is not clear")
 end
 
+function M.aLibraryCallThatAnswersANumberIsClear(): nil
+    expect(
+        "heaplibrarycalls",
+        [[
+local floor = math.floor
+local function halves(n: number): integer
+    return floor(n / 2) + math.max(1, 2)
+end
+local function first(text: string): integer
+    return string.byte(text, 1) + (text:byte(2) or 0) + string.len(text)
+end
+local function several(text: string): integer
+    return string.byte(text, 1, 2)
+end
+local function part(text: string): string
+    return text:sub(1, 2)
+end
+]],
+        {
+            halves = "clear",
+            first = "clear",
+            several = "9: byte has no body to read",
+            part = "12: sub has no body to read"
+        }
+    )
+end
+
 function M.anInterfaceCarriesTheFact(): nil
     local interfaceimage = loader("nupp.compiler.project.interfaceimage")
     local library = checked(

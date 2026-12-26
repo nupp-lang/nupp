@@ -96,18 +96,6 @@ end
     )
     expect("set", "local function run(): integer local s = Set(count = 1) return s.count end", "frame")
     expect("table", "local function run(): integer local t = {x = 1} return t.x end", "frame")
-    expect("string", [[local function run(a: string): boolean local s = a .. "x" return s == "yx" end]], "frame")
-    expect("string", [[local function run(a: string): integer return #(a .. "x" .. a) end]], "frame")
-    expect(
-        "closure",
-        "local function run(n: integer): integer local f = function(): integer return n end return f() end",
-        "frame"
-    )
-    expect(
-        "closure",
-        "local function run(n: integer): integer return apply(function(): integer return n end) end",
-        "frame"
-    )
     expect("any", "local function run(n: integer): boolean return sameAs(n) end", "frame")
     expect("any", "local function run(n: integer): boolean local value: any = n return value == 3 end", "frame")
 end
@@ -121,7 +109,8 @@ function M.eachKindThatEscapesIsCollected(): nil
     expect(
         "string",
         [[local function run(a: string): integer return (tonumber(a .. "x") as integer) + #type(a) end]],
-        "frame"
+        "gc",
+        "a string built at run time is interned with the others"
     )
     expect(
         "string",
@@ -166,18 +155,26 @@ end
     )
 end
 
+-- Nothing the lowering makes on the collected heap is promised frame storage.
+function M.aStringOrAClosureThatStaysIsCollected(): nil
+    const interned = "a string built at run time is interned with the others"
+    const closed = "a closure is made on the collected heap"
+    expect("string", [[local function run(a: string): boolean local s = a .. "x" return s == "yx" end]], "gc", interned)
+    expect("string", [[local function run(a: string): integer return #(a .. "x" .. a) end]], "gc", interned)
+    expect(
+        "closure",
+        "local function run(n: integer): integer local f = function(): integer return n end return f() end",
+        "gc",
+        closed
+    )
+    expect("closure", "local function run(): integer return apply(function(): integer return 1 end) end", "gc", closed)
+end
+
 function M.whatNeedsNoStorageIsUnboxed(): nil
-    expect(
-        "closure",
-        "local function run(): function(): integer return function(): integer return 1 end end",
-        "unboxed"
-    )
-    expect(
-        "closure",
-        "local function run(): function(): integer return function(): integer return #kept end end",
-        "unboxed"
-    )
     expect("any", "local function run(): boolean return sameAs(3) end", "unboxed")
+    expect("any", "local function run(a: string): any return a end", "unboxed")
+    expect("any", "local function run(node: Node?): any return node end", "unboxed")
+    expect("any", "local function run(a: string, n: integer, first: boolean): nil kept[1] = first and a or n end", "gc")
 end
 
 function M.aClosureOverALoopLocalIsNew(): nil
