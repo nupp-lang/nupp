@@ -179,6 +179,19 @@ export function main(argv: {string}): integer
         local emitter = require("nupp.tools.vm.corecompiler") as {main: function({string}): integer}
 
         return emitter.main(rest)
+    elseif name == "__library-interfaces" then
+        -- Writes the checked library beside a packaged compiler, by that compiler.
+        local output = argv[2]
+        if output == nil then
+            io.stderr:write("nupp: __library-interfaces needs an output path\n")
+            return 2
+        end
+        local written, problem = require("nupp.tools.build.libraryinterfaces").write(".", output)
+        if not written then
+            io.stderr:write("nupp: cannot write the library's interfaces: " .. tostring(problem) .. "\n")
+        end
+
+        return written and 0 or 1
     elseif name == "__core-vm-bindings" or name == "__core-prelude-bindings" then
         -- Both native emitters check ordinary VM binding modules.
         return 0

@@ -1,0 +1,127 @@
+@!internal
+
+--[[
+Checks the standard library once and writes what programs read of it.
+
+A packaged compiler carries the file (see `nupp.compiler.project.libraryimages`). It is
+written by the compiler it is for: a compiler's own answers are the only ones that
+compiler may be given back.
+]]
+module nupp.tools.build.libraryinterfaces
+
+local carried = require("nupp.compiler.project.carried")
+local envMod = require("nupp.compiler.project.env")
+local fs = require("nupp.compiler.fs")
+local hash = require("nupp.compiler.hash")
+local libraryimages = require("nupp.compiler.project.libraryimages")
+
+-- The queries whose key is a module the reader depends on.
+const MODULE_READS: {[string]: boolean} = {bundledModule = true, moduleInterface = true, moduleExports = true}
+
+-- Modules that require one another together, each group after the ones it needs.
+local function grouped(names: {string}, needs: {[string]: {string}}): {{string}}
+    local index: {[string]: integer} = {}
+    local low: {[string]: integer} = {}
+    local waiting: {[string]: boolean} = {}
+    local stack: {string} = {}
+    local groups: {{string}} = {}
+    local count: integer = 0
+
+    local function visit(name: string): integer
+        count = count + 1
+        local mine = count
+        local lowest = mine
+        index[name], waiting[name] = mine, true
+        stack[#stack + 1] = name
+        for _, needed in ipairs(needs[name] or {}) do
+            local met = index[needed]
+            if needs[needed] ~= nil and met == nil then
+                local below = visit(needed)
+                lowest = below < lowest and below or lowest
+            elseif met ~= nil and waiting[needed] and met < lowest then
+                lowest = met
+            end
+        end
+        low[name] = lowest
+        if lowest == mine then
+            local group: {string} = {}
+            repeat
+                local top = assert(table.remove(stack))
+                waiting[top] = false
+                group[#group + 1] = top
+            until top == name
+            table.sort(group)
+            groups[#groups + 1] = group
+        end
+
+        return lowest
+    end
+
+    for _, name in ipairs(names) do
+        if index[name] == nil then
+            visit(name)
+        end
+    end
+
+    return groups
+end
+
+--- Checks `wanted`, or the whole library, from source and answers the file's bytes, or
+--- nil and why.
+export function bytes(root: string, wanted: {string}?): (string?, string?)
+    local inc: any = (require("nupp.compiler.project.incremental") as any).new(root, {cache = false})
+    local env = inc.env
+    local names: {string} = {}
+    for _, name in ipairs(wanted or {}) do
+        names[#names + 1] = name
+    end
+    if wanted == nil then
+        for name in pairs(carried.implementations) do
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local _ = env.bundled[name]
+    end
+    local checked: {string} = {}
+    local semantics: {[string]: any} = {}
+    local needs: {[string]: {string}} = {}
+    for key, memo in pairs(inc.q.memo.bundledModule or {}) do
+        local name = key as string
+        local record = memo.value
+        if record and record.exports ~= nil and carried.implementations[name] ~= nil then
+            checked[#checked + 1] = name
+            semantics[
+                name
+            ] = {
+                type = record.type,
+                exports = record.exports,
+                resource = record.resource,
+                declared = record.declared,
+                source = hash.digest(record.source),
+            }
+            local reads: {string} = {}
+            for _, dep in ipairs(memo.deps) do
+                if MODULE_READS[dep.name] and dep.key ~= name then
+                    reads[#reads + 1] = dep.key
+                end
+            end
+            needs[name] = reads
+        end
+    end
+    table.sort(checked)
+
+    return libraryimages.encode(envMod.libraryIdentity(env), grouped(checked, needs), semantics, needs)
+end
+
+--- Writes the whole library's file at `path`. Answers whether it did, and why not.
+export function write(root: string, path: string): (boolean, string?)
+    local made, problem = bytes(root)
+    if made == nil then
+        return false, problem
+    end
+    local written, why = fs.writeFile(path, made)
+
+    return written == true, why
+end

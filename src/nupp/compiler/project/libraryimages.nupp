@@ -1,0 +1,258 @@
+@!internal
+
+--[[
+The standard library's checked interfaces, kept in a file beside the compiler.
+
+A program that names one library module used to check that module and every one it
+needs from source. A packaged compiler carries the answers instead. The file holds an
+interface image (`nupp.compiler.project.interfaceimage`) per group of modules that
+require one another, and an index, so a program reads the groups it reaches and no
+others.
+
+The file is believed only by the compiler that wrote it, for the options it was
+written under. A module is taken from it only while the source of that module, and of
+every module it needs, is what was checked, and while the project provides none of
+them itself. Anything else is checked from source, as it always was.
+]]
+module nupp.compiler.project.libraryimages
+
+const FORMAT = "nupp library interfaces 1"
+
+--- One module as the file keeps it: what a check leaves for its readers, apart from
+--- the interface the image holds.
+export type Kept = {
+    resource: string,
+    declared: boolean,
+    source: string
+}
+
+--- Modules that require one another, with where their image sits and the groups the
+--- image refers to.
+export type Group = {
+    modules: {[string]: Kept},
+    needs: {integer},
+    offset: integer,
+    length: integer
+}
+
+--- A file opened for one environment.
+export record Library
+    groups: {Group}
+    groupOf: {[string]: integer}
+
+    --- Reads bytes of the file: a zero-based offset, then a length.
+    read: function(integer, integer): string?
+
+    --- Whether each group may be used, once asked.
+    usable: {[integer]: boolean}
+
+    --- The groups already read, by position.
+    opened: {[integer]: {[string]: any}}
+
+    nominals: {[string]: any}
+    arenas: {[string]: {any}}
+end
+
+local function codec(): any
+    return require("nupp.compiler.project.plaincodec")
+end
+
+--- Writes `semantics` as a library file's bytes, or nil and why one cannot be kept.
+---
+--- @param identity what a reader must agree on: the compiler and its options
+--- @param groups the modules, each group after the ones it needs
+--- @param semantics each module's checked interface, resource, declared flag and the
+---     digest of its source
+--- @param needs the modules each module reads
+export function encode(
+    identity: string,
+    groups: {{string}},
+    semantics: {[string]: any},
+    needs: {[string]: {string}}
+): (string?, string?)
+    local interfaceimage = require("nupp.compiler.project.interfaceimage")
+    local plain = codec()
+    local groupOf: {[string]: integer} = {}
+    for position, names in ipairs(groups) do
+        for _, name in ipairs(names) do
+            groupOf[name] = position
+        end
+    end
+    local origins: {[any]: any} = {}
+    local arenas: {[string]: {any}} = {}
+    local index: {Group} = {}
+    local parts: {string} = {}
+    local offset: integer = 0
+    for position, names in ipairs(groups) do
+        local members: {[string]: any} = {}
+        local modules: {[string]: Kept} = {}
+        local seen: {[integer]: boolean} = {}
+        local reached: {integer} = {}
+        for _, name in ipairs(names) do
+            local semantic = semantics[name]
+            members[name] = {["interface"] = {type = semantic.type}, exports = semantic.exports, diags = {},}
+            modules[
+                name
+            ] = {resource = semantic.resource, declared = semantic.declared == true, source = semantic.source,}
+            for _, needed in ipairs(needs[name] or {}) do
+                local group = groupOf[needed]
+                if group ~= nil and group ~= position and not seen[group] then
+                    seen[group] = true
+                    reached[#reached + 1] = group
+                end
+            end
+        end
+        table.sort(reached)
+        local image, problem = interfaceimage.encode(members, {
+            origins = origins,
+            arenas = arenas,
+            arena = "library-" .. tostring(position)
+        })
+        if image == nil then
+            return nil, table.concat(names, ", ") .. ": " .. tostring(problem)
+        end
+        local bytes = plain.encode(image) as string
+        parts[position] = bytes
+        index[position] = {modules = modules, needs = reached, offset = offset, length = #bytes}
+        offset = offset + #bytes
+    end
+    local header = plain.encode({identity = identity, groups = index}) as string
+
+    return ("%s\n%d\n"):format(FORMAT, #header) .. header .. table.concat(parts), nil
+end
+
+--- Opens a library file for one environment, or answers nil when it is missing,
+--- damaged, or was written by another compiler or under other options.
+---
+--- @param path the file
+--- @param identity what the file must have been written with
+--- @param nominals the declarations every environment has already, by key, which an
+---     image names rather than owns
+export function open(path: string, identity: string, nominals: {[string]: any}): Library?
+    local file = io.open(path, "rb")
+    if file == nil then
+        return nil
+    end
+    local first = file:read("*l")
+    local size = first == FORMAT and tonumber(file:read("*l") or "") or nil
+    local header = size and file:read(size as integer) or nil
+    file:close()
+    if first == nil or size == nil or header == nil or #(header as string) ~= size then
+        return nil
+    end
+    local decoded, index = pcall(codec().decode, header)
+    if not decoded or type(index) ~= "table" or (index as any).identity ~= identity then
+        return nil
+    end
+    local base = #(first as string) + 1 + #tostring(size) + 1 + (size as integer)
+
+    local function read(offset: integer, length: integer): string?
+        local opened = io.open(path, "rb")
+        if opened == nil then
+            return nil
+        end
+        opened:seek("set", base + offset)
+        local bytes = opened:read(length)
+        opened:close()
+
+        return bytes ~= nil and #(bytes as string) == length and bytes as string or nil
+    end
+
+    local groupOf: {[string]: integer} = {}
+    for position, group in ipairs((index as any).groups) do
+        for name in pairs(group.modules) do
+            groupOf[name as string] = position
+        end
+    end
+
+    return Library(
+        groups = (index as any).groups as {Group},
+        groupOf = groupOf,
+        read = read,
+        usable = {},
+        opened = {},
+        nominals = nominals,
+        arenas = {}
+    )
+end
+
+--- Whether `position`, and every group it needs, still says what a source check would.
+---
+--- @param holds whether one module's source is what was checked and the project
+---     provides no module of its name
+local function usable(library: Library, position: integer, holds: function(string, Kept): boolean): boolean
+    local known = library.usable[position]
+    if known ~= nil then
+        return known
+    end
+    local group = library.groups[position]
+    local answer = true
+    for name, kept in pairs(group.modules) do
+        answer = answer and holds(name, kept)
+    end
+    for _, needed in ipairs(group.needs) do
+        answer = answer and usable(library, needed, holds)
+    end
+    library.usable[position] = answer
+
+    return answer
+end
+
+local function openGroup(library: Library, position: integer): {[string]: any}?
+    local known = library.opened[position]
+    if known ~= nil then
+        return known
+    end
+    local group = library.groups[position]
+    for _, needed in ipairs(group.needs) do
+        if openGroup(library, needed) == nil then
+            return nil
+        end
+    end
+    local bytes = library.read(group.offset, group.length)
+    if bytes == nil then
+        return nil
+    end
+    local decoded, image = pcall(codec().decode, bytes)
+    if not decoded then
+        return nil
+    end
+    local semantics = require("nupp.compiler.project.interfaceimage").decode(image, {
+        nominals = library.nominals,
+        arenas = library.arenas,
+        origins = {}
+    })
+    if semantics == nil then
+        return nil
+    end
+    library.opened[position] = semantics as {[string]: any}
+
+    return semantics as {[string]: any}
+end
+
+--- The module `name` as a check of its source would leave it for a reader, or nil when
+--- the file does not have it or no longer speaks for it.
+export function load(library: Library, name: string, holds: function(string, Kept): boolean): any?
+    local position = library.groupOf[name]
+    if position == nil or not usable(library, position, holds) then
+        return nil
+    end
+    local semantics = openGroup(library, position)
+    if semantics == nil then
+        -- Its readers are checked from source as well, so no module exists twice.
+        library.usable[position] = false
+        return nil
+    end
+    local semantic = semantics[name]
+    local kept = assert(library.groups[position].modules[name])
+
+    return {
+        inProgress = false,
+        path = name,
+        type = semantic["interface"].type,
+        exports = semantic.exports,
+        compatDiagnostics = {},
+        resource = kept.resource,
+        declared = kept.declared,
+    }
+end

@@ -34,7 +34,11 @@ export type EncodeOptions = {
     --- Every source file the project checks. A project-index declaration of one of
     --- them that this image does not own is referenced by key, because every reader
     --- indexes the same project.
-    projectPaths: {string}?
+    projectPaths: {string}?,
+
+    --- What to call the image's arena, for an image kept past this process. The
+    --- caller keeps the name distinct from every other image its readers mount.
+    arena: string?
 }
 
 --- What `interfaceimage.decode` loads into.
@@ -743,7 +747,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
             end
         end
     end
-    local name = arenaName()
+    local name = options and options.arena or arenaName()
     local image = {
         schema = SCHEMA,
         fingerprint = name,
