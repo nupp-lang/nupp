@@ -32,7 +32,9 @@ if not loaded then
     loaded, nativeBuffer = pcall(require, "nupp.serde.internal.binarycodec")
 end
 if not loaded then
-    nativeBuffer = require("nupp.compiler.project.plaincodec")
+    -- The host's checksum where it has one: the portable one costs more than a
+    -- second over the 16 MB of headers this repository keeps.
+    nativeBuffer = require("nupp.compiler.project.nativeplaincodec")
 end
 
 local buffer = nativeBuffer
@@ -40,7 +42,7 @@ local fs = require("nupp.compiler.fs")
 
 -- Bumped when an entry's shape changes and old entries would decode into something the
 -- reader no longer understands.
-local FORMAT = 3
+local FORMAT = 4
 
 --- How many stamps one file holds bodies for, newest first.
 ---
@@ -113,10 +115,14 @@ local function encodeForStore(path: string, value: any): string?
     return nil
 end
 
---- Seals an encoded body, preserving the file's other compiler stamps.
+--- Encodes and seals a body, preserving the file's other compiler stamps.
 ---
 --- Failed writes are reported and leave the store dirty for a later retry.
-local function writeSealedText(path: string, stamp: string, inner: string): boolean
+local function writeSealed(path: string, stamp: string, body: any): boolean
+    local inner = encodeForStore(path, body)
+    if not inner then
+        return false
+    end
     local digest = sealDigest()
     local slots: {any} = {{stamp = stamp, seal = digest and digest(inner) or nil, body = inner}}
     for _, slot in ipairs(slotsIn(path)) do
@@ -139,13 +145,6 @@ local function writeSealedText(path: string, stamp: string, inner: string): bool
     return true
 end
 
---- Encodes and seals a body, preserving the file's other compiler stamps.
-local function writeSealed(path: string, stamp: string, body: any): boolean
-    local inner = encodeForStore(path, body)
-
-    return inner ~= nil and writeSealedText(path, stamp, inner)
-end
-
 --- The body `path` holds under `stamp` when it is intact, else nil.
 ---
 --- The stamp is compared before the body is digested, so a body some other compiler
@@ -166,12 +165,14 @@ local function unseal(path: string, stamp: string): any
     return nil
 end
 
---- Keeps this many entries beyond the ones the current run touched.
+--- Keeps this many entries beyond the most that one run has touched.
 ---
---- The cost of an unused entry is bytes on disk and microseconds of decode; the benefit
---- is that moving between two branches, or undoing an edit, still hits. Zero would make
---- the store exactly the current tree and nothing else, which is the shape that misses
---- every time somebody switches back.
+--- The cost of an unused entry is bytes on disk; the benefit is that moving between two
+--- branches, or undoing an edit, still hits. Zero would make the store exactly the
+--- current tree and nothing else, which is the shape that misses every time somebody
+--- switches back. It is beyond the most one run touched, not beyond this run's own,
+--- because a command that reads one file would otherwise drop what the last one kept
+--- of a larger project.
 local KEEP_COLD = 2048
 
 --- A kind of entry, and the file it lives in.
@@ -210,8 +211,12 @@ end
 --- @param path the file to keep entries in
 --- @param stamp what the entries were computed by
 export function open(path: string?, stamp: string): Store
-    local entries: {[string]: any} = {}
+    -- An entry is encoded by itself, so opening decodes none of them, `get` decodes the
+    -- one asked for, and `save` encodes only what this run put.
+    local values: {[string]: any} = {}
+    local texts: {[string]: string} = {}
     local order: {string} = {}
+    local most = 0
     local live: {[string]: boolean} = {}
     local dirty = false
     local stats: {[string]: integer} = {gets = 0, hits = 0, puts = 0}
@@ -219,9 +224,11 @@ export function open(path: string?, stamp: string): Store
     if path then
         local decoded = unseal(path, stamp)
         if type(decoded) == "table" and type(decoded.order) == "table" and type(decoded.entries) == "table" then
-            entries = decoded.entries
+            most = math.type(decoded.most) == "integer" and decoded.most as integer or 0
             for _, key in ipairs(decoded.order) do
-                if entries[key] ~= nil then
+                local text = decoded.entries[key]
+                if type(text) == "string" and texts[key] == nil then
+                    texts[key] = text as string
                     order[#order + 1] = key
                 end
             end
@@ -230,9 +237,18 @@ export function open(path: string?, stamp: string): Store
 
     local function get(key: string): any
         stats.gets = (stats.gets or 0) + 1
-        local value = entries[key]
+        local value = values[key]
         if value == nil then
-            return nil
+            local text = texts[key]
+            if text == nil then
+                return nil
+            end
+            local ok, decoded = pcall(buffer.decode, text)
+            if not ok or decoded == nil then
+                return nil
+            end
+            value = decoded
+            values[key] = value
         end
         stats.hits = (stats.hits or 0) + 1
         live[key] = true
@@ -242,10 +258,11 @@ export function open(path: string?, stamp: string): Store
 
     local function put(key: string, value: any)
         stats.puts = (stats.puts or 0) + 1
-        if entries[key] == nil then
+        if values[key] == nil and texts[key] == nil then
             order[#order + 1] = key
         end
-        entries[key] = value
+        values[key] = value
+        texts[key] = nil
         live[key] = true
         dirty = true
     end
@@ -254,54 +271,56 @@ export function open(path: string?, stamp: string): Store
         if not path or not dirty then
             return
         end
-        -- Live entries first and in the order they were reached, so the next run's file
-        -- is the shape of this run's project. What is left fills the remainder newest
-        -- first, which is what makes going back to a branch cheap without letting the
-        -- file grow forever.
+        -- Live entries first and in the order they were reached, then the rest as the
+        -- last file had them, so the file runs from the latest used to the earliest and
+        -- the earliest are what it leaves out. Keeping some is what makes going back to
+        -- a branch cheap without letting the file grow forever.
         local keptOrder: {string} = {}
-        local keptEntries: {[string]: any} = {}
+        local keptTexts: {[string]: string} = {}
+        local cold: {string} = {}
+        local refused: any = nil
         for _, key in ipairs(order) do
-            if live[key] then
-                keptOrder[#keptOrder + 1] = key
-                keptEntries[key] = entries[key]
-            end
-        end
-        local cold = 0
-        for index = #order, 1, -1 do
-            local key = order[index]
-            if not live[key] and cold < KEEP_COLD then
-                cold = cold + 1
-                keptOrder[#keptOrder + 1] = key
-                keptEntries[key] = entries[key]
-            end
-        end
-        local ok, inner = pcall(buffer.encode, {order = keptOrder, entries = keptEntries})
-        if not ok then
-            -- One entry the codec refuses -- a value that reaches a function -- used to
-            -- fail the whole file, so every later command started with an empty store
-            -- and computed every entry again. Leave out what cannot be kept and keep
-            -- the rest; the entry left out is computed again when it is next asked for.
-            local storable: {string} = {}
-            for _, key in ipairs(keptOrder) do
-                if pcall(buffer.encode, keptEntries[key]) then
-                    storable[#storable + 1] = key
-                else
-                    keptEntries[key] = nil
-                    entries[key] = nil
-                    stats.dropped = (stats.dropped or 0) + 1
+            if not live[key] then
+                cold[#cold + 1] = key
+            else
+                local text: string? = texts[key]
+                if text == nil then
+                    -- One entry the codec refuses -- a value that reaches a function --
+                    -- is left out and the rest are kept: it is computed again when it
+                    -- is next asked for.
+                    local ok, encoded = pcall(buffer.encode, values[key])
+                    if ok then
+                        text = encoded
+                        texts[key] = encoded
+                    else
+                        refused = encoded
+                        values[key] = nil
+                        live[key] = nil
+                        stats.dropped = (stats.dropped or 0) + 1
+                    end
+                end
+                if text ~= nil then
+                    keptOrder[#keptOrder + 1] = key
+                    keptTexts[key] = text as string
                 end
             end
-            if #storable == #keptOrder then
-                writeFailure(path as string, inner)
-                return
-            end
-            keptOrder = storable
-            inner = encodeForStore(path as string, {order = keptOrder, entries = keptEntries})
-            if inner == nil then
-                return
+        end
+        if refused ~= nil and #keptOrder == 0 and #cold == 0 then
+            writeFailure(path as string, refused)
+            return
+        end
+        most = math.max(most, #keptOrder)
+        for _, key in ipairs(cold) do
+            if #keptOrder >= most + KEEP_COLD then
+                texts[key] = nil
+                values[key] = nil
+            else
+                keptOrder[#keptOrder + 1] = key
+                keptTexts[key] = texts[key] as string
             end
         end
-        if writeSealedText(path as string, stamp, inner) then
+        order = keptOrder
+        if writeSealed(path as string, stamp, {order = keptOrder, entries = keptTexts, most = most}) then
             dirty = false
         end
     end
