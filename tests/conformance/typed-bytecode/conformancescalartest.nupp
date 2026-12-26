@@ -422,12 +422,12 @@ return mix(1, 0.5)
     end
 )
 
-conformance.case("typed-bytecode#typed-opcodes", "JLT.I64 an integer `<` test branches as one instruction", function(): nil
+conformance.case("typed-bytecode#typed-opcodes", "JLT.I64 jumps past the branch of an integer `<=` test", function(): nil
     conformance.lowersTo(
         "JLT.I64",
         [[
 local function test(a: int64, b: int64): int64
-    if a < b then
+    if a <= b then
         return 1
     end
     return 2
@@ -454,12 +454,12 @@ return test(0.5, 0.75)
     )
 end)
 
-conformance.case("typed-bytecode#typed-opcodes", "JLE.I64 an integer `<=` test branches as one instruction", function(): nil
+conformance.case("typed-bytecode#typed-opcodes", "JLE.I64 jumps past the branch of an integer `<` test", function(): nil
     conformance.lowersTo(
         "JLE.I64",
         [[
 local function test(a: int64, b: int64): int64
-    if a <= b then
+    if a < b then
         return 1
     end
     return 2
@@ -486,27 +486,59 @@ return test(0.5, 0.75)
     )
 end)
 
-conformance.case("typed-bytecode#typed-opcodes", "JEQ.I64 an integer `==` test branches as one instruction", function(): nil
+conformance.case("typed-bytecode#typed-opcodes", "JEQ.I64 jumps past the branch of an integer `~=` test", function(): nil
     conformance.lowersTo(
         "JEQ.I64",
         [[
 local function test(a: int64, b: int64): int64
-    if a == b then
+    if a ~= b then
         return 1
     end
     return 2
 end
 return test(3, 4)
 ]],
-        2
+        1
     )
 end)
 
-conformance.case("typed-bytecode#typed-opcodes", "JEQ.F64 a float `==` test branches as one instruction", function(): nil
+conformance.case("typed-bytecode#typed-opcodes", "JEQ.F64 jumps past the branch of a float `~=` test", function(): nil
     conformance.lowersTo(
         "JEQ.F64",
         [[
 local function test(a: float64, b: float64): int64
+    if a ~= b then
+        return 1
+    end
+    return 2
+end
+return test(0.5, 0.75)
+]],
+        1
+    )
+end)
+
+conformance.case("typed-bytecode#typed-opcodes", "JNE.I64 jumps past the branch of an integer `==` test", function(): nil
+    conformance.lowersTo(
+        "JNE.I64",
+        [[
+local function test(a: int64, b: int64): int64
+    if a == b then
+        return 1
+    end
+    return 2
+end
+return test(3, 4)
+]],
+        2
+    )
+end)
+
+conformance.case("typed-bytecode#typed-opcodes", "JNE.F64 jumps past the branch of a float `==` test", function(): nil
+    conformance.lowersTo(
+        "JNE.F64",
+        [[
+local function test(a: float64, b: float64): int64
     if a == b then
         return 1
     end
@@ -515,38 +547,6 @@ end
 return test(0.5, 0.75)
 ]],
         2
-    )
-end)
-
-conformance.case("typed-bytecode#typed-opcodes", "JNE.I64 an integer `~=` test branches as one instruction", function(): nil
-    conformance.lowersTo(
-        "JNE.I64",
-        [[
-local function test(a: int64, b: int64): int64
-    if a ~= b then
-        return 1
-    end
-    return 2
-end
-return test(3, 4)
-]],
-        1
-    )
-end)
-
-conformance.case("typed-bytecode#typed-opcodes", "JNE.F64 a float `~=` test branches as one instruction", function(): nil
-    conformance.lowersTo(
-        "JNE.F64",
-        [[
-local function test(a: float64, b: float64): int64
-    if a ~= b then
-        return 1
-    end
-    return 2
-end
-return test(0.5, 0.75)
-]],
-        1
     )
 end)
 

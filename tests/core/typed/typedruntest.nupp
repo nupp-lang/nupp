@@ -149,40 +149,6 @@ return table.concat(out, " ")
     )
 end
 
--- A typed jump charges no budget, so a loaded chunk holds none that goes back.
-function M.typedJumpsGoForward(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
-    local chunk, name, functions = typedChunk(
-        [[
-local function largest(a: integer, b: integer): integer
-    if a < b then
-        return b
-    end
-    return a
-end
-
-return largest(3, 4)
-]]
-    )
-    local ids: any = bytecode.typedIds()
-    local jumps = 0
-    for _, fn in ipairs(functions) do
-        local code, count = fn.code as integer, fn.count as integer
-        for pc = 1, count - 1 do
-            local at = code + pc * 16
-            local op = chunk:byte(at + 1)
-            if op == ids["JLT.I64"] or op == ids["JLE.I64"] then
-                jumps = jumps + 1
-                refusedChunk(chunk, name, at + 4, "\255\255\255\255", "a typed jump to itself")
-                refusedChunk(chunk, name, at + 4, "\254\255\255\255", "a typed jump back")
-            end
-        end
-    end
-    assert(jumps > 0, "no typed jump to alter")
-end
-
 -- One body answers typed calls and every way today's calls enter it.
 function M.typedCallsAndTodaysShareABody(): nil
     same(
@@ -658,6 +624,40 @@ return mixed(3, 4)
         end
     end
     assert(entries > 0 and calls > 0 and returns > 0, "no typed call to alter")
+end
+
+-- A typed jump charges no budget, so a loaded chunk holds none that goes back.
+function M.typedJumpsGoForward(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(
+        [[
+local function largest(a: integer, b: integer): integer
+    if a < b then
+        return b
+    end
+    return a
+end
+
+return largest(3, 4)
+]]
+    )
+    local ids: any = bytecode.typedIds()
+    local jumps = 0
+    for _, fn in ipairs(functions) do
+        local code, count = fn.code as integer, fn.count as integer
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["JLT.I64"] or op == ids["JLE.I64"] then
+                jumps = jumps + 1
+                refusedChunk(chunk, name, at + 4, "\255\255\255\255", "a typed jump to itself")
+                refusedChunk(chunk, name, at + 4, "\254\255\255\255", "a typed jump back")
+            end
+        end
+    end
+    assert(jumps > 0, "no typed jump to alter")
 end
 
 return M
