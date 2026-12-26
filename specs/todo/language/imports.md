@@ -6,8 +6,8 @@ category: Language
 
 A module names what it depends on in `import` statements at its top. An
 import binds the module's last path segment, or the types it lists in
-braces, and nothing renames them, so a name reads the same in every file and
-plain text search finds every use. `require` is deleted. Modules may still
+braces, always under the declared name, so plain text search for
+`files.read` finds every qualified use. `require` is deleted. Modules may still
 import each other in a cycle, and top-level code that would read a module in
 its own cycle before that module has initialized is a check error.
 
@@ -27,9 +27,10 @@ end
 - R1. `import a.b` binds `b` to module `a.b`, and `import a.b.{X, Y}`
   binds `X` and `Y` to those types of `a.b`. One type still takes braces, so
   a path without them always names a module. No import renames what it binds.
-- R2. Imports come before every other statement of a module, name modules
-  by literal paths, and are the module's complete list of static
-  dependencies.
+- R2. Imports come before every other statement of a module and name modules
+  by literal paths. Together with the exports that
+  [publish an internal declaration](canonical-names.md), which follow them,
+  they are the module's complete list of static dependencies.
 - R3. A qualified path through an imported module reaches its child
   modules, so `import app` makes `app.files` the module `app.files`. A
   module path that does not start at an imported name is refused.
@@ -78,6 +79,10 @@ also constructs it, so `Point(0, 0)` works after
 `import geom.shapes.{Point}`. A module that passes on another module's record
 must export it as a type. One that exports it only as a value, with
 `export const Point = other.Point`, exports no type to list.
+
+The import itself never renames. A file can still bind a value to a local
+name that says what it is for, as `const onReady = gpu.install` does.
+[Canonical names](canonical-names.md#local-names) covers those.
 
 There is no `as`. A name that collides is resolved by importing the
 parent and qualifying through it, as a fully qualified name does in Java:

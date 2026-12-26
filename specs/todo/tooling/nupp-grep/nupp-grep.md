@@ -42,7 +42,11 @@ src/app/pool.nupp:22    item:close()    Closeable.close
   uses prints the definition at once and each use as it is found.
 - R9. `--outline` prints a type's fields and the signature of each of its
   functions, or a module's exports, and marks an interface's defaults.
-- R10. The search is one function that returns data. The command, the
+- R10. A full public name, such as `foo.gpu.install`, finds exactly that
+  declaration, by the rules in
+  [canonical names](../../language/canonical-names.md).
+  `nupp lsp references --symbol NAME` gives the same answer.
+- R11. The search is one function that returns data. The command, the
   language server and a later MCP tool all call it.
 
 ## Design
@@ -76,9 +80,17 @@ A bare name matches the last part exactly, so `close` finds every `close`
 and not `closeAll`. Matching is case-sensitive. A name with no match exits
 with status 1 and suggests the nearest names.
 
-A module that exports a function from elsewhere under its own name, as
-`coroutine` does, prints the original definition and names the export. A use
-of either name counts as a use of the definition.
+A declaration that a public module publishes from an internal one, as
+`coroutine` does, prints its definition and its public name. A search for the
+internal path gives the same result.
+
+### Uses through another name
+
+A bare `install()` inside `foo.gpu` is a use of `foo.gpu.install`. So is
+`onReady()` after `const onReady = gpu.install`, and it is listed as going
+through `onReady`. The search follows a `const`, or a `local` never assigned
+again, that holds one declaration. Where a function is passed as an argument
+or stored in a table, the search lists that place and stops.
 
 ### Calls through an interface
 
@@ -96,7 +108,8 @@ number of such calls that use the same method name, and `--any` lists them.
 Each line is a path from the project root, a line number and the source
 line, so a terminal or an editor can open it. `--json` gives each result the
 fields `name`, `kind`, `module`, `file`, `range` and `text`, and each use a
-`relation`: `call`, `reference`, `interface` or `any`. File and range have the
+`relation`: `call`, `reference`, `local`, `interface` or `any`. A `local` use
+also has `through`, the local's name. File and range have the
 form the `nupp lsp` commands use.
 
 `--show` prints the source from the doc comment to the end of the
@@ -144,7 +157,7 @@ each result as it is found, for a caller that doesn't want to wait.
 ### MCP
 
 The built-in MCP server isn't specified yet. When it is, its search tool
-calls the function R10 names and returns the `--json` form. Nothing here
+calls the function R11 names and returns the `--json` form. Nothing here
 depends on it.
 
 <!-- task-graph -->
@@ -152,7 +165,7 @@ depends on it.
 graph TD
   subgraph phase_grep_command["grep-command Search by name"]
     grep_index["grep-index List every declaration from parsed source (R2, R4, R8, R9)"]
-    grep_uses["grep-uses Find uses, with calls through interfaces apart (R1, R3, R7, R8, R10)"]
+    grep_uses["grep-uses Find uses, with calls through interfaces apart (R1, R3, R7, R8, R10, R11)"]
     grep_cli["grep-cli Add the command (R4, R5, R6, R9)"]
     grep_warm["grep-warm Keep uses with each module's check"]
   end
@@ -173,10 +186,10 @@ graph TD
     - An in-process test shows that a definition, a pattern and an outline
       check no module, and the time of each search in the design's table is
       recorded.
-  - [ ] `grep-uses` Find uses, with calls through interfaces apart (R1, R3, R7, R8, R10)
+  - [ ] `grep-uses` Find uses, with calls through interfaces apart (R1, R3, R7, R8, R10, R11)
     - One function takes a name and returns definitions and uses as data,
       each use with its relation, in in-process tests that cover a direct
-      call, a function passed as a value, a call through an interface, a
+      call, a bare call inside the module, a call through a local, a function passed as a value, a call through an interface, a
       call on `any` and a use through a re-export.
     - Two types with a method of the same name never share uses.
     - The definition arrives before any module is checked.
