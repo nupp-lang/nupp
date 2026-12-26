@@ -2789,6 +2789,10 @@ local function compileProgram(
             compileJobs = jobs
         end
     end
+    -- Workers lower each module as a piece, and pieces are untyped.
+    if compileJobs ~= nil and executable.typedRequested() then
+        error("a typed build takes one worker: set NUPP_CORE_BUILD_JOBS=1", 0)
+    end
     local catalog, workerExecutable = programCatalog(
         caseName,
         fixture,
