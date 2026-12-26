@@ -1,6 +1,9 @@
 -- One record holds what the compiler says about a program: byte offsets, and no
 -- line or column. Whoever prints it works those out from the source.
 local loader: any = require
+-- Their types are known, which named arguments need.
+local records = require("nupp.compiler.diagnostic")
+local lists = require("nupp.compiler.diagnostics")
 local testAssert: any = loader("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local anchors: any = loader("nupp.compiler.syntax.anchors")
@@ -55,10 +58,7 @@ end
 function M.aRelatedPlaceInAnotherFileUsesThatFilesText(): nil
     local value = diagnostic.at("a.nupp", 1, 5, "NUPP2001", "wrong", {
         related = {
-            diagnostic.Related(
-                span = diagnostic.Span(file = "b.nupp", offset = 7, length = 3),
-                message = "declared here"
-            )
+            records.Related(span = records.Span(file = "b.nupp", offset = 7, length = 3), message = "declared here")
         }
     })
     local list = diagnostics.list({value}, {["a.nupp"] = "wrong\n", ["b.nupp"] = "first\ndef\n"})
@@ -98,7 +98,7 @@ function M.aListIsAnArrayThatPrintsTheReport(): nil
         count += 1
     end
     testAssert.eq(count, 2)
-    local steps = diagnostics.Steps(held = found, at = 1)
+    local steps = lists.Steps(held = found, at = 1)
     testAssert.eq(steps:__next(), found[2], "a loop goes in order")
     testAssert.eq(steps:__next(), nil, "and stops at the end")
     local text = tostring(list)
@@ -184,32 +184,32 @@ function M.everyKeptSpanHasItsOwnDeclaration(): nil
 
     local value = diagnostic.at("a.nupp", 15, 3, "NUPP2001", "wrong", {
         related = {
-            {span = diagnostic.Span(file = "b.nupp", offset = 103, length = 2), message = "declared here"},
+            {span = records.Span(file = "b.nupp", offset = 103, length = 2), message = "declared here"},
             {offset = 12, length = 1, message = "from here"},
         },
         fixes = {{title = "drop it", edits = {{offset = 2, length = 4, newText = ""}}}},
     })
     testAssert.eq(value.related[2].span.file, "a.nupp", "a place without a file is in the diagnostic's own")
-    local expected = diagnostic.Stored(
+    local expected: any = records.Stored(
         severity = "error",
         code = "NUPP2001",
         message = "wrong",
         file = "a.nupp",
-        span = diagnostic.StoredSpan(file = "a.nupp", anchor = "f", start = 4, stop = 7),
+        span = records.StoredSpan(file = "a.nupp", anchor = "f", start = 4, stop = 7),
         help = nil,
         notes = nil,
         related = {
-            diagnostic.StoredRelated(
-                span = diagnostic.StoredSpan(file = "b.nupp", anchor = "T", start = 2, stop = 4),
+            records.StoredRelated(
+                span = records.StoredSpan(file = "b.nupp", anchor = "T", start = 2, stop = 4),
                 message = "declared here"
             )
         },
         fixes = {
-            diagnostic.StoredFix(
+            records.StoredFix(
                 title = "drop it",
                 edits = {
-                    diagnostic.StoredEdit(
-                        span = diagnostic.StoredSpan(file = "a.nupp", anchor = nil, start = 2, stop = 6),
+                    records.StoredEdit(
+                        span = records.StoredSpan(file = "a.nupp", anchor = nil, start = 2, stop = 6),
                         newText = ""
                     )
                 }

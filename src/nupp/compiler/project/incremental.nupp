@@ -1015,7 +1015,7 @@ export function new(rootDir: string, opts: table?): Inc
                     token.offset or 0,
                     token.text and #token.text or 0,
                     "NUPP1002",
-                    diagnostic.msg,
+                    diagnostic.message,
                     {related = diagnostic.related}
                 )
             end
@@ -1931,7 +1931,7 @@ export function new(rootDir: string, opts: table?): Inc
             local surface = {}
             for _, diagnostic in ipairs(q:get(name, key)) do
                 local token = diagnostic.token or {}
-                surface[#surface + 1] = {diagnostic.msg, token.line, token.col}
+                surface[#surface + 1] = {diagnostic.message, token.line, token.col}
             end
 
             return digest(stable(surface))
