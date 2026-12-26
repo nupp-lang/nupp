@@ -1,0 +1,252 @@
+--[[
+Runs the machine code of random graphs on this machine: a bundle holding the
+code and an entry that calls each piece on each input, started once through
+the core bridge.
+
+The entry loads a run's arguments and memory from the bundle's input, calls,
+and stores the answer and the memory as the run left it in the output.
+]]
+module tests.compiler.checks.passnative
+
+local loader: any = require
+local arm: any = loader("nupp.compiler.backend.arm64.encode")
+local code: any = loader("nupp.compiler.backend.x64.code")
+local entry: any = loader("nupp.compiler.backend.x64.entry")
+local graphs = require("tests.compiler.checks.passgraphs")
+local process: any = loader("nupp.compiler.process")
+local transport: any = loader("nupp.core.transportbundle")
+local x64: any = loader("nupp.compiler.backend.x64.encode")
+const {type Outcome} = require("tests.compiler.checks.passgraphs")
+
+--- One call: the piece of code, by its place in the list, its arguments
+--- after the memory's address, and the memory.
+export type Call = {
+    piece: integer,
+    arguments: {integer},
+    memory: {integer}
+}
+
+const WORD = 8
+const MEMORY_WORDS = graphs.MEMORY // WORD
+const INPUT_WORDS = #graphs.PARAMETERS - 1 + MEMORY_WORDS
+const OUTPUT_WORDS = 1 + MEMORY_WORDS
+
+-- The scratch: the memory, the entry's own words below the arena, then the
+-- arena the code spills in.
+const SCRATCH = 1048576
+const ARENA = 65536
+const MEMORY_BELOW = 4096
+const INPUT_BELOW = 8
+const OUTPUT_BELOW = 16
+const RETURN_BELOW = 24
+
+-- The packet's fields the entry reads.
+const PACKET_SCRATCH = 40
+const PACKET_INPUT = 72
+
+const RAX = 0
+const RCX = 1
+const RDX = 2
+const RSI = 6
+const RDI = 7
+const R8 = 8
+const R9 = 9
+const R10 = 10
+const R11 = 11
+const R15 = 15
+const X64_ARGUMENTS = {RSI, RDX, RCX, R8, R9}
+
+-- The entry for x86-64, then each piece.
+local function x64Image(pieces: {{integer}}, calls: {Call}, systemV: boolean): string
+    local b = code.new()
+
+    local function load(register: integer, base: integer, offset: integer): nil
+        code.write(b, x64.memory(64, "\x8b", register, base, offset))
+    end
+
+    local function store(register: integer, base: integer, offset: integer): nil
+        code.write(b, x64.memory(64, "\x89", register, base, offset))
+    end
+
+    store(RSI, R15, -OUTPUT_BELOW)
+    load(R10, RDI, PACKET_INPUT)
+    store(R10, R15, -INPUT_BELOW)
+    load(R10, R15, 0)
+    store(R10, R15, -RETURN_BELOW)
+    for index, call in ipairs(calls) do
+        local input = (index - 1) * INPUT_WORDS * WORD
+        local output = (index - 1) * OUTPUT_WORDS * WORD
+        load(R10, R15, -INPUT_BELOW)
+        for word = 0, MEMORY_WORDS - 1 do
+            load(R11, R10, input + (#X64_ARGUMENTS + word) * WORD)
+            store(R11, R15, -MEMORY_BELOW + word * WORD)
+        end
+        for place, register in ipairs(X64_ARGUMENTS) do
+            load(register, R10, input + (place - 1) * WORD)
+        end
+        code.write(b, x64.memory(64, "\x8d", RDI, R15, -MEMORY_BELOW))
+        local returned = #pieces + index
+        code.branch(b, x64.modrm(64, "\x8d", 0, R10, 5), returned)
+        store(R10, R15, 0)
+        code.branch(b, "\xe9", call.piece)
+        code.label(b, returned)
+        load(R10, R15, -OUTPUT_BELOW)
+        store(RAX, R10, output)
+        for word = 0, MEMORY_WORDS - 1 do
+            load(R11, R15, -MEMORY_BELOW + word * WORD)
+            store(R11, R10, output + (1 + word) * WORD)
+        end
+    end
+    code.write(b, x64.moveImmediate(RAX, 0))
+    load(R10, R15, -RETURN_BELOW)
+    code.write(b, x64.registers(32, "\xff", 4, R10))
+    for index, piece in ipairs(pieces) do
+        code.label(b, index)
+        code.write(b, transport.wordBytes(piece))
+    end
+
+    return entry.packet(systemV, ARENA) .. code.finish(b).bytes
+end
+
+const FRAME = 176
+const X23 = 23
+const X30 = 30
+const SP = 31
+
+-- The entry for arm64, then each piece.
+local function arm64Image(pieces: {{integer}}, calls: {Call}): string
+    local words: {integer} = {}
+
+    local function emit(instruction: integer): integer
+        words[#words + 1] = instruction
+
+        return #words
+    end
+
+    emit(arm.sub_imm(64, SP, SP, FRAME, 0))
+    for register = 19, 29, 2 do
+        emit(arm.stp(64, register, register + 1, SP, (register - 19) * WORD, 0))
+    end
+    for register = 8, 14, 2 do
+        emit(arm.stp_fp(64, register, register + 1, SP, 96 + (register - 8) * WORD, 0))
+    end
+    emit(arm.str(8, 30, SP, FRAME - WORD))
+    emit(arm.ldr(8, 9, 0, PACKET_SCRATCH))
+    emit(arm.add_imm(64, X23, 9, ARENA >> 12, 1))
+    emit(arm.ldr(8, 10, 0, PACKET_INPUT))
+    -- The memory is MEMORY_BELOW the arena; the entry's own words are at the
+    -- scratch's start, which nothing else uses.
+    emit(arm.str(8, 10, 9, 0))
+    emit(arm.str(8, 1, 9, WORD))
+    local fixups: {integer} = {}
+    for index, call in ipairs(calls) do
+        local input = (index - 1) * INPUT_WORDS * WORD
+        local output = (index - 1) * OUTPUT_WORDS * WORD
+        emit(arm.sub_imm(64, 9, X23, ARENA >> 12, 1))
+        emit(arm.ldr(8, 10, 9, 0))
+        emit(arm.sub_imm(64, 0, X23, MEMORY_BELOW >> 12, 1))
+        for word = 0, MEMORY_WORDS - 1 do
+            emit(arm.ldr(8, 11, 10, input + (#X64_ARGUMENTS + word) * WORD))
+            emit(arm.str(8, 11, 0, word * WORD))
+        end
+        for place = 1, #X64_ARGUMENTS do
+            emit(arm.ldr(8, place, 10, input + (place - 1) * WORD))
+        end
+        fixups[index] = emit(arm.bl(0))
+        emit(arm.sub_imm(64, 9, X23, ARENA >> 12, 1))
+        emit(arm.ldr(8, 10, 9, WORD))
+        emit(arm.str(8, 0, 10, output))
+        emit(arm.sub_imm(64, 9, X23, MEMORY_BELOW >> 12, 1))
+        for word = 0, MEMORY_WORDS - 1 do
+            emit(arm.ldr(8, 11, 9, word * WORD))
+            emit(arm.str(8, 11, 10, output + (1 + word) * WORD))
+        end
+    end
+    emit(arm.movz(64, 0, 0, 0))
+    for register = 8, 14, 2 do
+        emit(arm.ldp_fp(64, register, register + 1, SP, 96 + (register - 8) * WORD, 0))
+    end
+    for register = 19, 29, 2 do
+        emit(arm.ldp(64, register, register + 1, SP, (register - 19) * WORD, 0))
+    end
+    emit(arm.ldr(8, X30, SP, FRAME - WORD))
+    emit(arm.add_imm(64, SP, SP, FRAME, 0))
+    emit(arm.ret(X30))
+    local places: {integer} = {}
+    for index, piece in ipairs(pieces) do
+        places[index] = #words + 1
+        for _, instruction in ipairs(piece) do
+            emit(instruction)
+        end
+    end
+    for index, call in ipairs(calls) do
+        words[fixups[index]] = arm.bl((places[call.piece] - fixups[index]) * 4)
+    end
+
+    return transport.wordBytes(words)
+end
+
+local function write(path: string, bytes: string): nil
+    local file = assert(io.open(path, "wb"))
+    file:write(bytes)
+    file:close()
+end
+
+local function wordAt(bytes: string, index: integer): integer
+    local value: integer = 0
+    for at = index * WORD, index * WORD - WORD + 1, -1 do
+        value = value << 8 | (string.byte(bytes, at) as integer)
+    end
+
+    return value
+end
+
+local function memoryWord(memory: {integer}, word: integer): string
+    local bytes: {string} = {}
+    for at = 1, WORD do
+        bytes[at] = string.char(memory[word * WORD + at])
+    end
+
+    return table.concat(bytes)
+end
+
+--- Runs `calls` of `pieces`, code for triple `host`, through the bridge at
+--- `bridge`, with files named after `path`, and answers what each left.
+--- @raises string when the run dies
+export function run(bridge: string, path: string, host: string, pieces: {{integer}}, calls: {Call}): {Outcome}
+    local arm64 = host:sub(1, 8) == "aarch64-"
+    local image = arm64 and arm64Image(pieces, calls) or x64Image(pieces, calls, host:find("windows", 1, true) == nil)
+    local outputs = #calls * OUTPUT_WORDS
+    write(
+        path .. ".bundle",
+        transport.encode(arm64 and "aarch64" or host, 0, image, "\0\0\0\0\0\0\0\0", SCRATCH, outputs)
+    )
+    local input: {string} = {}
+    for _, call in ipairs(calls) do
+        for _, value in ipairs(call.arguments) do
+            input[#input + 1] = x64.littleEndian(value, WORD)
+        end
+        for word = 0, MEMORY_WORDS - 1 do
+            input[#input + 1] = memoryWord(call.memory, word)
+        end
+    end
+    write(path .. ".in", table.concat(input))
+    os.remove(path .. ".out")
+    local status, text = process.captureIsolated({bridge, path .. ".bundle", path .. ".in", path .. ".out"}, {})
+    assert(status == 0, ("the bridge answered %s: %s"):format(tostring(status), text))
+    local file = assert(io.open(path .. ".out", "rb"))
+    local bytes = file:read("*a") as string
+    file:close()
+    assert(#bytes == outputs * WORD, "the bridge wrote " .. #bytes .. " bytes")
+    local outcomes: {Outcome} = {}
+    for index in ipairs(calls) do
+        local first = (index - 1) * OUTPUT_WORDS
+        local memory: {integer} = {}
+        for at = 1, graphs.MEMORY do
+            memory[at] = string.byte(bytes, (first + 1) * WORD + at) as integer
+        end
+        outcomes[index] = {answer = wordAt(bytes, first + 1), memory = memory}
+    end
+
+    return outcomes
+end

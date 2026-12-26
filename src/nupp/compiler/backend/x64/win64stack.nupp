@@ -1,0 +1,794 @@
+module nupp.compiler.backend.x64.win64stack
+
+local ir = require("nupp.compiler.backend.ir")
+local reader = require("nupp.compiler.backend.reader")
+local abi = require("nupp.compiler.backend.x64.abi")
+
+-- Scalar words have fixed stack slots, including simultaneous block
+-- arguments. Only the entry, calls and returns depend on the x64 ABI.
+const PAGE_BYTES = 4096
+const FRAME_LIMIT = 16773120
+const WORD_BYTES = 8
+const MIN_DISPLACEMENT = -2147483648
+const MAX_DISPLACEMENT = 2147483647
+-- Absolute values at or above these floats have no fractional bits.
+const F32_INTEGRAL_BITS: int64 = 0x4b000000
+const F64_INTEGRAL_BITS: int64 = 0x4330000000000000LL
+local floatingWidths: {[integer]: integer} = {[ir.F32] = 32, [ir.F64] = 64}
+local widths: {[integer]: integer} = {[ir.I8] = 8, [ir.I16] = 16, [ir.I32] = 32, [ir.I64] = 64}
+local accumulator: {[integer]: string} = {[8] = "al", [16] = "ax", [32] = "eax", [64] = "rax"}
+local operand: {[integer]: string} = {[8] = "r10b", [16] = "r10w", [32] = "r10d", [64] = "r10"}
+local compare = {"e", "ne", "l", "le", "g", "ge", "b", "be", "a", "ae"}
+local atomicWords: {[string]: integer} = {["routine\0atomicload"] = 2, ["routine\0atomiccas"] = 4}
+const COLLECTOR = "routine\0collector"
+-- The fixed libffi handler described by nupp.runtime.core.foreignabi.
+-- It checks the owning thread before reading arguments or writing a record.
+-- The result slot is one ffi_arg and the callback itself returns void.
+const COLLECTOR_BODY = [[
+function %collector(i64, i64, i64, i64) tail {
+    sig0 = () -> i64 system_v
+block0(v0:i64, v1:i64, v2:i64, v3:i64):
+    v4 = iconst.i64 0
+    v5 = iconst.i64 1
+    v6 = load.i64 v3+32
+    v7 = call_indirect sig0, v6()
+    v8 = load.i64 v3+24
+    v9 = icmp eq v7, v8
+    brif v9, block1(), block8()
+block1:
+    v10 = load.i64 v2
+    v11 = load.i64 v2+16
+    v12 = load.i64 v11
+    v13 = icmp eq v12, v4
+    brif v13, block8(), block2()
+block2:
+    v14 = load.i64 v12+24
+    v15 = load.i64 v3+40
+    v16 = icmp eq v14, v15
+    brif v16, block3(), block8()
+block3:
+    v17 = load.i64 v12+8
+    v18 = load.i64 v12+16
+    v19 = icmp ult v17, v18
+    brif v19, block4(), block9()
+block4:
+    v20 = load.i64 v12
+    v21 = imul.i64 v17, v14
+    v22 = iconst.i64 3
+    v23 = ishl.i64 v21, v22
+    v24 = iadd.i64 v20, v23
+    jump block5(v4)
+block5(v25:i64):
+    v26 = icmp ult v25, v14
+    brif v26, block6(), block7()
+block6:
+    v27 = ishl.i64 v25, v22
+    v28 = iadd.i64 v10, v27
+    v29 = iadd.i64 v24, v27
+    v30 = load.i64 v28
+    store v30, v29
+    v31 = iadd.i64 v25, v5
+    jump block5(v31)
+block7:
+    v32 = iadd.i64 v17, v5
+    store v32, v12+8
+    store v5, v1
+    return
+block8:
+    store v5, v3+48
+    jump block9()
+block9:
+    store v4, v1
+    return
+}
+]]
+local binary: {
+    [integer]: string
+} = {
+    [ir.OP_IADD] = "add",
+    [ir.OP_ISUB] = "sub",
+    [ir.OP_IMUL] = "imul",
+    [ir.OP_BAND] = "and",
+    [ir.OP_BOR] = "or",
+    [ir.OP_BXOR] = "xor",
+}
+local shifts: {[integer]: string} = {[ir.OP_ISHL] = "shl", [ir.OP_USHR] = "shr", [ir.OP_SSHR] = "sar"}
+local floating: {
+    [integer]: string
+} = {[ir.OP_FADD] = "add", [ir.OP_FSUB] = "sub", [ir.OP_FMUL] = "mul", [ir.OP_FDIV] = "div"}
+-- UCOMIS sets ZF, PF and CF together for unordered operands. Keep each
+-- predicate's ordered test and any flag needed to include or exclude NaN.
+local floatCompare: {
+    [integer]: {string}
+} = {
+    [ir.condition("eq")] = {"e", "np", "and"},
+    [ir.condition("ne")] = {"ne", "p", "or"},
+    [ir.condition("ord")] = {"np"},
+    [ir.condition("uno")] = {"p"},
+    [ir.condition("lt")] = {"b", "np", "and"},
+    [ir.condition("le")] = {"be", "np", "and"},
+    [ir.condition("gt")] = {"a"},
+    [ir.condition("ge")] = {"ae"},
+    [ir.condition("ueq")] = {"e"},
+    [ir.condition("one")] = {"ne"},
+    [ir.condition("un")] = {"p"},
+    [ir.condition("ltgt")] = {"ne"},
+}
+
+local function align(bytes: integer, boundary: integer): integer
+    return ((bytes + boundary - 1) // boundary) * boundary
+end
+
+local function width(kind: integer): integer
+    return (assert(widths[kind] or floatingWidths[kind], "Win64 startup: unsupported value kind"))
+end
+
+local function labelName(label: string): string
+    assert(label:match("^[%w_]+$"), "Win64 startup: invalid assembler label")
+    return label
+end
+
+export function select(f: ir.Function, symbol: string, imports: {string}, systemV: boolean?): string
+    assert(
+        f.signature.convention == ir.INTERNAL and f.signature.fixed == nil and #f.signature.results <= 1,
+        "Win64 startup: unsupported signature"
+    )
+    assert(#imports == #f.importNames, "Win64 startup: import inventory differs")
+    labelName(symbol)
+    for _, label in ipairs(imports) do
+        labelName(label)
+    end
+    for _, kind in ipairs(f.valueKinds) do
+        if kind ~= 0 then
+            width(kind)
+        end
+    end
+
+    local home = abi.homeBytes(systemV)
+    local incoming = abi.arguments(f.signature.params, systemV)
+    local locals = #f.valueKinds * WORD_BYTES
+    local slots: {integer} = {}
+    for index, bytes in ipairs(f.stackBytes) do
+        local alignment = f.stackAlign[index]
+        assert(alignment <= 16 and alignment > 0 and bytes > 0, "Win64 startup: unsupported local slot")
+        locals = align(locals + bytes, alignment)
+        slots[index] = -locals
+    end
+    local edgeStorage = align(locals, WORD_BYTES)
+    local edgeWords: integer = 0
+    for _, count in ipairs(f.edgeNargs) do
+        edgeWords = math.max(edgeWords, count)
+    end
+    local outgoing: integer = 0
+    local callSignatures: {[integer]: integer} = {}
+    local callArguments: {[integer]: abi.Arguments} = {}
+    for at, op in ipairs(f.op) do
+        assert(f.result2[at] == 0, "Win64 startup: multiple results")
+        local tail = op == ir.OP_RETURN_CALL or op == ir.OP_RETURN_CALL_INDIRECT
+        if tail or op == ir.OP_CALL or op == ir.OP_CALL_INDIRECT then
+            local indirect = op == ir.OP_CALL_INDIRECT or op == ir.OP_RETURN_CALL_INDIRECT
+            local signatureIndex = indirect and f.aux[at] or f.importSignatures[f.aux[at]]
+            local signature = f.signatures[signatureIndex]
+            assert(
+                (signature.fixed == nil or signature.convention == ir.C and not tail)
+                and #signature.params + (indirect and 1 or 0) == f.nargs[at]
+                and #signature.results <= 1,
+                "Win64 startup: unsupported call signature"
+            )
+            assert(not indirect or f.valueKinds[f.args[f.firstArg[at]]] == ir.I64, "x64 stack: invalid call address")
+            callSignatures[at] = signatureIndex
+            local layout = callArguments[signatureIndex] or abi.arguments(signature.params, systemV)
+            callArguments[signatureIndex] = layout
+            if tail then
+                assert(signature.convention == ir.INTERNAL, "x64 stack: tail call requires the internal convention")
+                assert(
+                    f.result[at] == 0 and signature.results[1] == f.signature.results[1],
+                    "x64 stack: tail result kind"
+                )
+                assert(
+                    layout.stackBytes <= incoming.stackBytes,
+                    "x64 stack: tail call exceeds incoming stack arguments"
+                )
+            else
+                outgoing = math.max(outgoing, layout.stackBytes)
+            end
+        end
+    end
+    local frame = align(edgeStorage + edgeWords * WORD_BYTES + outgoing + home, 16)
+    assert(frame <= FRAME_LIMIT, "Win64 startup: stack frame exceeds limit")
+
+    local pieces: {string} = {}
+    local collector: string? = nil
+
+    local function line(text: string): nil
+        pieces[#pieces + 1] = text
+    end
+
+    local function emit(text: string): nil
+        line("\t" .. text)
+    end
+
+    local function location(value: integer): string
+        assert(value > 0 and f.valueKinds[value] ~= 0, "Win64 startup: missing SSA word")
+        return "[rbp-" .. tostring(value * WORD_BYTES) .. "]"
+    end
+
+    local function load(value: integer, reg: string): nil
+        emit("mov " .. reg .. "," .. location(value))
+    end
+
+    local function save(value: integer): nil
+        emit("mov " .. location(value) .. ",rax")
+    end
+
+    local function readFloat(register: string, bits: integer): nil
+        emit((bits == 32 and "movd eax," or "movq rax,") .. register)
+    end
+
+    local function writeFloat(register: string, bits: integer): nil
+        emit((bits == 32 and "movd " or "movq ") .. register .. (bits == 32 and ",eax" or ",rax"))
+    end
+
+    local function narrow(bits: integer): nil
+        if bits == 8 then
+            emit("movzx eax,al")
+        elseif bits == 16 then
+            emit("movzx eax,ax")
+        elseif bits == 32 then
+            emit("mov eax,eax")
+        end
+    end
+
+    local function signed(bits: integer): nil
+        if bits < 64 then
+            local count = tostring(64 - bits)
+            emit("shl rax," .. count)
+            emit("sar rax," .. count)
+        end
+    end
+
+    local function memory(offset: int64): string
+        if offset == 0 then
+            return "[r10]"
+        elseif offset >= MIN_DISPLACEMENT and offset <= MAX_DISPLACEMENT then
+            local sign = offset > 0 and "+" or ""
+            return "[r10" .. sign .. tostring(offset) .. "]"
+        end
+        emit(("movabs r11,0x%016x"):format(offset))
+
+        return "[r10+r11]"
+    end
+
+    local function integerToFloat(op: integer, source: integer, bits: integer, stem: string): nil
+        local sourceBits = width(f.valueKinds[source])
+        local suffix = bits == 32 and "ss" or "sd"
+        local convert = "cvtsi2" .. suffix .. " xmm0,rax"
+        load(source, "rax")
+        if op == ir.OP_FCVT_FROM_SINT then
+            signed(sourceBits)
+            emit(convert)
+        elseif sourceBits == 64 then
+            emit("test rax,rax")
+            emit("jns " .. stem .. "_convert")
+            -- Halve and keep any discarded bit so converting and doubling
+            -- rounds once at the final floating-point precision.
+            emit("mov r10,rax")
+            emit("shr rax,1")
+            emit("and r10d,1")
+            emit("or rax,r10")
+            emit(convert)
+            emit("add" .. suffix .. " xmm0,xmm0")
+            emit("jmp " .. stem .. "_done")
+            line(stem .. "_convert:")
+            emit(convert)
+            line(stem .. "_done:")
+        else
+            emit(convert)
+        end
+        readFloat("xmm0", bits)
+    end
+
+    local function floatToInteger(op: integer, source: integer, bits: integer, stem: string): nil
+        assert(bits == 32 or bits == 64, "x64 stack: narrow saturating conversion unsupported")
+        local floatBits = assert(floatingWidths[f.valueKinds[source]], "x64 stack: expected a floating-point operand")
+        local suffix = floatBits == 32 and "ss" or "sd"
+        local compareFloat = "ucomi" .. suffix .. " xmm0,xmm1"
+        local convert = "cvtt" .. suffix .. "2si rax,xmm0"
+        local unsigned = op == ir.OP_FCVT_TO_UINT_SAT
+        local bias, fraction = 127, 23
+        if floatBits == 64 then
+            bias, fraction = 1023, 52
+        end
+        local lower = unsigned and 0 or ((bias + bits - 1) << fraction) | (1 << (floatBits - 1))
+        local upper = (bias + bits - (unsigned and 0 or 1)) << fraction
+        load(source, "rax")
+        writeFloat("xmm0", floatBits)
+        emit("xor eax,eax")
+        emit("ucomi" .. suffix .. " xmm0,xmm0")
+        emit("jp " .. stem .. "_done")
+        emit(("movabs rax,0x%016x"):format(lower))
+        writeFloat("xmm1", floatBits)
+        emit(compareFloat)
+        emit("jbe " .. stem .. "_low")
+        emit(("movabs rax,0x%016x"):format(upper))
+        writeFloat("xmm1", floatBits)
+        emit(compareFloat)
+        emit("jae " .. stem .. "_high")
+        if unsigned and bits == 64 then
+            emit(("movabs rax,0x%016x"):format(upper - (1 << fraction)))
+            writeFloat("xmm1", floatBits)
+            emit(compareFloat)
+            emit("jb " .. stem .. "_convert")
+            emit("sub" .. suffix .. " xmm0,xmm1")
+            emit(convert)
+            emit("bts rax,63")
+            emit("jmp " .. stem .. "_done")
+            line(stem .. "_convert:")
+        end
+        emit(convert)
+        emit("jmp " .. stem .. "_done")
+        line(stem .. "_low:")
+        local minimum = unsigned and 0 or (-1 << (bits - 1))
+        emit(("movabs rax,0x%016x"):format(minimum))
+        emit("jmp " .. stem .. "_done")
+        line(stem .. "_high:")
+        local maximum = unsigned and -1 or ((1 << (bits - 1)) - 1)
+        emit(("movabs rax,0x%016x"):format(maximum))
+        line(stem .. "_done:")
+        narrow(bits)
+    end
+
+    local function roundIntegral(op: integer, source: integer, bits: integer, stem: string): nil
+        local suffix = bits == 32 and "ss" or "sd"
+        local integral = bits == 32 and F32_INTEGRAL_BITS or F64_INTEGRAL_BITS
+        local floor = op == ir.OP_FLOOR
+        load(source, "rax")
+        emit("mov r11,rax")
+        emit("btr rax," .. tostring(bits - 1))
+        emit(("movabs r10,0x%016x"):format(integral))
+        emit("cmp rax,r10")
+        emit("mov rax,r11")
+        emit("jae " .. stem .. "_done")
+        -- Every remaining input is finite and its truncated integer converts
+        -- back exactly. The comparison decides whether to step one integer.
+        writeFloat("xmm0", bits)
+        emit("cvtt" .. suffix .. "2si rax,xmm0")
+        emit("cvtsi2" .. suffix .. " xmm1,rax")
+        emit("xor r10d,r10d")
+        emit("ucomi" .. suffix .. " xmm0,xmm1")
+        emit(floor and "setb r10b" or "seta r10b")
+        emit(floor and "sub rax,r10" or "add rax,r10")
+        emit("jne " .. stem .. "_number")
+        emit(("movabs rax,0x%016x"):format(1 << (bits - 1)))
+        emit("and rax,r11")
+        emit("jmp " .. stem .. "_done")
+        line(stem .. "_number:")
+        emit("cvtsi2" .. suffix .. " xmm0,rax")
+        readFloat("xmm0", bits)
+        line(stem .. "_done:")
+    end
+
+    local function branch(edge: integer): nil
+        local block = f.edgeTarget[edge]
+        local count = f.edgeNargs[edge]
+        assert(count == f.nparams[block], "Win64 startup: edge arity")
+        for index = 1, count do
+            load(f.edgeArgs[f.edgeFirstArg[edge] + index - 1], "rax")
+            emit("mov [rbp-" .. tostring(edgeStorage + index * WORD_BYTES) .. "],rax")
+        end
+        for index = 1, count do
+            emit("mov rax,[rbp-" .. tostring(edgeStorage + index * WORD_BYTES) .. "]")
+            save(f.params[f.firstParam[block] + index - 1])
+        end
+        emit("jmp .L" .. symbol .. "_" .. tostring(block))
+    end
+
+    local function epilogue(transfer: string): nil
+        if systemV then
+            emit(".cfi_remember_state")
+            emit("leave")
+            emit(".cfi_def_cfa rsp,8")
+            emit(".cfi_restore rbp")
+            emit(transfer)
+            emit(".cfi_restore_state")
+        else
+            emit("add rsp," .. tostring(frame))
+            emit("pop rbp")
+            emit(transfer)
+        end
+    end
+
+    -- The catalog validates every dispatch target on a four-byte boundary.
+    line(".p2align 2")
+    line(".globl " .. symbol)
+    if systemV then
+        line(".type " .. symbol .. ",@function")
+        line(symbol .. ":")
+        emit(".cfi_startproc")
+        emit("push rbp")
+        emit(".cfi_def_cfa_offset 16")
+        emit(".cfi_offset rbp,-16")
+        emit("mov rbp,rsp")
+        emit(".cfi_def_cfa_register rbp")
+        if frame >= PAGE_BYTES then
+            -- Touch every intervening page before using a large local slot.
+            local probe = ".L" .. symbol .. "_probe"
+            emit("mov eax," .. tostring(frame))
+            line(probe .. ":")
+            emit("sub rsp," .. tostring(PAGE_BYTES))
+            emit("or qword ptr [rsp],0")
+            emit("sub rax," .. tostring(PAGE_BYTES))
+            emit("cmp rax," .. tostring(PAGE_BYTES))
+            emit("jae " .. probe)
+            emit("sub rsp,rax")
+            emit("or qword ptr [rsp],0")
+        else
+            emit("sub rsp," .. tostring(frame))
+        end
+    else
+        line(".seh_proc " .. symbol)
+        line(symbol .. ":")
+        emit("push rbp")
+        emit(".seh_pushreg rbp")
+        if frame >= PAGE_BYTES then
+            emit("mov eax," .. tostring(frame))
+            emit("call __chkstk")
+            emit("sub rsp,rax")
+        else
+            emit("sub rsp," .. tostring(frame))
+        end
+        emit(".seh_stackalloc " .. tostring(frame))
+        emit(".seh_endprologue")
+        emit("lea rbp,[rsp+" .. tostring(frame) .. "]")
+    end
+    assert(#f.signature.params == f.nparams[1], "Win64 startup: entry arity")
+    for index, kind in ipairs(f.signature.params) do
+        local value = f.params[f.firstParam[1] + index - 1]
+        local physical = incoming.registers[index]
+        local reg = physical and abi.name(physical)
+        if not reg then
+            -- Saved RBP, return address, then any caller home words.
+            local offset = assert(incoming.offsets[index], "x64 stack: missing incoming argument")
+            emit("mov rax,[rbp+" .. tostring(16 + home + offset) .. "]")
+            reg = "rax"
+        elseif floatingWidths[kind] then
+            readFloat(reg, width(kind))
+            reg = "rax"
+        end
+        if width(kind) < 64 then
+            if reg ~= "rax" then
+                emit("mov rax," .. reg)
+            end
+            narrow(width(kind))
+            reg = "rax"
+        end
+        emit("mov " .. location(value) .. "," .. reg)
+    end
+
+    for block, start in ipairs(f.blockStart) do
+        line(".L" .. symbol .. "_" .. tostring(block) .. ":")
+        for at = start, f.blockEnd[block] do
+            local op, aux = f.op[at], f.aux[at]
+            local first, count = f.firstArg[at], f.nargs[at]
+            local bits = f.kind[at] == 0 and 64 or width(f.kind[at])
+            local literal = f.imm[at]
+            local x, y, z = f.args[first], f.args[first + 1], f.args[first + 2]
+            local stem = ".L" .. symbol .. "_op" .. tostring(at)
+            local arithmetic, shift = binary[op], shifts[op]
+            local floatArithmetic = floating[op]
+            local signatureIndex = callSignatures[at]
+            local atomic = op == ir.OP_CALL and atomicWords[f.importNames[aux]] or nil
+            if floatingWidths[f.kind[at]] then
+                assert(
+                    signatureIndex
+                    or op == ir.OP_FCONST
+                    or op == ir.OP_FNEG
+                    or op == ir.OP_FABS
+                    or op == ir.OP_SQRT
+                    or op == ir.OP_FLOOR
+                    or op == ir.OP_CEIL
+                    or op == ir.OP_FPROMOTE
+                    or op == ir.OP_FDEMOTE
+                    or op == ir.OP_FCVT_FROM_SINT
+                    or op == ir.OP_FCVT_FROM_UINT
+                    or floatArithmetic
+                    or op == ir.OP_LOAD
+                    or op == ir.OP_BITCAST
+                    or op == ir.OP_SELECT,
+                    "x64 stack: unsupported floating-point operation " .. ir.opNames[op]
+                )
+            end
+            if op == ir.OP_ICONST or op == ir.OP_FCONST then
+                emit(("movabs rax,0x%016x"):format(literal))
+                narrow(bits)
+            elseif floatArithmetic then
+                load(x, "rax")
+                writeFloat("xmm0", bits)
+                load(y, "rax")
+                writeFloat("xmm1", bits)
+                emit(floatArithmetic .. (bits == 32 and "ss" or "sd") .. " xmm0,xmm1")
+                readFloat("xmm0", bits)
+            elseif op == ir.OP_FNEG or op == ir.OP_FABS then
+                load(x, "rax")
+                emit((op == ir.OP_FNEG and "btc" or "btr") .. " rax," .. tostring(bits - 1))
+            elseif op == ir.OP_SQRT then
+                load(x, "rax")
+                writeFloat("xmm0", bits)
+                emit((bits == 32 and "sqrtss" or "sqrtsd") .. " xmm0,xmm0")
+                readFloat("xmm0", bits)
+            elseif op == ir.OP_FLOOR or op == ir.OP_CEIL then
+                roundIntegral(op, x, bits, stem)
+            elseif op == ir.OP_FPROMOTE or op == ir.OP_FDEMOTE then
+                local promoting = op == ir.OP_FPROMOTE
+                local source = promoting and 32 or 64
+                assert(floatingWidths[f.valueKinds[x]] == source and bits ~= source, "x64 stack: float conversion kind")
+                load(x, "rax")
+                writeFloat("xmm0", source)
+                emit(promoting and "cvtss2sd xmm0,xmm0" or "cvtsd2ss xmm0,xmm0")
+                readFloat("xmm0", bits)
+            elseif op == ir.OP_FCVT_FROM_SINT or op == ir.OP_FCVT_FROM_UINT then
+                integerToFloat(op, x, bits, stem)
+            elseif op == ir.OP_FCVT_TO_SINT_SAT or op == ir.OP_FCVT_TO_UINT_SAT then
+                floatToInteger(op, x, bits, stem)
+            elseif arithmetic then
+                load(x, "rax")
+                load(y, "r10")
+                emit(arithmetic .. " rax,r10")
+                narrow(bits)
+            elseif op == ir.OP_UMULHI or op == ir.OP_SMULHI then
+                assert(bits == 64, "x64 stack: narrow multiply-high unsupported")
+                load(x, "rax")
+                load(y, "r10")
+                emit(op == ir.OP_UMULHI and "mul r10" or "imul r10")
+                emit("mov rax,rdx")
+            elseif op == ir.OP_UDIV or op == ir.OP_UREM or op == ir.OP_SDIV or op == ir.OP_SREM then
+                local signedDivision = op == ir.OP_SDIV or op == ir.OP_SREM
+                if signedDivision then
+                    load(y, "rax")
+                    signed(bits)
+                    emit("mov r10,rax")
+                    load(x, "rax")
+                    signed(bits)
+                else
+                    load(x, "rax")
+                    load(y, "r10")
+                end
+                emit("test r10,r10")
+                emit("jne " .. stem .. "_nonzero")
+                emit("ud2")
+                line(stem .. "_nonzero:")
+                if signedDivision then
+                    emit("cmp r10,-1")
+                    emit("jne " .. stem .. "_divide")
+                    if op == ir.OP_SREM then
+                        -- IDIV would also compute the unrepresentable quotient
+                        -- for MIN / -1, even when only the remainder is needed.
+                        emit("xor eax,eax")
+                        emit("jmp " .. stem .. "_done")
+                    else
+                        emit(("movabs r11,0x%016x"):format(-1 << (bits - 1)))
+                        emit("cmp rax,r11")
+                        emit("jne " .. stem .. "_divide")
+                        emit("ud2")
+                    end
+                    line(stem .. "_divide:")
+                    emit("cqo")
+                    emit("idiv r10")
+                else
+                    emit("xor edx,edx")
+                    emit("div r10")
+                end
+                if op == ir.OP_UREM or op == ir.OP_SREM then
+                    emit("mov rax,rdx")
+                end
+                if op == ir.OP_SREM then
+                    line(stem .. "_done:")
+                end
+                narrow(bits)
+            elseif op == ir.OP_BNOT then
+                load(x, "rax")
+                emit("not rax")
+                narrow(bits)
+            elseif shift then
+                load(x, "rax")
+                load(y, "rcx")
+                if bits < 64 then
+                    emit("and ecx," .. tostring(bits - 1))
+                end
+                if op == ir.OP_SSHR then
+                    signed(bits)
+                end
+                emit(shift .. " rax,cl")
+                narrow(bits)
+            elseif op == ir.OP_ICMP then
+                load(x, "rax")
+                load(y, "r10")
+                local source = width(f.valueKinds[x])
+                emit("cmp " .. assert(accumulator[source]) .. "," .. assert(operand[source]))
+                emit("set" .. assert(compare[aux], "Win64 startup: unsupported comparison") .. " al")
+                narrow(8)
+            elseif op == ir.OP_FCMP then
+                local source = assert(floatingWidths[f.valueKinds[x]], "x64 stack: expected a floating-point operand")
+                local predicate = assert(floatCompare[aux], "x64 stack: unsupported floating-point comparison")
+                load(x, "rax")
+                writeFloat("xmm0", source)
+                load(y, "rax")
+                writeFloat("xmm1", source)
+                emit(source == 32 and "ucomiss xmm0,xmm1" or "ucomisd xmm0,xmm1")
+                emit("set" .. predicate[1] .. " al")
+                if predicate[2] then
+                    emit("set" .. predicate[2] .. " dl")
+                    emit(predicate[3] .. " al,dl")
+                end
+                narrow(8)
+            elseif op == ir.OP_SELECT then
+                load(x, "r10")
+                load(y, "rax")
+                load(z, "r11")
+                emit("test r10,r10")
+                emit("cmove rax,r11")
+            elseif op == ir.OP_LOAD or op == ir.OP_SLOAD then
+                load(x, "r10")
+                local address = memory(literal)
+                local access = aux == 0 and bits or aux
+                if access == 64 then
+                    emit("mov rax," .. address)
+                elseif access == 32 then
+                    emit((op == ir.OP_LOAD and "mov eax," or "movsxd rax,dword ptr ") .. address)
+                else
+                    assert(access == 8 or access == 16, "Win64 startup: unsupported load width")
+                    local instruction = op == ir.OP_LOAD and "movzx" or "movsx"
+                    emit(instruction .. " rax," .. (access == 8 and "byte" or "word") .. " ptr " .. address)
+                end
+                narrow(bits)
+            elseif op == ir.OP_STORE then
+                load(x, "rax")
+                load(y, "r10")
+                local address = memory(literal)
+                local access = aux == 0 and width(f.valueKinds[x]) or aux
+                emit("mov " .. address .. "," .. assert(accumulator[access], "Win64 startup: unsupported store width"))
+            elseif op == ir.OP_IREDUCE or op == ir.OP_UEXTEND or op == ir.OP_SEXTEND then
+                load(x, "rax")
+                if op == ir.OP_SEXTEND then
+                    signed(width(f.valueKinds[x]))
+                end
+                narrow(bits)
+            elseif op == ir.OP_BITCAST then
+                assert(width(f.valueKinds[x]) == bits, "x64 stack: bitcast width")
+                load(x, "rax")
+            elseif op == ir.OP_STACK_ADDR then
+                assert(literal >= 0 and literal < f.stackBytes[aux], "Win64 startup: local address outside slot")
+                emit("lea rax,[rbp" .. tostring(slots[aux] + literal) .. "]")
+            elseif op == ir.OP_CALL and f.importNames[aux] == COLLECTOR then
+                local signature = f.signatures[assert(signatureIndex)]
+                assert(
+                    signature.convention == ir.C
+                    and signature.fixed == nil
+                    and #signature.params == 0
+                    and #signature.results == 1
+                    and signature.results[1] == ir.I64,
+                    "x64 stack: foreign collector signature"
+                )
+                collector = collector or "nupp_x64_ffi_collector_" .. symbol
+                emit("lea rax,[rip+" .. collector .. "]")
+            elseif atomic then
+                local signature = f.signatures[assert(signatureIndex)]
+                assert(
+                    signature.convention == ir.C
+                    and signature.fixed == nil
+                    and #signature.params == atomic
+                    and #signature.results == 1
+                    and signature.results[1] == ir.I64,
+                    "x64 stack: atomic word signature"
+                )
+                for _, kind in ipairs(signature.params) do
+                    assert(kind == ir.I64, "x64 stack: atomic word argument")
+                end
+                load(x, "r10")
+                load(y, "r11")
+                if atomic == 4 then
+                    -- The locked compare-and-swap returns the previous word.
+                    emit("lea r10,[r10+r11]")
+                    load(z, "rax")
+                    load(f.args[first + 3], "r11")
+                    emit("lock cmpxchg [r10],r11")
+                else
+                    -- An aligned x64 word load has acquire ordering.
+                    emit("mov rax,[r10+r11]")
+                end
+            elseif signatureIndex then
+                local signature = f.signatures[signatureIndex]
+                local layout = assert(callArguments[signatureIndex], "x64 stack: missing argument layout")
+                local tail = op == ir.OP_RETURN_CALL or op == ir.OP_RETURN_CALL_INDIRECT
+                local indirect = op == ir.OP_CALL_INDIRECT or op == ir.OP_RETURN_CALL_INDIRECT
+                local argument = indirect and first + 1 or first
+                for index, kind in ipairs(signature.params) do
+                    local value = f.args[argument + index - 1]
+                    local physical = layout.registers[index]
+                    local reg = physical and abi.name(physical)
+                    local floatBits = floatingWidths[kind]
+                    if not reg then
+                        load(value, "rax")
+                        local offset = assert(layout.offsets[index], "x64 stack: missing outgoing argument")
+                        local stack = tail and "rbp+" .. tostring(16 + home + offset)
+                            or "rsp+" .. tostring(home + offset)
+                        emit("mov [" .. stack .. "],rax")
+                    elseif floatBits then
+                        load(value, "rax")
+                        writeFloat(reg, floatBits)
+                        -- Win64 variadic callees can read this argument through its
+                        -- integer slot.
+                        if signature.fixed ~= nil and not systemV then
+                            emit("mov " .. abi.name(abi.win64IntegerArgument(index)) .. ",rax")
+                        end
+                    else
+                        load(value, reg)
+                    end
+                end
+                if signature.fixed ~= nil and systemV then
+                    -- SysV passes the number of occupied vector argument registers in
+                    -- al.
+                    emit("mov eax," .. tostring(layout.floatRegisters))
+                end
+                if tail then
+                    if indirect then
+                        load(x, "rax")
+                    else
+                        emit("lea rax,[rip+" .. assert(imports[aux], "x64 stack: tail target is missing") .. "]")
+                    end
+                    -- Win64's unwinder recognizes REX.W on a tail jump.
+                    epilogue(systemV and "jmp rax" or "rex64 jmp rax")
+                elseif indirect then
+                    load(x, "r11")
+                    emit("call r11")
+                else
+                    emit("call " .. assert(imports[aux], "Win64 startup: call target is missing"))
+                end
+                if f.result[at] ~= 0 then
+                    if floatingWidths[signature.results[1]] then
+                        readFloat("xmm0", bits)
+                    else
+                        narrow(bits)
+                    end
+                end
+            elseif op == ir.OP_JUMP then
+                branch(f.firstEdge[at])
+            elseif op == ir.OP_BRIF then
+                load(x, "rax")
+                emit("test rax,rax")
+                emit("je " .. stem .. "_false")
+                branch(f.firstEdge[at])
+                line(stem .. "_false:")
+                branch(f.firstEdge[at] + 1)
+            elseif op == ir.OP_RETURN then
+                assert(count == #f.signature.results, "Win64 startup: return arity differs")
+                if count == 1 then
+                    load(x, "rax")
+                    local floatBits = floatingWidths[f.signature.results[1]]
+                    if floatBits then
+                        writeFloat("xmm0", floatBits)
+                    end
+                end
+                epilogue("ret")
+            else
+                error("Win64 startup: unsupported operation " .. ir.opNames[op], 0)
+            end
+            if f.result[at] ~= 0 then
+                save(f.result[at])
+            end
+        end
+    end
+    if systemV then
+        emit(".cfi_endproc")
+        line(".size " .. symbol .. ",.-" .. symbol)
+    else
+        emit(".seh_endproc")
+    end
+
+    if collector then
+        local callback = assert(reader.read(COLLECTOR_BODY)[1])
+        pieces[#pieces + 1] = select(callback, collector, {}, systemV)
+    end
+
+    return table.concat(pieces, "\n") .. "\n"
+end

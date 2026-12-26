@@ -5,16 +5,16 @@ module nupp.core.unitrunner
 -- backend, behind a small entry that dispatches on input word 0. The core's
 -- own code is tested, not proven (runtime plan, "Direction"), so nothing here
 -- authenticates graphs, code or links.
-local arm = require("nupp.compiler.s0.arm64")
-local allocate = require("nupp.compiler.s0.allocate")
+local arm = require("nupp.compiler.backend.arm64.encode")
+local allocate = require("nupp.compiler.backend.allocate")
 local graphstage = require("nupp.compiler.pe.graphstage")
-local selector = require("nupp.compiler.s0.select")
+local selector = require("nupp.compiler.backend.arm64.select")
 local service = require("nupp.compiler.vm.nativeservice")
 local nativeunit = require("nupp.compiler.vm.nativeunit")
 local units = require("nupp.compiler.pe.units")
 local base = require("nupp.compiler.vm.nativegraph")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
-local sink = require("nupp.compiler.s0.nativegraph")
+local sink = require("nupp.compiler.backend.nativegraph")
 local linker = require("nupp.core.link")
 local transport = require("nupp.core.transportbundle")
 local sharedcache = require("nupp.core.sharedcache")

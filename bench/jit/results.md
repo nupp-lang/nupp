@@ -19,7 +19,7 @@ which writes `build/pe-tierup-measure.md`.
 - Pass times are processor milliseconds of one compile. `build` is the
   graph made from the handlers' graphs, the named passes after it are the
   graph stage's optimizing passes, then the owned backend's `lower`,
-  `allocate` (`nupp.compiler.s0.allocate`) and `select`. `instructions` is
+  `allocate` (`nupp.compiler.backend.allocate`) and `select`. `instructions` is
   the machine IR instructions the allocator was given, and `code` the words
   of the compiled loop and a hash of them.
 

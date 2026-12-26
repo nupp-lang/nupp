@@ -1,0 +1,352 @@
+module nupp.compiler.vm.graphflatverify
+
+--- The flat graph's verifier, and its view as nested blocks for the readers
+--- that still take nupp.compiler.vm.graph's.
+local graph = require("nupp.compiler.vm.graph")
+
+local graphflat = require("nupp.compiler.vm.graphflat")
+
+local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+local function fail(at: integer, message: string): never
+    error(("flat graph: block %d: %s"):format(at, message), 0)
+end
+
+-- What a block's operands and edges may read: the function's parameters, the
+-- block's own, and what it has defined by then.
+local function requireVisible(g: Graph, visible: {[integer]: integer}, at: integer, id: any, by: string): nil
+    if math.type(id) ~= "integer" or id < 1 or id > #g.kinds then
+        fail(at, ("%s reads %s, which is no value"):format(by, tostring(id)))
+    end
+    if (id as integer) > g.parameterCount and visible[id as integer] ~= at then
+        fail(at, ("%s reads value %d, which the block does not hold"):format(by, id))
+    end
+end
+
+-- A typed value where a boxed one goes has lost its type, and a boxed one
+-- where a typed one goes was never checked.
+local function requireCarriable(g: Graph, at: integer, id: integer, expected: string): nil
+    local kind = g.kinds[id]
+    if kind == expected then
+        return
+    end
+    if expected == "value" then
+        fail(at, ("%s value %d reaches a boxed parameter without ValueOf"):format(kind, id))
+    elseif kind == "value" then
+        fail(at, ("boxed value %d reaches a %s parameter without ValueBits"):format(id, expected))
+    end
+    fail(at, ("%s value %d reaches a %s parameter"):format(kind, id, expected))
+end
+
+-- The exact kind of operand `index` of instruction `id`, a value.
+local function kindOf(g: Graph, id: integer, index: integer): string
+    return g.kinds[graphflat.argument(g, id, index) as integer]
+end
+
+-- Whether memory holds a value of `kind` in `width` bytes: any in its own
+-- width, a signed one in four, and in one or two bytes what a load widens to
+-- an `int64` or a store takes from a `uint64`.
+local function accessible(kind: string, width: any, write: boolean): boolean
+    return switch width do
+        case 8 -> kind ~= "boolean" and kind ~= "float32"
+        case 4 -> kind == "int64" or kind == "float32"
+        case 1, 2 -> kind == (write and "uint64" or "int64")
+        else -> false
+    end
+end
+
+-- The exact kinds an operation needs beyond its operands' classes.
+local function checkKinds(g: Graph, at: integer, id: integer): nil
+    local name = g.operations[id]
+    local result = g.results[id] ~= 0 and g.kinds[g.results[id]] or nil
+    if graphsignatures.nativeArithmetic[name] then
+        if result == "boolean" and name ~= "IAnd" and name ~= "IOr" then
+            fail(at, name .. " takes no booleans")
+        end
+        for index = 1, g.argumentCounts[id] do
+            if kindOf(g, id, index) ~= result then
+                fail(at, ("%s gives %s from %s"):format(name, tostring(result), kindOf(g, id, index)))
+            end
+        end
+    elseif name == "NativeICmp" or name == "NativeFCmp" then
+        if result ~= "boolean" or kindOf(g, id, 1) ~= kindOf(g, id, 2) then
+            fail(at, ("%s compares %s with %s"):format(name, kindOf(g, id, 1), kindOf(g, id, 2)))
+        end
+    elseif name == "NativeSelect" then
+        if kindOf(g, id, 1) ~= "boolean" or kindOf(g, id, 2) ~= result or kindOf(g, id, 3) ~= result then
+            fail(
+                at,
+                ("NativeSelect gives %s from %s and %s"):format(tostring(result), kindOf(g, id, 2), kindOf(g, id, 3))
+            )
+        end
+    elseif name == "NativeLoad" or name == "NativeStore" then
+        if kindOf(g, id, 1) ~= "voidptr" or kindOf(g, id, 2) ~= "int64" then
+            fail(at, name .. " needs an address and an offset")
+        end
+        local write = name == "NativeStore"
+        local kind = write and kindOf(g, id, 3) or tostring(result)
+        local width = graphflat.argument(g, id, write and 4 or 3)
+        if not accessible(kind, width, write) then
+            fail(at, ("%s takes no %s of %s bytes"):format(name, kind, tostring(width)))
+        end
+    elseif name == "SlotStore" or name == "SlotLoad" then
+        if kindOf(g, id, 1) ~= "voidptr" then
+            fail(at, name .. " needs its window's address")
+        end
+    elseif name == "RuntimeCall" then
+        local declaration = graphflat.argument(g, id, 1)
+        if #declaration.params ~= g.argumentCounts[id] - 1 then
+            fail(at, ("%s.%s takes %d arguments"):format(declaration.module, declaration.name, #declaration.params))
+        end
+        for index, expected in ipairs(declaration.params) do
+            if kindOf(g, id, index + 1) ~= expected then
+                fail(
+                    at,
+                    (
+                        "%s.%s argument %d is %s, not %s"
+                    ):format(declaration.module, declaration.name, index, kindOf(g, id, index + 1), expected)
+                )
+            end
+        end
+        if (declaration.result or "nil") ~= (result or "nil") then
+            fail(at, ("%s.%s gives %s"):format(declaration.module, declaration.name, tostring(declaration.result)))
+        end
+    end
+end
+
+-- Checks instruction `id` and makes its result visible.
+local function checkInstruction(g: Graph, visible: {[integer]: integer}, at: integer, id: integer): nil
+    local name = g.operations[id]
+    local operation = graphflat.operationNamed(name)
+    local count = g.argumentCounts[id]
+    if count < #operation.operands or count > #operation.operands and not operation.variadic then
+        fail(at, ("%s takes %d operands, not %d"):format(name, #operation.operands, count))
+    end
+    for index = 1, count do
+        local class = graphflat.operandClass(operation, index)
+        if graphflat.isValueClass(class) then
+            local read = graphflat.argument(g, id, index)
+            requireVisible(g, visible, at, read, name)
+            if class ~= "a" and graphflat.classOf(g.kinds[read as integer]) ~= class then
+                fail(at, ("%s operand %d is %s"):format(name, index, g.kinds[read as integer]))
+            end
+        end
+    end
+    local result = g.results[id]
+    if result ~= 0 then
+        local class = graphflat.classOf(g.kinds[result])
+        local expected = graphsignatures.lowered[operation.result]
+        if g.definitions[result] ~= id or g.homes[result] ~= at or expected ~= nil and expected ~= class then
+            fail(at, ("%s gives value %d, which is not its own"):format(name, result))
+        end
+        visible[result] = at
+    end
+    checkKinds(g, at, id)
+end
+
+-- Checks block `at`'s terminator and edges.
+local function checkTerminator(g: Graph, visible: {[integer]: integer}, at: integer): nil
+    local name = g.terminators[at]
+    if name == "" then
+        fail(at, "it has no terminator")
+    end
+    local count = g.terminatorCounts[at]
+    local first = count > 0 and g.arguments[g.terminatorStarts[at]] or nil
+    if name == "branch" then
+        requireVisible(g, visible, at, first, name)
+        if g.kinds[first as integer] ~= "boolean" then
+            fail(at, "it branches on " .. g.kinds[first as integer])
+        end
+    elseif name == "return" then
+        if g.result == "nil" and count ~= 0 or g.result ~= "nil" and count ~= 1 then
+            fail(at, "it returns " .. count .. " values, and the function gives " .. g.result)
+        end
+        if count == 1 then
+            requireVisible(g, visible, at, first, name)
+            requireCarriable(g, at, first as integer, g.result)
+        end
+    elseif name == "leave" then
+        for index = 1, count do
+            requireVisible(g, visible, at, g.arguments[g.terminatorStarts[at] + index - 1], name)
+        end
+    elseif count ~= 0 then
+        fail(at, name .. " takes no operands")
+    end
+    for index = 1, g.edgeCounts[at] do
+        local edge = graphflat.edgeOf(g, at, index)
+        local target = g.targets[edge]
+        if target < 2 or target > #g.heads then
+            fail(at, ("it reaches block %d"):format(target))
+        end
+        -- What a dispatch passes when it resumes is not the edge's to carry.
+        local given = name == "leave" and graphflat.RESUMED or 0
+        if g.carriedCounts[edge] + given ~= g.parameterCounts[target] then
+            fail(
+                at,
+                (
+                    "it passes %d of block %d's %d parameters"
+                ):format(g.carriedCounts[edge], target, g.parameterCounts[target])
+            )
+        end
+        for place = 1, g.carriedCounts[edge] do
+            local id = graphflat.carriedOf(g, edge, place)
+            requireVisible(g, visible, at, id, "an edge")
+            requireCarriable(g, at, id, g.kinds[graphflat.parameterOf(g, target, place + given)])
+        end
+    end
+end
+
+--- Checks that every block is closed and terminated, every operand and edge
+--- argument has the class and kind its reader takes, and no typed value
+--- becomes a boxed one, or the reverse, except by `ValueOf` and `ValueBits`.
+--- @raises string naming the block and what is wrong with it
+export function verify(g: Graph): nil
+    if #g.heads == 0 then
+        error("flat graph: no blocks", 0)
+    end
+    if g.parameterCounts[1] ~= 0 then
+        fail(1, "the first block's values come from the function's parameters")
+    end
+    local visible: {[integer]: integer} = {}
+    for at = 1, #g.heads do
+        for index = 1, g.parameterCounts[at] do
+            local id = graphflat.parameterOf(g, at, index)
+            if g.homes[id] ~= at or g.definitions[id] ~= 0 then
+                fail(at, ("parameter %d is not its own"):format(id))
+            end
+            visible[id] = at
+        end
+        local before, id = 0, g.heads[at]
+        while id ~= 0 do
+            if g.owners[id] ~= at or g.previous[id] ~= before then
+                fail(at, ("instruction %d is not linked where it stands"):format(id))
+            end
+            checkInstruction(g, visible, at, id)
+            before = id
+            id = g.nexts[id]
+        end
+        if g.tails[at] ~= before then
+            fail(at, "its last instruction is not its tail")
+        end
+        checkTerminator(g, visible, at)
+    end
+end
+
+-- A constant's text as the nested graph takes it, which has no negative `uint64`.
+local function constantText(value: any, kind: string): any
+    if kind == "uint64" and value < 0 then
+        return ("0x%016x"):format(value)
+    end
+
+    return tostring(value)
+end
+
+-- The nested graph's contract of a load or store of `kind`, `width` bytes.
+local function memoryContract(kind: string, width: integer, write: boolean): any
+    return {source = "borrowed", kind = kind, width = width, signed = kind == "int64" and width >= 4, write = write}
+end
+
+-- The operands of instruction `id` as the nested graph takes them.
+local function nestedOperands(g: Graph, id: integer, named: {[integer]: integer}): {any}
+    local name = g.operations[id]
+    local operation = graphflat.operationNamed(name)
+    local out: {any} = {}
+    for index = 1, g.argumentCounts[id] do
+        local operand = graphflat.argument(g, id, index)
+        if graphflat.isValueClass(graphflat.operandClass(operation, index)) then
+            out[index] = named[operand as integer]
+        else
+            out[index] = operand
+        end
+    end
+    if name == "NativeConstant" then
+        out[1] = constantText(out[1], g.kinds[g.results[id]])
+    elseif name == "NativeLoad" then
+        out[3] = memoryContract(g.kinds[g.results[id]], out[3], false)
+    elseif name == "NativeStore" then
+        out[4] = memoryContract(g.kinds[graphflat.argument(g, id, 3) as integer], out[4], true)
+    end
+
+    return out
+end
+
+-- The blocks something reaches, the first ahead of the rest in their order.
+local function reachable(g: Graph): {integer}
+    local seen: {[integer]: boolean} = {[1] = true}
+    local work: {integer} = {1}
+    while #work > 0 do
+        local at = work[#work]
+        work[#work] = nil
+        for index = 1, g.edgeCounts[at] do
+            local target = g.targets[graphflat.edgeOf(g, at, index)]
+            if not seen[target] then
+                seen[target] = true
+                work[#work + 1] = target
+            end
+        end
+    end
+    local blocks: {integer} = {}
+    for at = 1, #g.heads do
+        if seen[at] then
+            blocks[#blocks + 1] = at
+        end
+    end
+
+    return blocks
+end
+
+--- Flat graph `g` as a leaf function's nested graph, for the owned backends'
+--- reader until it takes this graph itself. Only the operations a backend
+--- selects have a nested form, and a block nothing reaches has none.
+--- @raises string when `g` holds an operation of tier 2's own
+export function nested(g: Graph): any
+    local out = graph.newNative({table.unpack(g.kinds, 1, g.parameterCount)}, g.result, "leaf")
+    local named: {[integer]: integer} = {}
+    for id = 1, g.parameterCount do
+        named[id] = id
+    end
+    local kept = reachable(g)
+    -- By block of `g`, its nested block and that one's number.
+    local blocks: {any} = {}
+    local numbers: {integer} = {}
+    for number, at in ipairs(kept) do
+        local made = graph.block(out)
+        blocks[at], numbers[at] = made, number
+        for index = 1, g.parameterCounts[at] do
+            local id = graphflat.parameterOf(g, at, index)
+            named[id] = graph.nativeValue(out, g.kinds[id])
+            made.params[index] = named[id]
+        end
+    end
+    for _, at in ipairs(kept) do
+        local id = g.heads[at]
+        while id ~= 0 do
+            local result = g.results[id]
+            local made = graph.emitNative(
+                out,
+                blocks[at],
+                g.operations[id],
+                nestedOperands(g, id, named),
+                result ~= 0 and g.kinds[result] or nil
+            )
+            if result ~= 0 then
+                named[result] = made as integer
+            end
+            id = g.nexts[id]
+        end
+        local edges: {any} = {}
+        for index = 1, g.edgeCounts[at] do
+            local edge = graphflat.edgeOf(g, at, index)
+            local passed: {integer} = {}
+            for place = 1, g.carriedCounts[edge] do
+                passed[place] = named[graphflat.carriedOf(g, edge, place)] as integer
+            end
+            edges[index] = {target = numbers[g.targets[edge]], args = passed}
+        end
+        local value = g.terminatorCounts[at] > 0 and named[g.arguments[g.terminatorStarts[at]] as integer] or nil
+        blocks[at].term = {kind = g.terminators[at], value = value, edges = edges}
+    end
+
+    return out
+end

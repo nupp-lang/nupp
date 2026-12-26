@@ -148,7 +148,7 @@ local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
     list[#list + 1] = "src/nupp/compiler/pe/tierup"
-    list[#list + 1] = "src/nupp/compiler/s0/x64entry"
+    list[#list + 1] = "src/nupp/compiler/backend/x64/entry"
     list[#list + 1] = "src/nupp/core/x64runtime"
 
     return list
@@ -765,8 +765,9 @@ export function runtimeUnits(root: string, audited: boolean, aot: boolean?): (an
     roots[#roots + 1] = {STEP_MODULE, "step"}
     handlers[STEP_MODULE .. ".step"] = true
     -- The typed step function, generated from the opcode family files
-    -- (nupp.build.declarations) under the generated source root.
-    local typedStep = declarations.write(root, declarations.STEP_PATH)
+    -- (nupp.build.declarations) under the generated source root, with tier 2's
+    -- builders beside it.
+    local typedStep = declarations.write(root, {declarations.STEP_PATH, declarations.BUILDERS_PATH})[1]
     fixtures[
         #fixtures + 1
     ] = {moduleName = TYPED_STEP_MODULE, path = typedStep, include = declarations.OUTPUT_DIRECTORY}

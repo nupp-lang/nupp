@@ -189,7 +189,7 @@ quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiin
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 randomprogramstest fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest bytecodeverifytest
+toollayeringtest testrunnertest declarationstest builderstest typedruntest bytecodeformattest bytecodeverifytest
 framerootstest allocationsitestest fallbackreporttest placementtest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
@@ -327,8 +327,10 @@ scopes.compressionnativeprovidertest = "integration"
 scopes.nativeforeignmodetest = "integration"
 scopes.nativecodecabittest = "integration"
 
--- The owned native backend's own cases (nupp.compiler.s0).
-for name in ("s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"):gmatch("%S+") do
+-- The owned native backend's own cases (nupp.compiler.backend).
+for name in (
+    "backendtest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest s0selectiontest"
+):gmatch("%S+") do
     scopes[name] = "component"
 end
 
@@ -840,6 +842,7 @@ nupp/tools/template
 nupp/compiler/intern
 nupp/compiler/queries
 nupp/compiler/s0
+nupp/compiler/backend
 nupp/compiler/types
 nupp/test
 ]]

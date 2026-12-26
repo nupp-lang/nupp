@@ -12,7 +12,10 @@ core-interpreter.md, "The generator"). It reads the family files under
 - `src/nupp/core/bytecode/opcodes.nupp`, the compiler's table of every
   opcode: its number, flow and encoded fields, which the encoder
   (nupp.compiler.vm.corebytecode), admission's shapes and `nupp bc` read.
-  It is checked in, and a test holds it to this generator.
+  It is checked in, and a test holds it to this generator;
+- `build/generated/nupp/core/optimize/builders.nupp`, the builder of every
+  handler, which tier 2 builds its graph with
+  (nupp.build.declarations.builders).
 
 `generate` is pure over the sources it is given, so the same declarations give
 byte-identical output.
@@ -20,6 +23,7 @@ byte-identical output.
 
 local families = require("nupp.build.declarations.families")
 local bindingtimes = require("nupp.build.declarations.bindingtimes")
+local builders = require("nupp.build.declarations.builders")
 local numbering = require("nupp.build.declarations.numbering")
 local fs = require("nupp.compiler.fs")
 
@@ -37,6 +41,9 @@ export const OUTPUT_DIRECTORY = "build/generated"
 
 --- The typed step module, from the repository root.
 export const STEP_PATH = "build/generated/nupp/runtime/typed/step.nupp"
+
+--- The handlers' builders, from the repository root.
+export const BUILDERS_PATH = "build/generated/nupp/core/optimize/builders.nupp"
 
 --- The compiler's opcode table, from the repository root. It is checked
 --- in, so the compiler builds from its sources alone, and
@@ -691,7 +698,12 @@ end
 --- directory and their text.
 export type Sources = {
     list: string,
-    families: {[string]: string}
+    families: {[string]: string},
+
+    --- The text of each runtime module the handlers name, by module name,
+    --- which the builders' constants and signatures come from. The builders
+    --- are left out without it.
+    runtime: {[string]: string}?
 }
 
 -- Holds every handler to the binding-time rules, with its opcode's
@@ -777,7 +789,20 @@ export function generate(sources: Sources): {[string]: string}
     local all = opcodes(declared, list)
     checkBindingTimes(declared, all)
 
-    local outputs: {[string]: string} = {[STEP_PATH] = step(declared, all), [TABLE_PATH] = compilerTable(list, all)}
+    local stepText = step(declared, all)
+    local outputs: {[string]: string} = {[STEP_PATH] = stepText, [TABLE_PATH] = compilerTable(list, all)}
+    local builderText: string? = nil
+    if sources.runtime ~= nil then
+        local wanted: {builders.Arm} = {}
+        for _, opcode in ipairs(all) do
+            if opcode.name ~= numbering.EXT_NAME and not opcode.extended then
+                wanted[
+                    #wanted + 1
+                ] = {opcode = opcode.name, constant = constantName(opcode.name), continues = opcode.flow == "next"}
+            end
+        end
+        builderText = builders.generate(stepText, wanted, sources.runtime)
+    end
     -- Formatted as `nupp fmt` writes them, so a checked-in output is one the
     -- formatter leaves alone.
     local formatter: any = require("nupp.tools.fmt")
@@ -787,6 +812,11 @@ export function generate(sources: Sources): {[string]: string}
             fail(("%s does not format: %s"):format(path, tostring(problems[1].message or problems[1])))
         end
         outputs[path] = formatted
+    end
+    -- Nobody edits or checks in the builders, so a build does not spend the
+    -- time to lay them out.
+    if builderText ~= nil then
+        outputs[BUILDERS_PATH] = builderText as string
     end
 
     return outputs
@@ -807,32 +837,44 @@ export function sourcesAt(root: string): Sources
     end
 
     local sources: Sources = {list = read(fs.join(directory, LIST_NAME)), families = {}}
+    local runtime: {[string]: string} = {}
     for _, path in ipairs(fs.listFiles(directory)) do
         local name = fs.basename(path)
         if name:match("%.nupp$") then
-            sources.families[name] = read(path)
+            local text = read(path)
+            sources.families[name] = text
+            for module in text:gmatch("\nconst [%w_]+ = require%(\"(nupp%.runtime%.[%w_%.]+)\"%)") do
+                if runtime[module] == nil then
+                    runtime[module] = read(fs.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp"))
+                end
+            end
         end
     end
+    sources.runtime = runtime
 
     return sources
 end
 
---- Writes output `path`, from the generation of the sources under `root`,
---- unless it already holds that text, and answers its full path.
---- @raises string when the sources cannot be read or generated, or the
---- output cannot be written
-export function write(root: string, path: string): string
+--- Writes each output of `paths`, from the generation of the sources under
+--- `root`, unless it already holds that text, and answers their full paths.
+--- @raises string when the sources cannot be read or generated, or an output
+--- cannot be written
+export function write(root: string, paths: {string}): {string}
     local outputs = generate(sourcesAt(root))
-    local text = outputs[path]
-    if text == nil then
-        error("declarations: no output " .. path, 0)
-    end
-    local target = fs.join(root, path)
-    fs.mkdir(fs.dirname(target))
-    local wrote, problem = fs.writeFileIfChanged(target, text)
-    if not wrote then
-        error("declarations: cannot write " .. target .. ": " .. tostring(problem), 0)
+    local targets: {string} = {}
+    for index, path in ipairs(paths) do
+        local text = outputs[path]
+        if text == nil then
+            error("declarations: no output " .. path, 0)
+        end
+        local target = fs.join(root, path)
+        fs.mkdir(fs.dirname(target))
+        local wrote, problem = fs.writeFileIfChanged(target, text)
+        if not wrote then
+            error("declarations: cannot write " .. target .. ": " .. tostring(problem), 0)
+        end
+        targets[index] = target
     end
 
-    return target
+    return targets
 end
