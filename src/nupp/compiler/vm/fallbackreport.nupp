@@ -139,6 +139,8 @@ for _, name in ipairs({
     "STORAGE_ELEMENTS",
     "STORAGE_ELEMENTKIND",
     "STRUCT_IS",
+    "POINTER_LOAD",
+    "POINTER_STORE",
     "EXACT_INTEGER_CHAIN",
     "BUFFER_LENGTH",
     "BUFFER_CAPACITY",
