@@ -190,6 +190,7 @@ eventstest                    | keep        | -                     | events: ad
 examplestest                  | keep        | -                     | the tools: Every Nupp example the documentation shows, checked as the program it claims to be
 exhausttest                   | keep        | -                     | the checker: a failing arm does not hide the dispatch; a dispatch missing a member is reported
 explaintest                   | keep        | -                     | the tools: The worked examples in the diagnostic catalogue, compiled
+fallbackreporttest            | keep        | -                     | the allocations a file leaves on the collected heap, each with its reason and line
 ffitest                       | keep        | -                     | integration: new returns the type it was given; a fieldless cdef struct is never allocated
 fieldcodecmaterializetest     | keep        | -                     | comptime and derive: materializes a keyed record codec from reflection; passes reflection through a typed comptime helper
 filecomponenttest             | keep        | -                     | the standard library: builds files and line readers in a cold project
@@ -229,6 +230,7 @@ guestrunnerproviderstest      | retire-with | test-suite-reset      | a Lua suit
 guestshardtest                | keep        | -                     | the tools: its cases
 handlerordertest              | keep        | -                     | An xpcall's message handler runs where the error was raised, before the frames on its way destroy the affine values they own, as Lua calls it before the stack unwinds; the frames then destroy them, and the protected call answers what the handler made of the error
 hashstreamtest                | keep        | -                     | hash families keep separate algorithm catalogs; descriptors are reusable and do not retain mac keys
+heapfactstest                 | keep        | -                     | which functions can reach the collected heap, through calls, growth and modules
 hostfacadestest               | keep        | -                     | integration: generator namespace preserves the host random function; system reports executing abi without workers
 hotreloadguaranteetest        | keep        | -                     | integration: One executable index from the public hot-reload promises to the tests that enforce them
 hotreloadnativetest           | keep        | -                     | integration: a hot-reload session tracks raw FFI declarations, derive provider files, C headers and pinned native libraries

@@ -83,7 +83,7 @@ declaration -- a function, a record, a type -- keeps a line of its own above
 what it annotates, where it reads as a header:
 
 ::: code-group
-```lua:norun [Written]
+```lua:fragment [Written]
 @derive(nupp.Inspect)
 record Cell
     @readonly
@@ -102,7 +102,7 @@ do
 end
 ```
 
-```lua:norun [Formatted]
+```lua:fragment [Formatted]
 @derive(nupp.Inspect)
 record Cell
     @readonly value: string

@@ -10,9 +10,12 @@ const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
+const dataarrays = require("nupp.runtime.core.dataarrayaccess")
 const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
 const typedstorage = require("nupp.runtime.core.typedstorage")
+const collector = require("nupp.runtime.vm.collector")
+const framestores = require("nupp.runtime.core.framestores")
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
 local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -114,6 +117,186 @@ export function regions(framed: uint64, after: uint64): uint64
         -- frees what is left.
         answer = answer | bit(typedstorage.closeRegionIn(state, cursor(state) + 16ULL) ~= 0ULL, 2048ULL)
         answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL or cursor(state) ~= first, 4096ULL)
+        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+    end
+
+    return answer
+end
+
+local function committed(state: voidptr): uint64
+    local stack = native.pointer(native.load64(state, native.fieldOffset<frames.State>("data")))
+
+    return native.load64(
+        stack,
+        native.fieldOffset<frames.DataStack>("committed")
+    ) - native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+end
+
+-- The ways storage leaves a stack before its frame returns, each after
+-- `count` of its kind took many pages: a region's close (bits 1 and 2) and
+-- the pops of long arrays (bits 4 and 8) give the pages back too.
+local function popped(state: voidptr, count: uint64, arrays: voidptr): uint64
+    local answer: uint64 = 0ULL
+    local start = typedstorage.openRegionIn(state)
+    local index: uint64 = 0ULL
+    while index < count do
+        answer = answer | bit(typedstorage.regionObjectIn(state, 1ULL, 100ULL) == 0ULL, 1ULL)
+        index = index + 1ULL
+    end
+    answer = answer | bit(committed(state) <= frames.DATA_KEPT * 2ULL, 1ULL)
+    answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 1ULL)
+    answer = answer | bit(committed(state) > frames.DATA_KEPT, 2ULL)
+    index = 0ULL
+    while index < count do
+        local array = dataarrays.reserve(state, 100ULL)
+        answer = answer | bit(array == 0ULL, 4ULL)
+        native.store64(arrays, native.index(index * 8ULL), array)
+        index = index + 1ULL
+    end
+    answer = answer | bit(committed(state) <= frames.DATA_KEPT * 2ULL, 4ULL)
+    while index > 0ULL do
+        index = index - 1ULL
+        dataarrays.pop(state, native.load64(arrays, native.index(index * 8ULL)))
+    end
+    answer = answer | bit(cursor(state) ~= start or committed(state) > frames.DATA_KEPT * 2ULL, 8ULL)
+
+    return answer
+end
+
+-- `calls` calls of a function whose `objects` frame objects take many pages:
+-- each object keeps its address and its fields while the ones after it are
+-- made, and the return gives the pages back, so the stack holds as many pages
+-- after the last call as after the first.
+export function pages(objects: uint64, calls: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        local state = native.pointer(stateWithStacks(a))
+        local addresses = scratch(a, objects * 8ULL)
+        local settled: uint64 = 0ULL
+        local call: uint64 = 0ULL
+        while call < calls do
+            local entered = frames.dataMark(state)
+            local index: uint64 = 0ULL
+            while index < objects do
+                local object = typedstorage.frameObjectIn(state, 1ULL, 100ULL)
+                if object == 0ULL then
+                    error("typed storage units: no room for a frame object")
+                end
+                setField(object, 0ULL, values.TRUE)
+                setField(object, 100ULL, call + index)
+                native.store64(native.pointer(addresses), native.index(index * 8ULL), object)
+                index = index + 1ULL
+            end
+            index = 0ULL
+            while index < objects do
+                local object = native.load64(native.pointer(addresses), native.index(index * 8ULL))
+                answer = answer | bit(fieldAt(object, 0ULL) ~= values.TRUE, 1ULL)
+                answer = answer | bit(fieldAt(object, 100ULL) ~= call + index, 2ULL)
+                index = index + 1ULL
+            end
+            answer = answer | bit(committed(state) <= frames.DATA_KEPT * 2ULL, 4ULL)
+            answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 8ULL)
+            answer = answer | bit(committed(state) > frames.DATA_KEPT, 16ULL)
+            if call == 0ULL then
+                settled = committed(state)
+            end
+            answer = answer | bit(committed(state) ~= settled, 32ULL)
+            call = call + 1ULL
+        end
+        answer = answer | popped(state, objects, native.pointer(addresses)) << 6ULL
+        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+    end
+
+    return answer
+end
+
+-- A closure-kind object with no slots.
+local function node(h: heap.Heap*): uint64
+    @unsafe do
+        local o = collector.allocate(h, heap.KIND_CLOSURE, 8ULL)
+        o.auxLen = 1ULL
+        native.store64(native.pointer(o.auxPtr), 0, values.NIL)
+        collector.initialized(h, o)
+
+        return heap.objectValue(o)
+    end
+end
+
+-- An array in frame storage that grows from one element to `count`, a new
+-- collected object in each, a frame object made after each growth. Under
+-- `stress` 1 every allocation collects. Every element is the one stored and
+-- lives, in whichever page it lies, and the return leaves none alive.
+export function growth(count: uint64, stress: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            h.stress = stress == 1ULL
+            local state = native.pointer(stateWithStacks(a))
+            local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+            local entered = frames.dataMark(state)
+            local expected = scratch(a, count * 8ULL)
+            local store = framestores.createIn(state, 1ULL)
+            heap.wordsPush(h.ranges, data)
+            heap.wordsPush(h.ranges, collector.SEGMENT)
+            local index: uint64 = 0ULL
+            while index < count do
+                if index == framestores.capacity(store) then
+                    store = framestores.growIn(state, store, index * 2ULL)
+                    answer = answer | bit(store == 0ULL or typedstorage.frameObjectIn(state, 1ULL, 0ULL) == 0ULL, 1ULL)
+                end
+                local made = node(h)
+                native.store64(native.pointer(framestores.wordAt(store, index)), 0, made)
+                native.store64(native.pointer(expected), native.index(index * 8ULL), made)
+                index = index + 1ULL
+            end
+            collector.fullCycle(h)
+            answer = answer | bit(h.liveCount ~= count, 2ULL)
+            index = 0ULL
+            while index < count do
+                local held = native.load64(native.pointer(framestores.wordAt(store, index)), 0)
+                answer = answer | bit(held ~= native.load64(native.pointer(expected), native.index(index * 8ULL)), 4ULL)
+                answer = answer | bit(not heap.isLiveSlot(h, held & values.PAYLOAD), 8ULL)
+                index = index + 1ULL
+            end
+            answer = answer | bit(framestores.growIn(state, store, frames.DATA_BYTES) ~= 0ULL, 16ULL)
+            answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 32ULL)
+            collector.fullCycle(h)
+            answer = answer | bit(h.liveCount ~= 0ULL, 64ULL)
+            answer = answer | bit(h.oracleFailures + collector.checkOracle(h, true) ~= 0ULL, 128ULL)
+            heap.wordsPop(h.ranges)
+            heap.wordsPop(h.ranges)
+            heap.releaseDataStacks(data)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A region that opens over a store and closes: the store made inside it, which
+-- is frame storage, outlives the close with its words.
+export function storeInRegion(words: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        local state = native.pointer(stateWithStacks(a))
+        local entered = frames.dataMark(state)
+        local outer = framestores.createIn(state, words)
+        local start = typedstorage.openRegionIn(state)
+        local below = typedstorage.regionObjectIn(state, 1ULL, 0ULL)
+        local inner = framestores.createIn(state, words)
+        local past = cursor(state)
+        native.store64(native.pointer(framestores.wordAt(inner, words - 1ULL)), 0, values.TRUE)
+        answer = answer | bit(outer == 0ULL or below == 0ULL or inner == 0ULL, 1ULL)
+        answer = answer | bit(typedstorage.regionObjectIn(state, 1ULL, 0ULL) == 0ULL, 2ULL)
+        answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL or cursor(state) ~= past, 4ULL)
+        answer = answer
+            | bit(native.load64(native.pointer(framestores.wordAt(inner, words - 1ULL)), 0) ~= values.TRUE, 8ULL)
+        answer = answer | bit(framestores.capacity(inner) ~= words, 16ULL)
+        answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 32ULL)
         heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
