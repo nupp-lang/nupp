@@ -1,0 +1,381 @@
+@!internal
+
+--[[
+Unicode property sets and simple case folding for the regex parser.
+
+The tables in [](regex.internal.unicodedata) are decoded the first time a pattern
+names them and kept for the life of the process, so a property costs its
+decoding once. Names match loosely, as UAX #44 asks: case, spaces,
+underscores and hyphens are ignored, and a leading `is` may be dropped.
+]]
+module regex.internal.unicode
+
+const data = require("regex.internal.unicodedata")
+const sets = require("regex.internal.sets")
+const {type Ranges} = require("regex.internal.sets")
+
+const digits: {[integer]: integer} = {}
+for index = 1, #data.ALPHABET do
+    digits[string.byte(data.ALPHABET, index)] = index - 1
+end
+
+const decoded: {[string]: Ranges} = {}
+
+--- Decodes one range table of the generated module.
+export function decode(encoded: string): Ranges
+    if cached = decoded[encoded] then
+        return cached
+    end
+    local out: Ranges = {}
+    local at: integer = 1
+    local count = #encoded
+    local previous: integer = -1
+    while at <= count do
+        local gap: integer = 0
+        local shift: integer = 1
+        repeat
+            local digit = (digits[string.byte(encoded, at)] ?? 0)
+            at += 1
+            gap += (digit & 31) * shift
+            shift *= 32
+        until digit < 32
+        local length: integer = 0
+        shift = 1
+        repeat
+            local digit = (digits[string.byte(encoded, at)] ?? 0)
+            at += 1
+            length += (digit & 31) * shift
+            shift *= 32
+        until digit < 32
+        local first: integer = previous + 1 + gap
+        local last: integer = first + length
+        out[#out + 1] = first
+        out[#out + 1] = last
+        previous = last
+    end
+    decoded[encoded] = out
+
+    return out
+end
+
+--- The loose spelling a name is compared by.
+export function loose(name: string): string
+    local out: {string} = {}
+    for index = 1, #name do
+        local byte = string.byte(name, index)
+        if byte >= 65 and byte <= 90 then
+            out[#out + 1] = string.char(byte + 32)
+        elseif byte ~= 32 and byte ~= 95 and byte ~= 45 and byte ~= 9 then
+            out[#out + 1] = string.char(byte)
+        end
+    end
+
+    return table.concat(out)
+end
+
+const GROUPS: {
+    [string]: {string}
+} = {
+    L = {"Lu", "Ll", "Lt", "Lm", "Lo"},
+    LC = {"Lu", "Ll", "Lt"},
+    M = {"Mn", "Mc", "Me"},
+    N = {"Nd", "Nl", "No"},
+    P = {"Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po"},
+    S = {"Sm", "Sc", "Sk", "So"},
+    Z = {"Zs", "Zl", "Zp"},
+    C = {"Cc", "Cf", "Co", "Cn"},
+}
+
+const groups: {[string]: Ranges} = {}
+
+local function categoryset(short: string): Ranges
+    if leaf = data.CATEGORIES[short] then
+        return decode(leaf)
+    end
+    if cached = groups[short] then
+        return cached
+    end
+    local out: Ranges = {}
+    for _, member in ipairs(GROUPS[short] ?? {}) do
+        out = sets.union(out, decode(data.CATEGORIES[member] ?? ""))
+    end
+    groups[short] = out
+
+    return out
+end
+
+local function special(name: string): Ranges?
+    if name == "any" then
+        return sets.full()
+    elseif name == "ascii" then
+        return sets.range(0, 127)
+    elseif name == "assigned" then
+        return sets.complement(categoryset("Cn"))
+    end
+
+    return nil
+end
+
+--- The general category a loose name spells, or nil.
+export function category(name: string): Ranges?
+    local value = loose(name)
+    if found = special(value) then
+        return found
+    end
+    if short = data.CATEGORYALIASES[value] then
+        return categoryset(short)
+    end
+    if #value > 2 and string.sub(value, 1, 2) == "is" then
+        return category(string.sub(value, 3))
+    end
+
+    return nil
+end
+
+--- The scalars whose Script is the one a loose name spells, or nil.
+export function script(name: string): Ranges?
+    local value = loose(name)
+    if long = data.SCRIPTALIASES[value] then
+        return decode(data.SCRIPTS[long] ?? "")
+    end
+    if #value > 2 and string.sub(value, 1, 2) == "is" then
+        return script(string.sub(value, 3))
+    end
+
+    return nil
+end
+
+const extensions: {[string]: Ranges} = {}
+
+--- The scalars whose Script_Extensions include the named script, or nil.
+export function scriptextension(name: string): Ranges?
+    local value = loose(name)
+    local long = data.SCRIPTALIASES[value]
+    if long == nil then
+        if #value > 2 and string.sub(value, 1, 2) == "is" then
+            return scriptextension(string.sub(value, 3))
+        end
+        return nil
+    end
+    if cached = extensions[long] then
+        return cached
+    end
+    local base = sets.subtract(decode(data.SCRIPTS[long] ?? ""), decode(data.SCRIPTLISTED))
+    local extra = data.SCRIPTEXTRAS[long]
+    local out = extra and sets.union(base, decode(extra)) or base
+    extensions[long] = out
+
+    return out
+end
+
+--- The binary property a loose name spells, or nil.
+export function property(name: string): Ranges?
+    local value = loose(name)
+    if long = data.PROPERTYALIASES[value] then
+        return decode(data.PROPERTIES[long] ?? "")
+    end
+    if #value > 2 and string.sub(value, 1, 2) == "is" then
+        return property(string.sub(value, 3))
+    end
+
+    return nil
+end
+
+--- What a bare `\p{name}` names: a binary property, then a general
+--- category, then a script. `cf`, `sc` and `lc` are general categories even
+--- though each also abbreviates a property.
+export function named(name: string): Ranges?
+    local value = loose(name)
+    if value ~= "cf" and value ~= "sc" and value ~= "lc" then
+        if found = property(value) then
+            return found
+        end
+    end
+
+    return category(value) ?? script(value)
+end
+
+-- A break property's value, by the property's long name.
+local function breakvalue(long: string, value: string): Ranges?
+    local values: {[string]: string}
+    local aliases: {[string]: string}
+    if long == "Grapheme_Cluster_Break" then
+        values, aliases = data.GRAPHEMECLUSTERBREAK, data.GRAPHEMECLUSTERBREAKALIASES
+    elseif long == "Word_Break" then
+        values, aliases = data.WORDBREAK, data.WORDBREAKALIASES
+    else
+        values, aliases = data.SENTENCEBREAK, data.SENTENCEBREAKALIASES
+    end
+    local canonical = aliases[loose(value)]
+    if canonical == nil then
+        return nil
+    end
+    local encoded = values[canonical]
+
+    return encoded and decode(encoded) or nil
+end
+
+--- What `\p{key=value}` names, or nil.
+export function valued(key: string, value: string): Ranges?
+    local name = loose(key)
+    if name == "gc" or name == "generalcategory" then
+        return category(value)
+    elseif name == "sc" or name == "script" then
+        return script(value)
+    elseif name == "scx" or name == "scriptextensions" then
+        return scriptextension(value)
+    end
+    if long = data.BREAKNAMES[name] then
+        return breakvalue(long, value)
+    end
+
+    return nil
+end
+
+local wordset: Ranges? = nil
+
+--- Perl's word set: alphabetic, marks, decimal digits, connector punctuation
+--- and the join controls.
+export function word(): Ranges
+    if cached = wordset then
+        return cached
+    end
+    local out = decode(data.PROPERTIES.Alphabetic ?? "")
+    out = sets.union(out, categoryset("M"))
+    out = sets.union(out, categoryset("Nd"))
+    out = sets.union(out, categoryset("Pc"))
+    out = sets.union(out, decode(data.PROPERTIES.Join_Control ?? ""))
+    wordset = out
+
+    return out
+end
+
+export function digit(): Ranges
+    return categoryset("Nd")
+end
+
+export function space(): Ranges
+    return decode(data.PROPERTIES.White_Space ?? "")
+end
+
+-- Every scalar with a case-fold partner, sorted, and beside each the next
+-- member of its orbit, the last member pointing back at the first.
+local foldmembers: {integer} = {}
+local foldnext: {integer} = {}
+
+local function loadfolds(): nil
+    if #foldmembers > 0 then
+        return
+    end
+    local encoded = data.FOLDS
+    local at: integer = 1
+    local count = #encoded
+    local previous: integer = -1
+    local pairsByScalar: {[integer]: integer} = {}
+
+    local function read(): integer
+        local value: integer = 0
+        local shift: integer = 1
+        repeat
+            local digitValue = (digits[string.byte(encoded, at)] ?? 0)
+            at += 1
+            value += (digitValue & 31) * shift
+            shift *= 32
+        until digitValue < 32
+
+        return value
+    end
+
+    while at <= count do
+        local size: integer = read() + 2
+        local first: integer = previous + 1 + read()
+        local member: integer = first
+        local members: {integer} = {first}
+        for _ = 2, size do
+            member = member + 1 + read()
+            members[#members + 1] = member
+        end
+        for index = 1, size do
+            pairsByScalar[members[index]] = members[index % size + 1]
+        end
+        previous = first
+    end
+    for scalar in pairs(pairsByScalar) do
+        foldmembers[#foldmembers + 1] = scalar
+    end
+    table.sort(foldmembers)
+    for index, scalar in ipairs(foldmembers) do
+        foldnext[index] = pairsByScalar[scalar] ?? scalar
+    end
+end
+
+-- The first index in foldmembers holding a scalar at or above `scalar`.
+local function lowerbound(scalar: integer): integer
+    local low: integer = 1
+    local high: integer = #foldmembers + 1
+    while low < high do
+        local middle = (low + high) // 2
+        if foldmembers[middle] < scalar then
+            low = middle + 1
+        else
+            high = middle
+        end
+    end
+
+    return low
+end
+
+--- Closes a set over simple case folding: every scalar sharing an orbit
+--- with a member becomes a member, so `k` brings `K` and the Kelvin sign.
+export function fold(ranges: Ranges): Ranges
+    loadfolds()
+    local extra: Ranges = {}
+    for index = 1, #ranges, 2 do
+        local first = ranges[index]
+        local last = ranges[index + 1]
+        local at = lowerbound(first)
+        while at <= #foldmembers and foldmembers[at] <= last do
+            local scalar = foldnext[at]
+            -- Walk the orbit; its members are few.
+            while scalar ~= foldmembers[at] do
+                extra[#extra + 1] = scalar
+                extra[#extra + 1] = scalar
+                local position = lowerbound(scalar)
+                scalar = foldnext[position]
+            end
+            at += 1
+        end
+    end
+    if #extra == 0 then
+        return ranges
+    end
+
+    return sets.union(ranges, sets.canonical(extra))
+end
+
+--- ASCII-only case closure, for patterns with Unicode turned off.
+export function foldascii(ranges: Ranges): Ranges
+    local extra: Ranges = {}
+    local upper = sets.intersect(ranges, {65, 90})
+    for index = 1, #upper, 2 do
+        extra[#extra + 1] = upper[index] + 32
+        extra[#extra + 1] = upper[index + 1] + 32
+    end
+    local lower = sets.intersect(ranges, {97, 122})
+    for index = 1, #lower, 2 do
+        extra[#extra + 1] = lower[index] - 32
+        extra[#extra + 1] = lower[index + 1] - 32
+    end
+    if #extra == 0 then
+        return ranges
+    end
+
+    return sets.union(ranges, sets.canonical(extra))
+end
+
+--- Whether a scalar has a case-fold partner at all.
+export function folds(scalar: integer): boolean
+    loadfolds()
+    local at = lowerbound(scalar)
+    return at <= #foldmembers and foldmembers[at] == scalar
+end

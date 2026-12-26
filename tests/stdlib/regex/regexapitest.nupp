@@ -1,0 +1,175 @@
+-- The public regex API: compiling, the search methods, matches and their
+-- groups, replacement templates, splitting and escaping.
+local regex = require("regex")
+local test = require("assert")
+local M = {}
+
+local function spans(pattern: string, subject: string, init: integer?): string
+    local parts: {string} = {}
+    for m in regex.compile(pattern):each(subject, init) do
+        parts[#parts + 1] = m.start .. "-" .. m.stop
+    end
+
+    return table.concat(parts, " ")
+end
+
+function M.matchesSpanInclusiveOneBasedOffsets(): nil
+    local m = regex.compile("b+"):find("abbbc") as regex.Match
+    test(m.start == 2 and m.stop == 4 and m.text == "bbb")
+    test(string.sub("abbbc", m.start, m.stop) == m.text)
+    local empty = regex.compile("x*"):find("abc") as regex.Match
+    test(empty.start == 1 and empty.stop == 0 and empty.text == "")
+    test(regex.compile("z"):find("abc") == nil)
+end
+
+function M.initCountsLikeStringSubAndKeepsContext(): nil
+    local re = regex.compile("a")
+    test((re:find("aXa", 2) as regex.Match).start == 3)
+    test((re:find("aXa", -1) as regex.Match).start == 3)
+    test((re:find("aXa", -10) as regex.Match).start == 1)
+    test(re:find("aXa", 10) == nil)
+    test(not regex.compile("^X"):test("aXa", 2))
+    test(regex.compile("(?m)^X"):test("a\nX", 3))
+    test(not regex.compile("\\bX"):test("aXa", 2))
+    test(regex.compile("\\BX"):test("aXa", 2))
+end
+
+function M.iterationSkipsEmptyMatchesAfterAMatch(): nil
+    test(spans("a*", "baaab") == "1-0 2-4 6-5")
+    test(spans("", "abc") == "1-0 2-1 3-2 4-3")
+    -- Empty matches never split a scalar.
+    test(spans("", "é") == "1-0 3-2")
+    test(spans("a+", "aXaa", 2) == "3-4")
+end
+
+function M.leftmostFirstPrefersEarlierAlternatives(): nil
+    test((regex.compile("a|ab"):find("ab") as regex.Match).text == "a")
+    test((regex.compile("ab|a"):find("ab") as regex.Match).text == "ab")
+    test((regex.compile("a+?"):find("aaa") as regex.Match).text == "a")
+    test((regex.compile("a+", {lazy = true}):find("aaa") as regex.Match).text == "a")
+    test((regex.compile("(?U)a+?"):find("aaa") as regex.Match).text == "aaa")
+end
+
+function M.groupsByNumberAndName(): nil
+    local re = regex.compile("(?<key>\\w+)=(\\d+)?(x)?")
+    test(re.groups == 3 and re.names.key == 1)
+    local m = re:find("size=42") as regex.Match
+    test(m:get(0) == "size=42" and m:get(1) == "size" and m:get("key") == "size")
+    test(m:get(2) == "42" and m:get(3) == nil)
+    local first, last = m:span(2)
+    test(first == 6 and last == 7)
+    local absentFirst, absentLast = m:span(3)
+    test(absentFirst == nil and absentLast == nil)
+    test(not pcall(m.get, m, 4))
+    test(not pcall(m.get, m, "missing"))
+    local empty = regex.compile("(a*)b"):find("b") as regex.Match
+    test(empty:get(1) == "")
+end
+
+function M.replaceTemplatesAndFunctions(): nil
+    local re = regex.compile("(?<word>\\w+)@(\\w+)")
+    test(re:replace("x@y a@b", "$2.$1") == "y.x b.a")
+    test(re:replace("x@y", "${word}") == "x")
+    test(re:replace("x@y", "$$ ${2}z") == "$ yz")
+    test(re:replace("x@y", "$9") == "")
+    local result, count = re:replace("x@y a@b c@d", "-", 2)
+    test(result == "- - c@d" and count == 2)
+    local upper, n = regex.compile("[a-z]+"):replace("ab cd", function(m: regex.Match): string
+        return string.upper(m.text)
+    end)
+    test(upper == "AB CD" and n == 2)
+    local unchanged, none = regex.compile("q"):replace("abc", "x")
+    test(unchanged == "abc" and none == 0)
+    test(regex.compile("a*"):replace("baab", "-") == "-b-b-")
+end
+
+function M.splitBetweenMatches(): nil
+    local pieces = regex.compile(",\\s*"):split("a, b,c,,d")
+    test(table.concat(pieces, "|") == "a|b|c||d")
+    test(table.concat(regex.compile(","):split("a,b,c", 2), "|") == "a|b,c")
+    test(#regex.compile(","):split("") == 1)
+    test(table.concat(regex.compile(""):split("abc"), "|") == "|a|b|c|")
+    test(#regex.compile(","):split("a,b", 0) == 0)
+end
+
+function M.escapeMakesALiteralPattern(): nil
+    local source = "a.b*c(d)[e]{f}|g^h$i\\j+k?l#m&n-o~p"
+    local escaped = regex.escape(source)
+    local m = regex.compile(escaped):find("xx" .. source) as regex.Match
+    test(m.start == 3 and m.text == source)
+    test(regex.escape("plain") == "plain")
+end
+
+function M.optionsSetFlags(): nil
+    test(regex.compile("abc", {ignorecase = true}):test("xABCx"))
+    test(regex.compile("^b$", {multiline = true}):test("a\nb\nc"))
+    test(regex.compile("a.b", {dotall = true}):test("a\nb"))
+    test(not regex.compile("a.b"):test("a\nb"))
+    test(regex.compile("a b # comment", {extended = true}):test("ab"))
+    test(regex.compile("^b$", {multiline = true, crlf = true}):test("a\r\nb\r\nc"))
+    test(not regex.compile("\\w", {unicode = false}):test("é"))
+    test(regex.compile("\\w"):test("é"))
+end
+
+function M.badPatternsRaiseWithASpan(): nil
+    local ok, message = pcall(regex.compile, "ab(c")
+    test(not ok and string.find(tostring(message), "unclosed group at bytes 3-4", 1, true) ~= nil)
+    local compiled, problem = regex.trycompile("a{2,1}")
+    test(compiled == nil and problem ~= nil)
+    local failure = problem as regex.Error
+    test(failure.message == "repetition bounds are out of order" and failure.start == 2 and failure.stop == 6)
+    for _, pattern in ipairs({
+        "(?=a)",
+        "(?!a)",
+        "(?<=a)",
+        "(?<!a)",
+        "\\1",
+        "\\k<a>",
+        "a*+",
+        "(?>a)",
+        "\\q",
+        "(?y)",
+        "\\p{Nope}",
+        "[b-a]",
+        "*",
+        "a)",
+        "(?P=a)"
+    }) do
+        test(regex.trycompile(pattern) == nil, pattern)
+    end
+end
+
+function M.limitsRefuseOversizedPatterns(): nil
+    test(regex.trycompile("((a{64}){64}){64}") == nil)
+    test(regex.trycompile("a{100001}") == nil)
+    test(regex.trycompile("a{20}", {repetitionlimit = 10}) == nil)
+    test(regex.trycompile("(((a)))", {nestlimit = 2}) == nil)
+    test(regex.trycompile("abcdef", {patternlimit = 3}) == nil)
+    test(regex.trycompile("\\w{50}", {sizelimit = 1000}) == nil)
+end
+
+function M.workLimitStopsALongSearch(): nil
+    local re = regex.compile("(a|aa)*b", {worklimit = 10000})
+    local ok, message = pcall(re.test, re, string.rep("a", 50000))
+    test(not ok and string.find(tostring(message), "work limit", 1, true) ~= nil)
+    local polls = 0
+    local cancelling = regex.compile("(a|aa)*b", {
+        cancelled = function(): boolean
+            polls += 1
+            return true
+        end
+    })
+    local stopped, why = pcall(cancelling.test, cancelling, string.rep("a", 200000))
+    test(not stopped and polls == 1 and string.find(tostring(why), "cancelled", 1, true) ~= nil)
+end
+
+function M.invalidUtf8MatchesNoClass(): nil
+    local re = regex.compile(".+")
+    local m = re:find("ab\255cd") as regex.Match
+    test(m.text == "ab")
+    test(spans(".+", "ab\255cd") == "1-2 4-5")
+    test(regex.compile("\\xFF"):find("\255ÿ") ~= nil)
+    test((regex.compile("\\xFF"):find("\255ÿ") as regex.Match).start == 2)
+end
+
+return M

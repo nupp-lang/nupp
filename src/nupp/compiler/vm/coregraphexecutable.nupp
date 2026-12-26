@@ -36,7 +36,8 @@ const CLIBRARY: {
     ["nupp.runtime.luaos"] = true,
     ["nupp.runtime.luaprocess"] = true,
     ["nupp.runtime.luastreams"] = true,
-    ["nupp.runtime.luatime"] = true
+    ["nupp.runtime.luatime"] = true,
+    ["nupp.runtime.stringhelpers"] = true
 }
 
 local function need(ok: any, message: string): any
