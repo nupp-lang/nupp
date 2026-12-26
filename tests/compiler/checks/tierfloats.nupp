@@ -1,9 +1,9 @@
 --[[
-Programs for the tier 2 check (`tiers.nupp`) that move floats through each kind
-of storage, with what each answers written out. The interpreter is held to the
-same answers: one that converted a float on its way to memory would keep whole
-numbers small enough and nothing else, and comparing the two tiers says only
-that they agree.
+Programs for the tier 2 check (`tiers.nupp`) that move floats through records,
+arrays and calls, with what each answers written out. The interpreter is held to
+the same answers: one that converted a float on its way to memory would agree
+with itself, and with a tier 2 built from the same mistake. `tiercodes.nupp` has
+the storage no program lowers to yet.
 ]]
 module tests.compiler.checks.tierfloats
 
@@ -62,26 +62,8 @@ end
             answers = MOVED
         },
         {
-            name = "floats in a collected record",
-            opcodes = {"STOREF.F64.GC"},
-            source = [[
-local record Entry
-    weight: float64
-end
-local kept: {Entry} = {}
-local function move(x: float64): float64
-    local entry = Entry(weight = 1.5)
-    entry.weight = x
-    kept[1] = entry
-    return kept[1].weight
-end
-]]
-            .. EACH,
-            answers = MOVED
-        },
-        {
-            name = "floats in a checked element",
-            opcodes = {"SPANSET.F64.BOUNDS", "SPANGET.F64.BOUNDS"},
+            name = "floats in an array",
+            opcodes = {"UNBOX.F", "BOX.F"},
             source = [[
 local held: {float64} = {1.5, 2.5}
 local function put(values: {float64}, index: int64, value: float64): float64
@@ -90,31 +72,6 @@ local function put(values: {float64}, index: int64, value: float64): float64
 end
 local function move(x: float64): float64
     return put(held, 2, x)
-end
-]]
-            .. EACH,
-            answers = MOVED
-        },
-        {
-            name = "floats in a proven element",
-            opcodes = {"SPANSET.F64.CITED", "SPANGET.F64.CITED"},
-            source = [[
-local held: {float64} = {1.5, 2.5}
-local function fill(values: {float64}, value: float64): nil
-    for i = 1, #values do
-        values[i] = value
-    end
-end
-local function last(values: {float64}): float64
-    local found: float64 = 0.0
-    for i = 1, #values do
-        found = values[i]
-    end
-    return found
-end
-local function move(x: float64): float64
-    fill(held, x)
-    return last(held)
 end
 ]]
             .. EACH,

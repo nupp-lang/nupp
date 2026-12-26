@@ -193,7 +193,14 @@ local function conformanceCases(): {Case}
         cases[#cases + 1] = {name = "code " .. index, source = (ran.mains as {string})[index], code = code}
     end
     for _, own in ipairs(tiercodes.all()) do
-        cases[#cases + 1] = {name = own.name, source = "return body(1)\n", code = own.code}
+        cases[
+            #cases + 1
+        ] = {
+            name = own.name,
+            source = "return body(1)\n",
+            code = own.code,
+            answers = own.answer ~= nil and "answers " .. tostring(own.answer) or nil
+        }
     end
     for _, own in ipairs(tierfloats.all()) do
         local held = conformance.opcodes(own.source, true)

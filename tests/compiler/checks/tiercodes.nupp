@@ -36,10 +36,27 @@ const FLOATS: {
     {ONE, INFINITY}
 }
 
---- A typed function's code and what it is named after.
+-- 0.5, -0.25, -3.0, 0.1, the least float, the greatest negated, 2^63 and -2^65: what
+-- a store or load that converted a float to an integer would lose.
+const MOVED: {
+    integer
+} = {
+    0x3fe0000000000000,
+    0xbfd0000000000000,
+    0xc008000000000000,
+    0x3fb999999999999a,
+    0x0000000000000001,
+    0xffefffffffffffff,
+    0x43e0000000000000,
+    0xc400000000000000
+}
+
+--- A typed function's code, what it is named after and, where the interpreter is not
+--- taken at its word, the integer it answers.
 export type Code = {
     name: string,
-    code: {{any}}
+    code: {{any}},
+    answer: integer?
 }
 
 -- `op` over each of `pairs_`, a bit of the answer for each that branches.
@@ -84,6 +101,29 @@ local function sums(op: string, inputs: {{integer}}): {{any}}
     return code
 end
 
+-- Each of `MOVED` through the float word of an object made by `make`, whose stores
+-- are of `class`: a bit of the answer for each that comes back as it went.
+local function moves(make: string, class: string): {{any}}
+    local code: {{any}} = {{"ENTER", 4, 3, 0, 0, 0}, {"KINT", 0, 0}, {make, 2, 0, 1, 0}}
+    for index, bits in ipairs(MOVED) do
+        for _, instruction in ipairs({
+            {"KF64", 0, bits},
+            {"STOREF.F64." .. class, 2, 0, 0},
+            {"LOADF.F64", 1, 2, 0},
+            {"KINT", 3, 1 << index - 1},
+            {"JEQ.F64", 0, 1, 1},
+            {"KINT", 3, 0},
+            {"ADD.I64", 0, 0, 3}
+        } as {{any}}) do
+            code[#code + 1] = instruction
+        end
+    end
+    code[#code + 1] = {"BOX.I", 0, 0}
+    code[#code + 1] = {"Ret", 0}
+
+    return code
+end
+
 export function all(): {Code}
     local codes: {Code} = {}
 
@@ -111,6 +151,14 @@ export function all(): {Code}
             {"BOX.F", 0, 2},
             {"Ret", 0}
         })
+    end
+    for make, class in pairs({
+        ["NEW.FRAME"] = "FRAME",
+        ["NEW.REGION"] = "REGION",
+        ["NEW.GC"] = "GC",
+        ["NEW.RESULT"] = "GC"
+    }) do
+        codes[#codes + 1] = {name = "own " .. make .. " floats", code = moves(make, class), answer = (1 << #MOVED) - 1}
     end
     add("JMP and MOV.V", {
         {"ENTER", 1, 0, 0, 0, 0},
