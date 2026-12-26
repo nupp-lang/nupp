@@ -2967,11 +2967,12 @@ function checkMod.check(
     -- something names it.
     local function hoistDeclarations(block)
         local hoistedNominals: {any} = {}
-        -- The locals each declaration's `is` clause will see once its statement is
-        -- reached, by name: a `local alias = require("m")` as the module it loads, any
-        -- other local as a name that is not one. Without them `alias.T` was read as a
-        -- module named `alias`, which a project file of that name answered, and the
-        -- standard library's `structure.Construction` loaded a user's `structure.nupp`.
+        -- The locals each declaration's `is` clause and each alias's value will see
+        -- once its statement is reached, by name: a `local alias = require("m")` as the
+        -- module it loads, any other local as a name that is not one. Without them
+        -- `alias.T` was read as a module named `alias`, which a project file of that
+        -- name answered, and the standard library's `structure.Construction` loaded a
+        -- user's `structure.nupp`.
         local bound: {[string]: string | false} = {}
         for _, stat in ipairs(S.field(view, block, "stats") or {}) do
             local decl = stat
@@ -3073,7 +3074,16 @@ function checkMod.check(
                 c.bindType(key, n, nil)
                 n.awaitingBody = true
             elseif k == "typeAlias" and S.field(view, decl, "name") and S.field(view, decl, "value") then
-                local waiting = {node = S.field(view, decl, "value"), tok = S.field(view, decl, "name"), decl = decl}
+                local before: {[string]: string | false} = {}
+                for name, module in pairs(bound) do
+                    before[name] = module
+                end
+                local waiting = {
+                    node = S.field(view, decl, "value"),
+                    tok = S.field(view, decl, "name"),
+                    decl = decl,
+                    bound = before
+                }
                 decl.hoistedAlias = waiting
                 local key = c.declKey(decl)
                 c.scope.pending[key] = waiting

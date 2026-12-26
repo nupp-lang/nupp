@@ -1463,6 +1463,43 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
     loader("helpers.scratchdir").remove(dir)
 end
 
+-- A signature read in the first pass can name an alias, whose value reads the same
+-- locals. `alias.Item` there loaded the project's `alias.nupp`, which nothing here
+-- requires, and was then reported as a full module path. A parallel worker refuses a
+-- module it was not given, so one such alias sent the whole build to the serial
+-- compiler.
+function M.anAliasASignatureNamesReadsWhatItsLocalsRequire(): nil
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(loader("nupp.compiler.fs").mkdir(dir .. "/pkg"))
+
+    local function write(name: any, lines: any): any
+        local file = assert(io.open(dir .. "/" .. name, "wb"))
+        file:write(table.concat(lines, "\n"))
+        file:close()
+    end
+
+    write("pkg/dep.nupp", {"module pkg.dep", "export type Item = integer"})
+    write("alias.nupp", {"module alias", "export type Item = string"})
+    write("pkg/b.nupp", {
+        "module pkg.b",
+        "local alias = require(\"pkg.dep\")",
+        "export type Box = {value: alias.Item}",
+        "export function new(): Box",
+        "    return {value = 1}",
+        "end",
+    })
+
+    local inc = incremental.new(dir, {cache = false})
+    local diags = inc.checkFile(dir .. "/pkg/b.nupp").diags
+    testAssert.eq(#diags, 0, "the alias names pkg.dep's type: " .. tostring(diags[1] and diags[1].msg))
+    for path in pairs(inc.q.memo.checkModule) do
+        assert(not path:find("/alias.nupp", 1, true), "a local's name loads no module")
+    end
+
+    loader("helpers.scratchdir").remove(dir)
+end
+
 function M.validationTerminatesOnADependencyCycle(): nil
     local q = query.new()
     q:setInput("text", "a", 1)
