@@ -37,7 +37,7 @@ local record Item
     end
 end
 local record Other value: number end
-local item = Item(value = -0.0, label = 'retained')
+local item = Item(value = -0.0, label = "retained")
 local alias = item
 local before = 1 / item.value
 item:replace(17.5)

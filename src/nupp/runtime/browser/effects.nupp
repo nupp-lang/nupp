@@ -299,7 +299,7 @@ function effects.park(operation: string, turn: boolean?): nil
         if more then
             wake = "turn"
         end
-        encoded = '{"kind":"effects","requests":[' .. table.concat(taken, ",") .. '],"wake":"' .. wake .. '"}'
+        encoded = "{\"kind\":\"effects\",\"requests\":[" .. table.concat(taken, ",") .. "],\"wake\":\"" .. wake .. "\"}"
         queued = rest
     end
     local responseText = coroutine.yield(encoded)

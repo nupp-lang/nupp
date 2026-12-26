@@ -10,7 +10,7 @@ local record Config
 end
 local configFile = assert2(os.mktemp())
 local configPath = configFile:path()
-assert2(os.writeatomic(configPath, '{"volume":20}'))
+assert2(os.writeatomic(configPath, "{\"volume\":20}"))
 local configBinding = serde.binding(Config)
 local configInput = assert2(io.open(configPath, "rb"))
 local configBytes = assert2(configInput:read("*a"))
@@ -33,7 +33,7 @@ local record Response
     roles: {string}
 end
 local responseBinding = serde.binding(Response)
-local response = json.decode(responseBinding, '{"user":{"id":17,"name":"Ada"},"roles":["editor"]}')
+local response = json.decode(responseBinding, "{\"user\":{\"id\":17,\"name\":\"Ada\"},\"roles\":[\"editor\"]}")
 assert2(response.user.name == "Ada" and response.roles[1] == "editor")
 
 -- Game save

@@ -1,0 +1,46 @@
+-- `string.buffer` and `nupp.text` are retired: neither is declared, and the
+-- canonical `bytes.Buffer` works without a require.
+local test = require("assert")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local fragment: any = loader("helpers.fragment")
+local program: any = loader("program")
+local env: any = loader("nupp.compiler.project.env").new(loader("helpers.paths").tests .. "/..")
+local M = {}
+
+-- Whether checking `tree` reports an error.
+local function refused(tree: any): boolean
+    for _, diagnostic in ipairs(fragment.check(tree, "test.nupp", env)) do
+        if diagnostic.severity == "error" then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- base-passes: moved from `stringbuffernamespacetest.lua`, with this suite's helpers.
+function M.theRetiredNamespaceIsNotDeclared(): nil
+    test(refused(parser.parse("return string.buffer.new()", "test.nupp")), "string.buffer is not declared")
+    test(loader("nupp.compiler.bundled").source("/decls/stringbuffer.d.nupp") == nil, "and carries no declaration")
+end
+
+-- base-passes: moved from `stringbuffernamespacetest.lua`, with this suite's helpers.
+function M.theCanonicalBufferWorksWithoutARequire(): nil
+    local tree = parser.parse([[local b = bytes.Buffer.create()
+b:put("a", 12)
+return b:tostring()]], "test.nupp")
+    for _, diagnostic in ipairs(fragment.check(tree, "test.nupp", env)) do
+        test(diagnostic.severity ~= "error", tostring(diagnostic.msg))
+    end
+    test.eq(program.run(tree, "buffer_namespace_test", "test.nupp"), "a12")
+end
+
+-- base-passes: moved from `stringbuffernamespacetest.lua`, with this suite's helpers.
+function M.theRetiredTextFacadeIsUnavailable(): nil
+    local tree = parser.parse("return nupp.text.newbuffer()\n", "test.nupp")
+    test.eq(#tree.errors, 0)
+    test(refused(tree), "the retired text facade is not a public namespace")
+end
+
+return M

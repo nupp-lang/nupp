@@ -36,7 +36,7 @@ end
 local function fixture(action)
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src"))
     local path = dir .. "/src/model.nupp"
     local file = assert(io.open(path, "wb"));
     file:write(SOURCE);
@@ -45,7 +45,7 @@ local function fixture(action)
         local s = unit.session(dir, {{path = path, moduleName = "model"}}, TARGET, {"src"})
         action(s, s.module("model").functions)
     end)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(problem, 0)
     end

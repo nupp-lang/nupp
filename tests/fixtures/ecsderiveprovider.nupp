@@ -13,7 +13,7 @@ end
 
 @comptime
 export function Component(info: types.derive.Info): types.derive.Result<Value>
-    return derive.implement{data = {ecs = {name = info.qualifiedname}}, initializer = true}
+    return derive.implement({data = {ecs = {name = info.qualifiedname}}, initializer = true})
 end
 
 @comptime

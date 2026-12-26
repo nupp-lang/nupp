@@ -96,7 +96,7 @@ local function decodeString(borrows source: any, first: integer, length: integer
     local start: integer = 1
     local position: integer = 1
     local simple = {
-        [34] = '"',
+        [34] = "\"",
         [92] = "\\",
         [47] = "/",
         [98] = "\b",

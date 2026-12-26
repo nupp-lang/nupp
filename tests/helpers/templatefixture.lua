@@ -1,4 +1,3 @@
-local testAssert = require("assert")
 -- The scaffolder: what a TEMPLATE argument means, what substitution does, what
 -- the sandbox refuses, and what never reaches the disk.
 --
@@ -6,54 +5,25 @@ local testAssert = require("assert")
 -- from rotting: they scaffold it and then hold the result to `check`, `build`,
 -- `test` and `run`, which is the promise `nupp init` makes and the one a reader
 -- tests first.
-local template = require("nupp.tools.template")
+local plans = require("helpers.templateplan")
+local testAssert = plans.testAssert
+local template = plans.template
+local exists = plans.exists
+local write = plans.write
+local tempDirectory = plans.tempDirectory
+local remove = plans.remove
+local templateDirectory = plans.templateDirectory
+local planRefuses = plans.planRefuses
 
 local HERE = require("helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
 local NUPP = os.getenv("NUPP_TEST_BIN") or ROOT .. "/bin/nupp"
-
-local function exists(path)
-    local file = io.open(path, "rb")
-    if not file then
-        return false
-    end
-    file:close()
-
-    return true
-end
-
-local function write(path, text)
-    os.execute("mkdir -p '" .. path:match("^(.*)/[^/]+$") .. "'")
-    local file = assert(io.open(path, "wb"))
-    file:write(text)
-    file:close()
-end
-
-local function tempDirectory()
-    local dir = os.tmpname()
-    os.remove(dir)
-    return dir
-end
-
-local function remove(dir)
-    os.execute("rm -rf '" .. dir .. "'")
-end
 
 local function shell(command)
     local pipe = assert(io.popen(command .. " 2>&1"))
     local out = pipe:read("*a")
     local ok = pipe:close()
     return ok and true or false, out
-end
-
--- A template on disk, from a table of relative path to contents.
-local function templateDirectory(files)
-    local dir = tempDirectory()
-    for path, text in pairs(files) do
-        write(dir .. "/" .. path, text)
-    end
-
-    return dir
 end
 
 -- One store for every project this suite scaffolds.
@@ -82,16 +52,6 @@ local SCAFFOLD_STORE = (os.getenv("NUPP_CACHE_DIR") or tempDirectory()) .. "-tem
 -- Reading a tree ------------------------------------------------------------
 
 -- Refusals before writing ---------------------------------------------------
-
-local function planRefuses(files, label, needle, name)
-    local dir = templateDirectory(files)
-    local into = tempDirectory()
-    local plan, err = template.plan({kind = "directory", path = dir}, into, {name = name})
-    testAssert.eq(plan, nil, label)
-    assert(err:find(needle, 1, true), err)
-    assert(not exists(into), "and the destination was left alone")
-    remove(dir)
-end
 
 -- The library tables every Lua chunk in this process shares, so a test that lets
 -- something near them can put them back whatever happened, and say what moved.

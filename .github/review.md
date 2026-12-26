@@ -20,13 +20,13 @@ check can find. Read their rows for the commit under review:
 - `scripts/author-checks origin/BASE`, run in the clone at that commit,
   prints the rows that need no compiler in seconds: File size, Spec graph,
   PR body, Links, Paths, Removed exports in docs, History notes, Ticked
-  tasks, Doors, Test strength and Diff coverage. Pass `--body FILE` with
-  the PR body for the body rows.
-- Once CI has run on the commit, the job logs and summaries of its
-  `Compiler matrix` run hold the rest: `Author checks` (the same rows, with
-  the PR body), `Fast checks` (Duplicates), `Documentation and site` (Doc
-  examples), `Differential` and `Test strength`. Read a log with
-  `gh run view RUN --repo nupp-lang/nupp --job JOB --log`.
+  tasks, Unused exports, Deleted names, Deleted cases, Doors, Test strength
+  and Diff coverage. Pass `--body FILE` with the PR body for the body
+  rows.
+- The `required-ci` job of the commit's `Checks` run holds the same rows with
+  the PR body. Rows that need a compiler (Duplicates, Doc examples, Test
+  strength) run where the author ran them: `scripts/author-checks --compiler`
+  and `scripts/test-strength`. CI runs no suite for a pull request.
 
 Use each row this way:
 
@@ -46,6 +46,9 @@ Use each row this way:
 - **Differential.** It runs the cases it lists and no others. Cases under
   "Not reached", "Skipped and failing" and each skip's reason are the
   review's to weigh, and so is a wrong result no case covers.
+- **Compiler checks.** A leg passes only when its check completed its
+  floor of cases within 60 s. The cases it lists as not reached are the
+  review's to weigh, and so is what its file's paths do not select.
 
 What stays with review whatever the rows say: spec intent and missing
 tasks, two texts that contradict, prose claims about code, trust and

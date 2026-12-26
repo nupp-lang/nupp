@@ -315,7 +315,7 @@ local record Globals
     --- @param n the 1-based index to select from, or the string "#"
     --- @param ... the arguments to select from
     --- @return the selected arguments, or their count
-    select: function<A...>(n: '#', A...): integer & function<A...>(n: number, A...): A...
+    select: function<A...>(n: "#", A...): integer & function<A...>(n: number, A...): A...
 
     --- Reads `t[k]` without consulting an `__index` metamethod.
     ---
@@ -436,19 +436,19 @@ local record Globals
     ---     and "param" the parameter's value before
     collectgarbage: function(): number
         & function(
-            opt: 'collect' | 'stop' | 'restart' | 'count',
+            opt: "collect" | "stop" | "restart" | "count",
             arg: number?
         ): number
         & function(
-            opt: 'step' | 'isrunning',
+            opt: "step" | "isrunning",
             arg: number?
         ): boolean
         & function(
-            opt: 'incremental' | 'generational'
+            opt: "incremental" | "generational"
         ): string
         & function(
-            opt: 'param',
-            name: 'minormul' | 'majorminor' | 'minormajor' | 'pause' | 'stepmul' | 'stepsize',
+            opt: "param",
+            name: "minormul" | "majorminor" | "minormajor" | "pause" | "stepmul" | "stepsize",
             value: integer?
         ): integer
 

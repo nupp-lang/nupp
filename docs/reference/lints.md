@@ -46,7 +46,6 @@ Every lint has a name and a stable code.
 | `missing-require` | `NUPP2120` | correctness | error |
 | `exhaustiveness` | `NUPP2107` | correctness | warning |
 | `string-pointer` | `NUPP2501` | suspicious | warning |
-| `customary-operator` | `NUPP2504` | style | warning |
 | `undocumented-raise` | `NUPP2506` | suspicious | warning |
 | `unused-binding` | `NUPP2507` | suspicious | warning |
 | `discarded-result` | `NUPP2508` | suspicious | warning |
@@ -60,6 +59,7 @@ Every lint has a name and a stable code.
 | `prefer-comptime` | `NUPP2518` | performance | off |
 | `one-growable-arena` | `NUPP2519` | suspicious | warning |
 | `inline-module-path` | `NUPP2520` | style | warning |
+| `false-default` | `NUPP2521` | correctness | error |
 
 The name is what you write in configuration and suppressions; the code is what
 survives renaming and what tooling keys on. Either is accepted everywhere.
@@ -137,24 +137,6 @@ src/string-pointer.nupp:1:17: warning: NUPP2501 string-pointer: a pointer taken 
 
 See [c-interop.md](../learn/runtime/c-interop/index.md) for the lifetimes a C boundary
 gives a value.
-
-### `customary-operator`
-
-The lint recommends `and`, `or` and `not` over the corresponding C-style operators.
-
-::: code-group
-```nupp [src/customary-operator.nupp]
-local ready = true
-local pending = !ready
-```
-
-```text [nupp check output]
-src/customary-operator.nupp:2:17: warning: NUPP2504 customary-operator: ! is the customary spelling of not
- 2 | local pending = !ready
-   |                 ^
-help: write not
-```
-:::
 
 ### `else-if`
 
@@ -648,6 +630,42 @@ its answer depends on the file alone. To fail a check on this lint without
 moving the project's level, `nupp check --deny inline-module-path` reports it as
 an error for that run.
 
+### `false-default`
+
+`and` and `or` select one of their operands, as in Lua, and the lint leaves that
+alone except where an explicit `false` is silently replaced. `x or d` with `x`
+of a type that may be `false` or `nil`, and a `d` that is always truthy, can
+never be `false`; `??` replaces only `nil`. `c and x or y` with an `x` that may
+be `false`, and a `y` that is always truthy, selects `y` when `x` is `false`;
+`c ? x : y` selects `x`.
+
+::: code-group
+```nupp:fragment [src/false-default.nupp]
+local function verbose(enabled: boolean?): boolean
+    return enabled or true
+end
+
+return verbose
+```
+
+```text [nupp check output]
+src/false-default.nupp:2:20: error: NUPP2521 false-default: `or` replaces an explicit false as well as nil, so this is never false
+ 2 |     return enabled or true
+   |                    ^~
+help: write ?? to replace only nil
+```
+:::
+
+A condition only tests truthiness, which neither shape changes, so `if enabled
+or true then` is not reported. Nor is a right side that may itself be falsy,
+which is boolean logic, nor a chain `a and x or b and y or z`, nor
+`(c and x) or y`, whose parentheses say the grouping is meant.
+
+The cost of that is one gap: `enabled or fallback`, with `enabled: boolean?` and
+`fallback: boolean`, still turns an explicit `false` into `fallback` and is not
+reported, because it reads exactly like the boolean logic the lint leaves alone.
+In this repository every such line was plain logic.
+
 ## Categories
 
 Every lint declares one of four, which is what a project configures when it
@@ -755,12 +773,12 @@ editor does with it.
 
 ### Lint tests
 
-`tests/compiler/check/allowtest.lua` has the harness for level resolution.
+`tests/compiler/check/allowtest.nupp` has the harness for level resolution.
 `checkOf(src, {lints = ...})` returns the diagnostics with a project
 configuration applied, which is how the level, the category override and
 `@allow` are covered. A lint that spans files wants
-`tests/compiler/project/projectlinktest.lua`'s `withProject`, and one whose editor severity
-differs wants an LSP session in `tests/tools/lsp/lsptest.lua`.
+`tests/compiler/project/projectlinktest.nupp`'s `withProject`, and one whose editor severity
+differs wants an LSP session in `tests/tools/lsp/lsptest.nupp`.
 
 Assert the `severity` as well as the code. A lint that reports at the wrong
 level is a lint that fails the wrong builds.

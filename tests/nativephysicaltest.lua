@@ -135,7 +135,7 @@ function M.rawAbiDependentLocalsRetainExactFieldOwner()
     local fs = require("nupp.compiler.fs")
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "/src/nupp/test'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(dir .. "/src/nupp/test"))
     local path = dir .. "/src/nupp/test/fieldowner.nupp"
     local file = assert(io.open(path, "wb"))
     file:write(
@@ -359,7 +359,7 @@ end
         graph.verify(g)
         refuseTypedClone()
     end)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
     if not ok then
         error(problem, 0)
     end

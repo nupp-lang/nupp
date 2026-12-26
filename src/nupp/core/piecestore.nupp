@@ -152,7 +152,7 @@ end
 
 -- `value` as an entry kept under `key`: a header holding the format, the key
 -- and the body's digest, then the body.
-local function sealed(key: string, value: any): string?
+local function sealedValue(key: string, value: any): string?
     local encoded, body = pcall(saveData, value)
     if not encoded then
         io.stderr:write("guest piece store keeps nothing for ", key, ": ", tostring(body), "\n")
@@ -203,7 +203,7 @@ end
 -- Keeps `value` as the producer under `root`'s record `name`.
 export function remember(root: string, name: string, value: any, target: coretarget.Snapshot?): nil
     local key = recordKey(root, name, target)
-    local text = key and sealed(key as string, value)
+    local text = key and sealedValue(key as string, value)
     if text then
         sharedcache.put(sharedcache.directory(KIND), key as string, text as string)
     end
@@ -254,16 +254,16 @@ export function checkedFacts(project: any): function(string, string?): any
 
     return function(name: string, path: string?): any
         if path == nil then
-            local interface = interfaceOf(name)
+            local iface = interfaceOf(name)
 
-            return {interface = interface, interfaceKey = images[name]}
+            return {["interface"] = iface, interfaceKey = images[name]}
         end
 
         return {
             reads = project.moduleReads(path),
             deps = project.projectDependencies(path),
             externals = project.externalInputs(path),
-            interface = interfaceOf(name),
+            ["interface"] = interfaceOf(name),
             interfaceKey = images[name],
         }
     end
@@ -297,13 +297,13 @@ export function observe(
             if path ~= nil then
                 known.reads[path as string] = facts.reads
             end
-            known.interfaces[module.name] = facts.interface
+            known.interfaces[module.name] = facts["interface"]
             images[module.name] = facts.interfaceKey
         end
     end
     for name, facts in pairs(read or {}) do
         if known.interfaces[name] == nil then
-            known.interfaces[name] = facts.interface
+            known.interfaces[name] = facts["interface"]
             images[name] = facts.interfaceKey
             local path = facts.reads and project.modulePath(name)
             if path ~= nil then
@@ -350,7 +350,7 @@ export function observe(
         end
     end
 
-    return {modules = byPath, interface = interfaceOf, images = images}
+    return {modules = byPath, ["interface"] = interfaceOf, images = images}
 end
 
 -- The store of checked catalog `p`'s pieces, made by `made`.
@@ -423,8 +423,8 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
         return source and store.keyFor(module, contentDigest(source)) or nil
     end
 
-    function store.interface(name: string): string
-        return assert(observed).interface(name)
+    store["interface"] = function(name: string): string
+        return assert(observed)["interface"](name)
     end
 
     function store.interfaceKey(name: string): string?
@@ -460,7 +460,7 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
 
     -- Keeps `piece` under `key`, sealed by its digest.
     function store.keep(key: string, piece: any, body: string?): boolean
-        local text = body ~= nil and sealedBody(key, body, contentDigest(body)) or sealed(key, piece)
+        local text = body ~= nil and sealedBody(key, body, contentDigest(body)) or sealedValue(key, piece)
 
         return text ~= nil and sharedcache.put(sharedcache.directory(kind), key, text as string)
     end

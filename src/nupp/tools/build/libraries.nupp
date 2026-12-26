@@ -190,7 +190,7 @@ function libraries.stage(
         elseif binding.error ~= nil then
             return nil, nil, binding.error
         elseif binding.reference == "<default>" then
-            goto continue
+            goto continued
         end
         local relative = binding.reference:match("^@(.+)$")
         if relative ~= nil then
@@ -223,7 +223,7 @@ function libraries.stage(
                 staged[key] = true
             end
         end
-        ::continue::
+        ::continued::
     end
 
     return outputs, sidecars

@@ -29,7 +29,7 @@ local state = require("nupp.compiler.check.state")
 local members = require("nupp.compiler.types.members")
 
 --- The module whose functions check a made string.
-const MODULE = '"utf8"'
+const MODULE = "\"utf8\""
 
 --- Each library call that makes a string, by library and name: the `utf8`
 --- function that checks what it makes.
@@ -51,13 +51,17 @@ const BYTES = "bytes"
 const BUFFER_MODULE = "nupp.io.internal.bytes"
 
 local syntax = require("nupp.compiler.check.editionsyntax")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local S = require("nupp.compiler.check.syntaxreads")
+
+local type View = syntaxview.View
 
 local globalNamed = syntax.globalNamed
 
 --- Make `node` the call `require("utf8").check(made)`, where `made` is the call
 --- `node` was, typed as it would have been.
-local function wrap(node: any, check: string): nil
-    syntax.wrap(node, MODULE, check, "editionUtf8")
+local function wrap(view: View, node: any, check: string): nil
+    syntax.wrap(view, node, MODULE, check, "editionUtf8")
 end
 
 --- Whether every value of `t` is a C string or nil.
@@ -103,19 +107,24 @@ end
 --- name's. It reads bindings rather than inferring the callee, which the call
 --- handler goes on to do, so an unknown name is reported once.
 local function boundType(c: state.Checker, callee: any): T.Type?
-    if callee.kind == "name" then
-        local entry = callee.token and c.lookupEntry(callee.token.text)
+    local view = c.view
+    local kind = S.kind(view, callee)
+    if kind == "name" then
+        local token = S.field(view, callee, "token")
+        local entry = token and c.lookupEntry(token.text)
         return entry and entry.t or nil
     end
-    if callee.kind ~= "dotIndex" or not callee.name then
+    local name = kind == "dotIndex" and S.field(view, callee, "name") or nil
+    if not name then
         return nil
     end
-    local base = callee.obj
-    local entry = base and base.kind == "name" and base.token and c.lookupEntry(base.token.text)
+    local base = S.field(view, callee, "obj")
+    local token = base and S.kind(view, base) == "name" and S.field(view, base, "token") or nil
+    local entry = token and c.lookupEntry(token.text)
     if not entry or not entry.t then
         return nil
     end
-    local member = members.lookup(T.unwrapOwnership(entry.t), callee.name.text)
+    local member = members.lookup(T.unwrapOwnership(entry.t), name.text)
 
     return member and member.readType or nil
 end
@@ -128,21 +137,23 @@ export function rewriteCall(c: state.Checker, node: any): nil
         return
     end
     node.editionUtf8 = true
-    local callee = node.obj
+    local view = c.view
+    local callee = S.field(view, node, "obj")
     if not callee then
         return
     end
-    if callee.kind == "dotIndex" and callee.name then
-        local library = globalNamed(c, callee.obj)
+    local name = S.kind(view, callee) == "dotIndex" and S.field(view, callee, "name") or nil
+    if name then
+        local library = globalNamed(c, S.field(view, callee, "obj"))
         local calls = library and CALLS[library as string]
-        local check = calls and calls[callee.name.text]
+        local check = calls and calls[name.text]
         if check ~= nil then
-            wrap(node, check as string)
+            wrap(view, node, check as string)
             return
         end
     end
     if returnsCString(boundType(c, callee)) then
-        wrap(node, "checkedc")
+        wrap(view, node, "checkedc")
     end
 end
 
@@ -167,7 +178,8 @@ end
 --- type `receiver` is typed: what it answers is checked where it is made.
 --- Answers whether it rewrote `node`, which is then a call to be typed as one.
 export function rewriteMethod(c: state.Checker, node: any, receiver: T.Type): boolean
-    if node.editionUtf8 or not node.name then
+    local name = S.field(c.view, node, "name")
+    if node.editionUtf8 or not name then
         return false
     end
     node.editionUtf8 = true
@@ -175,7 +187,7 @@ export function rewriteMethod(c: state.Checker, node: any, receiver: T.Type): bo
     if nominal == nil then
         return false
     end
-    local method = node.name.text
+    local method = name.text
     local module = tostring(nominal.moduleName or "")
     local check: string? = nil
     if nominal.runtimePath == FILE then
@@ -188,7 +200,7 @@ export function rewriteMethod(c: state.Checker, node: any, receiver: T.Type): bo
     if check == nil then
         return false
     end
-    wrap(node, check as string)
+    wrap(c.view, node, check as string)
 
     return true
 end

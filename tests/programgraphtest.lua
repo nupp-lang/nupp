@@ -1132,8 +1132,10 @@ end
 function M.taggedSimultaneousLocalsReadOldBindingsBeforePublication()
     local p = describe([[
 local x = 7
-local x, y = 8, x
-return y
+do
+    local x, y = 8, x
+    return y
+end
 ]])
     local g = program.compile(p, route.profile()).graphs[1]
     local read = defining(g, g.blocks[1].term.value)
@@ -1170,8 +1172,10 @@ end
 function M.taggedFunctionExpressionCapturesPreviousSameNamedDeclaration()
     local p = describe([[
 local f = 9
-local f = function(): any return f end
-return f
+do
+    local f = function(): any return f end
+    return f
+end
 ]])
     local child = p.owners[2]
     test.eq(child.definition, nil)
@@ -1618,8 +1622,10 @@ function M.scalarSimultaneousLocalsKeepExactOldBinding()
         [[
 local function answer(): integer
     local x: integer = 7
-    local x: integer, y: integer = 8, x
-    return y
+    do
+        local x: integer, y: integer = 8, x
+        return y
+    end
 end
 return answer
 ]]
@@ -2310,17 +2316,17 @@ end
 
 function M.dynamicStringReadsInitializeCanonicalLibraryOnce()
     for _, source in ipairs({
-        "local function use(value: any): any return value:sub(2) end; return use('abc')",
-        "return getmetatable('abc')",
-        "local get=getmetatable; local a=get('abc'); return a==getmetatable('def')",
-        "local get=_G.getmetatable; return get('abc')"
+        "local function use(value: any): any return value:sub(2) end; return use(\"abc\")",
+        "return getmetatable(\"abc\")",
+        "local get=getmetatable; local a=get(\"abc\"); return a==getmetatable(\"def\")",
+        "local get=_G.getmetatable; return get(\"abc\")"
     }) do
         stringmetagraph(source)
     end
 end
 
 function M.stringMetatableDependencyRejectsChangedModule()
-    local p, load = stringmetagraph("return getmetatable('abc')")
+    local p, load = stringmetagraph("return getmetatable(\"abc\")")
     load.node.qualifiedModule = "changed.module"
     refuses(
         function()
@@ -2331,7 +2337,7 @@ function M.stringMetatableDependencyRejectsChangedModule()
 end
 
 function M.stringMetatableDependencyRejectsChangedTarget()
-    local p, load = stringmetagraph("return getmetatable('abc')")
+    local p, load = stringmetagraph("return getmetatable(\"abc\")")
     load.target = p.entry
     refuses(
         function()

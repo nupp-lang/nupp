@@ -49,7 +49,7 @@ local record storagecalls
 
     --- New zeroed storage of `count` elements of `kind`, each a struct of the
     --- declaration `key` names: the type id beside its bytes names it.
-    struct: function(kind: integer, count: integer, key: string): any
+    structure: function(kind: integer, count: integer, key: string): any
 
     --- `storage`, a view of a struct's bytes or their storage, as a struct
     --- of the declaration `key` names.

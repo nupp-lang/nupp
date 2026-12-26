@@ -60,7 +60,7 @@ local function shellWords(text: string): {string}?
             else
                 pieces[#pieces + 1] = ch
             end
-        elseif ch == "'" or ch == '"' then
+        elseif ch == "'" or ch == "\"" then
             quote = ch
             started = true
         elseif whitespace(ch) then

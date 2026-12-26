@@ -236,8 +236,8 @@ function M.anOwnerGivenToAProtectedCallClosesOnce()
         {"returned", "return pcall(eat, open(1))", "o1 u1 c1"},
         {"chosen", "local g = yes and eat or shut say(pcall(g, open(1)))", "o1 u1 c1 true 1"},
         {"ofAMethod", "local r = Reader(1) say(pcall(r.eat, r, open(1)))", "o1 u1 c1 true 2"},
-        {"lent", "local o = open(1) say(pcall(use, o)) say('after')", "o1 u1 true 1 after c1"},
-        {"argumentRaises", "say(pcall(function(): any return pcall(eat, open(fail('id'))) end))", "false id"}
+        {"lent", "local o = open(1) say(pcall(use, o)) say(\"after\")", "o1 u1 true 1 after c1"},
+        {"argumentRaises", "say(pcall(function(): any return pcall(eat, open(fail(\"id\"))) end))", "false id"}
     })
 end
 
@@ -247,10 +247,10 @@ function M.anOwnerGivenToACoroutineClosesOnce()
         {"fresh", co .. "say(coroutine.resume(co, open(1)))", "o1 u1 c1 true 1"},
         {"named", co .. "local o = open(1) say(coroutine.resume(co, o))", "o1 u1 c1 true 1"},
         {"raises", "local co = coroutine.create(early) say(coroutine.resume(co, open(1)))", "o1 c1 false early"},
-        {"dead", co .. "coroutine.close(co) coroutine.resume(co, open(1)) say('after')", "o1 c1 after"},
+        {"dead", co .. "coroutine.close(co) coroutine.resume(co, open(1)) say(\"after\")", "o1 c1 after"},
         {
             "deadNamed",
-            co .. "coroutine.close(co) local o = open(1) coroutine.resume(co, o) say('after')",
+            co .. "coroutine.close(co) local o = open(1) coroutine.resume(co, o) say(\"after\")",
             "o1 after c1"
         },
         {
@@ -285,7 +285,7 @@ function M.anOwnerAWrappedCoroutineCannotTakeClosesOnce()
     )
     closeOnce({
         {"fresh", dead .. "say(pcall(w, open(2)))", "o1 c1 o2 c2 false " .. why},
-        {"named", dead .. "local o = open(2) say(pcall(w, o)) say('after')", "o1 c1 o2 false " .. why .. " after c2"},
+        {"named", dead .. "local o = open(2) say(pcall(w, o)) say(\"after\")", "o1 c1 o2 false " .. why .. " after c2"},
         {"yielded", dead .. "say(pcall(w, do yield open(2) end))", "o1 c1 o2 c2 false " .. why},
         {"onOnePath", dead .. "say((yes ? pcall(w, do yield open(2) end) : true))", "o1 c1 o2 c2 false"},
         {"handled", dead .. "say((xpcall(w, handler, open(2))))", "o1 c1 o2 c2 h false"},
@@ -329,7 +329,7 @@ function M.aClosureThatTakesItsCaptureClosesItOnce()
         {"never", holds .. "eat(o) end say(1)", "o1 1 c1"},
         {
             "raisesBefore",
-            "local function go(): any " .. holds .. "eat(o) end local n = fail('before') return n end say(pcall(go))",
+            "local function go(): any " .. holds .. "eat(o) end local n = fail(\"before\") return n end say(pcall(go))",
             "o1 c1 false before"
         }
     })
@@ -354,10 +354,10 @@ function M.anOwnerAGenericFunctionNeverHandsOnClosesOnce()
 
     local faulty = "local function both<A..., R...>(t: any, f: function(A...): R..., ...: A...): R..."
         .. " local q = t.x.y return f(...) end "
-    local raises = generic("error('g', 0) return f(...)")
-    local guarded = generic("if b then error('g', 0) end return f(...)")
-    local calls = generic("fail('g') return f(...)")
-    local yields = generic("coroutine.yield('y') return f(...)")
+    local raises = generic("error(\"g\", 0) return f(...)")
+    local guarded = generic("if b then error(\"g\", 0) end return f(...)")
+    local calls = generic("fail(\"g\") return f(...)")
+    local yields = generic("coroutine.yield(\"y\") return f(...)")
     local maybe = "local function both<A...>(b: boolean, f: function(A...): integer, ...: A...): integer"
         .. " if b then local _ = f(...) end return 5 end "
     local outer = "local function outer<A..., R...>(b: boolean, f: function(A...): R..., ...: A...): "
@@ -381,7 +381,7 @@ function M.anOwnerAGenericFunctionNeverHandsOnClosesOnce()
         {
             "anArgumentRaises",
             "local function both<A..., R...>(scoped f: function(integer, A...): R..., ...: A...): R..."
-            .. " return f(fail('g'), ...) end"
+            .. " return f(fail(\"g\"), ...) end"
             .. " local function g(n: integer, takes h: affine(H, close)): integer own.drop(h) return n end "
             .. protected(
                 "both(g, open(2))"
@@ -419,12 +419,12 @@ function M.anOwnerAGenericFunctionNeverHandsOnClosesOnce()
             "outerRaises",
             generic(
                 "return f(...)"
-            ) .. outer .. "R... fail('g') return both(b, f, ...) end " .. protected("outer(true, eat, open(2))"),
+            ) .. outer .. "R... fail(\"g\") return both(b, f, ...) end " .. protected("outer(true, eat, open(2))"),
             "o2 c2 false g"
         },
         {
             "innerRaisesLast",
-            "local function inner<A..., R...>(f: function(A...): R..., ...: A...): R... fail('in') return f(...) end"
+            "local function inner<A..., R...>(f: function(A...): R..., ...: A...): R... fail(\"in\") return f(...) end"
             .. " local function outer<A..., R...>(f: function(A...): R..., ...: A...): R... return inner(f, ...) end "
             .. protected(
                 "outer(eat, open(2))"
@@ -469,7 +469,7 @@ function M.anOwnerAGenericFunctionNeverHandsOnClosesOnce()
             "neverCalledInside",
             maybe
             .. "local function outer<A...>(b: boolean, f: function(A...): integer, ...: A...): integer"
-            .. " local r = both(b, f, ...) say('mid') return r end"
+            .. " local r = both(b, f, ...) say(\"mid\") return r end"
             .. " say(outer(false, eat, open(2))) say(outer(true, eat, open(3)))",
             "o2 mid c2 5 o3 u3 c3 mid 5"
         },
@@ -539,14 +539,14 @@ function M.aRaiseClosesWhatTheFunctionTook()
         {"method", "say(pcall(function(): any return Reader(1):early(open(1)) end))", "o1 c1 false method"},
         {
             "optional",
-            "local function g(takes h: affine(H, close)?): integer local n = fail('g') own.drop(h) return n end"
+            "local function g(takes h: affine(H, close)?): integer local n = fail(\"g\") own.drop(h) return n end"
             .. " say(pcall(function(): any return g(open(1)) end)) say(pcall(function(): any return g(nil) end))",
             "o1 c1 false g false g"
         },
         {
             "reinitialized",
             "local function g(takes h: affine(H, close)): integer own.drop(h) h = open(2)"
-            .. " local n = fail('g') own.drop(h) return n end"
+            .. " local n = fail(\"g\") own.drop(h) return n end"
             .. " say(pcall(function(): any return g(open(1)) end))",
             "o1 c1 o2 c2 false g"
         },
@@ -554,14 +554,14 @@ function M.aRaiseClosesWhatTheFunctionTook()
             "captured",
             "local function g(takes h: affine(H, close)): integer"
             .. " const k = function(): integer takes (h) return eat(h) end"
-            .. " local n = fail('g') return n + k() end"
+            .. " local n = fail(\"g\") return n + k() end"
             .. " say(pcall(function(): any return g(open(1)) end))",
             "o1 c1 false g"
         },
         {
             "released",
             "local function g(takes h: affine(H, close)): integer"
-            .. " local raw = @unsafe own.release(h) return raw.id + fail('g') end"
+            .. " local raw = @unsafe own.release(h) return raw.id + fail(\"g\") end"
             .. " say(pcall(function(): any return g(open(1)) end))",
             "o1 false g"
         }
@@ -575,14 +575,14 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         {"negation", "local t: any = {} local a = open(1) local q = -t.x", "o1 c1 raised"},
         {
             "interpolation",
-            "local t: any = setmetatable({}, {__tostring = function(): string return fail('display') as any end}) "
+            "local t: any = setmetatable({}, {__tostring = function(): string return fail(\"display\") as any end}) "
             .. "local a = open(1) return `value ${t}`",
             "o1 c1 raised"
         },
         {
             "printArguments",
-            "local t: any = setmetatable({}, {__tostring = function(): string return fail('display') as any end}) "
-            .. "local other: any = setmetatable({}, {__tostring = function(): string say('later') return 'text' end}) "
+            "local t: any = setmetatable({}, {__tostring = function(): string return fail(\"display\") as any end}) "
+            .. "local other: any = setmetatable({}, {__tostring = function(): string say(\"later\") return \"text\" end}) "
             .. "local a = open(1) print(t, other)",
             "o1 c1 raised"
         },
@@ -603,7 +603,7 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         },
         {
             "indexerRaises",
-            "local t: any = setmetatable({}, {__index = function(): integer return fail('index') end}) "
+            "local t: any = setmetatable({}, {__index = function(): integer return fail(\"index\") end}) "
             .. "local function g(): any local a = open(1) return t.x end "
             .. "say(xpcall(g, handler))",
             "o1 h c1 false handled index"
@@ -636,11 +636,11 @@ function M.anOwnerGivenToAConstructorClosesOnce()
         {"raisesHolding", "say(pcall(function(): any local b = Box(open(1), 0) return b.n end))", "o1 c1 false box"},
         {
             "argumentRaises",
-            "say(pcall(function(): any local b = Box(open(1), fail('n')) return b.n end))",
+            "say(pcall(function(): any local b = Box(open(1), fail(\"n\")) return b.n end))",
             "o1 c1 false n"
         },
-        {"opens", "local b = Opened() say('after')", "o1 built after c1"},
-        {"moves", "local b = Moved() say('after')", "o1 built after c1"},
+        {"opens", "local b = Opened() say(\"after\")", "o1 built after c1"},
+        {"moves", "local b = Moved() say(\"after\")", "o1 built after c1"},
         {
             "raisesWithAFreshOne",
             "say(pcall(function(): any local b = StoresFresh() return 1 end))",
@@ -656,8 +656,8 @@ end
 
 function M.anOwnerGivenAsAPositionalFieldClosesOnce()
     closeOnce({
-        {"fresh", "local p = Pair(open(1), open(2)) say('after')", "o1 o2 after c2 c1"},
-        {"yielded", "local p = Pair(open(1), do yield open(2) end) say('after')", "o1 o2 after c2 c1"}
+        {"fresh", "local p = Pair(open(1), open(2)) say(\"after\")", "o1 o2 after c2 c1"},
+        {"yielded", "local p = Pair(open(1), do yield open(2) end) say(\"after\")", "o1 o2 after c2 c1"}
     })
 end
 
@@ -672,14 +672,14 @@ function M.anOwnerAnExpressionGivesClosesOnce()
         nested = "do yield switch #log do case 9 -> open(3) else -> open(2) end end"
     }
     local uses = {
-        {"lent", "say(use(@)) say('after')", "o2 u2 2 c2 after"},
-        {"lentAlone", "use(@) say('after')", "o2 u2 c2 after"},
+        {"lent", "say(use(@)) say(\"after\")", "o2 u2 2 c2 after"},
+        {"lentAlone", "use(@) say(\"after\")", "o2 u2 c2 after"},
         {"lentTwice", "say(use(open(1)) + use(@))", "o1 u1 o2 u2 3 c2 c1"},
         {"lentInALoop", "for i = 1, 2 do use(@) end", "o2 u2 c2 o2 u2 c2"},
         {
             "lentAndRaises",
             "local function g(borrows h: H, n: integer): integer return n end"
-            .. " say(pcall(function(): any return g(@, fail('g')) end))",
+            .. " say(pcall(function(): any return g(@, fail(\"g\")) end))",
             "o2 c2 false g"
         },
         {"returnedFrom", "local function g(): integer return use(@) end say(g())", "o2 u2 c2 2"},
@@ -688,17 +688,17 @@ function M.anOwnerAnExpressionGivesClosesOnce()
         {
             "takenAndRaises",
             "local function g(takes h: affine(H, close), n: integer): integer own.drop(h) return n end"
-            .. " say(pcall(function(): any return g(@, fail('g')) end))",
+            .. " say(pcall(function(): any return g(@, fail(\"g\")) end))",
             "o2 c2 false g"
         },
         {"takenOnOnePath", "say(yes ? eat(@) : 0) say(yes ? 0 : eat(@))", "o2 u2 c2 2 0"},
-        {"takenInATest", "if eat(@) == 2 then say('after') end", "o2 u2 c2 after"},
+        {"takenInATest", "if eat(@) == 2 then say(\"after\") end", "o2 u2 c2 after"},
         {"bound", "local o = @ say(use(o))", "o2 u2 2 c2"},
         {"boundAmongOthers", "local o, n = @, 5 say(use(o), n)", "o2 u2 2 5 c2"},
         {"refilled", "local o = open(1) own.drop(o) o = @ say(use(o))", "o1 c1 o2 u2 2 c2"},
         {"refilledAmongOthers", "local o, n = open(1), 0 own.drop(o) o, n = @, 4 say(n)", "o1 c1 o2 4 c2"},
         {"returned", "local function g(): affine(H, close) return @ end say(use(g()))", "o2 u2 2 c2"},
-        {"field", "local p = Pair(a = open(1), b = @) say('after')", "o1 o2 after c2 c1"},
+        {"field", "local p = Pair(a = open(1), b = @) say(\"after\")", "o1 o2 after c2 c1"},
         {"constructor", "local b = Box(@, 5) say(b.n)", "o2 5 b5 c2"}
     }
     local cases = {}
@@ -724,7 +724,7 @@ function M.aConstructorStoresAnOwnerOnce()
 
     local refused = {
         {"for", built("for i = 1, 2 do self.a = open(i) end", "?")},
-        {"forRaises", built("for i = 1, 2 do self.a = open(i) end error('l', 0)", "?")},
+        {"forRaises", built("for i = 1, 2 do self.a = open(i) end error(\"l\", 0)", "?")},
         {"forIn", built("for i in pairs({1, 2}) do self.a = open(i) end", "?")},
         {"while", built("while use(H(1)) == 1 do self.a = open(1) end", "?")},
         {"repeat", built("local i: integer = 0 repeat i += 1 self.a = open(i) until i >= 2")},
@@ -754,13 +754,13 @@ function M.aConstructorStoresAnOwnerOnce()
             "local record D a: affine(H, close)? constructor(self): affine(D, D.fin)"
             .. " for i = 1, 5 do if i == 2 then self.a = open(i) break end end end"
             .. " function fin(takes self): nil if self.a ~= nil then close(self.a) end end end"
-            .. " local d = D() say('after')",
+            .. " local d = D() say(\"after\")",
             "o2 after c2"
         },
         {
             "leavesOnceStoredThenRaises",
             "local record D a: affine(H, close)? constructor(self): affine(D, D.fin)"
-            .. " while true do self.a = open(1) break end fail('x') end"
+            .. " while true do self.a = open(1) break end fail(\"x\") end"
             .. " function fin(takes self): nil if self.a ~= nil then close(self.a) end end end "
             .. raising,
             "o1 c1 false x"
@@ -770,7 +770,7 @@ function M.aConstructorStoresAnOwnerOnce()
             "local record D a: affine(H, close) constructor(self): affine(D, D.fin)"
             .. " local i: integer = 0 ::again:: i += 1 if i < 3 then goto again end self.a = open(i) end"
             .. " function fin(takes self): nil close(self.a) end end"
-            .. " local d = D() say('after')",
+            .. " local d = D() say(\"after\")",
             "o3 after c3"
         }
     })
@@ -780,23 +780,25 @@ end
 -- raised before that has to stop there: it holds nothing any more.
 function M.anErrorPassesAGenericFunctionThatHandedOn()
     local both = "local function both<A..., R...>(n: integer, f: function(A...): R..., ...: A...): R..."
-        .. " if n < 0 then fail('g') end return f(...) end "
-    local bad = "local function bad(n: integer): integer if n > 0 then fail('bad') end return 4 end "
-    local at = "local function at(n: integer): integer error('at', n) return 1 end "
+        .. " if n < 0 then fail(\"g\") end return f(...) end "
+    local bad = "local function bad(n: integer): integer if n > 0 then fail(\"bad\") end return 4 end "
+    local at = "local function at(n: integer): integer error(\"at\", n) return 1 end "
     closeOnce({
         {"raises", both .. bad .. "say(pcall(function(): any local r = both(1, bad, 3) return r end))", "false bad"},
-        {"uncaught", both .. bad .. "both(1, bad, 3) say('after')", " raised"},
+        {"uncaught", both .. bad .. "both(1, bad, 3) say(\"after\")", " raised"},
         {"answers", both .. bad .. "say(both(1, bad, 0))", "4"},
         {
             "handled",
-            both .. bad .. "say(xpcall(function(): any local r = both(1, bad, 3) say('after') return r end, handler))",
+            both
+            .. bad
+            .. "say(xpcall(function(): any local r = both(1, bad, 3) say(\"after\") return r end, handler))",
             "h false handled bad"
         },
         {
             "holding",
             both
             .. bad
-            .. "say(pcall(function(): any local o = open(9) local r = both(1, bad, 3) say('after') return r end))",
+            .. "say(pcall(function(): any local o = open(9) local r = both(1, bad, 3) say(\"after\") return r end))",
             "o9 c9 false bad"
         },
         -- Such a call is a tail call: level 2 is the function around it.
@@ -806,7 +808,7 @@ function M.anErrorPassesAGenericFunctionThatHandedOn()
             .. at
             .. "local _, one = pcall(function(): any local r = both(1, at, 1) return r end)"
             .. " local _, two = pcall(function(): any\nlocal r = both(1, at, 2)\nreturn r end)"
-            .. " local a, b = tostring(one):match(':(%d+):'), tostring(two):match(':(%d+):')"
+            .. " local a, b = tostring(one):match(\":(%d+):\"), tostring(two):match(\":(%d+):\")"
             .. " say((tonumber(b) or 0) - (tonumber(a) or 0))",
             "1"
         },
@@ -815,14 +817,14 @@ function M.anErrorPassesAGenericFunctionThatHandedOn()
             both
             .. "local function deep(n: integer): integer if n == 0 then return 7 end return both(1, deep, n - 1) end"
             .. " local ok, why = pcall(deep, 1000000)"
-            .. " say(ok, tostring(why):match('stack overflow')) say(deep(50))",
+            .. " say(ok, tostring(why):match(\"stack overflow\")) say(deep(50))",
             "false stack overflow 7"
         },
         {
             "closed",
             both
             .. "local co = coroutine.create(function(): any local o = open(1)"
-            .. " local r = both(1, coroutine.yield as any, 6) say('after') return r end)"
+            .. " local r = both(1, coroutine.yield as any, 6) say(\"after\") return r end)"
             .. " say(coroutine.resume(co)) say(coroutine.close(co)) say(coroutine.status(co))",
             "o1 true 6 c1 true dead"
         },
@@ -848,7 +850,7 @@ function M.anErrorPassesAGenericFunctionThatHandedOn()
             "asserts",
             "local function sure<A...>(...: A...): A... return assert(...) end"
             .. " say((pcall(function(): any local a, b = sure(false, open(1)) return 1 end)))"
-            .. " do local a, b = sure(true, open(2)) say('mid') end",
+            .. " do local a, b = sure(true, open(2)) say(\"mid\") end",
             "o1 c1 false o2 mid c2"
         },
         -- What it called first may be such a function too, before a fault.

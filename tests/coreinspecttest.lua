@@ -214,7 +214,10 @@ function M.aBrokenFileIsRefusedWithItsReason()
     test.eq(problem.stage, "check")
     assert(problem.message:find("broken.nupp:", 1, true), "the refusal names the file: " .. problem.message)
 
-    local typed, mistyped = inspected({["typed.nupp"] = "local value: integer = 'text'\nreturn value\n"}, "typed.nupp")
+    local typed, mistyped = inspected(
+        {["typed.nupp"] = "local value: integer = \"text\"\nreturn value\n"},
+        "typed.nupp"
+    )
     test.eq(typed, nil)
     test.eq(mistyped.stage, "check")
     assert(mistyped.message:find("typed.nupp:1:", 1, true), "a type error names its line: " .. mistyped.message)
@@ -227,7 +230,11 @@ function M.aMissingFileIsRefusedAsUnread()
 end
 
 function M.unsavedBufferTextIsWhatGetsListed()
-    local result, problem = inspected({["unsaved.nupp"] = "return 'onDisk'\n"}, "unsaved.nupp", "return 'inBuffer'\n")
+    local result, problem = inspected(
+        {["unsaved.nupp"] = "return \"onDisk\"\n"},
+        "unsaved.nupp",
+        "return \"inBuffer\"\n"
+    )
     assert(result, problem and problem.message)
     assert(result.image:find("inBuffer", 1, true), "the buffer's text is what was lowered")
     assert(not result.image:find("onDisk", 1, true), "the file on disk is not")

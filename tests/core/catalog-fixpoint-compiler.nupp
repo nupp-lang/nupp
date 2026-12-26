@@ -51,7 +51,7 @@ elseif given[1] == "--check" then
 else
     if given[1] == "--vm" then
         table.remove(given, 1)
-        os.execute('"$NUPP_VM_BINARY" exec "$NUPP_VM_CLI_IMAGE" nupp.tools.vm.root --help')
+        os.execute("\"$NUPP_VM_BINARY\" exec \"$NUPP_VM_CLI_IMAGE\" nupp.tools.vm.root --help")
     end
     local output, compiler = given[1], given[2]
     assert(output ~= nil and compiler ~= nil, "usage: fixpoint-compiler OUTPUT COMPILER SOURCE...")

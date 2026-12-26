@@ -131,7 +131,7 @@ local function bindingExpression(kernel: any): string
     end
 
     return (
-        'require("nupp.gpu.internal").generated(%s,%q,%s,%s,%d,%d,%d,{%s})'
+        "require(\"nupp.gpu.internal\").generated(%s,%q,%s,%s,%d,%d,%d,{%s})"
     ):format(
         shaderLiteral(kernel.wgsl),
         kernel.entrypoint,

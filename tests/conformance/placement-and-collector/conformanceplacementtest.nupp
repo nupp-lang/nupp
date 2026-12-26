@@ -7,6 +7,7 @@ local conformance = require("tests.helpers.conformance")
 
 local INTERPRETER = {pending = "core-interpreter"}
 local COLLECTOR = {pending = "collector-and-barrier"}
+local REGIONS = {pending = "regions"}
 
 local NO_ESCAPE = [[
 local record Pair
@@ -51,6 +52,30 @@ return keep
         test(counts["NEW.GC"] == 1, "the escaping pair is on the collected heap")
     end,
     INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#regions",
+    "a collected record cannot keep a region's value",
+    function(): nil
+        local program = [[
+local record Level
+    name: string
+end
+local record Kept
+    level: Level?
+end
+local function build(name: string): Level
+    return Level(name = name)
+end
+local kept = Kept(level = nil)
+local region = Region.create("one", build)
+kept.level = %s
+return kept
+]]
+        conformance.refuses(program:format("build(\"two\")"), program:format("region.root"))
+    end,
+    REGIONS
 )
 
 conformance.case(

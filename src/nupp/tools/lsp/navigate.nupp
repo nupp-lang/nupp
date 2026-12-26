@@ -13,7 +13,6 @@ found and asked.
 ]]
 module nupp.tools.lsp.navigate
 
-local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local T = require("nupp.compiler.types")
 local text = require("nupp.tools.lsp.text")
@@ -27,7 +26,7 @@ local tokenRange, readFile = text.tokenRange, text.readFile
 local findDeclaration, tokenAt = tree.findDeclaration, tree.tokenAt
 local symbolKey, memberOccurrences = tree.symbolKey, tree.memberOccurrences
 local moduleMemberAt, documentationAt = tree.moduleMemberAt, tree.documentationAt
-local fromTrivia, functionSignature = tree.fromTrivia, tree.functionSignature
+local fromTrivia = tree.fromTrivia
 local documentationOf = tree.documentationOf
 local membersOf = complete.membersOf
 
@@ -84,8 +83,9 @@ export type Api = {
 
     referencesFor: function(def: any, includeDeclaration: boolean?): {any},
 
-    --- The `function m.f` declaring a member, with the file it is in.
-    memberDeclaration: function(moduleName: string, memberName: string): (any, lexer.Token?, cst.FuncStmt?),
+    --- The `function m.f` declaring a member: the file it is in, its name token and its
+    --- declaration line.
+    memberDeclaration: function(moduleName: string, memberName: string): (any, lexer.Token?, string?),
 
     memberAt: function(doc: any, offset: integer?): tree.MemberRef?,
 
@@ -112,7 +112,7 @@ export function install(s: Session): Api
         if entry and entry.source == source then
             return entry.tokens
         end
-        local tokens = lexer.lex(source)
+        local tokens = lexer.lex(source, filename)
         s.lexed[filename] = {source = source, tokens = tokens}
 
         return tokens
@@ -365,8 +365,8 @@ export function install(s: Session): Api
             return nil
         end
         for _, hit in ipairs(memberOccurrences(result, moduleName, memberName)) do
-            if hit.stat then
-                return path, hit.token, hit.stat
+            if hit.signature then
+                return path, hit.token, hit.signature
             end
         end
 
@@ -410,7 +410,7 @@ export function install(s: Session): Api
             local hits = memberOccurrences(entry.result, member.moduleName, member.name)
             for _, hit in ipairs(hits) do
                 local key = entry.uri .. ":" .. tostring(hit.token.offset)
-                if (includeDeclaration or not hit.stat) and not seen[key] then
+                if (includeDeclaration or not hit.signature) and not seen[key] then
                     seen[key] = true
                     locations[#locations + 1] = {uri = entry.uri, range = tokenRange(entry.source, hit.token),}
                 end
@@ -452,11 +452,11 @@ export function install(s: Session): Api
     end
 
     local function memberHover(member)
-        local path, tok, stat = memberDeclaration(member.moduleName, member.name)
+        local path, tok, signature = memberDeclaration(member.moduleName, member.name)
         if not path then
             return nil
         end
-        local value = "```nupp\n" .. functionSignature(stat) .. "\n```"
+        local value = "```nupp\n" .. (signature as string) .. "\n```"
         local docs = memberDocumentation(path, tok)
         if docs then
             value = value .. "\n\n" .. docs

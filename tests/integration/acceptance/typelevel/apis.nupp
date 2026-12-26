@@ -36,10 +36,10 @@ local onName: function(value: string): nil = events.nameChanged
 local onAge: function(value: integer): nil = events.ageChanged
 local element: DeepElement({{{integer}}}) = 42
 
-local function handleRoute(params: RouteParameters('users/:user/posts/:post')): string
+local function handleRoute(params: RouteParameters("users/:user/posts/:post")): string
     local user: string = params.user
     local post: string = params.post
     return user .. ":" .. post
 end
 
-print(onName, onAge, element, handleRoute({user = '42', post = '7',}))
+print(onName, onAge, element, handleRoute({user = "42", post = "7",}))

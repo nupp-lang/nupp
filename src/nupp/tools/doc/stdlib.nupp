@@ -345,7 +345,7 @@ export function indexParts(document: Page): {IndexPart}
         local items = isFunction and functions or globals
         local links = isFunction and functionLinks or globalLinks
         if owner then
-            links[#links + 1] = '<a id="' .. item.path .. '"></a>'
+            links[#links + 1] = "<a id=\"" .. item.path .. "\"></a>"
             links[
                 #links + 1
             ] = "- [`" .. item.name .. "`](" .. prefix .. urlsMod.moduleFile(owner) .. "#" .. item.path .. ")"

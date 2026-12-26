@@ -1,0 +1,451 @@
+-- The browser host's GPU resources, effect dispatch, responses and
+-- suspension sources: cancelled and malformed work is released or refused.
+local testAssert = require("assert")
+local loader: any = require
+
+local M = {}
+
+function M.browserGpuValidatesHostHandlesAndReleasesContextResources(): nil
+    local returned: any = {}
+    local host: any = {
+        await = function(_: any, effect: any)
+            if effect.operation == "runtime-open" then
+                return {driver = "webgpu"}
+            end
+            return returned
+        end,
+    }
+    local browser = loader("helpers.providerstate").browserGpu(host)
+    local context = browser.open()
+    local element = loader("nupp.runtime.standardtable").Array.uint32
+    for _, malformed in ipairs({false, {}, {buffer = 0}, {buffer = 1.5}, {buffer = 4294967296}} as any) do
+        returned = malformed
+        local ok, problem = pcall(context.buffer, context, element, 1)
+        assert(
+            not ok and tostring(problem):find("invalid buffer handle", 1, true),
+            "malformed browser GPU handle must fail at creation: " .. tostring(problem)
+        )
+    end
+    returned = {buffer = 4294967295}
+    local buffer = context:buffer(element, 1)
+    assert(buffer._handle == 4294967295)
+    local duplicateBuffer, duplicateBufferProblem = pcall(context.buffer, context, element, 1)
+    assert(
+        not duplicateBuffer and tostring(duplicateBufferProblem):find("duplicate buffer handle", 1, true),
+        tostring(duplicateBufferProblem)
+    )
+
+    -- A fractional count is refused: by the library's own check under LuaJIT, and
+    -- on the VM already where a dynamic caller hands it to an integer parameter.
+    local function fractionalRefused(problem: any, own: any)
+        problem = tostring(problem)
+        return problem:find(own, 1, true) ~= nil or problem:find("expected an exact integer", 1, true) ~= nil
+    end
+
+    local fractionalBuffer, fractionalBufferProblem = pcall(context.buffer, context, element, 1.5)
+    assert(
+        not fractionalBuffer and fractionalRefused(fractionalBufferProblem, "portable limit"),
+        tostring(fractionalBufferProblem)
+    )
+    returned = {buffer = 7}
+    local releasedBuffer = context:buffer(element, 1)
+    releasedBuffer:close()
+    local destroyed = host.requests[#host.requests].payload
+    assert(destroyed.operation == "runtime-destroy-buffer" and destroyed.buffer == 7, "closing queues its destruction")
+    assert(releasedBuffer._state.released, "a closed buffer is unavailable")
+    for _, malformed in ipairs({false, {}, {kernel = 0}, {kernel = 1.5}, {kernel = 4294967296}} as any) do
+        returned = malformed
+        local ok, problem = pcall(
+            context.compilegenerated,
+            context,
+            {wgsl = "shader", entrypoint = "main"},
+            0,
+            1,
+            12,
+            1
+        )
+        assert(
+            not ok and tostring(problem):find("invalid kernel handle", 1, true),
+            "malformed browser GPU handle must fail at compilation: " .. tostring(problem)
+        )
+    end
+    returned = {kernel = 4294967295}
+    local kernel = context:compilegenerated({wgsl = "shader", entrypoint = "main"}, 0, 1, 12, 1)
+    assert(kernel._handle == 4294967295)
+    local duplicateKernel, duplicateKernelProblem = pcall(
+        context.compilegenerated,
+        context,
+        {wgsl = "shader", entrypoint = "main"},
+        0,
+        1,
+        12,
+        1
+    )
+    assert(
+        not duplicateKernel and tostring(duplicateKernelProblem):find("duplicate kernel handle", 1, true),
+        tostring(duplicateKernelProblem)
+    )
+    local fractionalDispatch, fractionalDispatchProblem = pcall(context.bindkernel, context, kernel, 1.5)
+    assert(
+        not fractionalDispatch and fractionalRefused(fractionalDispatchProblem, "dispatch count"),
+        tostring(fractionalDispatchProblem)
+    )
+    returned = {kernel = 8}
+    local releasedKernel = context:compilegenerated({wgsl = "shader", entrypoint = "main"}, 0, 1, 12, 1)
+    releasedKernel:close()
+    context:close()
+    assert(host.closed.kind == "gpu")
+    assert(host.closed.payload.operation == "runtime-close")
+    assert(host.closed.payload.buffers[1] == buffer._handle)
+    assert(host.closed.payload.kernels[1] == kernel._handle)
+    assert(#host.closed.payload.buffers == 1)
+    assert(#host.closed.payload.kernels == 1)
+end
+
+function M.browserGpuProtectsCancelledResourcesAndTransferLeases(): nil
+    for _, malformed in ipairs({false, {}, {driver = "other"}} as any) do
+        local browser = loader("helpers.providerstate").browserGpu({
+            await = function()
+                return malformed
+            end,
+        })
+        local ok, problem = pcall(browser.open)
+        assert(not ok and tostring(problem):find("invalid open response", 1, true), tostring(problem))
+    end
+
+    local cancelledHost: any = {
+        await = function(_: any, effect: any, discard: any)
+            if effect.operation == "runtime-open" then
+                return {driver = "webgpu"}
+            elseif effect.operation == "runtime-create-buffer" then
+                discard({ok = true, value = {buffer = 41}})
+                error("cancelled buffer", 0)
+            elseif effect.operation == "runtime-compile" then
+                discard({ok = true, value = {kernel = 42}})
+                error("cancelled kernel", 0)
+            end
+        end,
+    }
+    local cancelledBrowser = loader("helpers.providerstate").browserGpu(cancelledHost)
+    local cancelledContext = cancelledBrowser.open()
+    local element = loader("nupp.runtime.standardtable").Array.uint32
+    local buffered, bufferProblem = pcall(cancelledContext.buffer, cancelledContext, element, 1)
+    assert(not buffered and bufferProblem == "cancelled buffer", tostring(bufferProblem))
+    local compiled, kernelProblem = pcall(
+        cancelledContext.compilegenerated,
+        cancelledContext,
+        {wgsl = "shader", entrypoint = "main"},
+        0,
+        1,
+        12,
+        1
+    )
+    assert(not compiled and kernelProblem == "cancelled kernel", tostring(kernelProblem))
+    testAssert.eq(cancelledHost.requests[1].payload.operation, "runtime-destroy-buffer")
+    testAssert.eq(cancelledHost.requests[1].payload.buffer, 41)
+    testAssert.eq(cancelledHost.requests[2].payload.operation, "runtime-destroy-kernel")
+    testAssert.eq(cancelledHost.requests[2].payload.kernel, 42)
+    cancelledContext:close()
+
+    local nextBuffer, nextKernel = 0, 0
+    local failure
+    local host: any = {
+        await = function(_: any, effect: any, discard: any)
+            if failure == effect.operation then
+                error("fixture " .. failure, 0)
+            end
+            if effect.operation == "runtime-open" then
+                return {driver = "webgpu"}
+            elseif effect.operation == "runtime-create-buffer" then
+                nextBuffer += 1
+                return {buffer = nextBuffer}
+            elseif effect.operation == "runtime-compile" then
+                nextKernel += 1
+                return {kernel = nextKernel}
+            end
+
+            return nil
+        end,
+    }
+    local leases, nextLease = {}, 0
+    local memory: any = {
+        lease = function()
+            nextLease += 1
+            leases[nextLease] = true
+            return nextLease
+        end,
+        releaseLease = function(id: any)
+            leases[id] = nil
+        end,
+    }
+    local browser = loader("helpers.providerstate").browserGpu(host, memory)
+    local context = browser.open()
+    element = loader("nupp.runtime.standardtable").Array.uint32
+    local input = context:buffer(element, 1)
+    local output = context:buffer(element, 1)
+    local source = loader("nupp.runtime.standardtable").Array.scalar(element, 1)
+    local seed = source:write()
+    seed:set(1, 7)
+    local destination = loader("nupp.runtime.standardtable").Array.scalar(element, 1)
+
+    failure = "runtime-upload"
+    local uploaded, uploadProblem = pcall(context.upload, context, input, source:read())
+    assert(not uploaded and uploadProblem == "fixture runtime-upload", tostring(uploadProblem))
+    assert(next(leases) == nil, "a failed upload must release its transfer lease")
+
+    failure = "runtime-read-download"
+    local downloaded, downloadProblem = pcall(context.readdownloaded, context, output, destination:write())
+    assert(not downloaded and downloadProblem == "fixture runtime-read-download", tostring(downloadProblem))
+    assert(next(leases) == nil, "a failed download must release its transfer lease")
+
+    failure = nil
+    local kernel = context:compilegenerated({wgsl = "shader", entrypoint = "main"}, 1, 1, 20, 1)
+    local binding = context:bindkernel(kernel, 1)
+    binding:setread(0, input, true)
+    binding:setwrite(0, output, true)
+    failure = "runtime-dispatch"
+    local dispatched, dispatchProblem = pcall(binding.dispatchwords, binding, {})
+    assert(not dispatched and dispatchProblem == "fixture runtime-dispatch", tostring(dispatchProblem))
+    assert(next(leases) == nil, "a failed dispatch must release its transfer lease")
+
+    -- Closing a child queues its destruction without waiting on the host, so a
+    -- failing host cannot leave the child half-released or the close suspended.
+    failure = "runtime-destroy-buffer"
+    input:close()
+    assert(input._state.released, "a closed buffer is unavailable")
+    for _, handle in ipairs(context._buffers) do
+        assert(handle ~= input._handle, "a closed buffer leaves context cleanup")
+    end
+
+    failure = "runtime-destroy-kernel"
+    kernel:close()
+    assert(kernel._released, "a closed kernel is unavailable")
+    for _, handle in ipairs(context._kernels) do
+        assert(handle ~= kernel._handle, "a closed kernel leaves context cleanup")
+    end
+    local queued: any = {}
+    for _, request in ipairs(host.requests) do
+        queued[request.payload.operation] = request.payload
+    end
+    testAssert.eq(queued["runtime-destroy-buffer"].buffer, input._handle)
+    testAssert.eq(queued["runtime-destroy-kernel"].kernel, kernel._handle)
+    failure = nil
+    context:close()
+end
+
+function M.browserEffectsHandCancelledResourcesToTheirDiscard(): nil
+    local effects = loader("nupp.runtime.browser.effects")
+    local json = loader("nupp.runtime.provider.lunajson")
+    local resumed, discarded = false, nil
+    local shipped = coroutine.create(function()
+        effects.park("browser file operation")
+    end)
+    local cancel = effects.request(
+        "files",
+        {operation = "open"},
+        function()
+            resumed = true
+        end,
+        function(response: any)
+            discarded = response.value.handle
+        end
+    )
+    local ok, encoded = coroutine.resume(shipped)
+    assert(ok, encoded)
+    local batch = json.decode(encoded)
+    testAssert.eq(#batch.requests, 1, "the park ships the queued request")
+    -- Cancelled after it shipped: the host opened the file whatever this side
+    -- decided, so the handle has to reach the discard or it leaks.
+    cancel()
+    assert(
+        coroutine.resume(
+            shipped,
+            json.encode({
+                responses = {{id = batch.requests[1].id, ok = true, value = {handle = 7}}}
+            })
+        )
+    )
+    assert(not resumed, "a cancelled request must not resume its waiter")
+    testAssert.eq(discarded, 7, "a cancelled request still hears about the resource it was handed")
+end
+
+function M.browserEffectsDropCancelledRequestsBeforeTheyShip(): nil
+    local effects = loader("nupp.runtime.browser.effects")
+    local json = loader("nupp.runtime.provider.lunajson")
+    local discarded = false
+    local cancel = effects.request(
+        "files",
+        {operation = "open"},
+        function()
+        end,
+        function()
+            discarded = true
+        end
+    )
+    cancel()
+    local shipped = coroutine.create(function()
+        effects.park("browser file operation")
+    end)
+    local ok, encoded = coroutine.resume(shipped)
+    assert(ok, encoded)
+    testAssert.eq(json.decode(encoded).kind, "poll", "a request cancelled before it ships never happens")
+    assert(coroutine.resume(shipped, json.encode({responses = json.asarray({})})))
+    assert(not discarded, "nothing was opened, so nothing is discarded")
+end
+
+function M.browserEffectsRejectMalformedResponsesBeforeDispatch(): nil
+    local effects = loader("nupp.runtime.browser.effects")
+    local json = loader("nupp.runtime.provider.lunajson")
+    for _, malformed in ipairs(
+        {
+            "{",
+            json.encode(7),
+            json.encode(json.asarray({})),
+            json.encode({
+                cancelled = "yes"
+            }),
+            json.encode({
+                responses = "not-an-array"
+            }),
+            json.encode({
+                responses = {}
+            }),
+            json.encode({
+                responses = {{id = 1.5}}
+            }),
+        } as any
+    ) do
+        local resumed = false
+        local cancel = effects.request("test", {}, function()
+            resumed = true
+        end)
+        local parked = coroutine.create(function()
+            effects.park("malformed browser response")
+        end)
+        local ok, encoded = coroutine.resume(parked)
+        assert(ok, encoded)
+        assert(json.decode(encoded).kind == "effects")
+        local completed, problem = coroutine.resume(parked, malformed)
+        assert(not completed)
+        assert(tostring(problem):find("invalid effect response", 1, true), tostring(problem))
+        assert(not resumed, "a malformed batch must not dispatch any response")
+        cancel()
+    end
+end
+
+function M.browserEffectsFinishDispatchBeforeRaisingACallbackFailure(): nil
+    local effects = loader("nupp.runtime.browser.effects")
+    local json = loader("nupp.runtime.provider.lunajson")
+    local failure: any = {}
+    local second = false
+    effects.request("test", {}, function()
+        error(failure, 0)
+    end)
+    effects.request("test", {}, function()
+        second = true
+    end)
+    local parked = coroutine.create(function()
+        effects.park("callback failure")
+    end)
+    local ok, encoded = coroutine.resume(parked)
+    assert(ok, encoded)
+    local batch = json.decode(encoded)
+    local completed, problem = coroutine.resume(
+        parked,
+        json.encode({
+            responses = {{id = batch.requests[1].id}, {id = batch.requests[2].id}}
+        })
+    )
+    assert(not completed and problem == failure, "callback error identity must survive dispatch")
+    assert(second, "one failed callback must not strand later responses in its batch")
+end
+
+function M.browserResponsesValidateHostEnvelopes(): nil
+    local name = "nupp.runtime.browser.response"
+    local answer, receivedDiscard
+    local response = loader("helpers.providerstate").instance({[name] = true}, {
+        ["nupp.runtime.browser.effects"] = {
+            request = function(kind: any, payload: any, resume: any, discard: any)
+                assert(kind == "test" and payload.operation == "read")
+                receivedDiscard = discard
+                resume(answer)
+
+                return function()
+                end
+            end,
+        },
+        ["nupp.suspension"] = {
+            suspend = function(_: any, subscribe: any)
+                local value
+                subscribe(function(result: any)
+                    value = result
+                end)
+
+                return value
+            end,
+        },
+    })(name)
+
+    local value: any = {}
+    answer = {ok = true, value = value}
+    local discard = function()
+    end
+    assert(
+        response.await("test", {operation = "read"}, discard) == value,
+        "a successful response preserves value identity"
+    )
+    assert(receivedDiscard == discard, "response waits preserve late-response cleanup")
+
+    answer = {ok = false, error = "refused"}
+    local succeeded, failure = pcall(response.await, "test", {operation = "read"})
+    assert(not succeeded and tostring(failure):find("browser test failed: refused", 1, true), tostring(failure))
+
+    for _, malformed in ipairs({7, {}, {ok = "yes"}, {ok = false}, {ok = false, error = 7}} as any) do
+        answer = malformed
+        local accepted, problem = pcall(response.await, "test", {operation = "read"})
+        assert(not accepted and tostring(problem):find("invalid", 1, true), tostring(problem))
+    end
+end
+
+function M.browserSuspensionReleasesOnlySubscriptionOwnedSources(): nil
+    local name = "nupp.runtime.browser.suspension"
+    local provider = loader("helpers.providerstate").instance({[name] = true}, {
+        ["nupp.runtime.browser.effects"] = {
+            park = function()
+                error("an immediate subscription must not park")
+            end,
+        },
+    })(name)
+    local ownedPolls, borrowedPolls = 0, 0
+    local borrowed = provider.source("borrowed", 2, function()
+        borrowedPolls += 1
+        return 0
+    end)
+
+    local value = provider.suspend("ready", function(resume: any, context: any)
+        context:source("owned", 1, function()
+            ownedPolls += 1
+            return 0
+        end)
+        context:uses(borrowed)
+        resume(7)
+    end)
+    assert(value == 7, "the synchronous subscription lost its value")
+    assert(provider.poll() == 0, "the borrowed source reports no progress")
+    assert(ownedPolls == 0, "a completed subscription retained its owned source")
+    assert(borrowedPolls == 1, "completion released a source the subscription only used")
+
+    local completed = pcall(provider.suspend, "failed subscription", function(_: any, context: any)
+        context:source("failed", 1, function()
+            ownedPolls += 1
+            return 0
+        end)
+        error("subscription failed")
+    end)
+    assert(not completed, "the failed subscription returned")
+    provider.poll()
+    assert(ownedPolls == 0, "a failed subscription retained its owned source")
+    borrowed:release()
+end
+
+return M

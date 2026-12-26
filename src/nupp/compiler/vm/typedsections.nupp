@@ -23,7 +23,7 @@ end
 
 --- One entry of a function's typed pool.
 export record Entry
-    kind: 'type'
+    kind: "type"
     type: RecordType
 end
 

@@ -24,14 +24,14 @@ if pcall(original, "ffi") then
         return original(name)
     end
     local ok, result = pcall(function(): nil
-        assert2(codec:decode(text, '{"value":"portable"}').value == "portable")
+        assert2(codec:decode(text, "{\"value\":\"portable\"}").value == "portable")
         local accepted, problem = pcall(codec.decode, codec, wide, "invalid input")
         assert2(not accepted and tostring(problem):find("no exact 64-bit carrier", 1, true))
     end)
     _G.require = original
     assert2(ok, tostring(result))
 end
-assert2(codec:decode(text, '{"value":"portable"}').value == "portable")
+assert2(codec:decode(text, "{\"value\":\"portable\"}").value == "portable")
 assert2(not pcall(codec.decode, codec, wide, "invalid input"))
 
 local record Owned is own.Closeable
@@ -43,4 +43,4 @@ end
 -- ordinary copyable result. The descriptor retains the semantic capability.
 local erased = Owned as Type<unknown>
 local owning = declarations.binding(erased)
-assert2(not pcall(json.decode, owning, '{"value":"owned"}'))
+assert2(not pcall(json.decode, owning, "{\"value\":\"owned\"}"))

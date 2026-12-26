@@ -27,8 +27,9 @@ See `docs/learn/runtime/concurrency/suspension.md`.
 ]]
 module nupp.compiler.check.nosuspend
 
-local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 local T = require("nupp.compiler.types")
 
 --- How deep a chain a diagnostic will describe before it stops naming links. A caller
@@ -212,23 +213,40 @@ export function install(c: state.Checker): Ops
     -- call that also suspends, resolved the same way the verdict resolves one: a
     -- summary records that a body yields, not which of its callees made it yield, so
     -- the edge has to be re-found rather than read off.
+    local view = c.view
+    local field, isToken = syntaxview.field, syntaxview.isToken
+
+    -- Whether `node` is a call in any of its spellings.
+    local function isCall(node: any): boolean
+        return F.Call.is(view, node) or F.SafeCall.is(view, node) or F.MethodCall.is(view, node)
+    end
+
+    -- Whether `node` starts a function of its own.
+    local function isFunction(node: any): boolean
+        return F.FuncExpr.is(view, node)
+            or F.Shortfn.is(view, node)
+            or F.LocalFuncStmt.is(view, node)
+            or F.FuncStmt.is(view, node)
+    end
+
     local function firstSuspendingCall(queries, body, flag)
         local found = nil
 
         local function walk(node)
-            if not node or found or cst.isToken(node) then
+            if not node or found or isToken(node) then
                 return
             end
-            local kind = node.kind
-            if kind == "call" or kind == "safeCall" or kind == "methodCall" then
+            if isCall(node) then
                 local reached = queries.callee and queries.callee(node) or nil
                 if reached and reached.summary and reached.summary[flag] then
                     found = {info = reached, at = node}
                     return
                 end
             end
-            for _, child in ipairs(node) do
-                walk(child)
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if not syntaxview.isToken(child) then
+                    walk(child)
+                end
             end
         end
 
@@ -248,8 +266,8 @@ export function install(c: state.Checker): Ops
             if not step then
                 break
             end
-            local callee = step.at.obj
-            local token = callee and (callee.token or callee.name) or nil
+            local callee = field(view, step.at, "obj")
+            local token = callee and (field(view, callee, "token") or field(view, callee, "name")) or nil
             if token then
                 related[
                     #related + 1
@@ -270,7 +288,7 @@ export function install(c: state.Checker): Ops
     -- Every call written inside a body, so a callback's region can be judged without
     -- the walk having had to know it was one.
     local function callsWithin(body: any, into: {any}, seen: {[any]: boolean}?)
-        if not body or cst.isToken(body) then
+        if not body or isToken(body) then
             return
         end
         seen = seen or {}
@@ -278,17 +296,16 @@ export function install(c: state.Checker): Ops
             return
         end
         seen[body] = true
-        local kind = body.kind
-        if kind == "funcExpr" or kind == "shortfn" or kind == "localFuncStmt" or kind == "funcStmt" then
+        if isFunction(body) then
             return
         end
-        if kind == "call" or kind == "safeCall" or kind == "methodCall" then
+        if isCall(body) then
             into[#into + 1] = body
         end
-        for _, child in ipairs(body.stats or {}) do
+        for _, child in ipairs(field(view, body, "stats") or {}) do
             callsWithin(child, into, seen)
         end
-        for _, child in ipairs(body) do
+        for _, child in ipairs(syntaxview.items(view, body)) do
             callsWithin(child, into, seen)
         end
     end
@@ -336,11 +353,10 @@ export function install(c: state.Checker): Ops
     -- at the statement that bound it and an explicit `drop` at the call. Nested
     -- functions run at a time the region does not cover.
     local function dischargedWithin(body: any, into: {any})
-        if not body or cst.isToken(body) then
+        if not body or isToken(body) then
             return
         end
-        local kind = body.kind
-        if kind == "funcExpr" or kind == "shortfn" or kind == "localFuncStmt" or kind == "funcStmt" then
+        if isFunction(body) then
             return
         end
         for _, owner in ipairs(body.automaticOwners or {}) do
@@ -353,10 +369,10 @@ export function install(c: state.Checker): Ops
                 into[#into + 1] = {cleanup = cleanup, at = body, ownerType = body.ownerType}
             end
         end
-        for _, child in ipairs(body.stats or {}) do
+        for _, child in ipairs(field(view, body, "stats") or {}) do
             dischargedWithin(child, into)
         end
-        for _, child in ipairs(body) do
+        for _, child in ipairs(syntaxview.items(view, body)) do
             dischargedWithin(child, into)
         end
     end
@@ -392,8 +408,8 @@ export function install(c: state.Checker): Ops
             if not call.rawYield then
                 local info = queries and queries.callee and queries.callee(call) or nil
                 if info and info.summary and info.summary.rawYields and not info.external then
-                    local callee = call.obj
-                    local token = callee and (callee.token or callee.name) or nil
+                    local callee = field(view, call, "obj")
+                    local token = callee and (field(view, callee, "token") or field(view, callee, "name")) or nil
                     c.diag(
                         "NUPP2603",
                         callee or call,
@@ -431,11 +447,12 @@ export function install(c: state.Checker): Ops
         end
         for _, candidate in ipairs(candidates) do
             local call = candidate.call
-            local callee = call.obj
-            local token = callee and (callee.token or callee.name) or nil
+            local callee = field(view, call, "obj")
+            local token = callee and (field(view, callee, "token") or field(view, callee, "name")) or nil
             if candidate.iterator then
-                local header = call.exprs and call.exprs[1] or nil
-                token = header and cst.firstToken(header) or nil
+                local exprs = field(view, call, "exprs")
+                local header = exprs and exprs[1] or nil
+                token = header and syntaxview.firstToken(view, header) or nil
             end
             local info = queries and queries.callee and queries.callee(call) or nil
             local mayYield, why = nil, nil

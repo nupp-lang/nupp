@@ -1,7 +1,7 @@
 module jobs
 
 local ffi = require("ffi")
-ffi.cdef[[int usleep(unsigned int usec);]]
+ffi.cdef([[int usleep(unsigned int usec);]])
 
 export function identity(value: integer): integer
     return value

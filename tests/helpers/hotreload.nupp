@@ -1,0 +1,203 @@
+--[[
+Hot-reload cases' projects, sessions and watching runs. A case wrapped by
+`guard` closes the watching runs it opened, leaves the project it entered,
+restores the core compiler's environment and removes the projects it made.
+]]
+module tests.helpers.hotreload
+
+local loader: any = require
+local testAssert = require("assert")
+local fs: any = loader("nupp.compiler.fs")
+local hotSession: any = loader("nupp.tools.hotsession")
+local compiler: any = loader("nupp.compiler.vm.corechunk")
+
+export function makeDirectory(path: any): nil
+    if path == "" or fs.exists(path) then
+        return
+    end
+    makeDirectory(path:match("^(.*)/[^/]*$") or "")
+    assert(fs.mkdir(path), "cannot create " .. path)
+end
+
+-- The projects a case made, which `guard` removes.
+local projects: any = {}
+
+export function temporaryProject(files: any): ...any
+    local dir = os.tmpname()
+    os.remove(dir)
+    makeDirectory(dir)
+    projects[#projects + 1] = dir
+    for name, source in pairs(files) do
+        makeDirectory((dir .. "/" .. name):match("^(.*)/"))
+        local handle = assert(io.open(dir .. "/" .. name, "wb"))
+        handle:write(source)
+        handle:close()
+    end
+
+    return dir
+end
+
+export function write(path: any, source: any): ...any
+    local handle = assert(io.open(path, "wb"))
+    handle:write(source)
+    handle:close()
+end
+
+export function readFile(path: any): ...any
+    local handle = assert(io.open(path, "rb"))
+    local text = handle:read("*a")
+    handle:close()
+
+    return text
+end
+
+-- A session over the project in `dir` that lowers as the watch command does:
+-- the first module it is asked for is the entry. The core compiler checks
+-- against the session's project until the case ends (see the end of this file).
+export function newSession(dir: any): ...any
+    local entry = nil
+    local session = hotSession.new(dir, {cache = false}, function(file: any, module: any, pinLibraries: any)
+        entry = entry or file
+        local isEntry = file == entry
+
+        return compiler.compileWatched(
+            readFile(file),
+            file,
+            "@" .. file,
+            isEntry and "main" or module,
+            isEntry,
+            pinLibraries
+        )
+    end)
+    compiler.useEnvironment(session.inc.env)
+
+    return session
+end
+
+export function loadedCompilerSession(dir: any, path: any): ...any
+    local session = newSession(dir)
+    local initialBuild = session:initial({path})
+    if initialBuild.kind ~= "initial" then
+        local messages: any = {}
+        for _, diagnostic in ipairs(initialBuild.diagnostics or {}) do
+            messages[#messages + 1] = tostring(diagnostic.code) .. ": " .. tostring(diagnostic.msg)
+        end
+        error("initial hot build failed: " .. table.concat(messages, "; "), 2)
+    end
+    session:loaded(initialBuild.entryManifest.module, 1, initialBuild.entryManifest)
+
+    return session
+end
+
+-- Watching runs a case opened, which `guard` closes.
+local opened: any = {}
+
+--- Has `guard` close a watching run the case opened itself.
+export function track(watched: any): nil
+    opened[#opened + 1] = watched
+end
+
+-- Where this process was before a case entered a project, and what `PWD` said.
+local left: any = nil
+
+-- A watching run's project is the working directory, as the command's is. Enter
+-- `dir` where this process can; elsewhere the run opens in the directory the
+-- suite started in, which costs it that project's cache and nothing else.
+export function enter(dir: any): ...any
+    local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    if not (calls and calls.chdir and calls.setenv) or rawget(_G, "__NUPP_TEST_CAPTURE") ~= nil then
+        return false
+    end
+    left = left or {directory = fs.absolute("."), pwd = os.getenv("PWD") or false}
+    assert(calls.chdir(dir) == 0, "cannot enter " .. dir)
+    calls.setenv("PWD", dir, 1)
+    fs.forgetWorkingDirectory()
+
+    return true
+end
+
+local function leave()
+    if left == nil then
+        return
+    end
+    local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    calls.chdir(left.directory)
+    if left.pwd then
+        calls.setenv("PWD", left.pwd, 1)
+    else
+        calls.unsetenv("PWD")
+    end
+    fs.forgetWorkingDirectory()
+    left = nil
+end
+
+-- A one-module program running in this process under a watching run: what its
+-- chunk returned, and the state `commit` and `edit` work on.
+export function running(source: any): ...any
+    local dir = temporaryProject({["main.nupp"] = source})
+    local path = dir .. "/main.nupp"
+    enter(dir)
+    local watched, diagnostics = loader("nupp.tools.cli.watchcore").open(path, compiler)
+    if not watched then
+        error("initial hot build failed: " .. tostring(diagnostics[1] and diagnostics[1].msg), 2)
+    end
+    opened[#opened + 1] = watched
+    local value = watched.run()
+
+    return value, {reload = rawget(_G, "debug").reload, path = path, dir = dir}
+end
+
+-- Writes a new version of the module and polls, which prepares it and commits
+-- what it could stage.
+export function edit(state: any, source: any): ...any
+    write(state.path, source)
+
+    return state.reload.poll()
+end
+
+-- Commits a new version, which has to be one the running program can take.
+export function commit(state: any, source: any): ...any
+    local before = state.reload.generation()
+    local result = edit(state, source)
+    if result.kind ~= "prepared" then
+        error(
+            "expected a committed generation, got " .. tostring(
+                result.kind
+            ) .. ": " .. tostring(result.diagnostics and result.diagnostics[1] and result.diagnostics[1].msg),
+            2
+        )
+    end
+    testAssert.eq(result.generation, before + 1, "committed generation")
+    testAssert.eq(state.reload.generation(), before + 1, "the running generation")
+
+    return result
+end
+
+-- A session points the core compiler at its project, a watching run replaces
+-- `debug.reload` and is opened from inside its project, and each project is a
+-- directory; none of that may outlive the case that did it.
+export function guard(M: any): any
+    for name, case in pairs(M) do
+        M[name] = function()
+            local environment = compiler.environmentInUse()
+            local ok, problem = xpcall(case, debug.traceback)
+            for index = #opened, 1, -1 do
+                opened[index].finish()
+                opened[index] = nil
+            end
+            leave()
+            compiler.useEnvironment(environment)
+            for index = #projects, 1, -1 do
+                os.remove(projects[index], true)
+                projects[index] = nil
+            end
+            if not ok then
+                error(problem, 0)
+            end
+
+            return problem
+        end
+    end
+
+    return M
+end

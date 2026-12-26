@@ -110,7 +110,7 @@ local function same(s: any, a: any, b: any): boolean
 end
 
 local function addPred(s: any, target: integer, from: integer, edge: any): nil
-    assert(not s.sealed[target], "an edge into a sealed block")
+    assert(not s["sealed"][target], "an edge into a sealed block")
     local preds = s.preds[target]
     preds[#preds + 1] = {from = from, edge = edge, carry = {}}
     edge.target = target
@@ -264,7 +264,7 @@ readIn = function(s: any, at: integer, var: integer): any
     end
     local preds = s.preds[at]
     local value: any
-    if not s.sealed[at] and not writes(s.loopOf[at], var) then
+    if not s["sealed"][at] and not writes(s.loopOf[at], var) then
         -- A loop that does not write the variable reads it from before.
         value = readIn(s, preds[1].from, var)
         if mergedElsewhere(s, at, value) then
@@ -277,7 +277,7 @@ readIn = function(s: any, at: integer, var: integer): any
             incomplete[#incomplete + 1] = phi
             value = phi.id
         end
-    elseif not s.sealed[at] then
+    elseif not s["sealed"][at] then
         local phi = newPhi(s, at, var)
         local incomplete = s.incomplete[at]
         if incomplete == nil then
@@ -312,7 +312,7 @@ local function seal(s: any, at: integer): nil
     for _, phi in ipairs(incomplete or {}) do
         addOperands(s, phi)
     end
-    s.sealed[at] = true
+    s["sealed"][at] = true
 end
 
 local function state(g: any, options: any?, described: any): any
@@ -320,7 +320,7 @@ local function state(g: any, options: any?, described: any): any
         g = g,
         options = options or {},
         current = nil,
-        sealed = {},
+        ["sealed"] = {},
         preds = {},
         defs = {},
         phis = {},
@@ -376,7 +376,7 @@ export function new(g: any, options: any?): any
     g.frames = {}
     local s = state(g, options, described)
     local entry = newBlock(s)
-    s.sealed[entry], s.current = true, entry
+    s["sealed"][entry], s.current = true, entry
 
     return s
 end
@@ -406,7 +406,7 @@ export function extendNative(g: any): any
         end
     end
     assert(#s.preds[1] == 0, "an extended graph cannot branch to entry")
-    s.sealed[1] = true
+    s["sealed"][1] = true
 
     return s
 end
@@ -810,7 +810,7 @@ export function test(s: any, lp: any, cond: integer): nil
     else
         lp.body = -1
     end
-    s.sealed[body], s.current = true, body
+    s["sealed"][body], s.current = true, body
 end
 
 export function breakLoop(s: any, lp: any): nil
@@ -1021,7 +1021,7 @@ export function finish(s: any): any
     local blocks = g.blocks
     s.carry, s.carried = {}, {}
     for id = 1, #blocks do
-        assert(blocks[id].term ~= nil and s.sealed[id], "a block was left open")
+        assert(blocks[id].term ~= nil and s["sealed"][id], "a block was left open")
         s.carry[id], s.carried[id] = {}, {}
     end
     materialize(s)

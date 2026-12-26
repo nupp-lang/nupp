@@ -243,6 +243,7 @@ a call through a known type is a direct call.
 | `__len` | `#` | `(self): i64` |
 | `__index` | `x[k]` | `(self, key: K): V`. Real indexing, not a fallback lookup |
 | `__newindex` | `x[k] = v` | `(self, key: K, value: V)` |
+| `__indexmut` | `x[k]` written in place | `(self, key: K): V`, a writable borrow of `self`. [Write tracking](../../../todo/language/write-tracking.md) builds it |
 | `__call` | `x(...)` | Any signature |
 | `__iter` | `for a, b in x` | `(self): I`, where `I` has `__next` |
 | `__next` | Each step of a loop | `(self): (A?, B?)`. The loop ends when the first result is `nil` |
@@ -361,14 +362,15 @@ to user types under the same rules.
 
 ### Errors
 
-A function that can fail in an expected way returns a result type, and the
-caller handles it with the existing narrowing rules. A panic is for a broken
-invariant: `error`, `assert`, a failed checked conversion, an overflow or an
+A function that can fail in an expected way returns a typed error as its
+last result, `T, E?`, where `E` satisfies the root `Error` interface, and
+the caller narrows on the error slot. A panic is for a broken invariant:
+`error`, `assert`, a failed checked conversion, an overflow or an
 out-of-bounds index. A panic unwinds to the nearest task or worker boundary,
-runs the cleanups of the scopes it leaves, and is reported there. General
-`pcall` is retired; a task boundary is where a program contains a panic. The
-existing `raises` effect and `@raises` documentation describe which calls can
-panic.
+runs the cleanups of the scopes it leaves, and arrives there as a `Panic`
+value. `pcall` and `xpcall` are retired. The `raises` effect and `@raises`
+documentation describe which calls can panic.
+[Error handling](../../../todo/language/error-handling.md) builds this.
 
 ### Closures and module state
 
@@ -393,6 +395,15 @@ rest. The checker refuses a graph with a mutable field or a reference to
 mutable storage. A `Frozen<T>` is `Send`, and
 [the shared heap](placement-and-collector.md#shared-immutable-heap) says how
 it is stored and freed.
+
+### Regions
+
+`Region<T>` owns a value and what it reaches in storage freed all at once.
+`Region.create(arguments..., build)` builds the value, `region.root` borrows
+it, and dropping the region frees it. The checker refuses a store that would
+let part of a region outlive it, from facts it infers, so no signature states a
+lifetime. [Regions](placement-and-collector.md#regions) says how they are
+placed, and the [regions spec](../../../todo/runtime/regions.md) builds them.
 
 ### Dynamic values
 
@@ -419,6 +430,11 @@ yield across a foreign call.
 
 The [effect system](../../../../docs/learn/language/effects.md) stays inferred,
 with `@effects` as an optional checked contract. The core adds four rules.
+[Effect bounds](../../../todo/language/effect-bounds.md) builds the
+first three, with bounds inferred for private and sealed interfaces rather
+than written, and holds `switch` guards to an observing bound;
+[incremental core](../../../todo/compiler/incremental-core.md) interns the
+paths.
 
 1. **Interface methods and function types carry effect bounds.** A bound is an
    upper limit on the effects of any implementation. A record satisfies an
@@ -437,10 +453,13 @@ with `@effects` as an optional checked contract. The core adds four rules.
 4. **Paths are interned.** Effect paths are identifiers interned with the
    module's other names, keyed in the incremental cache like any other fact.
 
-`@noalloc`, `@noraise` and `@nosuspend` keep their meaning. `@nogc do ... end`
-is a new compile-time check: allocation is allowed inside it, but every
-allocation must be placed off the collected heap, and a fallback is a compile
-error with its reason. It adds no runtime behavior.
+`@noalloc`, `@noraise` and `@nosuspend` keep their meaning, written on a
+function rather than a `do` block. `@nogc` on a function is a new compile-time
+check: allocation is allowed in its body, but every allocation must be placed
+off the collected heap, and a fallback is a compile error with its reason. It
+adds no runtime behavior, and the [nogc spec](../../../todo/compiler/nogc.md)
+builds it. `@unsafe do ... end` is the one annotated block that
+stays, and `@unsafe` on a function means each call needs `@unsafe`.
 
 ### Predicate refinements
 
@@ -502,7 +521,7 @@ its default unless a measurement in that spec gives a reason to change it:
 | GPU subset | Plain data only: no collected heap, closures or strings | WebGPU kernels |
 | Hot reload | Bodies change freely; a type change needs a migration | Hot reload |
 | Integer `/` | Defined only on floats; `//` and `%` are floor division and modulo on both | Editions phase 1 |
-| Half-open ranges | The numeric `for` keeps inclusive bounds; a half-open range form is a separate proposal | Editions phase 1 |
+| Half-open ranges | The numeric `for` keeps inclusive bounds; `for i in range(n)` counts 0 to `n - 1`, and compiles to that loop | Editions phase 1 |
 
 ### Rejected alternatives
 

@@ -1,0 +1,61 @@
+-- An exported struct's layout is part of its module's interface: a body edit
+-- rechecks only its module, and a field layout edit rechecks the module that
+-- reads the layout.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+local M = {}
+
+const MODEL = [[
+local models = {}
+struct models.Wire
+    tag: int8
+    value: int32
+end
+function models.body(): number return 1 end
+return models
+]]
+
+-- What building `dir` checked and reused.
+local function build(dir: string): any
+    local stats: any = {}
+    test.eq(fixture.project.build(dir, {stats = stats}), 0)
+
+    return stats
+end
+
+-- base-passes: moved from `projectexportedlayouttest.lua`, with this suite's helpers.
+function M.exportedLayoutChangesInvalidateOnlyTheirReaders(): nil
+    local dir = tostring(
+        fixture.tempProject({
+            [
+                "nupp.lua"
+            ] = [[
+return {include = {"src"}, build = {outDir = "out", entries = {"main"},
+   layoutTarget = "x86_64-unknown-linux-gnu"}}
+]],
+            [
+                "src/main.nupp"
+            ] = [[
+local models = require("models")
+return comptime do return types.sizeof(models.Wire) end
+]],
+            ["src/models.nupp"] = MODEL,
+        })
+    )
+
+    local cold = build(dir)
+    local runtime = fixture.compiledRuntimeSources(dir, {"main", "models"})
+    test.eq(cold.checkedModules, 2 + runtime, "the layout reader, declaration and runtime source check cold")
+
+    fixture.write(dir .. "/src/models.nupp", (MODEL:gsub("return 1", "return 2")))
+    local body = build(dir)
+    test.eq(body.checkedModules, 1, "a body edit checks only its module")
+    test.eq(body.reusedModules, 1 + runtime, "the layout reader and runtime cut off at the interface")
+
+    fixture.write(dir .. "/src/models.nupp", (MODEL:gsub("value: int32", "value: float64")))
+    test.eq(build(dir).checkedModules, 2, "a field layout edit rechecks its reader")
+    fixture.remove(dir)
+end
+
+return M

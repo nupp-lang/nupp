@@ -18,6 +18,8 @@ local clayout = require("nupp.compiler.types.clayout")
 local relations = require("nupp.compiler.types.relations")
 local narrowing = require("nupp.compiler.types.narrowing")
 local cst = require("nupp.compiler.syntax.cst")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local operators = require("nupp.compiler.check.operators")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
@@ -94,7 +96,7 @@ end
 --- The text inside a string literal, whichever way it was quoted.
 local function cdefBody(text: string): string?
     return text:match("^%[%[(.*)%]%]$")
-        or text:match('^"(.*)"$')
+        or text:match("^\"(.*)\"$")
         or text:match("^'(.*)'$")
         or text:match("^%[=+%[(.*)%]=+%]$")
 end
@@ -104,10 +106,22 @@ end
 --- @param c the run's state
 --- @return the intrinsic dispatch the call path asks first
 export function install(c: state.Checker): Intrinsic
+    local view = c.view
+
+    -- The token of a string literal `e`, or nil for any other node.
+    local function stringToken(e: Node?): any
+        return e and F.StringLit.is(view, e) and F.StringLit.token(view, e) or nil
+    end
+
+    -- The token of a name expression `e`, or nil for any other node.
+    local function nameToken(e: Node?): any
+        return e and F.NameExpr.is(view, e) and F.NameExpr.token(view, e) or nil
+    end
 
     --- The type an intrinsic call has, or nil when this call is not one and the
     --- ordinary call path should carry on with it. The call site is described by the
     --- source names and resolved identity.
+
     return function(
         node: Node,
         calleeName: string,
@@ -129,9 +143,9 @@ export function install(c: state.Checker): Intrinsic
         -- token was resolved to, and one left unresolved read the global `ffi`,
         -- nil on the native core, in place of the local `ffi` the chunk had.
         if baseName == "ffi" then
-            local callee: any = (node as any).obj
-            local base: any = callee and callee.kind == "dotIndex" and callee.obj or nil
-            if c.lookupEntry(baseName) and base and base.kind == "name" then
+            local callee: any = syntaxview.field(view, node, "obj")
+            local base: any = callee and F.DotIndex.is(view, callee) and F.DotIndex.obj(view, callee) or nil
+            if c.lookupEntry(baseName) and base and F.NameExpr.is(view, base) then
                 c.infer(base)
             end
         end
@@ -147,10 +161,10 @@ export function install(c: state.Checker): Intrinsic
             end
             local spec = nil
             local firstArg = args[1]
-            local specTok = firstArg and firstArg.kind == "string" and firstArg.token or nil
+            local specTok = stringToken(firstArg)
             if specTok then
                 local t = specTok.text
-                spec = t:match('^"(.*)"$') or t:match("^'(.*)'$") or t:match("^%[%[(.*)%]%]$")
+                spec = t:match("^\"(.*)\"$") or t:match("^'(.*)'$") or t:match("^%[%[(.*)%]%]$")
             end
             local resolved
             if spec then
@@ -285,15 +299,11 @@ export function install(c: state.Checker): Intrinsic
             elseif name == "typeof" then
                 -- The intrinsic returns before ordinary callee inference. Retain
                 -- the namespace's normal binding for checked backend projections.
-                local callee = node.kind == "call" and (node as cst.Call).obj or nil
-                if callee
-                    and callee.kind == "dotIndex"
-                    and callee.obj
-                    and callee.obj.kind == "name"
-                    and callee.obj.token
-                    and c.lookupEntry(callee.obj.token.text) ~= nil
-                then
-                    c.infer(callee.obj)
+                local callee = F.Call.is(view, node) and F.Call.obj(view, node) or nil
+                local namespace = callee and F.DotIndex.is(view, callee) and F.DotIndex.obj(view, callee) or nil
+                local namespaceToken = nameToken(namespace)
+                if namespaceToken and c.lookupEntry(namespaceToken.text) ~= nil then
+                    c.infer(namespace)
                 end
                 return T.ctype(argT)
             elseif name == "istype" then
@@ -453,9 +463,10 @@ export function install(c: state.Checker): Intrinsic
             local args = argExprs
 
             local function literal(e)
-                if e and e.kind == "string" then
-                    local t = e.token.text
-                    return t:match('^"(.*)"$') or t:match("^'(.*)'$")
+                local tok = stringToken(e)
+                if tok then
+                    local t = tok.text
+                    return t:match("^\"(.*)\"$") or t:match("^'(.*)'$")
                 end
 
                 return nil
@@ -471,7 +482,7 @@ export function install(c: state.Checker): Intrinsic
             -- the path. Anything else in their place was dropped without a word: a
             -- library held in a variable bound the default namespace instead, and a
             -- misspelled "preprocess" read the header unpreprocessed.
-            if args[2] and not lib and args[2].kind ~= "nilExpr" then
+            if args[2] and not lib and not F.NilExpr.is(view, args[2]) then
                 c.diag("NUPP2301", args[2], "cheader's library must be a literal string or nil")
                 return T.any
             end
@@ -514,11 +525,8 @@ export function install(c: state.Checker): Intrinsic
                     node.cheaderExports = loaded.exports
                     node.cheaderConstants = loaded.constants
                     local firstArg = args[1]
-                    local consumerLine = firstArg
-                        and firstArg.kind == "string"
-                        and firstArg.token
-                        and firstArg.token.line
-                        or 1
+                    local firstToken = stringToken(firstArg)
+                    local consumerLine = firstToken and firstToken.line or 1
                     local input = {
                         identity = "header\0" .. loaded.sourcePath,
                         kind = "header",
@@ -561,19 +569,11 @@ export function install(c: state.Checker): Intrinsic
         if calleeName == "pcall" or calleeName == "xpcall" then
             local callee = argExprs[1]
             local subject = argExprs[calleeName == "pcall" and 2 or 3]
-            if callee
-                and callee.kind == "dotIndex"
-                and callee.name
-                and callee.name.text == "cdef"
-                and callee.obj
-                and callee.obj.kind == "name"
-                and callee.obj.token
-                and callee.obj.token.text == "ffi"
-                and subject
-                and subject.kind == "string"
-                and subject.token
-            then
-                local body = cdefBody(subject.token.text)
+            local member = callee and F.DotIndex.is(view, callee) and F.DotIndex.name(view, callee) or nil
+            local namespace = member and nameToken(F.DotIndex.obj(view, callee)) or nil
+            local subjectToken = stringToken(subject)
+            if member and member.text == "cdef" and namespace and namespace.text == "ffi" and subjectToken then
+                local body = cdefBody(subjectToken.text)
                 local header = optionalHeader(c)
                 if body and header ~= nil then
                     local ok, _, names = header.declare(body)
@@ -591,8 +591,8 @@ export function install(c: state.Checker): Intrinsic
             local args = argExprs
             local strTok = argStr
             local firstArg = args[1]
-            if not strTok and firstArg and firstArg.kind == "string" then
-                strTok = firstArg.token
+            if not strTok then
+                strTok = stringToken(firstArg)
             end
             if strTok then
                 local body = cdefBody(strTok.text)
@@ -622,8 +622,9 @@ export function install(c: state.Checker): Intrinsic
         -- than handed back as any.
         if baseName == "ffi" and memberName == "load" then
             local first = argExprs[1]
-            if first and first.kind == "string" and first.token then
-                node.ffiLoadLib = cdefBody(first.token.text)
+            local firstToken = stringToken(first)
+            if firstToken then
+                node.ffiLoadLib = cdefBody(firstToken.text)
             else
                 node.ffiLoadDynamic = true
             end

@@ -57,7 +57,7 @@ export function encodeid(value: any, what: string?): string
             or character == "<"
             or character == ">"
             or character == ":"
-            or character == '"'
+            or character == "\""
             or character == "|"
             or character == "?"
             or character == "*"
@@ -77,7 +77,7 @@ local function component(value: any, level: integer): string
     if text:sub(-1) == "." or text:sub(-1) == " " then
         error("nupp: os application path component must not end in a dot or space", level)
     end
-    if text:find("[/\\]", 1) or text:find('[<>:"|?*]') or reservedDevice(text) then
+    if text:find("[/\\]", 1) or text:find("[<>:\"|?*]") or reservedDevice(text) then
         error("nupp: os application path component is not portable", level)
     end
     for index = 1, #text do

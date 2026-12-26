@@ -1669,7 +1669,7 @@ local function compileRetained(
     -- record holds the interface digest its readers' keys hold.
     local function enqueueOutside(name: string): boolean
         local entry = record.outside[name]
-        if entry == nil or entry.path == nil or entry.interface == nil then
+        if entry == nil or entry.path == nil or entry["interface"] == nil then
             return false
         end
         outside[name] = true
@@ -1773,8 +1773,8 @@ local function compileRetained(
             if outside[name] and not keptcatalog.sameReads(now.reads, prior.reads) then
                 return nil, name .. ", which the program does not carry, now reads other modules"
             end
-            if now.interface ~= prior.interface or now.factsChanged then
-                changed[name] = now.interface
+            if now["interface"] ~= prior["interface"] or now.factsChanged then
+                changed[name] = now["interface"]
             end
             -- A stub's export count decides only whether a require cycle
             -- re-enters its module (`forwardedexports.cyclic`).
@@ -2481,10 +2481,10 @@ local function programCatalog(
             assert(diagnostic.severity ~= "error", path .. ":" .. tostring(diagnostic.line) .. ": " .. diagnostic.msg)
         end
         local module = catalogModule(declared, path, parsed, diagnostics)
-        if useRequests and type(recorded.interface) == "string" then
-            module.interface = recorded.interface
+        if useRequests and type(recorded["interface"]) == "string" then
+            module["interface"] = recorded["interface"]
         else
-            module.interface = interfaceDigest(checkingProject, declared)
+            module["interface"] = interfaceDigest(checkingProject, declared)
         end
         if useRequests then
             return module, recorded.reached
@@ -3113,8 +3113,8 @@ export function projectGuest(
             progress("project bundle: reused installed runtime layout\n")
             return {executable = compiled, facts = held.facts, raises = held.raises, chunks = {}}
         end
-        local held = catalogRuntime()
-        return {executable = compiled, scopes = held.scopes, raises = held.raises, chunks = {}}
+        local normal = catalogRuntime()
+        return {executable = compiled, scopes = normal.scopes, raises = normal.raises, chunks = {}}
     end
     local cache = require("nupp.core.sharedcache").directory("kernels")
     local held = runtime("normal", cache, false)

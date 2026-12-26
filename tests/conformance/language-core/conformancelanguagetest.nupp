@@ -6,6 +6,7 @@ local conformance = require("tests.helpers.conformance")
 
 local EDITIONS = {pending = "editions-and-migration"}
 local INTERPRETER = {pending = "core-interpreter"}
+local REGIONS = {pending = "regions"}
 
 conformance.case(
     "language-core#scope",
@@ -440,6 +441,25 @@ return shared.name
     INTERPRETER
 )
 
+conformance.case(
+    "language-core#regions",
+    "a region's root is borrowed from it",
+    function(): nil
+        local source = [[
+local record Level
+    name: string
+end
+local function build(name: string): Level
+    return Level(name = name)
+end
+local region = Region.create("one", build)
+return region.root.name
+]]
+        test.eq(conformance.run(source), "one")
+    end,
+    REGIONS
+)
+
 conformance.case("language-core#dynamic-values", "an any narrows before it is used", function(): nil
     local source = [[
 local boxed: any = "text"
@@ -486,19 +506,22 @@ local record Box
     value: string
 end
 local keep: Array<Box> = {}
-@nogc do
-    local count: i64 = #keep
+@nogc
+local function count(): i64
+    return #keep
 end
-return #keep
+return count()
 ]]
         local refused = [[
 local record Box
     value: string
 end
 local keep: Array<Box> = {}
-@nogc do
+@nogc
+local function grow(): nil
     keep:push(Box(value = "escapes"))
 end
+grow()
 return #keep
 ]]
         conformance.refuses(accepted, refused)

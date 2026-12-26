@@ -417,6 +417,25 @@ function M.closedPacksAndScalarSignaturesAreRequired()
     assert(contract.signature.params[1].tag == "any")
 end
 
+-- A scoped callback passes as a value, optional or not: `table.sort`'s comparator
+-- is `scoped cmp: (function(V, V): boolean)?`, and calling `table.sort` through a
+-- local alias once refused with "invoke ownership mode is unsupported: scoped".
+function M.aScopedOptionalCallbackPassesAsAValue()
+    local owner, call = checked(
+        "local function target(t: {integer}, scoped cmp: (function(integer, integer): boolean)?): integer "
+        .. "return #t end; return target({1})",
+        true
+    )
+    local contract = graph.invokeContract(owner, call)
+    assert(contract.signature.params[2].tag == "union")
+    owner, call = checked(
+        "local function target(scoped each: function(integer): nil): integer return 1 end; "
+        .. "return target(function(n: integer): nil end)",
+        true
+    )
+    assert(graph.invokeContract(owner, call).signature.params[1].tag == "func")
+end
+
 -- A plain type parameter erases: its values pass as dynamic values.
 function M.plainGenericsEraseInInvokeContracts()
     local owner, call = checked("local function target<T>(value: T): T return value end; return target(1)", true)
@@ -440,7 +459,7 @@ function M.aSelfCallIsCheckedThroughItsOwnersSignature()
     end
     local owner, call = checked(
         "local function target(n: integer, ...: integer): (integer, integer) "
-        .. "if n == 0 then return select('#', ...), 0 end return target(n - 1, n, ...) end; return 1",
+        .. "if n == 0 then return select(\"#\", ...), 0 end return target(n - 1, n, ...) end; return 1",
         true
     )
     assert(call.calleeType.tag == "func" and call.calleeType.vararg)

@@ -5,9 +5,8 @@ const os = require("nupp.runtime.vm.os")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
 const strings = require("nupp.runtime.core.corestrings")
-const tables = require("nupp.runtime.core.coretables")
+const trip = require("nupp.core.stringroundtrip")
 
 export function roundtrip(count: uint64, minorFirst: uint64): uint64
     local state = strings.Builder(0ULL, 0ULL)
@@ -18,7 +17,7 @@ export function roundtrip(count: uint64, minorFirst: uint64): uint64
             local h = heap.create(a)
             h.automatic = false
             h.generational = collector.GENERATIONAL
-            local before = h.handles.count - h.handleFree.count
+            local before = trip.handles(h)
             do
                 local lifetime = strings.open(h, state as strings.Builder*)
                 if strings.reserve(h, lifetime, count) ~= 0ULL then
@@ -35,30 +34,9 @@ export function roundtrip(count: uint64, minorFirst: uint64): uint64
                     score = score | 4ULL
                 end
                 local made = strings.finish(h, lifetime)
-                if strings.length(made) == count then
-                    score = score | 8ULL
-                end
-                if h.handles.count - h.handleFree.count == before then
-                    score = score | 16ULL
-                end
-                local handle = collector.handleRegister(h, values.TAG_OBJ | made)
-                if minorFirst ~= 0ULL then
-                    collector.minorcycle(h)
-                else
-                    collector.fullCycle(h)
-                end
-                local kept = collector.handleValue(h, handle) & values.PAYLOAD
-                if strings.length(kept) == count then
-                    score = score | 32ULL
-                end
-                collector.handleRelease(h, handle)
+                score = score | trip.kept(h, made, count, minorFirst, before)
             end
-            collector.fullCycle(h)
-            tables.drain(h)
-            if h.liveCount == 0ULL and h.handles.count - h.handleFree.count == before then
-                score = score | 64ULL
-            end
-            heap.destroy(h)
+            score = score | trip.settled(h, before)
         end
     end
 

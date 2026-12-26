@@ -145,7 +145,7 @@ export function emit(root: string, target: string, write: function(string): nil)
         write(assembly as string)
     end
     if systemV then
-        write('.section .note.GNU-stack,"",@progbits\n')
+        write(".section .note.GNU-stack,\"\",@progbits\n")
     end
     local slots: {integer} = {}
     for slot in pairs(usedSlots) do

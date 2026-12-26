@@ -388,7 +388,7 @@ local function preprocessedLines(text: string): ({string}, {{
     local file: string = "?"
     local number: integer = 0
     for index, line in ipairs(lines) do
-        local marker, markerFile = line:match('^%s*#%s*(%d+)%s+"([^"]*)"')
+        local marker, markerFile = line:match("^%s*#%s*(%d+)%s+\"([^\"]*)\"")
         if marker then
             file, number = markerFile, (tonumber(marker) as integer) - 1
             lines[index] = ""

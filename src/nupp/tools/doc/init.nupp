@@ -941,12 +941,12 @@ local function loadModules(root, config, settings, requested)
         comptime = true,
         const = true,
         ["function"] = true,
-        global = true,
-        interface = true,
+        ["global"] = true,
+        ["interface"] = true,
         ["local"] = true,
         record = true,
-        sealed = true,
-        struct = true,
+        ["sealed"] = true,
+        ["struct"] = true,
         ["type"] = true,
     }
 
@@ -1705,11 +1705,11 @@ end
 ----------------------------------------------------------------------------
 
 local function redirectHtml(target)
-    return '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=' .. htmlEscape(
+    return "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=" .. htmlEscape(
         target
-    ) .. '"><link rel="canonical" href="' .. htmlEscape(
+    ) .. "\"><link rel=\"canonical\" href=\"" .. htmlEscape(
         target
-    ) .. '"><a href="' .. htmlEscape(target) .. '">Documentation moved</a>\n'
+    ) .. "\"><a href=\"" .. htmlEscape(target) .. "\">Documentation moved</a>\n"
 end
 
 local function searchIndexJs(entries)
@@ -1717,9 +1717,9 @@ local function searchIndexJs(entries)
     for _, entry in ipairs(entries) do
         out[
             #out + 1
-        ] = '  {title:"' .. escapeJs(
+        ] = "  {title:\"" .. escapeJs(
             entry.title
-        ) .. '",url:"' .. escapeJs(entry.url) .. '",text:"' .. escapeJs(entry.text) .. '"},\n'
+        ) .. "\",url:\"" .. escapeJs(entry.url) .. "\",text:\"" .. escapeJs(entry.text) .. "\"},\n"
     end
     out[#out + 1] = "];\n"
 
@@ -2206,15 +2206,15 @@ end
 --- declared above, which describe the same tables in the detail this module needs.
 function doc.build(root: string?, config: Config2, settings: Target?, opts: table?): integer, string?, string?
     root = root or "."
-    local config = config as doc.Config
-    local settings = (settings or {}) as doc.Settings
-    local opts = opts as doc.BuildOptions or {} as doc.BuildOptions
-    local modules, errors = loadModules(root, config or {}, settings, opts.sources)
-    local standardLibrary = stdlibMod.page(settings.stdlib)
+    local manifest = config as doc.Config
+    local page = (settings or {}) as doc.Settings
+    local request = opts as doc.BuildOptions or {} as doc.BuildOptions
+    local modules, errors = loadModules(root, manifest or {}, page, request.sources)
+    local standardLibrary = stdlibMod.page(page.stdlib)
     stdlibMod.merge(modules, standardLibrary)
     if #errors > 0 then
-        if opts.diagnostics then
-            local collected = opts.diagnostics as {any}
+        if request.diagnostics then
+            local collected = request.diagnostics as {any}
             for _, err in ipairs(errors) do
                 collected[#collected + 1] = err
             end
@@ -2223,19 +2223,19 @@ function doc.build(root: string?, config: Config2, settings: Target?, opts: tabl
         end
         return 1
     end
-    if opts.checkOnly then
+    if request.checkOnly then
         return 0
     end
-    local format = opts.format or settings.format or "site"
-    local title = opts.title or settings.title or config.name or "Nupp API"
+    local format = request.format or page.format or "site"
+    local title = request.title or page.title or manifest.name or "Nupp API"
     -- The manifest's outDir is where its own format goes. Another format asked for
     -- on the command line writes to that format's default rather than over it.
-    local configuredOutDir = format == (settings.format or "site") and settings.outDir or nil
-    local output = normalize(opts.output or configuredOutDir or doc.defaultOutDir(format))
+    local configuredOutDir = format == (page.format or "site") and page.outDir or nil
+    local output = normalize(request.output or configuredOutDir or doc.defaultOutDir(format))
     output = join(root, output)
     -- Recording is on for the writes below and off again before returning, so a later
     -- caller without a collector cannot inherit this one's.
-    local written = opts.written or {}
+    local written = request.written or {}
     filesMod.collect(written)
     local code: integer, message: string? = 0, nil
     local unrenderable = (format == "site" or format == "both") and markdownhost.unavailable() or nil
@@ -2250,12 +2250,12 @@ function doc.build(root: string?, config: Config2, settings: Target?, opts: tabl
             code, message = 1, tostring(err)
         end
     elseif format == "site" then
-        local ok, err = renderSite(root, output, modules, title, settings, standardLibrary)
+        local ok, err = renderSite(root, output, modules, title, page, standardLibrary)
         if not ok then
             code, message = 1, tostring(err)
         end
     elseif format == "both" then
-        local ok, err = renderSite(root, output, modules, title, settings, standardLibrary)
+        local ok, err = renderSite(root, output, modules, title, page, standardLibrary)
         if ok then
             ok, err = writeFile(
                 join(output, "api.md"),
@@ -2281,8 +2281,8 @@ function doc.build(root: string?, config: Config2, settings: Target?, opts: tabl
             code, message = 1, tostring(err)
         end
     end
-    if message and opts.diagnostics then
-        local collected = opts.diagnostics as {any}
+    if message and request.diagnostics then
+        local collected = request.diagnostics as {any}
         collected[#collected + 1] = require("nupp.tools.cli.report").runDiagnostic("NUPP0001", message, nil, output)
     elseif message then
         io.stderr:write("nupp: " .. message .. "\n")

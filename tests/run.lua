@@ -3010,15 +3010,12 @@ end
 -- several suites share each worker, and a failed case does not end its queue.
 local PROCESS_ISOLATED = {
     -- Debug type witnesses and schema extensions need a fresh runtime context.
-    serdedebugcontracttest = true,
     contractprojecttest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
     evalsemanticstest = true,
-    templateresolutiontest = true,
-    templatesubstitutiontest = true,
+    evalstest = true,
     templatemanifesttest = true,
-    templatevariabletest = true,
     templatetreetest = true,
     templatesandboxtest = true,
     templatepathtest = true,
@@ -3035,7 +3032,6 @@ local PROCESS_ISOLATED = {
     bundlecomponenttest = true,
     bundlebootstraptest = true,
     bundleprovidertest = true,
-    bundlesignaturetest = true,
     bundlepayloadtest = true,
     bundleworkertest = true,
     bundleschedulertest = true,
@@ -3071,7 +3067,6 @@ local PROCESS_ISOLATED = {
     -- These exercise worker hosting or runner descriptor behavior even when the
     -- operation is built as a source fixture rather than called by the Lua test.
     bundletest = true,
-    comptimetest = true,
     -- The background compiler starts a worker with the code admitted by
     -- this process. Earlier suites can push that request past the limit.
     pegraphstagetest = true,
@@ -3113,9 +3108,9 @@ local PROCESS_ISOLATED = {
 
 local processCalls = {
     'require("nupp.workers")',
-    "require('nupp.workers')",
+    "require(\"nupp.workers\")",
     'require("io.internal.process")',
-    "require('io.internal.process')",
+    "require(\"io.internal.process\")",
     -- Reaching into the loader is process-shaped whether or not a process is
     -- started. A suite that clears a module to prove it loads lazily, injects a
     -- loader, or writes a global through `rawset` is mutating what every other
@@ -3132,35 +3127,22 @@ local shellCalls = {"os.execute", "io.popen",}
 local SHELLING = {
     projectcrossaggregatetest = true,
     projectcrosscontracttest = true,
-    projectexportedlayouttest = true,
     projectbinaryfilesystemtest = true,
     projectbundlelayouttest = true,
     projectcrossrefusaltest = true,
     projectaotlinktest = true,
-    projectlayoutcachetest = true,
     projectprocessbinarytest = true,
     buildprogresstest = true,
     buildprogressspecializationtest = true,
     buildprogressclitest = true,
 
     fmttreetest = true,
-    fmttree2test = true,
-    fmttree3test = true,
-    fmttree4test = true,
 
     fmtclitest = true,
     fmtoptionclitest = true,
     fmtcacheclitest = true,
 
-    benchgpuprocesstest = true,
-    benchrecordsprocesstest = true,
-    benchschemaprocesstest = true,
-    benchprotocolprocesstest = true,
-    benchsuiteprocesstest = true,
-    benchhistoryprocesstest = true,
     benchrunnertest = true,
-    benchpilotprocesstest = true,
-    benchselectionprocesstest = true,
 
     projecthashtest = true,
     projectaotscopetest = true,
@@ -3172,7 +3154,6 @@ local SHELLING = {
     projectcrosstest = true,
     projectnativetest = true,
     projecttest = true,
-    projectchecktest = true,
     projectinvalidationtest = true,
     projectctest = true,
     projectbinarytest = true,
@@ -3180,14 +3161,12 @@ local SHELLING = {
     projectaottest = true,
     projectclinktest = true,
     projectgeneratortest = true,
-    projectfilesystemtest = true,
     projectrocktest = true,
     projecttestcommandtest = true,
     projecttasktest = true,
     projectsyntaxtest = true,
 
     serdecontracttest = true,
-    serdecapabilitycontracttest = true,
     -- Shelling happens in the helper so source inspection would otherwise rely
     -- on an explanatory comment retaining the implementation's exact spelling.
 }
@@ -3234,8 +3213,27 @@ local function processIsolated(suiteInfo)
     return suiteSource(suiteInfo) == nil or sourceContains(suiteInfo, processCalls)
 end
 
+-- Helpers that run a command in the suite's own process, from another
+-- directory and with other variables (helpers.incli): those belong to the
+-- process, which a shared-lane worker shares with other suites' threads, so a
+-- suite that loads one takes a process worker as a suite that shells out does.
+local inProcessCommands = {
+    "helpers.incli",
+    "helpers.inlsp",
+    "helpers.formatcli",
+    "helpers.templatefixture",
+    "helpers.buildprogressfixture",
+    "helpers.bundlefixture",
+    "tools.packaging.builtinclosure",
+}
+
 local function usesShell(suiteInfo)
-    return suiteInfo ~= nil and (SHELLING[suiteInfo.name] or sourceContains(suiteInfo, shellCalls))
+    return suiteInfo ~= nil
+        and (
+            SHELLING[suiteInfo.name]
+            or sourceContains(suiteInfo, shellCalls)
+            or sourceContains(suiteInfo, inProcessCommands)
+        )
 end
 
 local function suiteLane(suiteInfo)

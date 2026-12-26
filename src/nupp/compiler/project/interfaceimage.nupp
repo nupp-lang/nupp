@@ -151,6 +151,8 @@ local function copyDefinition(definition: any): any?
         requiredModule = definition.requiredModule,
         namespacePath = definition.namespacePath,
         scalarIntrinsic = definition.scalarIntrinsic,
+        -- What an exported `@inline` function's callers are compiled from.
+        inlineBody = definition.inlineBody,
         associated = definition.associated,
         cdefIdentity = definition.cdefIdentity,
         bitWidth = definition.bitWidth,
@@ -290,7 +292,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
         end
         local entry = {
             name = moduleName,
-            interface = addRoot(semantic.interface and semantic.interface.type or T.unknown),
+            ["interface"] = addRoot(semantic["interface"] and semantic["interface"].type or T.unknown),
             types = {},
             values = {},
             typeDefs = copyDefinitions(exports.typeDefs),
@@ -598,6 +600,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
             out.closed = t.closed == true
         elseif tag == "func" then
             out.sendable = t.sendable or false
+            out.unsafeCall = t.unsafeCall or false
             if t.equalities ~= nil then
                 out.equalities = {}
                 for index, equality in ipairs(t.equalities) do
@@ -723,7 +726,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
         return nil, "module interface root is not a tuple"
     end
     for _, entry in ipairs(entries) do
-        entry.interface = tuple.members[entry.interface]
+        entry["interface"] = tuple.members[entry["interface"]]
         for _, exported in ipairs(entry.types) do
             exported.root = tuple.members[exported.root]
         end
@@ -1151,7 +1154,8 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 node.hasExplicitPreserves and node.explicitPreserves or nil,
                 node.sendable == true,
                 node.borrowedResult,
-                equalities
+                equalities,
+                node.unsafeCall == true
             )
         elseif kind == "genericAlias" then
             made = T.genericAlias(
@@ -1547,8 +1551,10 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
         semantics[
             entry.name
         ] = {
-            interface = {
-                type = build(entry.interface),
+            [
+                "interface"
+            ] = {
+                type = build(entry["interface"]),
                 nominalEffectFingerprint = entry.nominalEffectFingerprint,
                 deriveInterfaceFingerprint = entry.deriveInterfaceFingerprint,
             },

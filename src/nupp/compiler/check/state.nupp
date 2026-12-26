@@ -18,6 +18,7 @@ const {type AssociatedLookup} = require("nupp.compiler.types")
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
 --- A type, as nupp.compiler.types builds them.
 local type Type = T.Type
@@ -219,8 +220,6 @@ export record Binding
     --- The module a `require` result names, so `x.f` reaches its exports.
     requiredModule: string?
 
-    globalModule: string?
-
     --- Results of one call that narrow together, and which of them this is.
     packCorrelation: any
 
@@ -371,6 +370,10 @@ export record Checker
     --- The parse, which also collects the symbols and side effects the run records.
     result: any
 
+    --- The parse's syntax read through its postorder arrays. A pass reads syntax
+    --- through it and keeps what it finds on records.
+    view: syntaxview.View
+
     --- What to call this file in a diagnostic.
     filename: string?
 
@@ -499,6 +502,9 @@ export record Checker
 
     --- Allocation- and raising-free region checks, judged after effect inference.
     effectRegions: any
+
+    falseDefault: any
+    inlining: any
 
     --- How many `@nosuspend` regions enclose the statement being checked. A call whose
     --- callee may suspend is refused while this is above zero.

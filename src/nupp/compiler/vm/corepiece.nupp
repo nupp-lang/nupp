@@ -260,7 +260,7 @@ export function prepare(state: any, index: integer): nil
     state.started[
         index
     ] = {
-        module = {name = module.name, path = module.path, interface = module.interface or ""},
+        module = {name = module.name, path = module.path, ["interface"] = module["interface"] or ""},
         unit = {
             output = unit.output,
             diagnostics = unit.diagnostics,

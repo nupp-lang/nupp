@@ -3876,7 +3876,7 @@ local function requireClosure(root: string, requested: any, seen: any, found: an
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch('require%("(nupp%.runtime%.[%w%.]+)"%)') do
+        for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
             if not seen[name] and not nativebindings.MODULES[name] then
                 local candidate = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
                 if sourceExists(candidate) then

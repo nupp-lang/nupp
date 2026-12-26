@@ -63,7 +63,7 @@ end
 export function read(path: string, text: string): Numbering
     local numbering: Numbering = {format = 0, reserved = {}, entries = {}, byName = {}}
     local names: {string} = {}
-    local sealed: integer = 0
+    local sealedValue: integer = 0
     local digest, header = "-", false
     local primary: integer = 0
     local extended: integer = 0
@@ -81,7 +81,7 @@ export function read(path: string, text: string): Numbering
                 fail(path, lineNumber, "the first line is `format VERSION sealed COUNT digest DIGEST`")
             end
             numbering.format = math.tointeger(tonumber(version)) or 0
-            sealed = math.tointeger(tonumber(count)) or 0
+            sealedValue = math.tointeger(tonumber(count)) or 0
             digest = sum or "-"
             header = true
             continue
@@ -137,15 +137,15 @@ export function read(path: string, text: string): Numbering
     if not header then
         fail(path, 1, "the list has no header")
     end
-    if sealed > #names then
-        fail(path, 1, ("the header seals %d lines and the list has %d"):format(sealed, #names))
+    if sealedValue > #names then
+        fail(path, 1, ("the header seals %d lines and the list has %d"):format(sealedValue, #names))
     end
-    if sealed == 0 then
+    if sealedValue == 0 then
         if digest ~= "-" then
             fail(path, 1, "a list that seals nothing has digest -")
         end
-    elseif seal(names, sealed) ~= digest then
-        fail(path, 1, ("format %d sealed its first %d opcodes, and they changed"):format(numbering.format, sealed))
+    elseif seal(names, sealedValue) ~= digest then
+        fail(path, 1, ("format %d sealed its first %d opcodes, and they changed"):format(numbering.format, sealedValue))
     end
 
     return numbering

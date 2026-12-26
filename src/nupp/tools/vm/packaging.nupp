@@ -38,21 +38,21 @@ local function coreSeedManifest(host: string, revision: string, files: {[string]
     table.sort(names)
     local entries: {string} = {}
     for index, name in ipairs(names) do
-        entries[#entries + 1] = ('    "%s": "%s"%s'):format(name, files[name], index < #names and "," or "")
+        entries[#entries + 1] = ("    \"%s\": \"%s\"%s"):format(name, files[name], index < #names and "," or "")
     end
 
     return table.concat(
         {
             "{",
-            ('  "compilerSha256": "%s",'):format(files["compiler.bundle"]),
-            '  "execution": "core",',
-            '  "files": {',
+            ("  \"compilerSha256\": \"%s\","):format(files["compiler.bundle"]),
+            "  \"execution\": \"core\",",
+            "  \"files\": {",
             table.concat(entries, "\n"),
             "  },",
-            ('  "format": "%s",'):format(CORE_SEED_FORMAT),
-            ('  "host": "%s",'):format(host),
-            ('  "runtimeSha256": "%s",'):format(files.runtime),
-            ('  "sourceRevision": "%s"'):format(revision),
+            ("  \"format\": \"%s\","):format(CORE_SEED_FORMAT),
+            ("  \"host\": \"%s\","):format(host),
+            ("  \"runtimeSha256\": \"%s\","):format(files.runtime),
+            ("  \"sourceRevision\": \"%s\""):format(revision),
             "}",
             ""
         },

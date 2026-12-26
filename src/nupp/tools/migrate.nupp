@@ -555,10 +555,10 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     end
     local imports: {string} = {}
     if needsSerde then
-        imports[#imports + 1] = "local " .. serdeName .. ' = require("serde")'
+        imports[#imports + 1] = "local " .. serdeName .. " = require(\"serde\")"
     end
     if needsJSON then
-        imports[#imports + 1] = "local " .. jsonName .. ' = require("serde.json")'
+        imports[#imports + 1] = "local " .. jsonName .. " = require(\"serde.json\")"
     end
     if needsDecode then
         imports[

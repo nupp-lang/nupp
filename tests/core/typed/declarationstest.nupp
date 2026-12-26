@@ -85,9 +85,9 @@ end
 
 function M.aSealedLineThatChangesIsRefused(): nil
     local digest = numbering.seal({"A", "B"}, 2)
-    local sealed = ("format 1 sealed 2 digest %s\n"):format(digest)
-    test.eq(numbering.read("opcodes.list", sealed .. "A\nB\nC\n").byName.C.number, 2)
-    local ok, problem = pcall(numbering.read, "opcodes.list", sealed .. "B\nA\nC\n")
+    local sealedValue = ("format 1 sealed 2 digest %s\n"):format(digest)
+    test.eq(numbering.read("opcodes.list", sealedValue .. "A\nB\nC\n").byName.C.number, 2)
+    local ok, problem = pcall(numbering.read, "opcodes.list", sealedValue .. "B\nA\nC\n")
     test.eq(ok, false)
     test(tostring(problem):find("sealed its first 2 opcodes", 1, true) ~= nil)
 end
@@ -135,7 +135,12 @@ function M.handlersKeepTheBindingTimeRules(): nil
         {"native.assume(regs)", "`assume` applies only"},
         {"heap.allocate(ctx, 16)", "its family does not allocate, and it calls heap.allocate"},
         {"slots.read(regs, 0, native.load(ints))", "slot operands are static"},
-        {"local taken = chosen(pc, true)", "a dynamic value reaches Static parameter 1 of chosen"}
+        {"local taken = chosen(pc, true)", "a dynamic value reaches Static parameter 1 of chosen"},
+        {
+            "if ints == nil then\n        do\n            local n = (1 + (2 * (native.load(heap.allocate(ctx, 16)) + 3)))\n"
+            .. "        end\n    end",
+            "it calls heap.allocate"
+        }
     }
     for _, case in ipairs(refusals) do
         local problem = handlerRefusal(case[1])
@@ -208,29 +213,29 @@ end
 
 -- A sample family of one vector type, NOP.I32X4, with operands `operands`.
 local function vectorFamily(operands: string): string
-    local typed = (FAMILY:gsub('name = "NOP",', 'name = "NOP",\n    types = {"I32X4"},'))
+    local typed = (FAMILY:gsub("name = \"NOP\",", "name = \"NOP\",\n    types = {\"I32X4\"},"))
     local declared = (typed:gsub("operands = {}", operands))
 
     return (declared:gsub("function nop%(", "function nopI32x4("))
 end
 
 function M.vectorTypesNameVectorRegisters(): nil
-    local vector = vectorFamily('operands = {c = "i"},\n    vectors = {a = "out t", b = "x"}')
+    local vector = vectorFamily("operands = {c = \"i\"},\n    vectors = {a = \"out t\", b = \"x\"}")
     local outputs: any = declarations.generate({
         list = HEADER .. "NOP.I32X4\n",
         families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = vector}
     })
     local written = outputs[declarations.TABLE_PATH] as string
-    test(written:find('{class = "x", mode = "def", offset = 1, bytes = 1}', 1, true) ~= nil, written)
-    test(written:find('{class = "x", mode = "use", offset = 2, bytes = 1}', 1, true) ~= nil, written)
-    test(written:find('{class = "i", mode = "use", offset = 3, bytes = 1}', 1, true) ~= nil, written)
+    test(written:find("{class = \"x\", mode = \"def\", offset = 1, bytes = 1}", 1, true) ~= nil, written)
+    test(written:find("{class = \"x\", mode = \"use\", offset = 2, bytes = 1}", 1, true) ~= nil, written)
+    test(written:find("{class = \"i\", mode = \"use\", offset = 3, bytes = 1}", 1, true) ~= nil, written)
 end
 
 function M.vectorRegistersAreDeclaredUnderVectorsAlone(): nil
     for _, case in ipairs({
-        {'operands = {a = "out t"}', "NOP.I32X4 operand a holds `out t`"},
-        {'operands = {},\n    vectors = {a = "i"}', "NOP.I32X4 operand a holds `i`"},
-        {'operands = {a = "i"},\n    vectors = {a = "t"}', "NOP.I32X4 declares operand a twice"}
+        {"operands = {a = \"out t\"}", "NOP.I32X4 operand a holds `out t`"},
+        {"operands = {},\n    vectors = {a = \"i\"}", "NOP.I32X4 operand a holds `i`"},
+        {"operands = {a = \"i\"},\n    vectors = {a = \"t\"}", "NOP.I32X4 declares operand a twice"}
     }) do
         local problem = refusal({
             list = HEADER .. "NOP.I32X4\n",

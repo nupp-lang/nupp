@@ -5,19 +5,19 @@ module nupp.core.cataloggotocontinue
 local odd: integer = 0
 for index = 1, 10 do
     if index % 2 == 0 then
-        goto continue
+        goto continued
     end
     odd += index
-    ::continue::
+    ::continued::
 end
 
 local words: integer = 0
 for _, word in ipairs({"a", "", "b", "", "c"}) do
     if word == "" then
-        goto continue
+        goto continued
     end
     words += 1
-    ::continue::
+    ::continued::
 end
 
 local count: integer = 0
@@ -25,10 +25,10 @@ local steps: integer = 0
 while count < 6 do
     count += 1
     if count == 3 then
-        goto continue
+        goto continued
     end
     steps += 1
-    ::continue::
+    ::continued::
 end
 
 export const result = odd * 100 + words * 10 + steps

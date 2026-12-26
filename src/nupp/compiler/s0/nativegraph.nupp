@@ -1382,7 +1382,7 @@ local function emitX64Startup(systemV: boolean): any
         texts[#texts + 1] = selector.select(result.machine, (assert(symbols[name])), imports, systemV)
     end
     if systemV then
-        texts[#texts + 1] = '.section .note.GNU-stack,"",@progbits\n'
+        texts[#texts + 1] = ".section .note.GNU-stack,\"\",@progbits\n"
     end
     local entries: {[string]: string} = {}
     for _, owner in ipairs(build.entries) do

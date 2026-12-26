@@ -142,12 +142,17 @@ local fields: {structure.Field<Value, Builder, Member>} = {
 local selected = structure.structure(root, fields, Construction())
 local binding: core.Binding<Value> = core.Bound<Value, Member>(adapter = selected)
 local engine = codec.codec(Factory())
-assert2(engine:encode(binding, Value(text = "ok")) == '{"text":"ok","callback":"[redacted]"}')
+assert2(engine:encode(binding, Value(text = "ok")) == "{\"text\":\"ok\",\"callback\":\"[redacted]\"}")
 assert2(counts.gets == 1)
-local decoded = engine:decode(binding, '{"text":"ok","callback":null}')
+local decoded = engine:decode(binding, "{\"text\":\"ok\",\"callback\":null}")
 assert2(decoded.text == "ok" and decoded.callback() == "default")
 assert2(counts.opened == 1 and counts.closed == 1 and counts.finished == 1)
-for _, input in ipairs({'{}', '{"text":"invalid"}', '{"text":"ok","callback":[}', '{"text":"ok"} trailing'}) do
+for _, input in ipairs({
+    "{}",
+    "{\"text\":\"invalid\"}",
+    "{\"text\":\"ok\",\"callback\":[}",
+    "{\"text\":\"ok\"} trailing"
+}) do
     assert2(not pcall(engine.decode, engine, binding, input))
     assert2(counts.closed == counts.opened, input .. ": " .. tostring(counts.closed) .. "/" .. tostring(counts.opened))
     assert2(counts.finished == 1)

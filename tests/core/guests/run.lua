@@ -835,13 +835,7 @@ local ROOTED = {testrunner = "tests/tools/test/runner", benchworkloads = "bench/
 -- Lua sources a case loads, compiled here to chunks it finds where
 -- NUPP_CORE_CHUNKS names (nupp.runtime.chunkfiles), as the core cannot
 -- compile text itself yet.
-local RUNNER_SUITES = {
-    "iopathargumenttest",
-    "iofileargumenttest",
-    "iofilepositionstest",
-    "corewarnlogtest",
-    "typefactoriestest"
-}
+local RUNNER_SUITES = {"guestrunnerfilestest", "corewarnlogtest", "guestrunnerproviderstest"}
 -- The runner exits successfully rather than publishing a guest result. Its
 -- report must account for every requested suite and every executed test.
 OUTPUT.testrunner = function(printed)
@@ -915,12 +909,9 @@ local SOURCES = {
     testrunner = {
         "tests/run.lua",
         "tests/groups.lua",
-        "tests/iopathargumenttest.lua",
-        "tests/iofileargumenttest.lua",
-        "tests/iofilepositionstest.lua",
-        "tests/helpers/iofilecalls.lua",
+        "tests/core/guests/guestrunnerfilestest.lua",
         "tests/corewarnlogtest.lua",
-        "tests/stdlib/typefactoriestest.lua",
+        "tests/core/guests/guestrunnerproviderstest.lua",
         "tests/helpers/providerstate.lua"
     }
 }
@@ -1565,9 +1556,9 @@ local function oracle(lua, fixture)
         "local ok, v = pcall(function() "
         .. source
         .. "\nend)\n"
-        .. "if not ok then io.write('E', tostring(v))\n"
-        .. "elseif math.type(v) == 'integer' then io.write('I', string.format('%d', v))\n"
-        .. "else io.write('F', string.format('%016x', string.unpack('<I8', string.pack('<d', v)))) end\n"
+        .. "if not ok then io.write(\"E\", tostring(v))\n"
+        .. "elseif math.type(v) == \"integer\" then io.write(\"I\", string.format(\"%d\", v))\n"
+        .. "else io.write(\"F\", string.format(\"%016x\", string.unpack(\"<I8\", string.pack(\"<d\", v)))) end\n"
     )
     local status, output = shell(GUEST_ENV .. quote(lua) .. " " .. quote(program))
     assert(status == 0, output)

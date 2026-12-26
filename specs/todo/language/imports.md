@@ -1,0 +1,253 @@
+---
+category: Language
+---
+
+# Imports
+
+A module names what it depends on in `import` statements at its top. An
+import binds the module's last path segment, or the members it lists, and
+nothing renames them, so a name reads the same in every file and plain text
+search finds every use. `require` is deleted. Modules may still import each
+other in a cycle, and top-level code that would read a module in its own
+cycle before that module has initialized is a check error.
+
+```nupp
+module app.render
+
+import io.files
+import geom.shapes
+import Point, origin from geom.shapes
+
+export function load(path: string): shapes.Mesh, files.FsError?
+    local text = files.read(path) or return
+    return shapes.parse(text, origin)
+end
+```
+
+## Requirements
+
+- R1. `import a.b` binds `b` to module `a.b`, and `import X, y from a.b`
+  binds `X` and `y` to those members of `a.b`. No import renames what it
+  binds.
+- R2. Imports come before every other statement of a module, name modules
+  by literal paths, and are the module's complete list of static
+  dependencies.
+- R3. A qualified path through an imported module reaches its child
+  modules, so `import app` makes `app.files` the module `app.files`. A
+  module path that does not start at an imported name is refused.
+- R4. Two imports that bind the same name are refused, with a diagnostic
+  that names the parent to import instead.
+- R5. `require` is deleted. Code loaded by a name chosen at run time goes
+  through `compiler.load<T>`, which checks it against a declared signature.
+- R6. Modules may import each other in a cycle. A module's top-level code
+  may not read or call an export of a module in its own cycle, which is
+  reported at check time with the cycle and the reference.
+- R7. A migration tool rewrites every `require` the checker can resolve
+  into an import, renaming the local bindings it replaces, and reports each
+  one it cannot rewrite with its reason.
+
+## Design
+
+### Binding names
+
+`import io.files` binds `files`, the last segment of the path. The module
+is reached through that one name in every file that imports it, so a
+rename of the module or a search for `files.read` finds every use without
+an LSP. `import Point, origin from geom.shapes` binds the members under
+their own names, for the names a file uses often enough to write bare.
+
+There is no `as`. A name that collides is resolved by importing the
+parent and qualifying through it, as a fully qualified name does in Java:
+
+```nupp
+import io.files
+import app
+
+files.read(path)
+app.files.load(path)
+```
+
+Importing `app.files` beside `io.files` reports:
+
+```text
+error: `files` is already imported from `io.files`; import `app` and write `app.files`
+```
+
+A member import that collides with a module import, or two member imports
+of the same name from different modules, is refused the same way, naming
+the module to qualify through.
+
+### Imports are the dependency list
+
+An import is a statement with a literal path, and every import precedes
+the module's other statements. The project index reads them in the
+parser-only header pass, so the dependency graph is syntax: no call has to
+be resolved to find out whether it is the builtin `require`, and a file's
+dependencies are its first lines.
+
+A dotted path elsewhere in the file starts at a bound name. `app.files`
+resolves only when `app` is imported, and that use is a static dependency
+on `app.files` recorded in the same pass. Naming a module by its whole path
+with nothing imported, which is valid source today, is refused, and the
+`inline-module-path` lint that asks for an import there is deleted with it.
+
+Exports are unchanged. A module may export a name it imported, so a module
+that gathers others' names under one path keeps working.
+
+### Deleting `require`
+
+`require` serves two purposes today. A literal call is a static import,
+and every one becomes an `import`. A computed name loads code chosen at
+run time and returns `unknown`; that case goes through
+`compiler.load<T>`, which the
+[library inventory](../../design/standard-library/nupp-library-inventory.md#changes-and-replacements)
+already names for run-time loading and which checks the loaded code
+against the signature `T`. `package.loaded`, `package.path` and the other
+loader machinery go with `require`.
+
+### Cycles
+
+Modules in a cycle are checked as a group, and each module's interface is
+known from its syntax, so mutually importing modules keep their real types
+with no interface module between them. That stays.
+
+What a cycle cannot do is compute with itself while it loads. Each module
+in a cycle runs its top-level code in load order, and a module that reads a
+constant or calls a function of another module in the same cycle at top
+level may see it before it is initialized. The
+[modules guide](../../../docs/learn/language/modules.md#grouped-checking-and-cycles)
+leaves that to fail at run time today. It becomes a check error:
+
+```nupp:refused
+module a
+import b
+
+export const scale = b.base * 2      -- refused: b is in a's cycle
+```
+
+```text
+error: top-level code in `a` reads `b.base`, and `a` and `b` import each other
+help: compute it inside a function, or move `base` out of the cycle
+```
+
+Inside a function body every reference is allowed, because no function
+runs until the cycle has loaded. Types are always allowed, since naming a
+type evaluates nothing. Constructing another cycle member's record at top
+level is a call and is refused like any other. A module outside the cycle
+is unaffected, because it loads before or after the whole group.
+
+### Migration
+
+The migration tool rewrites each resolved `require`:
+
+| Today | Rewritten |
+| --- | --- |
+| `const files = require("io.files")` | `import io.files` |
+| `local fs = require("io.files")` | `import io.files`, with `fs` renamed to `files` in the file |
+| `const {origin, originName as label} = require("geom.shapes")` | `import origin, originName from geom.shapes`, with `label` renamed |
+| `require("a")` mid-file | An import at the top, and the binding rewritten |
+| A computed `require` | Reported, for a hand rewrite to `compiler.load<T>` |
+
+A rename that would collide with a name already in the file is reported
+rather than made. `src/` has about 4,700 `require` calls, so the tool runs
+over the repository in one pull request, as the
+[edition flip](editions-and-migration.md) does.
+
+### Order and the stage-zero rule
+
+`import` is new syntax, so the checker learns it while `require` still
+works, and `src/` moves to it only after a seed that parses it is
+published and pinned. `require` is deleted after the repository has moved.
+These are language features, which
+[rewrite-core](../planning/rewrite-core.md#gates) holds until its
+throughput gate passes, so the first task waits on that gate.
+
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_imports_checker["imports-checker Teach the checker imports"]
+    imports_gate["imports-gate Wait for the throughput gate"]
+    imports_syntax["imports-syntax Parse and bind imports (R1, R2, R3)"]
+    imports_collisions["imports-collisions Refuse colliding imports (R4)"]
+    imports_cycles["imports-cycles Refuse cross-cycle reads at top level (R6)"]
+  end
+  subgraph phase_imports_migration["imports-migration Build the migration tool"]
+    imports_migrate_tool["imports-migrate-tool Rewrite require to imports (R7)"]
+  end
+  subgraph phase_imports_seed["imports-seed Make a seed that knows imports"]
+    imports_seed_release["imports-seed-release Publish a seed that parses imports"]
+    imports_pin_move["imports-pin-move Pin the imports seed"]
+  end
+  subgraph phase_imports_flip["imports-flip Move the repository to imports"]
+    imports_flip_repo["imports-flip-repo Rewrite every require in the repository (R7)"]
+  end
+  subgraph phase_imports_retire["imports-retire Delete require"]
+    imports_require_removed["imports-require-removed Delete require and the loader (R5)"]
+  end
+  imports_gate --> imports_syntax
+  imports_syntax --> imports_collisions
+  imports_collisions --> imports_cycles
+  imports_cycles --> imports_migrate_tool
+  imports_migrate_tool --> imports_seed_release
+  imports_seed_release --> imports_pin_move
+  imports_pin_move --> imports_flip_repo
+  imports_flip_repo --> imports_require_removed
+```
+<!-- /task-graph -->
+
+## Tasks
+
+- [ ] `imports-checker` Teach the checker imports (**PHASE**)
+  - [ ] `imports-gate` Wait for the throughput gate (**MANUAL**)
+    - `core-throughput-measured` is ticked in
+      `specs/todo/planning/rewrite-core.md` on `main`, or that spec is
+      under `specs/done/`.
+  - [ ] `imports-syntax` Parse and bind imports (R1, R2, R3)
+    - Door: one-way: `import` becomes a statement and a reserved word in packages outside this repository.
+    - `import a.b` and `import X, y from a.b` bind what the design says,
+      an import after another statement is refused, and a dotted path
+      through an imported parent resolves to its child module, in
+      in-process tests.
+    - The project index reads imports in the header pass, and an
+      in-process test shows a module's dependencies come from its
+      imports without checking a body.
+    - The modules reference documents `import`, and `nupp fmt` formats it.
+  - [ ] `imports-collisions` Refuse colliding imports (R4)
+    - Each collision in the design is refused with a diagnostic naming the
+      parent to import, with a fix and an `explain` entry.
+  - [ ] `imports-cycles` Refuse cross-cycle reads at top level (R6)
+    - Top-level code that reads or calls an export of a module in its own
+      cycle is refused with the cycle and the reference, while the same
+      reference inside a function, a type reference and a reference to a
+      module outside the cycle are accepted, in in-process tests.
+    - The modules reference replaces its run-time failure description with
+      the check.
+- [ ] `imports-migration` Build the migration tool (**PHASE**)
+  - [ ] `imports-migrate-tool` Rewrite `require` to imports (R7)
+    - Each row of the design's migration table has an in-process test, and
+      a rename that would collide is reported rather than made.
+    - Running the tool on its own output changes nothing.
+- [ ] `imports-seed` Make a seed that knows imports (**PHASE**)
+  - [ ] `imports-seed-release` Publish a seed that parses imports (**MANUAL**)
+    - Door: one-way: a published release that later pins and outside builds fetch.
+    - The release carries a core seed for every host in
+      `STAGE0_CORE_HOSTS`, each built from a `main` that has every
+      `imports-checker` task.
+  - [ ] `imports-pin-move` Pin the imports seed
+    - `scripts/toolchain.pins` names the new seed, and
+      `nupp fixpoint --runtime core` passes from it.
+- [ ] `imports-flip` Move the repository to imports (**PHASE**)
+  - [ ] `imports-flip-repo` Rewrite every `require` in the repository (R7)
+    - No `.nupp` source in the repository calls `require` with a literal
+      path, every computed one goes through `compiler.load<T>`, and every
+      suite and `nupp fixpoint --runtime core` pass on the pull request's
+      head.
+- [ ] `imports-retire` Delete `require` (**PHASE**)
+  - [ ] `imports-require-removed` Delete `require` and the loader (R5)
+    - Door: one-way: removes `require` and `package`, which programs outside this repository call.
+    - `require`, `package.loaded`, `package.path` and the loader are gone,
+      a call to `require` reports a diagnostic whose fix writes the
+      import, a whole module path with nothing imported is refused, and
+      the `inline-module-path` lint is deleted.
+    - The library inventory has no row for `require`, and the modules
+      reference describes only imports.

@@ -23,6 +23,7 @@ local function rules(list)
         found[#found + 1] = item.rule .. "@" .. item.line
     end
     table.sort(found)
+
     return table.concat(found, " ")
 end
 
@@ -37,24 +38,30 @@ local function flaggedOnly(plan, rule)
             found[#found + 1] = flag
         end
     end
+
     return found
 end
 
 local M = {}
 
 function M.aLoopOverAnArrayCountsFromZeroWhenItsIndexOnlyIndexesTheArray()
-    local plan = planned(table.concat({
-        "local t: {integer} = {1, 2, 3}",
-        "local sum = 0",
-        "for i = 1, #t do",
-        "    sum = sum + t[i] + t[i - 1]",
-        "end",
-        "for i = 1, #t do",
-        "    print(i, t[i])",
-        "end",
-        "return sum",
-        "",
-    }, "\n"))
+    local plan = planned(
+        table.concat(
+            {
+                "local t: {integer} = {1, 2, 3}",
+                "local sum = 0",
+                "for i = 1, #t do",
+                "    sum = sum + t[i] + t[i - 1]",
+                "end",
+                "for i = 1, #t do",
+                "    print(i, t[i])",
+                "end",
+                "return sum",
+                "",
+            },
+            "\n"
+        )
+    )
     contains(plan.text, "for i = 0, #t - 1 do\n    sum = sum + t[i] + t[i - 1]", "the loop moves and its keys stay")
     contains(plan.text, "for i = 1, #t do\n    print(i, t[i])", "the loop that prints its index is left")
     local loops = flaggedOnly(plan, "loop")
@@ -64,147 +71,190 @@ function M.aLoopOverAnArrayCountsFromZeroWhenItsIndexOnlyIndexesTheArray()
 end
 
 function M.anIpairsLoopKeepsAnIndexThatOnlyIndexesTheArray()
-    local plan = planned(table.concat({
-        "local t: {string} = {'a'}",
-        "for i, v in ipairs(t) do",
-        "    print(t[i], v)",
-        "end",
-        "for i, v in ipairs(t) do",
-        "    print(i, v)",
-        "end",
-        "return t",
-        "",
-    }, "\n"))
+    local plan = planned(
+        table.concat(
+            {
+                "local t: {string} = {\"a\"}",
+                "for i, v in ipairs(t) do",
+                "    print(t[i], v)",
+                "end",
+                "for i, v in ipairs(t) do",
+                "    print(i, v)",
+                "end",
+                "return t",
+                "",
+            },
+            "\n"
+        )
+    )
     contains(plan.text, "    print(t[i], v)", "an index that keys its array is the same in both editions")
     testAssert.eq(rules(plan.flagged), "loop@5", "an index printed as a number is flagged")
 end
 
 function M.anExpressionOfAPositionThatMovesIsFlaggedRatherThanShifted()
-    local plan = planned(table.concat({
-        "local t: {string} = {'a'}",
-        "local u: {string} = {'b', 'c'}",
-        "for i, v in ipairs(t) do",
-        "    print(u[i + 1], v)",
-        "end",
-        "local s = 'hello'",
-        "local at = s:find('l')",
-        "return at and s:sub(1, at - 1)",
-        "",
-    }, "\n"))
+    local plan = planned(
+        table.concat(
+            {
+                "local t: {string} = {\"a\"}",
+                "local u: {string} = {\"b\", \"c\"}",
+                "for i, v in ipairs(t) do",
+                "    print(u[i + 1], v)",
+                "end",
+                "local s = \"hello\"",
+                "local at = s:find(\"l\")",
+                "return at and s:sub(1, at - 1)",
+                "",
+            },
+            "\n"
+        )
+    )
     contains(plan.text, "    print(u[i + 1], v)", "an index into another array is left")
     contains(plan.text, "return at and s:sub(0, at - 1)", "and so is a reported position's arithmetic")
     testAssert.eq(rules(plan.flagged), "loop@3 position@4 position@7 position@8", "each is flagged")
 end
 
 function M.anAppendCountedFromTheLengthBecomesTheEditionTwoAppend()
-    local plan = planned(table.concat({
-        "local t: {string} = {}",
-        "t[#t + 1] = 'a'",
-        "local n = 1",
-        "t[n] = 'b'",
-        "return t",
-        "",
-    }, "\n"))
-    contains(plan.text, "t[#t] = 'a'", "the append")
+    local plan = planned(
+        table.concat(
+            {"local t: {string} = {}", "t[#t + 1] = \"a\"", "local n = 1", "t[n] = \"b\"", "return t", "",},
+            "\n"
+        )
+    )
+    contains(plan.text, "t[#t] = \"a\"", "the append")
     testAssert.eq(rules(plan.rewrites), "append@2", "is the append rule")
     testAssert.eq(rules(plan.flagged), "position@4", "a counter the tool cannot follow is flagged")
 end
 
 function M.anEmptyTableAppendedToTakesTheArrayAnnotation()
-    local plan = planned("local names = {}\nnames[#names + 1] = 'x'\nreturn names[1]\n")
+    local plan = planned("local names = {}\nnames[#names + 1] = \"x\"\nreturn names[1]\n")
     contains(plan.text, "local names: {string} = {}", "the annotation its use implies")
-    contains(plan.text, "names[#names] = 'x'", "and the append")
+    contains(plan.text, "names[#names] = \"x\"", "and the append")
     testAssert.eq(rules(plan.flagged), "position@3", "a numeric key into an untyped table is flagged")
 end
 
 function M.constantPositionsAndLibraryPositionsCountFromZero()
-    local plan = planned(table.concat({
-        "local t: {integer} = {1, 2, 3}",
-        "local s = 'hello'",
-        "local function tail(k: integer): string",
-        "    return s:sub(k)",
-        "end",
-        "table.insert(t, 1, 0)",
-        "return t[1], t[#t], t[#t - 1], s:sub(2, 3), string.sub(s, -2), select(2, 'a', 'b'), tail",
-        "",
-    }, "\n"))
+    local plan = planned(
+        table.concat(
+            {
+                "local t: {integer} = {1, 2, 3}",
+                "local s = \"hello\"",
+                "local function tail(k: integer): string",
+                "    return s:sub(k)",
+                "end",
+                "table.insert(t, 1, 0)",
+                "return t[1], t[#t], t[#t - 1], s:sub(2, 3), string.sub(s, -2), select(2, \"a\", \"b\"), tail",
+                "",
+            },
+            "\n"
+        )
+    )
     contains(plan.text, "table.insert(t, 0, 0)", "an inserted position")
-    contains(plan.text, "t[0], t[#t - 1], t[#t - 2], s:sub(1, 2), string.sub(s, -2), select(1, 'a', 'b')", "the rest")
+    contains(
+        plan.text,
+        "t[0], t[#t - 1], t[#t - 2], s:sub(1, 2), string.sub(s, -2), select(1, \"a\", \"b\")",
+        "the rest"
+    )
     testAssert.eq(rules(plan.flagged), "position@4", "a position passed in from elsewhere is flagged")
 end
 
 function M.thePositionsFindReportsAreFollowedToTheLibraryPositionsTheyFeed()
-    local plan = planned(table.concat({
-        "local s = 'hello'",
-        "local a, b = s:find('l')",
-        "if a then",
-        "    print(s:sub(a, b))",
-        "end",
-        "local at = s:find('o')",
-        "return at and at + 1",
-        "",
-    }, "\n"))
+    local plan = planned(
+        table.concat(
+            {
+                "local s = \"hello\"",
+                "local a, b = s:find(\"l\")",
+                "if a then",
+                "    print(s:sub(a, b))",
+                "end",
+                "local at = s:find(\"o\")",
+                "return at and at + 1",
+                "",
+            },
+            "\n"
+        )
+    )
     contains(plan.text, "    print(s:sub(a, b))", "followed positions are left as they are")
     testAssert.eq(rules(plan.flagged), "position@6", "a reported position used as a number is flagged")
 end
 
 function M.numberAndSizedNamesTakeTheTypesEditionTwoNames()
-    local plan = planned(table.concat({
-        "local n: number = 3",
-        "local ratio: number = 0.5",
-        "local w: int32 = 2",
-        "local u: uint8 = 1",
-        "local big = 18446744073709551615",
-        "return n, ratio, w, u, big",
-        "",
-    }, "\n"))
-    contains(plan.text, "local n: i64 = 3\nlocal ratio: f64 = 0.5\nlocal w: i32 = 2\nlocal u: u8 = 1", "the short names")
+    local plan = planned(
+        table.concat(
+            {
+                "local n: number = 3",
+                "local ratio: number = 0.5",
+                "local w: int32 = 2",
+                "local u: uint8 = 1",
+                "local big = 18446744073709551615",
+                "return n, ratio, w, u, big",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(
+        plan.text,
+        "local n: i64 = 3\nlocal ratio: f64 = 0.5\nlocal w: i32 = 2\nlocal u: u8 = 1",
+        "the short names"
+    )
     testAssert.eq(rules(plan.rewrites), "number@1 number@2 sized@3 sized@4", "by rule")
     testAssert.eq(rules(plan.flagged), "constant@5", "a constant no edition 2 type holds is flagged")
 end
 
 function M.aDeclaredTypeNamedLikeASizedOneIsFlagged()
-    local plan = planned("local type int32 = string\nlocal name: int32 = 'x'\nreturn name\n")
-    contains(plan.text, "local name: int32 = 'x'", "a package's own int32 is not renamed")
+    local plan = planned("local type int32 = string\nlocal name: int32 = \"x\"\nreturn name\n")
+    contains(plan.text, "local name: int32 = \"x\"", "a package's own int32 is not renamed")
     testAssert.eq(#plan.rewrites, 0, "nothing is rewritten")
     testAssert.eq(rules(plan.flagged), "sized@2", "the use, which edition 1 read as the builtin, is flagged")
 end
 
 function M.aStringMadeFromBytesAndReadAsBytesBecomesABuffer()
-    local plan = planned(table.concat({
-        "local header = string.char(137, 80, 78)",
-        "local first = header:byte(1)",
-        "local rest = header:sub(2, 3)",
-        "local size = #header",
-        "local pad = string.rep(string.char(0), 4)",
-        "local zero = string.byte(pad, 4)",
-        "local shown = string.char(255)",
-        "print(shown)",
-        "return first, rest, size, zero",
-        "",
-    }, "\n"))
-    testAssert.eq(plan.text, table.concat({
-        "local bytes = require(\"bytes\")",
-        "",
-        "local header = bytes.Buffer.create(3)",
-        "header:resize(3)",
-        "header:writeu8(0, 137)",
-        "header:writeu8(1, 80)",
-        "header:writeu8(2, 78)",
-        "local first = header:readu8(0)",
-        "local rest = header:readstring(1, 2)",
-        "local size = #header",
-        "local pad = bytes.Buffer.create(4)",
-        "pad:resize(4)",
-        "for offset = 0, 4 - 1 do",
-        "    pad:writeu8(offset, 0)",
-        "end",
-        "local zero = pad:readu8(3)",
-        "local shown = string.char(255)",
-        "print(shown)",
-        "return first, rest, size, zero",
-        "",
-    }, "\n"), "byte values become a buffer and their reads its API")
+    local plan = planned(
+        table.concat(
+            {
+                "local header = string.char(137, 80, 78)",
+                "local first = header:byte(1)",
+                "local rest = header:sub(2, 3)",
+                "local size = #header",
+                "local pad = string.rep(string.char(0), 4)",
+                "local zero = string.byte(pad, 4)",
+                "local shown = string.char(255)",
+                "print(shown)",
+                "return first, rest, size, zero",
+                "",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(
+        plan.text,
+        table.concat(
+            {
+                "local bytes = require(\"bytes\")",
+                "",
+                "local header = bytes.Buffer.create(3)",
+                "header:resize(3)",
+                "header:writeu8(0, 137)",
+                "header:writeu8(1, 80)",
+                "header:writeu8(2, 78)",
+                "local first = header:readu8(0)",
+                "local rest = header:readstring(1, 2)",
+                "local size = #header",
+                "local pad = bytes.Buffer.create(4)",
+                "pad:resize(4)",
+                "for offset = 0, 4 - 1 do",
+                "    pad:writeu8(offset, 0)",
+                "end",
+                "local zero = pad:readu8(3)",
+                "local shown = string.char(255)",
+                "print(shown)",
+                "return first, rest, size, zero",
+                "",
+            },
+            "\n"
+        ),
+        "byte values become a buffer and their reads its API"
+    )
     testAssert.eq(rules(plan.rewrites), "bytes@1 bytes@5", "by the bytes rule")
     local flags = flaggedOnly(plan, "bytes")
     testAssert.eq(#flags, 1, "a made string printed as text is flagged")
@@ -248,8 +298,10 @@ end
 function M.thePackageMigratedAgainChangesNothing()
     local dir = tempProject({
         ["nupp.lua"] = "return {\n    include = {\"src\"},\n}\n",
-        ["src/main.nupp"] = "local t: {integer} = {1, 2}\nlocal sum = 0\nfor i = 1, #t do\n"
-            .. "    sum = sum + t[i]\nend\nlocal n: number = sum\nreturn t[1], n\n",
+        [
+            "src/main.nupp"
+        ] = "local t: {integer} = {1, 2}\nlocal sum = 0\nfor i = 1, #t do\n"
+        .. "    sum = sum + t[i]\nend\nlocal n: number = sum\nreturn t[1], n\n",
     })
     local plan, why = migrate.planPackage(dir)
     testAssert.eq(why, nil, "the package plans")
@@ -273,7 +325,11 @@ function M.thePackageMigratedAgainChangesNothing()
 end
 
 function M.theManifestTakesTheEditionKeyWhereverItCan()
-    testAssert.eq(migrate.manifestWithEdition("return { edition = 1 }\n"), "return { edition = 2 }\n", "a key is replaced")
+    testAssert.eq(
+        migrate.manifestWithEdition("return { edition = 1 }\n"),
+        "return { edition = 2 }\n",
+        "a key is replaced"
+    )
     testAssert.eq(
         migrate.manifestWithEdition("return {\n  include = {},\n}\n"),
         "return {\n  edition = 2,\n  include = {},\n}\n",

@@ -2261,7 +2261,7 @@ end
 local function guestStore(ev: any, s: any): nil
     local node = s.node
     local prepared: any = {}
-    if s.global and node ~= nil and node.kind == "name" then
+    if s["global"] and node ~= nil and node.kind == "name" then
         -- A global, which the profile's target names and stores.
     elseif node == nil or node.kind ~= "dotIndex" and node.kind ~= "bracketIndex" then
         refuse(ev, s, "store outside its checked target")
@@ -2531,8 +2531,14 @@ local function guestSequence(ev: any, e: any): any
         builder.arm(b, guarded, 1)
     end
     -- An or-exit's temporaries are the statement's it stands in, and so are
-    -- those of what a `switch` tests; its arms are blocks of their own.
-    exec(ev, e.stats, 1, e.node ~= nil and (e.node.kind == "orExitExpr" or e.node.kind == "switchExpr"))
+    -- those of what a `switch` tests; its arms are blocks of their own. So are
+    -- the arguments' of an `@inline` call, whose body is a block.
+    exec(
+        ev,
+        e.stats,
+        1,
+        e.node ~= nil and (e.node.kind == "orExitExpr" or e.node.kind == "switchExpr" or e.node.inlined)
+    )
     if ev.signal ~= nil then
         return refuse(ev, e, "expression among other operands that leaves a loop run now")
     elseif guarded ~= nil then
@@ -2731,7 +2737,7 @@ local function evalExpression(ev: any, e: any): any
         -- handler's `error`.
         local bound: any = nil
         if not LIBRARIES[e.name] and ev.options.externals then
-            bound = ev.options.externals({global = true, name = e.name}, ev.calleeSite == e)
+            bound = ev.options.externals({["global"] = true, name = e.name}, ev.calleeSite == e)
         end
         if bound ~= nil then
             return bound
@@ -2998,7 +3004,7 @@ local function loopFacts(ev: any, s: any): any
                 end
                 opaque = true
                 expression(st.source)
-            elseif kind == "store" and st.global then
+            elseif kind == "store" and st["global"] then
                 opaque = true
                 expression(st.value)
             elseif kind == "store" then
@@ -3925,6 +3931,9 @@ local function leaveRegion(ev: any, s: any): nil
     end
 
     if at.depth ~= nil then
+        if s.returns then
+            cleanups.partsDischarged(ev, at.depth)
+        end
         cleanups.leave(ev, at.depth, nil, s.node ~= nil and "gotoStmt" or "yield", jump)
     else
         jump()
@@ -4196,7 +4205,7 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
             end)
         elseif kind == "store"
             and ev.unit ~= nil
-            and not s.global
+            and not s["global"]
             and s.node ~= nil
             and s.node.kind == "dotIndex"
             and ev.unit.fielded(s.node)
@@ -4214,7 +4223,7 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
                     return unitOperand(ev, s, s.value, kind)
                 end
             )
-        elseif kind == "store" and ev.tagged and s.global then
+        elseif kind == "store" and ev.tagged and s["global"] then
             ev.guestStore(ev, s)
         elseif kind == "store" and ev.tagged and s.member then
             -- `function a.b:c()`: the profile makes the closure and stores it.
@@ -4231,6 +4240,12 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
             region(ev, s)
         elseif kind == "leave" then
             leaveRegion(ev, s)
+        elseif kind == "takes" then
+            -- A parameter an `@inline` function takes, which owns its argument
+            -- in the block the call became.
+            if ev.cleanups ~= nil then
+                cleanups.receive(ev, s.node, s.binding, s.owner, lift(ev, s, read(ev, varSlot(ev, s.var))))
+            end
         elseif kind == "break" then
             leave(ev, s, BREAK)
         elseif kind == "continue" then
@@ -4498,7 +4513,7 @@ end
 -- `ownerGraph`, with each loop and expression `rolled` holds built as written.
 -- The word a field of type `t` takes in a typed object: a raw one for a
 -- number of one kind that cannot be nil, else a reference.
-local function fieldWord(t: any): 'I64' | 'F64' | 'V'
+local function fieldWord(t: any): "I64" | "F64" | "V"
     local kind = not nullableType(t) and typeKind(t) or nil
     if kind == "int64" then
         return "I64"
