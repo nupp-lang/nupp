@@ -437,7 +437,8 @@ function M.anErrorLeavesASlotWhatItHeld(): nil
     accepted("a sum over an object, not read", over, 7)
     test.eq(conformance.runCode(over, nil, true), 7)
     refusedWhereErrorsLand("an object a check follows", changed(code, 6, {"NEW.FRAME", 3, 0, 1, 0}), 7)
-    refusedWhereErrorsLand("a region a check follows", changed(code, 6, {"REGION.OPEN", 1}), 7)
+    local opened = changed(changed(code, 6, {"REGION.OPEN", 1}), 7, {"MOV.I", 0, 0})
+    refusedWhereErrorsLand("a region a check follows", opened, 7)
 end
 
 -- An opcode with a value operand states a rule, and a rule names an opcode.
