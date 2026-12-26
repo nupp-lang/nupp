@@ -507,12 +507,10 @@ local record WriteChunksImpl<T, const Layout: string = "packed"> is span.WriteCh
     @private @readonly total: integer
     @readonly count: integer
 
-    @nosuspend
     function __len(borrows self: WriteChunksImpl<T, Layout>): integer
         return self.count
     end
 
-    @nosuspend
     function __index(borrows self: WriteChunksImpl<T, Layout>, index: integer): span.WriteSpan<T, Layout> borrows (self)
         if index % 1 ~= 0 or index < 1 or index > self.count then
             error("nupp: write chunk index out of bounds", 2)
