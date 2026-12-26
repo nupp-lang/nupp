@@ -1,0 +1,298 @@
+--[[
+Reads the relocatable ELF object clang makes of the stencils: the code bytes
+of each function, its relocations, and the constants they reach. It takes
+x86-64 and arm64 objects as the generator has clang write them, one section
+for each function, and refuses anything else: a relocation outside `KINDS`, a
+section that holds data a stencil could not carry, or an object of another
+machine.
+]]
+module nupp.core.stencils.elf
+
+--- Something in the code to be written when a stencil is copied, `kind` how
+--- its value is encoded at byte `offset`: `to` with `addend` more.
+export type Hole = {
+    offset: integer,
+    kind: string,
+
+    --- What it holds: a symbol the object leaves open, another function of
+    --- it, or `data`, the constants of the function.
+    to: string,
+    addend: integer
+}
+
+--- One function: its code, its holes in offset order, and its constants.
+export type Function = {
+    name: string,
+    code: string,
+    holes: {Hole},
+    data: string
+}
+
+--- What an object holds.
+export type Object = {
+    machine: string,
+    functions: {Function},
+    byName: {[string]: Function}
+}
+
+const MACHINES: {[integer]: string} = {[62] = "x64", [183] = "arm64"}
+
+--- Each machine's relocations a stencil may have, and the kind of hole each
+--- is. The arm64 kinds name the instruction field: `movN` the 16 bits a move
+--- takes from the value's Nth halfword, `slot` the scaled offset of an
+--- eight-byte load or store.
+export const KINDS: {
+    [string]: {[integer]: string}
+} = {
+    x64 = {[1] = "abs64", [2] = "rel32", [4] = "rel32", [10] = "abs32", [11] = "abs32"},
+    arm64 = {
+        [264] = "mov0",
+        [266] = "mov1",
+        [268] = "mov2",
+        [269] = "mov3",
+        [273] = "literal19",
+        [274] = "adr21",
+        [279] = "branch14",
+        [280] = "branch19",
+        [282] = "branch26",
+        [283] = "branch26",
+        [286] = "slot"
+    }
+}
+
+const RELOCATABLE: integer = 1
+const PROGBITS: integer = 1
+const SYMTAB: integer = 2
+const RELA: integer = 4
+const REL: integer = 9
+const FLAG_WRITE: integer = 1
+const FLAG_ALLOC: integer = 2
+const FLAG_EXECUTE: integer = 4
+const FLAG_MERGE: integer = 16
+const TYPE_FUNCTION: integer = 2
+const TYPE_SECTION: integer = 3
+
+-- The bytes a constant is aligned to in a function's data.
+const DATA_ALIGNMENT: integer = 16
+
+local function need(ok: any, message: string): any
+    if not ok then
+        error("stencil object: " .. message, 0)
+    end
+
+    return ok
+end
+
+-- The unsigned little-endian integer of `bytes` bytes at byte `at`, from 0.
+local function read(text: string, at: integer, bytes: integer): integer
+    need(at >= 0 and at + bytes <= #text, "it ends early")
+    local value: integer = 0
+    for index = bytes, 1, -1 do
+        value = value << 8 | (text:byte(at + index) as integer)
+    end
+
+    return value
+end
+
+local function stringAt(text: string, at: integer): string
+    local stop = need(text:find("\0", at + 1, true), "an unterminated name")
+    return text:sub(at + 1, stop - 1)
+end
+
+local type Section = {
+    name: string,
+    kind: integer,
+    flags: integer,
+    offset: integer,
+    size: integer,
+    link: integer,
+    info: integer,
+    entry: integer
+}
+
+local function sections(text: string): {[integer]: Section}
+    local start, size, count = read(text, 40, 8), read(text, 58, 2), read(text, 60, 2)
+    local names = start + read(text, 62, 2) * size
+    local namesAt = read(text, names + 24, 8)
+    local out: {[integer]: Section} = {}
+    for index = 0, count - 1 do
+        local at = start + index * size
+        out[
+            index
+        ] = {
+            name = stringAt(text, namesAt + read(text, at, 4)),
+            kind = read(text, at + 4, 4),
+            flags = read(text, at + 8, 8),
+            offset = read(text, at + 24, 8),
+            size = read(text, at + 32, 8),
+            link = read(text, at + 40, 4),
+            info = read(text, at + 44, 4),
+            entry = read(text, at + 56, 8)
+        }
+    end
+
+    return out
+end
+
+local type Symbol = {
+    name: string,
+    kind: integer,
+    section: integer,
+    value: integer,
+    size: integer
+}
+
+local function symbols(text: string, all: {[integer]: Section}): {[integer]: Symbol}
+    local out: {[integer]: Symbol} = {}
+    for _, section in pairs(all) do
+        if section.kind == SYMTAB then
+            local names = (all[section.link] as Section).offset
+            for index = 0, section.size // section.entry - 1 do
+                local at = section.offset + index * section.entry
+                out[
+                    index
+                ] = {
+                    name = stringAt(text, names + read(text, at, 4)),
+                    kind = read(text, at + 4, 1) & 15,
+                    section = read(text, at + 6, 2),
+                    value = read(text, at + 8, 8),
+                    size = read(text, at + 16, 8)
+                }
+            end
+        end
+    end
+
+    return out
+end
+
+-- The constant a relocation reaches, by its section and the offset in it.
+-- `addend` may count the bytes from the relocation to the instruction's end,
+-- which on x86-64 are its own four and an immediate after them; constants are
+-- read at multiples of four, which says how many.
+local function constantOf(machine: string, section: Section, value: integer, addend: integer): (integer, integer)
+    local after: integer = 0
+    if machine == "x64" then
+        after = 4
+        while (value + addend + after) % 4 ~= 0 do
+            after += 1
+        end
+    end
+    local at = value + addend + after
+    need(at >= 0 and at < section.size, "a constant outside " .. section.name)
+
+    return at, after
+end
+
+-- One function's constants, each once.
+local function newData(): any
+    return {text = "", at = {}}
+end
+
+local function place(data: any, text: string, section: Section, at: integer): integer
+    need(
+        section.flags & FLAG_MERGE ~= 0 and section.entry > 0 and section.entry <= DATA_ALIGNMENT,
+        "a table of data in " .. section.name
+    )
+    local start = at - at % section.entry
+    local bytes = text:sub(section.offset + start + 1, section.offset + start + section.entry)
+    local held: integer? = data.at[bytes]
+    if held == nil then
+        held = #data.text
+        data.at[bytes] = held
+        data.text = data.text .. bytes .. ("\0"):rep(DATA_ALIGNMENT - #bytes)
+    end
+
+    return (held as integer) + at % section.entry
+end
+
+-- The code sections by index, each checked to be one function.
+local function functionsBySection(text: string, all: {[integer]: Section}, names: {[integer]: Symbol}): {[integer]: any}
+    local out: {[integer]: any} = {}
+    for index = 0, #names do
+        local symbol = names[index]
+        if symbol ~= nil and symbol.kind == TYPE_FUNCTION and symbol.section ~= 0 then
+            local section = all[symbol.section] as Section
+            need(out[symbol.section] == nil, section.name .. " holds two functions")
+            need(symbol.value == 0 and symbol.size == section.size, symbol.name .. " is not all of its section")
+            out[
+                symbol.section
+            ] = {
+                name = symbol.name,
+                code = text:sub(section.offset + 1, section.offset + section.size),
+                holes = {},
+                data = newData()
+            }
+        end
+    end
+
+    return out
+end
+
+--- Reads the object `text`.
+--- @raises string when it is not a stencil object, naming what it holds
+export function parse(text: string): Object
+    need(text:sub(1, 4) == "\127ELF" and #text >= 64, "not an ELF file")
+    need(text:byte(5) == 2 and text:byte(6) == 1, "not a 64-bit little-endian file")
+    need(read(text, 16, 2) == RELOCATABLE, "not relocatable")
+    local machine = need(MACHINES[read(text, 18, 2)], "machine " .. tostring(read(text, 18, 2))) as string
+    local kinds = KINDS[machine] as {[integer]: string}
+    local all = sections(text)
+    local names = symbols(text, all)
+    for _, section in pairs(all) do
+        local stray = section.flags & FLAG_ALLOC ~= 0
+            and section.size > 0
+            and (section.kind ~= PROGBITS or section.flags & FLAG_WRITE ~= 0)
+        need(not stray and section.kind ~= REL, "section " .. section.name)
+    end
+    local functions = functionsBySection(text, all, names)
+    for index, section in pairs(all) do
+        need(
+            section.flags & FLAG_EXECUTE == 0 or section.size == 0 or functions[index] ~= nil,
+            "code outside a function in " .. section.name
+        )
+    end
+    for _, section in pairs(all) do
+        if section.kind == RELA and functions[section.info] ~= nil then
+            local fn = functions[section.info]
+            for index = 0, section.size // section.entry - 1 do
+                local at = section.offset + index * section.entry
+                local info = read(text, at + 8, 8)
+                local kind = kinds[info & 0xffffffff]
+                if kind == nil then
+                    need(false, ("%s has relocation type %d"):format(fn.name, info & 0xffffffff))
+                end
+                local symbol = names[info >> 32] as Symbol
+                local offset, addend = read(text, at, 8), read(text, at + 16, 8)
+                local target = symbol.section ~= 0 and all[symbol.section] or nil
+                local to = symbol.name
+                if target ~= nil and functions[symbol.section] ~= nil then
+                    to = functions[symbol.section].name
+                elseif target ~= nil then
+                    need(
+                        target.flags & (FLAG_ALLOC | FLAG_EXECUTE) == FLAG_ALLOC,
+                        fn.name .. " reaches section " .. target.name
+                    )
+                    local constant, after = constantOf(machine, target, symbol.value, addend)
+                    to, addend = "data", place(fn.data, text, target, constant) - after
+                else
+                    need(symbol.kind ~= TYPE_SECTION and to ~= "", fn.name .. " reaches no symbol")
+                end
+                fn.holes[#fn.holes + 1] = {offset = offset, kind = kind, to = to, addend = addend}
+            end
+        end
+    end
+    local out: Object = {machine = machine, functions = {}, byName = {}}
+    for index = 0, #all do
+        local fn = functions[index]
+        if fn ~= nil then
+            table.sort(fn.holes, function(left: Hole, right: Hole): boolean
+                return left.offset < right.offset
+            end)
+            local entry: Function = {name = fn.name, code = fn.code, holes = fn.holes, data = fn.data.text}
+            out.functions[#out.functions + 1] = entry
+            out.byName[entry.name] = entry
+        end
+    end
+
+    return out
+end

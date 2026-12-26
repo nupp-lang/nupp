@@ -1,0 +1,89 @@
+--[[
+The idiomatic fixtures' programs as functions a profile can run: each does its
+setup first and returns the work to measure, so setup takes no samples.
+]]
+module fallbacks.workloads
+
+local awfy = require("awfy.suite")
+local programs = require("bgame.programs")
+local world = require("frame.world")
+local requests = require("serverrequests")
+
+const FRAME_ENTITIES: integer = 1000
+const FRAME_SCRIPTS: integer = 10
+
+--- One program's measured part.
+export type Work = function(): nil
+
+local function benchmark(name: string, size: integer): Work?
+    local found = awfy.find(name)
+    if found == nil then
+        return nil
+    end
+
+    return function(): nil
+        assert(found:innerBenchmarkLoop(size), name .. " gave a wrong answer")
+    end
+end
+
+local function game(name: string, size: integer): Work?
+    local program = programs.find(name)
+    if program == nil then
+        return nil
+    end
+    -- These two read the fasta program's output of the same size.
+    local input = ""
+    if name == "k-nucleotide" or name == "reverse-complement" then
+        input = (programs.find("fasta") as programs.Program)(size, "")
+    end
+
+    return function(): nil
+        assert(#program(size, input) > 0, name .. " wrote nothing")
+    end
+end
+
+local function frames(size: integer): Work
+    local played = world.build(FRAME_ENTITIES, FRAME_SCRIPTS)
+
+    return function(): nil
+        for _ = 1, size do
+            world.frame(played)
+        end
+    end
+end
+
+-- One request as wrk2 sends it (server/requests.lua).
+local function request(index: integer): string
+    local body = ("{\"key\":\"k%d\",\"delta\":%d}"):format(index * 104729 % 10000, index % 7 + 1)
+
+    return (
+        "POST /update HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+    ):format(#body, body)
+end
+
+local function server(size: integer): Work
+    local sent: {string} = {}
+    for index = 1, size do
+        sent[index] = request(index)
+    end
+
+    return function(): nil
+        local connection = requests.Connection()
+        for _, bytes in ipairs(sent) do
+            connection:receive(bytes)
+            assert(connection:reply(), "a request got no reply")
+        end
+    end
+end
+
+--- The work of fixture `fixture`'s program `name` at `size`, or nothing when
+--- there is no such program. `frame` and `server` are one program each.
+export function find(fixture: string, name: string, size: integer): Work?
+    return switch fixture do
+        case "awfy" -> benchmark(name, size)
+        case "benchmarks-game" -> game(name, size)
+        case "frame" -> frames(size)
+        case "server" -> server(size)
+        else -> nil
+    end
+end
