@@ -473,7 +473,11 @@ local function scan(
     local counts: uint64 = 0ULL
     local entry: uint64 = 0ULL
     local signature: uint64 = 0ULL
+    -- What an instruction's shape may not say: that it is typed, in a function
+    -- ENTER does not open.
+    local barred = opcodes.TYPED
     if size > 0ULL and byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then
+        barred = 0ULL
         counts = byteAt(d, code, BYTE_A)
             | (byteAt(d, code, BYTE_B) << COUNT_SHIFT)
             | (byteAt(d, code, BYTE_C) << (COUNT_SHIFT + COUNT_SHIFT))
@@ -498,6 +502,7 @@ local function scan(
             local shape = opcodes.shape(op)
             local relocated = relocating and shape & (opcodes.FUNCTION_OPERAND | opcodes.MODULE_OPERAND) ~= 0ULL
             if shape == 0ULL
+                or shape & barred ~= 0ULL
                 or relocated
                 and (next >= count or not relocates(native.load64(words, native.index(next * WORD)), shape, at))
                 or not operands(d, at, pc, size, nv, counts, nk, shape)
