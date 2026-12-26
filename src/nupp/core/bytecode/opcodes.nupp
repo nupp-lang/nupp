@@ -2658,6 +2658,221 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = "type"
+    },
+    {
+        name = "GETCELL.V",
+        constant = "GETCELL_V",
+        number = 194,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SETCELL.V",
+        constant = "SETCELL_V",
+        number = 195,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "GETUPVAL.V",
+        constant = "GETUPVAL_V",
+        number = 196,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "KV",
+        constant = "KV",
+        number = 197,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "KSTR",
+        constant = "KSTR",
+        number = 198,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = false,
+        role = "plain",
+        pool = "string"
+    },
+    {
+        name = "JT.V",
+        constant = "JT_V",
+        number = 199,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "JF.V",
+        constant = "JF_V",
+        number = 200,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "NOT.V",
+        constant = "NOT_V",
+        number = 201,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "ISNIL.V",
+        constant = "ISNIL_V",
+        number = 202,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "GETKEY.V",
+        constant = "GETKEY_V",
+        number = 203,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = "string"
+    },
+    {
+        name = "SETKEY.V",
+        constant = "SETKEY_V",
+        number = 204,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "k", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = "string"
+    },
+    {
+        name = "GETIDX.V",
+        constant = "GETIDX_V",
+        number = 205,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SETIDX.V",
+        constant = "SETIDX_V",
+        number = 206,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "EQ.V",
+        constant = "EQ_V",
+        number = 207,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
     }
 }
 

@@ -178,6 +178,25 @@ return table.concat(
     )
 end
 
+-- What the stitcher raises is a function's reason to be interpreted, and the
+-- next one is stitched.
+function M.aFailureLeavesTheStitcherOn(): nil
+    local source = "local function one(): integer return 1 end\nreturn one() + one()"
+    local before = #service.report().refused
+    local value, made = stitching(source, function(_: integer, _: integer): boolean
+        error("no stencil today", 0)
+    end)
+    if made == nil then
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    test.eq(value, 2, "interpreted")
+    test.eq(made, 0)
+    assert(#service.report().refused > before, "each has its reason")
+    test.contains(service.report().refused[before + 1], "no stencil today")
+    same(source, 2, 2)
+end
+
 function M.recursionOverflowsAsTheInterpretersDoes(): nil
     same(
         [[

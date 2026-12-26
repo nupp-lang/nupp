@@ -295,13 +295,7 @@ export function install(c: state.Checker): Ops
             if token then
                 related[
                     #related + 1
-                ] = {
-                    line = token.line,
-                    col = token.col,
-                    offset = token.offset,
-                    length = #token.text,
-                    msg = ("%s may suspend"):format(token.text),
-                }
+                ] = {offset = token.offset, length = #token.text, message = ("%s may suspend"):format(token.text),}
             end
             current = step.info
         end

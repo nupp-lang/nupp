@@ -1,4 +1,5 @@
 -- Differential cases over the checked compiler and the pinned WebGPU adapter.
+local places = require("helpers.places")
 local environment = require("nupp.compiler.project.env")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -18,10 +19,10 @@ local shared = nil
 
 local function checked(source, path, module)
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     shared = shared or environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     for _, diag in ipairs(checker.check(parsed, path, shared, {moduleName = module, strict = false})) do
-        assert(diag.severity ~= "error", ("%s:%d:%d: %s"):format(path, diag.line, diag.column, diag.msg))
+        assert(diag.severity ~= "error", ("%s:%d:%d: %s"):format(path, places.line(diag, source), places.col(diag, source), diag.message))
     end
 
     return coreform.desugar(parsed.root, path), parsed.root
@@ -107,13 +108,15 @@ export const run = runKernel
     }
     local path = "gputestrefusal.nupp"
     for _, case in ipairs(cases) do
-        local _, root = checked(template:format(case[1], case[2]), path, "gputestrefusal")
+        local text = template:format(case[1], case[2])
+        local _, root = checked(text, path, "gputestrefusal")
         local artifacts, diagnostics = kernels.checked(root, path)
         local diag = diagnostics[1]
         assert(#artifacts == 0 and #diagnostics == 1, "expected a positioned GPU refusal for " .. case[4])
-        assert(diag.filename == path and diag.code == "NUPP2904" and diag.severity == "error")
-        assert(diag.line == case[3] and diag.col > 0, ("%d:%d: %s"):format(diag.line, diag.col, diag.msg))
-        assert(diag.msg:find(case[4], 1, true), diag.msg)
+        assert(diag.span.file == path and diag.code == "NUPP2904" and diag.severity == "error")
+        local line, col = places.at(diag, text)
+        assert(line == case[3] and col > 0, ("%d:%d: %s"):format(line, col, diag.message))
+        assert(diag.message:find(case[4], 1, true), diag.message)
     end
 end
 
@@ -274,7 +277,7 @@ export const project = projectKernel
     local _, root = checked(source, path, "gpugeometry")
     local kernels = require("nupp.compiler.gpu.kernels")
     local artifacts, diagnostics = kernels.checked(root, path)
-    assert(#artifacts == 1 and #diagnostics == 0, diagnostics[1] and diagnostics[1].msg)
+    assert(#artifacts == 1 and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
     local artifact = artifacts[1]
     local layout = artifact.layout
     assert(layout.countBinding == 1 and #layout.readonly == 3 and #layout.writable == 1)

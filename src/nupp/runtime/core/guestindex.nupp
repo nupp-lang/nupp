@@ -1,0 +1,249 @@
+module nupp.runtime.core.guestindex
+
+--[[
+Reading `t[k]`, writing it, and `a == b`, as Lua means them: the one copy
+today's handlers (nupp.runtime.core.gueststep) and the typed ones
+(nupp.runtime.typed.handlers.index) share.
+
+Each either answers a value for the handler to write, or says in its place that
+the program failed (`FAILED`, which the frame has recorded) or that it started a
+metamethod's call (`CALLED`), whose result lands in the slot it was given. The
+handler then goes on in the frame that is active. A metamethod is staged in the
+frame's last four value slots, which the lowering keeps free.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const tables = require("nupp.runtime.core.coretables")
+const strings = require("nupp.runtime.core.corestrings")
+const corestorage = require("nupp.runtime.core.corestorage")
+const gueststorage = require("nupp.runtime.core.gueststorage")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestarith = require("nupp.runtime.core.guestarith")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestsetops = require("nupp.runtime.core.guestsetops")
+const setoperations = require("nupp.runtime.setoperations")
+const ops = require("nupp.runtime.core.guestops")
+
+--- What an operation answers in place of a value: an object's tag over an address
+--- no object has.
+export const FAILED: uint64 = 0x7ffd000000000000ULL
+
+export const CALLED: uint64 = 0x7ffd000000000001ULL
+
+--- What `direct` answers when the table alone does not say.
+export const MISSING: uint64 = 0x7ffd000000000002ULL
+
+-- How many of a frame's last slots a metamethod's call is staged in: what is
+-- called and up to three arguments.
+const STAGED: uint64 = 4ULL
+const WORD: uint64 = 8ULL
+
+-- Whether `key` names a field of struct `subject` by name, which its
+-- declaration's metatable reads and writes (guestmeta.structmeta), not an
+-- element of its storage.
+local function structNamed(ctx: voidptr, subject: uint64, key: uint64): boolean
+    return strings.header(key) ~= 0ULL and guestmeta.structmeta(ctx, subject) ~= values.NIL
+end
+
+-- Records that `pc` raised an error and answers `FAILED`.
+local function raised(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+    return FAILED
+end
+
+-- Puts `callee` and its first two arguments, `a` and `b`, where a metamethod's call
+-- is staged, and answers where the third goes, or zero for a frame with no room.
+local function staged(frame: voidptr, callee: uint64, a: uint64, b: uint64): uint64
+    local slots = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    if slots <= STAGED then
+        return 0ULL
+    end
+    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+    local top = native.offset(window, native.index((slots - STAGED) * WORD))
+    native.store64(top, 0, callee)
+    native.store64(top, 8, a)
+    native.store64(top, 16, b)
+
+    return native.address(top) + 3ULL * WORD
+end
+
+-- Makes the staged call, of `count` arguments, for the instruction at `pc`: its
+-- result lands in slot `into`, as a boolean where `truth` is 1.
+local function started(ctx: voidptr, frame: voidptr, pc: voidptr, count: uint64, into: uint64, truth: uint64): uint64
+    -- It refuses a frame `staged` found no room in.
+    if ops.metaCall(ctx, frame, pc, count, into, truth) ~= 1ULL then
+        return FAILED
+    end
+
+    return CALLED
+end
+
+--- What table `subject` holds for `key` when its own fields say, else
+--- `MISSING`: for a key it lacks and has a metatable for, one that may name
+--- another key's field (a float), and anything that is no table.
+export function direct(ctx: voidptr, pc: voidptr, subject: uint64, key: uint64): uint64
+    local header = guestmeta.tableof(subject)
+    -- A key no normalization changes (an object or an integer) is read from the
+    -- table directly.
+    local tag = key & values.TAG_MASK
+    if header == 0ULL or tag ~= values.TAG_OBJ and tag ~= values.TAG_INTEGER then
+        return MISSING
+    end
+    -- An object key is looked for first where this instruction last found one
+    -- (guestscope.fieldSite): a record's field is where the record's constructor
+    -- put it.
+    local site = guestscope.fieldSite(ctx, pc)
+    local found = values.NIL
+    if tag == values.TAG_OBJ and site ~= 0ULL then
+        found = tables.listedAt(header, key, native.word(native.load8(native.pointer(site), 0)))
+    end
+    if found == values.NIL then
+        found = tables.get(header, key)
+        if found ~= values.NIL and tag == values.TAG_OBJ and site ~= 0ULL then
+            local position = tables.listedPosition(header, key)
+            if position ~= tables.LISTED_NONE then
+                native.store8(native.pointer(site), 0, position)
+            end
+        end
+    end
+    if found == values.NIL and tables.meta(header) ~= values.NIL then
+        return MISSING
+    end
+
+    return found
+end
+
+--- `subject[key]` for the instruction at `pc`, a metamethod's result landing in
+--- slot `into`.
+export function read(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64, key: uint64, into: uint64): uint64
+    local header = guestmeta.tableof(subject)
+    if header == 0ULL and corestorage.isstorage(subject) and not structNamed(ctx, subject, key) then
+        -- Storage's element at a zero-based index.
+        local element = gueststorage.storageget(ctx, subject, key)
+        if element == corestorage.READ_ERROR then
+            return raised(ctx, frame, pc)
+        end
+
+        return element
+    end
+    if header == 0ULL then
+        -- A thread's fields are its shared metatable's (`co:status()`), and a
+        -- userdata's its metatable's __index table.
+        header = guestmeta.objectIndex(ctx, subject)
+    end
+    local value = values.NIL
+    if header == 0ULL then
+        -- A userdata whose __index is a function is read through it.
+        local indexer = guestmeta.objectIndexer(ctx, subject)
+        if indexer == 0ULL then
+            guesterrors.fault(ctx, guestscope.FAULT_INDEX, subject, values.NIL)
+
+            return raised(ctx, frame, pc)
+        end
+        guestmeta.pend(ctx, indexer, subject & values.PAYLOAD)
+    else
+        value = guestmeta.tableGet(ctx, header, key)
+    end
+    local callee = guestmeta.takeMeta(ctx)
+    if callee == 0ULL then
+        return value
+    end
+
+    -- An __index function, called with the table and the key.
+    local _ = staged(frame, callee, guestmeta.metaSelf(ctx), key)
+
+    return started(ctx, frame, pc, 2ULL, into, 0ULL)
+end
+
+--- `subject[key] = value` for the instruction at `pc`: nil once it is stored.
+--- What a metamethod answers is dropped, in the frame's last slot.
+export function write(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64, key: uint64, value: uint64): uint64
+    local header = guestmeta.tableof(subject)
+    if header == 0ULL and corestorage.isstorage(subject) and not structNamed(ctx, subject, key) then
+        if gueststorage.storageset(ctx, subject, key, value) ~= 0ULL then
+            return raised(ctx, frame, pc)
+        end
+
+        return values.NIL
+    end
+    local status = guestmeta.META_PENDING
+    if header ~= 0ULL then
+        status = guestmeta.tableSet(ctx, header, key, value)
+    elseif not guestmeta.structset(ctx, subject) then
+        -- A struct's field written by name goes through its declaration's
+        -- __newindex; nothing else but a table has fields.
+        guesterrors.fault(ctx, guestscope.FAULT_INDEX, subject, values.NIL)
+
+        return raised(ctx, frame, pc)
+    end
+    if status == guestmeta.META_PENDING then
+        -- A __newindex function, called with the table, key and value.
+        local callee = guestmeta.takeMeta(ctx)
+        local last = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")) - 1ULL
+        local third = staged(frame, callee, guestmeta.metaSelf(ctx), key)
+        if third ~= 0ULL then
+            native.store64(native.pointer(third), 0, value)
+        end
+
+        return started(ctx, frame, pc, 3ULL, last, 0ULL)
+    elseif status == guestmeta.READONLY then
+        guesterrors.fault(ctx, guestscope.FAULT_READONLY, values.NIL, values.NIL)
+
+        return raised(ctx, frame, pc)
+    elseif status == tables.BAD_KEY then
+        guesterrors.fault(ctx, guestscope.FAULT_KEY, key, values.NIL)
+
+        return raised(ctx, frame, pc)
+    elseif status ~= tables.OK then
+        ops.fail(ctx, frame, pc, ops.RESOURCE)
+
+        return FAILED
+    end
+
+    return values.NIL
+end
+
+--- `left == right` for the instruction at `pc`, a metamethod's result landing in
+--- slot `into` as a boolean.
+export function equal(ctx: voidptr, frame: voidptr, pc: voidptr, left: uint64, right: uint64, into: uint64): uint64
+    if guestarith.equal(left, right) == 1ULL then
+        return values.TRUE
+    end
+    if guestmeta.tableof(left) == 0ULL or guestmeta.tableof(right) == 0ULL then
+        -- Two structs of one type are equal when their declaration's __eq says so.
+        local structured = guestmeta.structequality(ctx, left, right)
+        if structured == 0ULL then
+            return values.FALSE
+        end
+
+        local _ = staged(frame, structured, left, right)
+
+        return started(ctx, frame, pc, 2ULL, into, 1ULL)
+    end
+    -- Two Sets are equal when they hold the same members, or as their metatable's
+    -- route says, and two other tables when an __eq of theirs says so.
+    local route = guestsetops.route(ctx, setoperations.EQUAL, left, right)
+    if route == values.TRUE then
+        return guestsetops.operate(ctx, setoperations.EQUAL, left, right)
+    elseif route ~= values.NIL then
+        local third = staged(frame, route, values.TAG_INTEGER | setoperations.EQUAL, left)
+        if third ~= 0ULL then
+            native.store64(native.pointer(third), 0, right)
+        end
+
+        return started(ctx, frame, pc, 3ULL, into, 1ULL)
+    end
+    local callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, left, right)
+    if callee == 0ULL then
+        return values.FALSE
+    end
+
+    local _ = staged(frame, callee, left, right)
+
+    return started(ctx, frame, pc, 2ULL, into, 1ULL)
+end
