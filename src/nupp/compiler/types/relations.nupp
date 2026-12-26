@@ -2067,6 +2067,11 @@ local function check(a: Type, b: Type): boolean, string?
         if b.noYield and not a.noYield then
             return false, ("%s is not a %s (it may suspend)"):format(T.tostring(a), T.tostring(b))
         end
+        if b.noGc and not a.noGc then
+            return false, (
+                "%s is not a %s (it may allocate on the collected heap)"
+            ):format(T.tostring(a), T.tostring(b))
+        end
         -- Needing `@unsafe` to call is the reverse: a slot that does not ask for it
         -- would let a caller reach the function without writing `@unsafe`.
         if a.unsafeCall and not b.unsafeCall then

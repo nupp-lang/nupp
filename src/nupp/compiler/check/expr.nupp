@@ -2555,7 +2555,19 @@ export function install(c: state.Checker): nil
             c.noSuspendDepth = c.noSuspendDepth + 1
         end
 
+        -- A function literal in a `@nogc` slot promises what the slot asks.
+        local contextualNoGc = expectedFunc.tag == "func"
+            and (expectedFunc as T.Func).noGc == true
+            and (F.Shortfn.is(c.view, node) or F.FuncExpr.is(c.view, node))
+        if contextualNoGc then
+            local literal = F.FuncExpr.is(c.view, node) and F.FuncExpr.body(c.view, node) or node
+            c.nogc.hold(literal, syntaxview.firstToken(c.view, node), "a function given here")
+        end
+
         local function finish(inferred: Type): Type
+            if contextualNoGc and rawType(inferred).tag == "func" then
+                inferred = T.withOwnershipPayload(inferred, T.funcWith(rawType(inferred) as T.Func, {noGc = true}))
+            end
             if contextualNoSuspend and (F.Shortfn.is(c.view, node) or F.FuncExpr.is(c.view, node)) then
                 c.noSuspendDepth = c.noSuspendDepth - 1
                 return T.withOwnershipPayload(inferred, T.withYields(rawType(inferred), false))

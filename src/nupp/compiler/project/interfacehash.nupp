@@ -235,7 +235,7 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
             #partitions > 0 and "!partition(" .. table.concat(partitions, ",") .. ")" or ""
         ) .. (
             t.noYield and "!noyield" or ""
-        ) .. (t.comptimeOnly and "!comptime" or "") .. (t.unsafeCall and "!unsafe" or "")
+        ) .. (t.comptimeOnly and "!comptime" or "") .. (t.unsafeCall and "!unsafe" or "") .. (t.noGc and "!nogc" or "")
         if t.equalities ~= nil and #t.equalities > 0 then
             local constraints = {}
             for index, equality in ipairs(t.equalities) do
