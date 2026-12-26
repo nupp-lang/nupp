@@ -601,10 +601,10 @@ end
 -- integers, floats and vectors, then one result and its class
 -- (nupp.runtime.core.frames.FunctionInfo).
 local function signatureWord(entry: TypedEntry): integer
-    local code: {[string]: integer} = {v = 0, i = 1, f = 2}
-    local word: integer = (1 | code[entry.result] << 4) << 32
+    local result: integer = entry.result == "i" and 1 or entry.result == "f" and 2 or 0
+    local word: integer = (1 | result << 4) << 32
     for _, class in ipairs(entry.params) do
-        word += 1 << (8 * code[class])
+        word += class == "i" and 1 << 8 or class == "f" and 1 << 16 or 1
     end
 
     return word
@@ -1512,16 +1512,18 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 local nargs = contract.handled and #term.args - 1 or #term.args
                 local typedCall: TypedEntry? = callsTyped and typedCallee(term) or nil
                 if typedCall ~= nil then
-                    local used: {[string]: integer} = {v = callBase, i = intCall - 1, f = floatCall - 1}
+                    local toValue: integer, toInt: integer, toFloat: integer = callBase + 1, intCall, floatCall
                     for index, class in ipairs((typedCall as TypedEntry).params) do
-                        used[class] += 1
-                        if class == "v" then
-                            moveInto(used[class], term.args[index], position)
+                        local value = term.args[index]
+                        if class == "i" then
+                            emit({"MOV.I", toInt, register(value)}, position)
+                            toInt += 1
+                        elseif class == "f" then
+                            emit({"MOV.F", toFloat, register(value)}, position)
+                            toFloat += 1
                         else
-                            emit(
-                                {class == "i" and "MOV.I" or "MOV.F", used[class], register(term.args[index])},
-                                position
-                            )
+                            moveInto(toValue, value, position)
+                            toValue += 1
                         end
                     end
                 else
@@ -1940,9 +1942,9 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                         return callee and callee.resultKind or nil
                     end,
                     checkedkinds.of(g)
-                )
+                ),
+                entries = entries
             }
-            typing.entries = entries
             typings[index] = typing
             local entry = typedEntry(g, owner, typing.classes)
             if entry ~= nil then
