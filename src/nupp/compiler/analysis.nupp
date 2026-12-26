@@ -25,6 +25,7 @@ module nupp.compiler.analysis
 local cst = require("nupp.compiler.syntax.cst")
 local callfacts = require("nupp.compiler.callfacts")
 local escapeeffects = require("nupp.compiler.escapeeffects")
+local storeeffects = require("nupp.compiler.storeeffects")
 local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
 const {type Cleanup} = require("nupp.compiler.types")
@@ -1492,6 +1493,7 @@ function analysis.run(result: analysis.Target, checker: analysis.Reporter?): ana
             end
         end
     end
+    storeeffects.run(functions, byDefinition, knownCall, bodyContents)
     if checker then
         for _, info in ipairs(functions) do
             if info.body and info.contract then
