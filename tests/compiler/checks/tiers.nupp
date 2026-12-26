@@ -110,7 +110,9 @@ end
 -- `HOOK` with a function of its own, so the program's functions can be compiled
 -- before the rest of it runs.
 const HOOK = "__nupp_tier_hook"
-const PREFIX = "local function __tier() end (rawget(_G, \"" .. HOOK .. "\") as any)(__tier) "
+const PREFIX = "local function __tier() end (_G as any)." .. HOOK .. "(__tier) "
+
+local globals: any = _G
 
 --- One case: a program's chunk, or a typed function's code and the program that
 --- calls it.
@@ -319,7 +321,7 @@ local around: {[string]: boolean} = {}
 -- its program before the program's first statement runs.
 local function answer(case_: Case, whole: boolean, prepare: (function(integer): nil)?): string
     local problem: any = nil
-    rawset(_G as any, HOOK, function(probe: any): nil
+    globals[HOOK] = function(probe: any): nil
         if prepare ~= nil then
             -- The program's own function, the typed one where there is one, the
             -- hook's, and the rest.
@@ -333,7 +335,7 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
                 problem = problem or not ok and why or nil
             end
         end
-    end)
+    end
     local ok, value = pcall(function(): any
         if case_.code ~= nil then
             return conformance.runCode(case_.code as any, PREFIX .. case_.source)
@@ -346,7 +348,7 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
         return result
     end)
     live.clear(entry)
-    rawset(_G as any, HOOK, nil)
+    globals[HOOK] = nil
     if problem ~= nil then
         return "does not compile: " .. tostring(problem)
     end

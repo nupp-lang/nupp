@@ -44,7 +44,7 @@ export type Code = {
 
 -- `op` over each of `pairs_`, a bit of the answer for each that branches.
 local function branches(op: string, load: string, pairs_: {{integer}}): {{any}}
-    local code: {{any}} = {{"ENTER", 4, 3, 0}, {"KINT", 0, 0}}
+    local code: {{any}} = {{"ENTER", 4, 3, 0, 0, 0}, {"KINT", 0, 0}}
     for index, pair in ipairs(pairs_) do
         for _, instruction in ipairs({
             {load, 1, pair[1]},
@@ -65,7 +65,7 @@ end
 
 -- The sum, wrapping, of `op` over each of `inputs`, shifted apart.
 local function sums(op: string, inputs: {{integer}}): {{any}}
-    local code: {{any}} = {{"ENTER", 4, 0, 0}, {"KINT", 0, 0}}
+    local code: {{any}} = {{"ENTER", 4, 0, 0, 0, 0}, {"KINT", 0, 0}}
     for _, input in ipairs(inputs) do
         local instruction: {any} = {op, 1}
         for index, value in ipairs(input) do
@@ -104,7 +104,7 @@ export function all(): {Code}
     add("SADD.I64 ends", sums("SADD.I64", {{math.maxinteger, 1}, {math.mininteger, -1}, {math.maxinteger, -1}}))
     for index, value in ipairs({0, MINUS_ZERO, ONE, INFINITY, NAN} as {integer}) do
         add("NEG.F64 " .. index, {
-            {"ENTER", 1, 3, 0},
+            {"ENTER", 1, 3, 0, 0, 0},
             {"KF64", 0, value},
             {"NEG.F64", 1, 0},
             {"MOV.F", 2, 1},
@@ -113,7 +113,7 @@ export function all(): {Code}
         })
     end
     add("JMP and MOV.V", {
-        {"ENTER", 1, 0, 0},
+        {"ENTER", 1, 0, 0, 0, 0},
         {"MOV.V", 2, 1},
         {"JMP", 2},
         {"KINT", 0, 9},

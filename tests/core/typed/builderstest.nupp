@@ -94,7 +94,7 @@ end
 -- A comparison's handler stores a lane's mask in both arms of an `if`.
 function M.bothArmsOfABranchAreBuilt(): nil
     local result = requireOneCallEach({
-        {"ENTER", 1, 0, 3},
+        {"ENTER", 1, 0, 3, 0, 0},
         {"LT.I64X2", 2, 0, 1},
         {"KINT", 0, 0},
         {"BOX.I", 0, 0},
@@ -112,7 +112,7 @@ end
 
 -- Sums the integers below the first argument.
 const LOOP = {
-    {"ENTER", 4, 0, 0},
+    {"ENTER", 4, 0, 0, 0, 0},
     {"UNBOX.I", 0, 0},
     {"KINT", 1, 0},
     {"KINT", 2, 0},
@@ -142,7 +142,7 @@ end
 
 -- `ways` tests that each go to the last instruction, under a fact of its own.
 local function merging(ways: integer): (any, any)
-    local code: {any} = {{"ENTER", 2, 0, 0}, {"KINT", 0, 1}, {"KINT", 1, 2}}
+    local code: {any} = {{"ENTER", 2, 0, 0, 0, 0}, {"KINT", 0, 1}, {"KINT", 1, 2}}
     local first = #code + 1
     for way = 1, ways do
         code[#code + 1] = {"JLE.I64", 0, 1, ways - way + 1}
