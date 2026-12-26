@@ -1,9 +1,8 @@
 module nupp.compiler.s0.allocate
 
 local ir = require("nupp.compiler.s0.ir")
-local allocate = {}
 
-record allocate.Target
+export record Target
     integerRegisters: {integer}
     floatRegisters: {integer}
     preservedInternal: {boolean}
@@ -21,7 +20,7 @@ record allocate.Target
     floatArguments: {integer}?
 end
 
-record allocate.Allocation
+export record Allocation
     start: {integer}
     finish: {integer}
     location: {integer}
@@ -80,8 +79,8 @@ local function zeros(n: integer): {integer}
     return result
 end
 
-local function newAllocation(f: ir.Function): allocate.Allocation
-    return allocate.Allocation(
+local function newAllocation(f: ir.Function): Allocation
+    return Allocation(
         start = zeros(#f.valueKinds),
         finish = zeros(#f.valueKinds),
         location = zeros(#f.valueKinds),
@@ -115,7 +114,7 @@ end
 
 -- Whether an edge passing `value` for `parameter` makes it there, a literal,
 -- rather than moving it: the literal is then not read at the edge.
-function allocate.passesLiteral(f: ir.Function, a: allocate.Allocation, parameter: integer, value: integer): boolean
+export function passesLiteral(f: ir.Function, a: Allocation, parameter: integer, value: integer): boolean
     local definition = f.definitions[value]
 
     return a.edgeLiterals and definition > 0 and f.op[definition] == ICONST and not ir.isFloat(f.valueKinds[parameter])
@@ -131,10 +130,7 @@ end
 -- RPO is allocation order only: MIR instruction and block IDs never change.
 -- A one-pass candidate dominator tree is checked against every CFG edge before
 -- it is used. Irreducible regions conservatively overlap their live values.
-local function order(
-    f: ir.Function,
-    a: allocate.Allocation
-): ({integer}, {integer}, {integer}, {integer}, {integer}, boolean)
+local function order(f: ir.Function, a: Allocation): ({integer}, {integer}, {integer}, {integer}, {integer}, boolean)
     local n = #f.blockStart
     assert(n > 0, "S0 allocation: no blocks")
     local blockOf, head, nextEdge, predecessors, nextPred = zeros(
@@ -259,7 +255,7 @@ local function order(
 end
 
 -- Sparse live-in lists share flat storage. The current block uses a stamp set.
-local function intervals(f: ir.Function, a: allocate.Allocation): boolean
+local function intervals(f: ir.Function, a: Allocation): boolean
     local rank, loopEnd, regionStart, regionEnd, blockOf, hasBackEdge = order(f, a)
     local definedRegion = zeros(#f.valueKinds)
     for v = 1, #f.valueKinds do
@@ -306,7 +302,7 @@ local function intervals(f: ir.Function, a: allocate.Allocation): boolean
                 for p = 0, f.edgeNargs[e] - 1 do
                     local v, parameter = f.edgeArgs[f.edgeFirstArg[e] + p], f.params[f.firstParam[target] + p]
                     assert(f.valueKinds[v] == f.valueKinds[parameter], "S0 allocation: edge type")
-                    if a.used[parameter] ~= false and not allocate.passesLiteral(f, a, parameter, v) then
+                    if a.used[parameter] ~= false and not passesLiteral(f, a, parameter, v) then
                         add(v, 2 * a.instructionPosition[i])
                     end
                 end
@@ -369,7 +365,7 @@ local function intervals(f: ir.Function, a: allocate.Allocation): boolean
     return hasBackEdge
 end
 
-local function spill(f: ir.Function, a: allocate.Allocation, v: integer): nil
+local function spill(f: ir.Function, a: Allocation, v: integer): nil
     a.spillSlots = a.spillSlots + 1
     a.location[v], a.spillKinds[a.spillSlots] = -a.spillSlots, f.valueKinds[v]
     a.spillValues[a.spillSlots] = v
@@ -377,7 +373,7 @@ end
 
 -- The registers a convention places `kinds` in, in order, for hinting:
 -- 0 for one it does not place in a register.
-local function placed(kinds: {integer}, target: allocate.Target, shift: integer): {integer}
+local function placed(kinds: {integer}, target: Target, shift: integer): {integer}
     local result: {integer} = {}
     local integers, floats = target.integerArguments or {}, target.floatArguments or {}
     local ints: integer = 0
@@ -397,7 +393,7 @@ end
 
 -- Where the convention would put each value at the definitions and uses a
 -- call, entry or return fixes: a register that, when free, saves a move.
-local function placements(f: ir.Function, target: allocate.Target): {integer}
+local function placements(f: ir.Function, target: Target): {integer}
     local fixed = zeros(#f.valueKinds)
     if target.integerArguments == nil then
         return fixed
@@ -484,7 +480,7 @@ local function release(list: {integer}, first: integer, v: integer): nil
 end
 
 -- Whether `reg` keeps value `v` across every call `v` is live over.
-local function survives(a: allocate.Allocation, target: allocate.Target, v: integer, reg: integer): boolean
+local function survives(a: Allocation, target: Target, v: integer, reg: integer): boolean
     return (not a.acrossInternal[v] or target.preservedInternal[reg] == true)
         and (not a.acrossC[v] or target.preservedC[reg] == true)
 end
@@ -497,8 +493,8 @@ end
 -- them (`fixed`) and the one the value they copy is in (`hint`).
 local function shared(
     f: ir.Function,
-    a: allocate.Allocation,
-    target: allocate.Target,
+    a: Allocation,
+    target: Target,
     values: {integer},
     hint: {integer},
     passed: {integer},
@@ -623,7 +619,7 @@ local function shared(
     end
 end
 
-local function registers(f: ir.Function, a: allocate.Allocation, target: allocate.Target): nil
+local function registers(f: ir.Function, a: Allocation, target: Target): nil
     local valid, values = zeros(96), {}
     for class = 1, 2 do
         local list = class == 1 and target.integerRegisters or target.floatRegisters
@@ -760,7 +756,7 @@ local function slot(location: integer): integer
     return location > 0 and location or 96 - location
 end
 
-record allocate.MoveWorkspace
+export record MoveWorkspace
     counts: {integer}
     writer: {integer}
     pending: {boolean}
@@ -769,11 +765,11 @@ record allocate.MoveWorkspace
     nextReader: {integer}
 end
 
-function allocate.workspace(): allocate.MoveWorkspace
-    return allocate.MoveWorkspace(counts = {}, writer = {}, pending = {}, queue = {}, readers = {}, nextReader = {})
+local function newWorkspace(): MoveWorkspace
+    return MoveWorkspace(counts = {}, writer = {}, pending = {}, queue = {}, readers = {}, nextReader = {})
 end
 
-local function appendMove(a: allocate.Allocation, source: integer, destination: integer, kind: integer): nil
+local function appendMove(a: Allocation, source: integer, destination: integer, kind: integer): nil
     a.moveSource[
         #a.moveSource + 1
     ], a.moveTarget[#a.moveTarget + 1], a.moveKind[#a.moveKind + 1] = source, destination, kind
@@ -782,13 +778,13 @@ end
 
 -- Inputs and outputs are parallel assignments. A destination becomes ready when
 -- no pending assignment reads it. Breaking a cycle saves one source in scratch.
-function allocate.parallel(
+export function parallel(
     source: {integer},
     destination: {integer},
     kinds: {integer},
-    target: allocate.Target,
-    a: allocate.Allocation,
-    workspace: allocate.MoveWorkspace?
+    target: Target,
+    a: Allocation,
+    workspace: MoveWorkspace?
 ): nil
     local counts: {integer}
     local writer: {integer}
@@ -1003,7 +999,7 @@ end
 -- Forwards the operand of an operation that leaves it unchanged (adding
 -- zero, multiplying by one, masking with all ones) to every use of its
 -- result, and leaves the operation with no operands for the selector to drop.
-function allocate.simplify(f: ir.Function): nil
+export function simplify(f: ir.Function): nil
     local alias: {[integer]: integer} = {}
 
     local function resolved(value: integer): integer
@@ -1098,7 +1094,7 @@ end
 -- is live out of, and finds which values a call crosses while they are live:
 -- an interval spans every call between its ends, on paths that never read
 -- the value again too. Saving, only these need a save slot.
-local function crossings(f: ir.Function, a: allocate.Allocation, preserved: integer): nil
+local function crossings(f: ir.Function, a: Allocation, preserved: integer): nil
     local count = #f.blockStart
     local liveIn: {{[integer]: boolean}} = {}
     local sizes: {integer} = {}
@@ -1117,7 +1113,7 @@ local function crossings(f: ir.Function, a: allocate.Allocation, preserved: inte
                 end
                 for p = 0, f.edgeNargs[e] - 1 do
                     local parameter, value = f.params[f.firstParam[target] + p], f.edgeArgs[f.edgeFirstArg[e] + p]
-                    if a.used[parameter] ~= false and not allocate.passesLiteral(f, a, parameter, value) then
+                    if a.used[parameter] ~= false and not passesLiteral(f, a, parameter, value) then
                         live[value] = true
                     end
                 end
@@ -2132,9 +2128,9 @@ local function common(f: ir.Function): nil
     end
 end
 
-function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocation
+export function run(f: ir.Function, target: Target): Allocation
     if target.saveAcrossCalls == true then
-        allocate.simplify(f)
+        simplify(f)
         common(f)
         decided(f)
         merge(f)
@@ -2161,7 +2157,7 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
     local source: {integer} = {}
     local destination: {integer} = {}
     local kinds: {integer} = {}
-    local workspace = allocate.workspace()
+    local workspace = newWorkspace()
     for e = 1, #f.edgeTarget do
         local b = f.edgeTarget[e]
         for p = #source, f.edgeNargs[e] + 1, -1 do
@@ -2171,7 +2167,7 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
         local literals: {integer} = {}
         for p = 0, f.edgeNargs[e] - 1 do
             local v, parameter = f.edgeArgs[f.edgeFirstArg[e] + p], f.params[f.firstParam[b] + p]
-            if a.used[parameter] ~= false and allocate.passesLiteral(f, a, parameter, v) then
+            if a.used[parameter] ~= false and passesLiteral(f, a, parameter, v) then
                 -- Made where it goes, after the moves: it reads nothing.
                 literals[#literals + 1] = parameter
             elseif a.used[parameter] ~= false then
@@ -2185,7 +2181,7 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
             source[p], destination[p], kinds[p] = nil, nil, nil
         end
         a.firstMove[e] = #a.moveSource + 1
-        allocate.parallel(source, destination, kinds, target, a, workspace)
+        parallel(source, destination, kinds, target, a, workspace)
         for _, parameter in ipairs(literals) do
             local p = #a.moveSource + 1
             for q = 0, f.edgeNargs[e] - 1 do
@@ -2201,4 +2197,4 @@ function allocate.run(f: ir.Function, target: allocate.Target): allocate.Allocat
     return a
 end
 
-export = allocate
+export const workspace = newWorkspace

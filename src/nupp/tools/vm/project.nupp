@@ -3,6 +3,8 @@ module nupp.tools.vm.project
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local tableProvider = require("nupp.compiler.syntax.triviaarena.table")
 
+-- The pinned seed scans this assignment through the following blank
+-- line to discover extra roots before it can build the compiler.
 local project = {}
 
 --- What the root CLI image carries beside what its entry requires: modules
@@ -28,9 +30,11 @@ project.ROOT_EXTRAS = "nupp.compiler.hostservices,nupp.compiler.fs,nupp.compiler
     .. "nupp.runtime.provider.workers,"
     .. "simd"
 
+export const ROOT_EXTRAS = project.ROOT_EXTRAS
+
 --- Evaluate a manifest through the installed source loader.
 --- @raises string when a manifest cannot be loaded or does not return a table.
-function project.manifest(path: string): table
+export function manifest(path: string): table
     triviaarena.install(tableProvider)
     local chunk, problem = assert(rawget(_G, "loadfile"))(path)
     assert(chunk, problem)
@@ -39,7 +43,3 @@ function project.manifest(path: string): table
 
     return config
 end
-
--- The build scripts and the pinned producer read `project.ROOT_EXTRAS = ` from
--- this file's text, so the module keeps its table and sets it as its value.
-export = project

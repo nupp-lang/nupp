@@ -18,8 +18,6 @@ local T = require("nupp.compiler.types")
 local generics = require("nupp.compiler.types.generics")
 local equalities = require("nupp.compiler.types.equalities")
 
-local associated = {}
-
 local type Type = T.Type
 
 --- The result types live in `nupp.compiler.types`, so that `relations` can name them
@@ -188,7 +186,7 @@ end
 ---
 --- @param head what the projection is reached through
 --- @param name the associated member
-function associated.lookup(head: Type, name: string): Lookup
+export function lookup(head: Type, name: string): Lookup
     return lookupInto(head, name)
 end
 
@@ -314,14 +312,14 @@ lookupInto = function(head: Type, name: string): Lookup
 end
 
 --- The bounds shared by equal projections under the current function's clause.
-function associated.effectiveBound(projection: T.Projection): Type?
+export function effectiveBound(projection: T.Projection): Type?
     const peers = equalities.projectionsOf(projection)
     if peers == nil then
-        return associated.lookup(projection.of, projection.name).bound
+        return lookup(projection.of, projection.name).bound
     end
     local bounds: {Type} = {}
     for _, peer in ipairs(peers) do
-        const bound = associated.lookup(peer.of, peer.name).bound
+        const bound = lookup(peer.of, peer.name).bound
         if bound ~= nil then
             bounds[#bounds + 1] = bound
         end
@@ -336,7 +334,7 @@ end
 --- by answering these, and a shape has nowhere to put an answer.
 ---
 --- @param head the declaration
-function associated.requirementNames(head: Type): {string}
+export function requirementNames(head: Type): {string}
     local names: {string} = {}
     local seen: {[string]: boolean} = {}
     local visit
@@ -360,7 +358,7 @@ function associated.requirementNames(head: Type): {string}
 end
 
 --- Whether `head` reaches `contract` through its declared contracts.
-local function declares(head: Type, contract: Type, seen: {[any]: boolean}): boolean
+local function declaresTransitively(head: Type, contract: Type, seen: {[any]: boolean}): boolean
     if head == contract then
         return true
     end
@@ -369,7 +367,7 @@ local function declares(head: Type, contract: Type, seen: {[any]: boolean}): boo
     end
     seen[head] = true
     for _, super in ipairs((head as T.Nominal).supertypes or {}) do
-        if declares(super, contract, seen) then
+        if declaresTransitively(super, contract, seen) then
             return true
         end
     end
@@ -378,8 +376,6 @@ local function declares(head: Type, contract: Type, seen: {[any]: boolean}): boo
 end
 
 --- Whether `head` declares `contract` among the contracts it takes.
-function associated.declares(head: Type, contract: Type): boolean
-    return declares(head, contract, {})
+export function declares(head: Type, contract: Type): boolean
+    return declaresTransitively(head, contract, {})
 end
-
-export = associated

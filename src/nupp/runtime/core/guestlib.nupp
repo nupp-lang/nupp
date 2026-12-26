@@ -22,6 +22,7 @@ const debuglibrary = require("nupp.runtime.core.debuglibrary")
 const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
 const threads = require("nupp.runtime.core.threads")
 const datasnapshot = require("nupp.runtime.core.datasnapshot")
+const guestsnapshotencode = require("nupp.runtime.core.guestsnapshotencode")
 const context = require("nupp.runtime.core.context")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
@@ -507,6 +508,8 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         end
 
         return answer
+    elseif id == snapshotlibrary.SNAPSHOT_ENCODE then
+        return guestsnapshotencode.call(ctx, a, b, c)
     elseif id == snapshotlibrary.SNAPSHOT_INSPECT_STORAGE then
         return guestsnapshotstorage.inspect(ctx, a)
     elseif id == snapshotlibrary.SNAPSHOT_NEW_STORAGE then

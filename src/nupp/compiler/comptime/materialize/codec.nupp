@@ -4,8 +4,8 @@ module nupp.compiler.comptime.materialize.codec
 
 local numbertext = require("nupp.compiler.numbertext")
 
-local MAX_CANONICAL_BYTES = 1048576
-local MAX_OUTPUT_BYTES = 2097152
+export const MAX_CANONICAL_BYTES = 1048576
+export const MAX_OUTPUT_BYTES = 2097152
 
 local function allowed(opts): boolean
     return not opts or not opts.probe or opts.probe()
@@ -89,11 +89,11 @@ end
 
 --- Canonical semantic bytes. `root` omits only named envelope fields at the root;
 --- nested fields named key or fingerprint remain ordinary semantic data.
-local function canonical(value: any, opts: any?): string?, string?
+export function canonical(value: any, opts: any?): string?, string?
     return canonicalValue(value, opts or {}, {})
 end
 
-local function canonicalRoot(value: any, opts: any?): string?, string?
+export function canonicalRoot(value: any, opts: any?): string?, string?
     local projected = {}
     for key, field in pairs(value) do
         if key ~= "key" and key ~= "fingerprint" then
@@ -191,16 +191,6 @@ renderValue = function(value, opts, active): (string?, string?)
 end
 
 --- Lua expression for the closed data-only recipe.
-local function render(value: any, opts: any?): string?, string?
+export function render(value: any, opts: any?): string?, string?
     return renderValue(value, opts or {}, {})
 end
-
-local codec = {
-    MAX_CANONICAL_BYTES = MAX_CANONICAL_BYTES,
-    MAX_OUTPUT_BYTES = MAX_OUTPUT_BYTES,
-    canonical = canonical,
-    canonicalRoot = canonicalRoot,
-    render = render,
-}
-
-export = codec

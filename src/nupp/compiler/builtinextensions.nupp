@@ -5,7 +5,6 @@ module nupp.compiler.builtinextensions
 local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local native = require("nupp.compiler.native")
-local extensions = {}
 
 local ROOTS = {
     math = {module = "nupp.runtime.standardmath", members = {Random = true}},
@@ -107,12 +106,12 @@ local ROOTS = {
 
 local INSTANCES = {["io.File"] = {root = "io", descriptor = "FileMethods", members = {reader = true, writer = true}}}
 
-function extensions.has(root: string): boolean
+export function has(root: string): boolean
     return ROOTS[root] ~= nil
 end
 
 -- The sources a check can read when it resolves the builtin root.
-function extensions.dependencies(root: string, visit: function(string): nil): nil
+export function dependencies(root: string, visit: function(string): nil): nil
     local specification = ROOTS[root]
     if specification ~= nil then
         visit(specification.module)
@@ -122,7 +121,7 @@ function extensions.dependencies(root: string, visit: function(string): nil): ni
     end
 end
 
-function extensions.member(root: string, name: string): boolean
+export function member(root: string, name: string): boolean
     local specification = ROOTS[root]
     return specification ~= nil and (specification.direct == true or specification.members[name] == true)
 end
@@ -131,7 +130,7 @@ end
 --- checker saw. A nil name stands for any other read of the root, which may
 --- reach every member. A direct root is its module rather than a table one
 --- extends, so loading it adds nothing.
-function extensions.installer(root: string, name: string?): string?
+export function installer(root: string, name: string?): string?
     local specification = ROOTS[root]
     if specification == nil or specification.direct or name ~= nil and not specification.members[name] then
         return nil
@@ -155,7 +154,7 @@ local function firstUse(c: any, root: string): boolean
 end
 
 -- Select a declared implementation without loading it or mutating builtin maps.
-function extensions.implementation(env: any, root: string): string?
+export function implementation(env: any, root: string): string?
     local specification = ROOTS[root]
     if not specification or not env or env.bootstrapping then
         return nil
@@ -179,7 +178,7 @@ end
 -- Compile an extension at most once per environment, outside the prelude and
 -- outside its own dependency cycle. Missing modules are normal in the accepting
 -- seed, before their source adoption.
-function extensions.type(c: any, root: string): any
+export function type(c: any, root: string): any
     local specification = ROOTS[root]
     local env = c.env
     if not specification or not env or env.bootstrapping then
@@ -203,7 +202,7 @@ function extensions.type(c: any, root: string): any
     end
     pending[root] = false
     -- An implicit Lua helper can share a builtin's name without implementing it.
-    if not extensions.implementation(env, root) then
+    if not implementation(env, root) then
         return nil
     end
     local extension = env.resolveModule and env.resolveModule(env, specification.module)
@@ -313,14 +312,14 @@ end
 
 -- Instance additions keep the prelude declaration identity. The private source
 -- descriptor supplies ownership and borrow contracts without changing that type.
-function extensions.instance(c: any, receiver: any, name: string): ...any
+local function instanceMember(c: any, receiver: any, name: string): ...any
     local env = c.env
     if not env or not env.globalTypes then
         return nil
     end
     for path, instance in pairs(INSTANCES) do
         if instance.members[name] and receiver == env.globalTypes[path] then
-            extensions.type(c, instance.root)
+            type(c, instance.root)
             local descriptor = env.builtinInstanceDescriptors and env.builtinInstanceDescriptors[path]
             local entry = descriptor and members.lookup(descriptor, name)
             if entry and entry.readType then
@@ -332,7 +331,7 @@ function extensions.instance(c: any, receiver: any, name: string): ...any
     return nil
 end
 
-function extensions.instanceNames(c: any, receiver: any, names: any): nil
+export function instanceNames(c: any, receiver: any, names: any): nil
     for path, instance in pairs(INSTANCES) do
         if c.env and c.env.globalTypes and receiver == c.env.globalTypes[path] then
             for name in pairs(instance.members) do
@@ -344,7 +343,7 @@ end
 
 -- Shapes carry types rather than declaration identities. Builtin views retain
 -- their source module's definitions separately for diagnostics and navigation.
-function extensions.definition(c: any, node: any, name: string): any
+export function definition(c: any, node: any, name: string): any
     local tokenDefinition = node.kind == "name" and node.token and node.token.definition or nil
     local root = node.standardRoot or node.namespacePath or tokenDefinition and tokenDefinition.namespacePath
     local published = root and c.env and c.env.builtinExtensionExports
@@ -363,7 +362,7 @@ local function project(node: any, root: string): nil
     node.namespacePath = root
 end
 
-function extensions.read(c: any, node: any, root: string, entry: any): any
+export function read(c: any, node: any, root: string, entry: any): any
     if node.skipBuiltinExtension then
         return nil
     end
@@ -371,7 +370,7 @@ function extensions.read(c: any, node: any, root: string, entry: any): any
     if not builtin or not entry or entry.definition ~= builtin.definition then
         return nil
     end
-    local t = extensions.type(c, root)
+    local t = type(c, root)
     if t then
         project(node, root)
     end
@@ -379,8 +378,8 @@ function extensions.read(c: any, node: any, root: string, entry: any): any
     return t
 end
 
-function extensions.require(c: any, node: any, root: string): any
-    local t = extensions.type(c, root)
+export function require(c: any, node: any, root: string): any
+    local t = type(c, root)
     if t then
         project(node, root)
     end
@@ -388,4 +387,4 @@ function extensions.require(c: any, node: any, root: string): any
     return t
 end
 
-export = extensions
+export const instance = instanceMember

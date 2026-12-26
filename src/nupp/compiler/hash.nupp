@@ -28,13 +28,11 @@ identical digests across host representations.
 ]]
 module nupp.compiler.hash
 
-local digest = require("nupp.digest.internal.sha256")
+local sha256Digest = require("nupp.digest.internal.sha256")
 local bitops = require("nupp.compiler.bitops")
 
-local hash = {}
-
-function hash.sha256(input: string): string
-    return digest.sha256(input)
+export function sha256(input: string): string
+    return sha256Digest.sha256(input)
 end
 
 -- A host that computes the same 32 hex digits natively answers `digest`
@@ -201,7 +199,7 @@ end
 ---
 --- The published algorithm, so `tests/compiler/project/projecttest.lua` can hold its
 --- published results rather than whatever this happens to compute.
-local function xxh64(input: string, seedHi: number, seedLo: number): (number, number)
+export function xxh64(input: string, seedHi: number, seedLo: number): (number, number)
     local size = #input
     local at = 0
     local hHi, hLo = 0, 0
@@ -270,7 +268,7 @@ local function xxh64(input: string, seedHi: number, seedLo: number): (number, nu
 end
 
 --- Sixteen hex digits of a 64-bit value given as two `uint32` halves.
-local function hex64(hi: number, lo: number): string
+export function hex64(hi: number, lo: number): string
     return ("%08x%08x"):format(hi, lo)
 end
 
@@ -284,19 +282,19 @@ const SEED_B_HI, SEED_B_LO = 0x9E3779B9, 0x7F4A7C15
 ---
 --- For cache keys. Read the note at the top of the file before reaching for it where
 --- the answer gets written down somewhere durable.
-function hash.digest(input: string): string
+export function digest(input: string): string
     local native = resolveNativeDigest()
     if native ~= nil then
         return native(input)
     end
 
-    return hash.portabledigest(input)
+    return portabledigest(input)
 end
 
 --- `digest` as this file computes it, whatever the host offers: what a host
 --- without a native digest (the native core) answers `nupp.compiler.nativehash`
 --- with.
-function hash.portabledigest(input: string): string
+export function portabledigest(input: string): string
     return hex64(xxh64(input, SEED_A_HI, SEED_A_LO)) .. hex64(xxh64(input, SEED_B_HI, SEED_B_LO))
 end
 
@@ -319,7 +317,7 @@ end
 --- A host with a native `digest` computes it there: that digest's first sixteen
 --- digits are this XXH64. The portable one over a compiler's payload took the
 --- native core most of an hour.
-function hash.trailerDigest(payload: string): string
+export function trailerDigest(payload: string): string
     local hi, lo = 0, 0
     local native = resolveNativeDigest()
     if native ~= nil then
@@ -340,8 +338,3 @@ function hash.trailerDigest(payload: string): string
         bitops.band(bitops.rshift(hi, 24), 0xFF)
     )
 end
-
-hash.xxh64 = xxh64
-hash.hex64 = hex64
-
-export = hash
