@@ -29,6 +29,7 @@ module nupp.compiler.project.edges
 local storeMod = require("nupp.compiler.project.store")
 local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
+local views = require("nupp.compiler.project.views")
 
 --- Bumped when a record's shape or meaning changes.
 export const FORMAT = "edges/1"
@@ -90,6 +91,11 @@ export function recordOf(inc: any, path: string, source: string, deps: {any}): (
         local name, key = dep.name, dep.key
         if MODULE_READS[name] and type(key) == "string" then
             module(key as string)
+        elseif name == "moduleView" and type(key) == "string" then
+            -- What this module sees of another; the record keeps the module.
+            module((key as string):match("%z(.+)$") as string)
+        elseif name == "moduleNames" then
+            -- This module's own text, which the record's digest covers.
         elseif MODULE_FACTS[name] and type(key) == "string" then
             local named = (key as string):match("^([^%z]+)")
             if named == nil then
@@ -164,7 +170,7 @@ export function keepChecked(records: Records, inc: any, written: {[string]: bool
             local text = inc.fileText(path)
             local record, why = nil, "its file cannot be read"
             if text ~= nil then
-                record, why = recordOf(inc, path, digest(text), memo.deps or {})
+                record, why = recordOf(inc, path, digest(text), views.checkDeps(inc.q, path))
             end
             if record ~= nil then
                 keep(records, record as Record)

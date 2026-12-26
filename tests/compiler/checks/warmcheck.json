@@ -1,0 +1,6 @@
+{
+  "about": "A warm check against a fresh one after random edits: the live session's diagnostics and the module records a later process would reuse both match a check that saw only the edited text",
+  "command": ["sh", "bin/nupp", "run", "tests/compiler/checks/warmcheck.nupp"],
+  "floor": 10,
+  "paths": ["src/nupp/compiler/check/", "src/nupp/compiler/project/", "src/nupp/compiler/queries/", "src/nupp/compiler/types/", "tests/compiler/checks/warmcheck.nupp"]
+}
