@@ -66,6 +66,12 @@ cat > "$out/machine.json" <<JSON
 {"model": "$(printf '%s' "$model" | tr -d '"\\')", "cores": $cores, "os": "$(uname -srm)", "load": $load, "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)", "toolchains": {"hotspot": "$GATE_JAVA_VERSION", "graalvm": "$GATE_GRAALVM_VERSION", "rust": "$GATE_RUST_VERSION", "wrk2": "$GATE_WRK2_REV"}}
 JSON
 
+# This gate compares Nupp with itself.
+if [ "$gate" = stencil-speedup ]; then
+    AWFY_IMPLEMENTATIONS=${AWFY_IMPLEMENTATIONS:-nupp-interpreted nupp-stitched}
+    export AWFY_IMPLEMENTATIONS
+fi
+
 if [ "$mode" = --gate ]; then
     for fixture in $fixtures; do
         runner="$HERE/fixtures/$fixture/run"

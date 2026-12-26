@@ -20,6 +20,7 @@ module nupp.tools.cli.check
 
 local usageError = require("nupp.tools.cli.error").forCommand("check")
 local cliModule = require("io.cli")
+local fs = require("nupp.compiler.fs")
 local packagemanifest = require("nupp.compiler.packagemanifest")
 
 local REPORT_SCHEMA = {
@@ -147,7 +148,6 @@ local function run(options: any): integer
         end
         return code
     end
-    local fs = require("nupp.compiler.fs")
     local parser = require("nupp.compiler.syntax.parser")
     local check = require("nupp.compiler.check")
     local diagnosticMod = require("nupp.compiler.diagnostics")
