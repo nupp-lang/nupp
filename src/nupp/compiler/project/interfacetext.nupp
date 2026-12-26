@@ -7,6 +7,8 @@ which a digest of it names: what a guest's module pieces are keyed by.
 ]]
 module nupp.compiler.project.interfacetext
 
+const regex = require("regex")
+
 -- Tables that are copies of a source token: their positions say where, not what.
 const POSITION_KEYS: {[string]: boolean} = {line = true, col = true, offset = true}
 
@@ -54,14 +56,13 @@ export function text(image: any, path: string, keepPositions: boolean?): string
             end
         end
     end
-    local escaped = path:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
-    local pattern = "(" .. escaped .. "[:%z])(%d+)([:%z])"
+    local position = regex.compile("(" .. regex.escape(path) .. [[[:\x00])([0-9]+)([:\x00])]])
     local offsets: {[string]: boolean} = {}
 
     local function collect(value: any): nil
         if type(value) == "string" then
-            for _, digits in (value as string):gmatch(pattern) do
-                offsets[digits as string] = true
+            for found in position:each(value as string) do
+                offsets[found:get(2) as string] = true
             end
         elseif type(value) == "table" then
             for key, item in pairs(value as table) do
@@ -97,8 +98,10 @@ export function text(image: any, path: string, keepPositions: boolean?): string
         if kind == "string" then
             local text = value as string
             if not keepPositions then
-                text = text:gsub(pattern, function(before: string, digits: string, after: string): string
-                    return before .. (ordinal[digits] or digits) .. after
+                text = position:replace(text, function(found: regex.Match): string
+                    local digits = found:get(2) as string
+
+                    return (found:get(1) as string) .. (ordinal[digits] or digits) .. (found:get(3) as string)
                 end)
             end
             out[#out + 1] = "s" .. tostring(#text) .. ":" .. text

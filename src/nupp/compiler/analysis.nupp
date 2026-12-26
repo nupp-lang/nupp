@@ -30,6 +30,7 @@ local storeeffects = require("nupp.compiler.storeeffects")
 local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
 const {type Cleanup} = require("nupp.compiler.types")
+const textparts = require("nupp.util.internal.textparts")
 
 ----------------------------------------------------------------------------
 -- What a summary is
@@ -569,7 +570,8 @@ local function inferFunction(info, byDefinition)
             into[path] = true
             return
         end
-        local root, rest = path:match("^([%a_][%w_]*)(.*)$")
+        local root = textparts.leadingname(path)
+        local rest = path:sub(#root + 1)
         local index
         for j, name in ipairs(callee.paramNames or {}) do
             if name == root then

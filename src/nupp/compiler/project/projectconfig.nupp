@@ -16,6 +16,7 @@ validated and types what comes back (`nupp.tools.build.tasks`).
 module nupp.compiler.project.projectconfig
 
 local fs = require("nupp.compiler.fs")
+const regex = require("regex")
 
 local normalize, join = fs.normalize, fs.join
 local readFile, exists = fs.readFile, fs.exists
@@ -147,8 +148,9 @@ end
 --- or nil when it is not declared as one. The rock publisher reads rockspecs the
 --- same way, through this, so the two cannot disagree on what a declaration is.
 export function rockspecField(text: string, field: string): string?
-    return text:match("[\r\n]" .. field .. "%s*=%s*[\"']([^\"']+)[\"']")
-        or text:match("^" .. field .. "%s*=%s*[\"']([^\"']+)[\"']")
+    local declared = regex.escape(field) .. [=[[[:space:]]*=[[:space:]]*["']([^"']+)["']]=]
+
+    return regex.compile("(?:^|[\r\n])" .. declared):find(text)?.:get(1)
 end
 
 export function declaredVersion(rockspec: string?): string?

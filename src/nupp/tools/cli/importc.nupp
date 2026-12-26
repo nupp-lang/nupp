@@ -106,8 +106,8 @@ local function run(options: any): integer
     if not options.inspect then
         for segment in (moduleName as string):gmatch("[^.]+") do
             if not segment:match("^[a-z][a-z0-9]*$") then
-                local escaped = segment:gsub("%p", "%%%0")
-                local suggested = out:gsub(escaped .. "(%.nupp)$", headerModuleName(segment) .. "%1")
+                local stem, cut = out:cutsuffix(segment .. ".nupp")
+                local suggested = cut and stem .. headerModuleName(segment) .. ".nupp" or out
                 local problem = (
                     "%s names module segment %q; module segments are lowercase luacase"
                 ):format(out, segment)
@@ -135,7 +135,7 @@ local function run(options: any): integer
         -- could not be read, or the C preprocessor produced nothing from it.
         if asJson then
             local reason = tostring(warnings[1] or "cannot import " .. header)
-            local code = reason:find("^cannot read ") and report.UNREADABLE or report.TOOL_FAILED
+            local code = reason:startswith("cannot read ") and report.UNREADABLE or report.TOOL_FAILED
             return report.failure(REPORT_SCHEMA, {report.runDiagnostic(code, reason, nil, header)})
         end
         for _, warning in ipairs(warnings) do

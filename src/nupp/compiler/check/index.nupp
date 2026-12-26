@@ -32,6 +32,10 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
+const textparts = require("nupp.util.internal.textparts")
+
+-- The owners of the type intrinsics, the longer names first.
+const TYPE_NAMESPACES = {"types.derive", "types.reflect", "types"}
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -234,8 +238,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
                 return resolved
             end
-            local parent, last = candidate:match("^(.*)%.([^.]+)$")
-            if not parent then
+            local parent = textparts.parent(candidate, ".")
+            local last = textparts.last(candidate, ".")
+            if not parent or not last then
                 break
             end
             table.insert(suffix, 1, last)
@@ -431,13 +436,13 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local namespace, intrinsicMember = nil, nil
         if identity then
-            namespace, intrinsicMember = identity:match("^(types%.derive)%.([%w_]+)$")
-        end
-        if not namespace and identity then
-            namespace, intrinsicMember = identity:match("^(types%.reflect)%.([%w_]+)$")
-        end
-        if not namespace and identity then
-            namespace, intrinsicMember = identity:match("^(types)%.([%w_]+)$")
+            for _, owner in ipairs(TYPE_NAMESPACES) do
+                local member = textparts.memberof(identity, owner)
+                if member then
+                    namespace, intrinsicMember = owner, member
+                    break
+                end
+            end
         end
         if not namespace and identity == "own.manage" then
             namespace, intrinsicMember = "own", "manage"

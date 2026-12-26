@@ -17,6 +17,9 @@ local sharedcache = require("nupp.core.sharedcache")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local coretarget = require("nupp.compiler.vm.coretarget")
+const regex = require("regex")
+
+const GENERATION = regex.compile([[/([0-9A-Fa-f]+)/compiler\.image$]])
 
 -- Use the same data codecs as the module pieces. The core carries the plain
 -- codec rather than the VM's persist module.
@@ -51,7 +54,6 @@ const LIBRARIES = {
     "NUPP_CURL_LIBRARY"
 }
 const REPORTING = {"EMIT_SURVEY", "EMIT_TRACE", "EMIT_STUBS", "DEBUG_REGS", "NUPP_CORE_SYMBOLS", "NUPP_MIR_OUT"}
-const GENERATION = "/(%x+)/compiler%.image$"
 const GENERATION_LENGTH = 64
 
 local contentDigest = fingerprint.contentDigest(true)
@@ -67,7 +69,7 @@ local function generation(): string?
     if image == nil or runtime == nil then
         return nil
     end
-    local named = image:match(GENERATION)
+    local named = (GENERATION:find(image)?.:get(1))
     if named == nil or #named ~= GENERATION_LENGTH or runtime ~= image:gsub("compiler%.image$", "runtime") then
         return nil
     end

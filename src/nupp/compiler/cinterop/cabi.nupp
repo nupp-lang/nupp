@@ -12,6 +12,9 @@ module nupp.compiler.cinterop.cabi
 local targetLayout = require("nupp.compiler.targetlayout")
 local reflection = require("nupp.compiler.reflection")
 local hash = require("nupp.compiler.hash")
+const regex = require("regex")
+
+const UNSAFE = regex.compile("[^0-9A-Za-z]", {unicode = false})
 
 export const ABI: integer = 1
 
@@ -65,8 +68,8 @@ local function identityOf(t: any): string
     return (moduleName and moduleName .. "." or "") .. name
 end
 
-local function encodeNameByte(byte: string): string
-    return ("_%02X"):format(byte:byte())
+local function encodeNameByte(byte: regex.Match): string
+    return ("_%02X"):format(byte.text:byte())
 end
 
 export function identity(t: any): string
@@ -78,7 +81,7 @@ end
 local function cName(qualifiedName: string): string
     local out = {"nupp"}
     for component in qualifiedName:gmatch("[^%.]+") do
-        local encoded = component:gsub("[^%w]", encodeNameByte)
+        local encoded = UNSAFE:replace(component, encodeNameByte)
         out[#out + 1] = tostring(#component)
         out[#out + 1] = encoded
     end

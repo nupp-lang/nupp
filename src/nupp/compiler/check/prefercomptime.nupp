@@ -87,8 +87,8 @@ local function fix(c: state.Checker, body: any): {any}?
     local original = source:sub(first.offset, finish - 1)
     local indent = string.rep(" ", math.max(first.col - 1, 0))
     local inner = indent .. "    "
-    local normalized = original:gsub("\n" .. indent, "\n")
-    local replacement = "return comptime do\n" .. inner .. normalized:gsub(
+    local normalized = original:replace("\n" .. indent, "\n")
+    local replacement = "return comptime do\n" .. inner .. normalized:replace(
         "\n",
         "\n" .. inner
     ) .. "\n" .. indent .. "end"

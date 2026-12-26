@@ -8,6 +8,7 @@ their manifests.
 module nupp.compiler.native
 
 local apiidentity = require("nupp.compiler.apiidentity")
+const textparts = require("nupp.util.internal.textparts")
 
 --- A compiler-recognized runtime feature: what it is called, where its implementation
 --- comes from, and how a build has to stage it.
@@ -932,7 +933,7 @@ for effect, feature in pairs(FEATURES) do
         byModule[moduleName] = effect
     end
     for _, path in ipairs(feature.exports or {}) do
-        local moduleName, member = path:match("^(.*)%.([^.]+)$")
+        local moduleName, member = textparts.parent(path, "."), textparts.last(path, ".")
         if moduleName and member then
             byModuleMember[moduleName] = byModuleMember[moduleName] or {}
             byModuleMember[moduleName][member] = effect

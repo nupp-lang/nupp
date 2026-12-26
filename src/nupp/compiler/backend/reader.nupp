@@ -3,6 +3,9 @@ module nupp.compiler.backend.reader
 local ir = require("nupp.compiler.backend.ir")
 local literal = require("nupp.compiler.backend.literal")
 local floatparts = require("nupp.compiler.floatparts")
+const regex = require("regex")
+
+const FUNCTION_HEADER = regex.compile([=[^function[[:space:]]+([^(]+)(\([^()]*\).*?)[[:space:]]*\{$]=])
 
 local function trim(text: string): string
     return text:match("^%s*(.-)%s*$") or ""
@@ -131,7 +134,8 @@ local function memoryAddress(text: string): (integer, integer)
 end
 
 local function body(header: string, lines: {string}): ir.Function
-    local name, signatureText = header:match("^function%s+([^%(]+)(%b().-)%s*{$")
+    local opening = FUNCTION_HEADER:find(header)
+    local name, signatureText = opening?.:get(1), opening?.:get(2)
     assert(name ~= nil and signatureText ~= nil, "S0 reader: function header")
     local f = ir.new(name:gsub("^%%", ""), signature(signatureText))
     local blocks: {[string]: integer} = {}

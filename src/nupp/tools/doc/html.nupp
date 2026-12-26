@@ -37,6 +37,11 @@ local urlsMod = require("nupp.tools.doc.urls")
 local syntax = require("nupp.compiler.syntax.docsyntax")
 local markdownhost = require("nupp.tools.doc.markdownhost")
 local utf8 = require("utf8")
+const regex = require("regex")
+
+const BADGE = regex.compile([=[^(.*?`[^`]+`)[[:space:]]+(?:_([a-z][a-z ]*)_|\*([a-z][a-z ]*)\*)$]=])
+const RENDERED_HEADING = regex.compile("(?s)<h([1-6])>(.*?)</h[1-6]>")
+const HELD_BLOCK = regex.compile("<!--nuppdoc-block-([0-9]+)-->")
 
 local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
 local headingId = stringsMod.headingId
@@ -94,12 +99,12 @@ local function headingBadge(heading: string): string, string?, boolean?
     if lua then
         heading = heading:sub(1, -7)
     end
-    local name, _, kind = heading:match("^(.-`[^`]+`)%s+([_*])([%l][%l ]*)%2$")
-    if not name then
+    local badge = BADGE:find(heading)
+    if not badge then
         return heading, nil, lua
     end
 
-    return name, kind, lua
+    return badge:get(1) as string, badge:get(2) or badge:get(3), lua
 end
 
 local function uniqueHeading(base: string, used: {[string]: boolean}): string
@@ -552,7 +557,8 @@ end
 -- `shift` levels.
 local function rewriteHeadings(rendered: string, headings: {any}, shift: integer): string
     local index: integer = 0
-    return (rendered:gsub("<h([1-6])>(.-)</h%1>", function(depth: string, content: string): string
+    return (RENDERED_HEADING:replace(rendered, function(found: regex.Match): string
+        local depth, content = found:get(1) as string, found:get(2) as string
         index = index + 1
         local heading = headings[index]
         local id = heading and heading.id or "section"
@@ -632,10 +638,10 @@ renderMarkdown = function(text: string?, links: Links?, headingShift: integer?, 
             return "href=\"#" .. (scoped and htmlEscape(scoped) or target) .. "\""
         end)
     end
-    out = out:gsub("<!%-%-nuppdoc%-block%-(%d+)%-%->", function(index)
-        -- A block's markup is returned by a function so that a `%` in it is never read
+    out = HELD_BLOCK:replace(out, function(found: regex.Match): string
+        -- A block's markup is returned by a function so that a `$` in it is never read
         -- as a capture reference.
-        return rendered[tonumber(index) as integer] or ""
+        return rendered[tonumber(found:get(1) as string) as integer] or ""
     end)
 
     -- Keep the Markdown heading and its scoped anchor, inside the overview it

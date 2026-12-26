@@ -46,7 +46,7 @@ export function open(build: any, inlined: {[string]: boolean}?): function({strin
             local module = build.session.module(declaration.moduleName)
             local owner = module.exports[declaration.name] or module.functions[declaration.name]
             local ok, graph = pcall(units.graph, owner, service.options(build.catalog, owner), nativegraph)
-            if not ok and not tostring(graph):find("^unit " .. key:gsub("%p", "%%%0") .. " is not built: ") then
+            if not ok and not tostring(graph):startswith("unit " .. key .. " is not built: ") then
                 error(graph, 0)
             end
             leaves[key] = ok and graph or false

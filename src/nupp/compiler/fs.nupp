@@ -15,6 +15,7 @@ module nupp.compiler.fs
 
 const {type FileKind} = require("nupp.runtime.standardos")
 const path2 = require("io.internal.path")
+const textparts = require("nupp.util.internal.textparts")
 
 -- A compiler command never changes its own working directory. Remember the one its
 -- relative paths are rooted in instead of crossing the native-provider boundary once
@@ -47,9 +48,8 @@ export function normalize(path: string): string
     then
         return path
     end
-    path = path:gsub("\\", "/"):gsub("/+", "/")
-    path = path:gsub("^%./", ""):gsub("/%./", "/")
-    if path == "/" or path:match("^[A-Za-z]:/$") then
+    path = textparts.slashes(path)
+    if path == "/" or #path == 3 and textparts.hasdrive(path) then
         return path
     end
 
@@ -67,7 +67,7 @@ export function join(left: string?, right: string): string
     if not right or right == "" then
         return normalize(left)
     end
-    if right:sub(1, 1) == "/" or right:match("^[A-Za-z]:/") then
+    if right:sub(1, 1) == "/" or textparts.hasdrive(right) then
         return right
     end
 
@@ -115,16 +115,16 @@ end
 --- retains a deleted input.
 export function absolute(path: string): string
     path = normalize(path)
-    if path:sub(1, 1) ~= "/" and not path:match("^[A-Za-z]:/") then
+    if path:sub(1, 1) ~= "/" and not textparts.hasdrive(path) then
         path = join(currentDirectory(), path)
     end
     -- A normalized absolute path without dot components needs no
     -- split and reassembly. Hidden names can take the general path.
-    if not path:find("/.", 1, true) and (path:sub(1, 1) == "/" or path:match("^[A-Za-z]:/")) then
+    if not path:find("/.", 1, true) and (path:sub(1, 1) == "/" or textparts.hasdrive(path)) then
         return path
     end
-    local prefix = path:match("^([A-Za-z]:)/") or (path:sub(1, 1) == "/" and "/" or "")
-    local rest = prefix == "/" and path:sub(2) or path:gsub("^[A-Za-z]:/", "")
+    local prefix = textparts.hasdrive(path) and path:sub(1, 2) or (path:sub(1, 1) == "/" and "/" or "")
+    local rest = prefix == "/" and path:sub(2) or (textparts.hasdrive(path) and path:sub(4) or path)
     local parts = {}
     for part in rest:gmatch("[^/]+") do
         if part == ".." then

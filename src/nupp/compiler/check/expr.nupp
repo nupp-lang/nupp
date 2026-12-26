@@ -39,6 +39,7 @@ local stable = require("nupp.compiler.stable")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local predicate = require("nupp.compiler.types.predicate")
+const textparts = require("nupp.util.internal.textparts")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -328,7 +329,7 @@ export function install(c: state.Checker): nil
         if lower:find("%.") or lower:find("e") then
             return T.float
         end
-        local digits = lower:gsub("^0+", "")
+        local digits = textparts.trimzeros(lower)
         -- Edition 2 keeps an integer constant an integer however large it is
         -- written, and refuses it where it meets a type that cannot hold it.
         if c.edition ~= 2 and (#digits > 19 or (#digits == 19 and digits > "9223372036854775807")) then
@@ -438,7 +439,7 @@ export function install(c: state.Checker): nil
                     local root = item.path:match("^[^.]+")
                     local entry = root and c.lookupEntry(root)
                     if entry and entry.definition then
-                        typeObjects[root] = entry.definition
+                        typeObjects[root as string] = entry.definition
                     end
                 end
                 for _, child in pairs(item) do

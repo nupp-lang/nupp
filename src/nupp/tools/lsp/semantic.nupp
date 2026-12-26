@@ -398,7 +398,7 @@ export function addSemanticSpan(
     if not spanText or spanText == "" then
         return
     end
-    local pos = 1
+    local pos: integer = 1
     while pos <= #spanText do
         -- Split where the protocol ends a line: `\n`, `\r\n`, or a lone `\r`.
         local newline = spanText:find("[\r\n]", pos)

@@ -199,7 +199,10 @@ do
         assert(entry.id >= 1, "core text id out of range: " .. entry.name)
         assert(taken[entry.id] == nil, "core text id " .. entry.id .. " taken twice: " .. entry.name)
         assert(byName[entry.name] == nil, "core text named twice: " .. entry.name)
-        assert(entry.name:match("^TEXT_") or entry.name:match("^NAME_"), "core text name prefix: " .. entry.name)
+        assert(
+            entry.name:startswith("TEXT_") or entry.name:startswith("NAME_"),
+            "core text name prefix: " .. entry.name
+        )
         assert(#entry.text > 0, "empty core text: " .. entry.name)
         taken[entry.id] = entry.name
         byName[entry.name] = entry

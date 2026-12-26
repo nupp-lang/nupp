@@ -70,7 +70,7 @@ end
 local normalizePath = fs.normalize
 
 local function absolutePath(path)
-    return path:match("^/") or path:match("^[A-Za-z]:[/\\]")
+    return path:startswith("/") or path:match("^[A-Za-z]:[/\\]") ~= nil
 end
 
 local function resolvePath(root, path)

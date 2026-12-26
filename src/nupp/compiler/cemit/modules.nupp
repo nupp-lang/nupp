@@ -357,7 +357,7 @@ export function source(state: any, m: any): {string}
                 end,
                 true
             )
-            for textLine in text:gmatch("([^\n]*)\n") do
+            for _, textLine in ipairs(text:cutsuffix("\n"):split("\n")) do
                 bodies[#bodies + 1] = textLine
             end
             bodies[#bodies + 1] = ""

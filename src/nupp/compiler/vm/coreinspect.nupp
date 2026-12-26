@@ -28,6 +28,9 @@ local envMod: any = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
 local parser = require("nupp.compiler.syntax.parser")
 local checker: any = require("nupp.compiler.check")
+const regex = require("regex")
+
+const UNPRINTABLE = regex.compile([=[[\x00-\x1f"\\\x7f-\xff]]=], {unicode = false})
 
 -- What a listing reports as the backend that lowered it.
 export const BACKEND = "core"
@@ -93,8 +96,8 @@ export type Problem = {
 -- Every byte outside printable ASCII is escaped, so a listing is ASCII text
 -- whatever bytes a string constant holds.
 local function quote(s: string): string
-    return "\"" .. s:gsub("[%c\"\\\128-\255]", function(c: string): string
-        return string.format("\\%03d", c:byte())
+    return "\"" .. UNPRINTABLE:replace(s, function(c: regex.Match): string
+        return string.format("\\%03d", c.text:byte())
     end) .. "\""
 end
 

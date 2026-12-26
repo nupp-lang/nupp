@@ -226,7 +226,7 @@ end
 export function lay(machine: string, assembly: string): string
     local out: {string} = {}
     local body: {string}? = nil
-    for line in assembly:gmatch("([^\n]*)\n") do
+    for _, line in ipairs(assembly:cutsuffix("\n"):split("\n")) do
         if line:match("^%.Lfunc_end") ~= nil and body ~= nil then
             for _, laid in ipairs(layFunction(machine, body as {string})) do
                 out[#out + 1] = laid

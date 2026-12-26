@@ -22,6 +22,9 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local guest = require("nupp.compiler.pe.guest")
 local programgraph = require("nupp.compiler.vm.programgraph")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const POSITION = regex.compile([[^[^[:space:]:]+\.nupp:[0-9]+: ]])
 
 -- Why module initializer graph `g` does not load each of its checked require
 -- `sites` where the site stands, or nil. An initializer also loads what the
@@ -148,8 +151,7 @@ export function failure(owner: any, reason: string): string
     end
     local at = " at " .. path .. ":" .. tostring(line) .. ":" .. tostring(column)
     -- A host error carries the compiler source line that raised it.
-    local position = "^[^%s:]+%.nupp:%d+: "
-    if (what as string):find(position) ~= nil or (what as string):find("^graph refused: ") ~= nil then
+    if POSITION:test(what as string) or (what as string):startswith("graph refused: ") then
         return "the compiler failed to build " .. called(
             owner
         ) .. ", a fault of the compiler and not of the program: " .. (what as string) .. frames .. at

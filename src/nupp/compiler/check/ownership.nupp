@@ -17,6 +17,7 @@ local relations = require("nupp.compiler.types.relations")
 local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
+const textparts = require("nupp.util.internal.textparts")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -430,7 +431,7 @@ export function install(c: state.Checker): Ops
         local ownerName, member = name:match("^(.*)%.([^.]*)$")
         local owner = ownerName and c.lookupType(ownerName) or nil
         if not owner or owner.tag ~= "nominal" then
-            local moduleName, exportName = name:match("^(.*)%.([^.]+)$")
+            local moduleName, exportName = textparts.parent(name, "."), textparts.last(name, ".")
             -- A terminal is written under the local name its module was bound to
             -- rather than the module's own name, so `const handles =
             -- require("resources.handles")` reaches `resources.handles.release` as

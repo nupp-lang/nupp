@@ -27,6 +27,13 @@ const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.
 local execute = require("nupp.compiler.comptime.execute")
 local metatable = require("nupp.internal.metatable")
 local stringhelpers = require("nupp.runtime.stringhelpers")
+const regex = require("regex")
+
+const COMPTIME_FUNCTION = regex.compile("comptime[[:space:]]+function[[:space:]]+[0-9A-Za-z_.]+")
+const PLAIN_FUNCTION = regex.compile("function[[:space:]]+[0-9A-Za-z_.]+")
+const BOUND_FUNCTION = regex.compile(
+    "(local|const)[[:space:]]+(?:comptime[[:space:]]+)?function[[:space:]]+[0-9A-Za-z_.]+"
+)
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -213,15 +220,13 @@ export function sealTypeFunction(helper: any, helpers: any, signature: any, defi
             changed = changed or captured
             if node.kind == "funcStmt" then
                 local replaced
-                source, replaced = source:gsub("comptime%s+function%s+[%w_%.]+", "local function " .. name, 1)
+                source, replaced = COMPTIME_FUNCTION:replace(source, "local function " .. name, 1)
                 if replaced == 0 then
-                    source = source:gsub("function%s+[%w_%.]+", "local function " .. name, 1)
+                    source = PLAIN_FUNCTION:replace(source, "local function " .. name, 1)
                 end
             elseif node.kind == "localFuncStmt" then
-                source = source:gsub("local%s+comptime%s+function%s+[%w_%.]+", "local function " .. name, 1)
-                source = source:gsub("const%s+comptime%s+function%s+[%w_%.]+", "const function " .. name, 1)
-                source = source:gsub("local%s+function%s+[%w_%.]+", "local function " .. name, 1)
-                source = source:gsub("const%s+function%s+[%w_%.]+", "const function " .. name, 1)
+                -- The first one is the declaration itself.
+                source = BOUND_FUNCTION:replace(source, "${1} function " .. name, 1)
             end
             serialized[name] = {source = source, line = token.line, column = token.col,}
         end

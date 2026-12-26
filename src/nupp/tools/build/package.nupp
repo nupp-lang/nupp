@@ -437,7 +437,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     local host = assert(os.getenv("NUPP_CORE_RUNTIME"), "the core runtime path is unavailable")
     local entry = (target.entries or {})[1] or "nupp.tools.main"
     local compiler = entry == "nupp.tools.main"
-    local isPath = entry:find("[/\\]") or entry:match("%.nupp$") or entry:match("%.lua$")
+    local isPath = entry:find("[/\\]") or entry:endswith(".nupp") or entry:endswith(".lua")
     local path = assert(isPath and join(root, entry) or inc.modulePath(entry), "entry not found: " .. entry) as string
     local checked = inc.checkFile(path)
     local name: string = checked.result and checked.result.moduleName or entry

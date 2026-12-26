@@ -6,6 +6,9 @@ module nupp.tools.migrate
 local parser = require("nupp.compiler.syntax.parser")
 local annotated = require("nupp.compiler.annotatedlua")
 local cst = require("nupp.compiler.syntax.cst")
+const regex = require("regex")
+
+const METAMETHOD = regex.compile("metamethod (__[A-Za-z]+):")
 
 export record Edit
     offset: integer
@@ -575,7 +578,7 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
             .. "    return result as T, nil\nend"
     end
     if #imports > 0 then
-        local offset = source:match("^#![^\n]*\n") and (assert(source:find("\n", 1, true)) + 1) or 1
+        local offset = source:match("^#![^\n]*\n") and ((source:index("\n") as integer) + 1) or 1
         for _, node in ipairs(nodes) do
             if node.kind == "moduleStmt" then
                 local last = assert(cst.lastToken(node))
@@ -616,9 +619,10 @@ end
 -- Lua input has. In Nupp they are members with the methods' names. `__lt` and
 -- `__le` have no such method, so they stay for the check to explain.
 local function asProtocol(declaration: string): string
-    return (declaration:gsub("metamethod (__%a+):", function(name: string): string?
+    return (METAMETHOD:replace(declaration, function(found: regex.Match): string
+        local name = found:get(1) as string
         if name == "__lt" or name == "__le" then
-            return nil
+            return found.text
         end
 
         return name .. ":"
@@ -668,7 +672,7 @@ export function plan(source: string, path: string, dialect: string?, env: table?
         end
     end
     if #declarations > 0 then
-        local offset = source:match("^#![^\n]*\n") and (assert(source:find("\n", 1, true)) + 1) or 1
+        local offset = source:match("^#![^\n]*\n") and ((source:index("\n") as integer) + 1) or 1
         addEdit(edits, offset, table.concat(declarations, "\n") .. "\n")
     end
     collectNode(parsed.root, edits)

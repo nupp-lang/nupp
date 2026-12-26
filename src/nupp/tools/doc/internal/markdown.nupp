@@ -130,10 +130,10 @@ local function typeSpan(source: string): string
         if context then
             local first, rest = name:match("^([%w_]+)%.(.*)$")
             first = first or name
-            local imported = context.imports and context.imports[first]
+            local imported = context.imports and context.imports[first as string]
             local canonical
             if imported then
-                local member = context.importedMembers and context.importedMembers[first]
+                local member = context.importedMembers and context.importedMembers[first as string]
                 local selected = member and (member .. (rest and "." .. rest or "")) or rest or ""
                 canonical = imported .. "." .. selected
             elseif rest and (first == context.moduleLocal or first == context.name:match("([^.]+)$")) then
@@ -196,7 +196,7 @@ local function typeSpan(source: string): string
 
     local function fragment(value)
         local leading, body, trailing = value:match("^(%s*)(.-)(%s*)$")
-        return leading .. (body ~= "" and codeSpan(body) or "") .. trailing
+        return (leading as string) .. (body ~= "" and codeSpan(body) or "") .. trailing
     end
 
     local out, position = {}, 1

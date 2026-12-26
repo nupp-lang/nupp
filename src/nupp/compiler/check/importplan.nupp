@@ -290,11 +290,11 @@ local function insertionEdit(source: string, insertion: integer, afterModule: bo
     -- The blank lines already under the header are replaced rather than added to.
     local stop = insertion
     while true do
-        local blank = source:match("^[ \t]*\n", stop)
-        if not blank then
+        local newline = source:index("\n", stop)
+        if not newline or source:sub(stop, newline - 1):trim() ~= "" then
             break
         end
-        stop = stop + #blank
+        stop = newline + 1
     end
 
     return {offset = insertion, length = stop - insertion, newText = "\n" .. text .. "\n\n"}

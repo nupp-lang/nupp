@@ -11,6 +11,10 @@ module nupp.tools.lsp.text
 -- A type and nothing else, so this module loads without the lexer and the
 -- command line can convert positions and URIs without paying for the compiler.
 const {type Token} = require("nupp.compiler.syntax.lexer")
+const regex = require("regex")
+
+const ESCAPED = regex.compile("%([0-9A-Fa-f]{2})")
+const UNSAFE = regex.compile([=[[^0-9A-Za-z\-._~/:]]=], {unicode = false})
 
 --- A position as the protocol counts it: zero-based lines, and a character
 --- offset in UTF-16 code units rather than the bytes the lexer works in.
@@ -53,8 +57,8 @@ export function uriToPath(uri: string): string
             path = (host == "" or host == "localhost") and after or "//" .. authority .. after
         end
     end
-    path = path:gsub("%%(%x%x)", function(hex)
-        return string.char(tonumber(hex, 16) or 0)
+    path = ESCAPED:replace(path, function(found: regex.Match): string
+        return string.char((tonumber(found:get(1) as string, 16) or 0) as integer)
     end)
     if path:match("^/[A-Za-z]:[/\\]") or path:match("^/[A-Za-z]:$") then
         path = path:sub(2)
@@ -80,8 +84,8 @@ export function pathToUri(path: string): string
     if host then
         prefix, path = "//" .. host, rest
     end
-    local encoded = path:gsub("[^%w%-%._~/:]", function(ch)
-        return ("%%%02X"):format(ch:byte())
+    local encoded = UNSAFE:replace(path, function(found: regex.Match): string
+        return ("%%%02X"):format(found.text:byte())
     end)
 
     local absolute = host or path:sub(1, 1) == "/" or prefix ~= ""
