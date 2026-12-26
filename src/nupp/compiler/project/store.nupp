@@ -32,7 +32,9 @@ if not loaded then
     loaded, nativeBuffer = pcall(require, "nupp.serde.internal.binarycodec")
 end
 if not loaded then
-    nativeBuffer = require("nupp.compiler.project.plaincodec")
+    -- The host's checksum where it has one: the portable one costs more than a
+    -- second over the 16 MB of headers this repository keeps.
+    nativeBuffer = require("nupp.compiler.project.nativeplaincodec")
 end
 
 local buffer = nativeBuffer
