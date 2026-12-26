@@ -68,10 +68,10 @@ generated C (`cemit/handlergraph.nupp`) or the owned backend (`compiler/backend/
 as a handler that tail-calls the next through a 256-entry table. There is no
 interpreter loop in C.
 
-Comptime runs in a worker process over a JSON protocol
-([`comptime/init.nupp`](../../../src/nupp/compiler/comptime/init.nupp),
-`worker.nupp`), on the all-known evaluator `pe/interpret.nupp` through
-`comptime/execute.nupp`. `quote` writes a result as Lua source, and
+Comptime runs in the compiler's process. `comptime/render.nupp` writes a checked
+body as a chunk and `comptime/execute.nupp` runs it, holding its budget and
+diagnostics ([`comptime/init.nupp`](../../../src/nupp/compiler/comptime/init.nupp)).
+`quote` writes a result as Lua source, and
 `taggedprofile.comptime` loads it back. Quoting refuses a table reachable by
 two paths, NaN and the infinities (`NUPP2413`).
 
@@ -489,6 +489,16 @@ object:
   always has both to compare. A signature with a flag past its value parameters is
   refused too.
 
+A function that owns affine values goes on after an instruction that raised, to
+destroy them (`runtime/core/guestlanding.nupp`). That instruction left its slots as they
+were, so there:
+
+- a slot that held an object and would now hold a value holds either, which nothing
+  may read. The lowering gives objects slots of their own;
+- a call answers no object, so a callee that would give one is called for its table;
+- no check for an error follows an instruction that makes an object, or opens or closes
+  a region.
+
 Only the size is checked at a call, not the record, so two parameters of different
 records may still be one object.
 
@@ -507,10 +517,6 @@ meet, only as many regions as the path with the fewest has stay known. An
 integer slot any other opcode writes holds no start, so the generated table
 names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
 call's results are taken to fill every one from their first.
-
-A function that lands errors goes on after the instruction that failed, whose
-result slot then holds no object. So a function with typed objects may not be one,
-until the check follows both ways out of such an instruction.
 
 Owned objects and spans are refused until they have such rules. Typed code
 does not become the default before `interp-hostile-images` is done.
@@ -563,8 +569,6 @@ interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
 The last phase deletes:
 
 - `src/nupp/compiler/pe/interpret.nupp`;
-- `src/nupp/compiler/comptime/execute.nupp`, the comptime worker and its
-  protocol;
 - `quote` and the `comptime` hook of `vm/taggedprofile.nupp`, with
   `NUPP2413`'s refusals of sharing, cycles and non-finite floats.
 
@@ -622,8 +626,8 @@ graph TD
     interp_hostile_images["interp-hostile-images Check the verifier on altered images (R5)"]
   end
   subgraph phase_interp_comptime["interp-comptime Run comptime on the new interpreter"]
-    interp_frozen_encoding["interp-frozen-encoding Write comptime results into the frozen region (R7)"]
     interp_comptime_entry["interp-comptime-entry Evaluate comptime in-process (R7)"]
+    interp_frozen_encoding["interp-frozen-encoding Write comptime results into the frozen region (R7)"]
     interp_queries["interp-queries Add the lowering, instantiation and comptime query kinds"]
   end
   subgraph phase_interp_deletions["interp-deletions Delete the all-known evaluator"]
@@ -655,9 +659,9 @@ graph TD
   interp_conformance_run --> interp_specialized
   interp_specialized --> interp_random_programs
   interp_random_programs --> interp_hostile_images
-  interp_hostile_images --> interp_frozen_encoding
-  interp_frozen_encoding --> interp_comptime_entry
-  interp_comptime_entry --> interp_queries
+  interp_hostile_images --> interp_comptime_entry
+  interp_comptime_entry --> interp_frozen_encoding
+  interp_frozen_encoding --> interp_queries
   interp_queries --> interp_delete_interpret
   spec_incremental_core --> interp_queries
 ```
@@ -716,14 +720,15 @@ graph TD
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
-  - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
-    - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-comptime-entry` Evaluate comptime in-process (R7)
     - `comptime` blocks, `@comptime` functions and `const` parameters run on the new interpreter in the compiler's process, every comptime test passes, and a block that loops forever reports its budget as a diagnostic on every machine at the same count.
+    - A body is compiled as a chunk (`comptime/render.nupp`, `vm/corechunk.nupp`) and runs in-process on the interpreter chunks run on, which is today's until the typed one is the default. What is left is to run the comptime tests on the typed interpreter.
+  - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
+    - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
     - Depends on spec: `incremental-core`
     - Each is a query kind file under `src/nupp/compiler/queries/`, and after the private body edit in `bench/compiler-reuse/edits.py` only the edited function's lowering query reruns.
 - [ ] `interp-deletions` Delete the all-known evaluator (**PHASE**)
   - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
-    - `pe/interpret.nupp`, `comptime/execute.nupp`, the comptime worker and its protocol, `quote` and the `comptime` hook of `vm/taggedprofile.nupp` are gone, `pe/evaluate.nupp` folds through the comptime entry, and `nupp fixpoint --runtime core` passes.
+    - `pe/interpret.nupp`, `quote` and the `comptime` hook of `vm/taggedprofile.nupp` are gone, `pe/evaluate.nupp` folds through the comptime entry, and `nupp fixpoint --runtime core` passes.
     - The `Differential` job is gone with `pecappeddifferentialtest`, and `.github/review.md` names `interp-random-programs`'s leg in its place.
