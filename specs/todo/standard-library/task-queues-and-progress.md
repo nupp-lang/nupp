@@ -214,8 +214,8 @@ needs them. Document that worker observations may lag until the parent polls.
 
 Progress reporting and worker reporting ship independently of queue
 dispatch. Users who only need progress reporting do not configure a queue.
-The scheduler changes are judged against tolerances set from measured
-baselines; projections stay separate from results.
+The scheduler changes report each metric beside its measured baseline, and none
+of them waits on a number. Projections stay separate from results.
 
 <!-- task-graph -->
 ```mermaid
@@ -232,7 +232,7 @@ graph TD
   subgraph phase_fair_queue_design["fair-queue-design Gather the queue proposal inputs and build the FIFO queue"]
     task_queue_workloads["task-queue-workloads Measure representative task queue workloads"]
     task_queue_metrics["task-queue-metrics Record throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory and transport volume"]
-    task_queue_tolerances["task-queue-tolerances Set acceptable performance regressions from measured baselines before implementing scheduler changes"]
+    task_queue_tolerances["task-queue-tolerances Place worker dispatch from the measured baselines"]
     task_queue_contract["task-queue-contract Write the queue contract into the Design section"]
     fair_queue_fifo_keys["fair-queue-fifo-keys Add the shared queue with FIFO and scheduling-key fairness"]
     fair_queue_bounded_admission["fair-queue-bounded-admission Bound queued jobs and bytes with waiting and rejecting admission"]
@@ -288,8 +288,8 @@ graph TD
 Progress reporting ships first. The queue track runs after it, because both
 change `src/nupp/tasks.nupp` and the worker lanes in
 `src/nupp/runtime/provider/coreworkers.nupp`. The queue track and the docs
-make a chain, because each needs the one before: the tolerances come from
-the measurements, the shared queue is judged against them, the custom
+make a chain, because each needs the one before: the dispatch design comes
+from the measurements, the shared queue is built on it, the custom
 policies run through its extension boundary, and the docs describe the
 finished queue.
 
@@ -316,14 +316,13 @@ finished queue.
           - A test sends reports from a real separate worker state on the native provider, with no mocked callback path.
 - [ ] `fair-queue-design` Gather the queue proposal inputs and build the FIFO queue (**PHASE**)
   - [ ] `task-queue-proposal-inputs` Prepare queue design inputs
-    - [ ] `task-queue-baseline` Build measurements and set performance tolerances
+    - [ ] `task-queue-baseline` Build measurements and place worker dispatch
       - [x] `task-queue-workloads` Measure representative task queue workloads
         - A benchmark runs short jobs competing with long CPU jobs, uneven tenant backlogs, many request scopes, and cancellation while queued and running.
         - The benchmark reports dispatch wakeups and lane idle gaps under the existing lane assignment when the parent polls, parks and computes without polling.
       - [x] `task-queue-metrics` Record throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory and transport volume
         - The benchmark reports throughput, queue-delay percentiles, runnable-task delay, worker utilization, cancellation latency, retained memory and transport volume for each workload.
-      - [ ] `task-queue-tolerances` Set acceptable performance regressions from measured baselines before implementing scheduler changes
-        - The Design section's Delivery part states the allowed regression for each reported metric, derived from the measured baseline.
+      - [ ] `task-queue-tolerances` Place worker dispatch from the measured baselines
         - The Worker dispatch part of the Shared queues section states where worker dispatch lives and its bounded prefetch window, citing the dispatch wakeup and lane idle gap measurements.
     - [ ] `task-queue-contract` Write the queue contract into the Design section
       - The Shared queues section states queue accounting, lifetime rules, nesting and slot lending, overflow behavior, policy failures and native/browser effect differences, with the `coroutine.queue` parameters.
