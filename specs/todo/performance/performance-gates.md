@@ -4,13 +4,14 @@ category: Performance
 
 # Performance gates
 
-The core rewrite stops at gates: throughput, native throughput, tail
-latency, collector fallbacks and rebuild time. This spec builds the fixtures, the measurement method and the scripts that
+The core rewrite is measured by gates: throughput, native throughput, tail
+latency, collector fallbacks and rebuild time. They report how far the core is
+from its eventual targets and stop no work. This spec builds the fixtures, the measurement method and the scripts that
 report each gate as passed, failed or unavailable, and records today's
 numbers as the baseline every later phase is judged against.
 
 ```sh
-bench/gates/run --machine m5-pro --gate throughput build/gates
+bench/gates/run --gate throughput build/gates
 ```
 
 ## Requirements
@@ -26,8 +27,10 @@ bench/gates/run --machine m5-pro --gate throughput build/gates
   omission, so a warmed JIT and an ahead-of-time binary are measured alike.
 - Measure compile time the way a developer feels it: a cold self-build, a
   body edit, an interface edit, and peak memory.
+- Record each process's retired instructions and cycles beside its time, as a
+  second signal that never decides a gate.
 - Record a baseline for today's compiler before the rewrite changes it.
-- Run on two pinned machines, an Apple M5 Pro and one x86-64 Linux host,
+- Run on two pinned machines, an Apple M1 Mac mini and one x86-64 Linux host,
   and never on hosted CI runners, whose timings are noise to a gate.
 
 ## Design
@@ -43,18 +46,52 @@ fixture it names produced a result on that machine. A gate whose input
 does not exist yet, such as the collector fallback report before a
 compiler emits one, is unavailable, and an unavailable gate is not a pass.
 
-| Gate | Fixtures | Bar |
+| Gate | Fixtures | Target |
 | --- | --- | --- |
 | `throughput-checkpoint` | Are We Fast Yet, with HotSpot limited to its C1 baseline compiler | Geometric mean of Nupp's time over the reference's at or below 1.0 |
 | `throughput` | Are We Fast Yet, with the managed-runtime references | Geometric mean at or below 1.0 against the faster reference on each benchmark |
 | `native-throughput` | Benchmarks Game subset, with the native reference | Geometric mean at or below 1.2 |
 | `tail-latency` | Frame and server fixtures, with the native reference | p99 and p999 each at or below 1.1 times the reference's |
 | `collector-fallbacks` | Fallback report of the idiomatic fixtures | No fallback on a hot path |
-| `rebuild` | Compile fixtures | The budgets the owner fixes in `gates-bars-approval` |
+| `rebuild` | Compile fixtures | The rebuild budgets in [Targets](#targets) |
 
 Every ratio is Nupp over the reference, so lower is better, and the report
-gives each ratio's 95% confidence interval beside the point estimate. The
-bars are the plan's; this spec only measures against them.
+gives each ratio's 95% confidence interval beside the point estimate. A
+report's `passed` or `failed` says whether the target is met, and nothing else
+reads it.
+
+### Targets
+
+The owner approved these numbers on 26 December 2026 as eventual targets. The
+new core is made correct first and then improved toward them in
+[measured steps](performance-tuning.md#design), so no merge, phase or deletion
+waits on one.
+
+| Measure | Target | M1 Mac mini | x86-64 Linux |
+| --- | --- | ---: | ---: |
+| Throughput checkpoint, over HotSpot C1 | 1.0 | 42.3 | 56.7 |
+| Throughput, over the faster managed runtime | 1.0 | 95.4 | 126.8 |
+| Native throughput, over Rust | 1.2 | 42.4 | 61.3 |
+| Frame p99, over Rust | 1.1 | 63.7 | 17.1 |
+| Frame p999, over Rust | 1.1 | 41.4 | 20.8 |
+| Server p99 and p999 at 50% load, over Rust | 1.1 | Can't keep up | Can't keep up |
+| Server p99 and p999 at 80% load, over Rust | 1.1, on x86-64 Linux only | Not usable | Can't keep up |
+| Collector fallbacks on hot paths | 0 | No report yet | No report yet |
+| Body edit to first diagnostic | 0.1 s | 9.23 s | 12.46 s |
+| Body edit to a runnable dev binary | 0.5 s | 82.26 s | 109.83 s |
+| Cold self-build | 120 s | 213.83 s | 275.88 s |
+| Self-build after a body edit | 20 s | 77.59 s | 106.36 s |
+| Self-build after a layout edit | 45 s | 95.31 s | 121.93 s |
+| Peak memory of the self-build | 2.5 GiB | 2.30 GiB | 2.21 GiB |
+
+- The two machine columns are the baselines under `bench/gates/results/`, from
+  the compiler at b932b5e9e.
+- `bench/gates/budgets.json` holds the last six rows, one number for both
+  machines.
+- On the Mac mini Rust's own p99 at 80% load ranged from 3.4 ms to 300 ms, so
+  that row counts only on x86-64 Linux. The report still prints it on both.
+- Rust's frame p99 differed between runs by 9% on the Mac mini and 66% on
+  x86-64 Linux, so a frame ratio near 1.1 needs more than three runs.
 
 ### Fixture results
 
@@ -70,12 +107,31 @@ sides, since every gate compares ratios.
 | `fallbacks` | `fixtures[]` of `name`, `report` and `profile`, as [Collector fallbacks](#collector-fallbacks) describes |
 | `compile` | `measures[]` of `name`, `value` and `unit`, checked against the budget of the same name in `bench/gates/budgets.json`: `cold-self-build`, `body-self-build`, `layout-self-build`, `first-diagnostic` and `dev-binary` in seconds and `peak-rss` in GiB |
 
+`awfy`, `benchmarks-game`, `frame` and `server` entries may also hold
+`instructions`, with the same implementation names as `runs`, each a list of
+`{instructions, cycles}` per process or null where no counter could be read.
+
+### Instruction counts
+
+Counts barely move on a busy machine, so they show a change that noise hides
+in the times. They can't stand alone, since fewer instructions can take as
+long. The report lists each implementation's mean per process and says
+"unavailable" where there is none, and no verdict reads them.
+
+- A count covers a whole process, start-up included. Compare it only between
+  Nupp builds on the same machine at the same sizes and iterations.
+- `bench/gates/fixtures/counters.py` reads them from `/usr/bin/time -l` on
+  macOS and `perf stat` on Linux, user mode only. It first tries the counter
+  on a trivial command, because many virtual machines expose none.
+- Neither the x86-64 baseline nor the compile fixtures have counts. macOS
+  leaves out child processes, and a build is a tree of them.
+
 ### Toolchains
 
 The reference toolchains are pinned in `bench/gates/toolchain.pins` with a
 digest per host, and `bench/gates/toolchain` prints each one's prefix. They
 live apart from `scripts/toolchain.pins` because CI keys its caches on that
-file and builds nothing with these. The pinned hosts are the M5 Pro, x86-64
+file and builds nothing with these. The pinned hosts are arm64 macOS, x86-64
 Linux and arm64 Linux:
 
 | Toolchain | Reference role | Pin |
@@ -217,10 +273,12 @@ does, and refuses to start above 0.5 per core; on macOS it reads
 
 ### Baselines
 
-These numbers already exist and set the scale of the work. The phase's
-baseline run replaces them with gate reports.
+These numbers predate the gate reports and set the scale of the work. The
+M5 Pro ones come from an 18-core MacBook that runs no gate, so they don't
+compare with a report from the Mac mini. The reports under
+`bench/gates/results/` are the baselines.
 
-| Measure | Today | Source |
+| Measure | Before the gates | Source |
 | --- | --- | --- |
 | JIT on six loop workloads, relative to LuaJIT | 5.3x to 39.3x the time | `bench/compare/results.md`, Graviton3, 16 December 2026 |
 | Cold self-build | 238 s wall, 609 s CPU | `bench/compiler-reuse/baseline.md`, M5 Pro, 12 December 2026 |
@@ -233,8 +291,8 @@ baseline run replaces them with gate reports.
 
 - The gates measure single-threaded throughput. Worker scaling is
   measured by the specs that build workers.
-- Hosted CI runs no fixture. A gate is passed by a run on both pinned
-  machines whose report a phase PR records.
+- Hosted CI runs no fixture. A target is met when a run on both pinned
+  machines reports it, apart from the server at 80% load.
 
 <!-- task-graph -->
 ```mermaid
@@ -254,6 +312,7 @@ graph TD
   end
   subgraph phase_gates_baselines["gates-baselines Record the baselines"]
     gates_c1_reference["gates-c1-reference Hold the checkpoint to HotSpot C1"]
+    gates_instruction_counts["gates-instruction-counts Record instruction counts beside the times"]
     gates_baseline_runs["gates-baseline-runs Run every gate on today's compiler"]
     gates_bars_approval["gates-bars-approval Fix the gate bars against the baselines"]
   end
@@ -271,7 +330,8 @@ graph TD
   gates_server_fixture --> gates_c1_reference
   gates_compile_fixtures --> gates_c1_reference
   gates_fallback_reader --> gates_c1_reference
-  gates_c1_reference --> gates_baseline_runs
+  gates_c1_reference --> gates_instruction_counts
+  gates_instruction_counts --> gates_baseline_runs
   gates_baseline_runs --> gates_bars_approval
 ```
 <!-- /task-graph -->
@@ -305,12 +365,13 @@ graph TD
     - `bench/gates/run --gate rebuild` reports the cold self-build, body-edit and layout-edit self-builds and peak RSS from `bench/compiler-reuse`, plus time to first diagnostic and time to a runnable dev binary after a private body edit.
   - [x] `gates-fallback-reader` Read the collector fallback report
     - The `collector-fallbacks` gate counts fallbacks on hot paths from a recorded report in an in-process test, and reports unavailable when no compiler emits the report.
-- [ ] `gates-baselines` Record the baselines (**PHASE**)
+- [x] `gates-baselines` Record the baselines (**PHASE**)
   - [x] `gates-c1-reference` Hold the checkpoint to HotSpot C1
     - The `throughput-checkpoint` gate compares Nupp with HotSpot run with `-XX:TieredStopAtLevel=1`, the AWFY fixture times that configuration, and `rulestest` holds the gate to it.
     - `bench/awfy/` vendors only the Java versions, and no gate or fixture runs LuaJIT.
-  - [ ] `gates-baseline-runs` Run every gate on today's compiler
-    - `bench/gates/results/m5-pro.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
-  - [ ] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
-    - Door: one-way: every later phase of the rewrite lands or stops on these bars.
-    - The owner fixes the rebuild budgets as numbers and confirms or changes each other bar in the [rewrite plan's gates](../planning/rewrite-core.md#gates), and the plan records the result.
+  - [x] `gates-instruction-counts` Record instruction counts beside the times
+    - The four program fixtures record each process's instructions and cycles, the report lists them, and `rulestest` holds that they change no verdict and that a missing count reads "unavailable".
+  - [x] `gates-baseline-runs` Run every gate on today's compiler
+    - `bench/gates/results/m1-mac-mini.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
+  - [x] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
+    - The owner fixes the rebuild budgets as numbers and confirms each other target, and [Targets](#targets) records them as eventual targets that no work waits on.

@@ -28,10 +28,12 @@ export record Field
     kind: "I64" | "F64" | "V"
 end
 
---- A construction a graph value made: its record's name, its fields in
+--- A construction a graph value made: its record's name, the key its
+--- declaration has at run time (nupp.compiler.reflection), its fields in
 --- declaration order, and the class placement proved for its site.
 export record Construction
     name: string
+    key: string
     fields: {Field}
     proof: placement.Proof
 end

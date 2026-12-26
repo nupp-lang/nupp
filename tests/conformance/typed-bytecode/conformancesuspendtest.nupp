@@ -9,6 +9,7 @@
 -- function's body (conformance.runCode).
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
+local loader: any = require
 
 -- The snapshot cases checkpoint the coroutine through `nupp.vm.snapshot`,
 -- which a program compiled while the suite runs reaches through its
@@ -20,7 +21,7 @@ local conformance = require("tests.helpers.conformance")
 -- the function in slot 0, as a thread's first frame has them. The carrier
 -- answers an integer, so only slot 1 may be returned: a value of another
 -- kind fails the return's check.
-const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 2, 1}, {"YIELD.V", 3, 2}, {"Ret", 1}}
+const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"YIELD.V", 3, 2}, {"Ret", 1}}
 
 -- Calls `body` only on the main thread, where nothing can be suspended: a
 -- runner that ran the case on another thread would be suspended with it.
@@ -72,7 +73,7 @@ end)
 conformance.case("typed-bytecode#suspension", "YIELD.V in a task gives up its turn to the next task", function(): nil
     -- The yielding task answers its argument once its scheduler runs it again,
     -- after the task queued behind it.
-    local code: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+    local code: {{any}} = {{"ENTER", 0, 0, 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
     test.eq(
         conformance.runCode(
             code,
@@ -108,7 +109,14 @@ conformance.case(
         -- the restored copy runs.
         local code: {
             {any}
-        } = {{"ENTER", 1, 0, 0}, {"KINT", 0, 40}, {"YIELD.V", 2, 1}, {"BOX.I", 1, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+        } = {
+            {"ENTER", 1, 0, 0, 0, 0},
+            {"KINT", 0, 40},
+            {"YIELD.V", 2, 1},
+            {"BOX.I", 1, 0},
+            {"YIELD.V", 2, 1},
+            {"Ret", 1}
+        }
         test.eq(
             conformance.runCode(
                 code,
@@ -139,7 +147,7 @@ conformance.case(
         local code: {
             {any}
         } = {
-            {"ENTER", 2, 0, 1},
+            {"ENTER", 2, 0, 1, 0, 0},
             {"KINT", 0, 40},
             {"KINT", 1, 2},
             {"SPLAT.I64X2", 0, 0},
@@ -173,12 +181,179 @@ return answer as int64
     end
 )
 
+-- A saved coroutine read as its graph, and written back after `change` had
+-- its first frame. Stand-ins take the place of its closures, variables and
+-- bound resources, which are written back as they were, so the frame is what
+-- the checkpoint's bytes say and not what the running core answers.
+local function reframed(bytes: string, change: function(any): nil): string
+    local codec: any = loader("nupp.compiler.project.plaincodec")
+    -- The code digest follows the frame header's magic, kind, length and
+    -- checksum and the payload's executable mark.
+    local digestAt = #"NUPPSAV1" + 1 + 8 + 4 + 1
+    local ids: {[any]: integer} = {}
+    local captures: any = {}
+    local states: any = {}
+    local resources: {[any]: {string}} = {}
+    local options: any = {
+        strict = true,
+        callables = {
+            codeIdentity = || -> bytes:sub(digestAt + 1, digestAt + 32),
+            functionId = |value: any| -> ids[value],
+            capture = |value: any, slot: integer| -> slot == 0 ? #captures[value] : captures[value][slot],
+            newObject = function(id: integer, _: integer): any
+                local made: any = function(): integer
+                    return id
+                end
+                ids[made] = id
+
+                return made
+            end,
+            fill = function(value: any, held: {any}): nil
+                captures[value] = held
+            end
+        },
+        threads = {
+            newObject = || -> coroutine.create(function(): nil
+            end),
+            fill = function(value: any, state: any): nil
+                states[value] = state
+            end,
+            activate = function(_: any): nil
+            end,
+            describe = |value: any| -> states[value]
+        },
+        bindResource = function(kind: string, descriptor: string): any
+            local made = {}
+            resources[made] = {kind, descriptor}
+
+            return made
+        end,
+        captureBinding = function(value: any): (string?, string?)
+            local held = resources[value]
+            if held == nil then
+                return nil, nil
+            end
+
+            return held[1], held[2]
+        end
+    }
+    local root = codec.decode(bytes, options)
+    -- The first frame follows the checkpoint's nine words.
+    change(states[root][10])
+
+    return codec.encode(root, false, options)
+end
+
+-- Suspends the typed function and answers its checkpoint with what loads one.
+const SAVED = [[
+const snapshots = require("nupp.vm.snapshot")
+local co = coroutine.create(body)
+local ok, sent = coroutine.resume(co, 7)
+assert(ok and sent == 7, sent)
+const held: {bytes: string, load: function(string): integer} = {
+    bytes = snapshots.saveThread(co),
+    load = function(bytes: string): integer
+        local ran, answer = coroutine.resume(snapshots.loadThread(bytes), 5)
+        assert(ran, answer)
+        return (answer as {integer})[1]
+    end
+}
+return held as {bytes: string, load: function(string): integer}
+]]
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a suspended typed frame names its function and where it stopped",
+    function(): nil
+        -- A frame holds the position it resumes at, its function's interface
+        -- digest, absent for the empty one a program compiled alone has, and
+        -- its symbol.
+        local saved: any = conformance.runCode(YIELDS_ITS_ARGUMENT, SAVED)
+        reframed(saved.bytes, function(frame: any): nil
+            test.eq(frame[2], 2)
+            test.eq(frame[6], nil)
+            test.eq(frame[7], "typed")
+        end)
+    end
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a checkpoint whose frame names another function is refused",
+    function(): nil
+        local saved: any = conformance.runCode(YIELDS_ITS_ARGUMENT, SAVED)
+
+        local function named(digest: any, symbol: any): (any, any)
+            return pcall(
+                saved.load,
+                reframed(saved.bytes, function(frame: any): nil
+                    frame[6], frame[7] = digest, symbol
+                end)
+            )
+        end
+
+        local ok, answer = named(nil, "typed")
+        test(ok, tostring(answer))
+        test.eq(answer, 5, "the frame as it was written resumes")
+        for _, other in ipairs({
+            {nil, "types"},
+            {nil, "typed2"},
+            {nil, nil},
+            {nil, 7},
+            {"digest", "typed"}
+        } as {{any}}) do
+            local restored, problem = named(other[1], other[2])
+            test(not restored, "a frame of " .. tostring(other[2]) .. " restores")
+            test(tostring(problem):find("invalid coroutine frame identity", 1, true) ~= nil, tostring(problem))
+        end
+    end
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a snapshot walks a typed frame's callers and the objects its slots share",
+    function(): nil
+        -- The typed frame holds 40 in an integer slot and its caller holds
+        -- the table twice. Collecting before the copy runs shows the copy
+        -- alone holds what it restored.
+        local code: {
+            {any}
+        } = {{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 40}, {"YIELD.V", 2, 1}, {"BOX.I", 1, 0}, {"Ret", 1}}
+        test.eq(
+            conformance.runCode(
+                code,
+                [[
+const snapshots = require("nupp.vm.snapshot")
+local function outer(n: int64): int64
+    local shared = {count = 1}
+    local again = shared
+    local answer = body(n)
+    shared.count = shared.count + answer
+    return again.count
+end
+local co = coroutine.create(outer)
+local ok, sent = coroutine.resume(co, 7)
+assert(ok and sent == 7, sent)
+local bytes = snapshots.saveThread(co)
+coroutine.close(co)
+local restored = snapshots.loadThread(bytes)
+collectgarbage("collect")
+local resumed, answer = coroutine.resume(restored)
+assert(resumed, answer)
+return answer as int64
+]]
+            ),
+            41
+        )
+    end
+)
+
 conformance.case("typed-bytecode#suspension", "AWAIT.V parks a task until its driver runs it again", function(): nil
     -- The first run parks at the AWAIT; the second lands its value in the
     -- AWAIT's slot, which the body answers.
     test.eq(
         conformance.runCode(
-            {{"ENTER", 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}},
+            {{"ENTER", 0, 0, 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}},
             [[
 const taskcalls = require("nupp.runtime.taskcalls")
 local task = taskcalls.new(body, {[0] = 1, 7})

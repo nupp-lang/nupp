@@ -540,16 +540,24 @@ local function fill(value: any): any
     return value
 end
 local writes = 0
-local held: any = setmetatable({}, {
-    __index = function(_: any, key: any): any return key == "has" and 1 or nil end,
-    __newindex = function(_: any, key: any, value: any): nil
-        writes += 1
-        log[#log + 1] = tostring(key) .. "=" .. tostring(value)
+local record Held
+    label: string
+    function __index(self, key: string): any
+        return key == "has" and 1 or nil
     end
-})
+    function __newindex(self, key: string, value: any): nil
+        writes += 1
+        log[#log + 1] = key .. "=" .. tostring(value)
+    end
+end
+local held = Held(label = "held")
+local function place(text: string): Held
+    log[#log + 1] = text
+    return held
+end
 local first, second, third = fill(nil), fill(false), fill(1)
-say("o", held).has ??= say("no", 2)
-say("o", held)[say("k", "lacks")] ??= say("yes", 3)
+place("o")["has"] ??= say("no", 2)
+place("o")[say("k", "lacks") as string] ??= say("yes", 3)
 local captured: any = nil
 local function set(): nil
     captured ??= say("c", 7)
@@ -2045,7 +2053,7 @@ local record Forward
         self.answer = 4
     end
 end
-local early = pcall(invoke, Forward, setmetatable({}, {}))
+local early = pcall(invoke, Forward, {})
 local record Later
 end
 ]],

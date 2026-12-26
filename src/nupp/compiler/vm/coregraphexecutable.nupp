@@ -2,6 +2,7 @@ module nupp.compiler.vm.coregraphexecutable
 
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
+local extents = require("nupp.compiler.vm.coregraphextent")
 local copies = require("nupp.compiler.vm.graphcopies")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local schema = require("nupp.compiler.vm.coregraphschema")
@@ -12,13 +13,13 @@ local coretyping = require("nupp.compiler.vm.coretyping")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
+local sections = require("nupp.compiler.vm.typedsections")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
 local definitionkeys = require("nupp.compiler.vm.definitionkeys")
 local issued = metatable.weak("k")
-local bounds = schema.limits()
 local frameGet = assert(bytecode.coreOnly().FrameGet)
 -- The instructions of an array on the running task's data stack.
 local DATA_ARRAY_OPS: {string} = {"DataNew", "DataPut", "DataGet"}
@@ -504,6 +505,112 @@ local function callRoom(term: any, nargs: integer): integer
     return own + CALL_CHAIN
 end
 
+-- Each typed value's register, by value id, and how many each class takes.
+local record Registers
+    ints: {[integer]: integer}
+    floats: {[integer]: integer}
+    intCount: integer
+    floatCount: integer
+end
+
+-- The registers of the values of `g` that `class` types, or nil when they
+-- outgrow a class's window.
+local function typedRegisters(g: any, class: {[integer]: string}): Registers?
+    local out = Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
+    -- A typed parameter, live in every block, keeps a register of its own, in
+    -- the order typed calls pass them; every other typed value shares its
+    -- class's registers with the values not live beside it, as value slots
+    -- are shared.
+    for value = 1, g.nparams as integer do
+        if class[value] == "i" then
+            out.ints[value], out.intCount = out.intCount, out.intCount + 1
+        elseif class[value] == "f" then
+            out.floats[value], out.floatCount = out.floatCount, out.floatCount + 1
+        end
+    end
+    for _, name in ipairs({"i", "f"}) do
+        local registers, used = assignSlots(g, function(value: integer): boolean
+            return value > g.nparams and class[value] == name
+        end)
+        local base = name == "i" and out.intCount or out.floatCount
+        local into = name == "i" and out.ints or out.floats
+        for value, slot in pairs(registers as {[integer]: integer}) do
+            into[value] = base + slot
+        end
+        if name == "i" then
+            out.intCount = base + used
+        else
+            out.floatCount = base + used
+        end
+    end
+    if out.intCount + 1 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
+        return nil
+    end
+
+    return out
+end
+
+-- What a function's typed entry takes and gives, a class each: `i`, `f` or
+-- `v` (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns).
+local type TypedEntry = {
+    params: {string},
+    result: string
+}
+
+-- The typed entry of `g`, whose typed values are `class` and whose checked
+-- owner is `owner`, or nil when only today's calls enter it: it types nothing,
+-- lands errors (`derive`), returns other than one value, or takes a value
+-- whose kind each of today's calls checks.
+local function typedEntry(g: any, owner: any, class: {[integer]: string}): TypedEntry?
+    local kinds = owner and owner.paramKinds or {}
+    if next(class) == nil or #kinds ~= g.nparams or typedRegisters(g, class) == nil then
+        return nil
+    end
+    local result: string? = nil
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Destroy"
+                or op == "LibCall" and corelibrary.split(block.args[at][1]) == corelibrary.id("LANDED")
+            then
+                return nil
+            end
+        end
+        local term = block.term
+        if term.kind == "return" then
+            if term.spread or term.value == nil or term.values and #term.values ~= 1 then
+                return nil
+            end
+            local returned = class[term.value] or "v"
+            result = (result == nil or result == returned) and returned or "v"
+        end
+    end
+    if result == nil then
+        return nil
+    end
+    local params: {string} = {}
+    for index = 1, g.nparams as integer do
+        params[index] = class[index] or "v"
+        if params[index] == "v" and kinds[index] ~= "value" then
+            return nil
+        end
+    end
+
+    return {params = params, result = result as string}
+end
+
+-- The word ENTER gives `entry` in: a byte for how many parameters are values,
+-- integers, floats and vectors, then one result and its class
+-- (nupp.runtime.core.frames.FunctionInfo).
+local function signatureWord(entry: TypedEntry): integer
+    local result: integer = entry.result == "i" and 1 or entry.result == "f" and 2 or 0
+    local word: integer = (1 | result << 4) << 32
+    for _, class in ipairs(entry.params) do
+        word += class == "i" and 1 << 8 or class == "f" and 1 << 16 or 1
+    end
+
+    return word
+end
+
 -- Graph `g`'s executable function: its instructions, calls and frame plan.
 -- `catalog` answers its contracts and modules by the ids its graph names,
 -- which its instructions carry: a whole program's, or a module piece's
@@ -517,42 +624,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- The record constructions it builds as typed objects
     -- (nupp.compiler.vm.typedrecords), which make a function typed too.
     local typedPlan: typedrecords.Plan = typedrecords.plan(g, typing and typing.constructions or {}, immediateOperands)
-    local intReg: {[integer]: integer} = {}
-    local floatReg: {[integer]: integer} = {}
-    local intCount: integer = 0
-    local floatCount: integer = 0
-    do
-        -- A typed parameter, live in every block, keeps a register of its
-        -- own; every other typed value shares its class's registers with the
-        -- values not live beside it, as value slots are shared.
-        for value = 1, g.nparams as integer do
-            if typedClass[value] == "i" then
-                intReg[value], intCount = intCount, intCount + 1
-            elseif typedClass[value] == "f" then
-                floatReg[value], floatCount = floatCount, floatCount + 1
-            end
-        end
-        for _, class in ipairs({"i", "f"}) do
-            local registers, used = assignSlots(g, function(value: integer): boolean
-                return value > g.nparams and typedClass[value] == class
-            end)
-            local base = class == "i" and intCount or floatCount
-            local into = class == "i" and intReg or floatReg
-            for value, slot in pairs(registers as {[integer]: integer}) do
-                into[value] = base + slot
-            end
-            if class == "i" then
-                intCount = base + used
-            else
-                floatCount = base + used
-            end
-        end
-        if intCount + 1 >= bytecode.REGISTER_CAPACITY or floatCount + 2 >= bytecode.REGISTER_CAPACITY then
-            typedClass, intReg, floatReg, intCount, floatCount = {}, {}, {}, 0, 0
-        end
+    local registers = typedRegisters(g, typedClass)
+    if registers == nil then
+        typedClass, registers = {}, Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
     end
+    local intReg, floatReg = (registers as Registers).ints, (registers as Registers).floats
+    local intCount, floatCount = (registers as Registers).intCount, (registers as Registers).floatCount
     local typedValues = next(typedClass) ~= nil or typedPlan.count > 0
-    local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g) or {}
+    local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g, typing and typing.wraps) or {}
     -- One scratch register of each class for parallel copies; the float one
     -- and the next also hold the converted operands of a float operation.
     local intScratch, floatScratch = intCount, floatCount
@@ -736,9 +815,76 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             end
         end
     end
+    -- A function with a typed entry keeps its value parameters where typed
+    -- calls pass them, from slot 1; the slots of the typed ones follow.
+    local entries: {[integer]: TypedEntry} = typing and typing.entries or {}
+    local own: TypedEntry? = typedValues and entries[g.programOwner as integer] or nil
+    local paramSlot: {[integer]: integer} = {}
+    if own ~= nil then
+        local slot: integer = 0
+        for _, wantsValue in ipairs({true, false}) do
+            for value, class in ipairs((own as TypedEntry).params) do
+                if (class == "v") == wantsValue then
+                    slot += 1
+                    paramSlot[value] = slot
+                end
+            end
+        end
+    end
+
+    -- The typed entry invoke `term` calls, when its callee has one its
+    -- arguments fit as they are; any other call is today's.
+    local function typedCallee(term: any): TypedEntry?
+        local contract = catalog.contracts[term.contract + 1]
+        if not typedValues
+            or term.spread
+            or term.open
+            or term.results and #term.results ~= 1
+            or contract.protected
+            or contract.handled
+            or contract.target == catalog.schema.absent
+        then
+            return nil
+        end
+        local entry = entries[contract.target as integer]
+        if entry == nil or #entry.params ~= #term.args then
+            return nil
+        end
+        for index, class in ipairs(entry.params) do
+            if class ~= "v" and typedClass[term.args[index]] ~= class then
+                return nil
+            end
+        end
+
+        return entry
+    end
+
+    -- The registers past the scratch ones hold typed calls' arguments and
+    -- results, or no call is typed where a window has no room for them.
+    local intCall, floatCall = intCount, floatCount
+    local intRoom: integer, floatRoom: integer = 0, 0
+    for _, block in ipairs(g.blocks) do
+        local entry = block.term.kind == "invoke" and typedCallee(block.term) or nil
+        if entry ~= nil then
+            local ints: integer, floats: integer = 0, 0
+            for _, class in ipairs(entry.params) do
+                ints += class == "i" and 1 or 0
+                floats += class == "f" and 1 or 0
+            end
+            intRoom = math.max(intRoom, ints, entry.result == "i" and 1 or 0) as integer
+            floatRoom = math.max(floatRoom, floats, entry.result == "f" and 1 or 0) as integer
+        end
+    end
+    local callsTyped = intCount + intRoom < bytecode.REGISTER_CAPACITY
+        and floatCount + floatRoom < bytecode.REGISTER_CAPACITY
+    if callsTyped then
+        intCount, floatCount = intCount + intRoom, floatCount + floatRoom
+    end
     local staged = stagedSlots(g, catalog, callBase, typedClass)
     local instructions, positions, starts, patches, calls = {}, {}, {}, {}, {}
     local constants = copy(g.constants)
+    -- What its typed instructions name, beside today's constants.
+    local pool: {sections.Entry} = {}
 
     local function integerConstant(value: integer): integer
         local text = imagebytes.widetextbytes(tostring(value))
@@ -786,7 +932,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             return slot
         end
 
-        return value <= g.nparams and value
+        return value <= g.nparams and (paramSlot[value] or value)
             or valueBase + (need(slotOf[value], "value has no assigned slot") as integer)
     end
 
@@ -855,7 +1001,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         local scratchRegister = integer and intScratch or floatScratch
         local raw = integer and "i" or "f"
         if access.kind == "new" then
-            emit({object.opcode, physical(dst as integer), object.refs, object.raws, 0}, position)
+            local type = sections.recordType(pool, object.type)
+            emit({object.opcode, physical(dst as integer), object.refs, object.raws, type}, position)
         elseif access.kind == "store" then
             local class = "." .. object.class:upper()
             local from = args[3]
@@ -882,12 +1029,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
-    -- The 64 bits of a numeric constant of `g`, as an integer.
+    -- The 64 bits of a numeric constant of `g`, as an integer. The verifier has
+    -- made every one its eight bytes, which can all be ASCII digits.
     local function constantBits(constant: any): integer
         local value = constant.value as string
-        if constant.kind == "int64" and (value:match("^%-?%d+$") or value:match("^%-?0[xX]%x+$")) then
-            value = imagebytes.widetextbytes(value)
-        end
         need(#value == 8, "numeric constant is not eight bytes")
         local bits: integer = 0
         for index = 8, 1, -1 do
@@ -930,8 +1075,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             -- which the operation makes tagged and `unboxMade` unboxes.
             return false
         end
-        if name == "ADD.I64" and dst ~= nil and wrapping[dst as integer] then
-            name = "WADD.I64"
+        if dst ~= nil and wrapping[dst as integer] then
+            name = coretyping.WRAPPING[name as string] or name
         end
         local operands: {integer} = {}
         local converted: integer = 0
@@ -973,14 +1118,28 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- arguments are boxed into tagged parameters, each typed class is copied
     -- in parallel, results are unboxed into typed parameters, and last a
     -- parameter typed by its checked kind unboxes what came in tagged.
-    local function edgeMoves(edge: any, results: integer): {{any}}
+    local function edgeMoves(edge: any, results: integer, resultClass: string?): {{any}}
         local params = g.blocks[edge.target].params
         local destinations, sources = {}, {}
         local boxes, unboxes, late = {}, {}, {}
         local typedCopies: {[string]: any} = {i = {to = {}, from = {}}, f = {to = {}, from = {}}}
         for index = 1, results do
             local param = params[index]
-            if typedClass[param] ~= nil then
+            if resultClass ~= nil and resultClass ~= "v" then
+                -- A typed call's result, in its class's call window.
+                local from = resultClass == "i" and intCall or floatCall
+                if typedClass[param] == resultClass then
+                    local copy = typedCopies[resultClass as string]
+                    copy.to[#copy.to + 1], copy.from[#copy.from + 1] = register(param), from
+                else
+                    boxes[#boxes + 1] = {resultClass == "i" and "BOX.I" or "BOX.F", physical(param), from}
+                    if typedClass[param] ~= nil then
+                        late[
+                            #late + 1
+                        ] = {typedClass[param] == "i" and "UNBOX.I" or "UNBOX.F", register(param), physical(param)}
+                    end
+                end
+            elseif typedClass[param] ~= nil then
                 unboxes[
                     #unboxes + 1
                 ] = {typedClass[param] == "i" and "UNBOX.I" or "UNBOX.F", register(param), callBase + index}
@@ -1062,8 +1221,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
 
     -- `following` is the block emitted next when these copies end the block:
     -- an edge into it falls through rather than jumping.
-    local function edgeCopies(edge: any, position: integer, results: integer, following: integer?): nil
-        for _, instruction in ipairs(edgeMoves(edge, results)) do
+    local function edgeCopies(
+        edge: any,
+        position: integer,
+        results: integer,
+        following: integer?,
+        resultClass: string?
+    ): nil
+        for _, instruction in ipairs(edgeMoves(edge, results, resultClass)) do
             emit(instruction, position)
         end
         if edge.target ~= following then
@@ -1074,12 +1239,23 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- A typed function starts with its frame's integer and float counts and
     -- unboxes its typed parameters.
     local frameAt: integer? = nil
+    local entryAt: integer = 0
     if typedValues then
-        frameAt = emit({"ENTER", 0, 0, 0}, 0)
+        frameAt = emit({"ENTER", 0, 0, 0, 0, 0}, 0)
         for value = 1, g.nparams as integer do
             if typedClass[value] ~= nil then
-                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), physical(value)}, 0)
+                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 0)
             end
+        end
+        if own ~= nil then
+            -- Each value parameter's slot is at or below where today's
+            -- calls put it, so in order none is written before it is read.
+            for value, class in ipairs((own as TypedEntry).params) do
+                if class == "v" then
+                    emit({"Move", paramSlot[value], value}, 0)
+                end
+            end
+            entryAt = #instructions
         end
     end
 
@@ -1285,6 +1461,15 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     end
                     emit({"RetN", callBase, #term.values}, position)
                 else
+                    if own ~= nil then
+                        -- To a typed call; any other goes on to today's return.
+                        local class = (own as TypedEntry).result
+                        if class == "v" then
+                            emit({"RET.V", valueIn(term.value, position)}, position)
+                        else
+                            emit({class == "i" and "RET.I" or "RET.F", register(term.value)}, position)
+                        end
+                    end
                     emit({"Ret", valueIn(term.value, position)}, position)
                 end
                 yield nil
@@ -1326,8 +1511,26 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 -- The entire staging window is disjoint from every SSA location.
                 emit({"Move", callBase, physical(term.callee)}, position)
                 local nargs = contract.handled and #term.args - 1 or #term.args
-                for index = 1, nargs do
-                    moveInto(callBase + index, term.args[index], position)
+                local typedCall: TypedEntry? = callsTyped and typedCallee(term) or nil
+                if typedCall ~= nil then
+                    local toValue: integer, toInt: integer, toFloat: integer = callBase + 1, intCall, floatCall
+                    for index, class in ipairs((typedCall as TypedEntry).params) do
+                        local value = term.args[index]
+                        if class == "i" then
+                            emit({"MOV.I", toInt, register(value)}, position)
+                            toInt += 1
+                        elseif class == "f" then
+                            emit({"MOV.F", toFloat, register(value)}, position)
+                            toFloat += 1
+                        else
+                            moveInto(toValue, value, position)
+                            toValue += 1
+                        end
+                    end
+                else
+                    for index = 1, nargs do
+                        moveInto(callBase + index, term.args[index], position)
+                    end
                 end
                 local wanted: integer = term.results and #term.results or 1
                 local captured: integer = term.open and 1 or contract.handled and math.max(wanted, 2) or wanted
@@ -1374,6 +1577,19 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         {"CallV", contract.target, callBase, callBase, #term.args, encoded, physical(term.spread)},
                         position
                     )
+                elseif typedCall ~= nil then
+                    -- A window no argument or result uses is named from its start.
+                    at = emit(
+                        {
+                            "CALLT",
+                            callBase,
+                            intRoom > 0 and intCall or 0,
+                            floatRoom > 0 and floatCall or 0,
+                            0,
+                            contract.target
+                        },
+                        position
+                    )
                 else
                     at = emit({"CallK", contract.target, callBase, callBase, #term.args, encoded}, position)
                 end
@@ -1397,7 +1613,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     term.edges[1],
                     position,
                     term.results and #term.results or term.result ~= nil and 1 or 0,
-                    following
+                    following,
+                    typedCall ~= nil and (typedCall as TypedEntry).result or nil
                 )
                 yield nil
             end
@@ -1408,7 +1625,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         instructions[patch.at][patch.operand] = need(starts[patch.target], "missing executable block") - patch.at - 1
     end
     if frameAt ~= nil then
-        instructions[frameAt as integer] = {"ENTER", intCount, floatCount, 0}
+        instructions[
+            frameAt as integer
+        ] = {"ENTER", intCount, floatCount, 0, entryAt, own ~= nil and signatureWord(own as TypedEntry) or 0}
     end
     -- The encoder checks the final operands after the branch fixups.
     local encoded = {}
@@ -1460,193 +1679,15 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         requires = requires,
         anyModule = anyModule,
         lands = lands or checks and keeps,
-        closureCount = closureCount
-    }
-end
-
--- Frames a recursive program may nest: a call past them raises Lua's "stack
--- overflow". The guest catalog admits this bound (guestcatalog.depthbound),
--- and the entry's frame pool is sized for it.
-export const depthbound = 200000
-
--- The deepest stack of frames `successors` admits when no function is on it
--- twice: the longest path through its strongly connected components, each
--- weighing the functions in it (the nodes up to `functions`; a later node is
--- a junction that holds no frame). A stack within a component holds each of
--- its functions once at most, so this bounds every non-recursive stack.
-local function deepest(functions: integer, successors: {{integer}}): integer
-    local order, low, held, component, longest = {}, {}, {}, {}, {}
-    local stack: {integer} = {}
-    local visited: integer, components: integer, result: integer = 0, 0, 0
-    for root = 1, #successors do
-        if order[root] == nil then
-            visited += 1
-            order[root], low[root], held[root] = visited, visited, true
-            stack[#stack + 1] = root
-            local work: {{integer}} = {{root, 1}}
-            while #work > 0 do
-                local top = work[#work]
-                local node, at = top[1], top[2]
-                local edges = successors[node]
-                if at <= #edges then
-                    top[2] = at + 1
-                    local next = edges[at]
-                    if order[next] == nil then
-                        visited += 1
-                        order[next], low[next], held[next] = visited, visited, true
-                        stack[#stack + 1] = next
-                        work[#work + 1] = {next, 1}
-                    elseif held[next] then
-                        low[node] = math.min(low[node], order[next])
-                    end
-                else
-                    work[#work] = nil
-                    if #work > 0 then
-                        local parent = work[#work][1]
-                        low[parent] = math.min(low[parent], low[node])
-                    end
-                    if low[node] == order[node] then
-                        -- Every component it reaches outside itself is done.
-                        components += 1
-                        local members: {integer} = {}
-                        repeat
-                            local member = stack[#stack]
-                            stack[#stack] = nil
-                            held[member] = nil
-                            component[member] = components
-                            members[#members + 1] = member
-                        until member == node
-                        local weight: integer, below: integer = 0, 0
-                        for _, member in ipairs(members) do
-                            if member <= functions then
-                                weight += 1
-                            end
-                            for _, next in ipairs(successors[member]) do
-                                if component[next] ~= components then
-                                    below = math.max(below, longest[component[next]])
-                                end
-                            end
-                        end
-                        longest[components] = weight + below
-                        result = math.max(result, weight + below)
-                    end
-                end
-            end
-        end
-    end
-
-    return result
-end
-
--- What a program's executable functions admit together, from `semantic`'s
--- schema and modules: their instruction total, the instances each module's
--- initializer creates, and how deep frames nest. Calls and requires name
--- functions by their program ids.
-export function bound(functions: {any}, semantic: any): any
-    local version, absent = semantic.schema.version as integer, semantic.schema.absent
-    local total: integer = 0
-    for _, fn in ipairs(functions) do
-        total += fn.instructionCount as integer
-        need(total <= bounds.instructions, "complete executable instruction budget exceeded")
-    end
-    local extents, visiting = {}, {}
-    local recursive = false
-
-    -- v7 creates no instances (its closures are heap objects), so a cycle only
-    -- deepens frames, which the entry bounds with depthbound.
-    local function extent(index: integer): any
-        if extents[index] then
-            return extents[index]
-        end
-        if visiting[index] then
-            need(version >= 7, "recursive executable call graph")
-            recursive = true
-            return {instances = 0, depth = 1}
-        end
-        visiting[index] = true
-        local fn = functions[index]
-        local instances, depth = fn.closureCount, 1
-        -- So does a metamethod an access may call.
-        if fn.metaCalls then
-            recursive = true
-        end
-        for _, call in ipairs(fn.calls) do
-            -- A dynamic call's callee is unknown: bound its depth like recursion.
-            if call.target == absent then
-                recursive = true
-            else
-                local child = extent((call.target as integer) + 1)
-                need(not call.inLoop or child.instances == 0, "call in a loop creates unbounded instances")
-                instances += child.instances
-                depth = math.max(depth, child.depth + 1)
-                need(instances <= 1048576, "entry instance budget exceeded")
-            end
-        end
-        extents[index] = {instances = instances, depth = depth}
-        visiting[index] = nil
-
-        return extents[index]
-    end
-
-    for index = 1, #functions do
-        extent(index)
-    end
-    local initializers, capacity, creations = {}, 1, 0
-    for index, module in ipairs(semantic.modules) do
-        local owner = module.chunk
-        local reach = extents[owner + 1]
-        initializers[index] = owner
-        capacity = math.max(capacity, reach.instances)
-        creations += reach.instances
-        need(creations <= 1048576, "module instance budget exceeded")
-    end
-    -- Frames nest through static calls and, from v8, through requires: a
-    -- module's chunk runs as a call from its first requirer, and a `require`
-    -- of a computed name may start any module (through the junction past the
-    -- functions). A chunk runs once, so a require cycle nests no further than
-    -- its members; before v8 each chunk is its own entry.
-    local successors: {{integer}} = {}
-    local junction = #functions + 1
-    local chunks: {integer} = {}
-    for _, module in ipairs(semantic.modules) do
-        chunks[#chunks + 1] = (module.chunk as integer) + 1
-    end
-    for index, fn in ipairs(functions) do
-        local edges: {integer} = {}
-        for _, call in ipairs(fn.calls) do
-            if call.target ~= absent then
-                edges[#edges + 1] = (call.target as integer) + 1
-            end
-        end
-        if version >= 8 then
-            for _, target in ipairs(fn.requires) do
-                edges[#edges + 1] = (target as integer) + 1
-            end
-            if fn.anyModule then
-                edges[#edges + 1] = junction
-            end
-        end
-        successors[index] = edges
-    end
-    successors[junction] = chunks
-    local depth = math.max(deepest(#functions, successors), 1)
-    if recursive then
-        depth = math.max(depth, depthbound)
-    end
-
-    return {
-        instructionCount = total,
-        initializers = initializers,
-        instanceCapacity = capacity,
-        instanceCreations = creations,
-        frameDepth = depth
+        closureCount = closureCount,
+        typed = typedValues and {pool = pool, layout = sections.layout(highest + 1, intCount, floatCount)} or nil
     }
 end
 
 -- The executable whose functions are `functions`, issued from semantic
 -- tables `semantic` (its schema, entry, modules, catalog and signatures).
 local function assemble(semantic: any, functions: {any}): any
-    local extent = bound(functions, semantic)
+    local extent = extents.bound(functions, semantic)
 
     return {
         version = semantic.schema.version >= 3 and semantic.schema.version or 1,
@@ -1695,6 +1736,10 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
     -- A listing shows the typed form whichever runtime is at hand; a run
     -- takes it only from a runtime whose dispatch names every typed opcode.
     local typed = owners ~= nil and normalized.schema.version == 8 and (listed == true or runsTyped(target))
+    -- Every function's classes come first, since a typed call needs its
+    -- callee's typed entry.
+    local typings: {any} = {}
+    local entries: {[integer]: TypedEntry} = {}
     for index, g in ipairs(normalized.graphs) do
         local typing: any = nil
         if typed then
@@ -1702,6 +1747,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
             local owner = checked[(g.programOwner as integer) + 1]
             typing = {
                 constructions = constructionsites.of(g),
+                wraps = checkedkinds.wrapsOf(g),
                 classes = coretyping.classes(
                     g,
                     owner,
@@ -1718,10 +1764,18 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                         return callee and callee.resultKind or nil
                     end,
                     checkedkinds.of(g)
-                )
+                ),
+                entries = entries
             }
+            typings[index] = typing
+            local entry = typedEntry(g, owner, typing.classes)
+            if entry ~= nil then
+                entries[g.programOwner as integer] = entry as TypedEntry
+            end
         end
-        functions[index] = derive(g, normalized, target, typing)
+    end
+    for index, g in ipairs(normalized.graphs) do
+        functions[index] = derive(g, normalized, target, typings[index])
     end
 
     return assemble(normalized, functions)
@@ -1758,6 +1812,9 @@ local function described(result: any, catalog: any): nil
         end
         if owner ~= nil then
             fn.digest, fn.symbol = digests[owner.scope.name] or "", keys[owner] or ""
+        end
+        if fn.typed ~= nil then
+            sections.identify(fn.typed as sections.Sections, digests)
         end
     end
 end

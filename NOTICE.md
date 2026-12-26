@@ -12,6 +12,8 @@ a README.
 | --- | --- | --- | --- | --- |
 | [ISA-L](https://github.com/intel/isa-l) | `2.32.1` | BSD-3-Clause | Checksums | [license](notices/ISA-L-LICENSE.txt), [CRC notices](notices/ISA-L-CRC-LICENSE.txt) |
 | [Lunajson](https://github.com/grafi-tt/lunajson) | `1.2.3` | MIT | Compiler runtime library | [notices/lunajson-LICENSE.txt](notices/lunajson-LICENSE.txt) |
+| [Unicode Character Database](https://www.unicode.org/versions/Unicode18.0.0/) | `18.0.0` | Unicode-3.0 | Regex Unicode tables | [notices/Unicode-LICENSE.txt](notices/Unicode-LICENSE.txt) |
+| [Rust regex test data](https://github.com/rust-lang/regex) | `1.12.4` | MIT or Apache-2.0 | Tests only | [notices/rust-regex-LICENSE-MIT.txt](notices/rust-regex-LICENSE-MIT.txt) |
 | [libffi](https://github.com/libffi/libffi) | `3.8.0` | MIT | Native core foreign calls | [notices/libffi-core-LICENSE.txt](notices/libffi-core-LICENSE.txt) |
 | [libuv](https://libuv.org/) | `1.53.0` | MIT | Native core TCP and DNS | [license](notices/libuv-LICENSE.txt), [Joyent-derived parts](notices/libuv-LICENSE-extra.txt) |
 | [libcurl](https://curl.se/libcurl/) | `8.23.0` | curl | Native HTTP | [notices/libcurl-LICENSE.txt](notices/libcurl-LICENSE.txt) |

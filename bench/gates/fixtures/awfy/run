@@ -9,7 +9,9 @@
 # verifyResult. Then each process runs one benchmark for a number of
 # iterations, which still checks every answer, and the result lists each
 # process's iteration times in microseconds. Processes interleave the
-# implementations, so a drift in the machine reaches all of them alike.
+# implementations, so a drift in the machine reaches all of them alike. The
+# result's `instructions` holds each process's counts, as
+# bench/gates/fixtures/counters.py reads them.
 #
 #   AWFY_PROCESSES        processes per benchmark and implementation (3)
 #   AWFY_ITERATIONS       iterations per process (20); AWFY_ITERATIONS_NAME
@@ -104,13 +106,14 @@ build_rust() {
 
 # Runs implementation $1's harness on benchmark $2 for $3 iterations of
 # inner size $4, printing its output.
+counted() { python3 "$ROOT/bench/gates/fixtures/counters.py" "$BUILD/counts" "$@"; }
 harness() {
     case "$1" in
-        nupp) "$nupp_harness" "$2" "$3" "$4" ;;
-        hotspot-c1) "$java_home/bin/java" -XX:TieredStopAtLevel=1 "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
-        hotspot) "$java_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
-        graalvm) "$graalvm_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
-        rust) "$rust_harness" "$2" "$3" "$4" ;;
+        nupp) counted "$nupp_harness" "$2" "$3" "$4" ;;
+        hotspot-c1) counted "$java_home/bin/java" -XX:TieredStopAtLevel=1 "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
+        hotspot) counted "$java_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
+        graalvm) counted "$graalvm_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
+        rust) counted "$rust_harness" "$2" "$3" "$4" ;;
     esac
 }
 
@@ -159,6 +162,7 @@ while [ "$process" -le "$processes" ]; do
             # stopping the run.
             measure "$implementation" "$benchmark" "$count" "$inner" > "$BUILD/times"
             paste -sd, "$BUILD/times" >> "$series/$benchmark.$implementation"
+            cat "$BUILD/counts" >> "$series/$benchmark.$implementation.counts"
         done
     done
     process=$((process + 1))
@@ -174,6 +178,13 @@ done
             printf '%s"%s": [' "$inner_separator" "$implementation"
             awk 'NR > 1 { printf ", " } { printf "[%s]", $0 }' "$series/$benchmark.$implementation"
             printf ']'
+            inner_separator=', '
+        done
+        printf '}, "instructions": {'
+        inner_separator=
+        for implementation in $implementations; do
+            printf '%s"%s": [%s]' "$inner_separator" "$implementation" \
+                "$(paste -sd, "$series/$benchmark.$implementation.counts")"
             inner_separator=', '
         done
         printf '}}'

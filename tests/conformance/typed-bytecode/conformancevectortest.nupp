@@ -188,7 +188,7 @@ end
 local type Program = {code: {{any}}}
 
 local function program(): Program
-    return {code = {{"ENTER", 4, 4, 4}}}
+    return {code = {{"ENTER", 4, 4, 4, 0, 0}}}
 end
 
 local function emit(p: Program, instruction: {any}): nil

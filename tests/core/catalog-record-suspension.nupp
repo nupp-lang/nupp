@@ -37,8 +37,8 @@ local checkpoint = hostcalls.snapshotthreadstate(original)
 -- The first frame follows the thread header. Its value window follows the frame header.
 local frame = checkpoint[10]
 local retained: any = nil
-for slot = 1, frame[6] as integer do
-    local value = frame[6 + slot]
+for slot = 1, frame[8] as integer do
+    local value = frame[8 + slot]
     if type(value) == "table" and rawget(value, "first") == "sample 2" and rawget(value, "state") == "ready" then
         assert(retained == nil or rawequal(value, retained))
         retained = value

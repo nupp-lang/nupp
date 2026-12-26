@@ -103,29 +103,55 @@ sample_resources() {
     set +e +o pipefail
     local start=$SECONDS lowest=""
     while true; do
-        local available total swaptotal swapfree disk largest
-        available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
-        total=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
-        swaptotal=$(awk '/^SwapTotal:/ { print int($2 / 1024) }' /proc/meminfo)
-        swapfree=$(awk '/^SwapFree:/ { print int($2 / 1024) }' /proc/meminfo)
+        local available total swaptotal swapused disk largest waited
+        if [ "$(uname -s)" = Darwin ]; then
+            # What macOS can hand out without swapping or compressing more.
+            available=$(vm_stat | awk '
+                NR == 1 { for (i = 1; i < NF; i++) if ($i == "of") page = $(i + 1) }
+                /^Pages (free|inactive|speculative|purgeable):/ { pages += $NF }
+                END { print int(pages * page / 1048576) }')
+            total=$(sysctl -n hw.memsize | awk '{ print int($1 / 1048576) }')
+            swaptotal=$(sysctl -n vm.swapusage | awk '{ print int($3) }')
+            swapused=$(sysctl -n vm.swapusage | awk '{ print int($6) }')
+        else
+            available=$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)
+            total=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+            swaptotal=$(awk '/^SwapTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+            swapused=$(awk '/^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 }
+                END { print int((t - f) / 1024) }' /proc/meminfo)
+        fi
         disk=$(df -Pm . | awk 'NR == 2 { print $4 }')
-        largest=$(ps -eo rss=,comm= --sort=-rss | head -3 \
-            | awk '{ printf "%s%s %d MB", (NR > 1 ? ", " : ""), $2, $1 / 1024 }')
+        largest=$(ps -axo rss=,comm= | sort -rn | head -3 | awk '{
+            size = $1; sub(/^ *[0-9]+ /, ""); sub(/.*\//, "")
+            printf "%s%s %d MB", (NR > 1 ? ", " : ""), $0, size / 1024 }')
         if [ -z "$lowest" ] || [ "$available" -lt "$lowest" ]; then
             lowest=$available
         fi
         echo "resources +$((SECONDS - start))s: memory $available of $total MB available" \
-            "(lowest $lowest), swap $((swaptotal - swapfree)) of $swaptotal MB used," \
+            "(lowest $lowest), swap $swapused of $swaptotal MB used," \
             "disk $disk MB free; largest: $largest" >&2
         # The shard owns the only writer. A timeout takes another sample.
-        # EOF ends the sampler even if the shard exited during a sample.
-        read -r -t 30 || { [ "$?" -gt 128 ] || return 0; }
+        # EOF ends the sampler even if the shard exited during a sample. The
+        # time tells the two apart: macOS has bash 3.2, whose `read` answers 1
+        # for both.
+        waited=$SECONDS
+        read -r -t 30 || [ $((SECONDS - waited)) -ge 29 ] || return 0
     done
 }
 if [ -n "${GITHUB_ACTIONS:-}" ] && [ "$(uname -s)" = Linux ]; then
     exec 9> >(sample_resources)
     sampler=$!
     trap 'exec 9>&-; wait "$sampler" || true' EXIT
+elif [ -n "${GITHUB_ACTIONS:-}" ] && [ "$(uname -s)" = Darwin ]; then
+    # bash 3.2 cannot wait for a process substitution. A process a test left
+    # running can hold the pipe open, so the sampler is also ended by name.
+    samples=$(mktemp -d)
+    mkfifo "$samples/pipe"
+    sample_resources < "$samples/pipe" &
+    sampler=$!
+    exec 9> "$samples/pipe"
+    rm -r "$samples"
+    trap 'exec 9>&-; kill "$sampler" 2> /dev/null || true' EXIT
 fi
 workers=()
 if [ "$jobs" -gt 0 ]; then

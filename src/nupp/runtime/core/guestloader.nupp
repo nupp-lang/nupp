@@ -65,6 +65,8 @@ const FUNCTION_LIMIT: uint64 = 1048576ULL
 const WORD: uint64 = 8ULL
 -- A function's identity row: guestcatalog.IDENTITY_WORDS words.
 const IDENTITY_BYTES: uint64 = 16ULL
+-- A function's typed row: guestcatalog.TYPED_ROW_WORDS words.
+const TYPED_ROW_BYTES: uint64 = 24ULL
 -- The least a region of chunk artifacts maps, and where each artifact in it
 -- starts a multiple of.
 const REGION_BYTES: uint64 = 1048576ULL
@@ -155,7 +157,17 @@ local function functionRoom(c: voidptr, need: uint64): uint64
     -- Identity rows, zero for the functions of a program that carries none.
     local named = catalog.identities(c)
     local identities = moved(named, native.chooseWord(named == 0ULL, 0ULL, count), IDENTITY_BYTES, room)
-    if records == 0ULL or infos == 0ULL or plans == 0ULL or targets == 0ULL or bases == 0ULL or identities == 0ULL then
+    -- Typed rows likewise.
+    local typedRows = catalog.typedRows(c)
+    local typed = moved(typedRows, native.chooseWord(typedRows == 0ULL, 0ULL, count), TYPED_ROW_BYTES, room)
+    if records == 0ULL
+        or infos == 0ULL
+        or plans == 0ULL
+        or targets == 0ULL
+        or bases == 0ULL
+        or identities == 0ULL
+        or typed == 0ULL
+    then
         return 0ULL
     end
     -- A plan names its info, so the copies are planned again over the
@@ -187,6 +199,7 @@ local function functionRoom(c: voidptr, need: uint64): uint64
     native.store64(c, native.fieldOffset<catalog.Catalog>("targets"), targets)
     native.store64(c, native.fieldOffset<catalog.Catalog>("bases"), bases)
     native.store64(c, native.fieldOffset<catalog.Catalog>("identities"), identities)
+    native.store64(c, native.fieldOffset<catalog.Catalog>("typed"), typed)
     native.store64(c, native.fieldOffset<catalog.Catalog>("capacity"), room)
 
     return 1ULL
@@ -395,6 +408,14 @@ local function join(ctx: voidptr, c: voidptr, d: voidptr, functions: uint64): ui
         copy(identities, named, owners * IDENTITY_BYTES)
     else
         zero(identities, owners * IDENTITY_BYTES)
+    end
+    -- Its typed rows hold offsets in its own bytes too.
+    local typed = native.load64(c, native.fieldOffset<catalog.Catalog>("typed")) + functions * TYPED_ROW_BYTES
+    local typedRows = catalog.descriptorTypedRows(d)
+    if typedRows ~= 0ULL then
+        copy(typed, typedRows, owners * TYPED_ROW_BYTES)
+    else
+        zero(typed, owners * TYPED_ROW_BYTES)
     end
     local program = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
     local i: uint64 = 0ULL
