@@ -1,0 +1,166 @@
+--[[
+Checks an expression more than once.
+
+Checking an expression moves the owners its calls take, so checking it again
+finds them moved. Some rules need the type before the point where the expression
+is checked, and some check a container again after a key or a value that may
+have consumed it. These undo what the earlier check of the same expression
+moved, and nothing that ran in between.
+]]
+module nupp.compiler.check.repeated
+
+local T = require("nupp.compiler.types")
+local cst = require("nupp.compiler.syntax.cst")
+local state = require("nupp.compiler.check.state")
+
+local type Node = cst.Node
+
+local type Move = {
+    state: any,
+    loans: any,
+    whole: boolean,
+    fields: {string}
+}
+
+--- What one check of an expression moved.
+export type Moves = {Move}
+
+const LITERALS: {
+    [string]: boolean
+} = {name = true, string = true, number = true, ["true"] = true, ["false"] = true, ["nil"] = true}
+
+--- Whether checking `node` moves nothing: it holds no call and no block.
+---
+--- @param node the expression
+export function still(node: any): boolean
+    if node == nil or LITERALS[node.kind] then
+        return true
+    elseif node.kind == "dotIndex" then
+        return still(node.obj)
+    elseif node.kind == "bracketIndex" then
+        return still(node.obj) and still(node.expr)
+    elseif node.kind == "binop" then
+        return still(node.lhs) and still(node.rhs)
+    end
+
+    return false
+end
+
+-- What changed in the owners `before` describes.
+local function movedSince(before: {any}): Moves
+    local found: Moves = {}
+    for _, item in ipairs(before) do
+        local held = item.state
+        local whole = held.moved == true and not item.moved
+        local fields: {string} = {}
+        for field in pairs(held.movedFields or {}) do
+            if not (item.movedFields and item.movedFields[field]) then
+                fields[#fields + 1] = field
+            end
+        end
+        if whole or #fields > 0 then
+            found[#found + 1] = {state = held, loans = item.sourceLoans, whole = whole, fields = fields}
+        end
+    end
+
+    return found
+end
+
+local function undo(c: state.Checker, moves: Moves): nil
+    for _, move in ipairs(moves) do
+        local held = move.state
+        if move.whole then
+            held.moved, held.movedAt = false, nil
+            c.restoreSourceLoans(held, move.loans)
+        end
+        for _, field in ipairs(move.fields) do
+            held.movedFields[field] = nil
+        end
+        if held.movedFields and next(held.movedFields) == nil then
+            held.movedFields = nil
+        end
+    end
+end
+
+--- Checks `node` for the first time, and answers its type and what that moved.
+---
+--- @param c the run's state
+--- @param node the expression
+export function first(c: state.Checker, node: Node): (T.Type, Moves)
+    if still(node) then
+        return c.infer(node), {}
+    end
+    local before = c.ownershipSnapshot()
+    local found = c.infer(node)
+
+    return found, movedSince(before)
+end
+
+--- Checks `node` again, as if its earlier check had moved nothing. What that
+--- check reported is not reported twice.
+---
+--- @param c the run's state
+--- @param node the expression
+--- @param moves what its earlier check moved
+export function again(c: state.Checker, node: Node, moves: Moves): (T.Type, Moves)
+    local count = #c.diags
+    undo(c, moves)
+    local found, made = first(c, node)
+    if #c.diags == count then
+        return found, made
+    end
+    local reported: {[string]: boolean} = {}
+    local kept: integer = 0
+    for index = 1, #c.diags do
+        local diagnostic: any = c.diags[index]
+        local key = ("%s:%s:%s"):format(diagnostic.code, tostring(diagnostic.offset), diagnostic.msg)
+        if index <= count or not reported[key] then
+            kept += 1
+            c.diags[kept] = diagnostic
+        end
+        reported[key] = true
+    end
+    for index = #c.diags, kept + 1, -1 do
+        c.diags[index] = nil
+    end
+
+    return found, made
+end
+
+--- The type of `node`, which is checked where it stands later. This moves nothing
+--- and reports nothing.
+---
+--- @param c the run's state
+--- @param node the expression
+export function peek(c: state.Checker, node: Node): T.Type
+    local count = #c.diags
+    local found, moves = first(c, node)
+    undo(c, moves)
+    for index = #c.diags, count + 1, -1 do
+        c.diags[index] = nil
+    end
+
+    return found
+end
+
+--- Runs `body` with each of `nodes` keeping the type its last check gave it, for
+--- a rule that writes them into another expression and checks that at once.
+---
+--- @param c the run's state
+--- @param nodes expressions already checked
+--- @param body what checks the expression they now stand in
+export function keeping(c: state.Checker, nodes: {any}, body: function(): T.Type): T.Type
+    local kept: {any} = {}
+    for _, node in ipairs(nodes) do
+        if node.inferredType ~= nil and c.settledTypes[node] == nil then
+            c.settledTypes[node] = node.inferredType
+            kept[#kept + 1] = node
+        end
+    end
+    local found = body()
+    for _, node in ipairs(kept) do
+        c.settledTypes[node] = nil
+    end
+
+    return found
+end

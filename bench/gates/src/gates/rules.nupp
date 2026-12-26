@@ -415,22 +415,30 @@ local function exact(name: string, value: number, bar: number): Measure
     return Measure(name = name, point = value, low = value, upper = value, bar = bar, passed = atOrBelow(value, bar))
 end
 
---- Every fixture's fallback report, read against its profile. A fixture
---- without a report leaves the gate unavailable, since no compiler emits one
---- yet.
+--- The most sites a failed fallback verdict names. The result lists them all.
+local NAMED_FALLBACKS: integer = 5
+
+--- Every fixture's fallback report, read against its profile. An allocation
+--- hot in several programs counts once. A fixture without a report leaves the
+--- gate unavailable.
 local function fallbacks(gate: Gate, result: any): Verdict
     local fixtures = result.fixtures
     if type(fixtures) ~= "table" or #fixtures == 0 then
         return verdict(gate, "unavailable", "no compiler emitted a fallback report", {}, {})
     end
     local found: {fallbackReport.Fallback} = {}
+    local seen: {[string]: boolean} = {}
     for _, fixture in ipairs(fixtures) do
         local name: string = fixture.name
         if type(fixture.report) ~= "table" or type(fixture.profile) ~= "table" then
             return verdict(gate, "unavailable", name .. " has no fallback report and profile", {}, {})
         end
         for _, fallback in ipairs(fallbackReport.hot(name, fixture.report, fixture.profile)) do
-            found[#found + 1] = fallback
+            local key = fallback.site .. " " .. fallback.func .. " " .. fallback.reason
+            if not seen[key] then
+                seen[key] = true
+                found[#found + 1] = fallback
+            end
         end
     end
     local measures = {exact("hot-path fallbacks", #found, 0.0)}
@@ -438,7 +446,11 @@ local function fallbacks(gate: Gate, result: any): Verdict
         return verdict(gate, "passed", "", measures, {})
     end
     local sites: {string} = {}
-    for _, fallback in ipairs(found) do
+    for index, fallback in ipairs(found) do
+        if index > NAMED_FALLBACKS then
+            sites[index] = ("and %d more"):format(#found - NAMED_FALLBACKS)
+            break
+        end
         sites[
             #sites + 1
         ] = fallback.fixture .. " " .. fallback.func .. " at " .. fallback.site .. ": " .. fallback.reason

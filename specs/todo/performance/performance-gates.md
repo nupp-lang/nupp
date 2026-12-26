@@ -173,14 +173,22 @@ The fallback report is defined by the
 The gate reads it for the idiomatic fixtures (Are We Fast Yet, the
 Benchmarks Game subset, the frame and server fixtures) and counts the
 allocations it lists on a hot path, which is any function the fixture's
-profile places above 1% of samples. Until a compiler emits the report,
-the gate is unavailable.
+profile places above 1% of samples. An allocation hot in several programs counts
+once.
 
 The report is JSON with `fallbacks[]` of `function`, `site` (`FILE:LINE`)
 and `reason`, and the profile is `samples`, a count per function under the
-same names. Each idiomatic fixture leaves `FIXTURE.report.json` and
-`FIXTURE.profile.json` in `OUT/fallbacks/`, and
-`bench/gates/fixtures/fallbacks/run` gathers them into the gate's result.
+same names. `bench/gates/fixtures/fallbacks/run` makes both for every program
+of the fixtures, each benchmark of a suite being a program of its own, so a
+long benchmark does not hide a short one's hot functions. The report comes
+from `nupp bc --fallbacks` over the fixture's sources, and over a standard
+library file when one of its functions is hot.
+
+The profile counts bytecode instructions, not time: the program runs in a
+thread stepped 1,009 instructions at a time, and each stop counts the function
+the innermost frame is in. The result is then the same on every machine, but
+the time a library call spends in native code counts for nothing. The server
+fixture's program is its request handling without the socket.
 
 ### Statistics
 

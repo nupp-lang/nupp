@@ -23,6 +23,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
+local repeated = require("nupp.compiler.check.repeated")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
 
@@ -162,7 +163,7 @@ local function storesByMethod(c: state.Checker, target: any): boolean
         return false
     end
 
-    return methodOf(c.refType(target.obj) or c.infer(target.obj), "__newindex") ~= nil
+    return methodOf(c.refType(target.obj) or repeated.peek(c, target.obj), "__newindex") ~= nil
 end
 
 --- Rewrites a read `x[k]`, whose `x` is of type `receiver`, into the call of its
@@ -287,7 +288,7 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
     if #exprs ~= 1 or stat.protocolLoop or not source or cst.isToken(source) then
         return false
     end
-    local inferred = c.infer(source)
+    local inferred = repeated.peek(c, source)
     local at = firstToken(c.view, source)
     if inferred == T.any then
         if not gradual then
@@ -393,7 +394,7 @@ export function sort(c: state.Checker, node: any): nil
     then
         return
     end
-    local listed: any = T.unwrapOwnership(c.infer(args.exprs[1]))
+    local listed: any = T.unwrapOwnership(repeated.peek(c, args.exprs[1]))
     if listed.tag ~= "array" and listed.tag ~= "any" or listed.tag == "array" and not mayHaveMethods(listed.elem) then
         return
     end
@@ -420,7 +421,7 @@ export function shown(c: state.Checker, args: any, format: string?, skipped: int
         end
         -- A call or `...` last gives the arguments after it too.
         local spreads = at == #exprs and index < #conversions and MANY[expr.kind]
-        if conversion == "s" and not spreads and not expr.protocolText and mayHaveMethods(c.infer(expr)) then
+        if conversion == "s" and not spreads and not expr.protocolText and mayHaveMethods(repeated.peek(c, expr)) then
             local made = libraryCall(firstToken(c.view, expr), RUNTIME, "text", {expr})
             made.protocolText = true
             exprs[at] = made
@@ -531,10 +532,12 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
     local push: any, store: any = (c.fieldType(built, "__push")), (c.fieldType(built, "__newindex"))
     local at = firstToken(c.view, node)
     local shape, args = "", {} as {any}
+    -- The entries, which were checked as the literal's own.
+    local entries: {any} = {}
     local fine = true
 
     local function entry(value: any, wanted: T.Type): nil
-        local ok, why, reported = c.fixedWidth.fits(c.infer(value), wanted, value)
+        local ok, why, reported = c.fixedWidth.fits(value.inferredType or c.infer(value), wanted, value)
         if not ok then
             fine = false
             if not reported then
@@ -544,6 +547,11 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
             settle(value, wanted)
         end
         args[#args + 1] = value
+        -- A number may have been written as another type, and a function is
+        -- checked against its parameter.
+        if value.kind ~= "number" and value.kind ~= "shortfn" and value.kind ~= "funcExpr" then
+            entries[#entries + 1] = value
+        end
     end
 
     local fields = node.fields or {}
@@ -591,7 +599,9 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
         table.insert(args, 1, {letters, kind = "string", token = letters})
         table.insert(args, 1, ownerNode(c, at, built))
         become(c.view, node, libraryCall(at, RUNTIME, "build", args))
-        c.infer(node)
+        repeated.keeping(c, entries, function(): T.Type
+            return c.infer(node)
+        end)
     end
 
     return fine

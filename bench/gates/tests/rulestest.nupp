@@ -149,6 +149,23 @@ function suite.noHotPathMayFallBackToTheCollector(): nil
     expect(verdict.reason, "frame frame.update at frame.nupp:40: captured by a suspended closure", "reason")
     test(verdict.measures[1].point == 1, "one hot fallback")
 
+    local twice = recorded("captured by a suspended closure")
+    twice.fixtures[2] = recorded("captured by a suspended closure").fixtures[1]
+    local shared = rules.evaluate(rules.find("collector-fallbacks") as rules.Gate, {fallbacks = twice}, nil)
+    test(shared.measures[1].point == 1, "an allocation hot in two programs counts once")
+
+    local many = recorded(nil)
+    for index = 1, 7 do
+        many.fixtures[
+            1
+        ].report.fallbacks[
+            index
+        ] = {["function"] = "frame.update", site = "frame.nupp:" .. index, reason = "it is returned"}
+    end
+    local long = rules.evaluate(rules.find("collector-fallbacks") as rules.Gate, {fallbacks = many}, nil)
+    test(long.measures[1].point == 7, "every hot fallback counts")
+    test(long.reason:find("frame.nupp:5: it is returned; and 2 more", 1, true) ~= nil, "a long list is cut short")
+
     expect(status("collector-fallbacks", {fallbacks = {fixtures = {}}}, nil), "unavailable", "no compiler report")
     expect(
         status("collector-fallbacks", {fallbacks = {fixtures = {{name = "frame"}}}}, nil),

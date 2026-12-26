@@ -37,10 +37,6 @@ jobs:
 
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
-        # This job already saves main's Linux x64 compiler. Recover the
-        # exact queue build before falling back to a local rebuild.
-        env:
-          NUPP_CI_COMPILER_HANDOFF: ${{ github.event_name == 'push' }}
         with:
           save: "true"
 

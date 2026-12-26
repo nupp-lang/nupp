@@ -151,14 +151,14 @@ module kernels
 local span = bytes.span
 
 @gpu
-local function offset(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, extra: uint32): nil
+local function offsetKernel(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, extra: uint32): nil
     assert(#output == #input)
     for index = 1, #output do
         output[index] = input[index] + extra
     end
 end
 
-export const offset = offset
+export const offset = offsetKernel
 ```
 
 A native binary target with
