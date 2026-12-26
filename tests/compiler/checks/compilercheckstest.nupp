@@ -162,14 +162,6 @@ function M.aCheckIsALegOfItsOwnByAddingItsFileAlone(): nil
     test(not ci.classify({"nupp.lua"}, nil, {}).jobs["compiler-checks"], "no check file means no legs")
 end
 
-function M.aPullRequestRunsItsChecksAndATrunkPushLeavesThemToTheQueue(): nil
-    local ci: any, inventory: any = checks()
-    local selection = ci.forPullRequest(ci.classify({"src/example/source.nupp"}, nil, inventory), false, false, false)
-    test(selection.jobs["compiler-checks"], "a pull request must run a selected check")
-    ci.forQueueCovered(selection)
-    test(not selection.jobs["compiler-checks"], "a queue-covered push need not repeat a check")
-end
-
 function M.aCheckFileSaysWhatSelectsIt(): nil
     local ci = classifier()
     for _, case in ipairs({

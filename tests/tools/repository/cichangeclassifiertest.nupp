@@ -849,7 +849,7 @@ function M.extensionManifestUsesItsNodeCheckWithoutCompilerJobs(): nil
     local manifest = "editors/vscode/package.json"
     local checker = "editors/vscode/scripts/check-extension.js"
     local step = assert(compilerWorkflow():match("name: Check the VS Code manifest\n(.-)\n      %- name:"))
-    test(step:find("contains(steps.classify.outputs.selection, '\"vscode-manifest\"')", 1, true))
+    test(not step:find("if:", 1, true), "every run checks the manifest")
     test(step:find("run: node " .. checker, 1, true))
     for _, path in ipairs({manifest, checker}) do
         local selection = ci.classify({path})
