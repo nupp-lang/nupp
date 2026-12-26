@@ -158,6 +158,11 @@ local function failureOf(state: any, body: Compiled, node: any, problem: any): a
         return {[FAILURE] = true, code = "NUPP2412", node = node, message = tostring(problem)}
     end
     local written, message = (problem as string):match(POSITION)
+    if written == nil and state.pending == nil and state.at ~= nil then
+        -- An operator the host applied raised, at a line of the host's.
+        local raised = (problem as string):match("%.nupp:%d+: (.*)$")
+        return {[FAILURE] = true, code = "NUPP2412", node = state.at, message = raised or problem}
+    end
     local line = written and (tonumber(written) as integer) + body.line - 1 or nil
     local pending = state.pending
     state.pending = nil
@@ -547,14 +552,180 @@ local function sized(node: any, value: any): any
     return value
 end
 
+const OPERAND_HELP: string = "give the operator a value of the kind it is defined over, or move this to run time"
+
+local function numeric(value: any): boolean
+    return type(value) == "number"
+end
+
 local function concatenable(value: any): boolean
     return type(value) == "string" or type(value) == "number"
 end
 
+-- The host's function for binary operator `op`: `apply`, once both operands
+-- are ones `admits` takes, which are `wanted`. Reports the leftmost that is not.
+local function operation(
+    state: any,
+    op: string,
+    admits: function(any): boolean,
+    wanted: string,
+    apply: function(any, any): any
+): any
+    return function(node: any, left: any, right: any): any
+        if admits(left) and admits(right) then
+            state.at = node
+            return apply(left, right)
+        elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
+            return operated(state, op, left, right, node)
+        end
+        local side, refused = "left", left
+        if admits(left) then
+            side, refused = "right", right
+        end
+        fail(
+            "NUPP2412",
+            node,
+            ("the %s operand of '%s' is %s, and '%s' needs %s"):format(side, op, type(refused), op, wanted),
+            OPERAND_HELP
+        )
+    end
+end
+
+-- As `operation`, for an ordering, which reads both sides at once: neither is
+-- at fault on its own when they disagree, so this names the pair.
+local function ordering(state: any, op: string, apply: function(any, any): any): any
+    return function(node: any, left: any, right: any): any
+        local kind = type(left)
+        if kind == type(right) and (kind == "number" or kind == "string") then
+            return apply(left, right)
+        elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
+            return operated(state, op, left, right, node)
+        end
+        fail(
+            "NUPP2412",
+            node,
+            ("'%s' orders two numbers or two strings, and these are %s and %s"):format(op, type(left), type(right)),
+            OPERAND_HELP
+        )
+    end
+end
+
+-- As `operation`, for an operator of one operand.
+local function unary(
+    state: any,
+    op: string,
+    admits: function(any): boolean,
+    wanted: string,
+    apply: function(any): any
+): any
+    return function(node: any, operand: any): any
+        if materializeProviders.isOpaque(state, operand) then
+            return operated(state, "unary" .. op, operand, nil, node)
+        elseif not admits(operand) then
+            fail(
+                "NUPP2412",
+                node,
+                ("the operand of '%s' is %s, and '%s' needs %s"):format(op, type(operand), op, wanted),
+                OPERAND_HELP
+            )
+        end
+        state.at = node
+
+        return apply(operand)
+    end
+end
+
+-- Adds the operators to `found`, a host, as the renderer names them.
+local function operators(state: any, found: any): nil
+    local arithmetic: {[string]: function(any, any): any} = {
+        ["+"] = function(left: any, right: any): any
+            return left + right
+        end,
+        ["-"] = function(left: any, right: any): any
+            return left - right
+        end,
+        ["*"] = function(left: any, right: any): any
+            return left * right
+        end,
+        ["/"] = function(left: any, right: any): any
+            return left / right
+        end,
+        ["//"] = function(left: any, right: any): any
+            return left // right
+        end,
+        ["%"] = function(left: any, right: any): any
+            return left % right
+        end,
+        ["^"] = function(left: any, right: any): any
+            return left ^ right
+        end,
+        ["&"] = function(left: any, right: any): any
+            return left & right
+        end,
+        ["|"] = function(left: any, right: any): any
+            return left | right
+        end,
+        ["~"] = function(left: any, right: any): any
+            return left ~ right
+        end,
+        ["<<"] = function(left: any, right: any): any
+            return left << right
+        end,
+        [">>"] = function(left: any, right: any): any
+            return left >> right
+        end,
+        ["~>>"] = function(left: any, right: any): any
+            return left ~>> right
+        end
+    }
+    for op, apply in pairs(arithmetic) do
+        found[renderer.OPERATIONS[op]] = operation(state, op, numeric, "numbers", apply)
+    end
+    local orders: {[string]: function(any, any): any} = {
+        ["<"] = function(left: any, right: any): any
+            return left < right
+        end,
+        ["<="] = function(left: any, right: any): any
+            return left <= right
+        end,
+        [">"] = function(left: any, right: any): any
+            return left > right
+        end,
+        [">="] = function(left: any, right: any): any
+            return left >= right
+        end
+    }
+    for op, apply in pairs(orders) do
+        found[renderer.OPERATIONS[op]] = ordering(state, op, apply)
+    end
+    local joined = operation(state, "..", concatenable, "strings or numbers", function(left: any, right: any): any
+        return left .. right
+    end)
+    found[renderer.OPERATIONS[".."]] = function(node: any, left: any, right: any): any
+        return sized(node, joined(node, left, right))
+    end
+    found[renderer.UNARY_OPERATIONS["-"]] = unary(state, "-", numeric, "a number", function(operand: any): any
+        return -operand
+    end)
+    found[renderer.UNARY_OPERATIONS["~"]] = unary(state, "~", numeric, "a number", function(operand: any): any
+        return ~operand
+    end)
+    found[renderer.UNARY_OPERATIONS["#"]] = unary(
+        state,
+        "#",
+        function(value: any): boolean
+            return type(value) == "string" or type(value) == "table"
+        end,
+        "a string or a table",
+        function(operand: any): any
+            return #operand
+        end
+    )
+end
+
 host = function(state: any): any
     local isOpaque = materializeProviders.isOpaque
-
-    return {
+    local found: any = {
         step = function(node: any): nil
             policy.spend(state.budget, 1, node)
         end,
@@ -570,23 +741,6 @@ host = function(state: any): any
         end,
         typed = function(node: any, callee: any, arguments: any, second: any): ...any
             return typed(state, node, callee, arguments, second)
-        end,
-        concat = function(node: any, left: any, right: any): any
-            if isOpaque(state, left) or isOpaque(state, right) then
-                return operated(state, "..", left, right, node)
-            end
-            for _, side in ipairs({"left", "right"}) do
-                local value = side == "left" and left or side == "right" and right
-                if not concatenable(value) then
-                    fail(
-                        "NUPP2412",
-                        node,
-                        ("the %s operand of .. must be a string or a number, got %s"):format(side, type(value))
-                    )
-                end
-            end
-
-            return sized(node, left .. right)
         end,
         sized = sized,
         observed = function(node: any, value: any, what: string): any
@@ -643,6 +797,9 @@ host = function(state: any): any
             )
         end
     }
+    operators(state, found)
+
+    return found
 end
 
 --- Runs the block `node`, and leaves whether it returned and its value in

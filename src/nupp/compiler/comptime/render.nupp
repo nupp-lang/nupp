@@ -8,8 +8,9 @@ code does and still answers to the compile-time rules:
 
 - a name the body does not declare is read from the environment the evaluation
   passes in, and nothing else is in scope;
-- a call, a method call, a concatenation and an interpolation go through the
-  host, which holds the limits and knows an opaque value from an ordinary one;
+- a call, a method call, an operator and an interpolation go through the host,
+  which holds the limits, knows an opaque value from an ordinary one and names
+  an operand an operator has no meaning for;
 - a loop charges the budget at the top of each iteration, and a call when it is
   made, so the count is the same on every machine;
 - a construct that comptime refuses becomes the refusal, raised only if it is
@@ -30,6 +31,33 @@ export const ENVIRONMENT: string = "__env"
 
 export const HOST: string = "__host"
 export const NODES: string = "__nodes"
+
+--- The host's function for each operator that reads its operands' values.
+export const OPERATIONS: {
+    [string]: string
+} = {
+    ["+"] = "add",
+    ["-"] = "subtract",
+    ["*"] = "multiply",
+    ["/"] = "divide",
+    ["//"] = "floor",
+    ["%"] = "modulo",
+    ["^"] = "power",
+    [".."] = "concat",
+    ["<"] = "below",
+    ["<="] = "atmost",
+    [">"] = "above",
+    [">="] = "atleast",
+    ["&"] = "intersect",
+    ["|"] = "unite",
+    ["~"] = "differ",
+    ["<<"] = "shiftleft",
+    [">>"] = "shiftright",
+    ["~>>"] = "shiftsign"
+}
+
+--- The host's function for each operator of one operand.
+export const UNARY_OPERATIONS: {[string]: string} = {["-"] = "negate", ["#"] = "length", ["~"] = "complement"}
 
 --- A body as chunk source.
 export type Rendered = {
@@ -237,8 +265,9 @@ export function render(params: {any}, body: any, at: any): Rendered
         write(")")
     end
 
-    local function concatenation(node: any, left: any, right: any): nil
-        write(("%s.concat(%s, "):format(HOST, siteOf(node)))
+    -- `left op right`, whose operation is the host's `operation`.
+    local function operate(node: any, operation: string, left: any, right: any): nil
+        write(("%s.%s(%s, "):format(HOST, operation, siteOf(node)))
         expression(left)
         write(", ")
         expression(right)
@@ -256,8 +285,9 @@ export function render(params: {any}, body: any, at: any): Rendered
     local function binary(node: any): nil
         local op = node.op and node.op.kind
         write("(")
-        if op == ".." then
-            concatenation(node, node.lhs, node.rhs)
+        local operation = OPERATIONS[op]
+        if operation ~= nil then
+            operate(node, operation, node.lhs, node.rhs)
         else
             if op == "and" or op == "or" then
                 observed(node, node.lhs, "logical operators")
@@ -401,9 +431,14 @@ export function render(params: {any}, body: any, at: any): Rendered
                 yield nil
             end
             case "unop" -> do
-                write("(")
-                literal(node.op)
-                write(" ")
+                local operation = UNARY_OPERATIONS[node.op.kind]
+                if operation ~= nil then
+                    write(("%s.%s(%s, "):format(HOST, operation, siteOf(node)))
+                else
+                    write("(")
+                    literal(node.op)
+                    write(" ")
+                end
                 expression(node.operand)
                 write(")")
                 yield nil
@@ -547,7 +582,8 @@ export function render(params: {any}, body: any, at: any): Rendered
         if not writable(target) then
             return
         end
-        if stat.op == nil or stat.op.kind ~= "..=" then
+        local operation = stat.op and OPERATIONS[stat.op.kind:sub(1, -2)] or nil
+        if operation == nil then
             expression(target)
             write(" ")
             literal(stat.op)
@@ -556,7 +592,7 @@ export function render(params: {any}, body: any, at: any): Rendered
         elseif target.kind == "name" then
             expression(target)
             write(" = ")
-            concatenation(stat, target, stat.value)
+            operate(stat, operation, target, stat.value)
         else
             write("do local __into, __key = ")
             expression(target.obj)
@@ -566,7 +602,7 @@ export function render(params: {any}, body: any, at: any): Rendered
             else
                 expression(target.expr)
             end
-            write((" __into[__key] = %s.concat(%s, __into[__key], "):format(HOST, siteOf(stat)))
+            write((" __into[__key] = %s.%s(%s, __into[__key], "):format(HOST, operation, siteOf(stat)))
             expression(stat.value)
             write(") end")
         end

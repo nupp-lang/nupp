@@ -712,7 +712,9 @@ return CRC
                 acc = word.shiftrightlogical(acc, 1)
             end
         end
-        want[byte + 1] = word.toi32(acc)
+        -- An `integer` is 64 bits wide in a block, as it is at run time.
+        local signed = word.toi32(acc)
+        want[byte + 1] = signed < 0 and signed + 4294967296 or signed
     end
     testAssert.eq(#got, 256, "entry count")
     for index = 1, 256 do
@@ -881,6 +883,7 @@ function M.refusesAnOperandTheOperatorHasNoMeaningFor(): nil
         any
     } = {
         {"nil .. \"a\"", "t.missing .. \"a\"", "the left operand of '..' is nil, and '..' needs strings or numbers"},
+        {"a numeric string + 1", "(\"10\" as any) + 1", "the left operand of '+' is string, and '+' needs numbers"},
         {"nil + 1", "t.missing + 1", "the left operand of '+' is nil, and '+' needs numbers"},
         {"1 < nil", "1 < t.missing", "'<' orders two numbers or two strings, and these are number and nil"},
         {"nil & 1", "t.missing & 1", "the left operand of '&' is nil, and '&' needs numbers"},
@@ -902,16 +905,11 @@ function M.refusesAnOperandTheOperatorHasNoMeaningFor(): nil
     end
 end
 
--- The coercion Lua itself performs stays performed, so a block and the runtime do not
--- disagree about the same expression.
+-- A number concatenates, so a block and the runtime do not disagree about the same
+-- expression. A string does no arithmetic in either.
 function M.keepsLuaOperandCoercion(): nil
     testAssert.eq(
-        run("comptimetest.keepsLuaOperandCoercion.fragment_1", "return comptime do return (\"10\" as any) + 1 end"),
-        11,
-        "a numeric string still converts for arithmetic"
-    )
-    testAssert.eq(
-        run("comptimetest.keepsLuaOperandCoercion.fragment_2", "return comptime do return 1 .. 2 end"),
+        run("comptimetest.keepsLuaOperandCoercion.fragment_1", "return comptime do return 1 .. 2 end"),
         "12",
         "a number still spells itself for concatenation"
     )
