@@ -167,6 +167,7 @@ derivepublicprovidertest      | keep        | -                     | comptime a
 derivetecstest                | keep        | -                     | comptime and derive: runs the external tecs mcp request corpus
 derivetest                    | keep        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
 diagnosticgoldentest          | keep        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact
+diagnosticrecordtest          | keep        | -                     | the checker: a diagnostic holds byte offsets and its line comes from the text; a kept diagnostic does not move when another declaration is edited
 digestboundarytest            | keep        | -                     | independent boundary vectors
 digestprovidertest            | keep        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
 digesttest                    | keep        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
@@ -412,6 +413,11 @@ redeclaretest                 | port        | -                     | the checke
 referencetest                 | keep        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples
 reflectionnamestest           | keep        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | keep        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
+regexapitest                  | keep        | -                     | the standard library: compiling, searching, groups, replacement templates, splitting and escaping
+regexcorpustest               | port        | -                     | the standard library: the Rust regex crate's own cases, run through the public API
+regexenginetest               | port        | -                     | the standard library: every search strategy finds what the plain Pike VM finds on random patterns
+regexparsertest               | port        | -                     | the standard library: the IR the regex parser builds, its character sets and the span of each refusal
+regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables, held to their counts and hashes, and case folding
 reifiablerecordtest           | keep        | -                     | the checker: its cases
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
@@ -470,6 +476,7 @@ storeeffectstest              | keep        | -                     | the compil
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
+stringhelperstest             | keep        | -                     | the standard library: the plain-text string helpers, their results and their refusals
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder

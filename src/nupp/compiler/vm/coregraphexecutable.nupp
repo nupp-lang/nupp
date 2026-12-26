@@ -5,7 +5,6 @@ local semantic = require("nupp.compiler.vm.coregraphverify")
 local extents = require("nupp.compiler.vm.coregraphextent")
 local copies = require("nupp.compiler.vm.graphcopies")
 local bytecode = require("nupp.compiler.vm.corebytecode")
-local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
@@ -13,6 +12,7 @@ local coretyping = require("nupp.compiler.vm.coretyping")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
+local typedbranches = require("nupp.compiler.vm.typedbranches")
 local sections = require("nupp.compiler.vm.typedsections")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
@@ -413,42 +413,17 @@ const windowOps: {
 -- else reads it.
 local function stagedSlots(g: any, catalog: any, callBase: integer, typed: {[integer]: string}): {[integer]: integer}
     local staged: {[integer]: integer} = {}
+    local uses = typedbranches.uses(g, immediateOperands)
     for _, block in ipairs(g.blocks) do
-        local uses: {[integer]: integer} = {}
         local defined: {[integer]: integer} = {}
         local count = #block.op
-
-        local function use(value: integer?): nil
-            if value ~= nil then
-                uses[value] = (uses[value] or 0) + 1
-            end
-        end
-
-        for at, op in ipairs(block.op) do
-            local args = block.args[at]
-            for index = (immediateOperands[op] or 0) + 1, #args do
-                use(args[index])
-            end
+        for at in ipairs(block.op) do
             local dst = block.dst[at]
             if dst ~= nil and dst ~= 0 then
                 defined[dst] = at
             end
         end
         local term = block.term
-        use(term.value)
-        for _, value in ipairs(term.values or {}) do
-            use(value)
-        end
-        use(term.spread)
-        use(term.callee)
-        for _, value in ipairs(term.args or {}) do
-            use(value)
-        end
-        for _, edge in ipairs(term.edges) do
-            for _, value in ipairs(edge.args) do
-                use(value)
-            end
-        end
 
         local function stage(value: integer?, slot: integer, at: integer): nil
             local from = value and defined[value]
@@ -632,6 +607,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local intCount, floatCount = (registers as Registers).intCount, (registers as Registers).floatCount
     local typedValues = next(typedClass) ~= nil or typedPlan.count > 0
     local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g, typing and typing.wraps) or {}
+    -- How often each value is read, and those that are minus one, for the
+    -- opcodes that stand for more than one operation.
+    local reads: {[integer]: integer} = typedValues and typedbranches.uses(g, immediateOperands) or {}
+    local minus: {[integer]: boolean} = typedValues and typedbranches.minusOnes(g) or {}
     -- One scratch register of each class for parallel copies; the float one
     -- and the next also hold the converted operands of a float operation.
     local intScratch, floatScratch = intCount, floatCount
@@ -1078,6 +1057,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         if dst ~= nil and wrapping[dst as integer] then
             name = coretyping.WRAPPING[name as string] or name
         end
+        local negated = typedbranches.negates(name as string, args, minus)
+        if negated ~= nil then
+            name, args = result == "i" and "NEG.I64" or "NEG.F64", {negated as integer}
+        end
         local operands: {integer} = {}
         local converted: integer = 0
         for index = first + 1, #args do
@@ -1236,6 +1219,44 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
+    -- Ends a block with a jump that runs its test too. It jumps straight to
+    -- an edge that copies nothing when the block there is still to come, and
+    -- otherwise over the copies of the edge it does not take, whose own jump
+    -- is today's.
+    local function fusedBranch(
+        fused: typedbranches.Fused,
+        term: any,
+        position: integer,
+        following: integer?,
+        taken: boolean,
+        other: boolean
+    ): nil
+        local first, second = destination(term.edges[1].target), destination(term.edges[2].target)
+        local next = following and destination(following) or nil
+
+        local function emitted(jump: typedbranches.Jump): integer
+            return emit({jump.op, register(jump.left), register(jump.right), 0}, position)
+        end
+
+        if fused.whenFalse ~= nil and other and starts[second] == nil and (not taken or first == next) then
+            patches[#patches + 1] = {at = emitted(fused.whenFalse as typedbranches.Jump), operand = 4, target = second}
+            edgeCopies(term.edges[1], position, 0, following)
+        elseif fused.whenTrue ~= nil and taken and starts[first] == nil then
+            patches[#patches + 1] = {at = emitted(fused.whenTrue as typedbranches.Jump), operand = 4, target = first}
+            edgeCopies(term.edges[2], position, 0, following)
+        elseif fused.whenTrue ~= nil then
+            local at = emitted(fused.whenTrue as typedbranches.Jump)
+            edgeCopies(term.edges[2], position, 0)
+            instructions[at][4] = #instructions - at
+            edgeCopies(term.edges[1], position, 0, following)
+        else
+            local at = emitted(fused.whenFalse as typedbranches.Jump)
+            edgeCopies(term.edges[1], position, 0)
+            instructions[at][4] = #instructions - at
+            edgeCopies(term.edges[2], position, 0, following)
+        end
+    end
+
     -- A typed function starts with its frame's integer and float counts and
     -- unboxes its typed parameters.
     local frameAt: integer? = nil
@@ -1265,8 +1286,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         local typedObjects = typedPlan.at[block.id]
         local objects = array and array.block == block.id and array or nil
         local data = stacked and stacked.block == block.id and stacked or nil
+        -- The test its branch runs as one jump, whose operations it replaces.
+        local fused = typedValues and typedbranches.fused(block, typedClass, reads) or nil
         starts[block.id] = #instructions + 1
         for at, op in ipairs(block.op) do
+            if fused ~= nil and at >= (fused as typedbranches.Fused).from then
+                break
+            end
             local args, dst, position = block.args[at], block.dst[at], block.pos[at]
             local access = typedObjects and typedObjects[at] or nil
             if access ~= nil then
@@ -1480,12 +1506,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             end
             case "branch" -> do
                 local taken, other = #edgeMoves(term.edges[1], 0) == 0, #edgeMoves(term.edges[2], 0) == 0
-                local condition = valueIn(term.value, position)
                 local next = following and destination(following) or nil
+                local condition: integer = fused == nil and valueIn(term.value, position) or 0
                 -- JmpIfNot is a v8 handler: an earlier profile's dispatch
                 -- sends it to Invalid (guestbuild's handler table).
                 local inverts = catalog.schema.version >= 8
-                if inverts and other and (not taken or destination(term.edges[1].target) == next) then
+                if fused ~= nil then
+                    fusedBranch(fused as typedbranches.Fused, term, position, following, taken, other)
+                elseif inverts and other and (not taken or destination(term.edges[1].target) == next) then
                     -- The edge taken when it is false copies nothing: branch
                     -- straight there unless true, and fall into the other.
                     local at = emit({"JmpIfNot", condition, 0}, position)

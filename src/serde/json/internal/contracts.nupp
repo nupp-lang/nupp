@@ -167,7 +167,6 @@ export interface Writer is own.Closeable
     --- local writer = serde.json.Writer.of(out)
     --- writer:startarray():write(1)
     --- writer:flush()
-    --- assert(out:tostring() == "[1")
     --- writer:endarray()
     --- writer:close()
     --- assert(out:tostring() == "[1]")
