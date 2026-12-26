@@ -652,6 +652,57 @@ export function prepare(
     return child
 end
 
+-- The unpublished child of the typed call at `pc`, whose callee, `callee`, is
+-- a closure of function `target` or of a reload of it. Admission has held the
+-- call to the function's typed signature, and a reload keeps it
+-- (guestreload.sameConvention), so no argument is checked here. Answers 0 on
+-- refusal: any other callee, or no room for the frame.
+export function prepareTyped(ctx: voidptr, frame: voidptr, pc: voidptr, callee: uint64, target: uint64): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local resolved = heapTarget(callee)
+    if resolved == 0ULL
+        or target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+        or resolved ~= target + 1ULL and reload.identity(c, resolved - 1ULL) ~= reload.identity(c, target)
+    then
+        return 0ULL
+    end
+    local actual = reload.body(c, target)
+    local info = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
+        native.index(actual * native.sizeOf<frames.FunctionInfo>())
+    )
+    local plan = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
+        native.index(actual * native.sizeOf<frames.WindowPlan>())
+    )
+    local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
+    if entry == 0ULL then
+        return 0ULL
+    end
+    local s = native.loadPointer(ctx, context.STATE)
+    local child = frames.prepareTyped(s, frame, info, plan, callee, pc, entry)
+    -- No room for the frame: its stack grows a chunk.
+    if child == 0ULL
+        and stacks.grow(s, native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))) == 1ULL
+    then
+        child = frames.prepareTyped(s, frame, info, plan, callee, pc, entry)
+    end
+
+    return child
+end
+
+-- Records why `prepareTyped` refused the typed call at `pc`: no room for its
+-- frame, which is a stack overflow, or a callee it does not name.
+export function typedRefused(ctx: voidptr, frame: voidptr, pc: voidptr, callee: uint64): nil
+    if heapTarget(callee) == 0ULL then
+        fail(ctx, frame, pc, INVALID)
+    elseif texts.overflow(ctx) == 1ULL then
+        fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+    else
+        fail(ctx, frame, pc, RESOURCE)
+    end
+end
+
 -- After prepare: a variadic callee's pack {[0] = n, ...} of the arguments
 -- past its fixed ones, stored in its last parameter slot before it is filled
 -- so the prepared frame roots it throughout. Answers 1, or 0 on refusal.

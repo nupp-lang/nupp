@@ -40,7 +40,7 @@ export const STEP_MODULE = "nupp.runtime.core.gueststep"
 --- The module the typed step function is in, generated from the opcode
 --- family files (nupp.build.declarations). Its arms take the dispatch
 --- table's ids the step function leaves free, and each is derived the
---- same way under the name of its opcode's exported constant.
+--- same way under its opcode's name in the module's `OPCODES`.
 export const TYPED_STEP_MODULE = "nupp.runtime.typed.step"
 
 -- The pc is the first of the handler ABI's six arguments, graph parameter 1.
@@ -267,16 +267,25 @@ export function covered(tree: any): {integer}
     return out
 end
 
--- Per unit session, each step module's core form and the opcode each
--- dispatched handler name derives from.
+-- Per unit session, the core form of each step module it has and the opcode
+-- each dispatched handler name derives from.
 local derivations: any = metatable.weak("k")
 
--- The typed step module's opcodes by the name of their exported constant.
+-- The typed step module's opcodes by name, from its `OPCODES`: a string of
+-- `NAME=NUMBER`, a space between.
 local function typedOpcodes(tree: any): {[string]: integer}
     local out: {[string]: integer} = {}
-    for name, constant in pairs(coreform.exportedConstants(tree.root)) do
-        out[name] = constant.value
+    for _, block in ipairs(tree.root.blocks) do
+        for _, item in ipairs(block.stats) do
+            local stat = item.kind == "exportStmt" and item.stat or nil
+            if stat ~= nil and stat.kind == "localStmt" and stat.names[1].text == "OPCODES" then
+                for name, number in (stat.exprs[1].token.text as string):gmatch("([%w_]+)=(%d+)") do
+                    out[name] = math.tointeger(tonumber(number)) as integer
+                end
+            end
+        end
     end
+    need(next(out) ~= nil, "the typed step module lists no opcodes")
 
     return out
 end
@@ -286,8 +295,6 @@ local function derivation(runtime: Runtime): any
     if held ~= nil then
         return held
     end
-    local tree = runtime.session.tree(STEP_MODULE)
-    local m = coreform.desugar(tree.root, runtime.session.module(STEP_MODULE).path)
     local byName: {[string]: integer} = {}
     local named: {[integer]: boolean} = {}
     for name, id in pairs(corebytecode.opcodeIds()) do
@@ -295,8 +302,13 @@ local function derivation(runtime: Runtime): any
     end
     local opcode: {[string]: integer} = {}
     local arms: {[integer]: boolean} = {}
-    for _, code in ipairs(covered(tree)) do
-        arms[code] = true
+    local m: any = nil
+    if runtime.session.has(STEP_MODULE) then
+        local tree = runtime.session.tree(STEP_MODULE)
+        m = coreform.desugar(tree.root, runtime.session.module(STEP_MODULE).path)
+        for _, code in ipairs(covered(tree)) do
+            arms[code] = true
+        end
     end
     for name, code in pairs(byName) do
         if arms[code] then
@@ -328,8 +340,8 @@ local function derivation(runtime: Runtime): any
     return held
 end
 
---- The typed opcodes `runtime` derives handlers for, by name: the exported
---- constants of the typed step module, none when it is not in the runtime.
+--- The typed opcodes `runtime` derives handlers for, by name: those the typed
+--- step module lists, none when it is not in the runtime.
 export function typedDispatch(runtime: Runtime): {[string]: integer}
     return derivation(runtime).typed
 end
@@ -354,7 +366,8 @@ end
 --- The graph of dispatched handler `name`, an opcode's name or `Invalid`,
 --- derived from the step function of `runtime`, or a typed opcode's
 --- constant name, derived from the typed step function. Every dispatched
---- handler is one; a name neither step function has an arm for is refused.
+--- handler is one; a name neither step function has an arm for is refused, as
+--- is one whose step module `runtime` leaves out.
 export function dispatched(runtime: Runtime, name: string): any
     local held = derivation(runtime)
     if moduleOf(name) == TYPED_STEP_MODULE then

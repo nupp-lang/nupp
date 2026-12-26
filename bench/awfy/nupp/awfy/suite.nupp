@@ -1,0 +1,39 @@
+--- The fourteen benchmarks by name.
+module awfy.suite
+
+local {type Runnable} = require("awfy.benchmark")
+local {Bounce} = require("awfy.bounce")
+local {CD} = require("awfy.cd")
+local {DeltaBlue} = require("awfy.deltablue")
+local {Havlak} = require("awfy.havlak")
+local {Json} = require("awfy.json")
+local {List} = require("awfy.list")
+local {Mandelbrot} = require("awfy.mandelbrot")
+local {NBody} = require("awfy.nbody")
+local {Permute} = require("awfy.permute")
+local {Queens} = require("awfy.queens")
+local {Richards} = require("awfy.richards")
+local {Sieve} = require("awfy.sieve")
+local {Storage} = require("awfy.storage")
+local {Towers} = require("awfy.towers")
+
+--- The benchmark named `name`, or nothing.
+export function find(name: string): Runnable?
+    return switch name do
+        case "Bounce" -> Bounce()
+        case "CD" -> CD()
+        case "DeltaBlue" -> DeltaBlue()
+        case "Havlak" -> Havlak()
+        case "Json" -> Json()
+        case "List" -> List()
+        case "Mandelbrot" -> Mandelbrot()
+        case "NBody" -> NBody()
+        case "Permute" -> Permute()
+        case "Queens" -> Queens()
+        case "Richards" -> Richards()
+        case "Sieve" -> Sieve()
+        case "Storage" -> Storage()
+        case "Towers" -> Towers()
+        else -> nil
+    end
+end

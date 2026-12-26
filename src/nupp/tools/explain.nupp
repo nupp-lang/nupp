@@ -835,6 +835,19 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2163",
+        summary = "A function yields values its signature does not say",
+        rule = "Callers of an exported function, a module function or a method are checked against "
+        .. "the signature it writes, before and apart from its body. A body cannot add a coroutine "
+        .. "protocol to it, so one that yields to its resumer, itself or through a function it "
+        .. "calls, writes `yields(...)` and `resumes(...)` after its parameters. A local function "
+        .. "has its protocol inferred.",
+        wrong = "export function ask(): nil\n    coroutine.yield(\"name\")\nend\n",
+        right = "export function ask() yields(string) resumes(any): nil\n    coroutine.yield(\"name\")\nend\n",
+        related = {"NUPP2010"},
+        docs = "docs/learn/runtime/concurrency/suspension.md#raw-coroutine-yields-keep-explicit-control",
+    },
+    {
         code = "NUPP2157",
         summary = "A site `nupp migrate --edition 2` cannot rewrite",
         rule = "The edition 2 migration rewrites what it can follow from the checked types "

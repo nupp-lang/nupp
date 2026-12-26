@@ -41,7 +41,9 @@ export const LIST: {
         fields = {
             {class = "n", mode = "use", offset = 1, bytes = 1},
             {class = "n", mode = "use", offset = 2, bytes = 1},
-            {class = "n", mode = "use", offset = 3, bytes = 1}
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
         suspends = false,
@@ -2510,6 +2512,133 @@ export const LIST: {
         fields = {{class = "v", mode = "def", offset = 1, bytes = 1}},
         allocates = true,
         suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "WSUB.I64",
+        constant = "WSUB_I64",
+        number = 184,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "WMUL.I64",
+        constant = "WMUL_I64",
+        number = 185,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "CALLT",
+        constant = "CALLT",
+        number = 186,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4},
+            {class = "fn", mode = "use", offset = 8, bytes = 8}
+        },
+        allocates = true,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "RET.I",
+        constant = "RET_I",
+        number = 187,
+        extended = false,
+        flow = "next",
+        fields = {{class = "i", mode = "use", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "RET.F",
+        constant = "RET_F",
+        number = 188,
+        extended = false,
+        flow = "next",
+        fields = {{class = "f", mode = "use", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "RET.V",
+        constant = "RET_V",
+        number = 189,
+        extended = false,
+        flow = "next",
+        fields = {{class = "v", mode = "use", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "RET.X",
+        constant = "RET_X",
+        number = 190,
+        extended = false,
+        flow = "next",
+        fields = {{class = "x", mode = "use", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "RET.0",
+        constant = "RET_0",
+        number = 191,
+        extended = false,
+        flow = "next",
+        fields = {},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "RET.N",
+        constant = "RET_N",
+        number = 192,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "n", mode = "use", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
         role = "plain",
         pool = ""
     }

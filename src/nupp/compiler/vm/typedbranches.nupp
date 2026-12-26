@@ -1,0 +1,159 @@
+module nupp.compiler.vm.typedbranches
+
+--[[
+The typed opcodes that stand for more than one operation of a function's graph
+(specs/todo/compiler/core-interpreter.md): a comparison with the branch that
+reads it, which `JLT`, `JLE`, `JEQ` and `JNE` run as one instruction, and a
+product with minus one, which is how the graph spells a negation.
+
+A fused jump only ever goes forward. A loop's back edge stays today's `Jmp`,
+which charges the budget and sees a cancellation.
+]]
+
+local coretyping = require("nupp.compiler.vm.coretyping")
+
+--- A jump taken when a test holds: the opcode and its operands' values.
+export type Jump = {
+    op: string,
+    left: integer,
+    right: integer
+}
+
+--- A block's branch fused with its test.
+export type Fused = {
+    --- The first of the block's operations the jump stands for: they are its
+    --- last.
+    from: integer,
+
+    --- The jump that takes the first edge.
+    whenTrue: Jump?,
+
+    --- The jump that takes the second edge.
+    whenFalse: Jump?
+}
+
+--- How many times each value of `g` is read, by an operation, a terminator or
+--- an edge. `immediates` is how many leading operands of an operation are not
+--- values.
+export function uses(g: any, immediates: {[string]: integer}): {[integer]: integer}
+    local counts: {[integer]: integer} = {}
+
+    local function use(value: integer?): nil
+        if value ~= nil then
+            counts[value] = (counts[value] or 0) + 1
+        end
+    end
+
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local args = block.args[at]
+            for index = (immediates[op] or 0) + 1, #args do
+                use(args[index])
+            end
+        end
+        local term = block.term
+        use(term.value)
+        for _, value in ipairs(term.values or {}) do
+            use(value)
+        end
+        use(term.spread)
+        use(term.callee)
+        for _, value in ipairs(term.args or {}) do
+            use(value)
+        end
+        for _, edge in ipairs(term.edges or {}) do
+            for _, value in ipairs(edge.args) do
+                use(value)
+            end
+        end
+    end
+
+    return counts
+end
+
+-- The jump taken when `left op right` does not hold, or nil when none is: a
+-- comparison with NaN is false, so the opposite of a float's `<` is not its
+-- `<=` the other way about.
+local function opposite(op: string, left: integer, right: integer): Jump?
+    return switch op do
+        case "EQ.I64" -> {op = "JNE.I64", left = left, right = right}
+        case "EQ.F64" -> {op = "JNE.F64", left = left, right = right}
+        case "LT.I64" -> {op = "JLE.I64", left = right, right = left}
+        case "LE.I64" -> {op = "JLT.I64", left = right, right = left}
+        else -> nil
+    end
+end
+
+--- The branch that ends `block` fused with its test, or nil when the test is
+--- not a comparison of two integers or two floats that nothing else reads.
+--- `classes` are the graph's typed values and `counts` how often each value is
+--- read.
+export function fused(block: any, classes: {[integer]: string}, counts: {[integer]: integer}): Fused?
+    local term = block.term
+    if term.kind ~= "branch" then
+        return nil
+    end
+    local at = #block.op
+    local value = term.value as integer
+    local negated = false
+    while at > 0 and block.op[at] == "Not" and block.dst[at] == value and counts[value] == 1 do
+        value = block.args[at][1]
+        negated = not negated
+        at -= 1
+    end
+    local op = block.op[at]
+    if at == 0 or block.dst[at] ~= value or counts[value] ~= 1 or op ~= "Lt" and op ~= "Le" and op ~= "Eq" then
+        return nil
+    end
+    local args = block.args[at]
+    local left: integer, right: integer = args[1], args[2]
+    local name = coretyping.rule(op as string, args, {classes[left], classes[right]})
+    if name == nil then
+        return nil
+    end
+    local holds: Jump = {op = "J" .. (name as string), left = left, right = right}
+    local fails = opposite(name as string, left, right)
+    if negated then
+        return {from = at, whenTrue = fails, whenFalse = holds}
+    end
+
+    return {from = at, whenTrue = holds, whenFalse = fails}
+end
+
+-- The constants minus one is: as an integer and as a float.
+const MINUS_ONE: string = "\255\255\255\255\255\255\255\255"
+const MINUS_ONE_FLOAT: string = "\0\0\0\0\0\0\240\191"
+
+--- The values of `g` that are the constant minus one.
+export function minusOnes(g: any): {[integer]: boolean}
+    local found: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local constant = op == "K" and g.constants[(block.args[at][1] as integer) + 1] or nil
+            local minus = constant ~= nil
+                and constant.value == (constant.kind == "int64" and MINUS_ONE or MINUS_ONE_FLOAT)
+                and (constant.kind == "int64" or constant.kind == "num")
+            if minus then
+                found[block.dst[at]] = true
+            end
+        end
+    end
+
+    return found
+end
+
+--- The operand typed operation `name` on `args` negates, which is one it
+--- multiplies by a value of `minus`, or nil when it negates none. `name` traps
+--- on overflow when it is an integer's, as its negation does.
+export function negates(name: string, args: {integer}, minus: {[integer]: boolean}): integer?
+    if name ~= "MUL.I64" and name ~= "MUL.F64" then
+        return nil
+    end
+    if minus[args[2]] then
+        return args[1]
+    elseif minus[args[1]] then
+        return args[2]
+    end
+
+    return nil
+end

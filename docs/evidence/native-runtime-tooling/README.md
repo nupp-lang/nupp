@@ -41,9 +41,9 @@ env -u NUPP_LUAROCKS ./bin/nupp test --fresh \
 | Compiler workflow toolchain checks | `test-restore-pr-compiler.py` covers the compiler artifact handoff. |
 | [Prepare compiler action](../../../.github/actions/prepare/action.yml) | `restore-pr-compiler.py` validates and restores the build before a native test can run. |
 | [GPU harness](../../../.github/scripts/test-gpu-conformance.sh) and its [Windows entry point](../../../.github/scripts/test-gpu-conformance-windows.sh) | `test-wgpu-conformance.py` checks runner outputs and failure behavior. |
-| [Compiler relay](../../../.github/scripts/relay-mini-compiler.sh) | Inline Python validates the two expected files before forwarding the archive. |
+| [Compiler relay](https://github.com/nupp-lang/nupp/blob/e4e92ed8d466d9f42e460b5b83b9cf519891bd4e/.github/scripts/relay-mini-compiler.sh) | Inline Python validates the two expected files before forwarding the archive. |
 
-The [queue cleanup workflow](../../../.github/workflows/ci-supersede.yml) now
+The [queue cleanup workflow](https://github.com/nupp-lang/nupp/blob/e4e92ed8d466d9f42e460b5b83b9cf519891bd4e/.github/workflows/ci-supersede.yml) now
 uses Bash and jq to verify obsolete merge-queue candidates. The compiler's
 [required-run receipt driver](../../../.github/scripts/record-required-run.sh)
 and [job aggregate](../../../.github/scripts/require-selected-jobs.sh) also use
@@ -52,7 +52,7 @@ to check cleanup requests, timing receipts, and the required job verdict.
 The same Nupp suite checks the merge-group trigger used by the LuaJIT
 [lens gate preflight](../../../.github/scripts/test-lens-gate.lua) and replays
 the Bash [ancestor cache key](../../../.github/scripts/test-trunk-compiler-keys.sh)
-and [queue artifact](../../../.github/scripts/test-restore-queue-artifact.sh) fixtures.
+and [queue artifact](https://github.com/nupp-lang/nupp/blob/e4e92ed8d466d9f42e460b5b83b9cf519891bd4e/.github/scripts/test-restore-queue-artifact.sh) fixtures.
 The [suite timing driver](../../../.github/scripts/merge-suite-timings.sh)
 uses Bash and jq, carries both Windows x64 and Windows ARM64 history, and
 reports slow jobs and cases.

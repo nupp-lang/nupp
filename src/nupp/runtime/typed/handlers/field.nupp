@@ -24,6 +24,7 @@ const slots = require("nupp.runtime.vm.slots")
 const values = require("nupp.runtime.vm.values")
 const guestscope = require("nupp.runtime.core.guestscope")
 local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {objectAt, wordOffset} = require("nupp.runtime.typed.handlers.objects")
 
 --- Typed slot `a` holding field `c` of the object in value slot `b`.
 export const LOADF = declare.family({
@@ -78,21 +79,6 @@ export const STOREF_OWNED = declare.family({
     role = "store.owned"
 })
 
--- The bytes from an object's address to its first field: its header's
--- (heap.HEADER_BYTES).
-const FIRST_FIELD: int64 = 32
-const FIELD_BYTES: int64 = 8
-
--- The address of the object `value` refers to.
-local function objectAt(value: uint64): voidptr
-    return native.pointer(value & values.PAYLOAD)
-end
-
--- The offset of field word `word` from its object's address.
-local function fieldOffset(word: int64): int64
-    return FIRST_FIELD + word * FIELD_BYTES
-end
-
 export function loadfI64(
     pc: declare.Static<voidptr>,
     regs: voidptr,
@@ -105,7 +91,7 @@ export function loadfI64(
         frame,
         ints,
         fieldA(pc),
-        native.load64(objectAt(slots.readValue(frame, regs, fieldB(pc))), fieldOffset(fieldC(pc)))
+        native.load64(objectAt(slots.readValue(frame, regs, fieldB(pc))), wordOffset(fieldC(pc)))
     )
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
@@ -123,7 +109,7 @@ export function loadfF64(
         frame,
         floats,
         fieldA(pc),
-        native.loadFloat(objectAt(slots.readValue(frame, regs, fieldB(pc))), fieldOffset(fieldC(pc)))
+        native.loadFloat(objectAt(slots.readValue(frame, regs, fieldB(pc))), wordOffset(fieldC(pc)))
     )
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
@@ -141,7 +127,7 @@ export function loadfV(
         frame,
         regs,
         fieldA(pc),
-        native.load64(objectAt(slots.readValue(frame, regs, fieldB(pc))), fieldOffset(fieldC(pc)))
+        native.load64(objectAt(slots.readValue(frame, regs, fieldB(pc))), wordOffset(fieldC(pc)))
     )
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
@@ -157,7 +143,7 @@ export function storefI64Gc(
 ): uint64
     native.store64(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readIntegerBits(frame, ints, fieldB(pc))
     )
 
@@ -174,7 +160,7 @@ export function storefF64Gc(
 ): uint64
     native.storeFloat(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readFloat(frame, floats, fieldB(pc))
     )
 
@@ -209,7 +195,7 @@ export function storefI64Frame(
 ): uint64
     native.store64(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readIntegerBits(frame, ints, fieldB(pc))
     )
 
@@ -226,7 +212,7 @@ export function storefF64Frame(
 ): uint64
     native.storeFloat(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readFloat(frame, floats, fieldB(pc))
     )
 
@@ -243,7 +229,7 @@ export function storefVFrame(
 ): uint64
     native.store64(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readValue(frame, regs, fieldB(pc))
     )
 
@@ -260,7 +246,7 @@ export function storefI64Region(
 ): uint64
     native.store64(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readIntegerBits(frame, ints, fieldB(pc))
     )
 
@@ -277,7 +263,7 @@ export function storefF64Region(
 ): uint64
     native.storeFloat(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readFloat(frame, floats, fieldB(pc))
     )
 
@@ -294,7 +280,7 @@ export function storefVRegion(
 ): uint64
     native.store64(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readValue(frame, regs, fieldB(pc))
     )
 
@@ -311,7 +297,7 @@ export function storefI64Owned(
 ): uint64
     native.store64(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readIntegerBits(frame, ints, fieldB(pc))
     )
 
@@ -328,7 +314,7 @@ export function storefF64Owned(
 ): uint64
     native.storeFloat(
         objectAt(slots.readValue(frame, regs, fieldA(pc))),
-        fieldOffset(fieldC(pc)),
+        wordOffset(fieldC(pc)),
         slots.readFloat(frame, floats, fieldB(pc))
     )
 

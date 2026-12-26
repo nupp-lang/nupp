@@ -1,0 +1,218 @@
+module nupp.runtime.typed.handlers.returns
+
+--[[
+Typed returns (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns).
+Each returns to the typed call that entered its function (`CALLT`), with the
+results in the windows their types name. Entered by any other call, the
+function goes on at the next instruction, where its lowering boxes the same
+results and returns them as today's functions do. So one body serves both, and
+only today's returns know every way a boxed result is taken.
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const frames = require("nupp.runtime.core.frames")
+local {fieldA, fieldB, fieldC, fieldD, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- Returns the one result in slot `a`: `I` integer, `F` float, `V` value.
+export const RET = declare.family({
+    name = "RET",
+    types = {"I", "F", "V"},
+    operands = {a = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- Returns the one vector in slot `a`.
+export const RETX = declare.family({
+    name = "RET",
+    types = {"X"},
+    vectors = {a = "t"},
+    operands = {},
+    allocates = false,
+    suspends = false
+})
+
+--- Returns no results.
+export const RET0 = declare.family({name = "RET", types = {"0"}, operands = {}, allocates = false, suspends = false})
+
+--- Returns several results, each class's consecutive from its first slot:
+--- `a` value, `b` integer, `c` float and `d` vector.
+export const RETN = declare.family({
+    name = "RET",
+    types = {"N"},
+    operands = {a = "n", b = "n", c = "n", d = "n"},
+    allocates = false,
+    suspends = false
+})
+
+export function retI(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if not frames.istyped(frame) then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    local s = native.pointer(ops.state(ctx))
+    if frames.returnTyped(s, frame, 0ULL, native.word(fieldA(pc)), 0ULL, 0ULL) ~= 1ULL then
+        ops.failure(ctx, ops.INVALID)
+
+        return native.fail()
+    end
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function retF(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if not frames.istyped(frame) then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    local s = native.pointer(ops.state(ctx))
+    if frames.returnTyped(s, frame, 0ULL, 0ULL, native.word(fieldA(pc)), 0ULL) ~= 1ULL then
+        ops.failure(ctx, ops.INVALID)
+
+        return native.fail()
+    end
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function retV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if not frames.istyped(frame) then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    local s = native.pointer(ops.state(ctx))
+    if frames.returnTyped(s, frame, native.word(fieldA(pc)), 0ULL, 0ULL, 0ULL) ~= 1ULL then
+        ops.failure(ctx, ops.INVALID)
+
+        return native.fail()
+    end
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function retX(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if not frames.istyped(frame) then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    local s = native.pointer(ops.state(ctx))
+    if frames.returnTyped(s, frame, 0ULL, 0ULL, 0ULL, native.word(fieldA(pc))) ~= 1ULL then
+        ops.failure(ctx, ops.INVALID)
+
+        return native.fail()
+    end
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function ret0(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if not frames.istyped(frame) then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    local s = native.pointer(ops.state(ctx))
+    if frames.returnTyped(s, frame, 0ULL, 0ULL, 0ULL, 0ULL) ~= 1ULL then
+        ops.failure(ctx, ops.INVALID)
+
+        return native.fail()
+    end
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function retN(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if not frames.istyped(frame) then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    local s = native.pointer(ops.state(ctx))
+    if frames.returnTyped(
+        s,
+        frame,
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc)),
+        native.word(fieldC(pc)),
+        native.word(fieldD(pc))
+    ) ~= 1ULL then
+        ops.failure(ctx, ops.INVALID)
+
+        return native.fail()
+    end
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end

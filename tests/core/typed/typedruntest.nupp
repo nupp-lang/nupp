@@ -81,6 +81,187 @@ return fib(20)
     )
 end
 
+-- A comparison and the branch that reads it run as one jump, whichever edge
+-- falls through, inside a loop's test and with NaN, which no opposite holds for.
+function M.branchesFusedWithTheirTests(): nil
+    same(
+        [[
+local function floats(a: float64, b: float64): integer
+    local bits: integer = 0
+    if a < b then bits = bits + 1 end
+    if a <= b then bits = bits + 2 end
+    if a == b then bits = bits + 4 end
+    if a ~= b then bits = bits + 8 end
+    if not (a < b) then bits = bits + 16 end
+    if not (a <= b) then bits = bits + 32 end
+    if a < b then bits = bits + 64 else bits = bits + 128 end
+    if not (a <= b) then bits = bits + 256 else bits = bits + 512 end
+    return bits
+end
+
+local function integers(a: integer, b: integer): integer
+    local bits: integer = 0
+    if a < b then bits = bits + 1 end
+    if a <= b then bits = bits + 2 end
+    if a == b then bits = bits + 4 end
+    if a ~= b then bits = bits + 8 end
+    if not (a < b) then bits = bits + 16 end
+    if not (a <= b) then bits = bits + 32 end
+    if a < b then bits = bits + 64 else bits = bits + 128 end
+    return bits
+end
+
+local function loops(n: integer): integer
+    local total: integer = 0
+    local i: integer = 0
+    while i < n do
+        i = i + 1
+        if i == 3 then
+            continue
+        end
+        if i > 7 then
+            break
+        end
+        total = total + i
+    end
+    repeat
+        i = i - 1
+        total = total + 100
+    until i <= 2
+    repeat
+        i = i + 1
+    until not (i ~= 9)
+    return total * 100 + i
+end
+
+local nan: float64 = 0.0 / 0.0
+local out: {string} = {}
+for _, pair in ipairs({{1.0, 2.0}, {2.0, 1.0}, {1.5, 1.5}, {nan, 1.0}, {1.0, nan}, {nan, nan}}) do
+    out[#out + 1] = tostring(floats(pair[1], pair[2]))
+end
+for _, pair in ipairs({{1, 2}, {2, 1}, {5, 5}, {-1, 1}}) do
+    out[#out + 1] = tostring(integers(pair[1], pair[2]))
+end
+out[#out + 1] = tostring(loops(20))
+return table.concat(out, " ")
+]],
+        "587 440 662 440 440 440 75 184 150 75 62509"
+    )
+end
+
+-- One body answers typed calls and every way today's calls enter it.
+function M.typedCallsAndTodaysShareABody(): nil
+    same(
+        [[
+local scale: integer = 3
+local function mixed(name: string, n: integer, other: string, x: float64, m: integer): float64
+    if n == 0 then
+        error("stopped " .. name .. other)
+    end
+    return x * (n - m) + scale
+end
+
+local function label(name: string, n: integer): string
+    local doubled = n * 2
+    return name .. doubled
+end
+
+local function direct(k: integer): string
+    local total: float64 = 0.0
+    for i = 1, k do
+        total = total + mixed("a", i, "b", 0.5, i - 2)
+    end
+    return tostring(total) .. label("x", k + 1)
+end
+
+local value: any = mixed
+local ok, answer = pcall(value, "a", 4, "b", 2.0, 1)
+local bad, why = pcall(value, "a", 0, "b", 2.0, 1)
+local resumed, fromThread = coroutine.resume(coroutine.create(value), "a", 5, "b", 1.5, 1)
+return table.concat(
+    {direct(4), tostring(ok), tostring(answer), tostring(bad), tostring(why):match("stopped.*"), tostring(resumed), tostring(fromThread)},
+    " "
+)
+]],
+        "16.0x10 true 9.0 false stopped ab true 9.0"
+    )
+end
+
+function M.anErrorCrossesTypedCalls(): nil
+    same(
+        [[
+local function down(n: integer): integer
+    if n == 0 then
+        error("bottom")
+    end
+    return down(n - 1) + 1
+end
+
+local ok, why = pcall(function(): integer
+    return down(50)
+end)
+return tostring(ok) .. " " .. tostring(tostring(why):match("bottom"))
+]],
+        "false bottom"
+    )
+end
+
+function M.typedRecursionOverflowsAsTodays(): nil
+    same(
+        [[
+local function forever(n: integer): integer
+    return forever(n + 1) + 1
+end
+
+local ok, why = pcall(function(): integer
+    return forever(0)
+end)
+return tostring(ok) .. " " .. tostring(tostring(why):match("stack overflow"))
+]],
+        "false stack overflow"
+    )
+end
+
+function M.aCoroutineYieldsUnderTypedCalls(): nil
+    same(
+        [[
+local function pause(n: integer): integer
+    local got: any = coroutine.yield(n * 2)
+    return n + (got as integer)
+end
+
+local thread = coroutine.create(function(): integer
+    return pause(20) + pause(1)
+end)
+local _, first = coroutine.resume(thread)
+local _, second = coroutine.resume(thread, 5)
+local _, last = coroutine.resume(thread, 7)
+return tostring(first) .. " " .. tostring(second) .. " " .. tostring(last)
+]],
+        "40 2 33"
+    )
+end
+
+-- What the compiler folds keeps the 32 bits the operation keeps when it runs.
+function M.foldedFixedWidthArithmeticKeepsItsWidth(): nil
+    same(
+        [[
+local high: uint32 = 4294967290
+local five: uint32 = 5
+local top: int32 = 2147483647
+local small: int32 = 5
+
+local function run(a: uint32, b: uint32, c: int32, d: int32): string
+    return `${~b} ${a + 100} ${b - a} ${a * b} ${a << 4} ${c + d} ${c << 4} ${~c}`
+end
+
+local folded = `${~five} ${high + 100} ${five - high} ${high * five} ${high << 4} ${top + small} ${top << 4} ${~top}`
+return `${folded}/${tostring(folded == run(high, five, top, small))}`
+]],
+        "4294967290 94 11 4294967266 4294967200 -2147483644 -16 -2147483648/true"
+    )
+end
+
 function M.loopsCarryIntegersAndFloats(): nil
     same(
         [[
@@ -296,6 +477,36 @@ end
 const HEADER = 24
 const RECORD_WORDS = 15
 
+-- `source` compiled for the typed interpreter: its chunk, the name it loads
+-- under, and each typed function's code, instruction and value counts.
+local function typedChunk(source: string): (string, string, {any})
+    local made, name = compiled(source, true)
+    local chunk: string = made
+    local enter = bytecode.typedIds()["ENTER"]
+    local functions: {any} = {}
+    for owner = 0, word(chunk, HEADER + 2 * 8) - 1 do
+        local record = HEADER + word(chunk, HEADER + 4 * 8) + owner * RECORD_WORDS * 8
+        local code = HEADER + word(chunk, record + 5 * 8)
+        if chunk:byte(code + 1) == enter then
+            functions[
+                #functions + 1
+            ] = {code = code, count = word(chunk, record + 6 * 8), values = word(chunk, record + 7 * 8)}
+        end
+    end
+
+    return chunk, name, functions
+end
+
+-- Checks that `chunk` with `replacement` at byte `at` (from zero) is not one
+-- the core loads.
+local function refusedChunk(chunk: string, name: string, at: integer, replacement: string, why: string): nil
+    local altered = chunk:sub(1, at) .. replacement .. chunk:sub(at + #replacement + 1)
+    test(altered ~= chunk, why .. ": nothing altered")
+    local value, reason = load(altered, "@" .. name, "b")
+    test.eq(value, nil, why)
+    assert(tostring(reason):find("bad binary format", 1, true), why .. ": " .. tostring(reason))
+end
+
 -- An altered typed function is refused before it runs: a register past the
 -- window ENTER gives it, a second ENTER, a branch out of the function, and
 -- typed code ENTER does not open.
@@ -303,7 +514,7 @@ function M.alteredTypedFunctionsAreRefused(): nil
     if not runtimeRunsTyped() then
         return
     end
-    local made, name = compiled(
+    local chunk, name, functions = typedChunk(
         [[
 local function sum(n: integer): integer
     local total: integer = 0
@@ -314,10 +525,8 @@ local function sum(n: integer): integer
 end
 
 return sum(10)
-]],
-        true
+]]
     )
-    local chunk: string = made
     local names: any = {}
     for _, ids in ipairs({bytecode.typedIds(), bytecode.opcodeIds()}) do
         for opcode, id in pairs(ids as any) do
@@ -326,45 +535,129 @@ return sum(10)
     end
 
     local function refused(at: integer, replacement: string, why: string): nil
-        local altered = chunk:sub(1, at) .. replacement .. chunk:sub(at + #replacement + 1)
-        local value, reason = load(altered, "@" .. name, "b")
-        test.eq(value, nil, why)
-        assert(tostring(reason):find("bad binary format", 1, true), why .. ": " .. tostring(reason))
+        refusedChunk(chunk, name, at, replacement, why)
     end
 
-    local registers, branches, functions = 0, 0, 0
-    for owner = 0, word(chunk, HEADER + 2 * 8) - 1 do
-        local record = HEADER + word(chunk, HEADER + 4 * 8) + owner * RECORD_WORDS * 8
-        local code = HEADER + word(chunk, record + 5 * 8)
-        local count = word(chunk, record + 6 * 8)
-        if names[chunk:byte(code + 1)] == "ENTER" then
-            functions = functions + 1
-            local windows: any = {
-                v = word(chunk, record + 7 * 8),
-                i = chunk:byte(code + 2),
-                f = chunk:byte(code + 3),
-                x = chunk:byte(code + 4)
-            }
-            refused(code, "\9\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "typed code without its ENTER")
-            for pc = 1, count - 1 do
-                local at = code + pc * 16
-                refused(at, chunk:sub(code + 1, code + 16), "a second ENTER at " .. pc)
-                local opcode = names[chunk:byte(at + 1)]
-                for _, field in ipairs(bytecode.describe(opcode).fields) do
-                    local window: integer? = windows[field.class]
-                    local offset: integer = field.offset
-                    if window ~= nil then
-                        registers = registers + 1
-                        refused(at + offset, string.char(window), opcode .. " past its window at " .. pc)
-                    elseif field.class == "j" then
-                        branches = branches + 1
-                        refused(at + offset, string.char(count - pc - 1, 0, 0, 0), opcode .. " out of its function")
-                    end
+    local registers, branches = 0, 0
+    for _, fn in ipairs(functions) do
+        local code, count = fn.code as integer, fn.count as integer
+        local windows: any = {
+            v = fn.values,
+            i = chunk:byte(code + 2),
+            f = chunk:byte(code + 3),
+            x = chunk:byte(code + 4)
+        }
+        refused(code, "\9\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "typed code without its ENTER")
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            refused(at, chunk:sub(code + 1, code + 16), "a second ENTER at " .. pc)
+            local opcode = names[chunk:byte(at + 1)]
+            for _, field in ipairs(bytecode.describe(opcode).fields) do
+                local window: integer? = windows[field.class]
+                local offset: integer = field.offset
+                if window ~= nil then
+                    registers = registers + 1
+                    refused(at + offset, string.char(window), opcode .. " past its window at " .. pc)
+                elseif field.class == "j" then
+                    branches = branches + 1
+                    refused(at + offset, string.char(count - pc - 1, 0, 0, 0), opcode .. " out of its function")
                 end
             end
         end
     end
-    assert(functions > 0 and registers > 0 and branches > 0, "no typed function to alter")
+    assert(#functions > 0 and registers > 0 and branches > 0, "no typed function to alter")
+end
+
+-- A typed signature, call or return that breaks a rule of admission is
+-- refused before it runs, whatever its handler would have done with it.
+function M.alteredTypedCallsAreRefused(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(
+        [[
+local function mixed(a: integer, b: integer): integer
+    if a == 0 then
+        return b
+    end
+    return mixed(a - 1, b + 2) + 1
+end
+
+return mixed(3, 4)
+]]
+    )
+    local ids: any = bytecode.typedIds()
+
+    local function refused(at: integer, replacement: string, why: string): nil
+        refusedChunk(chunk, name, at, replacement, why)
+    end
+
+    local entries, calls, returns = 0, 0, 0
+    for _, fn in ipairs(functions) do
+        local code, count, values = fn.code as integer, fn.count as integer, fn.values as integer
+        local integers = chunk:byte(code + 2)
+        local entered = chunk:sub(code + 5, code + 8) ~= "\0\0\0\0"
+        if entered then
+            entries = entries + 1
+            refused(code + 4, string.char(count, 0, 0, 0), "a typed entry outside its function")
+            refused(code + 4, "\0\0\0\0", "a signature without a typed entry")
+            refused(code + 8, "\255", "more value parameters than value slots")
+            refused(code + 9, string.char(integers + 1), "more integer parameters than integer slots")
+            refused(code + 10, "\255", "more float parameters than float slots")
+            refused(code + 11, "\255", "more vector parameters than vector slots")
+            refused(code + 12, "\15", "more results than a signature holds")
+        end
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["CALLT"] then
+                calls = calls + 1
+                refused(at + 1, string.char(values - 1), "a call whose results pass the value window")
+                refused(at + 2, string.char(integers - 1), "a call whose integers pass their window")
+                refused(at + 5, "\1", "a call with bits above its vector window")
+                refused(at + 8, chunk:sub(HEADER + 2 * 8 + 1, HEADER + 3 * 8), "a call of no function")
+            elseif entered and op == ids["RET.I"] then
+                returns = returns + 1
+                refused(at, string.char(ids["RET.0"]), "a return of nothing for an integer")
+                refused(at, string.char(ids["RET.V"], 0), "a return of a value for an integer")
+            end
+        end
+    end
+    assert(entries > 0 and calls > 0 and returns > 0, "no typed call to alter")
+end
+
+-- A typed jump charges no budget, so a loaded chunk holds none that goes back.
+function M.typedJumpsGoForward(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(
+        [[
+local function largest(a: integer, b: integer): integer
+    if a < b then
+        return b
+    end
+    return a
+end
+
+return largest(3, 4)
+]]
+    )
+    local ids: any = bytecode.typedIds()
+    local jumps = 0
+    for _, fn in ipairs(functions) do
+        local code, count = fn.code as integer, fn.count as integer
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["JLT.I64"] or op == ids["JLE.I64"] then
+                jumps = jumps + 1
+                refusedChunk(chunk, name, at + 4, "\255\255\255\255", "a typed jump to itself")
+                refusedChunk(chunk, name, at + 4, "\254\255\255\255", "a typed jump back")
+            end
+        end
+    end
+    assert(jumps > 0, "no typed jump to alter")
 end
 
 return M

@@ -20,10 +20,13 @@ set -eu
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
-# Nothing to check without a compiler to check it with. A fresh checkout has
-# not built one, and a hook is no place to start a build: say so and let the
-# push through rather than blocking on a tree that cannot answer yet.
 [ -x ./bin/nupp ] || exit 0
+
+# A hook is no place to start a build, which takes minutes and every core. The
+# steps that need the compiler run only when it is built from these sources
+# (`compiler`, below), and nothing they start may rebuild it.
+NUPP_CORE_AUTO_REBUILD=0
+export NUPP_CORE_AUTO_REBUILD
 
 # Compare a ref with both its previous tip and the trunk it includes.
 # The combined diff (-c) lists only paths that differ from every parent.
@@ -59,13 +62,21 @@ while read -r _local localSha _remote remoteSha; do
     cChanged=$(printf '%s\n%s' "${cChanged-}" "$cFound")
 done
 
+compiler=--compiler
+if [ -n "${pushed-}" ] && ! sh ./scripts/core-cli current >/dev/null 2>&1; then
+    compiler=
+    printf 'nupp: no compiler built from these sources, so this push skips the checks that need one (formatting, imports, duplicates, doc examples)\n' >&2
+fi
+
 # The author checks (scripts/author-checks): the spec and doc lint, file
 # size, duplicates, doc examples, doors and the new test cases, each under
 # its own time bound, so a reviewer is not the first to find what a check
 # could. Each commit pushed is checked as it is, not the working tree. A
-# failing row refuses the push.
+# failing row refuses the push. Without LuaJIT they run on the compiler too.
 for sha in $(printf '%s\n' ${pushed-} | sort -u); do
-    if ! ./scripts/author-checks --head "$sha" --compiler >&2; then
+    [ -n "$compiler" ] || command -v luajit >/dev/null 2>&1 || break
+    # shellcheck disable=SC2086
+    if ! ./scripts/author-checks --head "$sha" $compiler >&2; then
         printf '\nnupp: an author check failed on %s (the table above).\n' "$sha" >&2
         printf 'Fix it and push again, or push with --no-verify; CI still asks.\n' >&2
         exit 1
@@ -116,7 +127,7 @@ for file in $(printf '%s' "$changed" | sort -u); do
     esac
     [ -n "$file" ] && [ -f "$file" ] && present="$present $file"
 done
-[ -n "$present" ] || exit 0
+[ -n "$present" ] && [ -n "$compiler" ] || exit 0
 
 # shellcheck disable=SC2086
 unformatted=$(./bin/nupp fmt --check $present || true)
@@ -141,8 +152,33 @@ for file in $present; do
 done
 [ -n "$modules" ] || exit 0
 
+# Git holds the connection open while a hook runs, and GitHub closes one that
+# waits minutes. The check's time grows with the modules changed, so past this
+# many seconds it is killed, with what it started (as scripts/authorchecks does),
+# and the push goes on.
+limit=30
+answer=$(mktemp)
+trap 'rm -f "$answer"' EXIT
+status=0
+# shellcheck disable=SC2016,SC2086
+perl -e '
+    my $t = shift;
+    my $pid = fork;
+    die unless defined $pid;
+    if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 }
+    setpgrp($pid, $pid);
+    $SIG{ALRM} = sub { kill "KILL", -$pid; exit 142 };
+    alarm $t;
+    waitpid($pid, 0);
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+' "$limit" ./bin/nupp check --json $modules >"$answer" 2>/dev/null || status=$?
+if [ "$status" = 142 ]; then
+    printf 'nupp: checking module paths took over %s seconds, so this push skips it; the nightly run asks\n' "$limit" >&2
+    exit 0
+fi
+
 # shellcheck disable=SC2086
-if ./bin/nupp check --json $modules 2>/dev/null | grep -q '"code":"NUPP2520"'; then
+if grep -q '"code":"NUPP2520"' "$answer"; then
     printf 'nupp: this push spells module paths that should be imports:\n\n' >&2
     ./bin/nupp check --deny inline-module-path $modules >&2 || true
     printf '\nApply the fix `nupp check --json` offers, or push with --no-verify.\n' >&2

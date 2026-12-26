@@ -205,11 +205,10 @@ the edit that invalidated it.
 
 Counts are the acceptance of each phase, because they do not depend on the
 runtime the compiler runs on: which queries reran, bytes per syntax node, and
-peak memory of a check. The time bars of the
-[rebuild gate](../planning/rewrite-core.md#gates) are held by the rewrite
-plan's `core-rebuild-measured` once the compiler runs on the new core, and
-each phase PR here records `bench/gates/run --gate rebuild` against the
-baseline beside its counts.
+peak memory of a check. The times in the
+[rebuild gate](../planning/rewrite-core.md#gates) are eventual targets that
+[performance tuning](../performance/performance-tuning.md#tasks) measures once
+the compiler runs on the new core, and no phase here waits on them.
 
 ### Stage zero
 

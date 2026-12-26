@@ -1746,13 +1746,21 @@ export function parse(source: string, filename: string?): ParseResult
     --- that is the one shape the comparison pair also takes, and it is the reading this
     --- deliberately displaces, because `(a < b) > (c)` compares a boolean with `>` and
     --- the checker already refuses it. The scan stops at the first token no type
-    --- argument list may contain, so it is bounded lookahead rather than backtracking.
+    --- argument list may contain, or at a bracket that closes one opened before the
+    --- `<`, so it is bounded lookahead rather than backtracking.
     --- [CS-11]
     local function opensCallTypeArguments(at: integer): boolean
-        local depth, j = 0, at
+        local depth, brackets, j = 0, 0, at
         while tokens[j] do
             local k = tokens[j].kind
-            if k == "<" then
+            if k == "(" or k == "{" or k == "[" then
+                brackets = brackets + 1
+            elseif k == ")" or k == "}" or k == "]" then
+                brackets = brackets - 1
+                if brackets < 0 then
+                    return false
+                end
+            elseif k == "<" then
                 depth = depth + 1
             elseif k == ">" or k == ">>" then
                 depth = depth - (k == ">>" and 2 or 1)

@@ -1,0 +1,43 @@
+@!internal
+
+--[[
+The work a search may spend.
+
+Engines charge their steps to an account in batches. An account over its
+limit, or one whose `cancelled` callback answers true when it is polled, stops
+the search with a recoverable error.
+]]
+module regex.internal.work
+
+--- How much work passes between polls of the cancellation callback.
+export const POLLINTERVAL: integer = 65536
+
+export record Account
+    limit: integer
+    used: integer = 0
+    nextpoll: integer = 65536
+    cancelled: (function(): boolean)?
+end
+
+export function new(limit: integer, cancelled: (function(): boolean)?): Account
+    return Account(limit = limit, cancelled = cancelled)
+end
+
+--- Charges `units` of work, raising when the account is spent or the search
+--- was cancelled.
+---
+--- @raises string when the search exceeds its work limit or is cancelled
+export function spend(account: Account, units: integer): nil
+    local used = account.used + units
+    account.used = used
+    if used > account.limit then
+        error("regex: search exceeded its work limit", 0)
+    end
+    if used >= account.nextpoll then
+        account.nextpoll = used + POLLINTERVAL
+        local cancelled = account.cancelled
+        if cancelled ~= nil and cancelled() then
+            error("regex: search was cancelled", 0)
+        end
+    end
+end

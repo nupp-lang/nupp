@@ -3011,6 +3011,8 @@ end
 local PROCESS_ISOLATED = {
     -- Debug type witnesses and schema extensions need a fresh runtime context.
     contractprojecttest = true,
+    -- It sets the variable that lets the bridge publish code.
+    firstcalltest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
     evalsemanticstest = true,
@@ -4893,9 +4895,9 @@ if budgetPolicy and #shard == 0 and not queueDir and not embedded then
             local message = entry.problem
                 and ("cannot read the triage record to judge budgets: %s"):format(entry.problem)
                 or (
-                    "took %.1fs, more than %d%% over its %ds budget (tests/budgets.lua)"
+                    "its cases took %.1fs, more than %d%% over its %ds budget (tests/budgets.lua)"
                 ):format(
-                    entry.ms / 1000,
+                    entry.casesMs / 1000,
                     math.floor(budgetPolicy.SLACK * 100 + 0.5),
                     math.floor(entry.budgetMs / 1000 + 0.5)
                 )

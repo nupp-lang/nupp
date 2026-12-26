@@ -1,0 +1,146 @@
+@!internal
+
+--[[
+A bounded backtracker: the captures of a match whose span is already known.
+
+It follows the program depth first from the match's start, preferring each
+`SPLIT`'s first arm as the Pike VM does, so the first path to reach `MATCH`
+is the leftmost-first match. Every pair of a state and a position is entered
+at most once, since a pair that failed once fails again whatever the
+captures, so a search costs at most the program's size times the span's
+length. Paths past the span's end are cut, since none of them can be the
+match. With the span this small, following one path and undoing its
+captures is much cheaper than carrying every thread's captures as the Pike
+VM does.
+]]
+module regex.internal.backtrack
+
+const looks = require("regex.internal.looks")
+const text = require("regex.internal.text")
+const {type Program} = require("regex.internal.program")
+const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
+
+--- The most pairs of state and position a search may visit.
+export const MAXVISITS = 262144
+
+export record Backtracker
+    visited: {integer}
+    gen: integer = 0
+    stackpc: {integer}
+    stackat: {integer}
+    caps: {integer}
+end
+
+export function new(): Backtracker
+    return Backtracker(visited = {}, stackpc = {}, stackat = {}, caps = {})
+end
+
+--- Whether a search of `start` to `stop` fits in `MAXVISITS`.
+export function fits(prog: Program, start: integer, stop: integer): boolean
+    return (stop - start + 1) * #prog.op <= MAXVISITS
+end
+
+--- Searches `s` for a match starting at `start` and ending by `stop`,
+--- writing its `slots` captures to `out` as the Pike VM does. Like the Pike
+--- VM it finds none starting inside a scalar.
+export function search(
+    prog: Program,
+    bt: Backtracker,
+    s: string,
+    start: integer,
+    stop: integer,
+    slots: integer,
+    out: {integer}
+): boolean
+    if not text.boundary(s, start) then
+        return false
+    end
+    local op = prog.op
+    local a = prog.a
+    local b = prog.b
+    local states = #op
+    bt.gen += 1
+    local gen = bt.gen
+    local visited = bt.visited
+    local stackpc = bt.stackpc
+    local stackat = bt.stackat
+    local caps = bt.caps
+    for k = 1, slots do
+        caps[k] = -1
+    end
+    caps[1] = start
+    local depth: integer = 1
+    stackpc[1] = prog.start
+    stackat[1] = start
+    while depth > 0 do
+        local pc = stackpc[depth]
+        local at = stackat[depth]
+        depth -= 1
+        if pc < 0 then
+            caps[-pc] = at
+            continue
+        end
+        while at <= stop do
+            local index = (at - start) * states + pc
+            if visited[index] == gen then
+                break
+            end
+            visited[index] = gen
+            local kind = op[pc]
+            if kind == MATCH then
+                for k = 1, slots do
+                    out[k] = caps[k]
+                end
+                out[2] = at
+                return true
+            elseif kind == TRANS then
+                local byte = string.byte(s, at)
+                if byte == nil then
+                    break
+                end
+                local position = prog.first[pc]
+                local last = position + prog.count[pc] - 1
+                local target: integer = 0
+                while position <= last do
+                    if byte <= prog.hi[position] then
+                        if byte >= prog.lo[position] then
+                            target = prog.to[position]
+                        end
+                        break
+                    end
+                    position += 1
+                end
+                if target == 0 then
+                    break
+                end
+                pc = target
+                at += 1
+            elseif kind == SPLIT then
+                depth += 1
+                stackpc[depth] = b[pc]
+                stackat[depth] = at
+                pc = a[pc]
+            elseif kind == SAVE then
+                local slot = b[pc]
+                if slot <= slots then
+                    depth += 1
+                    stackpc[depth] = -slot
+                    stackat[depth] = caps[slot]
+                    caps[slot] = at
+                end
+                pc = a[pc]
+            elseif kind == EMPTY then
+                pc = a[pc]
+            elseif kind == LOOK then
+                if not looks.holds(b[pc], s, at) then
+                    break
+                end
+                pc = a[pc]
+            else
+                break
+            end
+        end
+    end
+
+    return false
+end
