@@ -1,28 +1,172 @@
-#!/bin/sh
-# Gathers the idiomatic fixtures' fallback reports and profiles into one result.
-#
-#   bench/gates/fixtures/fallbacks/run RESULT
-#
-# Each fixture leaves FIXTURE.report.json, the compiler's fallback report, and
-# FIXTURE.profile.json, its samples per function, in OUT/fallbacks beside
-# OUT/results. A fixture that left neither is skipped, so before any compiler
-# emits the report the result lists no fixture and the gate is unavailable.
-set -eu
-result=$1
-dir=$(dirname "$result")/../fallbacks
-separator=
-{
-    printf '{"fixtures": ['
-    for fixture in awfy benchmarks-game frame server; do
-        report="$dir/$fixture.report.json"
-        profile="$dir/$fixture.profile.json"
-        if [ -f "$report" ] || [ -f "$profile" ]; then
-            printf '%s\n{"name": "%s"' "$separator" "$fixture"
-            [ -f "$report" ] && printf ', "report": %s' "$(cat "$report")"
-            [ -f "$profile" ] && printf ', "profile": %s' "$(cat "$profile")"
-            printf '}'
-            separator=,
-        fi
-    done
-    printf ']}\n'
-} > "$result"
+#!/usr/bin/env python3
+"""Reports the idiomatic fixtures' collected-heap allocations and profiles them.
+
+    bench/gates/fixtures/fallbacks/run RESULT
+
+Builds `nupp.internal.gateprofile`, which counts the instructions each fixture's
+program spends in each function, and asks `nupp bc --fallbacks` for the
+allocations of every source file of the fixture. A standard library file is
+asked for too when one of its functions is hot in some program.
+
+RESULT lists each program as `fixtures[]` of `name`, `report` and `profile`.
+Both name a function `NAME (FILE:LINE)`, with the line it starts on. A profile
+counts instructions, not time, so the result is the same on every machine.
+
+A function the compiler cannot report on, which is one in C or in the vendored
+plain Lua, is named in the log when it is hot.
+"""
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[3]
+NUPP = ROOT / "bin/nupp"
+AWFY = ROOT / "bench/awfy"
+GAME = ROOT / "bench/benchmarks-game"
+SERVER = HERE.parent / "server/nupp"
+FRAME = HERE.parent / "frame"
+
+# Each fixture's project and the sources in it that the profile runs.
+SOURCES = {
+    "awfy": (AWFY, "nupp"),
+    "benchmarks-game": (GAME / "nupp", "src"),
+    "frame": (FRAME, "src/frame"),
+    "server": (SERVER, "src"),
+}
+FRAMES = 300
+REQUESTS = 500
+
+
+def note(message):
+    print("fallbacks: " + message, file=sys.stderr, flush=True)
+
+
+def hot_share():
+    """The share that makes a function hot, as the gate's rule has it."""
+    rule = (ROOT / "bench/gates/src/gates/fallbacks.nupp").read_text()
+
+    return float(re.search(r"HOT_SHARE: number = ([0-9.]+)", rule).group(1))
+
+
+def rows(path):
+    """The rows of a whitespace-separated file, without comments."""
+    lines = (line.split("#", 1)[0].split() for line in path.read_text().splitlines())
+
+    return [line for line in lines if line]
+
+
+def programs():
+    """Every program as its fixture, its name and its size."""
+    for name, _, _, quick in rows(AWFY / "sizes"):
+        yield "awfy", name, quick
+    for name, smallest, _ in rows(GAME / "sizes"):
+        yield "benchmarks-game", name, smallest
+    yield "frame", "frame", FRAMES
+    yield "server", "server", REQUESTS
+
+
+def build():
+    subprocess.run([str(NUPP), "build"], cwd=HERE, check=True, stdout=sys.stderr)
+
+    return HERE / "build/gateprofile"
+
+
+def profile(binary, fixture, name, size):
+    """The samples of one program by file and line, files relative to the root."""
+    done = subprocess.run([str(binary), fixture, name, str(size)], stdout=subprocess.PIPE, text=True, check=True)
+    answer = json.loads(done.stdout)
+    if answer["missed"]:
+        note(f"{fixture} {name}: {answer['missed']} samples had no readable frame")
+    samples = {}
+    for site, count in answer["samples"].items():
+        file, line = site.rsplit(":", 1)
+        path = Path(file)
+        # The profiler's own sources are named from this directory, and the
+        # standard library's from the root.
+        if not path.is_absolute() and (HERE / path).is_file():
+            path = HERE / path
+        if path.is_absolute():
+            file = path.resolve().relative_to(ROOT).as_posix()
+        samples[(file, int(line))] = samples.get((file, int(line)), 0) + count
+
+    return samples
+
+
+def report(project, path):
+    """The fallbacks of `path`, a file of `project`, with files relative to the root."""
+    file = path.relative_to(project).as_posix()
+    done = subprocess.run(
+        [str(NUPP), "bc", "--fallbacks", "--json", file], cwd=project, stdout=subprocess.PIPE, text=True
+    )
+    answer = json.loads(done.stdout)
+    if not answer["ok"]:
+        raise RuntimeError(f"{file}: " + "; ".join(problem["message"] for problem in answer["diagnostics"]))
+    shown = path.relative_to(ROOT).as_posix()
+    for entry in answer["fallbacks"]:
+        line = entry["site"].rsplit(":", 1)[1]
+        yield (shown, entry["firstLine"]), {
+            "function": f"{entry['function']} ({shown}:{entry['firstLine']})",
+            "site": f"{shown}:{line}",
+            "reason": entry["reason"],
+        }
+
+
+def hot_files(samples, share):
+    total = sum(samples.values())
+
+    return {file for (file, _), count in samples.items() if count / total > share}
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: bench/gates/fixtures/fallbacks/run RESULT")
+    result = Path(sys.argv[1])
+    share = hot_share()
+    binary = build()
+    profiles = {}
+    for fixture, name, size in programs():
+        note(f"profiling {fixture} {name}")
+        profiles[(fixture, name)] = profile(binary, fixture, name, size)
+
+    reports = {}
+    for fixture, (project, sources) in SOURCES.items():
+        note(f"reporting on {fixture}")
+        reports[fixture] = [
+            entry for path in sorted((project / sources).rglob("*.nupp")) for entry in report(project, path)
+        ]
+
+    library = {}
+    fixtures = []
+    for (fixture, name), samples in profiles.items():
+        listed = list(reports[fixture])
+        for file in sorted(hot_files(samples, share)):
+            if not file.startswith("src/") or not file.endswith(".nupp"):
+                if not file.startswith("bench/"):
+                    note(f"{fixture} {name}: no report for {file}, which is hot")
+                continue
+            if file not in library:
+                note(f"reporting on {file}")
+                library[file] = list(report(ROOT, ROOT / file))
+            listed += library[file]
+        names = {place: entry["function"] for place, entry in listed}
+        counts = {}
+        for (file, line), count in samples.items():
+            shown = names.get((file, line), f"{file}:{line}")
+            counts[shown] = counts.get(shown, 0) + count
+        fixtures.append(
+            {
+                "name": fixture if name == fixture else f"{fixture} {name}",
+                "report": {"fallbacks": [entry for _, entry in listed]},
+                "profile": {"samples": counts},
+            }
+        )
+
+    result.parent.mkdir(parents=True, exist_ok=True)
+    result.write_text(json.dumps({"fixtures": fixtures}, indent=1) + "\n")
+
+
+main()
