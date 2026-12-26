@@ -91,7 +91,7 @@ function M.decodesEveryShape(): nil
     local origin = s.origin as Point
     test(origin.x == 1 and origin.y == -2 and origin.label == "a < b")
     test(#s.points == 2 and s.points[1].x == 3 and s.points[2].x == 5 and s.points[2].y == 6)
-    test(getmetatable(s.points[1]) == Point and getmetatable(s) == Shapes)
+    test(s.points[1] is Point and s is Shapes)
     test(s.numbers[1] == 1.5 and s.numbers[2] == -2000 and s.numbers[3] ~= s.numbers[3])
     test(s.numbers[4] == math.huge and s.numbers[5] == -math.huge)
     test(s.names[1] == "one" and s.names[2] == "t<w>o")
@@ -244,7 +244,7 @@ function M.nestedDeclarationsAreFoundOrNamed(): nil
         inner: Inner
     end
     local found = xml.codec(Outer, {declarations = {Inner}}):decode("<Outer><inner><v>1</v></inner></Outer>")
-    test(getmetatable(found.inner) == Inner and found.inner.v == 1)
+    test(found.inner is Inner and found.inner.v == 1)
     local ok, why = pcall(function(): any
         return xml.codec(Outer)
     end)

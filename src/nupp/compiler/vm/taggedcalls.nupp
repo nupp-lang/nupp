@@ -1511,6 +1511,11 @@ local function methodCallee(ctx: any, node: any, site: any, receiver: integer?):
         -- written name.
         member = node.name.text
     end
+    if site.standsIn then
+        -- The table holds what stands in for the method, and the method itself
+        -- by this name (`nupp.runtime.protocol`).
+        member = "method:" .. member
+    end
     local key = ctx.emit(node, "K", {pool(ctx, "str", member)}, "tagged")
 
     return ctx.emit(node, "GetIdx", {owner, key}, "tagged")

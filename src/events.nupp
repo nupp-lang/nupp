@@ -38,6 +38,7 @@ const types2 = require("types")
 
 local derive = require("nupp.derive")
 local pool = require("nupp.util.internal.pool")
+local metatable = require("nupp.internal.metatable")
 
 ----------------------------------------------------------------------------
 -- Declarations
@@ -113,7 +114,7 @@ local record Info
     initializer: any
 end
 
-local infos: {[any]: Info} = setmetatable({}, {__mode = "k"}) as {[any]: Info}
+local infos: {[any]: Info} = metatable.weak("k") as {[any]: Info}
 local nextId: integer = 1
 
 --- The registry entry for an event type, made on first use.

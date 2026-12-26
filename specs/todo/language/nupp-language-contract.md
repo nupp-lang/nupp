@@ -284,9 +284,9 @@ overrides of metatables. Tooling uses runtime instrumentation for budgets
 and compiler metadata for captures. A diagnostic can identify a parameter
 directly, without reconstructing Lua stack levels or receiver numbering.
 
-Keep typed operators, indexing and callable values. Freeze a metatable
-when installed and prevent changing an established typed object's behavior.
-Ordinary tables retain raw access. Every write path enforces frozen state,
+Keep typed operators, indexing and callable values, defined by
+[protocol methods](retire-metatables.md#design) in the type's declaration.
+Nothing changes a type's behavior after that. Every write path enforces frozen state,
 field types and ownership, including through aliases and bulk operations.
 
 Use deterministic cleanup for files, processes and native allocations.

@@ -1,5 +1,6 @@
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local providerstate: any = loader("helpers.providerstate")
 local M = {}
 local sharedEnv
@@ -114,7 +115,7 @@ function M.preservesTheHostTableAndCachesImmutableSystemInfo(): nil
     end
     test.raises(
         function()
-            setmetatable(first, {})
+            legacy.set(first, {})
         end,
         "protected metatable"
     )

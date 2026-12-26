@@ -61,11 +61,11 @@ show(
     end)),
     false
 )
-local mt = {
-    __concat = function(l: any, r: any): string
+local record Joined
+    function __concat(self, other: any): string
         return "joined"
     end
-}
-local withMeta: any = setmetatable({}, mt)
-show("concatMeta", a .. withMeta, "joined")
+end
+local withMeta: any = Joined()
+show("concatMeta", withMeta .. a, "joined")
 print(table.concat(out, "\n"))

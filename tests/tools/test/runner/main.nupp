@@ -30,17 +30,17 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically io.net
 @requires-dynamically nupp.compiler.project.fingerprint
 ]]
-if rawget(_G, "jit") ~= nil then
+if _G["jit"] ~= nil then
     -- LuaJIT's stamped host has worker states; the native core has none,
     -- and runs its suites in its own state as the VM does.
-    rawset(_G, "__NUPP_TEST_WORKER_HOST", true)
+    _G["__NUPP_TEST_WORKER_HOST"] = true
 end
 -- A process worker is this same program started again, on either host: its
 -- modules are stamped into it, and a bare `luajit tests/run.lua` has none of
 -- them beside a project's empty build directory.
 -- The LuaJIT host names itself in __NUPP_EXECUTABLE; the VM in arg[0].
-const program = tostring(rawget(_G, "__NUPP_EXECUTABLE") or io.cli.args[0])
-rawset(_G, "__NUPP_TEST_RUNNER_COMMAND", "'" .. program:gsub("'", "'\\''") .. "'")
+const program = tostring(_G["__NUPP_EXECUTABLE"] or io.cli.args[0])
+_G["__NUPP_TEST_RUNNER_COMMAND"] = "'" .. program:gsub("'", "'\\''") .. "'"
 io.cli.args[0] = "tests/run.lua"
 
 -- The runner is loaded as a file, so its dependency is invisible to the module
@@ -72,7 +72,7 @@ const carriedprocess = io.popen
 -- requires them when it uses them, which keeps them out of the runner's image.
 -- The native core is such a host too: it carries no module it was not built
 -- with, and it has neither an image loader nor LuaJIT's `jit`.
-if not rawget(_G, "__nupp_load_image") and rawget(_G, "jit") ~= nil then
+if not _G["__nupp_load_image"] and _G["jit"] ~= nil then
     local load: function(string): any = require
     load("nupp.io.tls")
     load("nupp.io.http")

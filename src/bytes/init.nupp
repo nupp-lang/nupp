@@ -74,6 +74,7 @@ The `deflateraw` options key configures the `deflate-raw` format.
 module bytes
 
 const {type Buffer as StorageBuffer, type BufferWriteLease as WriteLease} = require("nupp.io.internal.bytes")
+local metatable = require("nupp.internal.metatable")
 
 --- An exclusive prepared region of a buffer. Its span may be written, then the
 --- lease is committed with the number of bytes that actually landed. Dropping a
@@ -108,7 +109,7 @@ export type BufferWriteLease = WriteLease
 export type Buffer = StorageBuffer
 
 --- @internal
-export const Buffer = setmetatable({}, {
+export const Buffer = metatable.set({}, {
     __index = function(self: table, key: string): any
         local member = (require("nupp.io.internal.bytes").Buffer as any)[key]
         rawset(self, key, member)

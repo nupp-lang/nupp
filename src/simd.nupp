@@ -44,6 +44,7 @@ const {type Span, type WriteSpan} = require("nupp.mem.span")
 const storageWitnesses = require("nupp.array")
 const {type Scalar as StorageWitness} = require("nupp.array")
 local scalarCapabilities = require("nupp.runtime.provider.scalarvectors")
+local metatable = require("nupp.internal.metatable")
 
 ----------------------------------------------------------------------------
 -- Vectors as ordinary Lua
@@ -75,7 +76,7 @@ local function lanesOf(value: any): integer?
     if type(value) ~= "table" then
         return nil
     end
-    local mt = getmetatable(value)
+    local mt = metatable.get(value)
     if mt == LANES_VECTOR or mt == LANES_MASK then
         return (value as {[string]: any}).n as integer
     end
@@ -113,7 +114,7 @@ local function vectorOf(element: string, n: integer, lanes: {[integer]: any}): a
     value.n = n
     value.element = element
 
-    return setmetatable(value as any, LANES_VECTOR as any)
+    return metatable.set(value as any, LANES_VECTOR as any)
 end
 
 --- An N-lane mask over `lanes`, carrying the element of the species it
@@ -123,7 +124,7 @@ local function maskOf(element: string, n: integer, lanes: {[integer]: any}): any
     value.n = n
     value.element = element
 
-    return setmetatable(value as any, LANES_MASK as any)
+    return metatable.set(value as any, LANES_MASK as any)
 end
 
 --- The lanes of an N-lane form copied into a fresh table.

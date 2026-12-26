@@ -96,7 +96,7 @@ export function reader(bytes: string): Reader
 end
 
 export function identity(field: core.WireField): Field
-    if getmetatable(field) ~= Field then
+    if not (field is Field) then
         error("not a binary field identity", 2)
     end
     return field as Field

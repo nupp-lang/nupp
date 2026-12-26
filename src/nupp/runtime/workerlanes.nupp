@@ -27,6 +27,7 @@ local hostcalls = require("nupp.runtime.hostcalls")
 local admittedCode = require("nupp.runtime.coderecipe")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
+local metatable = require("nupp.internal.metatable")
 
 -- Messages cross as counted bytes, so they carry any byte, NUL included: a
 -- string goes as a span over its own bytes, and what comes back is copied
@@ -258,7 +259,7 @@ local outlines: {[string]: Outline} = {}
 
 -- The closures outlines made here, which a worker request names by how they
 -- were made.
-local descriptions = setmetatable({}, {__mode = "k"}) as {[any]: Description}
+local descriptions = metatable.weak("k") as {[any]: Description}
 
 local function outlineKey(moduleName: string, member: string): string
     return moduleName .. "\0" .. member

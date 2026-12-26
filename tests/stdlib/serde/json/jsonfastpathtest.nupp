@@ -166,7 +166,7 @@ function M.keepsDefaultsAndNullsInListsOfRecords(): nil
     )
     test(json.encode(pages, Page(items = {})) == "{\"items\":[],\"next\":null,\"size\":7,\"label\":\"none\"}")
     local full = json.decode(pages, "{\"items\":[{\"id\":1,\"name\":\"a\",\"active\":true}],\"next\":\"t\"}")
-    test(getmetatable(full) == Page and getmetatable(full.items[1]) == Small)
+    test(full is Page and full.items[1] is Small)
     test(full.items[1].id == 1 and full.next == "t" and full.size == 7 and full.label == "none")
     local empty = json.decode(pages, "{\"items\":[],\"next\":null}")
     test(#empty.items == 0 and empty.next == nil and empty.size == 7 and empty.label == "none")

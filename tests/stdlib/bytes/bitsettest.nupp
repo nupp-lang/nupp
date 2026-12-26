@@ -7,6 +7,7 @@
 -- particular internals.
 local loader: any = require
 
+local legacy: any = require("tests.helpers.legacymetatables")
 local check = require("assert")
 local bitset: any = loader("bytes")
 local WORD_BITS = 32
@@ -37,7 +38,7 @@ local Oracle: any = {}
 Oracle.__index = Oracle
 
 local function oracle()
-    return setmetatable({bits = {}}, Oracle)
+    return legacy.set({bits = {}}, Oracle)
 end
 
 function Oracle:set(index: any)
