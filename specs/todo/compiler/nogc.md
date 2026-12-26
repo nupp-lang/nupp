@@ -112,6 +112,8 @@ goes:
 - **Every other call is code 0.** Boxed calls, `pcall`, a coroutine's start, and
   calls through a function value or an interface behave as they do today.
 
+Only the `CALLT` handler and what it calls decode `d`.
+
 **No signature changes.** `ENTER`, `parameterClass`, `resultClass` and
 `guestreload.sameConvention` stay as they are. A hot reload may change whether a
 body builds a fresh result without changing how it is called.
@@ -140,7 +142,8 @@ both values stacks go back to empty.
 
 `NEW.RESULT a b c d` takes the operands of `NEW.GC`. It reads the frame's result
 storage, then does what `NEW.FRAME`, `NEW.REGION` or `NEW.GC` does. It can
-collect, so it is a safepoint. Collections' backing stores grow the same way,
+collect, so its opcode family is declared as allocating and it is a safepoint.
+Collections' backing stores grow the same way,
 into the storage their collection is in.
 
 The lowering uses it for an allocation that leaves the body only by being
