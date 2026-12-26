@@ -706,9 +706,10 @@ export function install(c: state.Checker): Ops
             )
         )
         local envelope, evaluationFailure = providerMemo[memoKey], nil
-        local persistent = c.env and c.env.openTypeFunctionStore and c.env.openTypeFunctionStore(c.env) or nil
-        if not envelope and persistent then
-            local cached = persistent.get(memoKey)
+        local persistent: any = nil
+        if not envelope then
+            local cached: any
+            persistent, cached = c.storedEvaluation(memoKey)
             if type(cached) == "table"
                 and cached.provider == "derive"
                 and cached.schema == 1
