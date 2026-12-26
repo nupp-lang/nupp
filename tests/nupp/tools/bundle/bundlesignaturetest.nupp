@@ -1,0 +1,59 @@
+-- Stamping a payload onto a Mach-O stub (nupp.tools.build.package) replaces
+-- the stub's signature with a layout the next signer can sign.
+local test = require("assert")
+local packaging = require("nupp.tools.build.package")
+local M = {}
+
+-- `value` as `width` little-endian bytes.
+local function little(value: integer, width: integer): string
+    local bytes: {string} = {}
+    local rest = value
+    for index = 1, width do
+        bytes[index] = string.char(rest % 256)
+        rest = rest // 256
+    end
+
+    return table.concat(bytes)
+end
+
+-- base-passes: moved from `bundlesignaturetest.lua`, with this suite's helpers.
+function M.machOPackagingReplacesTheStubSignatureWithASignableLayout(): nil
+    local header = "\207\250\237\254" .. little(
+        0x0100000c,
+        4
+    ) .. little(0, 4) .. little(2, 4) .. little(2, 4) .. little(88, 4) .. little(0, 4) .. little(0, 4)
+    local linkedit = little(
+        0x19,
+        4
+    ) .. little(
+        72,
+        4
+    ) .. "__LINKEDIT" .. (
+        "\0"
+    ):rep(
+        6
+    ) .. little(
+        0x1000,
+        8
+    ) .. little(
+        0x1000,
+        8
+    ) .. little(120, 8) .. little(8, 8) .. little(1, 4) .. little(1, 4) .. little(0, 4) .. little(0, 4)
+    local signature = little(0x1d, 4) .. little(16, 4) .. little(120, 4) .. little(8, 4)
+    local stamped, problem = packaging.stampBinary(
+        header .. linkedit .. signature .. "SIGNHERE",
+        "return true\n",
+        0,
+        true
+    )
+    if stamped == nil then
+        error("the stub does not stamp: " .. tostring(problem))
+    end
+    local bytes = tostring(stamped)
+    test.eq(bytes:sub(-48, -41), "NUPPLOAD", "the unsigned trailer ends the stamped file")
+    test.eq(bytes:sub(17, 20), little(1, 4), "the old signature load command is removed")
+    test.eq(bytes:sub(21, 24), little(72, 4), "the load-command byte count is updated")
+    test.eq(bytes:sub(81, 88), little(#bytes - 120, 8), "__LINKEDIT covers the payload and trailer for the next signer")
+end
+
+return M

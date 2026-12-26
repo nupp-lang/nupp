@@ -1,0 +1,779 @@
+-- The typed bytecode contract's scalar opcodes
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes): a case
+-- for each declaration of the control, arithmetic, compare and convert
+-- families (src/nupp/runtime/typed/handlers), each a program the lowering
+-- writes that opcode for and the answer it gives. They are pending until the
+-- lowering writes typed opcodes for every program (`interp-conformance-run`).
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local INTERPRETER = {pending = "core-interpreter"}
+
+-- Raises unless `source` answers `expected` and its lowering holds `op`.
+local function lowersTo(op: string, source: string, expected: any): nil
+    test.eq(conformance.run(source), expected)
+    test((conformance.opcodes(source)[op] or 0) > 0, source .. " lowers to " .. op)
+end
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "ENTER a typed function enters with its integer and float windows",
+    function(): nil
+        lowersTo("ENTER", [[
+local function same(a: i64): i64
+    return a
+end
+return same(7)
+]], 7)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "MOV.I an integer accumulator moves between integer slots",
+    function(): nil
+        lowersTo(
+            "MOV.I",
+            [[
+local function sum(n: i64): i64
+    local total: i64 = 0
+    for i = 1, n do
+        total = total + i
+    end
+    return total
+end
+return sum(10)
+]],
+            55
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "MOV.F a float accumulator moves between float slots",
+    function(): nil
+        lowersTo(
+            "MOV.F",
+            [[
+local function halves(n: i64): f64
+    local total: f64 = 0.0
+    for _ = 1, n do
+        total = total + 0.5
+    end
+    return total
+end
+return halves(4)
+]],
+            2.0
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "MOV.V a value is copied between value slots",
+    function(): nil
+        lowersTo(
+            "MOV.V",
+            [[
+local function pick(a: string, b: string, second: boolean): string
+    local chosen = a
+    if second then
+        chosen = b
+    end
+    return chosen
+end
+return pick("x", "y", true)
+]],
+            "y"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "KINT a small integer constant is one instruction",
+    function(): nil
+        lowersTo("KINT", [[
+local function more(a: i64): i64
+    return a + 41
+end
+return more(1)
+]], 42)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "KI64 a wide integer constant carries its 64 bits",
+    function(): nil
+        lowersTo(
+            "KI64",
+            [[
+local function wide(a: i64): i64
+    return a + 81985529216486895
+end
+return wide(1)
+]],
+            81985529216486896
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "KF64 a float constant carries its bits",
+    function(): nil
+        lowersTo("KF64", [[
+local function scaled(a: f64): f64
+    return a * 1.5
+end
+return scaled(2.0)
+]], 3.0)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JMP an unconditional jump closes a loop",
+    function(): nil
+        lowersTo(
+            "JMP",
+            [[
+local function count(n: i64): i64
+    local seen: i64 = 0
+    while seen < n do
+        seen = seen + 1
+    end
+    return seen
+end
+return count(3)
+]],
+            3
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "ADD.I64 integer addition traps on overflow",
+    function(): nil
+        lowersTo("ADD.I64", [[
+local function add(a: i64, b: i64): i64
+    return a + b
+end
+return add(40, 2)
+]], 42)
+        conformance.traps(
+            [[
+local function add(a: i64, b: i64): i64
+    return a + b
+end
+return add(9223372036854775807, 1)
+]],
+            "integer overflow"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "SUB.I64 integer subtraction traps on overflow",
+    function(): nil
+        lowersTo("SUB.I64", [[
+local function sub(a: i64, b: i64): i64
+    return a - b
+end
+return sub(44, 2)
+]], 42)
+        conformance.traps(
+            [[
+local function sub(a: i64, b: i64): i64
+    return a - b
+end
+return sub(-9223372036854775807 - 1, 1)
+]],
+            "integer overflow"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "MUL.I64 integer multiplication traps on overflow",
+    function(): nil
+        lowersTo("MUL.I64", [[
+local function mul(a: i64, b: i64): i64
+    return a * b
+end
+return mul(6, 7)
+]], 42)
+        conformance.traps(
+            [[
+local function mul(a: i64, b: i64): i64
+    return a * b
+end
+return mul(4611686018427387904, 2)
+]],
+            "integer overflow"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "MOD.I64 an integer remainder takes the divisor's sign and traps on zero",
+    function(): nil
+        lowersTo("MOD.I64", [[
+local function mod(a: i64, b: i64): i64
+    return a % b
+end
+return mod(-7, 3)
+]], 2)
+        conformance.traps([[
+local function mod(a: i64, b: i64): i64
+    return a % b
+end
+return mod(7, 0)
+]])
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "IDIV.I64 integer floor division rounds down and traps on zero",
+    function(): nil
+        lowersTo("IDIV.I64", [[
+local function idiv(a: i64, b: i64): i64
+    return a // b
+end
+return idiv(-7, 2)
+]], -4)
+        conformance.traps([[
+local function idiv(a: i64, b: i64): i64
+    return a // b
+end
+return idiv(7, 0)
+]])
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "NEG.I64 integer negation traps on the least integer",
+    function(): nil
+        lowersTo("NEG.I64", [[
+local function neg(a: i64): i64
+    return -a
+end
+return neg(42)
+]], -42)
+        conformance.traps(
+            [[
+local function neg(a: i64): i64
+    return -a
+end
+return neg(-9223372036854775807 - 1)
+]],
+            "integer overflow"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "ADD.F64 float addition is IEEE addition",
+    function(): nil
+        lowersTo("ADD.F64", [[
+local function add(a: f64, b: f64): f64
+    return a + b
+end
+return add(0.5, 0.25)
+]], 0.75)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "SUB.F64 float subtraction is IEEE subtraction",
+    function(): nil
+        lowersTo("SUB.F64", [[
+local function sub(a: f64, b: f64): f64
+    return a - b
+end
+return sub(0.5, 0.25)
+]], 0.25)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "MUL.F64 float multiplication is IEEE multiplication",
+    function(): nil
+        lowersTo("MUL.F64", [[
+local function mul(a: f64, b: f64): f64
+    return a * b
+end
+return mul(0.5, 0.25)
+]], 0.125)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "DIV.F64 float division is IEEE division",
+    function(): nil
+        lowersTo(
+            "DIV.F64",
+            [[
+local function div(a: f64, b: f64): f64
+    return a / b
+end
+return div(1.0, 0.0)
+]],
+            math.huge
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "NEG.F64 float negation flips the sign",
+    function(): nil
+        lowersTo("NEG.F64", [[
+local function neg(a: f64): f64
+    return -a
+end
+return neg(0.5)
+]], -0.5)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "BOX.I a typed integer is boxed where an untyped operation reads it",
+    function(): nil
+        lowersTo("BOX.I", [[
+local function text(a: i64): string
+    return tostring(a + 1)
+end
+return text(41)
+]], "42")
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "BOX.F a typed float is boxed where an untyped operation reads it",
+    function(): nil
+        lowersTo(
+            "BOX.F",
+            [[
+local function text(a: f64): string
+    return tostring(a * 2.0)
+end
+return text(0.25)
+]],
+            "0.5"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "UNBOX.I a call's integer result is unboxed where it lands",
+    function(): nil
+        lowersTo(
+            "UNBOX.I",
+            [[
+local function three(): i64
+    return 3
+end
+local function four(): i64
+    return three() + 1
+end
+return four()
+]],
+            4
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "UNBOX.F a call's float result is unboxed where it lands",
+    function(): nil
+        lowersTo(
+            "UNBOX.F",
+            [[
+local function half(): f64
+    return 0.5
+end
+local function more(): f64
+    return half() + 1.0
+end
+return more()
+]],
+            1.5
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "I2F an integer operand of float arithmetic is converted once",
+    function(): nil
+        lowersTo("I2F", [[
+local function mix(a: i64, b: f64): f64
+    return a + b
+end
+return mix(1, 0.5)
+]], 1.5)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JLT.I64 an integer `<` test branches as one instruction",
+    function(): nil
+        lowersTo(
+            "JLT.I64",
+            [[
+local function test(a: i64, b: i64): i64
+    if a < b then
+        return 1
+    end
+    return 2
+end
+return test(3, 4)
+]],
+            1
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JLT.F64 a float `<` test branches as one instruction",
+    function(): nil
+        lowersTo(
+            "JLT.F64",
+            [[
+local function test(a: f64, b: f64): i64
+    if a < b then
+        return 1
+    end
+    return 2
+end
+return test(0.5, 0.75)
+]],
+            1
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JLE.I64 an integer `<=` test branches as one instruction",
+    function(): nil
+        lowersTo(
+            "JLE.I64",
+            [[
+local function test(a: i64, b: i64): i64
+    if a <= b then
+        return 1
+    end
+    return 2
+end
+return test(3, 4)
+]],
+            1
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JLE.F64 a float `<=` test branches as one instruction",
+    function(): nil
+        lowersTo(
+            "JLE.F64",
+            [[
+local function test(a: f64, b: f64): i64
+    if a <= b then
+        return 1
+    end
+    return 2
+end
+return test(0.5, 0.75)
+]],
+            1
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JEQ.I64 an integer `==` test branches as one instruction",
+    function(): nil
+        lowersTo(
+            "JEQ.I64",
+            [[
+local function test(a: i64, b: i64): i64
+    if a == b then
+        return 1
+    end
+    return 2
+end
+return test(3, 4)
+]],
+            2
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JEQ.F64 a float `==` test branches as one instruction",
+    function(): nil
+        lowersTo(
+            "JEQ.F64",
+            [[
+local function test(a: f64, b: f64): i64
+    if a == b then
+        return 1
+    end
+    return 2
+end
+return test(0.5, 0.75)
+]],
+            2
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JNE.I64 an integer `~=` test branches as one instruction",
+    function(): nil
+        lowersTo(
+            "JNE.I64",
+            [[
+local function test(a: i64, b: i64): i64
+    if a ~= b then
+        return 1
+    end
+    return 2
+end
+return test(3, 4)
+]],
+            1
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "JNE.F64 a float `~=` test branches as one instruction",
+    function(): nil
+        lowersTo(
+            "JNE.F64",
+            [[
+local function test(a: f64, b: f64): i64
+    if a ~= b then
+        return 1
+    end
+    return 2
+end
+return test(0.5, 0.75)
+]],
+            1
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "LT.I64 an integer `<` gives a Boolean value",
+    function(): nil
+        lowersTo("LT.I64", [[
+local function test(a: i64, b: i64): boolean
+    return a < b
+end
+return test(3, 4)
+]], true)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "LT.F64 a float `<` gives a Boolean value",
+    function(): nil
+        lowersTo(
+            "LT.F64",
+            [[
+local function test(a: f64, b: f64): boolean
+    return a < b
+end
+return test(0.5, 0.75)
+]],
+            true
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "LE.I64 an integer `<=` gives a Boolean value",
+    function(): nil
+        lowersTo("LE.I64", [[
+local function test(a: i64, b: i64): boolean
+    return a <= b
+end
+return test(3, 4)
+]], true)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "LE.F64 a float `<=` gives a Boolean value",
+    function(): nil
+        lowersTo(
+            "LE.F64",
+            [[
+local function test(a: f64, b: f64): boolean
+    return a <= b
+end
+return test(0.5, 0.75)
+]],
+            true
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "EQ.I64 an integer `==` gives a Boolean value",
+    function(): nil
+        lowersTo("EQ.I64", [[
+local function test(a: i64, b: i64): boolean
+    return a == b
+end
+return test(3, 4)
+]], false)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "EQ.F64 a float `==` gives a Boolean value",
+    function(): nil
+        lowersTo(
+            "EQ.F64",
+            [[
+local function test(a: f64, b: f64): boolean
+    return a == b
+end
+return test(0.5, 0.75)
+]],
+            false
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "WADD.I64 a numeric loop's checked step wraps rather than traps",
+    function(): nil
+        lowersTo(
+            "WADD.I64",
+            [[
+local function last(n: i64): i64
+    local seen: i64 = 0
+    for i = 9223372036854775806, n do
+        seen = i
+    end
+    return seen
+end
+return last(9223372036854775807)
+]],
+            9223372036854775807
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case("typed-bytecode#typed-opcodes", "SADD.I64 is declared beside the trapping and wrapping sums", function(): nil
+    -- No source operation lowers to it until the explicit saturating
+    -- operations of the language core's Arithmetic and conversion
+    -- section have a surface, so the declaration is what the case holds.
+    conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "SADD.I64")
+    conformance.holds("src/nupp/runtime/typed/handlers/arith.nupp", "export function saddI64")
+end)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "POPCNT.I32 a 32-bit population count counts the bits set",
+    function(): nil
+        lowersTo(
+            "POPCNT.I32",
+            [[
+local function bits(x: uint32): integer
+    return math.u32.popcount(x)
+end
+return bits(math.u32.wrap(0xF0F0))
+]],
+            8
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case("typed-bytecode#typed-opcodes", "POPCNT.I64 counts all 64 bits beside the 32-bit form", function(): nil
+    -- No source operation counts a 64-bit integer's bits until the language
+    -- core gives one a surface, so the declaration is what the case holds.
+    conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", "POPCNT.I64")
+    conformance.holds("src/nupp/runtime/typed/handlers/arith.nupp", "export function popcntI64")
+end)
+
+return conformance.suite()

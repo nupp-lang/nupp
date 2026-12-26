@@ -24,29 +24,44 @@ for name in pairs(declared) do
     assert(expected[name] ~= nil, "missing header layout " .. name)
 end
 print("GPU ABI: all " .. layoutCount .. " layouts match pinned headers")
-local suite = dofile("tests/stdlib/io/gpu/gpudevicetest.lua")
-local names = {}
-for name, body in pairs(suite) do
-    if type(body) == "function" then
-        names[#names + 1] = name
-    end
-end
-assert(
-    #names > 0 and type(suite.adapterComputeRoundTripWhenAvailable) == "function",
-    "GPU conformance cases are missing"
-)
-table.sort(names)
-local failures = 0
-for _, name in ipairs(names) do
-    local ok, message = pcall(suite[name])
-    print((ok and "PASS " or "FAIL ") .. name .. (ok and "" or ": " .. tostring(message)))
-    if not ok then
+-- The cases are the GPU device suites, run by the test runner as any suite is:
+-- fresh, so no passing result from an earlier run answers for this adapter,
+-- with NUPP_REQUIRE_GPU making a missing adapter a failure rather than a skip.
+-- Each suite's afterAll fails when a compute-only run loaded the render
+-- bindings.
+local SUITES = {"gpudevicetest", "gpuspirvtest"}
+local command = "sh bin/nupp test --fresh --json --no-color --jobs=1 " .. table.concat(SUITES, " ")
+local pipe = assert(io.popen(command, "r"))
+local output = pipe:read("*a")
+local exited, _, status = pipe:close()
+local decoded, report = pcall(json.decode, output)
+report = decoded and report or nil
+assert(type(report) == "table" and type(report.tests) == "table", "the GPU suites wrote no report")
+local ran, failures = {}, 0
+for _, case in ipairs(report.tests) do
+    local passed = case.status == "passed"
+    ran[case.suite .. "/" .. case.name] = passed
+    local failure = case.failure and case.failure.message or case.status
+    print(
+        (
+            passed and "PASS " or "FAIL "
+        ) .. case.suite .. "." .. case.name .. (passed and "" or ": " .. tostring(failure))
+    )
+    if not passed then
         failures = failures + 1
     end
 end
-assert(failures == 0, tostring(failures) .. " GPU conformance failures")
 assert(
-    package.loaded["nupp.runtime.provider.wgpurender"] == nil,
-    "compute-only GPU conformance loaded the render bindings"
+    #report.tests > 0 and ran["gpudevicetest/adapterComputeRoundTripWhenAvailable"] ~= nil,
+    "GPU conformance cases are missing"
 )
-print("GPU conformance: " .. #names .. " passed")
+for _, suite in ipairs(SUITES) do
+    local found = false
+    for name in pairs(ran) do
+        found = found or name:sub(1, #suite + 1) == suite .. "/"
+    end
+    assert(found, "GPU conformance suite " .. suite .. " ran no case")
+end
+assert(failures == 0, tostring(failures) .. " GPU conformance failures")
+assert(exited and status == 0, "the GPU suites exited with status " .. tostring(status))
+print("GPU conformance: " .. #report.tests .. " passed")

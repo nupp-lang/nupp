@@ -206,7 +206,7 @@ resolve nothing there of their own.
   Run the build contract suite again. Not needed: it moves
   `contracts/build/projecttest.lua` out of a directory the runner skips,
   and core-dev carries that suite as
-  `tests/compiler/project/contracts/compilation/projecttest.lua`, which the
+  `tests/compiler/project/contracts/compilation/projecttest.nupp`, which the
   runner finds.
 - [`d3aa6fb1b`](https://github.com/nupp-lang/nupp/commit/d3aa6fb1b2ddca72a0c70d5e000b5fc08951042b)
   Require self-contained inputs for independent resource lifetimes. Its
@@ -314,7 +314,7 @@ there of their own. The parts of
 and
 [`9f234f819`](https://github.com/nupp-lang/nupp/commit/9f234f819b983672b43a495afbe5060a77cdae06)
 in `src/nupp/compiler/syntax/cst.nupp`, main's Lua generator and
-`tests/compiler/interop/cdeftest.lua` are recorded under logical native
+`tests/compiler/interop/cdeftest.nupp` are recorded under logical native
 libraries: `d3afb9f40` carries the `cst.CdefFunc` fields, and the generator
 and `cdeftest` parts are not needed.
 [`e839d52c0`](https://github.com/nupp-lang/nupp/commit/e839d52c0ff7169f5964e8040f8f2252ad89a36a)

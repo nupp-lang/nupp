@@ -1,0 +1,74 @@
+-- Interface defaults and record methods that read the running program's
+-- globals reclaim their closure temporaries.
+local test = require("assert")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local checker: any = loader("helpers.fragment")
+local environment: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local ROOT: string = loader("helpers.paths").root
+const METHODS = 96
+local M = {}
+
+local function verify(kind: string, value: any): nil
+    for index = 1, METHODS do
+        local label, integral, fractional, marker = value["value" .. index](value)
+        test.eq(label, "after")
+        test.eq(integral, 11 + index)
+        test.eq(fractional, 2.5 + index)
+        test.eq(marker, kind .. " environment")
+    end
+end
+
+local function source(kind: string): string
+    local lines: {
+        string
+    } = {
+        "local label: string = \"before\"",
+        "local integral: integer = 1",
+        "local fractional: number = 0.5",
+        "local " .. kind .. " Defaults",
+    }
+    for index = 1, METHODS do
+        lines[#lines + 1] = ("function value%d(self): (string, integer, number, any)"):format(index)
+        lines[#lines + 1] = ("return label, integral + %d, fractional + %d, _G[\"marker\"]"):format(index, index)
+        lines[#lines + 1] = "end"
+    end
+    lines[#lines + 1] = "end"
+    if kind == "interface" then
+        lines[#lines + 1] = "local record Instance is Defaults end"
+    end
+    lines[#lines + 1] = "label = \"after\"; integral = 11; fractional = 2.5"
+    lines[#lines + 1] = kind == "interface" and "return Instance()" or "return Defaults()"
+
+    return table.concat(lines, "\n")
+end
+
+local function execute(kind: string): nil
+    local name = "vmdefaultmethodtest." .. kind
+    local path = ROOT .. "/tests/" .. name .. ".nupp"
+    local result: any = parser.parse(source(kind), path)
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
+    local diagnostics: any = checker.check(result, path, environment.new(ROOT), {moduleName = name, strict = false})
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    -- The core loads a fragment's chunk in the running program's globals,
+    -- so the marker is one of those while its methods run.
+    local globals: any = _G
+    local previous: any = rawget(globals, "marker")
+    rawset(globals, "marker", kind .. " environment")
+    local ok, problem = pcall(function(): nil
+        verify(kind, program.run(result, name, path))
+    end)
+    rawset(globals, "marker", previous)
+    test.truthy(ok, tostring(problem))
+end
+
+function M.environmentAwareInterfaceDefaultsReclaimClosureTemporaries(): nil
+    execute("interface")
+end
+
+function M.environmentAwareRecordMethodsReclaimClosureTemporaries(): nil
+    execute("record")
+end
+
+return M

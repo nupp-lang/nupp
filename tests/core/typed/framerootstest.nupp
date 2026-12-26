@@ -1,0 +1,153 @@
+-- A frame's roots at a safepoint, read from its frame layout table
+-- (nupp.core.bytecode.roots): a collection during a frame holding a slot of
+-- every reference kind keeps exactly what the live ones reach, by the walk
+-- each kind's storage class gives it.
+local test = require("assert")
+
+-- The format is internal to the `nupp` namespace, so the suite reaches it by
+-- name when it runs.
+local loader: any = require
+local layout: any = loader("nupp.core.bytecode.layout")
+local roots: any = loader("nupp.core.bytecode.roots")
+
+local M = {}
+
+-- What `f` raises, or "" when it returns.
+local function refusal(f: function(): any): string
+    local ok, problem = pcall(f)
+    if ok then
+        return ""
+    end
+
+    return tostring(problem)
+end
+
+-- The frame: a slot of every reference kind, a second collected one that is
+-- dead at the first safepoint, and an integer. The table goes through its
+-- image words, as the loader reads it.
+local function frameTable(): any
+    local words: {integer} = {}
+    layout.encode(
+        {
+            kinds = {"ref.gc", "ref.frame", "ref.region", "ref.owned", "box", "ref.gc", "raw"},
+            structs = {},
+            safepoints = {{position = 4, live = {0, 1, 2, 3, 4}}, {position = 9, live = {0, 1, 2, 3, 4, 5}}},
+            cleanups = {{slot = 3, kind = "affine"}},
+            suspends = false
+        },
+        words
+    )
+    local table, after = layout.decode(words, 1)
+    test.eq(after, #words + 1)
+
+    return table
+end
+
+-- Objects by name, each of a storage class with its reference words and raw
+-- words, as nupp.runtime.core.typedstorage lays them out. A raw word that
+-- happens to name an object is no reference.
+local function objects(): any
+    return {
+        kept = {class = "gc", refs = {"reached"}},
+        reached = {class = "gc", refs = {}},
+        local_ = {class = "frame", refs = {"fromFrame"}, raws = {"underRaw"}},
+        fromFrame = {class = "gc", refs = {}},
+        scope = {class = "region", refs = {"fromRegion"}},
+        fromRegion = {class = "gc", refs = {}},
+        handle = {class = "owned", refs = {}, raws = {"fromOwned"}},
+        fromOwned = {class = "gc", refs = {}},
+        boxed = {class = "gc", refs = {}},
+        dead = {class = "gc", refs = {}},
+        garbage = {class = "gc", refs = {"kept"}},
+        underRaw = {class = "gc", refs = {}}
+    }
+end
+
+local SLOTS = {[0] = "kept", [1] = "local_", [2] = "scope", [3] = "handle", [4] = "boxed", [5] = "dead"}
+
+-- Collects `heap` at the safepoint at `position` of the frame `slots` under the layout
+-- table `frame`: marks what its roots reach and frees every unmarked collected object.
+-- Frame, region and owned objects are never collected. Answers the names freed, sorted.
+local function collect(heap: any, frame: any, slots: any, position: integer): {string}
+    local marked: {[string]: boolean} = {}
+
+    local function mark(name: string?): nil
+        if name == nil or marked[name as string] then
+            return nil
+        end
+        local object = heap[name as string]
+        test(object.class == "gc", ("%s is reached as a collected object"):format(name as string))
+        marked[name as string] = true
+        for _, child in ipairs(object.refs) do
+            mark(child)
+        end
+    end
+
+    for _, root in ipairs(roots.at(frame, position)) do
+        local held = slots[root.slot]
+        if root.walk == roots.TRACE then
+            mark(held)
+        elseif root.walk == roots.SCAN then
+            test(heap[held].class ~= "gc", ("slot %d holds an object of its own class"):format(root.slot))
+            for _, child in ipairs(heap[held].refs) do
+                mark(child)
+            end
+        else
+            test.eq(root.walk, roots.SKIP)
+        end
+    end
+    local freed: {string} = {}
+    for name, object in pairs(heap) do
+        if object.class == "gc" and not marked[name] then
+            freed[#freed + 1] = name
+        end
+    end
+    for _, name in ipairs(freed) do
+        heap[name] = nil
+    end
+    table.sort(freed)
+
+    return freed
+end
+
+function M.eachKindIsWalkedByItsStorageClass(): nil
+    local walks = {}
+    for _, root in ipairs(roots.at(frameTable(), 4)) do
+        walks[#walks + 1] = ("%d %s %s"):format(root.slot, root.kind, root.walk)
+    end
+    test.eq(
+        table.concat(walks, ", "),
+        "0 ref.gc trace, 1 ref.frame scan, 2 ref.region scan, 3 ref.owned skip, 4 box trace"
+    )
+end
+
+function M.aCollectionKeepsWhatTheLiveSlotsReach(): nil
+    local heap = objects()
+    local freed = collect(heap, frameTable(), SLOTS, 4)
+    -- The owned object is untraced, the slot holding `dead` is not read
+    -- again, and a raw word is no reference.
+    test.eq(table.concat(freed, " "), "dead fromOwned garbage underRaw")
+    for _, name in ipairs({"kept", "reached", "fromFrame", "fromRegion", "boxed", "local_", "scope", "handle"}) do
+        test(heap[name] ~= nil, name .. " survives the collection")
+    end
+end
+
+function M.aSlotLiveAtTheSafepointKeepsItsObject(): nil
+    local heap = objects()
+    local freed = collect(heap, frameTable(), SLOTS, 9)
+    test.eq(table.concat(freed, " "), "fromOwned garbage underRaw")
+    test(heap.dead ~= nil, "the slot live at the second safepoint keeps its object")
+end
+
+function M.nothingCollectsAwayFromASafepoint(): nil
+    local problem = refusal(function(): any
+        return roots.at(frameTable(), 5)
+    end)
+    test(problem:find("no safepoint at 5", 1, true) ~= nil, problem)
+    problem = refusal(function(): any
+        return roots.walk("raw")
+    end)
+    test(problem:find("a raw slot is not a reference", 1, true) ~= nil, problem)
+end
+
+return M

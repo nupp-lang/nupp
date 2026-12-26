@@ -1,0 +1,191 @@
+-- The compiler checks' own machinery, in process: the budget a check's command
+-- keeps, the runner's verdict on what it did, and how a check file becomes a CI
+-- leg. A stand-in clock and journal take the place of the real ones, so nothing
+-- here waits or starts a process.
+local test = require("assert")
+local budget = require("tests.compiler.checks.budget")
+
+local M = {}
+
+local function runner(): any
+    return dofile(".github/scripts/run-compiler-check.lua")
+end
+
+local function classifier(): any
+    return dofile(".github/scripts/classify-changes.lua")
+end
+
+--- A budget on a clock that moves `step` milliseconds each time it is read,
+--- and the journal lines it writes.
+local function stepped(step: number): ...any
+    local now = 0
+    local lines: {string} = {}
+    local check = budget.new(
+        function(): number
+            local reading = now
+            now = now + step
+            return reading
+        end,
+        0,
+        function(event: string, name: string): nil
+            lines[#lines + 1] = event .. "\t" .. name
+        end
+    )
+
+    return check, lines
+end
+
+function M.aCheckStopsStartingCasesAtItsDeadline(): nil
+    local check, lines = stepped(budget.STOP / 2.5)
+    local ran = 0
+    for _, name in ipairs({"one", "two", "three", "four"}) do
+        budget.plan(check, name)
+    end
+    for _, name in ipairs({"one", "two", "three", "four"}) do
+        budget.run(check, name, function(): nil
+            ran = ran + 1
+        end)
+    end
+    test.eq(ran, 3)
+    test.eq(check.completed, 3)
+    test.eq(table.concat(check.notReached, ","), "four")
+    test.eq(lines[#lines], "unreached\tfour")
+    test.eq(lines[5], "started\tone")
+    test.eq(lines[6], "passed\tone")
+end
+
+function M.aFailingCaseIsJournaledAndRaised(): nil
+    local check, lines = stepped(1)
+    local ok, failure = (pcall as any)(budget.run, check, "broken", function(): nil
+        error("the case broke", 0)
+    end)
+    test(not ok, "a failing case must raise")
+    test.eq(failure, "the case broke")
+    test.eq(check.completed, 0)
+    test.eq(lines[#lines], "failed\tbroken")
+end
+
+local CHECK = {name = "example", floor = 2}
+
+local function journal(...: any): string
+    return table.concat({...}, "\n") .. "\n"
+end
+
+function M.theRunnerPassesACheckAtItsFloor(): nil
+    local passed, lines = runner().verdict(
+        CHECK,
+        journal("planned\ta", "planned\tb", "started\ta", "passed\ta", "started\tb", "passed\tb", "exit\t0"),
+        12000
+    )
+    test(passed, table.concat(lines, "\n"))
+    test.eq(lines[1], "example: 2 cases completed in 12.0 s (floor 2)")
+    test.eq(#lines, 1)
+end
+
+function M.theRunnerFailsBelowTheFloorAndListsWhatWasNotReached(): nil
+    local passed, lines = runner().verdict(
+        CHECK,
+        journal("planned\ta", "planned\tb", "planned\tc", "started\ta", "passed\ta", "unreached\tb", "exit\t0"),
+        50000
+    )
+    test(not passed, "one case is below a floor of two")
+    local text = table.concat(lines, "\n")
+    test(text:find("not reached: b\nnot reached: c", 1, true), text)
+    test(text:find("1 cases completed, below the floor of 2", 1, true), text)
+end
+
+function M.theRunnerFailsAKilledFailedOrOverlongCommand(): nil
+    local done = {"started\ta", "passed\ta", "started\tb", "passed\tb"}
+    for _, case in ipairs({
+        {status = "exit\t137", elapsed = 60000, problem = "killed at 60 s"},
+        {status = "exit\t1", elapsed = 1000, problem = "exited with status 1"},
+        {status = "exit\t0", elapsed = 60001, problem = "took more than 60 s"},
+        {status = "planned\tz", elapsed = 1000, problem = "reported no exit status"},
+    }) do
+        local passed, lines = runner().verdict(
+            CHECK,
+            table.concat(done, "\n") .. "\n" .. case.status .. "\n",
+            case.elapsed
+        )
+        local text = table.concat(lines, "\n")
+        test(not passed, text)
+        test(text:find(case.problem, 1, true), text)
+    end
+    local _, lines = runner().verdict(CHECK, journal("started\ta", "failed\ta", "exit\t1"), 1000)
+    test(table.concat(lines, "\n"):find("failed: a", 1, true))
+end
+
+local EXAMPLE = [[
+{"about": "an example", "command": ["sh", "bin/nupp", "run", "example.nupp"], "floor": 3, "paths": ["src/example/"]}
+]]
+
+local function checks(): ...any
+    local ci = classifier()
+    return ci, ci.compilerChecks(
+        {
+            "tests/compiler/checks/example.json",
+            "tests/compiler/checks/README.md"
+        },
+        function(path: string): string
+            test.eq(path, "tests/compiler/checks/example.json")
+            return EXAMPLE
+        end
+    )
+end
+
+function M.aCheckIsALegOfItsOwnByAddingItsFileAlone(): nil
+    local ci: any, inventory: any = checks()
+    test.eq(#inventory, 1)
+    test.eq(inventory[1].name, "example")
+    test.eq(inventory[1].floor, 3)
+    for _, path in ipairs({
+        "tests/compiler/checks/example.json",
+        "src/example/source.nupp",
+        "tests/compiler/checks/budget.nupp",
+        ".github/scripts/run-compiler-check.lua",
+        "some/place/nobody/described.txt",
+    }) do
+        local selection = ci.classify({path}, nil, inventory)
+        test(selection.jobs["compiler-checks"], path .. " should select the example check")
+        test.eq(table.concat(selection.checks, ","), "example")
+    end
+    test(ci.classify({}, nil, inventory).jobs["compiler-checks"], "a full run runs every check")
+    for _, path in ipairs({
+        "docs/README.md",
+        "src/nupp/compiler/check/callexpr.nupp",
+        "tests/compiler/checks/other.json"
+    }) do
+        local selection = ci.classify({path}, nil, inventory)
+        test(not selection.jobs["compiler-checks"], path .. " should not select the example check")
+        test.eq(#selection.checks, 0)
+    end
+    test(not ci.classify({"nupp.lua"}, nil, {}).jobs["compiler-checks"], "no check file means no legs")
+end
+
+function M.aPullRequestRunsItsChecksAndATrunkPushLeavesThemToTheQueue(): nil
+    local ci: any, inventory: any = checks()
+    local selection = ci.forPullRequest(ci.classify({"src/example/source.nupp"}, nil, inventory), false, false, false)
+    test(selection.jobs["compiler-checks"], "a pull request must run a selected check")
+    ci.forQueueCovered(selection)
+    test(not selection.jobs["compiler-checks"], "a queue-covered push need not repeat a check")
+end
+
+function M.aCheckFileSaysWhatSelectsIt(): nil
+    local ci = classifier()
+    for _, case in ipairs({
+        {text = [[{"command": ["x"], "floor": 1, "paths": ["a"]}]], problem = "does not say what it checks"},
+        {text = [[{"about": "a", "command": [], "floor": 1, "paths": ["a"]}]], problem = "has no command"},
+        {text = [[{"about": "a", "command": ["x"], "floor": 0, "paths": ["a"]}]], problem = "has no floor"},
+        {text = [[{"about": "a", "command": ["x"], "floor": 1, "paths": []}]], problem = "names no path"},
+    }) do
+        local ok, failure = (pcall as any)(ci.compilerCheck, "broken", case.text)
+        test(not ok, case.problem)
+        test(tostring(failure):find(case.problem, 1, true), tostring(failure))
+    end
+    local file = assert(io.open("tests/compiler/checks/fmtfuzz.json", "rb"))
+    local fmtfuzz = ci.compilerCheck("fmtfuzz", file:read("*a"))
+    file:close()
+    test.eq(fmtfuzz.command[#fmtfuzz.command], "tests/compiler/checks/fmtfuzz.nupp")
+end
+
+return M

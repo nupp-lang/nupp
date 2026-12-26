@@ -1,0 +1,51 @@
+-- The native catalog's backends (nupp.compiler.native): a facade needs its
+-- catalog backend, and asking for one infers no optional alternative.
+local test = require("assert")
+local native = require("nupp.compiler.native")
+local surface = require("nupp.compiler.standardsurface")
+local M = {}
+
+-- base-passes: moved from `compilerbackendtest.lua`, with this suite's helpers.
+function M.compressionFacadeRequiresItsCatalogBackend(): nil
+    local feature = native.feature("native.compression")
+    if feature == nil then
+        error("native.compression is a catalog feature")
+    end
+    local facades = feature.facades or {}
+    test.eq(#facades, 1)
+    test.eq(facades[1], "nupp.compression")
+    local runtimeModule = feature.runtimeModule
+    if runtimeModule == nil then
+        error("native.compression names its runtime module")
+    end
+    test.eq(native.backend("nupp.compression"), runtimeModule)
+    test.eq(native.forModule(runtimeModule), "native.compression")
+end
+
+-- base-passes: moved from `compilerbackendtest.lua`, with this suite's helpers.
+function M.backendPrerequisiteDoesNotChangeImportEffects(): nil
+    test.eq(native.forModule("nupp.compression"), nil)
+    local classified: any = surface.classify("nupp.compression")
+    test.eq(classified.kind, "common")
+    test.eq(native.forModuleMember("bytes", "compress"), "native.compression")
+    test.eq(next(native.expand({})), nil)
+    local effects = native.expand({["native.compression"] = true})
+    test(effects["runtime.native"] == true, "compression needs the native runtime")
+    test(effects["runtime.spanview"] == true, "and span views")
+    test(effects["stdlib.io"] == true, "and the io library")
+end
+
+-- base-passes: moved from `compilerbackendtest.lua`, with this suite's helpers.
+function M.backendQueryDoesNotInferOptionalAlternatives(): nil
+    for _, facade in ipairs({
+        "nupp.runtime.bindings.clock",
+        "nupp.runtime.standardio",
+        "nupp.digest.checksum",
+        "nupp.compression.contracts",
+        "unregistered.facade",
+    }) do
+        test.eq(native.backend(facade), nil, facade .. " infers no backend")
+    end
+end
+
+return M

@@ -309,14 +309,14 @@ graph TD
   - [x] `incr-timing` Report queries in `nupp check --json` (R7)
     - `timing.queries` gives reran and reused counts by kind and `timing.slowest` the slowest queries by kind and key, `--schema` describes both, and `timing.compiledModules` counts modules with any query that reran.
 - [ ] `incr-flat` Flatten the front half's data (**PHASE**)
-  - [ ] `incr-intern` Intern through sharded pools (R4)
+  - [x] `incr-intern` Intern through sharded pools (R4)
     - Strings, symbols, paths and effect paths intern into pools sharded by hash, an in-process test interns from several workers at once, and no interned ID appears in any written cache or image.
-  - [ ] `incr-tokens` Lex into parallel token arrays (R4)
+  - [x] `incr-tokens` Lex into parallel token arrays (R4)
     - The lexer writes kind and start offset arrays with trivia tokens, and reprinting every `.nupp` file in the repository from its tokens gives its bytes back.
-  - [ ] `incr-syntax` Parse into postorder syntax arrays (R4, R6)
+  - [x] `incr-syntax` Parse into postorder syntax arrays (R4, R6)
     - Productions are declared under `src/nupp/compiler/syntax/productions/`, the generator writes the node builders and accessors, and the formatter, the language server and the checker read syntax only through the accessors, which may answer from the record tree until `incr-delete-record-syntax`.
     - `nupp fmt` over the repository is byte-identical before and after, and the phase PR records bytes per syntax node for the compiler's own sources before and after.
-  - [ ] `incr-types` Intern types into flat arrays (R4)
+  - [x] `incr-types` Intern types into flat arrays (R4)
     - Every type has a 32-bit ID that two types share exactly when they are the same type, across tables and runs; type equality across tables is an ID comparison; structural conformance is cached by the pair of type IDs; and the checker's suites pass.
 - [ ] `incr-declarations` Check one declaration at a time (**PHASE**)
   - [ ] `incr-signatures` Build parse, declarations and signature queries (R2)

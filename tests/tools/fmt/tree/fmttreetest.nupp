@@ -1,0 +1,70 @@
+-- This repository's own sources are formatted.
+--
+-- The claim the corpus cannot make. `tests/tools/fmt/corpus` says what the formatter
+-- does with the inputs it was given; this says that what it does is what is checked in,
+-- which is the only version of the claim that stops the tree drifting away from the
+-- formatter again while every suite stays green.
+--
+-- Through the command rather than the module, because that is what makes it cheap
+-- enough to keep: `nupp fmt` stores each file's verdict, so an unchanged tree is
+-- answered in about the time it takes to start, where formatting all of it in this
+-- process costs a minute and a half and would be the longest thing in the run. The
+-- store is content-keyed and never load-bearing, so a stale or missing entry costs one
+-- slow run and changes no answer.
+--
+-- In parts, because a cold run is that minute and a half and the runner can only
+-- spread a suite across shards case by case. One case asking about the whole tree was
+-- the floor of the whole test run whenever the formatter changed; four cases each ask
+-- about their quarter and can run at once. Every file is in exactly one part.
+local test = require("assert")
+local loader: any = require
+local envMod: any = loader("nupp.compiler.project.env")
+local incli: any = loader("helpers.incli")
+
+local HERE = tostring(loader("helpers.paths").absoluteTests)
+-- The parent named outright rather than `HERE .. "/.."`, which lists nothing: the
+-- source listing takes the include roots as spelled, and a path with a `..` in the
+-- middle of it does not match what is under them.
+local ROOT = HERE:match("^(.*)/[^/]+$") or error("tests directory has no parent")
+const PARTS = 4
+
+--- The project's sources, as `nupp fmt` with nothing named would find them.
+---
+--- Asked of the compiler rather than of `find`, so a part cannot quietly stop covering
+--- a directory this suite has not heard of.
+local sources: {string}? = nil
+
+local function sourceFiles(): {string}
+    if sources == nil then
+        local listed: {string} = envMod.listSourceFiles(envMod.new(ROOT))
+        table.sort(listed)
+        test(#listed > 100, ("the project has %d source files, which is too few to be the whole tree"):format(#listed))
+        sources = listed
+    end
+
+    return sources as {string}
+end
+
+local function checkPart(part: integer): nil
+    local files = sourceFiles()
+    local argv: {string} = {"fmt", "--check"}
+    for index = part, #files, PARTS do
+        argv[#argv + 1] = files[index]
+    end
+    test(#argv > 2, "a part with no files in it is a part that proves nothing")
+    -- One store per part, named for the part rather than for whatever shard it landed
+    -- in, so a run reuses what the last run worked out however the two were packed.
+    local cache = ("%s/build/.nupp-test-cache/fmt-%d"):format(ROOT, part)
+    local status, _, _, out = incli.run(argv, {cwd = ROOT, env = {NUPP_CACHE_DIR = cache}})
+    test.eq(status, 0, ("this tree is not formatted; run `nupp fmt --write`:\n%s"):format(tostring(out)))
+end
+
+local M: {[string]: function(): nil} = {}
+
+for part = 1, PARTS do
+    M["everySourceIsFormattedPart" .. part] = function(): nil
+        checkPart(part)
+    end
+end
+
+return M

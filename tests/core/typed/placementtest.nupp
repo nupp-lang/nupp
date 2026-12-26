@@ -1,0 +1,191 @@
+-- The storage class each allocation site takes, and the proof that admitted
+-- it (nupp.compiler.placement): a site for each class, checked against the
+-- reason its proof gives and the reasons each class before it refused.
+local test = require("assert")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it
+-- by name when it runs.
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local env: any = loader("nupp.compiler.project.env")
+local analysis: any = loader("nupp.compiler.analysis")
+local placement: any = loader("nupp.compiler.placement")
+
+local M = {}
+
+-- One environment for every case: building one checks the prelude.
+local shared: any = nil
+
+-- The name of the record or struct type `t` names, under any wrapper.
+local function nameOf(t: any): string
+    while t.name == nil and t.inner ~= nil do
+        t = t.inner
+    end
+
+    return t.name
+end
+
+-- The proof of every site in `source`, by the name its type is spelled with.
+local function proofs(source: string): {[string]: any}
+    shared = shared or env.new(".")
+    local result = parser.parse(source, "test.nupp")
+    test.eq(#result.errors, 0, "the source parses")
+    check.check(result, "test.nupp", shared, {})
+    local queries = analysis.queries(result.analysis)
+    test(queries ~= nil, "the check ran the analysis")
+    local out: {[string]: any} = {}
+    for _, site in ipairs(placement.sites(result.root)) do
+        out[nameOf(site.call.inferredType)] = placement.decide(queries, site)
+    end
+
+    return out
+end
+
+-- Raises unless `proof` took `class` for `reason`, after each class before it
+-- refused, the refusals named in `refusals` for the reasons given there.
+local function took(proof: any, class: string, reason: string, refusals: {[string]: string}): nil
+    test.eq(proof.class, class)
+    test.eq(proof.reason, reason)
+    test.eq(proof.opcode, placement.OPCODES[class])
+    local position = 0
+    for index, name in ipairs(placement.CLASSES) do
+        if name == class then
+            position = index
+        end
+    end
+    test.eq(#proof.refused, position - 1, "every class before it refused")
+    for index, refusal in ipairs(proof.refused) do
+        test.eq(refusal.class, placement.CLASSES[index])
+        local expected = refusals[refusal.class]
+        if expected ~= nil then
+            test.eq(refusal.reason, expected, refusal.class)
+        end
+    end
+end
+
+-- A struct, never allocated; a record only read through its fields and lent
+-- to a callee that keeps nothing, which lives in its frame; an affine record
+-- returned to its caller, which owns it; and a record stored into a module
+-- table, which is collected.
+local SITES = [[
+local struct Point
+    x: integer
+    y: integer
+end
+local record Counter
+    count: integer
+end
+local record Node
+    value: integer
+end
+local record File
+    id: integer
+
+    constructor(self, id: integer): affine(File, File.close)
+        self.id = id
+    end
+
+    function close(takes self): nil
+    end
+end
+local kept: {Node} = {}
+
+local function bump(counter: Counter): nil
+    counter.count = counter.count + 1
+end
+
+local function run(): integer
+    local point = Point(x = 1, y = 2)
+    local counter = Counter(count = point.x)
+    bump(counter)
+    return counter.count
+end
+
+local function open(id: integer): File
+    local file = File(id)
+    return file
+end
+
+local function keep(value: integer): nil
+    local node = Node(value = value)
+    kept[#kept + 1] = node
+end
+
+return {run = run, open = open, keep = keep}
+]]
+
+function M.eachClassIsTakenByTheProofThatAdmitsIt(): nil
+    local found = proofs(SITES)
+    took(found.Point, "unboxed", "a struct is never allocated", {})
+    took(found.Counter, "frame", "it stays in its body", {unboxed = "it is not a struct"})
+    took(found.File, "owned", "it is affine and leaves its body only by being returned", {
+        frame = "it is returned",
+        region = "no region scope is named around it"
+    })
+    took(found.Node, "gc", "no class above admits it", {
+        frame = "it is used as a value",
+        region = "no region scope is named around it",
+        owned = "it is not affine",
+        shared = "a site never allocates shared storage"
+    })
+end
+
+function M.aCalleeThatKeepsItsArgumentRefusesTheFrame(): nil
+    local found = proofs(
+        [[
+local record Node
+    value: integer
+end
+local kept: {Node} = {}
+local function hold(node: Node): nil
+    kept[#kept + 1] = node
+end
+local function run(): integer
+    local node = Node(value = 1)
+    hold(node)
+    return node.value
+end
+return run
+]]
+    )
+    test.eq(found.Node.class, "gc")
+    test.eq(found.Node.refused[2].reason, "the callee keeps its parameter node")
+end
+
+function M.aNestedFunctionThatNamesItRefusesTheFrame(): nil
+    local found = proofs(
+        [[
+local record Node
+    value: integer
+end
+local function run(): function(): integer
+    local node = Node(value = 1)
+    return function(): integer
+        return node.value
+    end
+end
+return run
+]]
+    )
+    test.eq(found.Node.class, "gc")
+    test.eq(found.Node.refused[2].reason, "a nested function names it")
+end
+
+function M.aConstructionNoLocalBindsIsCollected(): nil
+    local found = proofs(
+        [[
+local record Node
+    value: integer
+end
+local function make(): Node
+    return Node(value = 1)
+end
+return make
+]]
+    )
+    test.eq(found.Node.class, "gc")
+    test.eq(found.Node.refused[2].reason, "it is not bound by a local")
+end
+
+return M

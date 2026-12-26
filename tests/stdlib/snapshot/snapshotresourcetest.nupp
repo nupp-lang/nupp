@@ -1,0 +1,99 @@
+-- Tracked resources in a snapshot: captured once however often they are
+-- reached, restored in order, and discarded in reverse when a restore or the
+-- candidate fails.
+local test = require("assert")
+local loader: any = require
+local snapshot: any = loader("nupp.snapshot")
+local M = {}
+
+-- Options naming one `game.counter` resource kind with these hooks.
+local function counter(hooks: any): any
+    hooks.kind = "game.counter"
+
+    return {resources = {hooks}}
+end
+
+-- base-passes: moved from `snapshotresourcetest.lua`, with this suite's helpers.
+function M.resourcesRestoreOnceWithAliasesAndCycles(): nil
+    local calls = 0
+    local options = counter({
+        capture = function(resource: any): string
+            calls += 1
+
+            return tostring(resource.count)
+        end,
+        restore = function(resource: any, descriptor: any): nil
+            resource.count = tonumber(descriptor)
+        end,
+    })
+    local value: any = {count = 42}
+    snapshot.track(value, "game.counter")
+    local root: any = {value, value}
+    rawset(root, "self", root)
+    local bytes = snapshot.save(root, options)
+    test.eq(calls, 1)
+    local copy: any = snapshot.load(bytes, options)
+    test.truthy(rawequal(copy.self, copy) and rawequal(copy[1], copy[2]))
+    test.truthy(not rawequal(copy[1], value))
+    test.eq(copy[1].count, 42)
+    test.falsy(pcall(snapshot.loadData, bytes))
+    test.falsy(pcall(snapshot.saveData, value))
+    snapshot.untrack(value)
+    test.eq(snapshot.loadData(snapshot.saveData(value)).count, 42)
+end
+
+-- base-passes: moved from `snapshotresourcetest.lua`, with this suite's helpers.
+function M.restoreFailureDiscardsStagedResourcesInReverse(): nil
+    local discarded: {string} = {}
+    local options = counter({
+        capture = function(resource: any): any
+            return resource.id
+        end,
+        restore = function(resource: any, descriptor: any): nil
+            resource.id = descriptor
+            if descriptor == "second" then
+                error("restore failed")
+            end
+        end,
+        discard = function(resource: any): nil
+            discarded[#discarded + 1] = resource.id
+        end,
+    })
+    local first: any, second: any = {id = "first"}, {id = "second"}
+    snapshot.track(first, "game.counter")
+    snapshot.track(second, "game.counter")
+    local encoded = snapshot.save({first, second}, options)
+    local success, problem = pcall(snapshot.load, encoded, options)
+    test.falsy(success)
+    test.contains(tostring(problem), "restore failed")
+    test.eq(table.concat(discarded, ","), "second,first")
+end
+
+-- base-passes: moved from `snapshotresourcetest.lua`, with this suite's helpers.
+function M.rejectedCandidateDiscardsItsResource(): nil
+    local released = false
+    local options = counter({
+        capture = function(): string
+            return "42"
+        end,
+        restore = function(resource: any, descriptor: any): nil
+            resource.count = tonumber(descriptor)
+        end,
+        discard = function(resource: any): nil
+            released = resource.count == 42
+        end,
+    })
+    local value: any = {}
+    snapshot.track(value, "game.counter")
+    local bytes = snapshot.save(value, options)
+    test.falsy(pcall(snapshot.load, bytes))
+    options.validate = function(): nil
+        error("candidate rejected")
+    end
+    local success, problem = pcall(snapshot.load, bytes, options)
+    test.falsy(success)
+    test.contains(tostring(problem), "candidate rejected")
+    test.truthy(released)
+end
+
+return M

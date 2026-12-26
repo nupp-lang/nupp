@@ -1,0 +1,45 @@
+--[[
+What the GPU device suites share: a device or a skip, and the checks every
+case makes of a provider's answers. NUPP_REQUIRE_GPU turns a missing adapter
+from a skip into a failure, which is how the GPU conformance jobs run them.
+]]
+module tests.stdlib.io.gpu.gpusupport
+
+local loader: any = require
+local assertions: any = loader("assert")
+local device: any = loader("nupp.runtime.provider.gpudevice")
+
+--- Fails unless `body` raises a failure whose message contains `message`.
+export function fails(body: any, message: string): nil
+    local ok: any, problem: any = (pcall as any)(body)
+    assert(not ok, "expected a failure containing " .. message)
+    local text = type(problem) == "table" and problem.message or tostring(problem)
+    assert(text:find(message, 1, true), text)
+end
+
+--- A device, or a skip when the machine has none and none is required.
+export function open(): any
+    local context: any, problem: any = device.open()
+    if context == nil then
+        assert(os.getenv("NUPP_REQUIRE_GPU") == nil, "required GPU adapter is unavailable: " .. tostring(problem))
+        assertions.suite.skip("no GPU adapter: " .. tostring(problem))
+    end
+
+    return context
+end
+
+--- `value`, failing when the provider answered a problem instead.
+export function check(value: any, problem: any): any
+    assert(problem == nil, problem)
+    return value
+end
+
+--- Fails when a compute-only conformance run loaded the render bindings.
+export function computeOnly(): nil
+    if os.getenv("NUPP_REQUIRE_GPU") ~= nil then
+        assert(
+            package.loaded["nupp.runtime.provider.wgpurender"] == nil,
+            "compute-only GPU conformance loaded the render bindings"
+        )
+    end
+end

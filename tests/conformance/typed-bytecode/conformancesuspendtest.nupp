@@ -1,0 +1,194 @@
+-- The typed bytecode contract's suspension opcodes
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#suspension): a case
+-- for each declaration of the suspension family
+-- (src/nupp/runtime/typed/handlers/suspend.nupp), a typed frame its
+-- coroutine's resumer, a task's scheduler and a task's driver resume, and
+-- ones a snapshot writes out and restores with their integer and vector slots
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#canonical-suspended-frame).
+-- No source lowers to them yet, so each case runs its instructions as a typed
+-- function's body (conformance.runCode).
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+-- The snapshot cases checkpoint the coroutine through `nupp.vm.snapshot`,
+-- which a program compiled while the suite runs reaches through its
+-- environment as any module, rather than through the host's own calls,
+-- which only a module built with the core calls.
+
+-- Yields its argument, then yields the pack it is resumed with, then
+-- returns its argument. A function's arguments start at value slot 1, after
+-- the function in slot 0, as a thread's first frame has them. The carrier
+-- answers an integer, so only slot 1 may be returned: a value of another
+-- kind fails the return's check.
+const YIELDS_ITS_ARGUMENT: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 2, 1}, {"YIELD.V", 3, 2}, {"Ret", 1}}
+
+-- Calls `body` only on the main thread, where nothing can be suspended: a
+-- runner that ran the case on another thread would be suspended with it.
+const ON_THE_MAIN_THREAD = [[
+local _, main = coroutine.running()
+if not main then
+    return "not on the main thread"
+end
+return body(1)
+]]
+
+conformance.case(
+    "typed-bytecode#suspension",
+    "YIELD.V yields a value to its resumer and takes what it is resumed with",
+    function(): nil
+        local answer: any = conformance.runCode(
+            YIELDS_ITS_ARGUMENT,
+            [[
+local co = coroutine.create(body)
+local _, first = coroutine.resume(co, 7)
+local resumed, second = coroutine.resume(co, 5, 6)
+local finished, returned = coroutine.resume(co)
+return {
+    first = first as int64,
+    resumed = resumed as boolean,
+    second = second as {int64},
+    finished = finished as boolean,
+    returned = returned as int64,
+    status = coroutine.status(co)
+}
+]]
+        )
+        test.eq(answer.first, 7)
+        test(answer.resumed, "the second resume runs it")
+        test.eq(answer.second[1], 5)
+        test.eq(answer.second[2], 6)
+        test(answer.finished, "the third resume returns from it")
+        test.eq(answer.returned, 7)
+        test.eq(answer.status, "dead")
+    end
+)
+
+conformance.case("typed-bytecode#suspension", "YIELD.V outside a coroutine is a guest error", function(): nil
+    local ok, failure = pcall(conformance.runCode, YIELDS_ITS_ARGUMENT, ON_THE_MAIN_THREAD)
+    test(not ok, "the yield returns")
+    test(tostring(failure):find("attempt to yield from outside a coroutine", 1, true) ~= nil, tostring(failure))
+end)
+
+conformance.case("typed-bytecode#suspension", "YIELD.V in a task gives up its turn to the next task", function(): nil
+    -- The yielding task answers its argument once its scheduler runs it again,
+    -- after the task queued behind it.
+    local code: {{any}} = {{"ENTER", 0, 0, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+    test.eq(
+        conformance.runCode(
+            code,
+            [[
+local order: {string} = {}
+-- Seven, which the compiler cannot know, so the call stays a call to the
+-- typed body rather than the answer it folds to.
+local seven = #tostring(os.time()) > 0 and 7 or 0
+local scope = coroutine.scope()
+local yielding = scope:spawn(|| -> do
+    local answer = body(seven)
+    order[#order + 1] = "yielding"
+    return answer
+end)
+local other = scope:spawn(|| -> do
+    order[#order + 1] = "other"
+    return 0
+end)
+local answer = yielding:await()
+other:await()
+return tostring(answer) .. " " .. table.concat(order, " ")
+]]
+        ),
+        "7 other yielding"
+    )
+end)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a suspended typed frame keeps its integer slots through a snapshot",
+    function(): nil
+        -- 40 sits in an integer slot across the yield, and is yielded once
+        -- the restored copy runs.
+        local code: {
+            {any}
+        } = {{"ENTER", 1, 0, 0}, {"KINT", 0, 40}, {"YIELD.V", 2, 1}, {"BOX.I", 1, 0}, {"YIELD.V", 2, 1}, {"Ret", 1}}
+        test.eq(
+            conformance.runCode(
+                code,
+                [[
+const snapshots = require("nupp.vm.snapshot")
+local co = coroutine.create(body)
+local ok, sent = coroutine.resume(co, 7)
+assert(ok and sent == 7 and coroutine.status(co) == "suspended")
+local restored = snapshots.loadThread(snapshots.saveThread(co))
+assert(restored ~= co and coroutine.status(restored) == "suspended")
+local resumed, answer = coroutine.resume(restored)
+assert(resumed, answer)
+return answer as int64
+]]
+            ),
+            40
+        )
+    end
+)
+
+conformance.case(
+    "typed-bytecode#canonical-suspended-frame",
+    "a suspended typed frame keeps its vector slots through a snapshot",
+    function(): nil
+        -- 40 and 2 sit in the lanes of vector slot 0 across the yield, with
+        -- the integer slots cleared, and their difference is yielded once the
+        -- restored copy runs.
+        local code: {
+            {any}
+        } = {
+            {"ENTER", 2, 0, 1},
+            {"KINT", 0, 40},
+            {"KINT", 1, 2},
+            {"SPLAT.I64X2", 0, 0},
+            {"INSERT.I64X2", 0, 0, 1, 1},
+            {"KINT", 0, 0},
+            {"KINT", 1, 0},
+            {"YIELD.V", 2, 1},
+            {"LANE.I64X2", 0, 0, 0},
+            {"LANE.I64X2", 1, 0, 1},
+            {"SUB.I64", 0, 0, 1},
+            {"BOX.I", 1, 0},
+            {"YIELD.V", 2, 1},
+            {"Ret", 1}
+        }
+        test.eq(
+            conformance.runCode(
+                code,
+                [[
+const snapshots = require("nupp.vm.snapshot")
+local co = coroutine.create(body)
+local ok, sent = coroutine.resume(co, 7)
+assert(ok and sent == 7 and coroutine.status(co) == "suspended")
+local restored = snapshots.loadThread(snapshots.saveThread(co))
+local resumed, answer = coroutine.resume(restored)
+assert(resumed, answer)
+return answer as int64
+]]
+            ),
+            38
+        )
+    end
+)
+
+conformance.case("typed-bytecode#suspension", "AWAIT.V parks a task until its driver runs it again", function(): nil
+    -- The first run parks at the AWAIT; the second lands its value in the
+    -- AWAIT's slot, which the body answers.
+    test.eq(
+        conformance.runCode(
+            {{"ENTER", 0, 0, 0}, {"AWAIT.V", 1}, {"Ret", 1}},
+            [[
+const taskcalls = require("nupp.runtime.taskcalls")
+local task = taskcalls.new(body, {[0] = 1, 7})
+local parked = taskcalls.run(task, nil)
+local returned = taskcalls.run(task, 9)
+return tostring(parked[1]) .. " " .. tostring(returned[1]) .. " " .. tostring(returned[2])
+]]
+        ),
+        "3 1 9"
+    )
+end)
+
+return conformance.suite()

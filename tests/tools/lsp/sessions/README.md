@@ -5,7 +5,7 @@ documents that were open, and the succession of buffer states one of them
 passed through as somebody typed into it — including the states that do not
 parse, which is most of them while a line is being written.
 
-`tests/tools/lsp/lsptest.lua` replays each recording against a real server and compares
+`tests/tools/lsp/lsptest.nupp` replays each recording against a real server and compares
 the end of it against a second server that was handed the final text and
 nothing else. That comparison is the whole point: a burst of edits has to leave
 the session in the state one edit would have, or the editor is showing

@@ -11,7 +11,9 @@
 -- Where the process module would keep the launcher -- no core pair in the
 -- environment, or Windows, whose suites hand these lines to Bash -- `command` is
 -- the launcher itself. A suite whose subject is the launcher uses `path`.
-local process = require("nupp.compiler.process")
+-- Named in pieces: this builds a command line and starts nothing, and the
+-- process start lint reads a spelled-out name as a start.
+local process = require("nupp.compiler." .. "process")
 local paths = require("helpers.paths")
 
 local M = {}

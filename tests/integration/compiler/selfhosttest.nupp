@@ -1,0 +1,384 @@
+-- The type-system features the compiler needed in order to describe itself. Each of
+-- these came out of typing nupp.compiler.syntax.cst and nupp.compiler.syntax.lexer:
+-- what the CST and the token stream actually are could not be said without them.
+-- These are its records: private fields, nominals, identity, optional fields
+-- and maps.
+local testAssert = require("assert")
+local {diagsOf, run} = require("tests.helpers.selfhostcheck")
+
+local M = {}
+
+function M.privateRecordFieldsBelongToTheirCanonicalModule(): nil
+    local source = table.concat(
+        {
+            "local m = {}",
+            "record m.Secret<T>",
+            "   @private @readonly value: T",
+            "   @readonly label: string",
+            "end",
+            "function m.read<T>(secret: m.Secret<T>): T",
+            "   return secret.value",
+            "end",
+            "local secret = m.Secret(value = 7, label = \"seven\")",
+            "local value: number = m.read(secret)",
+            "print(value)",
+            "return m",
+        },
+        "\n"
+    )
+    testAssert.eq(diagsOf(source), "", "the declaring module reads and constructs private fields")
+end
+
+-- Hoisting a nominal also hoists the identity of its generic binders. Otherwise a
+-- reference to a later generic record sees the raw declaration and leaves `T` in its
+-- fields instead of substituting the concrete application.
+function M.forwardGenericNominalsPreserveTheirApplications(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local m = {}",
+                    "record m.Left<T>",
+                    "   @readonly right: m.Right<T>?",
+                    "end",
+                    "record m.Right<T>",
+                    "   @readonly left: m.Left<T>?",
+                    "   @readonly value: T",
+                    "end",
+                    "local right = m.Right(left = nil, value = 7)",
+                    "local left = m.Left(right = right)",
+                    "if left.right then",
+                    "   local value: integer = left.right.value",
+                    "   print(value)",
+                    "end",
+                    "return m",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "forward generic applications substitute both records"
+    )
+end
+
+function M.inlineMethodsPreserveExplicitReceiverModes(): nil
+    local declaration = table.concat(
+        {
+            "local record Box",
+            "   value: integer",
+            "   function mutate(exclusive self: Box): nil",
+            "      self.value = self.value + 1",
+            "   end",
+            "end",
+        },
+        "\n"
+    )
+    testAssert.eq(
+        diagsOf(
+            declaration .. table.concat(
+                {
+                    "",
+                    "local mutate: function(exclusive self: Box): nil = Box.mutate",
+                    "local box = Box(value = 1)",
+                    "mutate(box)",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "an inline method exports its exclusive receiver"
+    )
+    testAssert.eq(
+        diagsOf(declaration .. "\nlocal plain: function(self: Box): nil = Box.mutate\nprint(plain)"),
+        "NUPP2001",
+        "receiver ownership is part of the exported callable"
+    )
+end
+
+function M.privateIsAFieldModifierOnlyForRecords(): nil
+    testAssert.eq(diagsOf("local struct S\n   @private value: int32\nend"), "NUPP2209")
+    testAssert.eq(diagsOf("local interface I\n   @private value: int32\nend"), "NUPP2209")
+end
+
+-- A field whose type admits nil need not be there at all: an absent field
+-- reads as nil, which is what makes `missing: boolean?` optional.
+function M.aNilAdmittingFieldIsOptional(): nil
+    local shape = "local type Tok = {kind: string, missing: boolean?}\n"
+    testAssert.eq(diagsOf(shape .. "local t: Tok = {kind = \"name\"}"), "")
+    testAssert.eq(diagsOf(shape .. "local t: Tok = {kind = \"n\", missing = true}"), "")
+    -- a field that does not admit nil is still required
+    testAssert.eq(diagsOf("local type R = {kind: string, n: integer}\n" .. "local r: R = {kind = \"n\"}"), "NUPP2001")
+end
+
+-- A record that is also a sequence declares `{T}` among its fields. The CST
+-- needs this: a node's array part is the whole basis of the round trip.
+function M.aRecordCanHaveAnArrayPart(): nil
+    local decl = table.concat({"local record Node", "    {Node}", "    kind: string", "end",}, "\n")
+    testAssert.eq(
+        diagsOf(
+            decl .. "\n" .. table.concat(
+                {
+                    "local n = Node(kind = \"if\")",
+                    "n[1] = Node(kind = \"x\")",
+                    "n[#n + 1] = n[1]",
+                    "local k: string = n[1].kind",
+                    "for _, child in ipairs(n) do print(child.kind) end",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "index, length, append and ipairs all work"
+    )
+    -- and the element type is enforced
+    testAssert.eq(diagsOf(decl .. "\nlocal n = Node(kind = \"if\")\nn[1] = 5"), "NUPP2001")
+end
+
+-- `x is T` as a return type says the function answers whether its parameter
+-- is a T, which narrows the argument wherever the call is the condition.
+function M.aPredicateNarrowsItsArgument(): nil
+    local decl = table.concat(
+        {
+            "local record Tok",
+            "    kind: string",
+            "    text: string",
+            "end",
+            "local record Nd",
+            "    kind: string",
+            "end",
+            "local type Child = Nd | Tok",
+            "local function isTok(x: Child): x is Tok",
+            "    return x is Tok",
+            "end",
+        },
+        "\n"
+    )
+    testAssert.eq(
+        diagsOf(
+            decl .. "\n" .. table.concat(
+                {
+                    "local function textOf(c: Child): string",
+                    "    if isTok(c) then",
+                    "        return c.text",
+                    "    end",
+                    "    return c.kind",
+                },
+                "\n"
+            ) .. "\nend"
+        ),
+        "",
+        "narrowed both ways"
+    )
+    -- without the call there is no narrowing, and the field is not shared
+    testAssert.eq(diagsOf(decl .. "\nlocal function f(c: Child): string\n" .. "    return c.text\nend"), "NUPP2004")
+end
+
+-- Copying an integer into an inferred local keeps it an integer. Widening
+-- there made `integer` unusable: every offset lost it on the first copy.
+function M.anIntegerSurvivesAnInferredLocal(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {"local function f(pos: integer): integer", "    local start = pos", "    return start + 1", "end",},
+                "\n"
+            )
+        ),
+        ""
+    )
+    -- an integer *literal* still widens, so arithmetic on it stays open
+    testAssert.eq(diagsOf("local x = 1\nx = 1.5"), "")
+end
+
+function M.fixedWidthArithmeticWidensToAnInteger(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local unsigned: uint32 = 0",
+                    "local signed: int32 = 0",
+                    "local nextUnsigned: integer = unsigned + 1",
+                    "local nextSigned: integer = signed - 1",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+end
+
+-- A record's runtime table is its identity, so `is` compiles to a real test
+-- rather than failing for want of one.
+function M.recordIdentityCompiles(): nil
+    local hit, miss = run(
+        table.concat(
+            {
+                "local record R",
+                "    x: integer",
+                "end",
+                -- `any`, because a subject whose own type proves the answer is elided
+                -- rather than tested, and it is the test being checked here
+                "local v: any = R(x = 1)",
+                "local w: any = {x = 1}",
+                "return v is R, w is R",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(hit, true, "`is` on a record answers for an instance")
+    testAssert.eq(miss, false, "`is` on a record refuses a plain table")
+end
+
+-- A test the subject's own type already answers is not worth running, and an
+-- optional's nil is the only part of that answer its declaration leaves open.
+function M.aProvenIdentityIsNotTested(): nil
+    local proven, present, absent = run(
+        table.concat(
+            {
+                "local record R",
+                "    x: integer",
+                "end",
+                "local v = R(x = 1)",
+                "local maybe: R? = v",
+                "local none: R? = nil",
+                "return v is R, maybe is R, none is R",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(proven, true)
+    testAssert.eq(present, true)
+    testAssert.eq(absent, false, "the optional still answers for its nil")
+end
+
+-- A variable holds what was just written to it. Without this the common
+-- `if not x then x = f() end` leaves x nilable forever.
+function M.assignmentNarrowsToWhatWasWritten(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function f(m: {[string]: integer}, k: string): integer",
+                    "    local hit = m[k]",
+                    "    if not hit then",
+                    "        hit = 0",
+                    "        return hit + 1",
+                    "    end",
+                    "    return hit",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "hit is an integer once it has been written"
+    )
+end
+
+-- Truthiness of a field path is the same fact a plain name gives.
+function M.aFieldPathNarrowsOnTruthiness(): nil
+    local decl = "local record R\n    xs: {integer}?\nend\n"
+    testAssert.eq(
+        diagsOf(
+            decl .. table.concat(
+                {
+                    "local function f(r: R): integer",
+                    "    if r.xs and #r.xs > 0 then",
+                    "        return r.xs[1]",
+                    "    end",
+                    "    return 0",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        "",
+        "r.xs is not nil inside the guard"
+    )
+    testAssert.eq(
+        diagsOf(decl .. "local function f(r: R): integer\n" .. "    return r.xs[1]\nend"),
+        "NUPP2004",
+        "and nilable without it"
+    )
+end
+
+-- Indexing a union indexes every member, which is what makes the `xs or {}`
+-- default usable.
+function M.aUnionIsIndexable(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local function f(xs: {integer}?): number",
+                    "    local all = xs or {}",
+                    "    return all[1] + 0",
+                    "end",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+end
+
+-- A table written with string keys and one value type is a map of it.
+function M.aStringKeyedTableIsAMap(): nil
+    testAssert.eq(diagsOf("local m: {[string]: boolean} = {a = true, b = false}"), "")
+    testAssert.eq(
+        diagsOf("local m: {[string]: boolean} = {a = true, b = 2}"),
+        "NUPP2001",
+        "a value of the wrong type still fails"
+    )
+end
+
+-- `local T = require("m")` makes T.Name mean a type from m, rather than
+-- looking for a module actually called T.
+function M.aModuleAliasResolvesTypes(): nil
+    local src = table.concat(
+        {
+            "local L = require(\"nupp.compiler.syntax.lexer\")",
+            "local function kindOf(t: L.Token): string",
+            "    return t.kind",
+            "end",
+            "print(kindOf({kind = \"name\", text = \"x\", offset = 1, line = 1,"
+            .. " col = 1, trivia = L.arena(\"\"), triviaFirst = 1, triviaCount = 0}))",
+        },
+        "\n"
+    )
+    testAssert.eq(diagsOf(src), "")
+end
+
+-- Writing nil to a table entry is how Lua removes it, so a container takes
+-- nil whatever its element type says a present value holds. A record field
+-- is not that: it is declared, and removing it would leave the type
+-- describing something that is not there.
+function M.writingNilRemovesAContainerEntry(): nil
+    testAssert.eq(
+        diagsOf(
+            table.concat(
+                {
+                    "local xs: {integer} = {1, 2, 3}",
+                    "xs[3] = nil",
+                    "local m: {[string]: integer} = {}",
+                    "m[\"k\"] = nil",
+                },
+                "\n"
+            )
+        ),
+        ""
+    )
+    testAssert.eq(diagsOf("local xs: {integer} = {1}\nxs[1] = \"no\""), "NUPP2001", "a wrong type is still wrong")
+    testAssert.eq(
+        diagsOf(
+            table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", "r[\"x\"] = nil",}, "\n")
+        ),
+        "NUPP2004",
+        "a record is not bracket-indexable to begin with"
+    )
+    testAssert.eq(
+        diagsOf(table.concat({"local record R", "    x: integer", "end", "local r = R(x = 1)", "r.x = nil",}, "\n")),
+        "NUPP2001",
+        "and a declared field cannot be removed"
+    )
+end
+
+return M

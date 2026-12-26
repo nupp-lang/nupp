@@ -1,0 +1,289 @@
+module nupp.compiler.vm.typedrecords
+
+--[[
+Which record constructions of a graph the typed interpreter builds as typed
+objects (nupp.runtime.core.typedstorage), and how each of their field reads
+and writes lowers: `NEW.<CLASS>` in the class placement gave the site
+(nupp.compiler.vm.constructionsites), `STOREF.<WORD>.<CLASS>` and
+`LOADF.<WORD>` at the field's word offset, references first and raw words
+after them, as the field handlers lay an object out
+(nupp.runtime.typed.handlers.field).
+
+A typed object is not a table, and today's operations read a record as one,
+so a construction is built typed only when nothing but a field access ever
+sees it: every use of the value it made, or of a block parameter every edge
+into which passes that value, is a read or a write of one of the record's
+fields by name, or the `setmetatable` that gives a table its record's
+methods, which a typed object does without. A call, a return, a store of it
+anywhere, a comparison or any other operation keeps the table. So does a
+field the construction's own block does not write before anything reads the
+object, since a typed object's words start as zeros, which are no value,
+and an owned or unboxed placement, which the lowering does not write yet.
+]]
+
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const constructionsites = require("nupp.compiler.vm.constructionsites")
+
+--- An object the typed interpreter builds: the `NEW` opcode and class that
+--- place it, and its reference and raw word counts.
+export record Object
+    opcode: string
+    class: string
+    refs: integer
+    raws: integer
+    offsets: {[string]: integer}
+    words: {[string]: string}
+end
+
+--- What one operation of a graph becomes: `new` allocates the object,
+--- `store` and `load` write and read field `offset` as a `word`, and `skip`
+--- emits nothing.
+export record Access
+    kind: "new" | "store" | "load" | "skip"
+    object: Object
+    offset: integer
+    word: string
+end
+
+--- A graph's typed objects: by block id and operation index, what each
+--- operation that touches one becomes.
+export record Plan
+    count: integer
+    at: {[integer]: {[integer]: Access}}
+end
+
+-- The classes the lowering builds typed objects in.
+const LOWERED: {[string]: boolean} = {frame = true, region = true, gc = true}
+
+-- The object construction `made` lays out, or nil when its class is not
+-- one the lowering writes.
+local function layout(made: constructionsites.Construction): Object?
+    local proof = made.proof
+    if not LOWERED[proof.class] or proof.opcode == nil then
+        return nil
+    end
+    local offsets: {[string]: integer} = {}
+    local words: {[string]: string} = {}
+    local refs: integer = 0
+    for _, field in ipairs(made.fields) do
+        if field.kind == "V" then
+            offsets[field.name], refs = refs, refs + 1
+        end
+        words[field.name] = field.kind
+    end
+    local raws: integer = 0
+    for _, field in ipairs(made.fields) do
+        if field.kind ~= "V" then
+            offsets[field.name], raws = refs + raws, raws + 1
+        end
+    end
+
+    return Object(
+        opcode = proof.opcode as string,
+        class = proof.class,
+        refs = refs,
+        raws = raws,
+        offsets = offsets,
+        words = words
+    )
+end
+
+-- Each value terminator `term` reads outside its edges.
+local function termValues(term: any): {integer}
+    local out: {integer} = {}
+    for _, value in ipairs({term.value, term.spread, term.callee}) do
+        out[#out + 1] = value
+    end
+    for _, list in ipairs({term.values or {}, term.args or {}}) do
+        for _, value in ipairs(list) do
+            out[#out + 1] = value
+        end
+    end
+
+    return out
+end
+
+-- The values that hold what `value` made: it, and each block parameter every
+-- edge into which passes one of them. Nil when an edge passes one where
+-- another value also arrives, or into a call's result.
+local function aliasesOf(g: any, value: integer): {[integer]: boolean}?
+    local held: {[integer]: boolean} = {[value] = true}
+    local changed = true
+    while changed do
+        changed = false
+        for _, block in ipairs(g.blocks) do
+            for _, edge in ipairs(block.term.edges or {}) do
+                local params = g.blocks[edge.target].params
+                local offset = #params - #edge.args
+                for index, arg in ipairs(edge.args) do
+                    local param = params[index + offset]
+                    if held[arg] and not held[param] then
+                        held[param], changed = true, true
+                    end
+                end
+            end
+        end
+    end
+    for _, block in ipairs(g.blocks) do
+        for _, edge in ipairs(block.term.edges or {}) do
+            local params = g.blocks[edge.target].params
+            local offset = #params - #edge.args
+            for index, param in ipairs(params) do
+                if held[param] and (index <= offset or not held[edge.args[index - offset]]) then
+                    return nil
+                end
+            end
+        end
+    end
+
+    return held
+end
+
+-- What each operation touching the object `value` made at operation `at` of
+-- block `start` becomes, as `{block id, operation index, access}`; nil when
+-- anything but a field access sees it, or a field it reads may be unwritten.
+local function trace(
+    g: any,
+    value: integer,
+    object: Object,
+    start: any,
+    at: integer,
+    names: {[integer]: string},
+    setmetatable: integer,
+    immediates: {[string]: integer}
+): {{any}}?
+    local held = aliasesOf(g, value)
+    if held == nil then
+        return nil
+    end
+    local accesses: {{any}} = {{start.id, at, Access(kind = "new", object = object, offset = 0, word = "")}}
+    local skipped: {[integer]: boolean} = {}
+    local used: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for index, op in ipairs(block.op) do
+            local args = block.args[index]
+            local touches = false
+            for position = (immediates[op] or 0) + 1, #args do
+                used[args[position]] = true
+                touches = touches or held[args[position]] == true
+            end
+            if touches then
+                local field = names[args[2]]
+                local offset = field ~= nil and object.offsets[field as string] or nil
+                local word: string = field ~= nil and object.words[field as string] or ""
+                local access: Access? = nil
+                if op == "SetIdx" and held[args[1]] and offset ~= nil and not held[args[3]] then
+                    access = Access(kind = "store", object = object, offset = offset, word = word)
+                elseif op == "GetIdx" and held[args[1]] and offset ~= nil then
+                    access = Access(kind = "load", object = object, offset = offset, word = word)
+                elseif op == "LibCall" and corelibrary.split(args[1]) == setmetatable and #args == 3 then
+                    if held[args[3]] then
+                        return nil
+                    end
+                    access = Access(kind = "skip", object = object, offset = 0, word = "")
+                    skipped[block.dst[index] or 0] = true
+                end
+                if access == nil then
+                    return nil
+                end
+                accesses[#accesses + 1] = {block.id, index, access}
+            end
+        end
+        for _, read in ipairs(termValues(block.term)) do
+            if held[read] then
+                return nil
+            end
+            used[read] = true
+        end
+        for _, edge in ipairs(block.term.edges or {}) do
+            for _, arg in ipairs(edge.args) do
+                used[arg] = true
+            end
+        end
+    end
+    -- What `setmetatable` answers is the table it was given, which nothing
+    -- may read in place of the object.
+    for dst in pairs(skipped) do
+        if dst ~= 0 and used[dst] then
+            return nil
+        end
+    end
+    -- The construction's block writes every field before anything reads one.
+    local written: {[string]: boolean} = {}
+    local count: integer = 0
+    for index = at + 1, #start.op do
+        local args = start.args[index]
+        local op = start.op[index]
+        if op == "SetIdx" and held[args[1]] then
+            local field = names[args[2]] as string
+            if not written[field] then
+                written[field], count = true, count + 1
+            end
+        elseif op == "GetIdx" and held[args[1]] then
+            break
+        end
+    end
+    local fields: integer = 0
+    for _ in pairs(object.offsets) do
+        fields += 1
+    end
+    if count ~= fields then
+        return nil
+    end
+
+    return accesses
+end
+
+--- The plan for graph `g` given its constructions, `immediates` naming how
+--- many leading operands of each operation are not values.
+export function plan(
+    g: any,
+    constructions: {[integer]: constructionsites.Construction},
+    immediates: {[string]: integer}
+): Plan
+    local out = Plan(count = 0, at = {})
+    if next(constructions) == nil then
+        return out
+    end
+    local setmetatable = corelibrary.id("SETMETATABLE")
+    -- Each value's defining operation, and the string each string
+    -- constant's value holds.
+    local names: {[integer]: string} = {}
+    local where: {[integer]: {integer}} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local dst = block.dst[at]
+            if dst ~= nil and dst ~= 0 then
+                where[dst as integer] = {block.id, at}
+                if op == "K" then
+                    local constant = g.constants[(block.args[at][1] as integer) + 1]
+                    if constant ~= nil and constant.kind == "str" then
+                        names[dst as integer] = constant.value as string
+                    end
+                end
+            end
+        end
+    end
+
+    for value, made in pairs(constructions) do
+        local object = layout(made)
+        local site: {integer} = where[value] or {0, 0}
+        local start = g.blocks[site[1]]
+        if object ~= nil and start ~= nil and start.op[site[2]] == "NewTable" then
+            local accesses = trace(g, value, object, start, site[2], names, setmetatable, immediates)
+            if accesses ~= nil then
+                for _, access in ipairs(accesses) do
+                    local byBlock = out.at[access[1]]
+                    if byBlock == nil then
+                        byBlock = {}
+                        out.at[access[1]] = byBlock
+                    end
+                    byBlock[access[2]] = access[3]
+                end
+                out.count += 1
+            end
+        end
+    end
+
+    return out
+end

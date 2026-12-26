@@ -1,0 +1,72 @@
+module nupp.runtime.typed.handlers.lanes
+
+--[==[
+The lanes of a vector slot, which the vector families read. This file
+declares no instructions: the generator copies its functions into the typed
+step function beside the handlers.
+
+A float32 lane is computed in float64: a float64 sum, difference, product,
+quotient or square root of float32s rounds to the same float32 the float32
+operation gives, since float64 holds more than twice float32's precision.
+]==]
+
+const native = require("nupp.runtime.vm.intrinsics")
+
+--- The bytes of a vector slot.
+export const VECTOR_BYTES: int64 = 16
+
+--- The bits of the float64 a float32's `bits` hold, exactly: every float32
+--- is one. Bits rather than a float64, since a native leaf takes and returns
+--- only integers.
+export function widenFloat32(bits: uint64): uint64
+    local sign = (bits >> 31ULL) << 63ULL
+    local exponent = (bits >> 23ULL) & 0xffULL
+    local fraction = bits & 0x7fffffULL
+    local result = sign | ((exponent + 896ULL) << 52ULL) | (fraction << 29ULL)
+    if exponent == 0xffULL then
+        result = sign | 0x7ff0000000000000ULL | (fraction << 29ULL)
+    elseif exponent == 0ULL then
+        -- A subnormal, or zero, is its fraction in units of 2^-149.
+        result = sign | native.bits(native.unsignedFloat(fraction) * native.fromBits(0x36a0000000000000ULL))
+    end
+
+    return result
+end
+
+--- The float32 nearest the float64 whose bits are `value`, ties to even, as
+--- the signed 32 bits a lane store takes.
+export function narrowFloat64(value: uint64): int64
+    local bits = value
+    local sign = (bits >> 63ULL) << 31ULL
+    local magnitude = bits & 0x7fffffffffffffffULL
+    local result: uint64 = 0ULL
+    if magnitude > 0x7ff0000000000000ULL then
+        -- A NaN stays one, quiet, with its payload's high bits.
+        result = sign | 0x7fc00000ULL | ((magnitude >> 29ULL) & 0x7fffffULL)
+    elseif magnitude >= 0x47effffff0000000ULL then
+        -- Half a unit past the largest float32 or more: infinity.
+        result = sign | 0x7f800000ULL
+    elseif magnitude < 0x3810000000000000ULL then
+        -- Below 2^-126: a count of 2^-149 units, rounded to the nearest one.
+        local scaled = native.fromBits(magnitude) * native.fromBits(0x4940000000000000ULL)
+        local whole = native.floor(scaled)
+        local units = native.unsignedInt(whole)
+        local rest = scaled - whole
+        if rest > 0.5 or rest == 0.5 and units & 1ULL == 1ULL then
+            units = units + 1ULL
+        end
+        result = sign | units
+    else
+        -- Rebias the exponent and round off the 29 fraction bits a float32
+        -- has no room for; a carry moves into the exponent.
+        local rebased = magnitude - 0x3800000000000000ULL
+        local kept = rebased >> 29ULL
+        local dropped = rebased & 0x1fffffffULL
+        if dropped > 0x10000000ULL or dropped == 0x10000000ULL and kept & 1ULL == 1ULL then
+            kept = kept + 1ULL
+        end
+        result = sign | kept
+    end
+
+    return native.index(result ~ 0x80000000ULL) - 0x80000000
+end
