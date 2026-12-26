@@ -19,7 +19,7 @@ end
 
 local function withFile(text: string, body: function(path: string): nil): nil
     local scratch = assert(os.mktemp("mappedfile-"))
-    const path = scratch:path()
+    const path = tostring(scratch:path())
     assert(fs.writeFile(path, text))
     body(path)
 end
