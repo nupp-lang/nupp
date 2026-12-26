@@ -702,7 +702,8 @@ end
 
 syntaxtree.EmptyStmt = EmptyStmt
 
---- `module a.b.c`, naming the canonical module implemented by this source file.
+--- `module a.b.c`, which older sources open with. A file is the module its path names,
+--- so the checker refuses it with a fix.
 local ModuleStmt = {}
 
 --- The kind code of `moduleStmt` nodes.
@@ -732,9 +733,8 @@ end
 
 syntaxtree.ModuleStmt = ModuleStmt
 
---- `export` applied to a declaration, or `export = value` for an existing module value.
---- The assignment form lets an established Lua-shaped module adopt a declared identity
---- without changing its runtime identity or allocating wrappers per member.
+--- `export` applied to a declaration. `export = value` is parsed only to be refused
+--- with a fix that writes `return value`.
 local ExportStmt = {}
 
 --- The kind code of `exportStmt` nodes.

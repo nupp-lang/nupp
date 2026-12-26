@@ -1,6 +1,7 @@
 --- The fourteen benchmarks by name.
 
 local {type Runnable} = require("awfy.benchmark")
+
 local {Bounce} = require("awfy.bounce")
 local {CD} = require("awfy.cd")
 local {DeltaBlue} = require("awfy.deltablue")
