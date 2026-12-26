@@ -173,7 +173,7 @@ return table.concat(
     " "
 )
 ]],
-        "40.0 true 6.0 false stopped typed 40 2 33",
+        "4e1 true 6.0 false stopped typed 40 2 33",
         5
     )
 end
