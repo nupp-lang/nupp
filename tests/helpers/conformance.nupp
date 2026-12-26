@@ -193,6 +193,7 @@ end
 
 -- A typed function, `body`, long enough to hold any case's code. Its body is
 -- never run: `runCode` writes over it. It makes a record only its fields see,
+-- read in a loop, which keeps it from the partial evaluator,
 -- so its typed pool's first entry is a type a `NEW` may name, and it holds
 -- tables, so its window has value slots free below its last four, where a
 -- metamethod's call is staged. A program reaches it as an `any`, since a
@@ -206,7 +207,10 @@ const CARRIER = (function(): string
         "end",
         "local function typed(a: int64): int64",
         "    local made = Carried(count = a)",
-        "    local t: int64 = made.count",
+        "    local t: int64 = a",
+        "    for _ = 1, 2 do",
+        "        t = t + made.count",
+        "    end",
         "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
         "    first[a], second[a], third[a] = a, a, a",
         "    t = t + #first + #second + #third"
