@@ -178,6 +178,22 @@ version of the task format (`datasnapshot.nupp`). A restore refuses a mark whose
 depth is past the stack it names, or whose frame would share its own stack with
 its result.
 
+#### In tier 2
+
+- **An inlined callee still switches stacks.** Its temporaries go on the stack
+  its result isn't on, and are popped where the callee would have returned. On
+  one stack they would sit above the caller's result and could not be freed
+  early.
+- **An exit rebuilds each inlined frame's mark.** A mark is the two depths at
+  the logical call plus the call's code and the caller's own stack. The code and
+  the stacks are known from the inlining, or read from the outermost frame's
+  mark, so the exit record carries only the depths.
+- **Code 3 can stay a runtime choice.** An inlined call with code 3 reads the
+  outer frame's mark unless the outer call's code is constant too.
+- **`NEW.RESULT` is a call and a safepoint to the optimizer.** It is never
+  merged with another or hoisted. A safepoint map may hold a reference into
+  either values stack.
+
 #### What keeps it safe
 
 Each side proves only its own half:
@@ -203,8 +219,8 @@ The verifier gets one new slot kind, `ref.result`:
   code 0 a collected reference.
 
 A store into a `ref.result` takes the collected heap's write barrier, because
-the object may be there. The barrier must therefore accept an address on a data
-stack and do nothing with it.
+the object may be there. The barrier must therefore accept an address on
+either values stack and do nothing with it.
 
 #### Aliases, chains and panics
 
