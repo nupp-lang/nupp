@@ -25,6 +25,7 @@ package and changes nothing. See specs/todo/language/editions-and-migration.md.
 ]]
 module nupp.tools.editionmigrate
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -47,6 +48,16 @@ export record Rewrite
     col: integer
 end
 
+--- A site the tool left for a person, by the rule that stopped it and its place.
+export record Flag
+    rule: string
+    line: integer
+    col: integer
+
+    --- What `nupp migrate` reports for it.
+    diagnostic: diagnosticMod.Diagnostic
+end
+
 --- One file's plan: the text it becomes, the edits that make it, and what the
 --- tool rewrote and flagged.
 export record FilePlan
@@ -55,7 +66,7 @@ export record FilePlan
     text: string
     edits: {migrate.Edit}
     rewrites: {Rewrite}
-    flagged: {any}
+    flagged: {Flag}
 end
 
 --- A package's plan: its files, and the manifest edit that names edition 2.
@@ -65,7 +76,7 @@ export record PackagePlan
     manifestText: string?
     edition: integer
     files: {FilePlan}
-    flagged: {any}
+    flagged: {Flag}
 end
 
 --- Which arguments of each library function are positions, by the 1-based
@@ -172,7 +183,7 @@ local function offsetBy(node: any, op: string): integer?
 end
 
 --- The planner for one source file.
-local function planner(path: string, source: string, flags: {any}, rewrites: {Rewrite}, edits: {migrate.Edit}): any
+local function planner(path: string, source: string, flags: {Flag}, rewrites: {Rewrite}, edits: {migrate.Edit}): any
     local self: any = {}
 
     local function at(node: any): any
@@ -184,18 +195,19 @@ local function planner(path: string, source: string, flags: {any}, rewrites: {Re
         local last = cst.lastToken(node)
         flags[
             #flags + 1
-        ] = {
-            filename = path,
-            code = FLAGGED,
-            severity = "warning",
-            msg = reason,
-            line = first and first.line,
-            col = first and first.col,
-            offset = first and first.offset,
-            length = first and last and last.offset + #last.text - first.offset or nil,
+        ] = Flag(
             rule = rule,
-            notes = {"rule: " .. rule},
-        }
+            line = first and first.line or 1,
+            col = first and first.col or 1,
+            diagnostic = diagnosticMod.at(
+                path,
+                first and first.offset or 0,
+                first and last and last.offset + #last.text - first.offset or 0,
+                FLAGGED,
+                reason,
+                {severity = "warning", notes = {"rule: " .. rule}}
+            )
+        )
     end
 
     function self.rewrote(node: any, rule: string): nil
@@ -990,24 +1002,25 @@ local function flagAt(
     rule: string,
     reason: string,
     notes: {string}
-): any
-    local line, col = nil, nil
+): Flag
+    local line, col = 1, 1
     if offset then
         line, col = lineAndColumn(source, offset as integer)
     end
 
-    return {
-        filename = path,
-        code = FLAGGED,
-        severity = "warning",
-        msg = reason,
+    return Flag(
+        rule = rule,
         line = line,
         col = col,
-        offset = offset,
-        length = length,
-        rule = rule,
-        notes = notes,
-    }
+        diagnostic = diagnosticMod.at(
+            path,
+            offset or 0,
+            offset and length or 0,
+            FLAGGED,
+            reason,
+            {severity = "warning", notes = notes}
+        )
+    )
 end
 
 --- An annotation an edition 2 fix writes, with each long sized name short.
@@ -1025,10 +1038,10 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
     local check = require("nupp.compiler.check")
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
-        return nil, parsed.errors[1].msg, parsed.errors[1]
+        return nil, parsed.errors[1].message, parsed.errors[1]
     end
     check.check(parsed, path, env, {edition = 1})
-    local flags: {any} = {}
+    local flags: {Flag} = {}
     local rewrites: {Rewrite} = {}
     local edits: {migrate.Edit} = {}
     local p = planner(path, source, flags, rewrites, edits)
@@ -1056,25 +1069,32 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
 
     local again = parser.parse(moved, path)
     if #again.errors > 0 then
-        return nil, ("%s: the moved positions do not parse: %s"):format(path, again.errors[1].msg), again.errors[1]
+        return nil, ("%s: the moved positions do not parse: %s"):format(path, again.errors[1].message), again.errors[1]
     end
     local fixes: {migrate.Edit} = {}
     for _, diagnostic in ipairs((check.check(again, path, env, {edition = TARGET}))) do
         local rule = FIXED[diagnostic.code]
         local fix = rule and diagnostic.fixes and diagnostic.fixes[1]
-        local original = diagnostic.offset and backward(diagnostic.offset, first) or nil
+        local place = diagnostic.span
+        local original = place.offset > 0 and backward(place.offset, first) or nil
         if fix then
             for _, edit in ipairs(fix.edits) do
                 fixes[
                     #fixes + 1
-                ] = migrate.Edit(offset = edit.offset, length = edit.length, newText = shortNames(edit.newText))
+                ] = migrate.Edit(
+                    offset = edit.span.offset,
+                    length = edit.span.length,
+                    newText = shortNames(edit.newText)
+                )
             end
-            rewrites[
-                #rewrites + 1
-            ] = Rewrite(rule = rule as string, line = diagnostic.line or 0, col = diagnostic.col or 0)
+            local line, col = 0, 0
+            if place.offset > 0 then
+                line, col = lineAndColumn(moved, place.offset)
+            end
+            rewrites[#rewrites + 1] = Rewrite(rule = rule as string, line = line, col = col)
         elseif rule or REFUSED[diagnostic.code] then
             local refused = (rule or REFUSED[diagnostic.code]) as string
-            flags[#flags + 1] = flagAt(path, source, original, diagnostic.length, refused, diagnostic.msg, {
+            flags[#flags + 1] = flagAt(path, source, original, place.length, refused, diagnostic.message, {
                 "rule: " .. refused,
                 "edition 2 reports " .. diagnostic.code,
             })
@@ -1158,11 +1178,11 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     local manifestSource = fs.readFile(manifestPath)
     if not manifestSource then
         local message = manifestPath .. " is not a package manifest"
-        return nil, message, {filename = manifestPath, code = "NUPP0001", msg = message}
+        return nil, message, diagnosticMod.about(manifestPath, "NUPP0001", message)
     end
     local env: any = envMod.new(root, {cache = false})
     local current = edition.of(env.config)
-    local flags: {any} = {}
+    local flags: {Flag} = {}
     if current == TARGET then
         return PackagePlan(
             root = root,
@@ -1179,7 +1199,7 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
             if not source then
                 return nil, path .. ": " .. tostring(
                     readErr
-                ), {filename = path, code = "NUPP0001", msg = tostring(readErr)}
+                ), diagnosticMod.about(path, "NUPP0001", tostring(readErr))
             end
             local plan, why, diagnostic = planSource(source as string, path, env)
             if not plan then
@@ -1195,14 +1215,17 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     if not manifestText then
         flags[
             #flags + 1
-        ] = {
-            filename = manifestPath,
-            code = FLAGGED,
-            severity = "warning",
-            msg = "the manifest returns no table literal to add `edition = 2` to",
+        ] = Flag(
             rule = "manifest",
-            notes = {"rule: manifest"},
-        }
+            line = 1,
+            col = 1,
+            diagnostic = diagnosticMod.about(
+                manifestPath,
+                FLAGGED,
+                "the manifest returns no table literal to add `edition = 2` to",
+                {severity = "warning", notes = {"rule: manifest"}}
+            )
+        )
     end
 
     return PackagePlan(
@@ -1268,7 +1291,7 @@ export function counts(plan: PackagePlan): {[string]: {
         end
     end
     for _, flag in ipairs(plan.flagged) do
-        local found = entry(flag.rule as string)
+        local found = entry(flag.rule)
         found.flagged += 1
     end
 

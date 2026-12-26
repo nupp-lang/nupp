@@ -12,6 +12,7 @@ the files a change touched rather than on the whole tree.
 ]]
 module nupp.tools.cli.fmt
 
+local diagnosticValue = require("nupp.compiler.diagnostic")
 local usageError = require("nupp.tools.cli.error").forCommand("fmt")
 local cliModule = require("io.cli")
 
@@ -122,12 +123,12 @@ local function run(options: any): integer
                 for _, path in ipairs(unformatted) do
                     problems[
                         #problems + 1
-                    ] = {
-                        filename = path,
-                        code = "NUPP4002",
-                        msg = path .. " is not formatted",
-                        help = "run nupp fmt --write " .. path,
-                    }
+                    ] = diagnosticValue.about(
+                        path,
+                        "NUPP4002",
+                        path .. " is not formatted",
+                        {help = "run nupp fmt --write " .. path}
+                    )
                 end
             end
             for _, value in ipairs(reportMod.diagnosticValues(problems)) do

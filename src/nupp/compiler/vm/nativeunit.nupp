@@ -358,7 +358,7 @@ export function session(projectRoot: string, requested: any, target: string, inc
         for _, diagnostic in ipairs(result.diags or {}) do
             need(
                 diagnostic.severity ~= "error",
-                path .. ": " .. tostring(diagnostic.code) .. ": " .. tostring(diagnostic.msg)
+                path .. ": " .. diagnostic.code .. ": " .. diagnostic.message
             )
         end
         need(

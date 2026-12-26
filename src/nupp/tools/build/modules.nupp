@@ -9,6 +9,7 @@ change anywhere in that set rebuilds it and a change anywhere else does not.
 ]]
 module nupp.tools.build.modules
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 const assert2 = require("assert")
 
 local fileops = require("nupp.runtime.standardos")
@@ -763,19 +764,18 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- reader can see what was skipped; the API the rest of the tree declares is
     -- checked either way.
     for _, problem in ipairs(inc.env.ambientTypeProblems or {}) do
-        local diagnostic = {
-            filename = problem.path,
-            line = problem.line,
-            col = problem.col,
-            offset = 0,
-            length = 1,
-            severity = "warning",
-            code = "NUPP0005",
-            msg = "type dependency declaration not imported: " .. problem.msg,
-            help = "the declarations beside it were imported; pin a revision this "
-            .. "compiler can read, or report the construct",
-            docs = "docs/learn/projects/integrations/luacats.md",
-        }
+        local diagnostic = diagnosticMod.at(
+            problem.path,
+            problem.offset,
+            1,
+            "NUPP0005",
+            "type dependency declaration not imported: " .. problem.message,
+            {
+                severity = "warning",
+                help = "the declarations beside it were imported; pin a revision this "
+                .. "compiler can read, or report the construct",
+            }
+        )
         if diagnostics ~= nil then
             diagnostics[#diagnostics + 1] = diagnostic
         else

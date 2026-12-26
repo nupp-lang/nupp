@@ -56,7 +56,7 @@ function M.theModuleExampleConnectsItsOwnPeer(): nil
     test.eq(#parsed.errors, 0)
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
     for _, diagnostic in ipairs(loader("helpers.fragment").check(parsed, "net-doc-example.nupp", env)) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local status, output = runOnVm(HERE .. "/..", "net-doc-example", example)
     test.eq(status, 0, output)

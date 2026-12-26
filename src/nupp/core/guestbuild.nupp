@@ -2478,7 +2478,7 @@ local function programCatalog(
             })
         end
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", path .. ":" .. tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", require("nupp.compiler.diagnostics").where(diagnostic) .. ": " .. diagnostic.message)
         end
         local module = catalogModule(declared, path, parsed, diagnostics)
         if useRequests and type(recorded["interface"]) == "string" then

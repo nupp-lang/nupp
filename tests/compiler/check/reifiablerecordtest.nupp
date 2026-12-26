@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("helpers.places")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
@@ -9,9 +10,10 @@ local envMod: any = loader("nupp.compiler.project.env")
 local function lint(src: any, level: any): (any, any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
-    local diags = check.check(result, "test.nupp", envMod.new("."), {
-        lints = {["reifiable-record"] = level or "warning"}
-    })
+    local diags = places.seen(
+        check.check(result, "test.nupp", envMod.new("."), {lints = {["reifiable-record"] = level or "warning"}}),
+        src
+    )
     local found = {}
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2509" then
@@ -35,7 +37,7 @@ local function assertSuggested(src: any, label: any): any
     local diags = check.check(result, "test.nupp", envMod.new("."), {})
     for _, diag in ipairs(diags) do
         if diag.severity == "error" then
-            error(("the suggestion does not compile: %s: %s\n%s"):format(diag.code, diag.msg, asStruct))
+            error(("the suggestion does not compile: %s: %s\n%s"):format(diag.code, diag.message, asStruct))
         end
     end
 
@@ -58,7 +60,7 @@ end
 ]])
     testAssert.eq(d.severity, "warning", "reported at the configured level")
     testAssert.eq(d.line, 1, "reported on the declaration")
-    testAssert.eq(d.msg:find("Vec2", 1, true) ~= nil, true, "names the record")
+    testAssert.eq(d.message:find("Vec2", 1, true) ~= nil, true, "names the record")
     testAssert.eq(d.help ~= nil, true, "says what the change costs")
 end
 
@@ -315,7 +317,7 @@ end
     testAssert.eq(fix.title, "change `record` to `struct`", "and it says what it does")
     testAssert.eq(#fix.edits, 1, "one edit")
     testAssert.eq(fix.edits[1].newText, "struct", "replacing the keyword")
-    testAssert.eq(fix.edits[1].length, #"record", "and only the keyword")
+    testAssert.eq(fix.edits[1].span.length, #"record", "and only the keyword")
 end
 
 function test.theEditLandsOnTheKeywordNotAField()
@@ -335,7 +337,7 @@ local record Holder
 end
 ]]
     -- Offsets are 1-based, as everywhere else in the toolchain.
-    local applied = src:sub(1, edit.offset - 1) .. edit.newText .. src:sub(edit.offset + edit.length)
+    local applied = src:sub(1, edit.span.offset - 1) .. edit.newText .. src:sub(edit.span.offset + edit.span.length)
     assert(applied:find("^local struct Holder"), "the keyword was replaced, not the field:\n" .. applied)
     assert(applied:find("record: int32", 1, true), "the field called record survives:\n" .. applied)
 end

@@ -26,7 +26,7 @@ assert(generation >= 0 and kind ~= "")
     )
     testAssert.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "canonicalreload.nupp", environment)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 end
 
 function M.nativeManifestKeepsLexicalCaptureSlotsAcrossBodyEdits(): nil
@@ -105,7 +105,7 @@ return call
     local path = dir .. "/main.nupp"
     local session = newSession(dir)
     local initial = session:initial({path})
-    testAssert.eq(initial.kind, "initial", initial.diagnostics and initial.diagnostics[1].msg)
+    testAssert.eq(initial.kind, "initial", initial.diagnostics and initial.diagnostics[1].message)
     local manifest = initial.entryManifest
     session:loaded(manifest.module, initial.generation, manifest)
     local previous = assert(manifest.escapeAssumptions.read, "the caller must have a direct escape proof")
@@ -114,7 +114,7 @@ return call
     write(path, source("", "return read ~= nil and (value.value or 1) or 0"))
     session:diskChanged(path, 2)
     local edited = session:prepare({path})
-    testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].msg)
+    testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].message)
     session:committed(edited.generation)
     local retained = session.running[manifest.module].escapeAssumptions.read
     assert(retained == previous, "an earlier caller body keeps its escape proof")
@@ -122,14 +122,14 @@ return call
     write(path, source("held = value"))
     session:diskChanged(path, 3)
     local changed = session:initial({path})
-    testAssert.eq(changed.kind, "initial", changed.diagnostics and changed.diagnostics[1].msg)
+    testAssert.eq(changed.kind, "initial", changed.diagnostics and changed.diagnostics[1].message)
     local replacement = assert(changed.entryManifest.escapeAssumptions.read)
     testAssert.eq(replacement.implementation, previous.implementation, "read still calls the same definition")
     testAssert.eq(replacement.summary.escape.retains, 1, "the checked caller sees the new retention")
 
     local rejected = session:prepare({path})
     testAssert.eq(rejected.kind, "restart-required")
-    testAssert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].msg)
+    testAssert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].message)
     testAssert.eq(session.generation, edited.generation)
     testAssert.eq(session.running[manifest.module].escapeAssumptions.read.summary.escape.retains, 0)
 end
@@ -256,8 +256,8 @@ function M.sessionRejectsSemanticSignatureChangesWithTheSameSpelling(): nil
     testAssert.eq(result.reason.dependency, "Watched")
     testAssert.eq(result.reason.path, modelPath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].msg:find(modelPath, 1, true), result.diagnostics[1].msg)
-    assert(result.diagnostics[1].msg:find("required by main", 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].message:find(modelPath, 1, true), result.diagnostics[1].message)
+    assert(result.diagnostics[1].message:find("required by main", 1, true), result.diagnostics[1].message)
 end
 
 function M.sessionRechecksCallableFactsWithoutTreatingThemAsAbi(): nil
@@ -320,8 +320,8 @@ function M.sessionNamesTheImportedModuleWhoseInterfaceChanged(): nil
     testAssert.eq(result.reason.dependency, "dependency")
     testAssert.eq(result.reason.path, dependencyPath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].msg:find("module interface dependency", 1, true), result.diagnostics[1].msg)
-    assert(result.diagnostics[1].msg:find(dependencyPath, 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].message:find("module interface dependency", 1, true), result.diagnostics[1].message)
+    assert(result.diagnostics[1].message:find(dependencyPath, 1, true), result.diagnostics[1].message)
 end
 
 function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
@@ -347,8 +347,8 @@ function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
     testAssert.eq(result.reason.dependency, "hot_point")
     testAssert.eq(result.reason.path, nativePath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].msg:find("C declarations in module hot_point", 1, true), result.diagnostics[1].msg)
-    assert(result.diagnostics[1].msg:find(nativePath, 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].message:find("C declarations in module hot_point", 1, true), result.diagnostics[1].message)
+    assert(result.diagnostics[1].message:find(nativePath, 1, true), result.diagnostics[1].message)
 end
 
 function M.sessionKeysCDeclarationsIndependentOfOrder(): nil

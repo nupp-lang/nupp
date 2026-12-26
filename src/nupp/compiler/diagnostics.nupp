@@ -22,24 +22,14 @@ See `docs/reference/diagnostics.md` for the shape of what is being rendered, and
 module nupp.compiler.diagnostics
 
 const terminal = require("io.cli")
-const {type Source, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
+const {type Source, lineAndColumn, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
 
 local policy = require("nupp.compiler.diagnosticpolicy")
+local diagnosticMod = require("nupp.compiler.diagnostic")
 
 export const isFatal = policy.isFatal
 
 export const severityOf = policy.severityOf
-
--- Keep explicit locations for diagnostics that still carry them, including
--- tools reporting a line in a file we could not read.
-local function location(source: Source?, diagnostic: any): integer, integer
-    if diagnostic.line then
-        return diagnostic.line, diagnostic.col or 0
-    end
-    local at = positionAtByte(source, diagnostic.offset)
-
-    return at.line, at.column
-end
 
 local function lineText(source: Source?, line: integer): string?
     if not source or line < 1 then
@@ -77,20 +67,29 @@ local function writeSourceMark(out, style, paint, source, line, column, width)
 end
 
 --- Render one report without writing it or changing the diagnostics.
-export function render(values: {any}, style: terminal.Style): string, boolean
+---
+--- @param values what to print, in order
+--- @param style how to color it
+--- @param read the text of a file, or nil to read each from disk
+export function render(
+    values: {diagnosticMod.Diagnostic},
+    style: terminal.Style,
+    read: (function(string?): Source?)?
+): string, boolean
     local failed = false
     local out: {string} = {}
-    local sourceFor = sourceReader()
+    local sourceFor = read or sourceReader()
 
     for _, diagnostic in ipairs(values) do
-        local source = sourceFor(diagnostic.filename)
-        local line, column = location(source, diagnostic)
+        local file = diagnostic.span.file
+        local source = sourceFor(file ~= "" and file or nil)
+        local at = positionAtByte(source, diagnostic.span.offset)
         local severity = policy.severityOf(diagnostic)
         if severity == "error" then
             failed = true
         end
         local paint = terminal.severity(style, severity)
-        local code = diagnostic.code or ""
+        local code = diagnostic.code
         if diagnostic.lint then
             -- The name is what a suppression or a config entry writes, so it is said
             -- beside the code rather than instead of it.
@@ -102,24 +101,22 @@ export function render(values: {any}, style: terminal.Style): string, boolean
         out[
             #out + 1
         ] = style.path(
-            ("%s:%d:%d:"):format(diagnostic.filename or "?", line, column)
+            ("%s:%d:%d:"):format(file ~= "" and file or "?", at.line, at.column)
         ) .. " " .. paint(
             severity
-        ) .. ": " .. code .. (
-            diagnostic.status and ("[" .. diagnostic.status .. "] ") or ""
-        ) .. style.strong(diagnostic.msg or "error") .. "\n"
-        writeSourceMark(out, style, paint, source, line, column, diagnostic.length)
+        ) .. ": " .. code .. style.strong(diagnostic.message) .. "\n"
+        writeSourceMark(out, style, paint, source, at.line, at.column, diagnostic.span.length)
         local notePaint = terminal.severity(style, "note")
         for _, related in ipairs(diagnostic.related or {}) do
-            local path = related.filename or diagnostic.filename
+            local path = related.span.file
             local other = sourceFor(path)
-            local row, col = location(other, related)
+            local place = positionAtByte(other, related.span.offset)
             out[
                 #out + 1
             ] = style.path(
-                ("%s:%d:%d:"):format(path or "?", row, col)
-            ) .. " " .. notePaint("note") .. ": " .. (related.message or "related location") .. "\n"
-            writeSourceMark(out, style, notePaint, other, row, col, related.length)
+                ("%s:%d:%d:"):format(path, place.line, place.column)
+            ) .. " " .. notePaint("note") .. ": " .. related.message .. "\n"
+            writeSourceMark(out, style, notePaint, other, place.line, place.column, related.span.length)
         end
         for _, note in ipairs(diagnostic.notes or {}) do
             out[#out + 1] = notePaint("note") .. ": " .. note .. "\n"
@@ -132,8 +129,104 @@ export function render(values: {any}, style: terminal.Style): string, boolean
     return table.concat(out), failed
 end
 
+--- The report without color, as `tostring` of a diagnostic gives it.
+export function text(values: {diagnosticMod.Diagnostic}, read: (function(string?): Source?)?): string
+    return (render(values, require("nupp.cli.internal.terminal").unstyled(), read))
+end
+
+--- Where a diagnostic is, as `file:line:column`.
+---
+--- @param value the diagnostic
+--- @param source the file's text, or nil to read it from disk
+export function where(value: diagnosticMod.Diagnostic, source: string?): string
+    local line, column = 0, 0
+    if source ~= nil then
+        line, column = lineAndColumn(source, value.span.offset)
+    else
+        local at = positionAtByte(sourceReader()(value.span.file), value.span.offset)
+        line, column = at.line, at.column
+    end
+
+    return ("%s:%d:%d"):format(value.span.file ~= "" and value.span.file or "?", line, column)
+end
+
+-- The steps of a loop over a list.
+local record Steps
+    held: {diagnosticMod.Diagnostic}
+    at: integer
+
+    function __next(self): diagnosticMod.Diagnostic?
+        self.at += 1
+
+        return self.held[self.at]
+    end
+end
+
+-- What reads the files a list's diagnostics are in, made when it is first asked.
+local function textOf(held: any): function(string?): Source?
+    if held.read == nil then
+        held.read = sourceReader(held.texts)
+    end
+
+    return held.read
+end
+
+--- What a check or a compile said, with the text it said it about. The text of a
+--- file is indexed when something first asks for a line in it.
+export record Diagnostics
+    held: {diagnosticMod.Diagnostic}
+
+    --- The text of files that are not on disk as they were checked.
+    texts: {[string]: string}
+
+    read: (function(string?): Source?)?
+
+    function __len(self): integer
+        return #self.held
+    end
+
+    function __index(self, index: integer): diagnosticMod.Diagnostic?
+        return self.held[index]
+    end
+
+    function __iter(self): Steps
+        return Steps(held = self.held, at = 0)
+    end
+
+    --- The text report.
+    function __tostring(self): string
+        return text(self.held, textOf(self))
+    end
+
+    --- The 1-based line and byte column a span starts at, or two zeros for one
+    --- with no place in source.
+    function position(self, span: diagnosticMod.Span): (integer, integer)
+        local at = positionAtByte(textOf(self)(span.file), span.offset)
+
+        return at.line, at.column
+    end
+
+    --- The source a span covers.
+    function text(self, span: diagnosticMod.Span): string
+        local source = textOf(self)(span.file)
+        if source == nil or span.offset < 1 then
+            return ""
+        end
+
+        return source.text:sub(span.offset, span.offset + span.length - 1)
+    end
+end
+
+--- `values` as a list that can place and print itself.
+---
+--- @param values the diagnostics
+--- @param texts the text of each file by name, for files not read from disk
+export function list(values: {diagnosticMod.Diagnostic}, texts: {[string]: string}?): Diagnostics
+    return Diagnostics(held = values, texts = texts or {}, read = nil)
+end
+
 --- Writes diagnostics and returns whether an error was present.
-export function report(values: {any}): boolean
+export function report(values: {diagnosticMod.Diagnostic}): boolean
     if #values == 0 then
         return false
     end

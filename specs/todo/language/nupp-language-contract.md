@@ -257,8 +257,23 @@ renders it the same way.
 
 Store no lines, columns or nested position tables on a diagnostic. The
 checker raises one from the token it holds by copying two integers. The
-check cache stores it as written, and keys by content, so stored offsets
-always match their text. Comparing, ordering, deduplicating and matching
+record lives in [diagnostic](../../../src/nupp/compiler/diagnostic.nupp).
+`language-units` publishes it in the `compiler` namespace.
+
+A check keeps a second form, `Stored`, whose places do not move when
+another declaration is edited. Each of its spans, including those of
+related places and fix edits, is `{file, anchor, start, stop}`. `anchor`
+is the key of the top-level declaration that holds the span: its name,
+then `name#2` for the second declaration of that name in the file.
+`start` and `stop` count from the declaration's first token, which is its
+first annotation or `export` and never its doc comment. A span outside
+every declaration has no anchor and counts from the start of the file. A
+stored diagnostic is plain data that is never changed once made, so it
+compares by content and can be read back from the cache. A check turns
+its stored diagnostics into file offsets in one place, when it returns
+them, and orders them there.
+
+Comparing, ordering, deduplicating and matching
 an `@allow` against spans is integer arithmetic. A fix applies as byte
 splices. Renderers convert at their edge: the text report and `--json`
 to 1-based byte positions, the language server to its negotiated
@@ -266,11 +281,7 @@ encoding through [lsp text](../../../src/nupp/tools/lsp/text.nupp).
 The language server keeps attaching fixes as code actions and choosing
 editor severities. No protocol's position model enters the compiler.
 
-Retire the checker's open `Diagnostic` table type in
-[check state](../../../src/nupp/compiler/check/state.nupp), its loose
-`line` and `col` fields and its `{any}` related locations and fixes.
-A raise site that knows only a line and column takes the offset and
-length of the token it already holds. Keep the existing severities
+Keep the existing severities
 `error`, `warning` and `note`. A lint set to `off` emits no diagnostic.
 Add a severity only with a use case and its renderers.
 
@@ -394,21 +405,21 @@ graph TD
 
 ## Tasks
 
-- [ ] `language-surface` Set the public Nupp contract (**PHASE**)
-  - [ ] `language-inventory` Identify the consumers of each legacy entry
+- [x] `language-surface` Set the public Nupp contract (**PHASE**)
+  - [x] `language-inventory` Identify the consumers of each legacy entry
     - Compare the inventory with public checked exports, globals, instance methods and public intrinsics. Account for every difference, including aliases and overloads. Keep private implementation details out of the public reference.
     - Record the actual callers and replacement for each retired facility, including manifests, test doubles, CLI loaders, packaged programs and native providers. Distinguish unsupported declarations from running code.
     - The language overview, file guide and reference describe Nupp's supported inputs. Replace universal Lua acceptance checks with named Nupp cases while retaining regressions for existing users.
-  - [ ] `language-prelude` Match declarations to the native runtime
+  - [x] `language-prelude` Match declarations to the native runtime
     - Door: one-way: removing unsupported globals and debug members changes which programs check.
     - In-process checks reject unavailable APIs and cover retained source information, stack traces, logging and reload. Migrate tooling that probes hooks or closure cells before removing declarations.
-- [ ] `language-math` Simplify the math namespace (**PHASE**)
+- [x] `language-math` Simplify the math namespace (**PHASE**)
   - Door: one-way: replace `math.Xoshiro128` with `math.Random`, version its checkpoints and remove `math.atan2` and `math.pow`. Callers and saved state need migration.
   - Reconcile the angle operations and audit the remaining scalar and width-specific entries. Document distinct semantics, migrate duplicate calls and remove unsupported names. Direct and aliased calls agree on each supported route.
   - Migrate the test runner, benchmarks and generator callers to `math.Random`. Test independent streams, replay, reseeding, range bounds, shuffling and checkpoint round trips. Reject incompatible checkpoints without changing the next draw.
   - Test the numeric cases above in ordinary and compiled code, including integers on either side of 2^53 and a fused result that differs from separate operations. Preserve geometry results and its stated tolerances.
 - [ ] `language-evaluation` Compile and run checked Nupp at run time (**PHASE**)
-  - [ ] `language-diagnostics` Report every diagnostic as one offset record
+  - [x] `language-diagnostics` Report every diagnostic as one offset record
     - Door: one-way: `compiler.Diagnostic` becomes the public record embedded programs and tools read.
     - The checker, lints, text report, `--json` and language server produce and render the record in [diagnostics](#diagnostics). No raise site stores a line or column. In-process tests cover positions from offsets across multibyte text, rangeless diagnostics, related spans in another file, fix edits applied as byte splices, `__tostring` of one diagnostic and of a list, and a cached diagnostic read back unchanged. Compare the text report and the `diagnostics` array in `--json` byte for byte before and after. Exclude timing data. Cover `NUPP2107` configured as `note` in both renderers.
   - [ ] `language-units` Compile text and files to reusable units

@@ -11,10 +11,10 @@ local M = {}
 local function checked(source: string, name: string): any
     local path = name .. ".nupp"
     local result: any = parser.parse(source, path)
-    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax")
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
     local env: any = envMod.new(".", {cache = false})
     local diagnostics: any = check.check(result, path, env, {moduleName = name})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "check")
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "check")
 
     return result
 end

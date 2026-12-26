@@ -103,7 +103,7 @@ return rows[1], rows[5]
         local parsed = parser.parse(source, "simd-identity.nupp")
         test.eq(#parsed.errors, 0)
         local diagnostics = checker.check(parsed, "simd-identity.nupp", env, {moduleName = "nupp.identity"})
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local execute = assert(program.load(parsed, "simd-identity", "simd-identity.nupp"))
         local first, last = execute()
         test.eq(first, 2)
@@ -139,7 +139,7 @@ function M.importAndGlobalRootKeepTheCheckedWorkgroupContract(): nil
         local parsed = parser.parse(source, "gpu-identity.nupp")
         test.eq(#parsed.errors, 0)
         local diagnostics = checker.check(parsed, "gpu-identity.nupp", env)
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local calls = {}
 
         local function visit(node: any)
@@ -178,7 +178,7 @@ return simd.species == imported.species
     test.eq(#parsed.errors, 0)
     local env = envMod.new(HERE .. "/..")
     local diagnostics = checker.check(parsed, "simd-root.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     test.eq(program.run(parsed, "simd-root", "simd-root.nupp"), true)
 end
 
@@ -192,7 +192,7 @@ return simd.species(1) + events.id(2), gpu.available()
     local parsed = parser.parse(source, "compute-shadow.nupp")
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "compute-shadow.nupp", envMod.new(HERE .. "/.."))
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local value, available = program.run(parsed, "compute-shadow", "compute-shadow.nupp")
     test.eq(value, 6)
     test.eq(available, true)
@@ -247,7 +247,7 @@ end
 function M.lowercaseSimdDeclarationsKeepVerifiedOperations(): nil
     do
         local parsed, diagnostics = checkedSimd(CASE_KERNEL .. "\nreturn fold(), horizontal()", simdEnvironment())
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local execute = assert(program.load(parsed, "simd-case", "simd-case.nupp"))
         local reduced, total, at = execute()
         local runtime = loader("simd")

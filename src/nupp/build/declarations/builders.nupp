@@ -888,7 +888,7 @@ end
 export function generate(step: string, wanted: {Arm}, runtime: {[string]: string}): string
     local parsed = parser.parse(step, "step.nupp")
     if #parsed.errors > 0 then
-        error("declarations: the step module does not parse: " .. tostring(parsed.errors[1].msg), 0)
+        error("declarations: the step module does not parse: " .. parsed.errors[1].message, 0)
     end
     local module: Module = {
         requires = {},

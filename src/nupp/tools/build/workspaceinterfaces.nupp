@@ -1,6 +1,7 @@
 -- Checked interfaces published by projects for the members that depend on them.
 module nupp.tools.build.workspaceinterfaces
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 const {type Header, type Inc} = require("nupp.compiler.project.incremental")
 const {type Value, openValue} = require("nupp.compiler.project.store")
 const interfaceimage = require("nupp.compiler.project.interfaceimage")
@@ -79,13 +80,15 @@ local function duplicate(
     right: string,
     rightOwner: string
 ): projectgraph.Failure
-    return {
-        code = "NUPP1002",
-        filename = fs.join(root, "nupp.lua"),
-        msg = ("module %q is defined twice in %s's project closure"):format(name, label),
-        notes = {left .. " (" .. leftOwner .. ")", right .. " (" .. rightOwner .. ")"},
-        help = "rename one module so each module name has one source in this project closure",
-    }
+    return diagnosticMod.about(
+        fs.join(root, "nupp.lua"),
+        "NUPP1002",
+        ("module %q is defined twice in %s's project closure"):format(name, label),
+        {
+            notes = {left .. " (" .. leftOwner .. ")", right .. " (" .. rightOwner .. ")"},
+            help = "rename one module so each module name has one source in this project closure",
+        }
+    )
 end
 
 --- Names the direct interfaces a project may use and the indirect owners
@@ -151,7 +154,7 @@ export function plan(
                     {
                         title = "Declare project dependency " .. owner.label,
                         edits = {
-                            {filename = manifest, offset = insertion, length = 0, newText = " " .. entry .. separator,}
+                            {file = manifest, offset = insertion, length = 0, newText = " " .. entry .. separator,}
                         }
                     }
                 }

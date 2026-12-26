@@ -8,6 +8,7 @@ by nupp.compiler.vm.coreartifact. Its chunk is a function of `...`; a name no
 declaration binds is a field of the running program's `_G`, and a module it
 requires is the running program's, found by name as the call runs.
 ]]
+const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local parser = require("nupp.compiler.syntax.parser")
 local types = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
@@ -312,7 +313,7 @@ local function parsed(text: string, path: string, display: string): (any, string
     local tree: any = parser.parse(text, path)
     if #tree.errors > 0 then
         local problem = tree.errors[1]
-        return nil, positioned(display, problem.line, problem.msg or problem.message)
+        return nil, positioned(display, (lineAndColumn(text, problem.span.offset)), problem.message)
     end
     markOpening(tree.root)
 
@@ -659,7 +660,11 @@ export function describeModule(
     assert(type(callableruntime.create) == "function", "owned callable factory implementation missing")
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            return nil, positioned(display, diagnostic.line, diagnostic.msg)
+            return nil, positioned(
+                display,
+                (lineAndColumn(tree.source, diagnostic.span.offset)),
+                diagnostic.message
+            )
         end
     end
     if pinLibraries ~= nil then

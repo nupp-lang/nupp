@@ -2,6 +2,8 @@ module nupp.tools.cli.migrate
 
 -- `nupp migrate`: one extension-dispatched path from foreign source facts into Nupp.
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
+const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local usageError = require("nupp.tools.cli.error").forCommand("migrate")
 local cliModule = require("io.cli")
 local report = require("nupp.tools.cli.report")
@@ -51,13 +53,30 @@ local REPORT_SCHEMA = {
 }
 
 local function publicPlan(plan: any, written: boolean, includeText: boolean): any
+    local warnings: {any} = {}
+    for index, item in ipairs(plan.warnings) do
+        local line, column = lineAndColumn(plan.input, item.span.offset)
+        warnings[
+            index
+        ] = {
+            code = item.code,
+            msg = item.message,
+            filename = item.span.file,
+            severity = item.severity,
+            line = line,
+            col = column,
+            offset = item.span.offset,
+            length = item.span.length,
+        }
+    end
+
     return {
         source = plan.source,
         destination = plan.destination,
         dialect = plan.dialect,
         text = includeText and plan.text or nil,
         edits = plan.edits,
-        warnings = plan.warnings,
+        warnings = warnings,
         written = written,
     }
 end
@@ -88,7 +107,11 @@ local function runEdition(options: any): integer
     end
     -- Ranges are resolved against the files as they stand before any is
     -- rewritten: a flagged site's position is in the source the tool read.
-    local flagged = plan and report.diagnosticValues(plan.flagged) or {}
+    local flags: {diagnosticMod.Diagnostic} = {}
+    for index, flag in ipairs(plan and plan.flagged or {}) do
+        flags[index] = flag.diagnostic
+    end
+    local flagged = report.diagnosticValues(flags)
     local written = false
     if plan and not asking and #errors == 0 then
         local path, err = editionmigrate.write(plan)
@@ -157,11 +180,11 @@ local function runEdition(options: any): integer
                     (
                         "%s:%s:%s: warning: %s: %s [%s]\n"
                     ):format(
-                        item.filename,
-                        tostring(item.line or 1),
-                        tostring(item.col or 1),
-                        item.code,
-                        item.msg,
+                        item.diagnostic.span.file,
+                        tostring(item.line),
+                        tostring(item.col),
+                        item.diagnostic.code,
+                        item.diagnostic.message,
                         item.rule
                     )
                 )
@@ -259,7 +282,7 @@ local function run(options: any): integer
                 end
             end
             if fatal then
-                failed(plan.destination .. ": " .. fatal.code .. ": " .. fatal.msg, fatal)
+                failed(plan.destination .. ": " .. fatal.code .. ": " .. fatal.message, fatal)
                 public[#public + 1] = publicPlan(plan, not inplace, asJson)
                 return false
             end
@@ -313,7 +336,9 @@ local function run(options: any): integer
                 io.write(plan.source .. " -> " .. plan.destination .. (asking and " (planned)\n" or "\n"))
                 for _, item in ipairs(plan.warnings) do
                     io.stderr:write(
-                        ("%s:%d:%d: warning: %s: %s\n"):format(plan.source, item.line, item.col, item.code, item.msg)
+                        (
+                            "%s: warning: %s: %s\n"
+                        ):format(diagnostics.where(item, plan.input), item.code, item.message)
                     )
                 end
             end

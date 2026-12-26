@@ -20,7 +20,7 @@ local function diagnostics(source: any): ...any
     env.loaded = {}
     local filename = ("typelevel-%d.nupp"):format(diagnosticRun)
     local parsed = parser.parse(source, filename)
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
 
     return check.check(parsed, filename, env)
 end
@@ -42,9 +42,9 @@ end
 local function run(source: any, name: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, name .. ".nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
     local found = check.check(parsed, name .. ".nupp", env)
-    testAssert.eq(#found, 0, found[1] and found[1].msg or "check")
+    testAssert.eq(#found, 0, found[1] and found[1].message or "check")
 
     return program.run(parsed, name, name .. ".nupp")
 end
@@ -53,8 +53,8 @@ local function oneDiagnostic(source: any, code: any, message: any): any
     local found = diagnostics(source)
     testAssert.eq(#found, 1, "one diagnostic for:\n" .. source)
     testAssert.eq(found[1].code, code)
-    if found[1].msg ~= message and not found[1].msg:match("^" .. message:gsub("([^%w])", "%%%1") .. "\n  called ") then
-        testAssert.eq(found[1].msg, message)
+    if found[1].message ~= message and not found[1].message:match("^" .. message:gsub("([^%w])", "%%%1") .. "\n  called ") then
+        testAssert.eq(found[1].message, message)
     end
 end
 
@@ -771,7 +771,7 @@ function M.computedTypesExpandIntoCallablePacks(): nil
     )
     testAssert.eq(#failure, 1, "one authored type-function diagnostic")
     testAssert.eq(failure[1].code, "NUPP2420")
-    assert(failure[1].msg:match("^computed contract failed"), "the authored message begins the diagnostic")
+    assert(failure[1].message:match("^computed contract failed"), "the authored message begins the diagnostic")
 end
 
 function M.stringFormatDerivesArgumentsFromLiteralFormats(): nil
@@ -2822,7 +2822,7 @@ function M.reducerLifecyclesAreCheckedWithoutTargetLowering(): nil
     local lifecycle = false
     for _, diagnostic in ipairs(found) do
         lifecycle = lifecycle
-            or diagnostic.msg:find("a reducer cannot be copied or passed through another value", 1, true) ~= nil
+            or diagnostic.message:find("a reducer cannot be copied or passed through another value", 1, true) ~= nil
     end
     assert(lifecycle, "nupp check did not enforce reducer ownership")
 end

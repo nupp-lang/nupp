@@ -115,7 +115,7 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
     local value = store.openValue(valuePath, "stamp")
     value.set({msg = message})
     value.save()
-    assert(store.openValue(valuePath, "stamp").value.msg == message, "an intact value is read back")
+    assert(store.openValue(valuePath, "stamp").value.message == message, "an intact value is read back")
     damage(valuePath)
     assert(store.openValue(valuePath, "stamp").value == nil, "a damaged value was believed")
 
@@ -123,7 +123,7 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
     local keyed = store.open(keyedPath, "stamp")
     keyed.put("key", {msg = message})
     keyed.save()
-    assert(store.open(keyedPath, "stamp").get("key").msg == message, "an intact entry is read back")
+    assert(store.open(keyedPath, "stamp").get("key").message == message, "an intact entry is read back")
     damage(keyedPath)
     assert(store.open(keyedPath, "stamp").get("key") == nil, "a damaged entry was believed")
     loader("helpers.scratchdir").remove(dir)

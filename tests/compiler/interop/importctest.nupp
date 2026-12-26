@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("helpers.places")
 local testAssert = require("assert")
 local importc: any = loader("nupp.compiler.cinterop.importc")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -131,17 +132,17 @@ function M.completeDirectDeclaratorsArePreserved(): nil
     assertContains(text, "nupp_complete_get_row(): int32[4]*?", "pointer-to-array results retain their bound")
 
     local result = parser.parse(text, "complete_c_interop.nupp")
-    assert(#result.errors == 0, "complete output must parse: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "complete output must parse: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "complete_c_interop.nupp")
-    assert(#diags == 0, "complete output must check: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "complete output must check: " .. (diags[1] and diags[1].message or ""))
 end
 
 -- Checks and runs a fragment, answering what it returns.
 local function run(source: any, name: any): ...any
     local result = parser.parse(source, name .. ".nupp")
-    assert(#result.errors == 0, "fragment parses: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "fragment parses: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, name .. ".nupp")
-    assert(#diags == 0, "fragment checks: " .. (diags[1] and diags[1].msg or "") .. "\n" .. source)
+    assert(#diags == 0, "fragment checks: " .. (diags[1] and diags[1].message or "") .. "\n" .. source)
 
     return program.run(result, name)
 end
@@ -308,7 +309,7 @@ function M.macroValuesFollowCSemantics(): nil
         assertContains(text, "-- import-c: skipped macro " .. name)
     end
     local result = parser.parse(text, "cvalues.nupp")
-    assert(#result.errors == 0, "generated constants parse: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "generated constants parse: " .. (result.errors[1] and result.errors[1].message or ""))
 end
 
 function M.theBridgeWrapsOnlyWhatThisPlatformCompiles(): nil
@@ -401,9 +402,9 @@ end
 function M.enumOutputParsesAndChecksCleanly(): nil
     local text = enumsImported()
     local result = parser.parse(text, "enums.nupp")
-    assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "enums.nupp")
-    assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].message or ""))
 end
 
 function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt(): nil
@@ -423,7 +424,7 @@ function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt(): nil
     )
     assert(#result.errors == 0, "consumer must parse")
     local diags = check.check(result, "consumer.nupp", env)
-    assert(#diags == 0, "consumer should check cleanly: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "consumer should check cleanly: " .. (diags[1] and diags[1].message or ""))
 
     loader("helpers.scratchdir").remove(dir)
 end
@@ -648,11 +649,11 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut(): nil
     local result = parser.parse(source, "layoutcc.nupp")
     assert(
         #result.errors == 0,
-        "renamed declarations parse: " .. (result.errors[1] and result.errors[1].msg or "") .. "\n" .. source
+        "renamed declarations parse: " .. (result.errors[1] and result.errors[1].message or "") .. "\n" .. source
     )
     -- In the repository, where the standard `types` namespace resolves.
     local diags = check.check(result, "layoutcc.nupp", envMod.new(HERE .. "/.."))
-    assert(#diags == 0, "renamed declarations check: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "renamed declarations check: " .. (diags[1] and diags[1].message or ""))
     local layouts = program.run(result, "layoutcc")
 
     local lines = {}
@@ -710,9 +711,9 @@ end
 function M.outputParsesAndChecksCleanly(): nil
     local text = imported()
     local result = parser.parse(text, "mini.nupp")
-    assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "mini.nupp")
-    assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].message or ""))
 end
 
 function M.consumerTypechecksAgainstImport(): nil
@@ -732,7 +733,7 @@ function M.consumerTypechecksAgainstImport(): nil
         local diags = check.check(result, "consumer.nupp", env)
         local out = {}
         for j, d in ipairs(diags) do
-            out[j] = d.code .. ":" .. d.line
+            out[j] = d.code .. ":" .. places.line(d, src)
         end
 
         return table.concat(out, " "), diags
@@ -748,7 +749,7 @@ function M.consumerTypechecksAgainstImport(): nil
             "\n"
         )
     )
-    assert(clean == "", "consumer should check cleanly: " .. (cleanDiags[1] and cleanDiags[1].msg or ""))
+    assert(clean == "", "consumer should check cleanly: " .. (cleanDiags[1] and cleanDiags[1].message or ""))
 
     local bad = diagsOf(table.concat({"local mini = require(\"mini\")", "mini.mini_add(\"x\", 2)",}, "\n"))
     assert(bad == "NUPP2006:2", "argument mismatch caught: " .. bad)

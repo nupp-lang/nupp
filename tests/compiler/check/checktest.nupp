@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("helpers.places")
 local testAssert = require("assert")
 local assertions: any = loader("helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -15,9 +16,12 @@ local function checkedDiags(src: any, env: any, moduleName: string?): (any, any)
     testAssert.eq(
         #result.errors,
         0,
-        "syntax errors in test source: " .. (result.errors[1] and result.errors[1].msg or "")
+        "syntax errors in test source: " .. (result.errors[1] and result.errors[1].message or "")
     )
-    local diags = check.check(result, "test.nupp", env, {strict = false, moduleName = moduleName})
+    local diags = places.seen(
+        check.check(result, "test.nupp", env, {strict = false, moduleName = moduleName}),
+        src
+    )
     local out = {}
     for j, d in ipairs(diags) do
         out[j] = d.code .. ":" .. d.line
@@ -51,10 +55,10 @@ local function applyFix(source: any, fix: any): any
         edits[#edits + 1] = edit
     end
     table.sort(edits, function(a, b)
-        return a.offset > b.offset
+        return a.span.offset > b.span.offset
     end)
     for _, edit in ipairs(edits) do
-        source = source:sub(1, edit.offset - 1) .. edit.newText .. source:sub(edit.offset + edit.length)
+        source = source:sub(1, edit.span.offset - 1) .. edit.newText .. source:sub(edit.span.offset + edit.span.length)
     end
 
     return source
@@ -399,7 +403,7 @@ function M.absentOptionalMemberNeedsAClosedSource(): nil
         "NUPP2006:8"
     )
     local _, diags = diagsOf(record .. "\nlocal function forward(h: {@readonly id: integer}): nil show(h) end")
-    assert(diags[1].msg:find("only a fresh table, a record or a struct may omit", 1, true), diags[1].msg)
+    assert(diags[1].message:find("only a fresh table, a record or a struct may omit", 1, true), diags[1].message)
     testAssert.eq(
         diagsOf(
             table.concat(
@@ -938,7 +942,7 @@ function M.assertRemovesFalseFromItsResult(): nil
         "test.nupp"
     )
     local diags = check.check(result, "test.nupp", envMod.new(here .. "/.."))
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
 end
 
 function M.callsInvalidateNarrowingThroughMutationAndCapture(): nil
@@ -1077,13 +1081,13 @@ function M.erasedGenericTypeTestsFailDuringCheck(): nil
         )
     )
     testAssert.eq(codes, "NUPP3001:5")
-    testAssert.eq(diagnostics[1].msg, "a generic type parameter has no runtime identity to test")
+    testAssert.eq(diagnostics[1].message, "a generic type parameter has no runtime identity to test")
 end
 
 function M.builtinTypeNamesCannotBindGenericParameters(): nil
     local codes, diagnostics = diagsOf(table.concat({"local record Box<string>", "   value: string", "end",}, "\n"))
     testAssert.eq(codes, "NUPP2145:1")
-    testAssert.eq(diagnostics[1].msg, "type parameter \"string\" conflicts with the builtin type of the same name")
+    testAssert.eq(diagnostics[1].message, "type parameter \"string\" conflicts with the builtin type of the same name")
 end
 
 function M.constArraysRemainReadableViews(): nil
@@ -1648,7 +1652,7 @@ end
 function M.aDeclarationIsNotAttachedToItself(): nil
     local _, found = diagsOf("record Loose\n    x: number\nend\nreturn Loose")
     testAssert.eq(found[1] and found[1].code, "NUPP2119")
-    assert(not found[1].msg:find("Loose.Loose", 1, true), found[1].msg)
+    assert(not found[1].message:find("Loose.Loose", 1, true), found[1].message)
     for _, fix in ipairs(found[1].fixes or {}) do
         assert(not fix.title:find("attach", 1, true), fix.title)
         assertClean(applyFix("record Loose\n    x: number\nend\nreturn Loose", fix))
@@ -1930,7 +1934,7 @@ function M.omittedArgumentMustAcceptNil(): nil
     -- it whether or not the callable has a computed tail.
     local code, diags = diagsOf("local function f(x: string): string return x end\nlocal s: string = f()")
     testAssert.eq(code, "NUPP2006:2")
-    assert(diags[1].msg:find("omitted argument 1 supplies nil", 1, true), diags[1].msg)
+    assert(diags[1].message:find("omitted argument 1 supplies nil", 1, true), diags[1].message)
     testAssert.eq((diagsOf("local function f(x: string, y: integer): string return x end\nf(\"a\")")), "NUPP2006:2")
     testAssert.eq((diagsOf("local m = {}\nfunction m.f(x: string): string return x end\nm.f()")), "NUPP2006:3")
     assertClean("local function f(x: string, y: integer?): string return x end\nf(\"a\")")
@@ -1954,7 +1958,7 @@ function M.fallingOffTheEndNeedsAnOptionalResult(): nil
         )
     )
     testAssert.eq(code, "NUPP2002:3")
-    assert(diags[1].msg:find("end of the function without returning", 1, true), diags[1].msg)
+    assert(diags[1].message:find("end of the function without returning", 1, true), diags[1].message)
     testAssert.eq((diagsOf("local function f(): integer, string\n    return 1\nend")), "NUPP2002:2")
     assertClean("local function maybe(flag: boolean): string?\n    if flag then return \"s\" end\nend")
     assertClean("local function f(): string, integer?\n    return \"s\"\nend")
@@ -2038,7 +2042,7 @@ function M.identifierTyposCarryUnambiguousFixes(): nil
     testAssert.eq(fieldFix.title, "change to `horizontal`")
     assertClean(applyFix(fieldSource, fieldFix))
     testAssert.eq(fieldDiags[1].col, 17, "diagnostic points at the member")
-    testAssert.eq(fieldDiags[1].length, #"horizonal", "member span")
+    testAssert.eq(fieldDiags[1].span.length, #"horizonal", "member span")
 
     local typeSource = "local value: stirng = \"x\""
     local _, typeDiags = diagsOf(typeSource)
@@ -2175,8 +2179,8 @@ function M.tableArgumentIsGradualEvidence(): nil
         local result = parser.parse(source, "walk.nupp")
         testAssert.eq(#result.errors, 0, "syntax errors")
         local out = {}
-        for j, d in ipairs(check.check(result, "walk.nupp", env)) do
-            out[j] = d.code .. ":" .. d.line .. " " .. d.msg
+        for j, d in ipairs(places.seen(check.check(result, "walk.nupp", env), source)) do
+            out[j] = d.code .. ":" .. d.line .. " " .. d.message
         end
 
         return table.concat(out, "\n")
@@ -2222,7 +2226,7 @@ function M.inferenceDefaults(): nil
     -- a .nupp file reports a name nothing declares, however it is used
     local result = parser.parse("local x = some_global\nx = 5", "test.nupp")
     local codes = {}
-    for j, d in ipairs(check.check(result, "test.nupp")) do
+    for j, d in ipairs(places.seen(check.check(result, "test.nupp"), result.source)) do
         codes[j] = d.code .. ":" .. d.line
     end
     testAssert.eq(table.concat(codes, " "), "NUPP2105:1", "an unknown name is reported")
@@ -2297,7 +2301,7 @@ function M.aNamespaceAliasKeepsTypesAndIntrinsics(): nil
     )
     local result = parser.parse(source, "test.nupp")
     local diags = check.check(result, "test.nupp", env)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local identities = {}
 
     local function walk(node: any): any
@@ -2372,9 +2376,9 @@ end
 function M.plainLuaRefusesWhatLuaJITDoesNotRun(): nil
     local function plain(source: any): ...any
         local tree = parser.parse(source, "plain.lua")
-        testAssert.eq(#tree.errors, 0, "syntax: " .. (tree.errors[1] and tree.errors[1].msg or ""))
+        testAssert.eq(#tree.errors, 0, "syntax: " .. (tree.errors[1] and tree.errors[1].message or ""))
         local out = {}
-        for _, diag in ipairs(check.check(tree, "plain.lua", nil, {})) do
+        for _, diag in ipairs(places.seen(check.check(tree, "plain.lua", nil, {}), source)) do
             if diag.code == "NUPP1006" then
                 out[#out + 1] = diag.code .. ":" .. diag.line
             end
@@ -2873,7 +2877,7 @@ function M.untypedExportsAreReported(): nil
     local result = parser.parse(source, "models.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local codes = {}
-    for j, d in ipairs(check.check(result, "models.nupp")) do
+    for j, d in ipairs(places.seen(check.check(result, "models.nupp"), source)) do
         codes[j] = d.code .. ":" .. d.line
     end
     testAssert.eq(table.concat(codes, " "), "NUPP2106:3 NUPP2106:3", "a .nupp file reports both")

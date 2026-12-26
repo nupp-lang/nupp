@@ -44,16 +44,31 @@ export function positionAtByte(source: Source?, offset: number?): any
     return {line = low, column = offset - starts[low] + 1, offset = offset}
 end
 
+--- The line and byte column of a place in `text`, or two zeros for something with
+--- no place in it.
+export function lineAndColumn(text: string, offset: integer): (integer, integer)
+    local at = positionAtByte(indexed(text), offset)
+
+    return at.line, at.column
+end
+
+--- The byte `column` of `line` starts at, or 0 past the end of the text.
+export function offsetAt(source: Source?, line: integer, column: integer): integer
+    local start = source and source.lineStarts[line] or nil
+
+    return start and start + column - 1 or 0
+end
+
 --- Reads and indexes each file at most once, even when many diagnostics point
---- into it.
-export function sourceReader(): function(string?): Source?
+--- into it. `texts` answers for a file before the disk does.
+export function sourceReader(texts: {[string]: string}?): function(string?): Source?
     local sources: {[string]: any} = {}
     return function(path: string?): Source?
         if not path then
             return nil
         end
         if sources[path] == nil then
-            local text = fs.readFile(path)
+            local text = texts and texts[path] or fs.readFile(path)
             sources[path] = text and indexed(text) or false
         end
 

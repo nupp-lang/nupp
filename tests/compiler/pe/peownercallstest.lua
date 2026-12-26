@@ -740,7 +740,7 @@ function M.aConstructorStoresAnOwnerOnce()
         test.eq(#tree.errors, 0, case[1])
         local found = 0
         for _, problem in ipairs(checker.check(tree, NAME, corechunk.environmentInUse(), {moduleName = "main"})) do
-            if (problem.msg or problem.message) == 'assignment overwrites live affine field "a"' then
+            if (problem.message) == 'assignment overwrites live affine field "a"' then
                 test.eq(problem.code, "NUPP2602", case[1])
                 found = found + 1
             end
@@ -888,7 +888,7 @@ function M.anOwnerIsNotHandedOnUntyped()
         local found = nil
         for _, problem in ipairs(checker.check(tree, NAME, corechunk.environmentInUse(), {moduleName = "main"})) do
             if problem.code == "NUPP2611" then
-                found = problem.msg or problem.message
+                found = problem.message
             end
         end
         assert(found and found:find(case[2], 1, true), case[1] .. ": " .. tostring(found))

@@ -15,6 +15,7 @@ module nupp.compiler.check.resolve
 
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
@@ -200,18 +201,16 @@ export function install(c: state.Checker): nil
         if not node.foreignRecoveryReported then
             node.foreignRecoveryReported = true
             local at = syntaxview.firstToken(view, node)
-            c.diags[
-                #c.diags + 1
-            ] = {
-                code = "NUPP1008",
-                msg = message .. "; using any",
-                filename = c.filename,
-                severity = "warning",
-                line = at and at.line or 0,
-                col = at and at.col or 0,
-                offset = at and at.offset or 0,
-                length = at and #at.text or 0,
-            }
+            c.keep(
+                diagnosticMod.at(
+                    c.filename,
+                    at and at.offset or 0,
+                    at and #at.text or 0,
+                    "NUPP1008",
+                    message .. "; using any",
+                    {severity = "warning"}
+                )
+            )
         end
 
         return true
