@@ -58,6 +58,10 @@ export const CLASS_FRAME: uint64 = 1ULL
 export const CLASS_REGION: uint64 = 2ULL
 export const CLASS_OWNED: uint64 = 3ULL
 
+--- A collection's backing store in frame storage (nupp.runtime.core.framestores).
+--- Its word count does not fit a layout word, so its header's second word holds it.
+export const CLASS_STORE: uint64 = 4ULL
+
 -- A layout word: the reference count, the raw count and the class above the
 -- kind byte.
 const REFS_SHIFT: uint64 = 8ULL
@@ -96,9 +100,12 @@ local function objectBytes(words: uint64): uint64
     return heap.HEADER_BYTES + words * WORD_BYTES
 end
 
--- The bytes an object of `words` words takes on a data stack, which
--- reserves in multiples of 16 (stacks.reserveData).
-local function reservedBytes(words: uint64): uint64
+--- Where a CLASS_STORE header holds its word count, as an integer.
+export const STORE_WORDS: int64 = 8
+
+--- The bytes an object of `words` words takes on a data stack, which
+--- reserves in multiples of 16 (stacks.reserveData).
+export function reservedBytes(words: uint64): uint64
     return (objectBytes(words) + 15ULL) & 0xfffffffffffffff0ULL
 end
 
@@ -196,12 +203,15 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
         elseif class == CLASS_FRAME then
             at = at + bytes
             keep = at
+        elseif class == CLASS_STORE then
+            at = at + reservedBytes(native.load64(native.pointer(at), STORE_WORDS) & values.PAYLOAD)
+            keep = at
         else
             keep = cursor
             at = cursor
         end
     end
-    native.store64(native.pointer(stack), native.fieldOffset<frames.DataStack>("cursor"), keep)
+    frames.popStack(native.pointer(stack), keep)
 
     return 1ULL
 end

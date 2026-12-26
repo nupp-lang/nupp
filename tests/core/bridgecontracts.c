@@ -149,7 +149,8 @@ static void codereadonly (void) {
 
 /* A guarded page refuses a read: a write to a pipe from it fails with
  * EFAULT, in this process, while one from the byte before it succeeds.
- * Committing the page makes it readable and writable again. */
+ * Committing the page makes it readable and writable again. Guarding a written
+ * page gives its memory back, so it reads zero once committed. */
 static void guardgap (void) {
   size_t page = (size_t)nupp_core_page_size();
   unsigned char *pages = nupp_core_map_pages(page * 2);
@@ -167,6 +168,9 @@ static void guardgap (void) {
   unsigned char read_back[2];
   assert(read(pipefd[0], read_back, 2) == 2);
   assert(read_back[0] == 1 && read_back[1] == 2);
+  assert(nupp_core_guard_pages(pages + page, page) == 0);
+  assert(nupp_core_commit_pages(pages + page, page) == 0);
+  assert(pages[page] == 0 && pages[page - 1] == 1);
   assert(!close(pipefd[0]) && !close(pipefd[1]));
   assert(nupp_core_release_pages(pages, page * 2) == 0);
 }
