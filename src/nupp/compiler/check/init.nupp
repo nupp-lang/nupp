@@ -421,6 +421,70 @@ local function reportModuleLocals(c: state.Checker, root: any, declaredModule: b
     end
 end
 
+--- Reports each public parameter or result type `body` leaves for its body to say.
+--- What a module exports is what it wrote, so no body can change it.
+local function reportUnwritten(c: state.Checker, body: any, what: string): nil
+    local view = c.view
+    if body == nil then
+        return
+    end
+    for index, parameter in ipairs(S.field(view, body, "params") or {}) do
+        local name = S.field(view, parameter, "name")
+        if name
+            and not S.field(view, parameter, "type")
+            and not parameter.vararg
+            and not (index == 1 and name.text == "self" and what ~= "an exported function")
+        then
+            c.diag("NUPP2106", name, what .. " must write every public parameter type")
+        end
+    end
+    if not S.field(view, body, "rets") and not S.field(view, body, "returnPack") then
+        c.diag("NUPP2106", body, what .. " must write its public result type")
+    end
+end
+
+--- Holds the two other ways a module exports a function to the same rule: a constant
+--- bound to one, and a method of an exported type declared outside it. A method the
+--- type declares inside has its signature there.
+local function reportUnwrittenMembers(c: state.Checker, root: any): nil
+    local view = c.view
+    local declared: {[string]: {[string]: boolean}} = {}
+    for _, block in ipairs(S.field(view, root, "blocks") or {}) do
+        for _, statement in ipairs(S.field(view, block, "stats") or {}) do
+            local actual = statement
+            while actual and (S.kind(view, actual) == "exportStmt" or S.kind(view, actual) == "pragmaStmt") do
+                actual = S.field(view, actual, "stat")
+            end
+            local kind = actual and S.kind(view, actual)
+            if kind == "recordDecl" and S.field(view, actual, "name") then
+                local members: {[string]: boolean} = {}
+                for _, entry in ipairs(S.field(view, actual, "entries") or {}) do
+                    if S.kind(view, entry) == "fieldDecl" and S.field(view, entry, "name") then
+                        members[S.field(view, entry, "name").text] = true
+                    end
+                end
+                declared[S.field(view, actual, "name").text] = members
+            elseif kind == "localStmt" and actual.exported and actual.isConst then
+                for index, value in ipairs(S.field(view, actual, "exprs") or {}) do
+                    local typed = (S.field(view, actual, "types") or {})[index]
+                    if not typed and S.kind(view, value) == "funcExpr" then
+                        reportUnwritten(c, S.field(view, value, "body"), "an exported function")
+                    end
+                end
+            elseif kind == "funcStmt" and not S.field(view, actual, "comptimeTok") then
+                local name = S.field(view, actual, "name")
+                local base = name and S.field(view, name, "base")
+                local member = name and (S.field(view, name, "method") or name[#name])
+                local owner = base and member and member ~= base and c.moduleExports.types[base.text]
+                local inside = base and declared[base.text]
+                if owner and owner.tag == "nominal" and not (inside and inside[member.text]) then
+                    reportUnwritten(c, S.field(view, actual, "body"), "a method of an exported type")
+                end
+            end
+        end
+    end
+end
+
 --- Reports an exported function that re-declares a name the module's top level
 --- bound before it.
 ---
@@ -2783,30 +2847,7 @@ export function check(
             end
             -- Nothing untyped crosses a module boundary.
             if c.opts.strict then
-                for _, parameter in ipairs(
-                    S.field(view, stat, "body") and S.field(view, S.field(view, stat, "body"), "params") or {}
-                ) do
-                    if S.field(view, parameter, "name")
-                        and not S.field(view, parameter, "type")
-                        and not parameter.vararg
-                    then
-                        c.diag(
-                            "NUPP2106",
-                            S.field(view, parameter, "name"),
-                            "an exported function must write every public parameter type"
-                        )
-                    end
-                end
-                if S.field(view, stat, "body")
-                    and not S.field(view, S.field(view, stat, "body"), "rets")
-                    and not S.field(view, S.field(view, stat, "body"), "returnPack")
-                then
-                    c.diag(
-                        "NUPP2106",
-                        S.field(view, stat, "body"),
-                        "an exported function must write its public result type"
-                    )
-                end
+                reportUnwritten(c, S.field(view, stat, "body"), "an exported function")
             end
             stat.isConst = true
             statHandlers[S.kind(view, stat)](stat)
@@ -3657,6 +3698,9 @@ export function check(
     end
     if declaredModuleName then
         reportRedeclaredExports(c, result.root)
+        if c.opts.strict then
+            reportUnwrittenMembers(c, result.root)
+        end
     end
     if declaredModuleName then
         if not cst.moduleValue(result.root) then

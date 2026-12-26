@@ -136,7 +136,7 @@ end
 --- @param name what to call it
 --- @param fn computes the value for a key
 --- @param eq decides "did the value really change", for the early cutoff
-function Q:define(name: string, fn: function(q: any, key: any): any, eq: (function(a: any, b: any): boolean)?)
+function Q:define(name: string, fn: function(q: any, key: any): any, eq: (function(a: any, b: any): boolean)?): nil
     self.defs[name] = Def(fn = fn, eq = eq)
 end
 
@@ -146,12 +146,12 @@ end
 ---
 --- @param name what to call it
 --- @param fn computes the value for a key
-function Q:defineKept(name: string, fn: function(q: any, key: any): any)
+function Q:defineKept(name: string, fn: function(q: any, key: any): any): nil
     self.defs[name] = Def(fn = fn, keepsOpen = true)
 end
 
 --- Sets an input, which bumps the revision and so invalidates whatever depended on it.
-function Q:setInput(name: string, key: any, value: any)
+function Q:setInput(name: string, key: any, value: any): nil
     self.revision = self.revision + 1
     local byName = self.inputs[name] or {}
     self.inputs[name] = byName
@@ -159,7 +159,7 @@ function Q:setInput(name: string, key: any, value: any)
 end
 
 --- Removes an overlay, so a derived definition (a disk read, say) takes over again.
-function Q:clearInput(name: string, key: any)
+function Q:clearInput(name: string, key: any): nil
     self.revision = self.revision + 1
     local byName = self.inputs[name]
     if byName then

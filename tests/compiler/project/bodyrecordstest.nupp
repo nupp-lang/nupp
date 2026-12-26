@@ -183,6 +183,52 @@ function M.aFunctionWithADiagnosticIsCheckedEveryTime(): nil
     testAssert.eq(inc.bodies.counts[MAIN].body, 2, "the edited function and the broken one")
 end
 
+-- What a module exports is what it wrote. A body that would say the rest is refused,
+-- so no body edit can change what another module sees.
+function M.aBodyCannotShapeAnExportedSignature(): nil
+    local source = [[
+module shaped
+
+export record Point
+    x: integer
+    read: function(borrows self: Point): integer
+end
+
+function Point:read()
+    return self.x
+end
+
+function Point:doubled()
+    return self.x * 2
+end
+
+function Point.scaled(self: Point, by): integer
+    return self.x
+end
+
+export const plain = function(value: integer)
+    return value
+end
+
+export const typed: function(value: integer): integer = function(value)
+    return value
+end
+
+export const written = function(value: integer): integer
+    return value
+end
+]]
+    local inc = session({["src/shaped.nupp"] = source}, false)
+    local found: {string} = {}
+    for _, d in ipairs(inc.checkFile("src/shaped.nupp").diags) do
+        if d.severity == "error" then
+            found[#found + 1] = d.code .. ":" .. d.line
+        end
+    end
+    table.sort(found)
+    testAssert.eq(table.concat(found, " "), "NUPP2106:12 NUPP2106:16 NUPP2106:20")
+end
+
 -- What one process keeps, the next one is offered as text.
 function M.recordsReachALaterProcess(): nil
     local inc = session(FILES, true)
