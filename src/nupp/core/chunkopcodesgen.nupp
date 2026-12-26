@@ -151,9 +151,27 @@ end
 
 -- The typed opcodes the runtime names: chunk admission reads ENTER, CALLT and the typed
 -- returns, and the opcodes whose number no shape bounds: a capture and KV's choice. A
--- checkpoint reads the YIELD.V a typed frame stopped at or the CALLT one waits on.
+-- checkpoint reads the YIELD.V a typed frame stopped at or the CALLT one waits on. What
+-- an error lands past (nupp.runtime.core.landingchecks) is the copies and KV.
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
-for _, name in ipairs({"CALLT", "RET_I", "RET_F", "RET_V", "RET_X", "RET_0", "RET_N", "GETUPVAL_V", "KV"}) do
+for _, name in ipairs({
+    "CALLT",
+    "RET_I",
+    "RET_F",
+    "RET_V",
+    "RET_X",
+    "RET_0",
+    "RET_N",
+    "MOV_I",
+    "MOV_F",
+    "MOV_V",
+    "BOX_I",
+    "BOX_F",
+    "UNBOX_I",
+    "UNBOX_F",
+    "GETUPVAL_V",
+    "KV"
+}) do
     NAMED_TYPED["TYPED_" .. name] = true
 end
 

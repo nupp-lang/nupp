@@ -505,6 +505,16 @@ object:
   always has both to compare. A signature with a flag past its value parameters is
   refused too.
 
+A function that owns affine values goes on after an instruction that raised, to
+destroy them (`runtime/core/guestlanding.nupp`). That instruction left its slots as they
+were, so there:
+
+- a slot that held an object and would now hold a value holds either, which nothing
+  may read. The lowering gives objects slots of their own;
+- a call answers no object, so a callee that would give one is called for its table;
+- no check for an error follows an instruction that makes an object, or opens or closes
+  a region.
+
 Only the size is checked at a call, not the record, so two parameters of different
 records may still be one object.
 
@@ -523,10 +533,6 @@ meet, only as many regions as the path with the fewest has stay known. An
 integer slot any other opcode writes holds no start, so the generated table
 names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
 call's results are taken to fill every one from their first.
-
-A function that lands errors goes on after the instruction that failed, whose
-result slot then holds no object. So a function with typed objects may not be one,
-until the check follows both ways out of such an instruction.
 
 Owned objects and spans are refused until they have such rules. Typed code
 does not become the default before `interp-hostile-images` is done.
