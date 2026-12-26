@@ -3,8 +3,8 @@ Runs tier 2's code in this process, in place of the interpreter's.
 
 The guest context holds the address of a dispatch table the program may write,
 one handler for each opcode. An opcode nothing uses gets a handler of this
-module's own, the entry, and the first instruction of a compiled function, with
-each a dispatch comes back to, gets that opcode. Whatever reaches one of them
+module's own, the entry, and the instruction a compiled function's graph starts at,
+with each a dispatch comes back to, gets that opcode. Whatever reaches one of them
 then enters the function's code, whoever dispatches it: the interpreter, a call
 from other compiled code, or a coroutine resumed later.
 
@@ -468,12 +468,13 @@ end
 -- Compiled functions
 ---------------------------------------------------------------------------
 
---- A compiled function to install: its graph, the opcodes of its bytecode, the
---- bytes a dispatch comes back to its blocks at, and the address of its
---- bytecode.
+--- A compiled function to install: its graph, the opcodes of its bytecode, the byte its
+--- graph starts at, those a dispatch comes back to its blocks at, and the address of
+--- its bytecode.
 export type Function = {
     graph: any,
     opcodes: {integer},
+    entry: integer,
     resumes: {[integer]: integer},
     code: integer
 }
@@ -577,6 +578,7 @@ export function install(live: Live, made: Function): integer
         dispatch = context.DISPATCH_TABLE,
         scope = context.SERVICE_SCOPE,
         layout = layout,
+        entry = made.entry,
         resumes = made.resumes
     }
     local graph = lower.run(made.graph, place)

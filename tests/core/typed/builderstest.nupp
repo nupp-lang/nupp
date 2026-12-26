@@ -140,6 +140,16 @@ function M.aLoopOverDynamicDataIsNotUnrolled(): nil
     test.eq(ways, 2)
 end
 
+-- What unboxes the arguments of an untyped call is ahead of the typed entry,
+-- and only the interpreter runs it.
+function M.aGraphStartsAtTheTypedEntry(): nil
+    local result = requireOneCallEach({{"ENTER", 1, 0, 0, 2, 0}, {"UNBOX.I", 0, 1}, {"BOX.I", 0, 0}, {"PANIC", 0}})
+    test.eq(result.entry, 2 * staged.INSTRUCTION_BYTES)
+    test.eq(result.built, 2)
+    test.eq(#result.blocks[1], 0)
+    test.eq(#result.blocks[2], 0)
+end
+
 -- `ways` tests that each go to the last instruction, under a fact of its own.
 local function merging(ways: integer): (any, any)
     local code: {any} = {{"ENTER", 2, 0, 0, 0, 0}, {"KINT", 0, 1}, {"KINT", 1, 2}}

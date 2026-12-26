@@ -279,7 +279,13 @@ local function install(id: integer, passed: boolean): nil
         passes.run(built.graph)
     end
     boundscheck.check(built.graph)
-    live.install(entry, {graph = built.graph, opcodes = opcodes, resumes = built.resumes, code = at})
+    live.install(entry, {
+        graph = built.graph,
+        opcodes = opcodes,
+        entry = built.entry,
+        resumes = built.resumes,
+        code = at
+    })
     compiledCount += 1
 end
 

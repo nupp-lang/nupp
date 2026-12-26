@@ -48,6 +48,10 @@ export type Place = {
     --- What the runtime's layout names `text`.
     layout: function(string): integer,
 
+    --- The byte of the instruction the graph starts at
+    --- (nupp.core.optimize.construct's `entry`).
+    entry: integer,
+
     --- By block a dispatch comes back to, the byte of the instruction it comes
     --- back at (nupp.core.optimize.construct's `resumes`).
     resumes: {[integer]: integer}
@@ -361,7 +365,7 @@ local function choose(l: Lowering, at: integer, entries: {integer}, first: integ
                 target = l.blocks[from]
             end
         end
-        local starts = byte == 0 and target == 0
+        local starts = byte == l.place.entry and target == 0
         flat.terminate(l.to, at, "jump", {}, {starts and l.blocks[1] or target}, 0)
         if not starts then
             for index = 1, flat.RESUMED do
@@ -380,10 +384,10 @@ local function choose(l: Lowering, at: integer, entries: {integer}, first: integ
 end
 
 --- The bytes of the instructions `place`'s function is entered at, in order:
---- its first, and each a dispatch comes back to.
+--- the one its graph starts at, and each a dispatch comes back to.
 export function entriesOf(place: Place): {integer}
-    local seen: {[integer]: boolean} = {[0] = true}
-    local entries: {integer} = {0}
+    local seen: {[integer]: boolean} = {[place.entry] = true}
+    local entries: {integer} = {place.entry}
     for _, byte in pairs(place.resumes) do
         if not seen[byte] then
             seen[byte] = true

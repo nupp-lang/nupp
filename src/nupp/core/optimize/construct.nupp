@@ -10,6 +10,10 @@ on the way there, and is built once for each key. An instruction takes at most
 `FACT_SETS` sets of facts; a walk that comes with one more drops its facts and
 builds the instruction as it is for any, so a graph is at most that much
 larger than the function.
+
+A function typed calls enter is built from the entry its ENTER names
+(specs/todo/compiler/core-interpreter.md#typed-calls-and-returns). A call that
+enters it at its first instruction runs the interpreter as far as that.
 ]]
 
 const staged = require("nupp.core.optimize.builder")
@@ -20,6 +24,10 @@ const {type Builder, type Facts, type Operands} = require("nupp.core.optimize.bu
 
 --- How many sets of facts one instruction is built for.
 export const FACT_SETS = 4
+
+-- Which of ENTER's operands is the typed entry's instruction, or 0 for a
+-- function without one.
+const TYPED_ENTRY = 4
 
 --- An instruction: its opcode's name, then its operands in the order of the
 --- opcode's fields. A jump's counts instructions from the one after it.
@@ -47,6 +55,9 @@ export type Options = {
 
 export type Result = {
     graph: flat.Graph,
+
+    --- The byte of the instruction the graph starts at.
+    entry: integer,
 
     --- How many builders ran.
     built: integer,
@@ -100,6 +111,17 @@ local function columns(instructions: {Instruction}): Operands
     return out
 end
 
+-- The byte of the instruction a graph of `instructions` starts at: the typed
+-- entry its ENTER names, or its first.
+local function entryOf(instructions: {Instruction}): integer
+    local first = instructions[1]
+    if first == nil or first[1] ~= "ENTER" then
+        return 0
+    end
+
+    return (first[TYPED_ENTRY + 1] as integer) * staged.INSTRUCTION_BYTES
+end
+
 --- The graph of the function `instructions` is, built by `builders` and
 --- verified.
 --- @raises string when an instruction has no builder and no flow, or a jump
@@ -140,7 +162,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     staged.begin(b, entry)
     b.closed[entry] = true
     staged.enter(b, entry)
-    goTo(0)
+    local starts = entryOf(instructions)
+    goTo(starts)
 
     -- Leaves instruction `index`, which has no builder, to the interpreter.
     local function interpret(index: integer): nil
@@ -202,5 +225,5 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     local graph = staged.finish(b)
     flatverify.verify(graph)
 
-    return {graph = graph, built = built, blocks = blocks, resumes = b.resumes}
+    return {graph = graph, entry = starts, built = built, blocks = blocks, resumes = b.resumes}
 end
