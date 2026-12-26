@@ -57,7 +57,9 @@ local function refusal(root: any, filename: string, token: any, problem: any): d
     end
 
     -- Lowering names the line and column of a token of this tree.
-    return diagnosticMod.at(filename, offsetOf(root, line, col) or token.offset, 0, "NUPP2904", message)
+    local offset = offsetOf(root, line, col) or token.offset
+
+    return diagnosticMod.at(filename, offset, 0, "NUPP2904", message)
 end
 
 local function compile(core: any, name: string): any
