@@ -137,6 +137,15 @@ export function recording(body: function(): nil): Ran
     return ran
 end
 
+-- Ends a recorded case whose program requires one of the compiler's own
+-- modules: compiling that takes longer than all the other cases do, and the
+-- recorder wants only what was asked.
+local function skipLong(source: string?): nil
+    if source ~= nil and source:find("require(\"nupp.", 1, true) ~= nil then
+        error("recorded without running", 0)
+    end
+end
+
 local serial: integer = 0
 
 --- A compiler module the running core carries, by name.
@@ -167,6 +176,7 @@ end
 export function run(source: string): any
     if recorded ~= nil then
         recorded.programs[#recorded.programs + 1] = source
+        skipLong(source)
     end
     local path = display()
     local bytes, problem = compile(source, path)
@@ -261,6 +271,7 @@ end
 export function runCode(code: {{any}}, main: string?): any
     if recorded ~= nil then
         recorded.codes[#recorded.codes + 1] = code
+        skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
     local chunk = carrier(main or "return body(1)\n")
