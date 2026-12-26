@@ -30,7 +30,7 @@ export const IDENTITY = "nupp.snapshot.policy"
 
 --- The same declaration for a standard type. A program that opens a socket and
 --- never saves it should not carry the snapshot codec `nupp.snapshot` needs.
-export const STANDARD_IDENTITY = "nupp.runtime.restorepolicies.policy"
+const STANDARD_IDENTITY = "nupp.runtime.restorepolicies.policy"
 
 --- Whether a call of the function `identity` names declares a restore policy.
 export function declares(identity: string?): boolean

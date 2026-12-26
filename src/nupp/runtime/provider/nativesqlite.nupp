@@ -229,7 +229,7 @@ export const openhandles = provider.openhandles
 --- @field contents the database, when it lives in memory
 --- @field digest what the file's contents were, unless its strategy reopens it
 --- whatever they are
-export record DatabaseState
+local record DatabaseState
     path: string
     readonly: boolean
     closed: boolean
@@ -354,7 +354,7 @@ export const databaseRestore = restorepolicies.policy<Database, DatabaseState>({
 
 --- What a snapshot saves of a prepared statement, which a restore prepares
 --- again on the restored connection.
-export record StatementState
+local record StatementState
     database: any
     sql: string
     bound: {[integer]: Bound}

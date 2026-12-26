@@ -445,7 +445,7 @@ export const contextRestore = restorepolicies.policy<Context, DeviceOrigin>({
 
 --- What a snapshot saves of an allocation: its contents, unless the program
 --- chose to recompute or lose them, and a download it has not read yet.
-export record AllocationOrigin
+local record AllocationOrigin
     context: any
     bytes: integer
     released: boolean
@@ -454,6 +454,7 @@ export record AllocationOrigin
     offset: integer?
 end
 
+@allow("private-export-type")
 export const allocationRestore = restorepolicies.policy<types.Allocation, AllocationOrigin>({
     capture = function(value: types.Allocation): AllocationOrigin
         local handle = value.context._handle
@@ -495,7 +496,7 @@ export const allocationRestore = restorepolicies.policy<types.Allocation, Alloca
 })
 
 --- What a snapshot saves of a kernel: the shader it was compiled from.
-export record KernelOrigin
+local record KernelOrigin
     context: any
     artifacts: api.ArtifactSet
     readonlyBuffers: integer
@@ -505,6 +506,7 @@ export record KernelOrigin
     released: boolean
 end
 
+@allow("private-export-type")
 export const kernelRestore = restorepolicies.policy<types.Kernel, KernelOrigin>({
     capture = function(value: types.Kernel): KernelOrigin
         return KernelOrigin(
@@ -545,7 +547,7 @@ export const kernelRestore = restorepolicies.policy<types.Kernel, KernelOrigin>(
 })
 
 --- What a snapshot saves of a binding: its kernel and the buffers attached.
-export record BindingOrigin
+local record BindingOrigin
     context: any
     kernel: any
     slots: {[integer]: Attachment}
@@ -553,6 +555,7 @@ export record BindingOrigin
     closed: boolean
 end
 
+@allow("private-export-type")
 export const bindingRestore = restorepolicies.policy<Binding, BindingOrigin>({
     capture = function(value: Binding): BindingOrigin
         local held: any = value

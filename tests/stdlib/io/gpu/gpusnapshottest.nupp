@@ -235,6 +235,34 @@ function M.closedResourcesStayClosed(): nil
     restored.context:close()
 end
 
+function M.aClosedContextsResourcesRestoreWithoutADevice(): nil
+    local provider: any = loader("nupp.runtime.provider.nativegpu")
+    local resume: any = {mode = "resume", path = "world"}
+    local context: any = provider.contextRestore.prepare({closed = true}, resume)
+    local allocation: any = provider.allocationRestore.prepare({context = context, bytes = 24, released = true}, resume)
+    local saved: any = provider.allocationRestore.capture(allocation)
+    assert(saved.released and saved.bytes == 24 and saved.contents == nil)
+    local kernel: any = provider.kernelRestore.prepare(
+        {
+            context = context,
+            artifacts = {},
+            readonlyBuffers = 1,
+            writableBuffers = 1,
+            uniformBytes = UNIFORM_BYTES,
+            threads = GROUP,
+            released = true
+        },
+        resume
+    )
+    assert(provider.kernelRestore.capture(kernel).released)
+    local binding: any = provider.bindingRestore.prepare(
+        {context = context, kernel = kernel, slots = {}, count = COUNT, closed = true},
+        resume
+    )
+    local bound: any = provider.bindingRestore.capture(binding)
+    assert(bound.closed and bound.count == COUNT and rawequal(bound.kernel, kernel))
+end
+
 function M.onlyAValueWithContentsTakesAStrategy(): nil
     support.fails(
         function(): nil

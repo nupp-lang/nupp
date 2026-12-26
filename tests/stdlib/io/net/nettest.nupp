@@ -718,6 +718,15 @@ function M.aRestoredSocketFailsOnFirstUseWithoutReconnecting(): nil
     local accepted, refused = listener:accept()
     assert(accepted == nil and tostring(refused):find("did not survive a snapshot restore", 1, true))
     listener:close()
+    local writer: any = transport.directionRestore.prepare({writing = true, ended = false, highWater = 512}, context)
+    local sent, unwritten = writer:write("x")
+    assert(not sent and tostring(unwritten):find("did not survive a snapshot restore", 1, true), tostring(unwritten))
+    local saved: any = transport.directionRestore.capture(writer)
+    assert(saved.writing and not saved.ended and saved.highWater == 512)
+    local datagram: any = transport.datagramRestore.prepare({closed = false}, context)
+    testAssert.eq(datagram:port(), -1, "a restored datagram socket is bound to no port")
+    datagram:close()
+    assert(transport.datagramRestore.capture(datagram).closed)
 end
 
 return M

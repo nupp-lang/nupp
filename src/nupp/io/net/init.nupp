@@ -1285,27 +1285,27 @@ layering.takeStreamHandle = takeStreamHandle
 
 --- What a snapshot saves of a connection: how much it had done, never the
 --- connection. A restored one fails on first use and does not reconnect.
-export record StreamState
+local record StreamState
     closed: boolean
     shutdown: boolean
     highWater: integer
 end
 
 --- What a snapshot saves of a view of one direction.
-export record DirectionState
+local record DirectionState
     writing: boolean
     ended: boolean
     highWater: integer
 end
 
 --- What a snapshot saves of a listener.
-export record ListenerState
+local record ListenerState
     closed: boolean
     highWater: integer
 end
 
 --- What a snapshot saves of a datagram socket.
-export record DatagramState
+local record DatagramState
     closed: boolean
 end
 
@@ -1318,6 +1318,7 @@ local function noted(closed: boolean): boolean
     return closed
 end
 
+@allow("private-export-type")
 export const streamRestore = restorepolicies.policy<Stream, StreamState>({
     capture = function(value: Stream): StreamState
         return StreamState(closed = noted(value._closed), shutdown = value._shutdown, highWater = value._highWater)
@@ -1333,6 +1334,7 @@ export const streamRestore = restorepolicies.policy<Stream, StreamState>({
     end,
 })
 
+@allow("private-export-type")
 export const directionRestore = restorepolicies.policy<DirectionView, DirectionState>({
     capture = function(value: DirectionView): DirectionState
         return DirectionState(writing = value._writing, ended = value._ended, highWater = value._highWater)
@@ -1348,6 +1350,7 @@ export const directionRestore = restorepolicies.policy<DirectionView, DirectionS
     end,
 })
 
+@allow("private-export-type")
 export const listenerRestore = restorepolicies.policy<Listener, ListenerState>({
     capture = function(value: Listener): ListenerState
         return ListenerState(closed = noted(value._closed), highWater = value._highWater)
@@ -1362,6 +1365,7 @@ export const listenerRestore = restorepolicies.policy<Listener, ListenerState>({
     end,
 })
 
+@allow("private-export-type")
 export const datagramRestore = restorepolicies.policy<Datagram, DatagramState>({
     capture = function(value: Datagram): DatagramState
         return DatagramState(closed = noted(value._closed))
