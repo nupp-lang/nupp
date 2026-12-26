@@ -2,9 +2,8 @@
 -- the partial evaluator: every function owner of the core guest fixture is
 -- built by the evaluator, the tagged profile settling each loop's mode,
 -- direction and end tests, or how it iterates; the program verifies whole,
--- its loops are no larger than the sizes recorded here, and interpretation of
--- its core form answers what the core runs (tests/core/guests/run.lua, case
--- peLoops).
+-- and its loops are no larger than the sizes recorded here. The core runs the
+-- fixture (tests/core/guests/run.lua, case peLoops).
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -16,7 +15,6 @@ local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local route = require("nupp.compiler.pe.route")
 local graphops = require("helpers.graphops")
 local M = {}
@@ -95,29 +93,6 @@ function M.loopsStayNoLargerThanRecorded()
     for name, limit in pairs(SIZES) do
         assert(size(graphs[name]) <= limit, name .. ": " .. size(graphs[name]) .. " > " .. limit)
     end
-end
-
--- All-known interpretation of the core form answers what the core runs.
-function M.interpretationAnswersTheFixture()
-    local function run(name, ...)
-        return interpret.run(core, name, table.pack(...))[1]
-    end
-
-    test.eq(run("sum", 10), 55)
-    test.eq(run("countdown", 4), 4321)
-    test.eq(run("halves", 2.0), 5.0)
-    test.eq(run("odd", 20), 16)
-    test.eq(run("kept", 3), 123)
-    test.eq(run("edge", math.maxinteger - 2), 3)
-    test.eq(run("none", 5), 0)
-    test.eq(run("listed", {5, 6, 7}), 38)
-    test.eq(run("keyed", {a = 1, bb = 2, ccc = 3}), 14)
-    test.eq(run("iterated", 4), 134)
-    test.eq(run("strided", 10), 1480)
-    test.eq(run("falling", 7), 7531)
-    test.eq(run("leaping", math.maxinteger - 3), 2)
-    local ok, problem = pcall(run, "stalled", 3)
-    assert(not ok and tostring(problem):find("'for' step is zero", 1, true), tostring(problem))
 end
 
 -- A step the evaluator knows settles the loop's direction: no test of the

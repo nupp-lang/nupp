@@ -14,7 +14,6 @@ local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local graphops = require("helpers.graphops")
 local M = {}
 
@@ -250,22 +249,6 @@ function M.coreGuestFixtureLosesItsLocalRecord()
         end
     end
     assert(functions >= 10, "the fixture's functions")
-end
-
-function M.interpretationAnswersTheFixture()
-    local state = interpret.instance(fixture.core)
-
-    local function run(name, ...)
-        return interpret.apply(state, fixture.core.byName[name], table.pack(...))[1]
-    end
-
-    test.eq(run("local_sum", 2, 3), 23)
-    test.eq(run("aliased", 4), 12)
-    test.eq(run("checked_store", 4), 12)
-    test.eq(run("method", 1, 2), 7)
-    test.eq(run("distinct", 1), false)
-    test.eq(run("tables", 5), 19)
-    test.eq(run("chosen", 6), 14)
 end
 
 return M

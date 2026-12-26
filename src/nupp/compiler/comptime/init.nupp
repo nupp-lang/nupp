@@ -6,7 +6,8 @@ checked. Its result is quoted back as a source literal, so the generated Lua
 holds a value rather than the work that produced it, and a reader of that Lua
 sees no evidence a compiler ran anything.
 
-Checked blocks lower to closed core forms and run in the all-known interpreter.
+Checked blocks are rendered to closed chunks, compiled and run in the
+compiler's process (nupp.compiler.comptime.execute).
 This front end supplies the compile-time environment, charges at source
 constructs, and translates failures back to the checked tree.
 
@@ -416,8 +417,11 @@ end
 -- between two runs of the same compiler over the same input, so a block using it would
 -- break repeated-build byte identity. What replaces it answers for the scalars and
 -- refuses everything else.
-local function buildEnvironment(state)
-    local env = {}
+
+--- The environment `state`'s bodies read, and which library each of its
+--- allowlisted tables is.
+export function environment(state: any): (any, any)
+    local env: any = {}
 
     local assertion: any = require("assert")
     if type(assertion) == "table" then
@@ -519,9 +523,8 @@ local function buildEnvironment(state)
 
     env.string = {
         byte = function(subject, first, last)
-            first = first or 1
-            last = last or first
-            if last - first + 1 > MAX_RESULT_ITEMS then
+            local from = first or 1
+            if (last or from) - from + 1 > MAX_RESULT_ITEMS then
                 error("string.byte exceeds the 10000-value comptime result limit", 0)
             end
 
@@ -532,6 +535,14 @@ local function buildEnvironment(state)
         end,
         find = string.find,
         format = function(format, ...)
+            -- As `tostring`: a table or a function would print its address.
+            for position = 1, select("#", ...) do
+                local given = select(position, ...)
+                local kind = type(given)
+                if kind ~= "string" and kind ~= "number" and kind ~= "boolean" and kind ~= "nil" then
+                    error(("string.format is unavailable for a %s at comptime"):format(kind), 0)
+                end
+            end
             if type(format) == "string" then
                 for width in format:gmatch("%%[^%%]-([0-9]+)") do
                     if tonumber(width) and tonumber(width) > MAX_RESULT_BYTES then
@@ -547,16 +558,16 @@ local function buildEnvironment(state)
             return boundedString(string.lower(value), "string.lower result")
         end,
         match = string.match,
-        rep = function(value, count)
+        rep = function(value, count, separator)
             if type(value) == "string"
             and type(count) == "number"
             and count > 0
-            and #value * count > MAX_RESULT_BYTES
+            and (#value + (type(separator) == "string" and #separator or 0)) * count > MAX_RESULT_BYTES
             then
                 error("string.rep result exceeds the comptime value limit", 0)
             end
 
-            return boundedString(string.rep(value, count), "string.rep result")
+            return boundedString(string.rep(value, count, separator), "string.rep result")
         end,
         reverse = function(value)
             return boundedString(string.reverse(value), "string.reverse result")
@@ -857,7 +868,7 @@ export function evaluate(
     local state = execute.start()
     state.reflections = reflections or {}
     state.layouts = layouts or {}
-    local env, libraries = buildEnvironment(state)
+    local env, libraries = environment(state)
     installComptimeFunctions(state, env, helpers)
     execute.enclose(state, env, libraries)
     local ok, err = pcall(execute.block, state, block)
@@ -959,7 +970,7 @@ local function prepareSealedCall(
         return nil, {code = code, message = noBody} as Failure
     end
     local state = execute.start()
-    local env, libraries = buildEnvironment(state)
+    local env, libraries = environment(state)
     execute.enclose(state, env, libraries)
     local available = {}
     for helperName, supplied in pairs(helpers or {}) do

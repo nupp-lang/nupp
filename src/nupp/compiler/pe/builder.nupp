@@ -737,6 +737,11 @@ export function jump(s: any, l: any): nil
     arrive(s, l)
 end
 
+--- Whether a path jumps to label `l`, which nothing has been placed at yet.
+export function reached(l: any): boolean
+    return #l.entries > 0
+end
+
 --- Continues at label `l`, after the current path jumps there: in the one
 --- block that reaches it, so a single path costs no block, or in a new block
 --- where several meet. Nothing continues when no path reaches it.

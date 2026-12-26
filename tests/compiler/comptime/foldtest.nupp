@@ -1,0 +1,666 @@
+local loader: any = require
+local testAssert = require("assert")
+-- Calls run while a program is compiled answer as they do when it runs.
+--
+-- Each case is one function, called with the same arguments by the folder
+-- (`nupp.compiler.comptime.fold`) and in a program that runs. The folder may
+-- decline a call, which is then made at run time, but it never answers
+-- another value, and never answers for a call that raises.
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local environment: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local coreform: any = loader("nupp.compiler.pe.coreform")
+local comptime: any = loader("nupp.compiler.comptime")
+local execute: any = loader("nupp.compiler.comptime.execute")
+local fold: any = loader("nupp.compiler.comptime.fold")
+local policy: any = loader("nupp.compiler.pe.policy")
+
+local env = environment.new(loader("helpers.paths").root)
+
+local M = {}
+
+local type Case = {
+    parameters: string,
+    body: string,
+    -- Each a list of arguments, with its count.
+    inputs: {any},
+    -- What the case is of, for a failure.
+    label: string
+}
+
+local function checked(source: string, name: string): any
+    local parsed = parser.parse(source, name .. ".nupp")
+    testAssert.eq(#parsed.errors, 0, name .. " syntax")
+    for _, found in ipairs(check.check(parsed, name .. ".nupp", env, {moduleName = name, strict = false})) do
+        if found.severity == "error" then
+            error(("%s:%s: %s %s"):format(name, tostring(found.line), found.code, found.msg), 0)
+        end
+    end
+
+    return parsed
+end
+
+-- The functions `source` declares, as the folder calls them and as a program
+-- that runs does. It is checked twice, since lowering may mark its tree.
+local function both(source: string, name: string, count: integer): (function(integer, any): any, {any})
+    local core = coreform.desugar(checked(source, name).root, name .. ".nupp")
+    local functions: {any} = {}
+    for _, fn in ipairs(core.functions) do
+        if fn.var ~= nil and not fn.nested then
+            functions[#functions + 1] = fn
+        end
+    end
+    testAssert.eq(#functions, count, name .. " declares its cases")
+    local built = program.run(checked(source, name), name)
+
+    return function(index: integer, args: any): any
+        return fold.call(core, functions, core.byName["case" .. index], args, policy.start(policy.BUILD), 0)
+    end, built
+end
+
+local function shown(value: any): string
+    return tostring(value) .. ":" .. tostring(math.type(value) or type(value))
+end
+
+-- Whether two answers are one value: the same kind, a float bit for bit but
+-- for which NaN it is, and a table entry by entry.
+local function same(left: any, right: any): boolean
+    if type(left) ~= type(right) or math.type(left) ~= math.type(right) then
+        return false
+    elseif type(left) == "number" then
+        return left == right and (left ~= 0 or 1 / left == 1 / right) or left ~= left and right ~= right
+    elseif type(left) == "table" then
+        for key, value in pairs(left) do
+            if not same(value, right[key]) then
+                return false
+            end
+        end
+        for key in pairs(right) do
+            if left[key] == nil then
+                return false
+            end
+        end
+        return true
+    end
+
+    return left == right
+end
+
+local function describe(case: Case, args: any): string
+    local out: {string} = {}
+    for i = 1, args.n do
+        out[i] = shown(args[i])
+    end
+
+    return case.label .. "(" .. table.concat(out, ", ") .. ")"
+end
+
+-- Holds every case to its run-time answer. With `complete`, a call that
+-- answers at run time also has to have been folded.
+local function agree(name: string, cases: {Case}, complete: boolean): integer
+    local lines: {string} = {}
+    local names: {string} = {}
+    for i, case in ipairs(cases) do
+        lines[i] = ("local function case%d(%s): any\n    %s\nend"):format(i, case.parameters, case.body)
+        names[i] = "case" .. i
+    end
+    lines[#lines + 1] = "local all: {any} = {" .. table.concat(names, ", ") .. "}\nreturn all"
+    local folded, built = both(table.concat(lines, "\n"), name, #cases)
+    local wrong: {string} = {}
+    local count: integer = 0
+    for i, case in ipairs(cases) do
+        for _, args in ipairs(case.inputs) do
+            local ran = table.pack(pcall(built[i], table.unpack(args, 1, args.n)))
+            local ok, results = pcall(folded, i, args)
+            if ok then
+                count += 1
+                if not ran[1] then
+                    wrong[#wrong + 1] = describe(case, args) .. " folds, and raises at run time: " .. tostring(ran[2])
+                elseif results.n ~= ran.n - 1 or not same(results[1], ran[2]) then
+                    wrong[
+                        #wrong + 1
+                    ] = describe(case, args) .. " folds to " .. shown(results[1]) .. ", and is " .. shown(ran[2])
+                end
+            elseif complete and ran[1] then
+                local why: any = results
+                wrong[
+                    #wrong + 1
+                ] = describe(
+                    case,
+                    args
+                ) .. " is not folded: " .. tostring(type(why) == "table" and (why as any).message or why)
+            end
+        end
+    end
+    if #wrong > 0 then
+        error(("%d differ\n%s"):format(#wrong, table.concat(wrong, "\n", 1, math.min(#wrong, 40))), 0)
+    end
+
+    return count
+end
+
+local function packed(...: any): any
+    return table.pack(...)
+end
+
+local function pairsOf(values: {any}): {any}
+    local out: {any} = {}
+    for _, left in ipairs(values) do
+        for _, right in ipairs(values) do
+            out[#out + 1] = packed(left, right)
+        end
+    end
+
+    return out
+end
+
+const ARITHMETIC: {string} = {"+", "-", "*", "/", "//", "%", "^"}
+const BITWISE: {string} = {"&", "|", "~", "<<", ">>", "~>>"}
+const COMPARISON: {string} = {"==", "~=", "<", "<=", ">", ">="}
+
+local function operatorCases(kind: string, values: {any}, groups: {{string}}): {Case}
+    local cases: {Case} = {}
+    local inputs = pairsOf(values)
+    for _, group in ipairs(groups) do
+        for _, op in ipairs(group) do
+            cases[
+                #cases + 1
+            ] = {
+                parameters = ("a: %s, b: %s"):format(kind, kind),
+                body = ("return a %s b"):format(op),
+                inputs = inputs,
+                label = kind .. " " .. op
+            }
+        end
+    end
+    local single: {any} = {}
+    for i, value in ipairs(values) do
+        single[i] = packed(value)
+    end
+    cases[#cases + 1] = {parameters = "a: " .. kind, body = "return -a", inputs = single, label = kind .. " negate"}
+
+    return cases
+end
+
+const WIDTHS: {
+    [string]: {integer}
+} = {
+    int32 = {-2147483648, -2147483647, -65537, -7, -1, 0, 1, 2, 31, 32, 33, 65537, 2147483647},
+    integer = {
+        math.mininteger,
+        math.mininteger + 1,
+        -9007199254740993,
+        -2147483649,
+        -64,
+        -7,
+        -1,
+        0,
+        1,
+        2,
+        7,
+        32,
+        63,
+        64,
+        65,
+        2147483648,
+        4294967296,
+        9007199254740993,
+        math.maxinteger - 1,
+        math.maxinteger
+    },
+    uint32 = {0, 1, 2, 7, 31, 32, 33, 65537, 2147483647, 2147483648, 4294967294, 4294967295}
+}
+
+function M.integerOperatorsAnswerAsAtRunTime(): nil
+    for _, kind in ipairs({"int32", "integer", "uint32"}) do
+        local cases = operatorCases(kind, WIDTHS[kind] as {any}, {ARITHMETIC, BITWISE, COMPARISON})
+        cases[
+            #cases + 1
+        ] = {
+            parameters = "a: " .. kind,
+            body = "return ~a",
+            inputs = (cases[#cases] as Case).inputs,
+            label = kind .. " complement"
+        }
+        cases[
+            #cases + 1
+        ] = {
+            parameters = ("a: %s, b: %s"):format(kind, kind),
+            body = "local c = a * b\n    local d = c + a\n    return d // 3",
+            inputs = pairsOf(WIDTHS[kind] as {any}),
+            label = kind .. " chain"
+        }
+        assert(agree("foldwidth" .. kind, cases, true) > 0, kind .. " folds")
+    end
+end
+
+local function floats(): {any}
+    return {
+        0.0,
+        -0.0,
+        0.5,
+        -0.5,
+        1.0,
+        -2.5,
+        3.0,
+        64.0,
+        5e-324,
+        2.0 ^ 53,
+        2.0 ^ 63,
+        -(2.0 ^ 63),
+        1.7976931348623157e308,
+        -1.7976931348623157e308,
+        math.huge,
+        -math.huge,
+        0.0 / 0.0
+    }
+end
+
+function M.floatOperatorsAnswerAsAtRunTime(): nil
+    assert(agree("foldfloat", operatorCases("number", floats(), {ARITHMETIC, COMPARISON}), true) > 0, "floats fold")
+end
+
+-- An integer meets a float: converted, or compared exactly.
+function M.mixedOperatorsAnswerAsAtRunTime(): nil
+    local values: {
+        any
+    } = {
+        math.mininteger,
+        -7,
+        -1,
+        0,
+        1,
+        3,
+        9007199254740993,
+        math.maxinteger,
+        -0.0,
+        0.5,
+        3.0,
+        2.0 ^ 53,
+        2.0 ^ 63,
+        -(2.0 ^ 63),
+        math.huge,
+        0.0 / 0.0
+    }
+    assert(agree("foldmixed", operatorCases("number", values, {ARITHMETIC, COMPARISON}), true) > 0, "mixed fold")
+    -- A bitwise operator takes a float that is an integer, and raises for
+    -- another.
+    local cases: {Case} = {}
+    for _, op in ipairs(BITWISE) do
+        cases[
+            #cases + 1
+        ] = {
+            parameters = "a: any, b: any",
+            body = ("return a %s b"):format(op),
+            inputs = pairsOf(values),
+            label = "any " .. op
+        }
+    end
+    agree("foldconverted", cases, false)
+end
+
+-- Every function the folder may call, with the arguments it may leave out.
+local function libraryCases(): {Case}
+    local numbers: {any} = {}
+    for _, value in ipairs(floats()) do
+        numbers[#numbers + 1] = packed(value)
+    end
+    for _, value in ipairs(WIDTHS.integer as {integer}) do
+        numbers[#numbers + 1] = packed(value)
+    end
+    local out: {Case} = {}
+
+    local function add(call: string, parameters: string, inputs: {any}): nil
+        out[#out + 1] = {parameters = parameters, body = "return " .. call, inputs = inputs, label = call}
+    end
+
+    for _, name in ipairs({"abs", "ceil", "floor", "sqrt"}) do
+        add(("math.%s(a)"):format(name), "a: number", numbers)
+    end
+    local two = pairsOf({0, 1, -1, 7, -7, 0.0, -0.0, 2.5, math.huge, 0.0 / 0.0, math.mininteger, math.maxinteger})
+    for _, name in ipairs({"fmod", "max", "min"}) do
+        add(("math.%s(a, b)"):format(name), "a: number, b: number", two)
+    end
+    add("math.huge", "", {packed()})
+    add("math.pi", "", {packed()})
+    add("tostring(a)", "a: any", numbers)
+    add("tostring(a)", "a: any", {packed(nil), packed(true), packed("x")})
+    add("tonumber(a)", "a: any", {
+        packed("10"),
+        packed("0x10"),
+        packed(" 1e3 "),
+        packed("1e400"),
+        packed("9223372036854775808"),
+        packed(""),
+        packed("x"),
+        packed(nil),
+        packed(3)
+    })
+    add("tonumber(a, b)", "a: string, b: integer", {
+        packed("ff", 16),
+        packed("zz", 36),
+        packed("9", 8),
+        packed("1", 99)
+    })
+    add("type(a)", "a: any", {packed(nil), packed(1), packed("x"), packed(false)})
+    add("select(\"#\", a, \"y\", string.find(\"abc\", \"b\"))", "a: any", {packed(1), packed(nil)})
+    add("(select(a, \"x\", \"y\", \"z\"))", "a: integer", {
+        packed(1),
+        packed(3),
+        packed(4),
+        packed(-1),
+        packed(-4),
+        packed(0)
+    })
+    add("(assert(a, \"no\"))", "a: any", {packed(1), packed(false), packed(nil), packed("s")})
+    add("error(a)", "a: string", {packed("stop")})
+    local text: string = "Hello, wOrld\0\255"
+    for _, name in ipairs({"len", "lower", "upper", "reverse", "trim", "trimstart", "trimend"}) do
+        add(("string.%s(a)"):format(name), "a: string", {packed(""), packed(text), packed("  a b \t\n")})
+    end
+    for _, name in ipairs({"trim", "trimstart", "trimend"}) do
+        add(("string.%s(a, b)"):format(name), "a: string, b: string?", {
+            packed("xxaxx", "x"),
+            packed(" a ", nil),
+            packed("a", "")
+        })
+    end
+    add("string.byte(a)", "a: string", {packed(""), packed(text)})
+    add("string.byte(a, b)", "a: string, b: integer", {
+        packed(text, 1),
+        packed(text, -1),
+        packed(text, 0),
+        packed(text, 99)
+    })
+    add("(string.byte(a, b, c))", "a: string, b: integer, c: integer", {
+        packed(text, 1, 3),
+        packed(text, -2, -1),
+        packed(text, 3, 1)
+    })
+    add("string.char(a, b)", "a: integer, b: integer", {packed(0, 255), packed(65, 66), packed(-1, 0), packed(256, 0)})
+    add("string.sub(a, b)", "a: string, b: integer", {
+        packed(text, 1),
+        packed(text, -3),
+        packed(text, 0),
+        packed(text, 99),
+        packed(text, math.mininteger)
+    })
+    add("string.sub(a, b, c)", "a: string, b: integer, c: integer", {
+        packed(text, 2, 4),
+        packed(text, -4, -2),
+        packed(text, 4, 2)
+    })
+    add("string.rep(a, b)", "a: string, b: integer", {
+        packed("ab", 0),
+        packed("ab", 3),
+        packed("ab", -1),
+        packed("", 5)
+    })
+    add("string.rep(a, b, c)", "a: string, b: integer, c: string", {
+        packed("ab", 0, ","),
+        packed("ab", 1, ","),
+        packed("ab", 3, ","),
+        packed("", 3, "-")
+    })
+    add("(string.find(a, b))", "a: any, b: any", {
+        packed("a.b", "."),
+        packed("abc", "(b)(c)"),
+        packed("abc", "x"),
+        packed("a", "(")
+    })
+    add("(string.find(a, b, c, d))", "a: any, b: any, c: any, d: any", {
+        packed("a.b.c", ".", 3, true),
+        packed("a.b.c", ".", -1, false),
+        packed("abc", "b", 9, true)
+    })
+    add("(string.match(a, b))", "a: any, b: any", {
+        packed("k=v", "(%w)=(%w)"),
+        packed("abc", "^b"),
+        packed("abc", "()b")
+    })
+    add("(string.match(a, b, c))", "a: any, b: any, c: any", {packed("aXbX", "%lX", 2), packed("abc", "%a", -1)})
+    add("(string.gsub(a, b, c))", "a: any, b: any, c: any", {
+        packed("aaa", "a", "b"),
+        packed("abc", "(b)", "[%1]"),
+        packed("abc", "", "-")
+    })
+    add("(string.gsub(a, b, c, d))", "a: any, b: any, c: any, d: any", {
+        packed("aaa", "a", "b", 2),
+        packed("aaa", "a", "b", 0)
+    })
+    add("string.gmatch(a, b)()", "a: any, b: any", {packed("k=v", "%w"), packed("", "x")})
+    add("string.format(a, b)", "a: any, b: any", {
+        packed("%d", 3),
+        packed("%d", 3.0),
+        packed("%d", 3.5),
+        packed("%5.2f", 1 / 3),
+        packed("%g", 1e100),
+        packed("%q", "a\nb\0"),
+        packed("%s", nil),
+        packed("%s", 1.0),
+        packed("%x", -1),
+        packed("%c", 65),
+        packed("%i", 7),
+        packed("%.14g", 0.1)
+    })
+    for _, name in ipairs({"startswith", "endswith", "has"}) do
+        add(("string.%s(a, b)"):format(name), "a: string, b: string", {
+            packed("abc", "a"),
+            packed("abc", "c"),
+            packed("abc", ""),
+            packed("", "x")
+        })
+    end
+    for _, name in ipairs({"cutprefix", "cutsuffix"}) do
+        add(("(string.%s(a, b))"):format(name), "a: string, b: string", {
+            packed("abc", "a"),
+            packed("abc", "c"),
+            packed("abc", "")
+        })
+    end
+    add("string.count(a, b)", "a: string, b: string", {packed("aaa", "aa"), packed("abc", "x"), packed("abc", "")})
+    for _, name in ipairs({"index", "rindex"}) do
+        add(("string.%s(a, b)"):format(name), "a: string, b: string", {
+            packed("a.b.c", "."),
+            packed("abc", "x"),
+            packed("abc", "")
+        })
+        add(("string.%s(a, b, c)"):format(name), "a: string, b: string, c: integer", {
+            packed("a.b.c", ".", 3),
+            packed("a.b.c", ".", -2),
+            packed("abc", "a", 9)
+        })
+    end
+    add("string.split(a, b)", "a: string, b: string", {packed("a,b,,c", ","), packed("", ","), packed("abc", "")})
+    add("string.split(a, b, c)", "a: string, b: string, c: integer", {
+        packed("a,b,c", ",", 2),
+        packed("a,b,c", ",", 0),
+        packed("a,b", ",", -1)
+    })
+    add("string.fields(a)", "a: string", {packed(" a  b\tc "), packed("")})
+    add("string.lines(a)()", "a: string", {packed("a\nb\r\n"), packed("")})
+    add("(string.codes(a)())", "a: string", {packed("é"), packed("")})
+    add("(string.replace(a, b, c))", "a: string, b: string, c: string", {
+        packed("a.a", ".", "%1"),
+        packed("aaa", "a", ""),
+        packed("ab", "", "-")
+    })
+    add("(string.replace(a, b, c, d))", "a: string, b: string, c: string, d: integer", {
+        packed("aaa", "a", "b", 2),
+        packed("aaa", "a", "b", 0)
+    })
+    add("string.fromcodes(a, b)", "a: integer, b: integer", {packed(65, 233), packed(0x10ffff, 0), packed(-1, 0)})
+    add("table.concat({a, b, 1.5, 2})", "a: any, b: any", {packed("x", "y"), packed(1, 2.0), packed("x", false)})
+    add("table.concat({a, a, a}, b)", "a: string, b: string", {packed("x", ", ")})
+    add("table.concat({a, a, a}, b, c)", "a: string, b: string, c: integer", {
+        packed("x", "-", 2),
+        packed("x", "-", 4),
+        packed("x", "-", 0)
+    })
+    add("table.concat({a, a, a}, b, c, d)", "a: string, b: string, c: integer, d: integer", {
+        packed("x", "-", 2, 3),
+        packed("x", "-", 3, 2),
+        packed("x", "-", 1, 9)
+    })
+    out[
+        #out + 1
+    ] = {
+        parameters = "a: integer, b: integer",
+        body = "local t: {integer} = {1, 2, 3}\n    table.insert(t, a)\n    table.insert(t, b, 9)\n    return t",
+        inputs = {packed(4, 1), packed(4, 5), packed(4, 6), packed(4, 0)},
+        label = "table.insert"
+    }
+    out[
+        #out + 1
+    ] = {
+        parameters = "a: integer",
+        body = "local t: {integer} = {1, 2, 3}\n    local last = table.remove(t)\n    local at = table.remove(t, a)\n    return {last ?? -1, at ?? -1, #t}",
+        inputs = {packed(1), packed(2), packed(3), packed(9)},
+        label = "table.remove"
+    }
+    add("table.clone({a, a + 1})", "a: integer", {packed(1)})
+    out[
+        #out + 1
+    ] = {
+        parameters = "a: integer",
+        body = "local n: integer = 0\n    for i, v in ipairs({a, a, a}) do\n        n += i * v\n    end\n    return n",
+        inputs = {packed(1), packed(math.maxinteger)},
+        label = "ipairs"
+    }
+
+    return out
+end
+
+function M.libraryFunctionsAnswerAsAtRunTime(): nil
+    assert(agree("foldlibrary", libraryCases(), false) > 200, "library calls fold")
+end
+
+-- A function the folder may call with no case above is one nobody compared.
+function M.everyFunctionTheFolderMayCallHasACase(): nil
+    local covered: {string} = {}
+    for i, case in ipairs(libraryCases()) do
+        covered[i] = case.body
+    end
+    local all = table.concat(covered, "\n")
+    local missing: {string} = {}
+    for name, value in pairs(comptime.environment(execute.start())) do
+        if fold.reads(name) and (name == "math" or name == "string" or name == "table") then
+            for member in pairs(value as any) do
+                if not all:find(name .. "." .. tostring(member), 1, true) then
+                    missing[#missing + 1] = name .. "." .. tostring(member)
+                end
+            end
+        elseif fold.reads(name) and not all:find(name .. "(", 1, true) then
+            missing[#missing + 1] = name
+        end
+    end
+    testAssert.eq(table.concat(missing, " "), "", "every function has a case")
+end
+
+const LOOPS: string = [[
+local function spin(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total += i
+    end
+
+    return total
+end
+local function deep(n: integer): integer
+    if n == 0 then
+        return 0
+    end
+
+    return deep(n - 1) + 1
+end
+local function fails(n: integer): integer
+    return 1 // n
+end
+return {spin(200000), deep(5000), spin(10), select(2, pcall(function(): any
+    return fails(0)
+end)) ~= nil}
+]]
+
+-- Running out of steps, of frames, or raising leaves the call to the program.
+function M.aCallTooLongToFoldIsLeftToTheProgram(): nil
+    local answers = program.run(checked(LOOPS, "foldlong"), "foldlong")
+    testAssert.eq(answers[1], 20000100000, "a loop past the step limit runs in the program")
+    testAssert.eq(answers[2], 5000, "recursion past the frame limit runs in the program")
+    testAssert.eq(answers[3], 55, "a call after them still answers")
+    testAssert.eq(answers[4], true, "a call that raises does so in the program")
+end
+
+const SHIFTS: string = [[
+local function answers(): {any}
+    local a: int32 = -7
+    local b: int32 = 33
+    local c: int32 = 1
+    local d: uint32 = 4294967289
+    local e: uint32 = 33
+
+    return {a << b, a >> c, a ~>> b, d << e, d >> e}
+end
+return answers()
+]]
+
+-- A 32-bit shift of known operands is made as it is of unknown ones.
+function M.aShiftOfKnownWordsCountsByFiveBits(): nil
+    local answers = program.run(checked(SHIFTS, "foldshifts"), "foldshifts")
+    testAssert.eq(answers[1], -14)
+    testAssert.eq(answers[2], 2147483644)
+    testAssert.eq(answers[3], -4)
+    testAssert.eq(answers[4], 4294967282)
+    testAssert.eq(answers[5], 2147483644)
+end
+
+const SEVERAL: string = [[
+local function swapped(s: string): (string, integer)
+    return s:gsub("a", "b")
+end
+local function through(s: string): (string, integer)
+    return swapped(s)
+end
+local function counted(s: string): integer
+    local _, count = through(s)
+
+    return count
+end
+local function fib(n: integer): integer
+    if n < 2 then
+        return n
+    end
+
+    return fib(n - 1) + fib(n - 2)
+end
+local first, count = through("aaa")
+return {first, count, counted("aba"), fib(10)}
+]]
+
+-- A call returning several values keeps them all, and a function may call
+-- itself and its neighbors.
+function M.callsBetweenTheProgramsFunctionsAnswer(): nil
+    local answers = program.run(checked(SEVERAL, "foldseveral"), "foldseveral")
+    testAssert.eq(answers[1], "bbb")
+    testAssert.eq(answers[2], 3, "the second value of a call that returns another's")
+    testAssert.eq(answers[3], 2, "the second value, read by a function")
+    testAssert.eq(answers[4], 55)
+    assert(
+        agree(
+            "foldneighbors",
+            {
+                {parameters = "n: integer", body = "return n", inputs = {packed(5)}, label = "leaf"},
+                {
+                    parameters = "n: integer",
+                    body = "if n < 2 then\n        return case1(n)\n    end\n    return case2(n - 1) + case2(n - 2)",
+                    inputs = {packed(10)},
+                    label = "recursion"
+                }
+            },
+            true
+        ) == 2,
+        "calls of the module's functions fold"
+    )
+end
+
+return M

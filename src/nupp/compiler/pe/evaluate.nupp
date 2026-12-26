@@ -8,8 +8,8 @@ block parameters; the builder owns those.
 A rule's inputs and results are bindings: a graph value id, a known value
 (`{known = true, value = v}`) or an optional scalar whose presence is not known
 (`{optional = true, present = p, some = v}`). Folding goes through `numeric`,
-the rules all-known interpretation folds with, so a known operation means the
-same in both; a call whose arguments are all known is interpreted outright.
+the rules compile-time code runs by; a call whose arguments are all known runs
+outright, as a comptime function does (nupp.compiler.comptime.fold).
 
 A variable the core form may leave nil is two builder variables: its value
 and its presence. Everything else is one. Branching on an unknown condition
@@ -24,8 +24,7 @@ Every point where the runtime's budget would charge (runtime contracts 5.2b),
 each call and each taken back edge, is a builder safepoint carrying the frames
 visible there, so a loop run now, an unrolled iteration and an inlined call
 keep their logical charge, poll and finalizer service where the original
-would have had them. The charges evaluation spends instead of the residual
-code are recorded on the safepoint where it spent them, each with its state.
+would have had them.
 ]]
 module nupp.compiler.pe.evaluate
 
@@ -36,10 +35,10 @@ local cache = require("nupp.compiler.pe.cache")
 local cleanups = require("nupp.compiler.pe.cleanups")
 local construction = require("nupp.compiler.vm.construction")
 local cst = require("nupp.compiler.syntax.cst")
+local folding = require("nupp.compiler.comptime.fold")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
 local guest = require("nupp.compiler.pe.guest")
-local interpret = require("nupp.compiler.pe.interpret")
 local namedarguments = require("nupp.compiler.vm.namedarguments")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
@@ -175,7 +174,7 @@ local function survey(m: Module): any
         end
     end
     -- A nested function reads variables of the call that made it, so it is
-    -- never called by name here, nor interpreted.
+    -- never called by name here, nor run now.
     local functionOf: {[integer]: any} = {}
     for _, fn in ipairs(m.functions) do
         if fn.var ~= nil and not fn.nested then
@@ -335,12 +334,11 @@ local function frameLayout(ev: any): ({any}, {integer})
     return frames, vars
 end
 
--- A point where the runtime charges its budget: `kind` "call" or "backedge",
--- `removed` when the residual code has no instruction there that would, and
--- `charges` the charges evaluation spent there instead, each with the frames
--- it saw past the visible ones. `callee`, for a residual call, is the frame
--- the call makes: its function and the builder variables of its arguments.
-local function safepoint(ev: any, kind: string, removed: boolean, charges: {any}?, callee: any?): nil
+-- A point where the runtime charges its budget: `kind` "call" or "backedge", `removed`
+-- when the residual code has no instruction there that would. `callee`, for a residual
+-- call, is the frame the call makes: its function and the builder variables of its
+-- arguments.
+local function safepoint(ev: any, kind: string, removed: boolean, callee: any?): nil
     if not builder.reachable(ev.b) then
         return
     end
@@ -351,7 +349,7 @@ local function safepoint(ev: any, kind: string, removed: boolean, charges: {any}
             vars[#vars + 1] = v
         end
     end
-    builder.safepoint(ev.b, {kind = kind, removed = removed, frames = frames, charges = charges}, vars)
+    builder.safepoint(ev.b, {kind = kind, removed = removed, frames = frames}, vars)
 end
 
 -- Starts a frame's scope: the variables visible in it, in binding order.
@@ -837,7 +835,7 @@ local function compare(ev: any, node: any, op: string, a: any, b: any): any
         end
     end
     if isKnown(a) and isKnown(b) then
-        return fold(ev, node, numeric.binary, op, a.value, b.value)
+        return fold(ev, node, numeric.checked, node.node, op, a.value, b.value)
     end
     if op == "==" and (isKnown(a) and a.value == nil or isKnown(b) and b.value == nil) then
         local other = isKnown(a) and a.value == nil and b or a
@@ -922,7 +920,7 @@ local function binary(ev: any, node: any, op: string, a: any, b: any): any
         return refuse(ev, node, "operator " .. op .. " on uint64")
     end
     if isKnown(a) and isKnown(b) then
-        return fold(ev, node, numeric.binary, op, a.value, b.value)
+        return fold(ev, node, numeric.checked, node.node, op, a.value, b.value)
     end
     local ka, kb = kindOf(ev, a), kindOf(ev, b)
     if ka == "int64" and kb == "int64" then
@@ -935,7 +933,7 @@ local function binary(ev: any, node: any, op: string, a: any, b: any): any
     if FLOAT_ARITHMETIC[op] and (ka == "int64" or ka == "float64") and (kb == "int64" or kb == "float64") then
         local x, y = toFloat(ev, node, a), toFloat(ev, node, b)
         if isKnown(x) and isKnown(y) then
-            return fold(ev, node, numeric.binary, op, x.value, y.value)
+            return fold(ev, node, numeric.checked, node.node, op, x.value, y.value)
         end
         return emit(ev, FLOAT_ARITHMETIC[op], {lift(ev, node, x), lift(ev, node, y)}, "float64")
     end
@@ -1252,6 +1250,8 @@ local function leafCallable(ev: any, fn: any): boolean
     return true
 end
 
+local runNow: function(any, any, any): (boolean, any)
+
 -- A call to `fn`'s generic version, which the graph names by declaration.
 local function residual(ev: any, node: any, fn: any, args: any): any
     local kinds, result = signatureKinds(ev, node, fn)
@@ -1276,7 +1276,7 @@ local function residual(ev: any, node: any, fn: any, args: any): any
         frame.vars[fn.params[i]] = {value = t}
         held[#held + 1] = t
     end
-    safepoint(ev, "call", false, nil, {frame = frame, vars = held})
+    safepoint(ev, "call", false, {frame = frame, vars = held})
     ev.calls[fn.name] = true
     local value = emit(ev, "NativeLeafCall", operands, result ~= "nil" and result or nil)
     if result == "nil" then
@@ -1366,54 +1366,6 @@ local function inline(ev: any, node: any, fn: any, args: any, decision: any?): a
     end
 
     return out
-end
-
--- The frames all-known interpretation is running, each with every variable
--- it has written, as a safepoint's charge records them.
-local function interpretedFrames(stack: {any}): {any}
-    local out: {any} = {}
-    for i, f in ipairs(stack) do
-        local vars: any = {}
-        for n, box in pairs(f.values) do
-            -- A function or table the frame holds is not visible state a
-            -- scalar graph keeps, and nor is a binding not yet given a value.
-            local v = box[1]
-            if v ~= nil and numeric.kind(v) ~= "host" then
-                vars[n] = {known = true, v = v}
-            end
-        end
-        out[i] = {fn = f.fn.index, vars = vars}
-    end
-
-    return out
-end
-
--- Interprets `fn` on known `args` within the work budget, recording in
--- `charges` each charge the interpretation spends with the frames it held.
--- Answers true and the results, or false when the budget ran out first.
-local function interpretWithin(ev: any, fn: any, args: any, charges: {any}): (boolean, any)
-    local state = ev.state
-    local depth = #ev.frames
-    state.stack = {}
-    state.charge = function(kind: string, node: any): nil
-        policy.enter(ev.spend, depth + #state.stack, node)
-        if not policy.spend(ev.spend, 1, node) then
-            error(policy.EXHAUSTED, 0)
-        end
-        charges[#charges + 1] = {kind = kind, frames = interpretedFrames(state.stack)}
-    end
-    local ok, results = pcall(interpret.apply, state, fn, args)
-    state.charge = nil
-    state.stack = {}
-    if ok then
-        return true, results
-    elseif policy.exhausted(results) then
-        return false, nil
-    elseif policy.diagnostic(results) then
-        error(results, 0)
-    end
-
-    return refuse(ev, fn, "call that raises (" .. tostring(results) .. ")")
 end
 
 local function bodySize(ev: any, fn: any): integer
@@ -1534,12 +1486,11 @@ local function call(ev: any, e: any, decision: any?): any
     end
     builder.position(ev.b, e.line or 0, e.col or 0)
     if allKnown(args) and policy.working(ev.spend) then
-        -- Every input known: the call is interpreted, within the work
-        -- budget; past it the call is evaluated as if its arguments were not.
-        local charges: {any} = {}
-        local ok, results = interpretWithin(ev, fn, values(args), charges)
+        -- Every input known: the call runs now, within the work budget;
+        -- otherwise it is evaluated as if its arguments were not known.
+        local ok, results = runNow(ev, fn, values(args))
         if ok then
-            safepoint(ev, "call", true, charges)
+            safepoint(ev, "call", true)
             return knownList(results)
         end
     end
@@ -1676,9 +1627,9 @@ local function prim(ev: any, e: any): any
     return results
 end
 
--- A module binding: a function, read as the interpreter's host function.
+-- A module binding: a function, read as the host function `bindingsOf` made.
 local function moduleBinding(ev: any, e: any): any
-    local value = ev.state.globals[e.var]
+    local value = ev.bindings[e.var]
     if value == nil and not ev.tagged and ev.options.externals then
         -- A binding the module declares without a value, such as a foreign
         -- function: what the ABI the evaluation is bound to makes of it.
@@ -2045,26 +1996,66 @@ local function anyWord(values: any): boolean
     return false
 end
 
--- By module, the functions `unsignedFunctions` found.
-local unsignedByModule: {[any]: {[integer]: boolean}} = metatable.weak("k")
+-- Whether `e`, ending a list, gives the list every value it has in a guest
+-- graph: `...`, or a call giving other than one result, unless
+-- parenthesized. The tagged profile lowers such a list from its checked node.
+local function spreadsAll(e: any): boolean
+    local node = e ~= nil and not e.single and e.node or nil
+    if node == nil then
+        return false
+    end
 
--- The functions of the module, by index, that interpreting would run a
--- `uint64` operation in: one whose body holds one (`Function.unsigned`), one
--- that makes a function that does, and one that names a function that does.
-local function unsignedFunctions(ev: any): {[integer]: boolean}
+    return e.kind == "vararg"
+        or (node.kind == "call" or node.kind == "methodCall" or node.kind == "safeCall") and graph.expandsResults(node)
+end
+
+-- Whether `x`, in `fn`, returns every value of a call that may give several,
+-- where a function run while building answers one.
+local function returnsSeveral(fn: any, x: any): boolean
+    if x.kind ~= "return" or #x.values ~= 1 or not spreadsAll(x.values[1]) then
+        return false
+    end
+    local rets = fn.node.rets ~= nil and fn.signature and fn.signature.rets or {}
+
+    return #rets ~= 1
+end
+
+-- The functions of the module, by index, that a build cannot run: one whose
+-- body holds a `uint64` operation (`Function.unsigned`), which would compute
+-- on the word as signed, may return several values, or reads or makes what only
+-- the running program has,
+-- and one that names a function that does.
+local unrunnableByModule: {[any]: {[integer]: boolean}} = metatable.weak("k")
+
+-- Whether core node `x` is something only the running program has: a module,
+-- a record or a table it holds, or a global a build does not answer.
+local function runTimeOnly(ev: any, x: any): boolean
+    local kind = x.kind
+    if kind == "var" then
+        local v = ev.m.vars[x.var]
+        return v ~= nil and (v.owner == nil or v.owner == INITIALIZER) and ev.facts.functionOf[x.var] == nil
+    elseif kind == "global" then
+        return not folding.reads(x.name)
+    end
+
+    return kind == "module" or kind == "new" or kind == "store" and x["global"] ~= nil or x.rowField ~= nil
+end
+
+local function unrunnable(ev: any): {[integer]: boolean}
     local m = ev.m
-    local found = unsignedByModule[m]
+    local found = unrunnableByModule[m]
     if found ~= nil then
         return found
     end
     found = {}
-    unsignedByModule[m] = found
+    unrunnableByModule[m] = found
     local byIndex: {[integer]: any} = {}
     -- Each function's index to those of the functions its body names.
     local names: {[integer]: {integer}} = {}
     for _, fn in ipairs(m.functions) do
         byIndex[fn.index] = fn
         found[fn.index] = fn.unsigned == true or nil
+        local only = false
         local named: {integer} = {}
         local seen: {[any]: boolean} = {}
         local visit: any
@@ -2077,6 +2068,7 @@ local function unsignedFunctions(ev: any): {[integer]: boolean}
             if callee then
                 named[#named + 1] = callee.index
             end
+            only = only or runTimeOnly(ev, x) or returnsSeveral(fn, x)
             for key, child in pairs(x) do
                 if type(child) == "table" and not ANNOTATIONS[key] then
                     visit(child)
@@ -2084,6 +2076,7 @@ local function unsignedFunctions(ev: any): {[integer]: boolean}
             end
         end
         visit(fn.body)
+        found[fn.index] = found[fn.index] or only or nil
         names[fn.index] = named
     end
     local changed = true
@@ -2107,6 +2100,63 @@ local function unsignedFunctions(ev: any): {[integer]: boolean}
     return found
 end
 
+-- The module's functions a call may name, in order.
+local function callables(ev: any): {any}
+    local out: {any} = {}
+    for _, fn in ipairs(ev.m.functions) do
+        if ev.facts.functionOf[fn.var] == fn then
+            out[#out + 1] = fn
+        end
+    end
+
+    return out
+end
+
+-- Runs `fn` on known `args` within the work budget, as compile-time code
+-- runs. Answers true and the results, or false where a build cannot run it or
+-- the budget ran out first; the call is compiled then, and raises, if it
+-- does, when the program runs.
+runNow = function(ev: any, fn: any, args: any): (boolean, any)
+    if unrunnable(ev)[fn.index] then
+        return false, nil
+    end
+    local ok, results = pcall(folding.call, ev.m, callables(ev), fn, args, ev.spend, #ev.frames)
+    if ok then
+        return true, results
+    elseif policy.diagnostic(results) ~= nil then
+        error(results, 0)
+    end
+
+    return false, nil
+end
+
+-- The value of each module binding a rule may read: a function, which runs
+-- `runNow` when a library calls it, and a record, as the table of its methods.
+local function bindingsOf(ev: any): {[integer]: any}
+    local out: {[integer]: any} = {}
+    for _, fn in ipairs(ev.m.functions) do
+        if fn.var ~= nil and not fn.nested then
+            out[fn.var] = function(...: any): ...any
+                local ok, results = runNow(ev, fn, pack(...))
+                if not ok then
+                    error("evaluate: " .. fn.name .. " runs only in the program", 0)
+                end
+
+                return table.unpack(results, 1, results.n)
+            end
+        end
+    end
+    for n, record in pairs(ev.m.records) do
+        local methods: any = {}
+        for method, v in pairs(record.methods) do
+            methods[method] = out[v]
+        end
+        out[n] = methods
+    end
+
+    return out
+end
+
 -- A fold, or nil where folding raises, so the operation is emitted to raise
 -- when it runs. `node` is the checked expression, or nil for one the core form
 -- made.
@@ -2123,7 +2173,7 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
     local a = eval(ev, lhs)
     local b = eval(ev, rhs)
     if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
-        local folded = tryFold(node, numeric.binary, op, a.value, b.value)
+        local folded = tryFold(node, numeric.checked, node, op, a.value, b.value)
         if folded ~= nil then
             return folded
         end
@@ -2304,8 +2354,8 @@ local function guestStore(ev: any, s: any): nil
     guest.lower(ev, "assignTarget", node, nil, target, target.receiver, value)
 end
 
--- Whether every result of an interpretation is a scalar a guest graph can
--- hold as a constant. A table made while interpreting has an identity no
+-- Whether every result of a call run now is a scalar a guest graph can
+-- hold as a constant. A table made while building has an identity no
 -- constant can stand for, so the call is made instead.
 local function scalarResults(results: any): boolean
     for i = 1, results.n do
@@ -2319,12 +2369,12 @@ local function scalarResults(results: any): boolean
 end
 
 -- The checker's effect facts a function may have and still be run at build
--- time: interpreting it runs the host's own functions, so a body that reaches
+-- time: it runs in the compiler, so a body that reaches
 -- code whose effects are not known, writes through its arguments, installs a
 -- metatable, calls what it was passed or yields is called instead.
 const OBSERVABLE: {string} = {"top", "external", "yields", "writes", "metatables", "calls"}
 
--- Whether interpreting `fn` at build time leaves nothing a run could observe
+-- Whether running `fn` at build time leaves nothing a run could observe
 -- beyond its results.
 local function unobservable(fn: any): boolean
     local summary = fn.effects
@@ -2356,19 +2406,6 @@ local function owned(ev: any, node: any, value: any): any
     return value
 end
 
--- Whether `e`, ending a list, gives the list every value it has in a guest
--- graph: `...`, or a call giving other than one result, unless
--- parenthesized. The tagged profile lowers such a list from its checked node.
-local function spreadsAll(e: any): boolean
-    local node = e ~= nil and not e.single and e.node or nil
-    if node == nil then
-        return false
-    end
-
-    return e.kind == "vararg"
-        or (node.kind == "call" or node.kind == "methodCall" or node.kind == "safeCall") and graph.expandsResults(node)
-end
-
 -- One value of each expression of `exprs`, as arguments that fill the
 -- parameters of the function they are passed to are given.
 local function singles(ev: any, exprs: {any}): any
@@ -2393,7 +2430,7 @@ local function stagesPlucks(node: any): boolean
 end
 
 -- The call `e`, computed when its callee is a function of the module that
--- interpreting cannot betray and every argument is known, and otherwise
+-- running it now cannot betray and every argument is known, and otherwise
 -- lowered as the profile lowers it, for its value or, with `statement`, for
 -- its effect.
 local function guestCall(ev: any, e: any, statement: boolean): any
@@ -2458,26 +2495,20 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     -- gives its first, as the arguments fill the callee's parameters.
     local args = singles(ev, e.args)
     -- A call that makes an owner is made, so its release runs when it does.
-    -- Nor is one that computes on `uint64` words, which the interpreter
-    -- would read as signed. Where an edit may replace the callee while this
-    -- function runs (`options.replaceable`), every call is made.
+    -- Where an edit may replace the callee while this function runs
+    -- (`options.replaceable`), every call is made.
     if fn
         and allKnown(args)
         and not anyWord(args)
-        and not unsignedFunctions(ev)[fn.index]
         and unobservable(fn)
         and not ev.options.replaceable
         and not functioncleanup.freshOwner(node)
         and policy.working(ev.spend)
     then
-        local charges: {any} = {}
         -- A call that raises is made, so it raises when it runs, in order.
-        local ran, ok, results = pcall(interpretWithin, ev, fn, values(args), charges)
-        if not ran and policy.diagnostic(ok) ~= nil then
-            error(ok, 0)
-        end
-        if ran and ok and scalarResults(results) then
-            safepoint(ev, "call", true, charges)
+        local ok, results = runNow(ev, fn, values(args))
+        if ok and scalarResults(results) then
+            safepoint(ev, "call", true)
             return knownList(results)
         end
     end
@@ -2515,7 +2546,7 @@ local function guestCall(ev: any, e: any, statement: boolean): any
     end
     if fn then
         local frame: any = {fn = fn.index, vars = {}}
-        safepoint(ev, "call", false, nil, {frame = frame, vars = {}})
+        safepoint(ev, "call", false, {frame = frame, vars = {}})
     end
     if statement then
         guest.lower(ev, "statementCall", node, prepared)
@@ -3333,7 +3364,9 @@ end
 
 local function loop(ev: any, s: any): nil
     local b = ev.b
-    local asWritten = ev.rolled[s] or ev.rolled.every
+    -- A numeric `for` a native graph runs as its desugared loop rolls back by
+    -- the statement it was written as.
+    local asWritten = ev.rolled[s] or ev.rolled[ev.planned[s] or s] or ev.rolled.every
     if not asWritten and policy.working(ev.spend) and static(ev, s) and runStatic(ev, s) then
         return
     end
@@ -3803,6 +3836,17 @@ local function flowTest(e: any): boolean
     return e.kind == "cond" or e.kind == "let" or e.kind == "call"
 end
 
+-- Leaves a loop running now to be built as written, where a test in it is not
+-- known though every input is: a fold in the test raises, so the operation is
+-- left to raise as it runs, or the test reads what a call answers only when the
+-- program runs, which no input decides.
+local function undecided(ev: any): nil
+    local loops = frame(ev).loops
+    if #loops > 0 and loops[#loops].static then
+        rollBack(ev, loops[#loops].statement)
+    end
+end
+
 local function conditional(ev: any, s: any): nil
     local b = ev.b
     -- WGSL consumes nested regions. Join a short-circuit value before the
@@ -3810,6 +3854,9 @@ local function conditional(ev: any, s: any): nil
     if (ev.g.native == nil or ev.g.native.abi ~= "gpu") and flowTest(s.test) then
         local yes, no, after = builder.label(b), builder.label(b), builder.label(b)
         decide(ev, s.test, yes, no)
+        if builder.reached(yes) and builder.reached(no) then
+            undecided(ev)
+        end
         for which = 1, 2 do
             builder.place(b, which == 1 and yes or no)
             if builder.reachable(b) then
@@ -3835,14 +3882,7 @@ local function conditional(ev: any, s: any): nil
         scope(ev, test.value and s.yes or s.no)
         return
     end
-    local loops = frame(ev).loops
-    if #loops > 0 and loops[#loops].static then
-        -- Every input is known and the test is not: a fold in it raises, so
-        -- the operation is left to raise as it runs, or a native unit tests
-        -- what a call answered, which no input decides.
-        assert(ev.tagged or ev.options.rolled ~= nil, "an unknown test where every input is known")
-        rollBack(ev, loops[#loops].statement)
-    end
+    undecided(ev)
     local sel = builder.select(b, test)
     local continues: {boolean} = {true, true}
     for which = 1, 2 do
@@ -4307,11 +4347,11 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
     ev.unit = options.unit
     ev.spend = policy.start(p)
     ev.facts = survey(m)
-    ev.state = interpret.instance(m)
+    ev.bindings = bindingsOf(ev)
     ev.functions = {}
     for _, f in ipairs(m.functions) do
         if f.var ~= nil and not f.nested then
-            ev.functions[ev.state.globals[f.var]] = f
+            ev.functions[ev.bindings[f.var]] = f
         end
     end
     local everything = true
@@ -4324,7 +4364,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
         error("evaluate: the " .. p.name .. " profile needs every argument of " .. fn.name .. " known", 0)
     end
     if everything and not options.residual then
-        -- Every input known: the call is interpreted, within the budget. An
+        -- Every input known: the call runs now, within the budget. An
         -- explicit `comptime` reports running out; the other profiles build
         -- the residual graph instead.
         local args: any = {n = #fn.params}
@@ -4332,7 +4372,7 @@ local function evaluateBound(m: Module, fn: any, known: {[integer]: any}, option
             args[i] = known[i]
         end
         ev.frames = {}
-        local ok, done, results = pcall(interpretWithin, ev, fn, args, {})
+        local ok, done, results = pcall(runNow, ev, fn, args)
         if not ok then
             local d = policy.diagnostic(done)
             if d ~= nil then
@@ -4458,6 +4498,20 @@ local function evaluate(m: Module, fn: any, known: {[integer]: any}, options: an
     local outer = abiKind
     abiKind = options.unit ~= nil and options.unit.kind or nil
     local ok, out = pcall(evaluateBound, m, fn, known, options, p)
+    if not ok and options.rolled == nil and options.graph == nil then
+        -- A loop it could not finish running is built as written. A caller
+        -- that gives the graph makes it again itself (`units.evaluated`).
+        local rolled: {[any]: boolean} = {}
+        local again: any = {}
+        for key, value in pairs(options) do
+            again[key] = value
+        end
+        again.rolled = rolled
+        while not ok and type(out) == "table" and (out as any).rolled ~= nil and not rolled[(out as any).rolled] do
+            rolled[(out as any).rolled] = true
+            ok, out = pcall(evaluateBound, m, fn, known, again, p)
+        end
+    end
     abiKind = outer
     if not ok then
         error(out, 0)
@@ -4606,11 +4660,11 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     local ev: any = {m = m, root = fn, options = options, offset = #m.vars, calls = {}, sizes = {}, tagged = true}
     ev.spend = policy.start(prof)
     ev.facts = survey(m)
-    ev.state = interpret.instance(m)
+    ev.bindings = bindingsOf(ev)
     ev.functions = {}
     for _, f in ipairs(m.functions) do
         if f.var ~= nil and not f.nested then
-            ev.functions[ev.state.globals[f.var]] = f
+            ev.functions[ev.bindings[f.var]] = f
         end
     end
     ev.varOf = {}
@@ -4885,7 +4939,7 @@ end
 --- the caller holds. Answers `{graph, calls, stats}`, where
 --- `calls` holds the names of the functions it calls residually and the graph's
 --- `safepoints` are where the runtime's budget charges; `{values}` when every parameter
---- is known and the call is interpreted, or the graph taking every argument with
+--- is known and the call ran, or the graph taking every argument with
 --- `fallback` set when that ran out of budget; or `{diagnostics}` when the comptime
 --- profile runs out of a budget. Raises on a construct outside the scalar semantics.
 export function specialize(m: Module, name: string, known: {[integer]: any}?, options: any?): any

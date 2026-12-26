@@ -1,0 +1,115 @@
+--[[
+Runs a program's own checked functions while it is compiled, where a call's
+arguments are all known.
+
+The functions run as comptime functions do: rendered, compiled and called
+through the comptime host (nupp.compiler.comptime.execute), against the
+evaluation's own budget. One that needs anything the program has only as it
+runs is not run, and the caller compiles the call instead.
+]]
+module nupp.compiler.comptime.fold
+
+local comptime = require("nupp.compiler.comptime")
+local execute = require("nupp.compiler.comptime.execute")
+local metatable = require("nupp.internal.metatable")
+
+-- What the environment a run-time function reads keeps of a comptime one:
+-- the libraries and builtins that answer the same as when the program runs.
+-- `pairs` is not one, since the order it visits keys in is the program's.
+const KEPT: {
+    [string]: boolean
+} = {
+    assert = true,
+    error = true,
+    ipairs = true,
+    math = true,
+    select = true,
+    string = true,
+    table = true,
+    tonumber = true,
+    tostring = true,
+    type = true
+}
+
+--- Whether global `name` answers here as it does when the program runs.
+export function reads(name: string): boolean
+    return KEPT[name] == true
+end
+
+-- By module, its functions made ready to call.
+local prepared: {[any]: any} = metatable.weak("k")
+
+-- The evaluation of module `m`'s functions. `functions` holds its callable
+-- ones, each with its name in `m.vars` and its checked body in `node`.
+local function prepare(m: any, functions: {any}): any
+    local found = prepared[m]
+    if found ~= nil then
+        return found
+    end
+    local state = execute.start()
+    local env, libraries = comptime.environment(state)
+    for name in pairs(env) do
+        if not KEPT[name] then
+            env[name] = nil
+        end
+    end
+    -- A name the module declares is the module's, and one it declares twice
+    -- is read as neither. The initializer numbers a declaration it shares with
+    -- the functions again.
+    local declared: {[string]: integer} = {}
+    local counted: {[any]: boolean} = {}
+    for _, v in ipairs(m.vars) do
+        if (v.owner == nil or v.owner < 0) and not counted[v.definition or v] then
+            counted[v.definition or v] = true
+            declared[v.name] = (declared[v.name] or 0) + 1
+            env[v.name] = nil
+        end
+    end
+    -- A function that computes on `uint64` words would read them as signed.
+    local unsigned: {[any]: boolean} = {}
+    local byIndex: {[integer]: any} = {}
+    for _, fn in ipairs(m.functions) do
+        byIndex[fn.index] = fn
+    end
+    for _, fn in ipairs(m.functions) do
+        local at: any = fn.unsigned and fn or nil
+        while at ~= nil do
+            unsigned[at] = true
+            at = at.parent ~= nil and byIndex[at.parent] or nil
+        end
+    end
+    local tokens: {[any]: any} = {}
+    for _, fn in ipairs(functions) do
+        local name = m.vars[fn.var].name
+        local token = {}
+        local node = {kind = "localFuncStmt", body = fn.node, fn.node}
+        state.comptimeFunctions[token] = {name = name, node = node, line = fn.line, column = fn.col}
+        tokens[fn] = token
+        if declared[name] == 1 and not unsigned[fn] then
+            env[name] = token
+        end
+    end
+    execute.enclose(state, env, libraries)
+    found = {state = state, tokens = tokens, unsigned = unsigned}
+    prepared[m] = found
+
+    return found
+end
+
+--- Calls `fn`, one of module `m`'s `functions`, on packed `args`, spending
+--- from `budget` with `depth` frames already held.
+---
+--- @return its results, with their count
+--- @raises any why it does not run: `policy.EXHAUSTED` once the budget is
+---     spent, a budget's diagnostic, or a comptime failure
+export function call(m: any, functions: {any}, fn: any, args: any, budget: any, depth: integer): any
+    local ready = prepare(m, functions)
+    if ready.unsigned[fn] then
+        execute.fail("NUPP2411", fn.node, "a uint64 operation is unavailable while a program is built")
+    end
+    local state = ready.state
+    state.budget, state.callDepth = budget, depth
+    state.at, state.pending = nil, nil
+
+    return execute.call(state, fn.node, ready.tokens[fn], args)
+end

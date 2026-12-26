@@ -1,9 +1,8 @@
 -- Or-exits through the partial evaluator: `or return`, a protected call's
 -- `or return`, `or break` and `or continue`, in functions that hold no
 -- owner and in functions whose owners the exit releases, are built by the
--- evaluator, the program verifies whole, and interpretation of the
--- core form answers what the core runs (tests/core/guests/run.lua, case
--- peOrExits), whose result records the order the owners closed in.
+-- evaluator, and the program verifies whole. The core runs the fixture
+-- (tests/core/guests/run.lua, case peOrExits), whose result records the order the owners closed in.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -11,8 +10,6 @@ local environment = require("nupp.compiler.project.env")
 local recordfactory = require("helpers.recordfactory")
 local paths = require("helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
-local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local route = require("nupp.compiler.pe.route")
 local program = require("nupp.compiler.vm.programgraph")
 local M = {}
@@ -59,31 +56,6 @@ function M.everyFunctionIsBuiltAndVerifies()
         end
     end
     assert(functions >= 10, "the fixture's functions: " .. functions)
-end
-
--- All-known interpretation of the core form answers what the core runs.
-function M.interpretationAnswersTheFixture()
-    local core = coreform.desugar(inputs[2].parsed.root, ENTRY.path)
-
-    local function run(name, ...)
-        local results = interpret.run(core, name, table.pack(...))
-        return table.unpack(results, 1, results.n)
-    end
-
-    test.eq(run("doubled", "21"), 42)
-    test.eq(run("doubled", "x"), nil)
-    local good, none = run("scaled", {a = 4}, "a")
-    test.eq(good, 40)
-    test.eq(none, nil)
-    local bad, why = run("scaled", {}, "b")
-    test.eq(bad, nil)
-    test.eq(why, "absent")
-    test.eq(run("guarded", 2), 7)
-    local failed, problem = run("guarded", -1)
-    test.eq(failed, nil)
-    test.eq(problem, "negative")
-    test.eq(run("summed", {1, nil, 3, 4, 5}, 5, 4), 4)
-    test.eq(run("summed", {1, 2}, 2, 9), 3)
 end
 
 return M

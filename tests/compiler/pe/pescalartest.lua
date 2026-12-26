@@ -1,6 +1,6 @@
 -- The partial evaluator's scalar semantics, through the spike's differential
 -- harness: every corpus function is built by the evaluator as a native leaf,
--- the graph verifies, runs on sample inputs beside all-known interpretation,
+-- the graph verifies, runs on sample inputs beside the program itself,
 -- and is held to the sizes recorded for it (corpus/spikebaseline.lua). The
 -- numeric rules are checked directly at the edges the runtime contracts name.
 local test = require("assert")
@@ -11,7 +11,6 @@ local paths = require("helpers.paths")
 local program = require("program")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local numeric = require("nupp.compiler.pe.numeric")
 local M = {}
@@ -49,6 +48,7 @@ local function load(file, name)
     return {
         parsed = parsed,
         core = coreform.desugar(parsed.root, name .. ".nupp"),
+        shipped = program.run(parsed, name),
         order = order,
         options = {module = name, path = name .. ".nupp"}
     }
@@ -72,7 +72,7 @@ local function shown(v)
     return tostring(v) .. ":" .. tostring(math.type(v) or type(v))
 end
 
--- Whether a graph's answer is the interpreter's: the same kind and, for a
+-- Whether a graph's answer is the program's: the same kind and, for a
 -- float, the same bits, so a lost signed zero is a mismatch.
 local function agree(got, want)
     if want == nil then
@@ -102,7 +102,7 @@ end
 local evaluator, evaluatorRefused = evaluated(scalar)
 
 -- The spike's samples and its adjustments that keep loops finite.
--- Runs `g` on every input beside interpretation; answers the instructions run.
+-- Runs `g` on every input beside the program; answers the instructions run.
 local function agrees(label, corpus, g, name, inputs, known, graphs)
     local ran = 0
     for _, full in ipairs(inputs) do
@@ -114,7 +114,7 @@ local function agrees(label, corpus, g, name, inputs, known, graphs)
                 args[#args + 1] = value
             end
         end
-        local want = interpret.run(corpus.core, name, full)[1]
+        local want = corpus.shipped[name](table.unpack(full))
         local got, steps = execute(g, args, graphs)
         local shownArgs = {}
         for i, v in ipairs(full) do
@@ -153,7 +153,7 @@ local REFUSED = {
 local measured = {}
 
 -- base-passes: only its comparison with `functiongraph` is gone
-function M.everyScalarFunctionAgreesWithInterpretation()
+function M.everyScalarFunctionAgreesWithTheProgram()
     local compared = 0
     for _, name in ipairs(scalar.order) do
         local want = REFUSED[name]
@@ -207,7 +207,7 @@ end
 -- base-passes: the sizes `functiongraph` gave are now recorded
 function M.noGraphIsLargerOrSlowerThanRecorded()
     if next(measured) == nil then
-        M.everyScalarFunctionAgreesWithInterpretation()
+        M.everyScalarFunctionAgreesWithTheProgram()
     end
     local rows = {}
     for _, name in ipairs(scalar.order) do
@@ -246,9 +246,9 @@ function M.noGraphIsLargerOrSlowerThanRecorded()
 end
 
 -- The spike's specializations: known arguments fold through the body, a call
--- whose arguments are all known is interpreted, and the graph agrees with
--- interpretation on the spike's samples.
-function M.spikeSpecializationsAgreeWithInterpretation()
+-- whose arguments are all known runs while building, and the graph agrees
+-- with the program on the spike's samples.
+function M.spikeSpecializationsAgreeWithTheProgram()
     local rows = {}
     for _, case in ipairs(baseline.specialized) do
         local name, inputs = case[1], case[2]
@@ -262,9 +262,9 @@ function M.spikeSpecializationsAgreeWithInterpretation()
         local label = name .. "(" .. table.concat(shownArgs, ", ") .. ")"
         local result = evaluate.specialize(scalar.core, name, known, scalar.options)
         if case.value then
-            test(result.graph == nil, label .. " is interpreted")
+            test(result.graph == nil, label .. " runs while building")
             test.eq(result.values[1], case.value, label)
-            rows[#rows + 1] = string.format("%-20s interpreted -> %s", label, tostring(result.values[1]))
+            rows[#rows + 1] = string.format("%-20s ran -> %s", label, tostring(result.values[1]))
         else
             graph.verify(result.graph)
             local ran = agrees("specialized", scalar, result.graph, name, assert(samples[name]), known, evaluator)
@@ -452,7 +452,6 @@ local MIXED = {
 }
 
 function M.numericCorpusFoldsAndEmitsWithTheContractsRules()
-    local shipped = program.run(numbers.parsed, "penumeric")
     local graphs, refused = evaluated(numbers)
     local cases = 0
     for _, name in ipairs(numbers.order) do
@@ -469,8 +468,6 @@ function M.numericCorpusFoldsAndEmitsWithTheContractsRules()
                 local inputs = {}
                 for i, x in ipairs(mixed.others) do
                     inputs[i] = position == 1 and {k, x} or {x, k}
-                    local want = shipped[name](table.unpack(inputs[i]))
-                    test.eq(interpret.run(numbers.core, name, inputs[i])[1], want, name .. " interpreted")
                 end
                 agrees("evaluator", numbers, result.graph, name, inputs, {[position] = k}, graphs)
                 cases = cases + #inputs
@@ -478,13 +475,6 @@ function M.numericCorpusFoldsAndEmitsWithTheContractsRules()
         else
             test(refused[name] == nil, name .. ": " .. tostring(refused[name]))
             local inputs = numbers.samples[name]
-            for _, args in ipairs(inputs) do
-                local want = shipped[name](table.unpack(args))
-                test(
-                    agree(interpret.run(numbers.core, name, args)[1], want),
-                    name .. ": interpretation and the shipped interpreter"
-                )
-            end
             agrees("evaluator", numbers, graphs[name], name, inputs, nil, graphs)
             cases = cases + #inputs
         end
@@ -525,7 +515,7 @@ function M.knownOperandsFoldToConstantsWithExactBits()
         end
     end
     test(table.concat(found, ","):find("0x7ff8000000000000", 1, true), "a computed NaN is the canonical one")
-    -- Every input known: interpreted, and 3^41 wraps.
+    -- Every input known: it ran, and 3^41 wraps.
     local all = evaluate.specialize(numbers.core, "powers", {41}, numbers.options)
     local wrapped = 1
     for _ = 1, 41 do

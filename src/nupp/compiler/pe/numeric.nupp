@@ -1,7 +1,5 @@
 --[[
-The scalar rules the partial evaluator folds with, shared by all-known
-interpretation (`interpret`) and the evaluator (`evaluate`) so an operation
-means the same thing in both.
+The scalar rules the partial evaluator folds with.
 
 They are the runtime contracts' numeric rules (specs/todo/runtime/
 nupp-native-runtime/nupp-runtime-contracts.md 1.2 and specs/todo/runtime/
@@ -203,6 +201,30 @@ export function established(node: any, value: any): any
     end
 
     return value
+end
+
+--- The operands of `left op right`, the checked expression `node`, as it takes
+--- them when it runs: a 32-bit shift counts by its count's low five bits, and
+--- `>>` fills the word of an `int32` with zeros.
+export function widened(node: any, op: string, left: any, right: any): (any, any)
+    if op ~= "<<" and op ~= ">>" and op ~= "~>>" or node == nil then
+        return left, right
+    end
+    local held = node.inferredType
+    local facts = node.fixedWidthEstablished
+    local signed = held ~= nil and held.tag == "int32" and facts ~= nil and facts.int32
+    if not signed and node.fixedArithmetic == nil or math.type(left) ~= "integer" or math.type(right) ~= "integer" then
+        return left, right
+    end
+
+    return op == ">>" and left & 0xffffffff or left, right & 31
+end
+
+--- `binary` for the checked expression `node`.
+export function checked(node: any, op: string, left: any, right: any): any
+    local a, b = widened(node, op, left, right)
+
+    return established(node, binary(op, a, b))
 end
 
 --- The comparison `b op' a` that means `a op b`.

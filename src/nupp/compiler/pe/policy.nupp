@@ -12,11 +12,11 @@ byte-identical:
 
 - `work`: the runtime charges evaluation consumes instead of the residual code,
   one per call and per taken back edge, as the runtime contracts' budget
-  counts them (5.2b). A loop run at evaluation time and a call interpreted
+  counts them (5.2b). A loop run at evaluation time and a call run
   outright spend it.
 - `code`: the instructions one specialization emits. Unrolling and inlining
   stop where it runs out.
-- `depth`: the frames all-known interpretation may hold.
+- `depth`: the frames calls run at evaluation time may hold.
 
 There is one profile each for build-time compilation, the JIT and explicit
 `comptime`. The first two fall back to residual code when a budget runs out:
@@ -208,7 +208,7 @@ export function spend(state: any, amount: integer, node: any): boolean
     return false
 end
 
---- Checks the frames all-known interpretation holds.
+--- Checks the frames calls run at evaluation time hold.
 export function enter(state: any, depth: integer, node: any): nil
     local p = state.profile
     if depth <= p.depth then
