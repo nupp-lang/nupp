@@ -13,6 +13,12 @@ of its own, with the registers its caller owns saved. The code returns with an
 exit record filled (nupp.core.optimize.lower), and the entry jumps to the
 handler it names, or returns for a failure, as a handler would.
 
+A handler's arguments are where the C compiler that built the runtime puts
+them: in the registers of an ordinary call, or in the ones newer compilers give
+`preserve_none` (NUPP_HANDLER in native/corec/nuppcore.h). The entry takes
+them from wherever the guest context and a compiled instruction's address both
+are, and leaves them there for the next handler.
+
 Nothing here asks the runtime for help: its functions are found in its
 executable's symbol table, and its context by the layout the entry point lays
 its scratch out in (native/corec/entry.c). `NUPP_CORE_JIT=1` has to be set, or
@@ -278,34 +284,55 @@ end
 const RAX = 0
 const RCX = 1
 const RDX = 2
+const RBX = 3
 const RSP = 4
 const RSI = 6
 const RDI = 7
 const R8 = 8
 const R9 = 9
 const R10 = 10
+const R11 = 11
 const R15 = 15
 const X64_ARGUMENTS = {RDI, RSI, RDX, RCX, R8, R9}
+const X64_HANDLER = {12, 13, 14, R15, RDI, RSI}
 const X64_SAVED = {3, 5, 12, 13, 14, R15}
 
 local function x64Load(b: any, register: integer, base: integer, offset: integer): nil
     code.write(b, x64.memory(64, "\x8b", register, base, offset))
 end
 
-local function x64Entry(entries: integer, exits: integer, arena: integer): string
+local function x64Entry(entries: integer, exits: integer, arena: integer, guest: integer): string
     local b = code.new()
-    local again, found, back, on = 1, 2, 3, 4
+    local again, found, back, on, search, handler, ordinary = 1, 2, 3, 4, 5, 6, 7
     for _, register in ipairs(X64_SAVED) do
         code.write(b, (register >= 8 and "\x41" or "") .. string.char(0x50 | register & 7))
     end
     code.write(b, x64.memory(64, "\x8d", RSP, RSP, -WORD))
+    -- RBX says whether the arguments came in the handler convention.
+    code.write(b, x64.moveImmediate(RBX, 0))
+    code.write(b, x64.moveImmediate(R10, guest))
+    code.write(b, x64.registers(64, "\x39", R8, R10))
+    code.branch(b, "\x0f\x84", search)
+    code.label(b, handler)
+    code.write(b, x64.moveImmediate(RBX, 1))
+    for index = #X64_ARGUMENTS, 1, -1 do
+        code.write(b, x64.registers(64, "\x89", X64_HANDLER[index], X64_ARGUMENTS[index]))
+    end
+    code.label(b, search)
     code.write(b, x64.moveImmediate(R10, entries))
     code.label(b, again)
     code.write(b, x64.memory(64, "\x39", RDI, R10, 0))
     code.branch(b, "\x0f\x84", found)
+    x64Load(b, RAX, R10, 0)
     code.write(b, x64.memory(64, "\x8d", R10, R10, 2 * WORD))
-    code.branch(b, "\xe9", again)
+    code.write(b, x64.registers(64, "\x85", RAX, RAX))
+    code.branch(b, "\x0f\x85", again)
+    code.write(b, x64.registers(64, "\x85", RBX, RBX))
+    code.branch(b, "\x0f\x84", handler)
+    -- No compiled instruction is at the address in either place.
+    code.write(b, "\x0f\x0b")
     code.label(b, found)
+    code.write(b, x64.memory(64, "\x89", RBX, RSP, 0))
     x64Load(b, R10, R10, WORD)
     code.write(b, x64.moveImmediate(RAX, exits))
     code.write(b, x64.moveImmediate(R15, 0))
@@ -315,6 +342,7 @@ local function x64Entry(entries: integer, exits: integer, arena: integer): strin
     code.write(b, x64.memory(64, "\x89", RAX, R15, 0))
     code.write(b, x64.registers(32, "\xff", 4, R10))
     code.label(b, back)
+    x64Load(b, R11, RSP, 0)
     code.write(b, x64.memory(64, "\x8d", RSP, RSP, WORD))
     for index = #X64_SAVED, 1, -1 do
         local register = X64_SAVED[index]
@@ -329,6 +357,12 @@ local function x64Entry(entries: integer, exits: integer, arena: integer): strin
     code.branch(b, "\x0f\x85", on)
     code.write(b, "\xc3")
     code.label(b, on)
+    code.write(b, x64.registers(64, "\x85", R11, R11))
+    code.branch(b, "\x0f\x84", ordinary)
+    for index, register in ipairs(X64_HANDLER) do
+        code.write(b, x64.registers(64, "\x89", X64_ARGUMENTS[index], register))
+    end
+    code.label(b, ordinary)
     code.write(b, x64.registers(32, "\xff", 4, RAX))
 
     return code.finish(b).bytes
@@ -353,8 +387,13 @@ const SP = 31
 const X23 = 23
 const X30 = 30
 const SAVED_BYTES = 176
+const CONVENTION = 160
+const EQUAL = 0
 
-local function arm64Entry(entries: integer, exits: integer, arena: integer): string
+-- The first register `preserve_none` passes a handler's arguments in.
+const ARM64_HANDLER = 20
+
+local function arm64Entry(entries: integer, exits: integer, arena: integer, guest: integer): string
     local words: {integer} = {}
 
     local function emit(word: integer): nil
@@ -375,12 +414,26 @@ local function arm64Entry(entries: integer, exits: integer, arena: integer): str
     for register = 8, 14, 2 do
         emit(arm.stp_fp(64, register, register + 1, SP, 96 + (register - 8) * WORD, 0))
     end
+    -- X12 says whether the arguments came in the handler convention.
+    emit(arm.movz(64, 12, 0, 0))
+    address(11, guest)
+    emit(arm.cmp_reg(64, 4, 11))
+    emit(arm.b_cond(EQUAL, 32))
+    local handler = #words
+    emit(arm.movz(64, 12, 1, 0))
+    for index = 0, 5 do
+        emit(arm.mov_reg(64, index, ARM64_HANDLER + index))
+    end
     address(9, entries)
     emit(arm.ldr(8, 10, 9, 0))
     emit(arm.cmp_reg(64, 10, 0))
-    emit(arm.b_cond(0, 12))
+    emit(arm.b_cond(EQUAL, 20))
     emit(arm.add_imm(64, 9, 9, 2 * WORD, 0))
-    emit(arm.b(-16))
+    emit(arm.cbnz(64, 10, -16))
+    emit(arm.cbz(64, 12, (handler - #words) * 4))
+    -- No compiled instruction is at the address in either place.
+    emit(arm.brk(0))
+    emit(arm.str(8, 12, SP, CONVENTION))
     emit(arm.ldr(8, 10, 9, WORD))
     address(9, exits)
     emit(arm.str(8, 31, 9, lower.EXIT_HANDLER))
@@ -392,14 +445,20 @@ local function arm64Entry(entries: integer, exits: integer, arena: integer): str
     for register = 19, 29, 2 do
         emit(arm.ldp(64, register, register + 1, SP, (register - 19) * WORD, 0))
     end
+    emit(arm.ldr(8, 12, SP, CONVENTION))
     emit(arm.add_imm(64, SP, SP, SAVED_BYTES, 0))
     address(9, exits)
     for index = 0, 5 do
         emit(arm.ldr(8, index, 9, index * WORD))
     end
     emit(arm.ldr(8, 10, 9, lower.EXIT_HANDLER))
-    emit(arm.cbz(64, 10, 8))
+    emit(arm.cbz(64, 10, 36))
+    emit(arm.cbz(64, 12, 28))
+    for index = 0, 5 do
+        emit(arm.mov_reg(64, ARM64_HANDLER + index, index))
+    end
     emit(arm.br(10))
+    emit(arm.movz(64, 0, 0, 0))
     emit(arm.ret(X30))
 
     return transport.wordBytes(words)
@@ -448,7 +507,8 @@ export function open(): Live
     local machine = (targetlayout.hostKey() as string):match("^[^-]+") as string
     local entries, arena = map(ENTRIES * 2 * WORD), map(ARENA_BYTES)
     local exits = arena + ARENA_BYTES - 128
-    local made = machine == ARM64 and arm64Entry(entries, exits, arena) or x64Entry(entries, exits, arena)
+    local build = machine == ARM64 and arm64Entry or x64Entry
+    local made = build(entries, exits, arena, runtime.context)
     poke(runtime.dispatch + runtime.spare * WORD, wordBytes(installed(made)))
 
     return {runtime = runtime, machine = machine, entries = entries, count = 0, exits = exits, marked = {}, bound = {}}
