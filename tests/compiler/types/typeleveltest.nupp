@@ -3507,4 +3507,30 @@ function M.cachedGenericParentsRefreshTransitiveDefaultImplementations(): nil
     end
 end
 
+function M.aConstParameterIsAValueOfItsDomain(): nil
+    clean(
+        table.concat(
+            {
+                "local interface Sized",
+                "    size: function(self): integer",
+                "end",
+                "local interface Fixed<const N: integer, const Name: string> is Sized",
+                "    size: function(self): N",
+                "    name: function(self): Name",
+                "end",
+                "local function read<const N: integer, const Name: string>(fixed: Fixed<N, Name>): (integer, string)",
+                "    return fixed:size(), fixed:name()",
+                "end",
+                "return read",
+            },
+            "\n"
+        )
+    )
+    oneDiagnostic(
+        "local function wrong<const N: integer>(value: N): string return value end\nreturn wrong",
+        "NUPP2002",
+        "return 1: blocked type term N is not identical to string"
+    )
+end
+
 return M
