@@ -495,6 +495,9 @@ In the catalog a version is a function record of kind 2 whose parent is its
 generic. Only a typed call names one. The call's callee is the generic's own
 closure, which the runtime checks against that parent.
 
+Loading refuses a version whose parent is not an ordinary function, one whose
+signature is not its parent's, and one that reads a captured variable.
+
 ### Images and verification
 
 An image holds the sections [image format](../../design/planning/rewrite-core/typed-bytecode.md#image-format)

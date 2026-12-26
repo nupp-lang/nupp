@@ -901,6 +901,15 @@ local function valid(data: voidptr, bytes: uint64): uint64
             nextModule = nextModule + 1ULL
         elseif kind ~= FUNCTION and kind ~= VERSION or parent == 0ULL or parent > count or parent == i + 1ULL then
             return 0ULL
+        elseif kind == VERSION then
+            -- A call checks the generic's signature, and its closure stands for the
+            -- version.
+            local generic = native.offset(data, native.index(records + (parent - 1ULL) * native.sizeOf<Function>()))
+            if native.load64(generic, native.fieldOffset<Function>("kind")) ~= FUNCTION
+                or native.load64(generic, native.fieldOffset<Function>("signature")) ~= signatureId
+            then
+                return 0ULL
+            end
         end
         local signature = native.offset(data, native.index(signatures + signatureId * native.sizeOf<Signature>()))
         local nparams = native.load64(signature, native.fieldOffset<Signature>("parameterCount"))

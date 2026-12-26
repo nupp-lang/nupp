@@ -14,7 +14,16 @@ local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local genericversions: any = loader("nupp.compiler.vm.genericversions")
 local recordfactory: any = loader("helpers.recordfactory")
 local fixture: any = loader("helpers.projectfixture")
-local {same, runtimeRunsTyped} = require("tests.helpers.typedchunks")
+local {
+    same,
+    run,
+    runtimeRunsTyped,
+    typedChunk,
+    refusedChunk,
+    word,
+    HEADER,
+    RECORD_WORDS
+} = require("tests.helpers.typedchunks")
 
 local M = {}
 
@@ -273,6 +282,120 @@ return table.concat(seen, " ")
 ]],
         "3 5 1.5 end 5 1.5"
     )
+end
+
+-- A coroutine stopped inside a version, saved, and loaded again. Its bytes name the
+-- version, whose frame holds the generic's closure.
+const SAVED = [[
+const snapshots = require("nupp.vm.snapshot")
+local function climb<T is number>(value: T, by: T, times: integer): T
+    for _ = 1, times do
+        value = value + by
+        coroutine.yield(tostring(value))
+    end
+    return value
+end
+local steps = coroutine.create(function(): string
+    return "end " .. tostring(climb(1, 2, 2)) .. " " .. tostring(climb(0.5, 1.0, 1))
+end)
+local ok, first = coroutine.resume(steps)
+assert(ok and first == "3", first)
+local bytes = snapshots.saveThread(steps)
+local restored = snapshots.loadThread(bytes)
+local seen: {string} = {tostring(bytes:find("climb[T=int64]", 1, true) ~= nil)}
+for index = 2, 4 do
+    local resumed, answer = coroutine.resume(restored)
+    assert(resumed, answer)
+    seen[index] = tostring(answer)
+end
+return table.concat(seen, " ")
+]]
+
+function M.aSnapshotRestoresIntoAVersion(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local ok, answer = run(SAVED, true)
+    assert(ok, answer)
+    test.eq(answer, "true 5 1.5 end 5 1.5")
+    -- Without versions the same program stops in the generic's own body.
+    ok, answer = run(SAVED, false)
+    assert(ok, answer)
+    test.eq(answer, "false 5 1.5 end 5 1.5")
+end
+
+-- A function record's words (guestcatalog.Function).
+const PARENT_WORD: integer = 1
+const KIND_WORD: integer = 2
+const SIGNATURE_WORD: integer = 3
+const VERSION_KIND = 2
+
+function M.aVersionThatDoesNotMatchItsGenericIsRefused(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(
+        [[
+local function total<T is number>(first: T, second: T): T
+    return first + second
+end
+local function twice<T is number>(value: T): T
+    return value + value
+end
+local whole, part = 0, 0.0
+for index = 1, 3 do
+    whole = whole + total(index, index) + twice(index)
+    part = part + total(0.5, 0.5) + twice(0.5)
+end
+return tostring(whole) .. " " .. tostring(part)
+]]
+    )
+
+    local function little(value: integer): string
+        local out: {string} = {}
+        for index = 1, 8 do
+            out[index] = string.char(value >> ((index - 1) * 8) & 255)
+        end
+
+        return table.concat(out)
+    end
+
+    local records: {integer} = {}
+    for _, fn in ipairs(functions) do
+        local record: integer = fn.record
+        if word(chunk, record + KIND_WORD * 8) == VERSION_KIND then
+            records[#records + 1] = record
+        end
+    end
+    test.eq(#records, 4, "a version of each generic for each kind")
+    -- The altered words belong to records that the chunk loads with as they were.
+    assert(load(chunk, "@" .. name, "b"))
+    local made = word(chunk, HEADER + 2 * 8)
+    for index, record in ipairs(records) do
+        local parent = word(chunk, record + PARENT_WORD * 8)
+        local signature = word(chunk, record + SIGNATURE_WORD * 8)
+
+        local function refused(at: integer, value: integer, why: string): nil
+            refusedChunk(chunk, name, record + at * 8, little(value), why)
+        end
+
+        local own = word(chunk, record) + 1
+        local other = word(chunk, records[index % #records + 1]) + 1
+        refused(PARENT_WORD, 0, "a version of nothing")
+        refused(PARENT_WORD, made + 1, "a version of a function the chunk does not have")
+        refused(PARENT_WORD, own, "a version of itself")
+        refused(PARENT_WORD, other, "a version of a version")
+        refused(PARENT_WORD, 1, "a version of the main chunk")
+        for owner = 0, made - 1 do
+            local at = word(chunk, HEADER + 4 * 8) + HEADER + owner * RECORD_WORDS * 8
+            if owner + 1 ~= parent and word(chunk, at + SIGNATURE_WORD * 8) ~= signature then
+                refused(PARENT_WORD, owner + 1, "a version of a function with another signature")
+            end
+        end
+        refused(SIGNATURE_WORD, signature == 0 and 1 or 0, "a signature its generic does not have")
+        refused(KIND_WORD, 3, "a kind no record has")
+        refused(KIND_WORD, 0, "a version that says it is a main chunk")
+    end
 end
 
 function M.anErrorInAVersionNamesItsLine(): nil
