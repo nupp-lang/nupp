@@ -34,8 +34,30 @@ export function inspectable(object: uint64): boolean
         and (ownerKind == heap.KIND_STR or (ownerKind == heap.KIND_CORE_STORAGE and numericOwner(owner)))
 end
 
+-- Whether storage or view `object` holds numbers, structs or a struct's bytes,
+-- in memory the collector owns or a string.
+local function kept(object: uint64): boolean
+    local kind = storage.elementkind(object)
+    if not scalar(kind) and not storage.isblock(kind) then
+        return false
+    end
+    local owner = storage.ownerof(object)
+    local ownerKind = guestvalues.objkind(values.TAG_OBJ | owner)
+    if ownerKind == heap.KIND_STR then
+        return true
+    elseif ownerKind ~= heap.KIND_CORE_STORAGE then
+        return false
+    end
+    @unsafe do
+        local d = storage.descriptor(owner)
+        return (scalar(d.kind) or storage.isblock(d.kind)) and d.mode == backing.POOLED and d.role == backing.GENERIC
+    end
+end
+
 -- An owned numeric array answers its element kind and byte length. A view
 -- names the storage or string it keeps, its byte offset and its element count.
+-- The fifth answer is true when a struct is involved, whose pointers the caller
+-- has to find.
 export function inspect(ctx: voidptr, value: uint64): uint64
     if guestvalues.objkind(value) == heap.KIND_TABLE and tables.isSet(value & values.PAYLOAD) then
         return values.TRUE
@@ -46,8 +68,9 @@ export function inspect(ctx: voidptr, value: uint64): uint64
     local object = value & values.PAYLOAD
     local owner = storage.ownerof(object)
     local kind = storage.elementkind(object)
-    if not inspectable(object) then
-        error("snapshot: expected owned numeric storage or its view")
+    local plain = inspectable(object)
+    if not plain and not kept(object) then
+        error("snapshot: expected owned storage or its view")
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
@@ -60,6 +83,9 @@ export function inspect(ctx: voidptr, value: uint64): uint64
             guestvalues.storeat(h, pack, 2, values.TAG_OBJ | owner)
             guestvalues.storeat(h, pack, 3, values.TAG_INTEGER | storage.viewoffset(object))
             guestvalues.storeat(h, pack, 4, values.TAG_INTEGER | storage.elementcount(object))
+        end
+        if not plain then
+            guestvalues.storeat(h, pack, 5, values.TRUE)
         end
         tables.drain(h)
         scope.release(ctx)
@@ -99,16 +125,16 @@ export function newView(ctx: voidptr, value: uint64, requested: uint64, offset: 
     if requested & values.TAG_MASK ~= values.TAG_INTEGER
         or offset & values.TAG_MASK ~= values.TAG_INTEGER
         or count & values.TAG_MASK ~= values.TAG_INTEGER
-        or not scalar(kind)
-        or (ownerKind ~= heap.KIND_STR and (ownerKind ~= heap.KIND_CORE_STORAGE or not numericOwner(owner)))
+        or not (scalar(kind) or storage.isblock(kind))
+        or (ownerKind ~= heap.KIND_STR and (ownerKind ~= heap.KIND_CORE_STORAGE or not kept(owner)))
     then
-        error("snapshot: invalid numeric storage view")
+        error("snapshot: invalid storage view")
     end
     @unsafe do
         local h = guestvalues.guestheap(ctx)
         local view = storage.newview(h, owner, kind, offset & values.PAYLOAD, count & values.PAYLOAD)
         if view == 0ULL then
-            error("snapshot: numeric storage view exceeds its owner")
+            error("snapshot: storage view exceeds its owner")
         end
         tables.drain(h)
 

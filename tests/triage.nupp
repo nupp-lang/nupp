@@ -224,6 +224,7 @@ generatedloadtest             | keep        | -                     | integratio
 geometryapitest               | keep        | -                     | the standard library: The proposed `math.geometry` API, checked before the library is built: the example in tests/fixtures/geometry-api declares the everyday-geometry spec's types, families, returned and destination forms and alias rules, reads back their layouts, and runs the worked examples of its conventions and exceptional inputs against their expected results
 geometrycontrolstest          | keep        | -                     | the standard library: The geometry controls: the Tecs camera matrices, scalar dot and cross chains, and batch point and bounds transforms, written as game code writes them today and run against their current outputs
 gpudevicetest                 | keep        | -                     | the standard library: The native GPU device over wgpu-native: its range and handle checks, the cost output, and, where the machine has an adapter, real dispatches
+gpusnapshottest               | keep        | -                     | the standard library: a restored GPU context, buffer, kernel and binding compute on a new device, and a buffer comes back copied, recomputed or lost
 gpuspirvtest                  | keep        | -                     | the standard library: the native GPU device bounds SPIR-V ingestion and refuses, before naga sees them, the types and structures it would panic on
 gputest                       | keep        | -                     | portable limits have canonical public keys; workgroup phases have deterministic cpu meaning
 graphcallfronttest            | retire-with | optimizing-tier       | checks call fronts in the old route's graph, which optimizing-tier deletes
@@ -321,6 +322,7 @@ packagemanifesttest           | keep        | -                     | the projec
 packtest                      | keep        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | keep        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; keeps the process starts that test exit codes and signals
+paralleljobstest              | keep        | -                     | the checker: a running job refuses overlapping access, changes to its owners and escapes; disjoint regions and shared inputs are admitted
 parsertest                    | keep        | -                     | the parser: protocol clauses before results keep the existing packs; protocol clauses after results have machine applicable fixes
 partitionworkloadtest         | port        | -                     | integration: serial and worker-copied game storage kernels produce the same rows
 pathtest                      | keep        | -                     | the standard library: `io.Path` through the real provider
@@ -459,7 +461,7 @@ simdreducertest               | keep        | -                     | integratio
 snapshotpolicytest            | port        | -                     | the checker: captures are held to restore policies, and `prepare` to reversible effects
 snapshotrecordtest            | keep        | -                     | record graphs keep methods typed references and cycles; table graphs preserve shared and protected metatables
 snapshotresourcetest          | keep        | -                     | the standard library: resources restore once with aliases and cycles; restore failure discards staged resources in reverse
-snapshotstoragetest           | keep        | -                     | numeric storage restores values and keeps views on one owner; string backed storage stays read only after restore
+snapshotstoragetest           | keep        | -                     | numeric storage restores values and keeps views on one owner; string backed storage stays read only after restore; structs copy by layout and typed pointers follow what they point at
 soatest                       | keep        | -                     | the standard library: allocator follows the layout and buffer growth; direct fields and whole rows keep value semantics
 spanloweringtest              | keep        | -                     | lowering: removed span members are unknown members; a lookalike indexed type cannot enter the trusted range
 specializationcontracttest    | retire-with | optimizing-tier       | checks the old route's specialization contract, which optimizing-tier deletes

@@ -430,7 +430,7 @@ function M.applicationResourcesHideLifecycleAndTransportMachinery(): nil
             {"io.http", "Response", "_packed"},
             {"io.http", "Client", "_native"},
             {"io.http", "Client", "_retainSource"},
-            {"io.gpu", "Buffer<uint32>", "_handle"},
+            {"io.gpu", "Buffer<uint32>", "_state"},
             {"io.gpu", "Shared<uint32>", "_values"},
             {"io.gpu", "Phases", "_size"},
         } as any

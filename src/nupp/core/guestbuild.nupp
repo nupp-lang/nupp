@@ -475,6 +475,7 @@ local CASES: {[string]: {
     sqliteapi = {fixture = "catalog-sqlite-api", version = 8, follow = true},
     sqlitetransactions = {fixture = "catalog-sqlite-transactions", version = 8, follow = true},
     sqliterecords = {fixture = "catalog-sqlite-records", version = 8, follow = true},
+    sqlitesnapshot = {fixture = "catalog-sqlite-snapshot", version = 8, follow = true},
     -- Library behaviors the test runner's suites lean on.
     runnersmall = {fixture = "catalog-runner-small", version = 8},
     -- A plain Lua chunk the host compiles, as the runner's suites are.

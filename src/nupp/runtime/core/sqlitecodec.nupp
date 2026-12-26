@@ -43,6 +43,12 @@ cdef function sqlite3_libversion(): cstring from"nuppsqlite"
 cdef function sqlite3_libversion_number(): int32 from"nuppsqlite"
 cdef function sqlite3_sourceid(): cstring from"nuppsqlite"
 cdef function sqlite3_compileoption_used(name: string): int32 from"nuppsqlite"
+
+-- An output slot SQLite writes a byte count into.
+cdef struct Length
+    value: int64
+end
+
 cdef function sqlite3_open_v2(
     filename: string,
     exclusive database: Slot*,
@@ -107,6 +113,25 @@ cdef function sqlite3_changes64(borrows database: voidptr): int64 from"nuppsqlit
 cdef function sqlite3_total_changes64(borrows database: voidptr): int64 from"nuppsqlite"
 cdef function sqlite3_last_insert_rowid(borrows database: voidptr): int64 from"nuppsqlite"
 cdef function sqlite3_get_autocommit(borrows database: voidptr): int32 from"nuppsqlite"
+cdef function sqlite3_stmt_busy(borrows statement: voidptr): int32 from"nuppsqlite"
+cdef function sqlite3_set_last_insert_rowid(borrows database: voidptr, rowid: int64) from"nuppsqlite"
+cdef function sqlite3_serialize(
+    borrows database: voidptr,
+    schema: string,
+    exclusive bytes: Length*,
+    flags: uint32
+): voidptr? from"nuppsqlite"
+-- SQLite frees `data` itself, whether or not it succeeds, under FREEONCLOSE.
+cdef function sqlite3_deserialize(
+    borrows database: voidptr,
+    schema: string,
+    takes data: voidptr,
+    bytes: int64,
+    room: int64,
+    flags: uint32
+): int32 from"nuppsqlite"
+cdef function sqlite3_malloc64(bytes: uint64): voidptr? from"nuppsqlite"
+cdef function sqlite3_free(takes data: voidptr) from"nuppsqlite"
 cdef function sqlite3_db_handle(borrows statement: voidptr): voidptr from"nuppsqlite"
 -- The C library's: the address in a text slot, and SQLite's bytes into a
 -- string's storage.
@@ -143,6 +168,15 @@ export const FLOAT: int32 = 2
 export const TEXT: int32 = 3
 export const BLOB: int32 = 4
 export const NULL: int32 = 5
+
+--- What a call answers when SQLite has no memory left.
+export const NOMEM: int32 = 7
+
+-- The database `serialize` and `deserialize` copy, and how a copied one is
+-- held: SQLite frees it, and it may grow.
+const MAIN = "main"
+const FREEONCLOSE = 1
+const RESIZEABLE = 2
 
 -- SQLITE_TRANSIENT, and SQLITE_UTF8 for bound text.
 const TRANSIENT: int64 = -1
@@ -239,6 +273,11 @@ export record Statement is own.Closeable
     --- Whether it is still prepared.
     function prepared(self): boolean
         return self.handle ~= nil
+    end
+
+    --- Whether it has been stepped and has neither finished nor been reset.
+    function busy(self): boolean
+        return sqlite3_stmt_busy((assert(self.handle, "statement is finalized"))) ~= 0
     end
 
     function step(self): int32
@@ -400,6 +439,45 @@ export record Database is own.Closeable
         return sqlite3_get_autocommit((assert(self.handle, "connection is closed"))) ~= 0
     end
 
+    function setlastrowid(self, rowid: integer): nil
+        sqlite3_set_last_insert_rowid((assert(self.handle, "connection is closed")), rowid)
+    end
+
+    --- The main database's bytes, as its file holds them once everything is
+    --- written; nil when SQLite has no memory for them.
+    function serialize(self): string?
+        local handle = assert(self.handle, "connection is closed")
+        local length = Length()
+        length.value = 0
+        local made = sqlite3_serialize(handle, MAIN, length, 0)
+        if made == nil then
+            -- A database nothing was written to has no bytes.
+            return length.value <= 0 and "" or nil
+        end
+        local bytes = copied(made, length.value)
+        sqlite3_free(made)
+
+        return bytes
+    end
+
+    --- Replaces the main database, in memory, with the one `bytes` holds.
+    function deserialize(self, bytes: string): int32
+        local handle = assert(self.handle, "connection is closed")
+        local data = sqlite3_malloc64(#bytes as uint64)
+        if data == nil then
+            return NOMEM
+        end
+        do
+            local text = span.fromstring(bytes)
+            local base, count = text:ref()
+            @unsafe do
+                local _ = memmove(data, base as voidptr, count as uint64)
+            end
+        end
+
+        return sqlite3_deserialize(handle, MAIN, data, #bytes, #bytes, math.u32.wrap(FREEONCLOSE | RESIZEABLE))
+    end
+
     --- Prepares the first statement of `sql` from byte `offset` (zero-based):
     --- SQLite's status, the statement, nil when the rest holds only
     --- whitespace and comments or on failure, and how many bytes from
@@ -471,4 +549,14 @@ export function open(path: string, flags: int32): (int32, Database?)
     local _ = sqlite3_db_config(value, DBCONFIG_DEFENSIVE, 1 as int32, nil as voidptr?)
 
     return status, database
+end
+
+--- A connection that is closed already.
+export function closeddatabase(): Database
+    return Database(handle = nil)
+end
+
+--- A statement that is finalized already.
+export function finalizedstatement(): Statement
+    return Statement(handle = nil)
 end

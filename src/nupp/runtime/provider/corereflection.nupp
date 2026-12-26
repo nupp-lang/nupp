@@ -57,6 +57,64 @@ export function snapshotShapes(): {[any]: any}
     return shapes
 end
 
+-- What nupp.runtime.restorepolicies keeps for this program.
+export function policySpace(): {[any]: any}
+    local space = namespace()
+    local policies = rawget(space, "__restorePolicies")
+    if policies == nil then
+        policies = {}
+        rawset(space, "__restorePolicies", policies)
+    end
+
+    return policies
+end
+
+const STRUCT_KEY = "\0nupp:structKey"
+
+-- The struct declarations of this program, by key and by the metatable their
+-- instances' type ids find.
+local function structSpace(): {
+    named: {[string]: any},
+    owners: {[any]: any}
+}
+    local space = namespace()
+    local structs = rawget(space, "__structDeclarations")
+    if structs == nil then
+        structs = {named = {}, owners = metatable.weak("k")}
+        rawset(space, "__structDeclarations", structs)
+    end
+
+    return structs
+end
+
+-- Records that declaration table `class` is the struct `key` names, whose
+-- instances have the metatable `instances`.
+export function declareStruct(class: any, key: string, instances: any): nil
+    local structs = structSpace()
+    structs.named[key] = class
+    structs.owners[instances] = class
+end
+
+-- The key that names struct `class`'s declaration.
+export function structKey(class: any): string
+    return rawget(class, STRUCT_KEY) as string
+end
+
+-- The declaration table of the struct `key` names, or nil.
+export function structNamed(key: string): any
+    return structSpace().named[key]
+end
+
+-- The declaration table of the struct whose instances have the metatable
+-- `instances`, or nil.
+export function structOf(instances: any): any
+    if instances == nil then
+        return nil
+    end
+
+    return structSpace().owners[instances]
+end
+
 -- Gives declaration table `owner` the blueprint `spec` carries, whole or in
 -- encoded chunks, and its `reflect` member, which answers its descriptor as
 -- the VM's witness registration gives it one (typewitness), unless the

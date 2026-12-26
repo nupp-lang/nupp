@@ -302,6 +302,7 @@ export function declare(class: any, spec: any): nil
     end
     local meta = instances(class)
     storage.declare(spec.key, meta)
+    reflection.declareStruct(class, spec.key, meta)
     -- A value of the declaration is one whose type id gives it `meta`.
     rawset(class, STRUCT_TYPE_KEY, {
         isa = function(_: any, value: any): boolean

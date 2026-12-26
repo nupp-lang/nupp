@@ -949,4 +949,34 @@ function M.nativeCapabilitiesAreReportedOnce(): nil
     assert(files.persiststorage())
 end
 
+function M.aFilesRestorePolicyReopensItInPlaceAndRefusesChangedContents(): nil
+    ready()
+    local files: any = loader("nupp.runtime.provider.nativefiles")
+    local path = root .. "/restored.txt"
+    local out = assert(open(path, "wb"))
+    out:write("abcdef")
+    out:close()
+
+    local file: any = assert(files.open(path, "r"))
+    test.eq(file:read(3), "abc")
+    local saved = files.fileRestore.capture(file)
+    file:close()
+    local context: any = {mode = "resume", path = "file"}
+    local restored: any = files.fileRestore.prepare(saved, context)
+    test.eq(restored:read(3), "def")
+    files.fileRestore.discard(restored)
+    assert(restored:isreleased())
+
+    local changed = assert(open(path, "wb"))
+    changed:write("abcdeg")
+    changed:close()
+    local ok, why = pcall(files.fileRestore.prepare, saved, context)
+    assert(not ok and tostring(why):find("changed since the capture", 1, true), tostring(why))
+
+    local writable: any = assert(files.open(path, "r+"))
+    ok, why = pcall(files.fileRestore.capture, writable)
+    writable:close()
+    assert(not ok and tostring(why):find("refuse strategy", 1, true), tostring(why))
+end
+
 return M

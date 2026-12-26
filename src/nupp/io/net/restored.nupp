@@ -1,0 +1,81 @@
+@!internal
+
+--[[
+The transport a socket has after a snapshot is restored.
+
+A connection cannot be saved: its peer knows nothing of the capture. A restored
+socket keeps its place in the program and fails when it is first used, with an
+error that says why, and never reconnects. Only the program knows whether it is
+safe to connect again and repeat what it was doing.
+]]
+module nupp.io.net.restored
+
+local contract = require("nupp.io.net.contracts")
+local {type Address} = require("nupp.io.net.types")
+
+const LOST = "the socket did not survive a snapshot restore"
+
+local function refuse(): (any?, string?)
+    return nil, LOST
+end
+
+local function fail(): (boolean, string?)
+    return false, LOST
+end
+
+local function ignore(): nil
+end
+
+--- Answers every operation on a restored socket.
+export const provider: contract.Provider = {
+    listen = refuse,
+    listenpath = refuse,
+    listenerport = function(): integer
+        return -1
+    end,
+    accept = refuse,
+    closelistener = ignore,
+    connect = refuse,
+    connectpath = refuse,
+    connectpoll = refuse,
+    closeconnect = ignore,
+    read = function(): (string?, string?)
+        return nil, LOST
+    end,
+    ended = function(): boolean
+        return false
+    end,
+    write = function(): (integer?, string?)
+        return nil, LOST
+    end,
+    pending = function(): integer
+        return 0
+    end,
+    writefailed = function(): boolean
+        return true
+    end,
+    shuttingdown = function(): boolean
+        return false
+    end,
+    shutdownwrite = fail,
+    address = function(): Address?
+        return nil
+    end,
+    nodelay = fail,
+    keepalive = fail,
+    broadcast = fail,
+    multicastttl = fail,
+    multicastloop = fail,
+    membership = fail,
+    closestream = ignore,
+    binddatagram = refuse,
+    datagramport = function(): integer
+        return -1
+    end,
+    receive = function(): (string?, string?, integer?, boolean?, string?)
+        return nil, nil, nil, nil, LOST
+    end,
+    sendto = fail,
+    closedatagram = ignore,
+    run = ignore
+}

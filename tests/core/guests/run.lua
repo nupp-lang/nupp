@@ -357,11 +357,13 @@ local CASES = {
     -- A generic for closing the owner its header made, on every exit.
     {"forheaderowners", 0x7FFF000000000007},
     -- SQLite: the checked binding, then the library over it, its
-    -- transactions and open options, and records through serde bindings.
+    -- transactions and open options, records through serde bindings, and
+    -- connections in a snapshot.
     {"sqlitecodec", 0x7FFF0000003FFFFF},
     {"sqliteapi", 0x7FFF001FFFFFFFFF},
     {"sqlitetransactions", 0x7FFF00000000FFFF},
     {"sqliterecords", 0x7FFF000000000FFF},
+    {"sqlitesnapshot", 0x7FFF0000000FFFFF},
     {"runnersmall", 0x7FFF00000000001F},
     {"runnerchunks", 0x7FFF00000000007F},
     -- The packaged test runner over real suites, its loadfile and dofile
@@ -2079,7 +2081,10 @@ local function main()
                 quote(output)
             ) .. (arguments and " " .. arguments or ""),
             function(status, printed)
-                check((status == 0) == (expectedStatus == 0), label .. " bridge status")
+                if not check((status == 0) == (expectedStatus == 0), label .. " bridge status") and printed ~= "" then
+                    -- What the program raised, or why it was refused.
+                    print(printed:sub(-4000))
+                end
                 if after then
                     after(printed)
                 end

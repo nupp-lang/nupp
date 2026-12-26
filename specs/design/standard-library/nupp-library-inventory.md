@@ -330,13 +330,14 @@ the methods on its exported types.
 | `bytes.Mac` | Keep | `algorithm`, `close`, `digest`, `digestsize`, `hexdigest`, `scalar` |  |
 | `bytes.MacFormat` | Keep | `compute`, `computehex`, `create` | `digestsize`, `name` |
 | `bytes.SharedBytes` | Keep | `copy`, `len`, `readfile`, `slice`, `tostring`, `view`, `viewas` |  |
-| `bytes.span` | Keep | `destroywritespan`, `fromcarray`, `fromfixedcarray`, `fromstring`, `range`, `writecarray`, `writefixedcarray` | `ByteWriteSpan`, `FixedSpan`, `FixedWritable`, `FixedWriteSpan`, `Range`, `Span`, `Writable`, `WriteSpan`, `WriteSplit`, `WriteToken` |
-| `bytes.span.ByteWriteSpan` | Keep | `__index`, `__len`, `__newindex`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
+| `bytes.span` | Keep | `destroywritespan`, `fromcarray`, `fromfixedcarray`, `fromstring`, `range`, `writecarray`, `writefixedcarray` | `ByteWriteSpan`, `ChunkSize`, `FixedSpan`, `FixedWritable`, `FixedWriteSpan`, `Range`, `Span`, `Writable`, `WriteChunks`, `WriteSpan`, `WriteSplit`, `WriteToken` |
+| `bytes.span.ByteWriteSpan` | Keep | `__index`, `__len`, `__newindex`, `chunks`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
 | `bytes.span.FixedSpan` | Keep | `__len` |  |
 | `bytes.span.FixedWriteSpan` | Keep | `__len`, `shared` |  |
 | `bytes.span.Range` | Keep |  | `first`, `last` |
 | `bytes.span.Span` | Keep | `__index`, `__len`, `ref`, `slice` | `storagekind` |
-| `bytes.span.WriteSpan` | Keep | `__index`, `__len`, `__newindex`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
+| `bytes.span.WriteChunks` | Keep | `__index`, `__len` | `count` |
+| `bytes.span.WriteSpan` | Keep | `__index`, `__len`, `__newindex`, `chunks`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
 | `bytes.span.WriteSplit` | Keep |  | `left`, `right` |
 | `bytes.span.WriteToken` | Keep | `drop` |  |
 | `bytes.ZlibWriterOptions` | Keep |  | `level` |
