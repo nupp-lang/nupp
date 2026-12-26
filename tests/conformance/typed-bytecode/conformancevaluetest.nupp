@@ -230,6 +230,15 @@ conformance.case("typed-bytecode#typed-opcodes", "EQ.V compares values and calls
     local shared = {}
     test.eq(body({1, 1.0}), true)
     test.eq(body({"a", "a"}), true)
+    -- Strings too long to be interned, and integers too wide for a word's payload.
+    local long = ("a"):rep(200)
+    test.eq(body({long .. "b", long .. "b"}), true)
+    test.eq(body({long .. "b", long .. "c"}), false)
+    test.eq(body({1 << 60, 1 << 60}), true)
+    test.eq(body({1 << 60, 2.0 ^ 60}), true)
+    test.eq(body({2.0 ^ 60, (1 << 60) + 1}), false)
+    test.eq(body({0.0, -0.0}), true)
+    test.eq(body({true, 1}), false)
     test.eq(body({shared, shared}), true)
     test.eq(body({shared, {}}), false)
     test.eq(body({1, "1"}), false)
