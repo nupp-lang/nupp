@@ -1220,6 +1220,7 @@ jobs:
         run: node --test tests/tools/packaging/pages-current.test.mjs
 
       - name: Prepare the compiler
+        id: compiler
         uses: ./.github/actions/prepare
 
       - name: Build the documentation
@@ -1227,7 +1228,7 @@ jobs:
 
       # Runs each Lua example and compares its output with its `-->` claims.
       - name: Run the doc examples
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
         run: scripts/author-checks HEAD^1 --only "Doc examples" --summary "$GITHUB_STEP_SUMMARY" --all-docs
 
   gpu-conformance:
