@@ -7,6 +7,10 @@
 -- processor (`tierlive.nupp`): once from the graph as built and once after the
 -- passes. All three answer the same, down to the message of a failure.
 --
+-- A program that holds a vector or does float arithmetic is run once more as a
+-- processor's first backend would run it, which selects neither: each such
+-- instruction runs by handler call (nupp.core.optimize.handlercalls).
+--
 -- What takes long is not what is checked: compiling the generated builders and
 -- running the conformance suite for its programs. The run that only loads the
 -- check does both and keeps them for the timed one (`KEPT`).
@@ -25,6 +29,10 @@ local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local budget = require("tests.compiler.checks.budget")
 local conformance = require("tests.helpers.conformance")
 local live = require("tests.compiler.checks.tierlive")
+local backends: any = loader("nupp.compiler.backend.list")
+local coverage: any = loader("nupp.compiler.backend.coverage")
+local family: any = loader("nupp.compiler.backend.family")
+local handlercalls: any = loader("nupp.core.optimize.handlercalls")
 local tiercodes = require("tests.compiler.checks.tiercodes")
 local tierfloats = require("tests.compiler.checks.tierfloats")
 local passes: any = loader("nupp.core.optimize.passes")
@@ -299,20 +307,55 @@ local reached: {[string]: boolean} = {}
 
 -- Holds the walk that built `built` to one builder call for each instruction it
 -- reached, since nothing assumes a fact yet.
-local function requireOneCallEach(built: any, instructions: {any}): nil
+local function requireOneCallEach(built: any, instructions: {any}, own: any): nil
     local calls = 0
     for index, blocks in ipairs(built.blocks as {{integer}}) do
         assert(#blocks <= 1, "instruction " .. index .. " is built more than once")
-        if #blocks == 1 and builders[instructions[index][1]] ~= nil then
+        if #blocks == 1 and own[instructions[index][1]] ~= nil then
             calls += 1
         end
     end
     assert(built.built == calls, "a builder is called once for each instruction reached")
 end
 
--- Compiles function `id` with tier 2, after the passes when `passed`, and marks
--- it.
-local function install(id: integer, passed: boolean): nil
+-- How a case's functions are compiled: as built, after the passes, or for a
+-- backend that leaves families to handler calls.
+local type Form = "built" | "passed" | "partial"
+
+-- This processor's backend, less its vectors and float arithmetic, and what is known
+-- of it so far.
+local partial: any = nil
+local handlerCalls: integer = 0
+
+local function partialBackend(): any
+    local whole: any = backends.find(entry.machine)
+    local select: {any} = {table.unpack(whole.select)}
+    select[family.VECTOR], select[family.FLOAT] = coverage.handlerCall, coverage.handlerCall
+    local backend: {[string]: any} = {}
+    for name, value in pairs(whole) do
+        backend[name as string] = value
+    end
+    backend.select = select
+
+    return handlercalls.new(backend as any, builders, flowOf, function(built: any, instructions: any): any
+        local ids: {integer} = {}
+        for index, instruction in ipairs(instructions as {any}) do
+            ids[index] = bytecode.typedIds()[instruction[1]] as integer
+        end
+
+        return live.machineOf(entry, {
+            graph = built.graph,
+            opcodes = ids,
+            entry = built.entry,
+            resumes = built.resumes,
+            code = 0
+        })
+    end)
+end
+
+-- Compiles function `id` with tier 2 in `form`, and marks it. One with nothing to
+-- leave to a handler call has no partial form.
+local function install(id: integer, form: Form): nil
     local at, count = live.codeOf(entry, id)
     if count == 0 then
         return
@@ -327,19 +370,27 @@ local function install(id: integer, passed: boolean): nil
     for _, instruction in ipairs(instructions) do
         reached[instruction[1] as string] = true
     end
-    local built = construct.build(instructions, builders, {flowOf = flowOf})
-    requireOneCallEach(built, instructions)
-    if passed then
+    local own: any, calls: integer = builders, 0
+    if form == "partial" then
+        partial = partial or partialBackend()
+        own, calls = handlercalls.covered(partial, instructions)
+        if calls == 0 then
+            return
+        end
+        handlerCalls += calls
+    end
+    local built = construct.build(instructions, own, {flowOf = flowOf})
+    requireOneCallEach(built, instructions, own)
+    if form ~= "built" then
         passes.run(built.graph)
     end
     boundscheck.check(built.graph)
-    live.install(entry, {
-        graph = built.graph,
-        opcodes = opcodes,
-        entry = built.entry,
-        resumes = built.resumes,
-        code = at
-    })
+    local made = {graph = built.graph, opcodes = opcodes, entry = built.entry, resumes = built.resumes, code = at}
+    if form == "partial" then
+        local family_ = coverage.left(partial.backend, live.machineOf(entry, made))
+        assert(family_ == nil, "a function is left with an operation of the " .. tostring(family_) .. " family")
+    end
+    live.install(entry, made)
     compiledCount += 1
 end
 
@@ -391,13 +442,13 @@ local function compare(case_: Case): nil
     if case_.answers ~= nil and expected ~= case_.answers then
         error(("%s\ninterpreted: %s\nexpected:    %s"):format(case_.name, expected, case_.answers as string), 0)
     end
-    for _, passed in ipairs({false, true}) do
-        local shared = tostring(passed) .. case_.source
+    for _, form in ipairs({"built", "passed", "partial"} as {Form}) do
+        local shared = form .. case_.source
         local count = compiledCount
         local actual = answer(case_, not around[shared], function(id: integer): nil
-            install(id, passed)
+            install(id, form)
         end)
-        assert(compiledCount > count, case_.name .. " compiled nothing: " .. actual)
+        assert(compiledCount > count or form == "partial", case_.name .. " compiled nothing: " .. actual)
         around[shared] = true
         -- A program that answers by the clock or a random seed compares with
         -- nothing.
@@ -409,8 +460,8 @@ local function compare(case_: Case): nil
             lines[#lines + 1] = case_.source
             error(
                 (
-                    "%s, %s the passes:\n%s\ninterpreted: %s\ncompiled:    %s"
-                ):format(case_.name, passed and "with" or "without", table.concat(lines, "\n"), expected, actual),
+                    "%s, %s:\n%s\ninterpreted: %s\ncompiled:    %s"
+                ):format(case_.name, form, table.concat(lines, "\n"), expected, actual),
                 0
             )
         end
@@ -512,6 +563,7 @@ for _, case_ in ipairs(wanted) do
     end
 end
 print(("%d cases, %d functions compiled, %d cases differ"):format(#wanted, compiledCount, failed))
+print(("%d opcodes run by handler call"):format(handlerCalls))
 -- What one share of the cases leaves out, another may hold.
 local missed: {string} = {}
 for name in pairs(builders as {[string]: any}) do

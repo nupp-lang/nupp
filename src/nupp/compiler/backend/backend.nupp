@@ -13,6 +13,10 @@ export type Options = {
     --- The code runs on Windows, whose C convention may be its own.
     windows: boolean?,
 
+    --- The code runs on macOS, whose arm64 C convention is its own. With neither
+    --- named, a call follows the processor's standard convention.
+    darwin: boolean?,
+
     --- Store a value a call would clobber where it is defined, so that its
     --- slot is current on every path to the call.
     eagerCallSaves: boolean?
@@ -107,6 +111,77 @@ export type Write = {
     extent: function(code: Code, callees: integer): integer
 }
 
+--- One selected function to write as assembler text. A backend selects again from
+--- `machine` or writes the words it is given, and takes what it needs of these.
+export type Assembled = {
+    symbol: string,
+
+    --- The label of each function, import and routine the code names.
+    labels: {[string]: string},
+    machine: ir.Function?,
+
+    --- What `Runtime.select` answered, the words it was linked into and where it
+    --- starts there, from 0.
+    code: any?,
+    words: {integer}?,
+    start: integer?
+}
+
+--- The runtime's own functions, built into images.
+export type Runtime = {
+    --- One function's code with every kind of relocation the runtime has, in the
+    --- backend's own form.
+    select: function(f: ir.Function, allocation: allocate.Allocation?, options: Options): any,
+
+    --- The platform assembler's text for one function.
+    assembly: function(item: Assembled, options: Options): string
+}
+
+--- What a test unit is made of (nupp.core.unitrunner).
+export type Unit = {
+    --- The functions that open and close the scope, then each entry's.
+    roots: {any},
+    functions: {[string]: any},
+
+    --- Each fixture's module, name, argument count and, for one that reads its input
+    --- itself, "input".
+    entries: {any},
+    scratchBytes: integer,
+
+    --- Where a scope keeps its error, for a unit observed after it lands.
+    landingError: integer?,
+
+    --- The last root reads what the only entry left, after its scope closed.
+    handoff: boolean
+}
+
+--- Images of 32-bit words that enter linked runtime functions with no C code between
+--- the bridge and them.
+export type Guest = {
+    select: function(f: ir.Function, allocation: allocate.Allocation): any,
+
+    --- Links `functions` behind the words `prefix`.
+    link: function(
+        prefix: {integer},
+        roots: {any},
+        functions: {[string]: any},
+        available: integer,
+        extentError: string?
+    ): any,
+
+    --- The entry of a program, of one a test audits, and of a unit.
+    program: function(
+        source: any,
+        selected: {[string]: any},
+        capacity: integer?,
+        compiledEntry: any?,
+        compiledCache: {any}?,
+        observeAot: boolean?
+    ): any,
+    audit: function(source: any, selected: {[string]: any}, primary: any, scenario: string): any,
+    unit: function(unit: Unit): any
+}
+
 export type Backend = {
     target: Target,
     registers: Registers,
@@ -115,5 +190,9 @@ export type Backend = {
     select: {Family},
     allocate: Allocate,
     encode: Encode,
-    write: Write
+    write: Write,
+    runtime: Runtime,
+
+    --- Nil where the bridge's C code enters the runtime instead.
+    guest: Guest?
 }
