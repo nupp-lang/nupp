@@ -94,6 +94,19 @@ local function checkKinds(g: Graph, at: integer, id: integer): nil
         if kindOf(g, id, 1) ~= "voidptr" then
             fail(at, name .. " needs its window's address")
         end
+    elseif name == "Guard" then
+        local state = graphflat.argument(g, id, 2)
+        if kindOf(g, id, 1) ~= "boolean" then
+            fail(at, "it guards " .. kindOf(g, id, 1))
+        end
+        if g.argumentCounts[id] ~= graphflat.GUARD_OPERANDS + #state.slots or #state.slots ~= #state.bases then
+            fail(at, ("a guard holds %d operands for %d slots"):format(g.argumentCounts[id], #state.slots))
+        end
+        for index = 3, graphflat.GUARD_OPERANDS do
+            if kindOf(g, id, index) ~= "voidptr" then
+                fail(at, "a guard leaves with a " .. kindOf(g, id, index))
+            end
+        end
     elseif name == "RuntimeCall" then
         local declaration = graphflat.argument(g, id, 1)
         if #declaration.params ~= g.argumentCounts[id] - 1 then

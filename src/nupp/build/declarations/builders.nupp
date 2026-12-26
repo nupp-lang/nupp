@@ -58,6 +58,10 @@ const SLOTS = "nupp.runtime.vm.slots"
 const PROGRAM = "nupp.runtime.vm.program"
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 
+-- The module whose `assume` makes a guard, and which argument that is of.
+const GUESSES = "nupp.runtime.core.guestops"
+const ASSUMED = 4
+
 -- Each slot access: the builder's operation, and the kind a store takes.
 const SLOT_ACCESSES: {
     [string]: {string}
@@ -455,6 +459,14 @@ local function intrinsic(unit: Unit, node: any, field: string): string
     return ("staged.binary(b, %q, %s)"):format(field == "both" and "and" or "or", table.concat(operands, ", "))
 end
 
+-- A call of `ops.assume`, of a value something may read when `read` is set. What
+-- it assumes is built only where the builder needs it.
+local function guessed(unit: Unit, node: any, read: boolean): string
+    return (
+        "staged.guess(b, function(): integer return %s end, %s)"
+    ):format(lifted(unit, bindingtimes.arguments(node)[ASSUMED], "uint64"), tostring(read))
+end
+
 -- A call: of a slot, an intrinsic, a helper of the step or a runtime function.
 local function called(unit: Unit, node: any): string
     local arguments = bindingtimes.arguments(node)
@@ -486,6 +498,9 @@ local function called(unit: Unit, node: any): string
             return ("staged.%s(b, %s)"):format(access[1], slot)
         end
         return ("staged.%s(b, %s, %s)"):format(access[1], slot, lifted(unit, arguments[4], access[2]))
+    end
+    if name == GUESSES and field == "assume" then
+        return guessed(unit, node, true)
     end
     local signature = runtimeSignature(unit, node, name as string, field as string)
     local operands: {string} = {}
@@ -727,7 +742,10 @@ local function statement(unit: Unit, node: any): nil
             yield nil
         end
         case "callStmt" -> do
-            put(unit, called(unit, node.call or node.expr))
+            local call = node.call or node.expr
+            local name, field = memberOf(unit, call.obj)
+            local guesses = name == GUESSES and field == "assume"
+            put(unit, guesses and guessed(unit, call, false) or called(unit, call))
             yield nil
         end
         case "returnStmt" -> do

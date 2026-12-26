@@ -13,6 +13,7 @@ local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
+local guards: any = loader("nupp.core.optimize.guards")
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
@@ -31,6 +32,8 @@ const HELD = {
     "ADD.I64",
     "LT.I64X2",
     "JMP",
+    "MOV.V",
+    "CALLF",
     "PANIC",
     "LOADF.F64",
     "STOREF.F64.FRAME"
@@ -218,6 +221,70 @@ function M.aFifthSetOfFactsTakesTheGenericPath(): nil
         end
         test.eq(result.built, calls)
     end
+end
+
+-- A call of the function in value slot 1, with integer slot 0 and value slots 2 and
+-- 3 written since the last allocation, so its frame holds none of the three yet.
+const CALLS: {
+    {any}
+} = {
+    {"ENTER", 3, 0, 0, 0, 0},
+    {"KINT", 0, 7},
+    {"BOX.I", 3, 0},
+    {"MOV.V", 2, 1},
+    {"KINT", 0, 8},
+    {"CALLF", 2, 1, 1},
+    {"PANIC", 0}
+}
+
+-- `CALLS` with a guess of 5 at its call, and which instructions asked for one.
+local function guessed(): (any, {integer})
+    local asked: {integer} = {}
+    local result = construct.build(CALLS, built(), {
+        flowOf = flowOf,
+        assumed = function(position: integer): integer
+            asked[#asked + 1] = position
+            return 5
+        end
+    })
+
+    return result, asked
+end
+
+-- The one guard of `g`.
+local function guardOf(g: any): integer
+    for id, name in ipairs(g.operations) do
+        if name == "Guard" then
+            return id
+        end
+    end
+    error("the graph has no guard", 0)
+end
+
+function M.aGuessBecomesAGuardThatHoldsItsFrame(): nil
+    test.eq(guards.check(build(CALLS)), 0, "nothing is assumed without a profile")
+    local result, asked = guessed()
+    test.eq(table.concat(asked, " "), "6")
+    test.eq(guards.check(result), 1)
+    local g = result.graph
+    local guard = guardOf(g)
+    local state = flat.argument(g, guard, 2)
+    test.eq(state.pc, 5 * 16)
+    test.eq(#state.slots, 3)
+    test.eq(g.argumentCounts[guard], flat.GUARD_OPERANDS + 3)
+    passes.run(g)
+    flatverify.verify(g)
+    test.eq(g.operations[guard], "Guard", "no pass removes a guard")
+end
+
+-- What an instruction does before its guard would be done twice.
+function M.aGuardAfterAStoreIsRefused(): nil
+    local late = guessed()
+    local guard = guardOf(late.graph)
+    local base = flat.argument(late.graph, guard, 3)
+    flat.insert(late.graph, guard, "NativeStore", nil, 6, base, base, base, 8)
+    local ok, problem = pcall(guards.check, late)
+    test(not ok and tostring(problem):find("guard comes after its NativeStore", 1, true) ~= nil, tostring(problem))
 end
 
 -- What `verify` says of `g`, "" when it holds.

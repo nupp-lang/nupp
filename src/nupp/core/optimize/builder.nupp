@@ -92,6 +92,13 @@ export type Builder = {
 
     flushes: {Flush},
 
+    -- The guards, whose frame states `finish` completes.
+    guards: {Flush},
+
+    --- What the profile of the instruction being built answers, or nil where
+    --- nothing is to be assumed (nupp.core.optimize.construct).
+    assumed: function(integer): integer?,
+
     -- Per block: the slots written since its last flush, and whether it has one.
     written: {{[integer]: integer}},
     flushed: {boolean},
@@ -189,6 +196,10 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         temporaries = {},
         temporaryCount = 0,
         flushes = {},
+        guards = {},
+        assumed = function(_: integer): integer?
+            return nil
+        end,
         written = {},
         flushed = {},
         constants = {},
@@ -754,6 +765,31 @@ export function fail(b: Builder): nil
     terminate(b, "fail", {}, {})
 end
 
+--- A handler's `ops.assume` of what `make` builds. Where a profile answers for
+--- this instruction, guards that it is that, and answers it as a constant.
+--- Elsewhere answers it as it is, or builds nothing for one that is not `wanted`.
+---
+--- A handler assumes before it does anything else, so nothing is repeated when
+--- the interpreter runs the instruction again.
+export function guess(b: Builder, make: function(): integer, wanted: boolean): integer
+    local answer = b.assumed(b.position)
+    if answer == nil then
+        return wanted and make() or 0
+    end
+    local condition = binaryKnown(b, "==", make(), answer, false)
+    local state: flat.FrameState = {pc = (b.position - 1) * INSTRUCTION_BYTES, slots = {}, bases = {}}
+    local operands: {any} = {condition, state, regs(b), ints(b), floats(b), ctx(b), frame(b)}
+    local id = flat.appendList(b.graph, b.current, "Guard", nil, b.position, operands)
+    local at = b.current
+    local written: {[integer]: integer} = {}
+    for slot, held in pairs(b.written[at]) do
+        written[slot] = held
+    end
+    b.guards[#b.guards + 1] = {block = at, before = id, written = written, first = not b.flushed[at]}
+
+    return constant(b, "uint64", answer)
+end
+
 --- Leaves compiled code by a dispatch with the six arguments `values`, and
 --- goes on at each instruction of `resumes` a dispatch may come back to.
 export function leave(b: Builder, values: {integer}, resumes: {integer}): nil
@@ -834,27 +870,51 @@ local function writeBack(b: Builder, point: Flush, slot: integer, id: integer): 
     end
 end
 
+-- The slots the frame does not hold yet at `point`, in order, so a function
+-- builds the same graph each time.
+local function unwritten(point: Flush, pending: {{[integer]: boolean}}): {integer}
+    local slots: {integer} = {}
+    for slot in pairs(point.written) do
+        slots[#slots + 1] = slot
+    end
+    if point.first then
+        for slot in pairs(pending[point.block]) do
+            if point.written[slot] == nil then
+                slots[#slots + 1] = slot
+            end
+        end
+    end
+    table.sort(slots)
+
+    return slots
+end
+
+-- What slot `slot`, unwritten at `point`, holds there.
+local function heldAt(b: Builder, point: Flush, slot: integer): integer
+    local held = point.written[slot]
+
+    return held ~= nil and held as integer or entryValue(b, point.block, slot)
+end
+
 --- Completes the graph once every block is sealed: writes the frame at every
 --- point it must be current at.
 export function finish(b: Builder): Graph
     local pending = pendingOnEntry(b)
+    -- Each guard's state first: a write to the frame changes none of what it
+    -- names.
+    for _, point in ipairs(b.guards) do
+        local state = flat.argument(b.graph, point.before, 2) as flat.FrameState
+        local held: {any} = {}
+        for index, slot in ipairs(unwritten(point, pending)) do
+            state.slots[index] = slot // CLASSES
+            state.bases[index] = SLOT_BASES[slot % CLASSES] as integer
+            held[index] = heldAt(b, point, slot)
+        end
+        flat.addArguments(b.graph, point.before, held)
+    end
     for _, point in ipairs(b.flushes) do
-        local slots: {integer} = {}
-        for slot in pairs(point.written) do
-            slots[#slots + 1] = slot
-        end
-        if point.first then
-            for slot in pairs(pending[point.block]) do
-                if point.written[slot] == nil then
-                    slots[#slots + 1] = slot
-                end
-            end
-        end
-        -- In slot order, so a function builds the same graph each time.
-        table.sort(slots)
-        for _, slot in ipairs(slots) do
-            local held = point.written[slot]
-            writeBack(b, point, slot, held ~= nil and held as integer or entryValue(b, point.block, slot))
+        for _, slot in ipairs(unwritten(point, pending)) do
+            writeBack(b, point, slot, heldAt(b, point, slot))
         end
     end
 

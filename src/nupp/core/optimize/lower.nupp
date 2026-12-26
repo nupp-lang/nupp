@@ -16,6 +16,9 @@ Whoever called it goes on from there, once it has given back the registers and
 the stack the code ran on: a handler built by another compiler can then follow
 it. A failure returns with the record's handler zero.
 
+A guard that fails leaves the same way: its frame state says what its block
+writes to the frame first and where the interpreter goes on.
+
 A runtime function that can fail takes the service scope after its own
 arguments and leaves its error there. One that cannot takes no notice of an
 argument it doesn't have, so every call passes the scope and is followed by a
@@ -127,11 +130,11 @@ local function codeByte(g: Graph, id: integer): integer?
     return flat.argument(g, definition, 1) as integer
 end
 
--- The handler of the instruction at `pc`, a value of the read graph: the one
--- the dispatch table holds for its opcode. For an instruction of this function
--- that is the opcode it was compiled with, so leaving one to the interpreter
--- never comes straight back here.
-local function handlerOf(l: Lowering, at: integer, pc: integer, ctx: integer): integer
+-- The handler of the instruction whose address is `pc`, a value of the made
+-- graph: the one the dispatch table holds for its opcode. For the instruction at
+-- `byte` of this function that is the opcode it was compiled with, so leaving one
+-- to the interpreter never comes straight back here.
+local function handlerOf(l: Lowering, at: integer, byte: integer?, pc: integer, ctx: integer): integer
     local handlers = emit(
         l,
         at,
@@ -139,31 +142,38 @@ local function handlerOf(l: Lowering, at: integer, pc: integer, ctx: integer): i
         "voidptr",
         load(l, at, "uint64", ctx, word(l, at, l.place.dispatch), WORD)
     )
-    local byte = codeByte(l.from, pc)
     local slot: integer
     if byte ~= nil then
         slot = word(l, at, l.place.opcodes[byte // staged.INSTRUCTION_BYTES + 1] * WORD)
     else
-        local opcode = load(l, at, "int64", l.values[pc], word(l, at, 0), 1)
+        local opcode = load(l, at, "int64", pc, word(l, at, 0), 1)
         slot = emit(l, at, "NativeIMul", "int64", opcode, word(l, at, WORD))
     end
 
     return load(l, at, "uint64", handlers, slot, WORD)
 end
 
--- Fills the exit record from the six values a `leave` of the read graph's
--- block `from` dispatches with.
+-- Fills the exit record in block `at` with the ABI's six arguments, `passed`,
+-- the first of which is the address of `byte` of this function where that is
+-- known.
+local function exit(l: Lowering, at: integer, byte: integer?, passed: {integer}): nil
+    local exits = address(l, at, l.place.exits)
+    store(l, at, exits, EXIT_HANDLER, handlerOf(l, at, byte, passed[PC], passed[CTX]))
+    for index = 1, flat.RESUMED do
+        store(l, at, exits, (index - 1) * WORD, emit(l, at, "NativeAddress", "uint64", passed[index]))
+    end
+end
+
+-- Leaves with the six values a `leave` of the read graph's block `from`
+-- dispatches with.
 local function leave(l: Lowering, from: integer, at: integer): nil
     local g = l.from
     local start = g.terminatorStarts[from]
-    local exits = address(l, at, l.place.exits)
-    local pc = g.arguments[start] as integer
-    local ctx = l.values[g.arguments[start + CTX - 1] as integer]
-    store(l, at, exits, EXIT_HANDLER, handlerOf(l, at, pc, ctx))
+    local passed: {integer} = {}
     for index = 1, flat.RESUMED do
-        local id = l.values[g.arguments[start + index - 1] as integer]
-        store(l, at, exits, (index - 1) * WORD, emit(l, at, "NativeAddress", "uint64", id))
+        passed[index] = l.values[g.arguments[start + index - 1] as integer]
     end
+    exit(l, at, codeByte(g, g.arguments[start] as integer), passed)
 end
 
 -- Instruction `id` of the read graph with its operands renamed, at the end of
@@ -231,14 +241,20 @@ local function lastReads(g: Graph, from: integer): {[integer]: integer}
 end
 
 -- Goes on from block `at` to a block for what follows instruction `id` of the
--- read graph where `condition` holds, and fails where it does not. The new block
--- takes each value that is still to be read, since a block reads no other's.
-local function goOn(l: Lowering, at: integer, id: integer, condition: integer, last: {[integer]: integer}): integer
+-- read graph where `condition` holds, and to block `otherwise` where it does not.
+-- The new block takes each value that is still to be read, since a block reads no
+-- other's.
+local function goOn(
+    l: Lowering,
+    at: integer,
+    id: integer,
+    condition: integer,
+    otherwise: integer,
+    last: {[integer]: integer}
+): integer
     local g = l.from
-    local failed, after = flat.block(l.to), flat.block(l.to)
-    local position = g.positions[id]
-    flat.terminate(l.to, at, "branch", {condition}, {after, failed}, position)
-    flat.terminate(l.to, failed, "fail", {}, {}, position)
+    local after = flat.block(l.to)
+    flat.terminate(l.to, at, "branch", {condition}, {after, otherwise}, g.positions[id])
     local kept: {integer} = {}
     for value, reader in pairs(last) do
         if value > g.parameterCount and l.made[value] and (reader == 0 or not l.read[reader]) then
@@ -276,7 +292,51 @@ local function runtimeCall(l: Lowering, at: integer, id: integer, last: {[intege
         l.made[g.results[id]] = true
     end
 
-    return goOn(l, at, id, emit(l, at, "NativeICmp", "boolean", problem, none, "=="), last)
+    local failed = flat.block(l.to)
+    flat.terminate(l.to, failed, "fail", {}, {}, g.positions[id])
+
+    return goOn(l, at, id, emit(l, at, "NativeICmp", "boolean", problem, none, "=="), failed, last)
+end
+
+-- Guard `id` of the read graph at the end of block `at`: where it fails, a block
+-- of its own writes the slots its state names and has the interpreter go on.
+-- Answers the block after it.
+local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: integer}): integer
+    local g = l.from
+    local state = flat.argument(g, id, 2) as flat.FrameState
+    local failed = flat.block(l.to)
+
+    -- What the failing block reads, each passed to it once.
+    local held: {integer} = {}
+    local places: {[integer]: integer} = {}
+    local passed: {integer} = {}
+    for index = 3, g.argumentCounts[id] do
+        local value = l.values[flat.argument(g, id, index) as integer]
+        if value <= g.parameterCount then
+            held[index] = value
+        else
+            if places[value] == nil then
+                places[value] = flat.parameter(l.to, failed, l.to.kinds[value])
+                passed[#passed + 1] = value
+            end
+            held[index] = places[value] as integer
+        end
+    end
+    local arguments: {integer} = {address(l, failed, l.place.code + state.pc)}
+    for index = 2, flat.RESUMED do
+        arguments[index] = held[index + 1]
+    end
+    for index, slot in ipairs(state.slots) do
+        store(l, failed, arguments[state.bases[index]], slot * WORD, held[flat.GUARD_OPERANDS + index])
+    end
+    exit(l, failed, state.pc, arguments)
+    flat.terminate(l.to, failed, "fail", {}, {}, g.positions[id])
+    local after = goOn(l, at, id, l.values[flat.argument(g, id, 1) as integer], failed, last)
+    for _, value in ipairs(passed) do
+        flat.carry(l.to, flat.edgeOf(l.to, at, 2), value)
+    end
+
+    return after
 end
 
 -- Instruction `id` of the read graph at the end of block `at`. Answers the
@@ -291,6 +351,8 @@ local function instruction(l: Lowering, at: integer, id: integer, last: {[intege
 
     if g.operations[id] == "RuntimeCall" then
         return runtimeCall(l, at, id, last)
+    elseif g.operations[id] == "Guard" then
+        return guard(l, at, id, last)
     end
     local made: integer = switch g.operations[id] do
         case "ValueOf", "ValueBits" -> operand(1)

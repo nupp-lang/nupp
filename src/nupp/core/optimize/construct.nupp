@@ -50,7 +50,11 @@ export type Options = {
 
     --- Called ahead of each builder: what a profile assumes there, given to
     --- `staged.assume`.
-    observe: (function(Builder, integer): nil)?
+    observe: (function(Builder, integer): nil)?,
+
+    --- What the profile site of an instruction answers, which the graph guards
+    --- and takes for true, or nil to assume nothing there.
+    assumed: (function(integer): integer?)?
 }
 
 export type Result = {
@@ -158,6 +162,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     end
 
     b = staged.new(columns(instructions), goTo)
+    if options ~= nil and options.assumed ~= nil then
+        b.assumed = options.assumed
+    end
     local entry = staged.newBlock(b)
     staged.begin(b, entry)
     b.closed[entry] = true

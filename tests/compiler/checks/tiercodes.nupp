@@ -51,11 +51,13 @@ const MOVED: {
     0xc400000000000000
 }
 
---- A typed function's code, what it is named after and, where the interpreter is not
---- taken at its word, the integer it answers.
+--- A typed function's code, what it is named after, the program that calls it where
+--- that is more than `body(1)`, and, where the interpreter is not taken at its word,
+--- the integer it answers.
 export type Code = {
     name: string,
     code: {{any}},
+    source: string?,
     answer: integer?
 }
 
@@ -124,6 +126,44 @@ local function moves(make: string, class: string): {{any}}
     return code
 end
 
+-- Calls the function in value slot 1 with 1 and then 2, while integer slot 0 and
+-- value slot 5 hold what only this function wrote, and answers a sum of all of it.
+local function callsTwice(op: string): {{any}}
+    return {
+        {"ENTER", 6, 0, 0, 0, 0},
+        {"KINT", 0, 40},
+        {"KINT", 1, 2},
+        {"KINT", 2, 1},
+        {"KINT", 3, 100},
+        {"BOX.I", 5, 3},
+        {"MOV.V", 2, 1},
+        {"BOX.I", 3, 2},
+        op == "CALLI" and {op, 2, 1, 1, 0} or {op, 2, 1, 1},
+        {"UNBOX.I", 4, 3},
+        {"ADD.I64", 0, 0, 4},
+        {"ADD.I64", 2, 2, 2},
+        {"JLE.I64", 2, 1, -7},
+        {"UNBOX.I", 4, 5},
+        {"ADD.I64", 0, 0, 4},
+        {"BOX.I", 0, 0},
+        {"Ret", 0}
+    }
+end
+
+-- Calls `body` with two functions of its own in turn, with a third that is not
+-- one, and with something it can't call.
+const CALLERS = [[
+local function same(n: any): any
+    return n
+end
+local function negated(n: any): any
+    return -(n as integer)
+end
+local answers: {any} = {body(same), body(negated), body(same), body(math.abs)}
+answers[5] = select(2, pcall(body, 7))
+return answers
+]]
+
 export function all(): {Code}
     local codes: {Code} = {}
 
@@ -159,6 +199,9 @@ export function all(): {Code}
         ["NEW.RESULT"] = "GC"
     }) do
         codes[#codes + 1] = {name = "own " .. make .. " floats", code = moves(make, class), answer = (1 << #MOVED) - 1}
+    end
+    for _, op in ipairs({"CALLF", "CALLI"}) do
+        codes[#codes + 1] = {name = "own " .. op, code = callsTwice(op), source = CALLERS}
     end
     add("JMP and MOV.V", {
         {"ENTER", 1, 0, 0, 0, 0},

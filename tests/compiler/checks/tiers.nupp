@@ -11,6 +11,9 @@
 -- processor's first backend would run it, which selects neither: each such
 -- instruction runs by handler call (nupp.core.optimize.handlercalls).
 --
+-- One with a site the interpreter keeps a profile of is run once more with a guess
+-- at each, a guard that holds for one function and fails for any other.
+--
 -- What takes long is not what is checked: compiling the generated builders and
 -- running the conformance suite for its programs. The run that only loads the
 -- check does both and keeps them for the timed one (`KEPT`).
@@ -25,6 +28,7 @@ local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
+local described: any = loader("nupp.core.bytecode.opcodes")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local budget = require("tests.compiler.checks.budget")
 local conformance = require("tests.helpers.conformance")
@@ -32,6 +36,7 @@ local live = require("tests.compiler.checks.tierlive")
 local backends: any = loader("nupp.compiler.backend.list")
 local coverage: any = loader("nupp.compiler.backend.coverage")
 local family: any = loader("nupp.compiler.backend.family")
+local guards: any = loader("nupp.core.optimize.guards")
 local handlercalls: any = loader("nupp.core.optimize.handlercalls")
 local tiercodes = require("tests.compiler.checks.tiercodes")
 local tierfloats = require("tests.compiler.checks.tierfloats")
@@ -205,7 +210,7 @@ local function conformanceCases(): {Case}
             #cases + 1
         ] = {
             name = own.name,
-            source = "return body(1)\n",
+            source = own.source or "return body(1)\n",
             code = own.code,
             answers = own.answer ~= nil and "answers " .. tostring(own.answer) or nil
         }
@@ -318,9 +323,18 @@ local function requireOneCallEach(built: any, instructions: {any}, own: any): ni
     assert(built.built == calls, "a builder is called once for each instruction reached")
 end
 
--- How a case's functions are compiled: as built, after the passes, or for a
--- backend that leaves families to handler calls.
-local type Form = "built" | "passed" | "partial"
+-- How a case's functions are compiled: as built, after the passes, for a backend
+-- that leaves families to handler calls, or with a guess at each profile site.
+local type Form = "built" | "passed" | "partial" | "guessed"
+
+local guardCount: integer = 0
+
+-- What a call site of function `id` is guessed to call: the function its program
+-- declares first, two after it since the hook's comes between, as
+-- guestops.heapTarget writes it.
+local function guessAt(id: integer): integer
+    return id + 3
+end
 
 -- This processor's backend, less its vectors and float arithmetic, and what is known
 -- of it so far.
@@ -354,7 +368,8 @@ local function partialBackend(): any
 end
 
 -- Compiles function `id` with tier 2 in `form`, and marks it. One with nothing to
--- leave to a handler call has no partial form.
+-- leave to a handler call has no partial form, and one with no profile site no
+-- guessed one.
 local function install(id: integer, form: Form): nil
     local at, count = live.codeOf(entry, id)
     if count == 0 then
@@ -379,7 +394,22 @@ local function install(id: integer, form: Form): nil
         end
         handlerCalls += calls
     end
-    local built = construct.build(instructions, own, {flowOf = flowOf})
+    local assumed: any = nil
+    if form == "guessed" then
+        local sites = false
+        for _, instruction in ipairs(instructions) do
+            local opcode = described.BY_NAME[instruction[1] as string]
+            sites = sites or opcode ~= nil and opcode.profile ~= nil
+        end
+        if not sites then
+            return
+        end
+        assumed = function(_: integer): integer
+            return guessAt(id)
+        end
+    end
+    local built = construct.build(instructions, own, {flowOf = flowOf, assumed = assumed})
+    guardCount += guards.check(built) as integer
     requireOneCallEach(built, instructions, own)
     if form ~= "built" then
         passes.run(built.graph)
@@ -442,13 +472,16 @@ local function compare(case_: Case): nil
     if case_.answers ~= nil and expected ~= case_.answers then
         error(("%s\ninterpreted: %s\nexpected:    %s"):format(case_.name, expected, case_.answers as string), 0)
     end
-    for _, form in ipairs({"built", "passed", "partial"} as {Form}) do
+    for _, form in ipairs({"built", "passed", "partial", "guessed"} as {Form}) do
         local shared = form .. case_.source
         local count = compiledCount
         local actual = answer(case_, not around[shared], function(id: integer): nil
             install(id, form)
         end)
-        assert(compiledCount > count or form == "partial", case_.name .. " compiled nothing: " .. actual)
+        assert(
+            compiledCount > count or form == "partial" or form == "guessed",
+            case_.name .. " compiled nothing: " .. actual
+        )
         around[shared] = true
         -- A program that answers by the clock or a random seed compares with
         -- nothing.
@@ -563,7 +596,7 @@ for _, case_ in ipairs(wanted) do
     end
 end
 print(("%d cases, %d functions compiled, %d cases differ"):format(#wanted, compiledCount, failed))
-print(("%d opcodes run by handler call"):format(handlerCalls))
+print(("%d opcodes run by handler call, %d guards"):format(handlerCalls, guardCount))
 -- What one share of the cases leaves out, another may hold.
 local missed: {string} = {}
 for name in pairs(builders as {[string]: any}) do
