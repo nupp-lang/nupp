@@ -167,12 +167,28 @@ local function dataOperands(count: uint64, clear: uint64): boolean
     return count > 0ULL and count <= opcodes.DATA_ARRAY_LIMIT and clear <= 1ULL
 end
 
+-- A CALLF or CALLI at `at`, which no call-site row describes: its arguments and
+-- the results it wants, one when it wants none, fit after its callee.
+local function valueCall(d: voidptr, at: uint64, nv: uint64): boolean
+    local base = byteAt(d, at, BYTE_A)
+    local nargs = byteAt(d, at, BYTE_B)
+    local wanted = byteAt(d, at, BYTE_C)
+
+    return nargs <= opcodes.CALL_ARGUMENTS
+        and wanted <= opcodes.CALL_RESULTS
+        and base + 1ULL < nv
+        and base + nargs < nv
+        and base + wanted < nv
+end
+
 -- The checks of the instructions whose counts size a window of their own.
 local function windows(d: voidptr, op: uint64, at: uint64, nv: uint64): boolean
     if op == opcodes.LIB_CALL then
         local count = byteAt(d, at, BYTE_C) & librarylayouts.COUNT_MASK
 
         return count >= 1ULL and count <= librarylayouts.ARGUMENTS and byteAt(d, at, BYTE_B) + count < nv
+    elseif op == opcodes.TYPED_CALLF or op == opcodes.TYPED_CALLI then
+        return valueCall(d, at, nv)
     elseif op == opcodes.RET_N then
         local count = byteAt(d, at, BYTE_B)
 

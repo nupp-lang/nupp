@@ -115,8 +115,10 @@ for _, width in ipairs({"I64", "F64", "V"}) do
     each(("SPANGET.%s.BOUNDS SPANGET.%s.CITED"):format(width, width), rule("refused"))
     each(("SPANSET.%s.BOUNDS SPANSET.%s.CITED"):format(width, width), rule("refused"))
 end
+-- What these call is looked at when it is called, as `CallK`'s callee is.
+each("CALLF CALLI", rule("window", 1))
 -- The callees these name are not checked, and the compiler emits none.
-each("CALL CALLIMPORT CALLF CALLI CALLC PANIC", rule("refused"))
+each("CALL CALLIMPORT CALLC PANIC", rule("refused"))
 
 --- Every rule a row states, by opcode name.
 export function rows(): {[string]: Rule}

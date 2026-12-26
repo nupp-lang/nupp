@@ -55,8 +55,7 @@ conformance.case(
     "assume is the one way a runtime value becomes static",
     function(): nil
         test(handlersHold("assume("), "a handler assumes on a profiled operand")
-    end,
-    INTERPRETER
+    end
 )
 
 conformance.case(
@@ -135,13 +134,9 @@ conformance.case(
     INTERPRETER
 )
 
-conformance.case(
-    "handlers-and-staging#stencils",
-    "stencils are built from the handlers",
-    function(): nil
-        conformance.present("src/nupp/core/stencils/*.nupp")
-    end
-)
+conformance.case("handlers-and-staging#stencils", "stencils are built from the handlers", function(): nil
+    conformance.present("src/nupp/core/stencils/*.nupp")
+end)
 
 conformance.case(
     "handlers-and-staging#tier-2",

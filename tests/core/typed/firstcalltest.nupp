@@ -532,7 +532,7 @@ const CALLS_THRICE: {
     {"CALLF", 2, 1, 1},
     {"ADD.I64", 0, 0, 2},
     {"JLE.I64", 1, 0, 1},
-    {"JMP", -6},
+    {"Jmp", -6},
     {"Ret", 3}
 }
 
