@@ -44,6 +44,28 @@ function M.sameFileCallsUseTheExistingSummary(): nil
     testAssert.eq(found[2].code, "NUPP2711", "raising diagnostic")
 end
 
+function M.functionsCarryTheSameRegions(): nil
+    local found = refusals(
+        table.concat(
+            {
+                "local function quiet(): nil local n = 1 end",
+                "local function raises(): nil error(\"bad\") end",
+                "@noalloc",
+                "local function a(): {integer} quiet(); return {1} end",
+                "@noraise",
+                "local function b(): nil quiet(); raises() end",
+                "@noalloc @noraise",
+                "local function c(n: number): number return n + 1 end",
+                "return {a = a, b = b, c = c}",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(#found, 2, "one refusal per offending function")
+    testAssert.eq(found[1].code, "NUPP2710", "allocation diagnostic")
+    testAssert.eq(found[2].code, "NUPP2711", "raising diagnostic")
+end
+
 function M.directOperationsAreCheckedAndRegionsErase(): nil
     local found, parsed = refusals("@noalloc do local t = {} end")
     testAssert.eq(#found, 1, "table construction is an allocation")

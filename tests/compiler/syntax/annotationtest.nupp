@@ -334,7 +334,7 @@ function M.constDeclarationBindingsCannotBeReassigned(): nil
 end
 
 function M.unknownAnnotationsAreErrors(): nil
-    testAssert.eq(diagsOf("@inline local function f() end"), "NUPP2111")
+    testAssert.eq(diagsOf("@unrolled local function f() end"), "NUPP2111")
     -- Names the language once defined, or whose meaning moved into syntax, are
     -- ordinary unknown names now.
     for _, source in ipairs({
@@ -349,9 +349,9 @@ end
 
 function M.newAnnotationsCanBeDefined(): nil
     local registry = annotations.new()
-    local definition, err = registry:define({name = "inline", arguments = "none", targets = {"function"},})
+    local definition, err = registry:define({name = "unrolled", arguments = "none", targets = {"function"},})
     assert(definition, err)
-    testAssert.eq(diagsOf("@inline local function f() end", registry), "")
+    testAssert.eq(diagsOf("@unrolled local function f() end", registry), "")
 end
 
 function M.fileDirectivesDoNotReserveUserAnnotationNames(): nil
@@ -948,8 +948,6 @@ end
 
 function M.unsafeRejectsUnsupportedTargetsAndCannotBeRedefined(): nil
     for _, source in ipairs({
-        "@unsafe local function f() end",
-        "@unsafe function f() end",
         "@unsafe local type T = number",
         "@unsafe local record R end",
         "@unsafe cdef function f()",
@@ -981,6 +979,45 @@ record marker end
 local a = @marker 1
 ]]), "NUPP2112")
     testAssert.eq(checked("local a = @allow(unused-binding) 1"), "NUPP2112")
+end
+
+function M.unsafeFunctionsNeedUnsafeAtEachCall(): nil
+    local RAW = "@unsafe\nlocal function raw(n: integer): integer return n end\n"
+    testAssert.eq(checked(RAW .. "local a = raw(1)"), "NUPP2604", "a bare call is refused")
+    for _, call in ipairs({
+        "local a = @unsafe raw(1)",
+        "@unsafe local a = raw(1)",
+        "@unsafe do local a = raw(1) end",
+        "@unsafe print(raw(1))",
+    }) do
+        testAssert.eq(checked(RAW .. call), "", call)
+    end
+    -- The contract rides on the type, so a copy of the function needs it too.
+    testAssert.eq(checked(RAW .. "local copy = raw\nlocal a = copy(1)"), "NUPP2604", "a copied binding")
+    testAssert.eq(
+        checked(
+            RAW .. "local function run(f: function(integer): integer): integer return f(1) end\nlocal a = run(raw)"
+        ),
+        "NUPP2006",
+        "a plain function slot refuses an @unsafe function"
+    )
+    testAssert.eq(
+        checked(
+            RAW
+            .. "local function run(f: @unsafe function(integer): integer): integer return @unsafe f(1) end\n"
+            .. "local a = run(raw)"
+        ),
+        "",
+        "an @unsafe function slot accepts one"
+    )
+    -- As in Rust, the body is still checked operation by operation.
+    testAssert.eq(checked(POINTERS .. "@unsafe\nlocal function read(): integer return p[0] end"), "NUPP2604")
+    testAssert.eq(checked(POINTERS .. "@unsafe\nlocal function read(): integer return @unsafe p[0] end"), "")
+    testAssert.eq(
+        checked("local M = {}\n@unsafe\nfunction M.raw(): integer return 1 end\nlocal a = M.raw()\nreturn M"),
+        "NUPP2604",
+        "a module function"
+    )
 end
 
 function M.anonymousChecksKeepUnsafeBuiltinAndImmutable(): nil

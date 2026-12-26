@@ -2231,6 +2231,8 @@ export function install(c: state.Checker): nil
                     value = qualifyType(application, value, "noYield", written)
                 elseif written == "sendable" then
                     value = qualifyType(application, value, "sendable", written)
+                elseif written == "unsafe" then
+                    value = qualifyType(application, value, "unsafeCall", written)
                 elseif written == "comptime" and value.tag ~= "type" then
                     value = qualifyType(application, value, "comptimeOnly", written)
                 end

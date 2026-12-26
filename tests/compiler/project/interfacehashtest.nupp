@@ -130,4 +130,9 @@ function M.anEditRechecksOnlyTheReadersOfWhatItMoved(): nil
     testAssert.eq(rechecked(module, widened), "m callsf whole", "a signature")
 end
 
+function M.anInlineBodyIsPartOfItsSignature(): nil
+    const inlined = "@inline\nexport function f(x: integer): integer\n    return x + 1\nend\n"
+    testAssert.eq(moved(inlined, (inlined:gsub("x %+ 1", "x + 2"))), "values f signature")
+end
+
 return M

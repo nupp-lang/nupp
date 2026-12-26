@@ -294,6 +294,7 @@ function M.lazyPlucksPreserveFalseNilAndSelectedBranches(): nil
         [[
 local function apply(enabled: boolean?): string
     local a = enabled and draw({x, y} = entity.body.position)
+    @allow("false-default")
     local b = enabled or draw({x, y} = entity.body.position)
     local c = enabled ?? draw({x, y} = entity.body.position)
     local d = enabled ? draw({x, y} = entity.body.position) : 0
@@ -321,8 +322,10 @@ body = setmetatable({}, {__index = function(_, _)
     return position
 end}) as Body
 entity.body = body
-local moved = true and update(moved, delta, {x, y} = entity.body.position)
-return tostring(moved) .. ":" .. tostring(reads) .. ":" .. tostring(delta)
+do
+    local moved = true and update(moved, delta, {x, y} = entity.body.position)
+    return tostring(moved) .. ":" .. tostring(reads) .. ":" .. tostring(delta)
+end
 ]],
         "23:1:100"
     )

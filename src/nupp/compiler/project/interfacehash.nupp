@@ -26,6 +26,9 @@ local function exportDefinitionFingerprint(exports: any): string
                     #items + 1
                 ] = field .. ":" .. name .. ":" .. stable(deprecated.reason) .. ":" .. stable(deprecated.replacement)
             end
+            if definition.inlineBody then
+                items[#items + 1] = field .. ":" .. name .. ":inline:" .. definition.inlineBody
+            end
             if definition.comptimeOnly then
                 items[#items + 1] = field .. ":" .. name .. ":comptime"
             end
@@ -312,7 +315,9 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         ) .. ")->(" .. table.concat(
             returns,
             ","
-        ) .. ")" .. (t.comptimeOnly and "!comptime" or "") .. functionGuarantees(t, active, binders)
+        ) .. ")" .. (
+            t.comptimeOnly and "!comptime" or ""
+        ) .. (t.unsafeCall and "!unsafe" or "") .. functionGuarantees(t, active, binders)
         if t.equalities ~= nil and #t.equalities > 0 then
             local constraints = {}
             for index, equality in ipairs(t.equalities) do
@@ -796,6 +801,10 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
         end
         if definition and definition.comptimeOnly then
             parts[#parts + 1] = "comptime"
+        end
+        if definition and definition.inlineBody then
+            -- Its callers are compiled from the body.
+            parts[#parts + 1] = "inline:" .. definition.inlineBody
         end
     end
 

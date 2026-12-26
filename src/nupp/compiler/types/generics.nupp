@@ -1215,7 +1215,7 @@ normalize = function(t: Type, memo: ReductionMemo, budget: ReductionBudget): Typ
                     else
                         arguments[
                             position
-                        ] = {kind = "value", value = reduced.tag == "constLiteral" and reduced.value or reduced}
+                        ] = {kind = "value", value = reduced.tag == "constLiteral" ? reduced.value : reduced}
                     end
                     open = open or reduced.tag ~= "constLiteral"
                 end

@@ -83,15 +83,15 @@ local function arguments(call: any): {any}
 end
 
 -- Every statement and expression under `node`, depth first, given to `visit`.
+-- A node's array part holds each of its children once; its named fields point
+-- at the same ones, so following those too would double the work at each level.
 local function walk(node: any, visit: function(any): nil): nil
-    if type(node) ~= "table" then
+    if node == nil then
         return
     end
-    if node.kind ~= nil then
-        visit(node)
-    end
-    for key, child in pairs(node) do
-        if key ~= "parent" and type(child) == "table" and key ~= "token" and key ~= "name" and key ~= "op" then
+    visit(node)
+    for _, child in ipairs(node) do
+        if not cst.isToken(child) then
             walk(child, visit)
         end
     end

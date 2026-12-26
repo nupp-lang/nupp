@@ -590,12 +590,12 @@ function M.transfersMoveBytesWithoutAStringInBetween(): nil
 
     local file = assert(open(inRoot("transfer/big.bin")))
     local buffer = buffers.Buffer.create()
-    local reader = file:reader()
-    test.eq(reader:readinto(buffer, 0, 5), 5)
+    local copied = file:reader()
+    test.eq(copied:readinto(buffer, 0, 5), 5)
     test.eq(buffer:tostring(), "chunk")
-    test.eq(reader:readinto(buffer, 8, 5), 5, "a read lands where it is told")
+    test.eq(copied:readinto(buffer, 8, 5), 5, "a read lands where it is told")
     test.eq(buffer:tostring(), "chunk\0\0\0chunk", "the gap before an offset reads as zero bytes")
-    reader:close()
+    copied:close()
     file:close()
 end
 

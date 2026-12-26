@@ -225,11 +225,34 @@ and `(@unsafe pointer)[0]` does not authorize indexing. A `switch`
 expression includes its selector, guards and arms, retaining lazy execution.
 
 Permission ends with the annotated construct and resets in every nested
-function body, including an immediately called literal. Function and type
-declarations, function literals, fields, foreign declarations and whole files
-are unsupported targets. Annotate operations inside functions; write
-`return @unsafe expression` or `yield @unsafe expression` for terminal values.
-GPU kernels reject unsafe operations.
+function body, including an immediately called literal. Type declarations,
+function literals, fields, foreign declarations and whole files are unsupported
+targets. Write `return @unsafe expression` or `yield @unsafe expression` for
+terminal values. GPU kernels reject unsafe operations.
+
+### Unsafe functions
+
+On a function declaration `@unsafe` means something else, as `unsafe fn` does in
+Rust: the caller has to uphold a contract the checker cannot see, so every call
+needs `@unsafe`. The body is checked like any other, so its own unsafe
+operations are still annotated one by one.
+
+```nupp
+@unsafe
+local function first(borrows pointer: int32*): integer
+    return @unsafe pointer[0]
+end
+
+local function read(borrows pointer: int32*): integer
+    return @unsafe first(pointer)
+end
+
+print(read)
+```
+
+The requirement is part of the function's type, written
+`@unsafe function(...)`. A copy of the function still needs `@unsafe` to call,
+and a slot that does not ask for an `@unsafe function` refuses one.
 
 Ownership transfers remain explicit: `@unsafe own.release(owner)` consumes an
 affine obligation without cleanup, and `@unsafe own.adopt<Owner>(raw)` creates
@@ -245,6 +268,53 @@ old marker. Comments, strings, grouping and ordinary identifiers are preserved.
 
 Names such as `unsafe`, `adopt` and `release` remain ordinary identifiers
 outside these annotation forms.
+
+## Inline functions
+
+`@inline` replaces every call of a function with the function's body, so
+the call costs nothing in the interpreter as well as in compiled code:
+
+```nupp
+@inline
+local function clamp(value: integer, low: integer, high: integer): integer
+    if value < low then
+        return low
+    end
+
+    return value > high and high or value
+end
+
+print(clamp(12, 0, 10))
+```
+
+Arguments are still evaluated once, in order, before the body runs, and a
+`return` leaves only the inlined body.
+
+The compiler has to see every call, so an `@inline` function can only be called
+by its name. Using it as a value, taking `...`, or reaching itself again through
+other `@inline` functions is an error (`NUPP2158`). So is a call that gives several
+results where no names take them, such as inside a table: bind them to locals first.
+Every declared result is given, so one the body leaves out of its `return` is `nil`.
+
+An exported function can be `@inline` too, and is inlined in every file that calls
+it:
+
+```nupp
+module geometry
+
+const HALF = 0.5
+
+@inline
+export function triangle(width: number, height: number): number
+    return width * height * HALF
+end
+```
+
+Its body is copied into other files, so it reads only its parameters, its own
+locals, globals, constants with a literal value and other exported `@inline`
+functions. Editing it recompiles every file that calls it, and an error raised in
+it names the line of the call. In a chunk compiled with `load`, a call of another
+module's `@inline` function is an ordinary call.
 
 ## File-level directives
 

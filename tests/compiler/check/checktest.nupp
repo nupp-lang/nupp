@@ -1725,7 +1725,7 @@ function M.constBindings(): nil
     testAssert.eq((diagsOf("const x = 1\nx = 2")), "NUPP2008:2")
     testAssert.eq((diagsOf("const x = 1\nx += 2")), "NUPP2008:2")
     testAssert.eq((diagsOf("const x\nx ??= 2")), "NUPP2008:2")
-    testAssert.eq((diagsOf("const x = 1\nlocal x = 2")), "NUPP2008:2")
+    testAssert.eq((diagsOf("const x = 1\nlocal x = 2")), "NUPP2159:2 NUPP2008:2")
     testAssert.eq((diagsOf("const x = 1\ndo local x = 2 end")), "NUPP2008:2")
     testAssert.eq((diagsOf("const x = 1\nlocal function f(x) end")), "NUPP2008:2")
     testAssert.eq((diagsOf("const x = 1\nfor x = 1, 2 do end")), "NUPP2008:2")
@@ -1885,7 +1885,7 @@ function M.namedVarargsAreConst(): nil
     assertClean("local function f(...args) return args.n, args[1], ... end")
     assertClean("local f = |...args| -> args.n")
     testAssert.eq((diagsOf("local function f(...args) args = {} end")), "NUPP2008:1")
-    testAssert.eq((diagsOf("local f = |...args| -> do\nlocal args = {}\nend")), "NUPP2008:2")
+    testAssert.eq((diagsOf("local f = |...args| -> do\nlocal args = {}\nend")), "NUPP2159:2 NUPP2008:2")
 end
 
 function M.operatorDiagnostics(): nil

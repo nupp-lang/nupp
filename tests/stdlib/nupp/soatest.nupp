@@ -153,7 +153,6 @@ function M.aCommonRangeRelatesSoAAndContiguousViews(): nil
         PRELUDE
         .. [[
 local indexed = require("bytes.span")
-local span = require("bytes.span")
 const storage = carray(Particle, 3)
 storage[0].x = 2
 storage[1].x = 4
@@ -327,7 +326,6 @@ function M.fieldProjectionIsTypedAndSiblingColumnsCanBeWritten(): nil
     local value = runs(
         PRELUDE
         .. [[
-local span = require("bytes.span")
 local particles = soa.alloc(ffi.typeof<Particle>(), 2, "columnar")
 do
     local rows = particles:write()
