@@ -141,7 +141,8 @@ function Q:define(name: string, fn: function(q: any, key: any): any, eq: (functi
 end
 
 --- Registers a query whose answer is kept even when it read the re-entrant edge of a
---- cycle: one too large to repeat, that whoever asked for it settles afterwards.
+--- cycle: a whole module checked, which whoever asked for it settles afterwards. Not
+--- kept, a set of modules that require one another would be checked over and over.
 ---
 --- @param name what to call it
 --- @param fn computes the value for a key
