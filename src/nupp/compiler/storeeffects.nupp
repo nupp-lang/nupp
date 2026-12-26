@@ -1,0 +1,936 @@
+module nupp.compiler.storeeffects
+
+-- Where a function puts what it is given. The escape facts say that a parameter
+-- is kept; these say where: in another parameter, in a result or anywhere else.
+-- A caller that knows two arguments share a region can then accept a store that
+-- would otherwise have to be refused.
+--
+-- A fact speaks of storage rather than of objects. A value stored into a parameter
+-- lives where that parameter does from then on, so a caller joins the two before it
+-- reads the remaining facts.
+local cst = require("nupp.compiler.syntax.cst")
+local T = require("nupp.compiler.types")
+
+--- The most parameters a function can have and still get facts.
+export const MAX_PARAMS: integer = 30
+
+const MAX_RESULTS: integer = 16
+const MAX_NODES: integer = 2048
+const MAX_ROUNDS: integer = 16
+
+-- The bit of a mask that stands for storage no parameter reaches.
+const ELSEWHERE: integer = 1 << MAX_PARAMS
+const ALL_RESULTS: integer = (1 << MAX_RESULTS) - 1
+
+--- Where a function stores its parameters. Masks hold parameter 1 in bit 0.
+export type Places = {
+    --- Nothing is known, so every parameter may be anywhere.
+    top: boolean,
+
+    --- For each stored parameter, the parameters it was stored into.
+    into: {[integer]: integer},
+
+    --- The parameters kept where no parameter reaches.
+    escapes: integer,
+
+    --- The parameters given a value that no parameter reaches.
+    receives: integer,
+
+    --- The parameters put into something the callee builds, even if it drops it.
+    held: integer,
+
+    --- For each result, the parameters it may be, hold or lie inside.
+    returns: {[integer]: integer},
+
+    --- The results that may be or hold a value no parameter reaches.
+    elsewhere: integer
+}
+
+local unknown: Places = {top = true, into = {}, escapes = -1, receives = -1, held = -1, returns = {}, elsewhere = -1}
+
+local function none(): Places
+    return {top = false, into = {}, escapes = 0, receives = 0, held = 0, returns = {}, elsewhere = 0}
+end
+
+local empty: Places = none()
+
+export function bottom(): Places
+    return empty
+end
+
+export function conservative(): Places
+    return unknown
+end
+
+--- The facts a summary carries, or the conservative ones where it has none.
+export function of(summary: any): Places
+    return summary and summary.stores or unknown
+end
+
+local function sameMasks(left: {[integer]: integer}, right: {[integer]: integer}, limit: integer): boolean
+    for index = 1, limit do
+        if (left[index] or 0) ~= (right[index] or 0) then
+            return false
+        end
+    end
+
+    return true
+end
+
+export function same(left: Places, right: Places): boolean
+    return left == right
+        or left.top == right.top
+        and left.escapes == right.escapes
+        and left.receives == right.receives
+        and left.held == right.held
+        and left.elsewhere == right.elsewhere
+        and sameMasks(left.into, right.into, MAX_PARAMS)
+        and sameMasks(left.returns, right.returns, MAX_RESULTS)
+end
+
+----------------------------------------------------------------------------
+-- What a signature states
+----------------------------------------------------------------------------
+
+local copied: {
+    [string]: boolean
+} = {
+    ["nil"] = true,
+    boolean = true,
+    number = true,
+    integer = true,
+    float = true,
+    string = true,
+    literal = true,
+    int8 = true,
+    int16 = true,
+    int32 = true,
+    int64 = true,
+    uint8 = true,
+    uint16 = true,
+    uint32 = true,
+    uint64 = true,
+    never = true
+}
+
+-- Whether a value of this type is copied where it is stored, so it has no storage
+-- of its own to follow. A program cannot tell a copied string from a shared one.
+local function isCopied(t: any): boolean
+    if not t then
+        return false
+    end
+    if t.tag == "const" then
+        return isCopied(t.inner)
+    elseif t.tag == "constrained" then
+        return isCopied(t.base)
+    elseif t.tag == "union" then
+        for _, member in ipairs(t.members or {}) do
+            if not isCopied(member) then
+                return false
+            end
+        end
+        return #(t.members or {}) > 0
+    end
+
+    return copied[t.tag] == true
+end
+
+-- A callee keeps nothing it borrows, whichever of these spells it.
+local lent: {[string]: boolean} = {borrows = true, exclusive = true, scoped = true}
+
+local function markResult(places: Places, slot: integer, count: integer, mask: integer): nil
+    local first, last = slot, slot
+    if slot == 0 then
+        first, last = 1, count
+    end
+    for index = first, last do
+        if index <= MAX_RESULTS then
+            places.returns[index] = (places.returns[index] or 0) | mask
+        end
+    end
+end
+
+--- The facts a function type states, for a callee whose body is not visible: an
+--- interface method, a function value or a declaration. A parameter it does not
+--- borrow may be kept anywhere, and a result it does not tie to one may be anything.
+---
+--- @param signature the callee's function type
+--- @param receiver the receiver's mode, for a method whose type leaves `self` out
+export function declared(signature: any, receiver: string?): Places
+    if not signature or signature.tag ~= "func" then
+        return unknown
+    end
+    local shift: integer = receiver and 1 or 0
+    local count: integer = #(signature.params or {}) + shift
+    if count > MAX_PARAMS then
+        return unknown
+    end
+    local places = none()
+    for index = 1, count do
+        local bit = 1 << (index - 1)
+        local own = index - shift
+        local mode = own == 0 and receiver or signature.paramModes and signature.paramModes[own] or "plain"
+        local t = own > 0 and signature.params[own] or nil
+        if not isCopied(t) then
+            -- A borrowed value may still go in a record the callee builds and drops.
+            places.held = places.held | bit
+            if not lent[mode] then
+                places.escapes = places.escapes | bit
+            end
+            if not (t and t.tag == "const") then
+                places.receives = places.receives | bit
+            end
+        end
+    end
+    local results: integer = #(signature.rets or {})
+    local slot: integer = signature.borrowsResult or 1
+    local sources: integer = signature.borrowsSelf and 1 or 0
+    if signature.borrowsParam then
+        sources = sources | (1 << (signature.borrowsParam - 1 + shift))
+    end
+    for _, source in ipairs(signature.borrowsParams or {}) do
+        sources = sources | (1 << (source - 1 + shift))
+    end
+    if sources ~= 0 then
+        markResult(places, slot, results, sources)
+    end
+    for index = 1, MAX_RESULTS do
+        local preserved = signature.preservesResults and signature.preservesResults[index]
+        if preserved then
+            markResult(places, index, results, 1 << (preserved - 1 + shift))
+        end
+        local tied = preserved or sources ~= 0 and (slot == 0 or slot == index)
+        if not tied and not (index <= results and isCopied(signature.rets[index])) then
+            places.elsewhere = places.elsewhere | (1 << (index - 1))
+            -- What the callee may keep, it may also hand back.
+            if places.escapes ~= 0 then
+                markResult(places, index, results, places.escapes)
+            end
+        end
+    end
+
+    return places
+end
+
+-- The kind of declaration a value is typed by, or nil for a structural type.
+local function declaredKind(value: any): string?
+    local t = value and value.inferredType
+    local raw: any = t and T.unwrapOwnership(t)
+    if raw and raw.tag == "const" then
+        raw = raw.inner
+    end
+    if raw and raw.tag == "typevar" then
+        return "interface"
+    end
+
+    return raw and raw.tag == "nominal" and raw.declKind or nil
+end
+
+-- Whether a call may run a body other than the one its name declares: a value called
+-- through an interface may answer with its own.
+local function dispatches(call: any): boolean
+    local callee = call.obj
+    if call.unstableCall then
+        return true
+    elseif call.kind == "methodCall" then
+        local kind = declaredKind(callee)
+        return kind ~= "record" and kind ~= "struct"
+    end
+
+    return callee and callee.kind == "dotIndex" and declaredKind(callee.obj) == "interface" or false
+end
+
+--- The facts of one call: those of the body it runs where that is known, and what the
+--- callee's type states otherwise. A method's receiver is parameter 1.
+---
+--- @param known the visible callee, or nil
+export function ofCall(call: any, known: any): Places
+    if call.constructorEntry then
+        return unknown
+    end
+    local stores = known and not dispatches(call) and known.summary and known.summary.stores
+    if stores and not stores.top then
+        return stores
+    end
+    if call.kind == "methodCall" then
+        return declared(call.signatureType, call.receiverMode or "plain")
+    end
+
+    return declared(call.calleeType or call.signatureType)
+end
+
+----------------------------------------------------------------------------
+-- What a body does
+----------------------------------------------------------------------------
+
+local nested: {
+    [string]: boolean
+} = {
+    localFuncStmt = true,
+    funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
+    funcExpr = true,
+    shortfn = true
+}
+local indexKinds: {[string]: boolean} = {dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true}
+local callKinds: {[string]: boolean} = {call = true, methodCall = true, safeCall = true}
+local opaqueKinds: {[string]: boolean} = {bindingEntry = true, vararg = true, yieldStmt = true, deferStmt = true}
+
+-- The syntax that moves a value, beside an operator that may run a method.
+local acts: {
+    [string]: boolean
+} = {
+    localStmt = true,
+    assignStmt = true,
+    compoundAssign = true,
+    forinStmt = true,
+    localFuncStmt = true,
+    returnStmt = true,
+    call = true,
+    methodCall = true,
+    safeCall = true,
+    tableExpr = true
+}
+
+-- Library functions that only read their arguments. Their results are parts of them.
+local readers: {
+    [string]: boolean
+} = {
+    type = true,
+    tonumber = true,
+    select = true,
+    rawequal = true,
+    rawget = true,
+    rawlen = true,
+    ipairs = true,
+    pairs = true,
+    next = true
+}
+
+local function definition(node: any): any
+    while node and (node.kind == "paren" or node.kind == "castExpr") do
+        node = node.expr
+    end
+    return node and node.kind == "name" and node.token.definition or nil
+end
+
+-- A call's arguments with a method's receiver first, or nil where the checker binds
+-- them in some other order.
+local function arguments(call: any): {any}?
+    local out: {any} = {}
+    if call.kind == "methodCall" then
+        out[1] = call.obj
+    end
+    local args = call.args
+    if not args or args.kind ~= "args" then
+        return nil
+    end
+    if args.table or args.str then
+        out[#out + 1] = args.table or args.str
+        return out
+    end
+    for _, value in ipairs(args.exprs or {}) do
+        if value.kind == "namedArg" or value.kind == "pluckArg" then
+            return nil
+        end
+        out[#out + 1] = value
+    end
+
+    return #out <= MAX_PARAMS and out or nil
+end
+
+-- A record, struct or class of value the caller builds in place.
+local function builds(node: any): boolean
+    return node.construction and not node.constructorEntry or false
+end
+
+local function expressionAt(exprs: {any}, index: integer): (any, integer)
+    if index <= #exprs then
+        return exprs[index], 1
+    end
+    return exprs[#exprs], index - #exprs + 1
+end
+
+--- Infers where one body stores its parameters.
+---
+--- Assignments, stores and calls all join sets that only grow, so visiting every one
+--- until nothing changes finds every place a value can reach in any order they run.
+---
+--- @param body the function's body node
+--- @param contents the syntax it runs
+--- @param parameters each parameter's binding and position
+--- @param names each parameter's name, `self` first for a method that leaves it out
+--- @param resolve the visible callee of a call, or nil
+export function infer(
+    body: any,
+    contents: any,
+    parameters: {[any]: integer},
+    names: {string},
+    resolve: function(any): any
+): Places
+    local arity: integer = #names
+    if not contents or arity > MAX_PARAMS or body.varargParam then
+        return unknown
+    end
+    local places = none()
+    -- Every local's mask is what it may be, hold or lie inside. A parameter's is
+    -- itself, unless the body assigns it something more.
+    local masks: {[any]: integer} = {}
+    local positions: {[any]: integer} = {}
+    local implicitSelf: boolean = names[1] == "self"
+    for binding, index in pairs(parameters) do
+        masks[binding] = 1 << (index - 1)
+        positions[binding] = index
+        if index == 1 then
+            implicitSelf = false
+        end
+    end
+
+    local nodes: {any} = {}
+    local captured: {any} = {}
+    local bound: {[any]: boolean} = {}
+    local opaque = false
+    local count: integer = 0
+
+    local function declare(token: any): nil
+        local binding = token and token.definition
+        if not binding then
+            opaque = true
+        elseif masks[binding] == nil then
+            masks[binding] = 0
+        end
+    end
+
+    local function collect(node: any, inner: boolean): nil
+        if not node or opaque then
+            return
+        end
+        if cst.isToken(node) then
+            local binding = node.kind == "name" and node.definition or nil
+            if binding and implicitSelf and node.text == "self" and masks[binding] == nil then
+                masks[binding], positions[binding], implicitSelf = 1, 1, false
+            end
+            if binding and binding.token == node then
+                bound[binding] = true
+            end
+            if inner and binding then
+                captured[#captured + 1] = binding
+            end
+            return
+        end
+        count = count + 1
+        if count > MAX_NODES or not inner and (opaqueKinds[node.kind] or #(node.automaticOwners or {}) > 0) then
+            opaque = true
+            return
+        end
+        if not inner then
+            if acts[node.kind] or node.effectUnknownOperation then
+                nodes[#nodes + 1] = node
+            end
+            if node.kind == "localStmt" then
+                for _, name in ipairs(node.names or {}) do
+                    declare(name)
+                end
+            elseif node.kind == "forinStmt" then
+                for _, name in ipairs(node.names or {}) do
+                    declare(name)
+                end
+            elseif node.kind == "fornumStmt" then
+                declare(node.var)
+            elseif node.kind == "localFuncStmt" then
+                declare(node.name)
+            end
+        end
+        local within = inner or nested[node.kind] == true
+        for _, child in ipairs(node) do
+            collect(child, within)
+        end
+    end
+
+    collect(contents, false)
+    if opaque then
+        return unknown
+    end
+
+    local changed = false
+
+    -- What `mask` reaches, once everything stored into its parameters is counted.
+    local function reached(mask: integer): integer
+        local out = mask
+        for _ = 1, arity do
+            local before = out
+            for index = 1, arity do
+                local bit = 1 << (index - 1)
+                local into = places.into[index] or 0
+                if out & bit ~= 0 then
+                    out = out | into
+                elseif out & into ~= 0 then
+                    out = out | bit
+                end
+            end
+            if out == before then
+                break
+            end
+        end
+
+        return out
+    end
+
+    local function store(value: integer, target: integer): nil
+        for index = 1, arity do
+            local bit = 1 << (index - 1)
+            if value & bit ~= 0 then
+                local others = target & ~bit & ~ELSEWHERE
+                local into = places.into[index] or 0
+                if others & ~into ~= 0 then
+                    places.into[index], changed = into | others, true
+                end
+                if target & ELSEWHERE ~= 0 and places.escapes & bit == 0 then
+                    places.escapes, changed = places.escapes | bit, true
+                end
+            end
+            if target & bit ~= 0 and value & ELSEWHERE ~= 0 and places.receives & bit == 0 then
+                places.receives, changed = places.receives | bit, true
+            end
+        end
+    end
+
+    local function widen(binding: any, mask: integer): nil
+        local before = masks[binding]
+        if before and mask & ~before ~= 0 then
+            masks[binding], changed = before | mask, true
+        end
+    end
+
+    -- The local containers an expression is read from. A parameter needs no entry:
+    -- a store into it is a fact of its own.
+    local containers: {[any]: {any}} = {}
+
+    local function basesOf(root: any): {any}
+        if not root then
+            return {}
+        end
+        local known = containers[root]
+        if known then
+            return known
+        end
+        local found: {any} = {}
+
+        local function walk(node: any): nil
+            if cst.isToken(node) then
+                return
+            end
+            if node.kind == "name" then
+                local binding = definition(node)
+                if binding and masks[binding] and not positions[binding] then
+                    found[#found + 1] = binding
+                end
+                return
+            end
+            if nested[node.kind] or isCopied(node.inferredType) then
+                return
+            end
+            for _, child in ipairs(node) do
+                walk(child)
+            end
+        end
+
+        walk(root)
+        containers[root] = found
+
+        return found
+    end
+
+    local valueOf: function(any, integer): integer
+
+    -- Nothing in the body reads this back, so it starts no further round.
+    local function hold(value: integer): nil
+        places.held = places.held | value & ~ELSEWHERE
+    end
+
+    -- Puts the value of one expression inside another, both ways: the container holds
+    -- it from here on, and whatever is added to it later is inside the container.
+    local function put(node: any, value: integer, container: any, target: integer): nil
+        store(value, target)
+        if container and not positions[definition(container)] then
+            hold(value)
+        end
+        for _, binding in ipairs(basesOf(container)) do
+            widen(binding, value)
+        end
+        for _, binding in ipairs(basesOf(node)) do
+            widen(binding, target)
+        end
+    end
+
+    -- What a function literal holds: every local it names.
+    local function captures(node: any): integer
+        if cst.isToken(node) then
+            return node.kind == "name" and node.definition and masks[node.definition] or 0
+        end
+        local mask: integer = 0
+        for _, child in ipairs(node) do
+            mask = mask | captures(child)
+        end
+
+        return mask
+    end
+
+    local function facts(call: any): Places
+        return ofCall(call, resolve(call))
+    end
+
+    local function argument(args: {any}, index: integer): (any, integer)
+        local value = args[index]
+        if value then
+            return value, valueOf(value, 1)
+        end
+        local tail = args[#args]
+        if tail and callKinds[tail.kind] and not builds(tail) then
+            return tail, valueOf(tail, index - #args + 1)
+        end
+
+        return nil, 0
+    end
+
+    local function reads(call: any): boolean
+        return readers[call.resolvedGlobal or ""] == true
+    end
+
+    local function resultOf(call: any, slot: integer): integer
+        local args = arguments(call)
+        local called = args and not reads(call) and facts(call) or nil
+        if not args or not called or called.top then
+            local mask = valueOf(call.obj, 1) & ~ELSEWHERE
+            for _, value in ipairs(args or call.args and call.args.exprs or {}) do
+                mask = mask | valueOf(value.value or value, 1)
+            end
+            return reads(call) and mask or mask | ELSEWHERE
+        end
+        local mask: integer = 0
+        local returned = slot <= MAX_RESULTS and called.returns[slot] or 0
+        for index = 1, MAX_PARAMS do
+            if returned & (1 << (index - 1)) ~= 0 then
+                local _, value = argument(args, index)
+                mask = mask | value
+            end
+        end
+        if slot > MAX_RESULTS or called.elsewhere & (1 << (slot - 1)) ~= 0 then
+            mask = mask | ELSEWHERE
+        end
+
+        return mask
+    end
+
+    local function compute(node: any, slot: integer): integer
+        local kind = node.kind
+        if callKinds[kind] and not builds(node) then
+            if slot == 1 and isCopied(node.inferredType) then
+                return 0
+            end
+            return resultOf(node, slot)
+        elseif slot ~= 1 or isCopied(node.inferredType) then
+            return 0
+        elseif kind == "name" then
+            local binding = definition(node)
+            local mask = binding and masks[binding]
+            if mask then
+                return mask
+            end
+            if binding and bound[binding] then
+                -- Syntax the walk does not follow bound it, so its origin is lost.
+                opaque = true
+            end
+            return ELSEWHERE
+        elseif kind == "paren" or kind == "castExpr" then
+            return valueOf(node.expr, 1)
+        elseif indexKinds[kind] then
+            local mask = valueOf(node.obj, 1)
+            if node.gradualIndex or places.receives ~= 0 and reached(mask) & places.receives ~= 0 then
+                mask = mask | ELSEWHERE
+            end
+            return mask
+        elseif nested[kind] then
+            return ELSEWHERE | captures(node)
+        elseif kind == "tableExpr" or builds(node) then
+            local mask = valueOf(node.args and node.args.table, 1)
+            for _, field in ipairs(node.recordFields or {}) do
+                if field.isDefault then
+                    mask = mask | valueOf(field.value, 1)
+                end
+            end
+            for _, field in ipairs(node.fields or node.args and node.args.exprs or {}) do
+                if field.key then
+                    mask = mask | valueOf(field.key, 1)
+                end
+                mask = mask | valueOf(field.value or field, 1)
+            end
+            hold(mask)
+            return mask
+        end
+        local mask: integer = 0
+        for _, child in ipairs(node) do
+            mask = mask | valueOf(child, 1)
+        end
+
+        return node.effectUnknownOperation and mask | ELSEWHERE or mask
+    end
+
+    -- A value read earlier in a round may have grown since, but then another round
+    -- follows, and the last one reads only settled values.
+    local values: {[any]: integer} = {}
+    valueOf = function(node: any, slot: integer): integer
+        if not node or cst.isToken(node) then
+            return 0
+        end
+        if slot ~= 1 then
+            return compute(node, slot)
+        end
+        local mask = values[node]
+        if not mask then
+            mask = compute(node, 1)
+            values[node] = mask
+        end
+
+        return mask
+    end
+
+    local function assign(target: any, value: any, mask: integer): nil
+        local binding = definition(target)
+        if binding and masks[binding] then
+            widen(binding, mask)
+        elseif binding then
+            put(value, mask, nil, ELSEWHERE)
+        elseif indexKinds[target.kind] then
+            put(value, mask, target.obj, valueOf(target.obj, 1))
+            put(target.expr, valueOf(target.expr, 1), target.obj, valueOf(target.obj, 1))
+        end
+    end
+
+    local function visitCall(call: any): nil
+        if reads(call) then
+            return
+        end
+        local args = arguments(call)
+        local called = args and facts(call) or unknown
+        if not args or called.top then
+            -- Nothing is known about the callee, so every argument is anywhere now.
+            local function publish(value: any): nil
+                put(value, valueOf(value, 1) | ELSEWHERE, value, valueOf(value, 1) | ELSEWHERE)
+            end
+
+            publish(call.obj)
+            for _, value in ipairs(args or call.args and call.args.exprs or {}) do
+                publish(value.value or value)
+            end
+            return
+        end
+        if called.escapes == 0 and called.receives == 0 and called.held == 0 and not next(called.into) then
+            return
+        end
+        for index = 1, MAX_PARAMS do
+            local bit = 1 << (index - 1)
+            local into = called.into[index] or 0
+            local escapes, receives = called.escapes & bit ~= 0, called.receives & bit ~= 0
+            local held = called.held & bit ~= 0
+            if into ~= 0 or escapes or receives or held then
+                local node, mask = argument(args, index)
+                if node then
+                    if held then
+                        hold(mask)
+                    end
+                    if escapes then
+                        put(node, mask, nil, ELSEWHERE)
+                    end
+                    if receives then
+                        put(nil, ELSEWHERE, node, mask)
+                    end
+                    for other = 1, MAX_PARAMS do
+                        if into & (1 << (other - 1)) ~= 0 then
+                            local holder, target = argument(args, other)
+                            put(node, mask, holder, target)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function visit(node: any): nil
+        local kind = node.kind
+        if kind == "localStmt" then
+            for index, name in ipairs(node.names or {}) do
+                local value, slot = expressionAt(node.exprs or {}, index)
+                widen(name.definition, valueOf(value, slot))
+            end
+        elseif kind == "assignStmt" then
+            for index, target in ipairs(node.targets or {}) do
+                local value, slot = expressionAt(node.exprs or {}, index)
+                assign(target, value, valueOf(value, slot))
+            end
+        elseif kind == "compoundAssign" then
+            assign(node.target, node.value, valueOf(node.value, 1))
+        elseif kind == "forinStmt" then
+            local mask: integer = 0
+            for _, value in ipairs(node.exprs or {}) do
+                mask = mask | valueOf(value, 1)
+            end
+            for _, name in ipairs(node.names or {}) do
+                if not isCopied(name.inferredType) then
+                    widen(name.definition, mask)
+                end
+            end
+        elseif kind == "localFuncStmt" then
+            widen(node.name.definition, ELSEWHERE)
+        elseif kind == "tableExpr" or builds(node) then
+            valueOf(node, 1)
+        elseif callKinds[kind] then
+            visitCall(node)
+        end
+        if node.effectUnknownOperation and not callKinds[kind] then
+            put(node, valueOf(node, 1) | ELSEWHERE, node, valueOf(node, 1) | ELSEWHERE)
+        end
+    end
+
+    local settled = false
+    for _ = 1, MAX_ROUNDS do
+        changed, values = false, {}
+        for _, binding in ipairs(captured) do
+            local mask = masks[binding]
+            if mask then
+                -- A closure may keep what it captures or assign it at any time.
+                store(mask | ELSEWHERE, mask | ELSEWHERE)
+                widen(binding, ELSEWHERE)
+            end
+        end
+        for _, node in ipairs(nodes) do
+            visit(node)
+        end
+        if opaque then
+            return unknown
+        end
+        if not changed then
+            settled = true
+            break
+        end
+    end
+    if not settled then
+        return unknown
+    end
+
+    local function recordReturns(exprs: {any}): boolean
+        local results: integer = #exprs
+        if results > MAX_RESULTS then
+            return false
+        end
+        local tail = exprs[results]
+        if tail and callKinds[tail.kind] and not builds(tail) then
+            results = MAX_RESULTS
+        end
+        for index = 1, results do
+            local value, slot = expressionAt(exprs, index)
+            local mask = valueOf(value, slot)
+            local from = mask & ~ELSEWHERE
+            if from ~= 0 then
+                places.returns[index] = (places.returns[index] or 0) | from
+            end
+            if mask & ELSEWHERE ~= 0 then
+                places.elsewhere = places.elsewhere | (1 << (index - 1))
+            end
+        end
+
+        return true
+    end
+
+    for _, node in ipairs(nodes) do
+        if node.kind == "returnStmt" and not recordReturns(node.exprs or {}) then
+            return unknown
+        end
+    end
+    if body.kind == "shortfn" and body.expr == contents then
+        recordReturns({contents})
+    end
+    if opaque then
+        return unknown
+    end
+    places.elsewhere = places.elsewhere & ALL_RESULTS
+
+    return places
+end
+
+----------------------------------------------------------------------------
+-- Running over a module
+----------------------------------------------------------------------------
+
+--- Infers the facts of every function in one module, and leaves them on the
+--- summaries its callers and its interface read.
+---
+--- @param functions the module's functions, each with its body and parameters
+--- @param byDefinition the function each binding names
+--- @param known the visible callee of a call through a name
+--- @param contentsOf the syntax a body runs
+export function run(
+    functions: {any},
+    byDefinition: {[any]: any},
+    known: function(any, {[any]: any}): any,
+    contentsOf: function(any): any
+): nil
+    local pending: {[any]: boolean} = {}
+    -- The functions that read each function's facts, and so follow a change in them.
+    local readersOf: {[any]: {[any]: boolean}} = {}
+    for _, info in ipairs(functions) do
+        if info.body then
+            info.summary.stores = empty
+            pending[info] = true
+        end
+    end
+
+    local round: integer = 0
+    while next(pending) do
+        round = round + 1
+        for _, info in ipairs(functions) do
+            if pending[info] then
+                pending[info] = nil
+
+                local function resolve(call: any): any
+                    if dispatches(call) then
+                        return nil
+                    end
+                    local found: any
+                    if call.kind == "methodCall" then
+                        local selected = call.methodEntry and call.methodEntry.declaration
+                        found = selected and selected.effectInfo
+                            or call.name and call.name.definition and byDefinition[call.name.definition]
+                    else
+                        found = known(call, byDefinition)
+                    end
+                    if found and found.body then
+                        local seen = readersOf[found] or {}
+                        readersOf[found] = seen
+                        seen[info] = true
+                    end
+
+                    return found
+                end
+
+                -- A cycle that has not settled by the last round widens, and so does
+                -- everything that reads it.
+                local inferred = round <= MAX_ROUNDS
+                    and infer(info.body, contentsOf(info.body), info.params, info.paramNames, resolve)
+                    or unknown
+                if not same(info.summary.stores, inferred) then
+                    info.summary.stores = inferred
+                    for reader in pairs(readersOf[info] or {}) do
+                        pending[reader] = true
+                    end
+                end
+            end
+        end
+    end
+    for _, info in ipairs(functions) do
+        if info.body then
+            info.body.effectSummary.stores = info.summary.stores
+        end
+    end
+end
