@@ -71,7 +71,7 @@ end
 
 function M.fieldsStayInsideTheirObject(): nil
     needsTypedRuntime()
-    for _, class in ipairs(objectrules.CLASSES) do
+    for _, class in ipairs(objectrules.STORED) do
         local code = object(class)
         accepted(class, code, 7)
         refused(class .. " read past its last word", changed(code, 7, {"LOADF.I64", 1, 2, 3}))
@@ -87,13 +87,23 @@ end
 
 function M.aStoreNamesItsObjectsClass(): nil
     needsTypedRuntime()
-    for _, class in ipairs(objectrules.CLASSES) do
-        for _, other in ipairs(objectrules.CLASSES) do
+    for _, class in ipairs(objectrules.STORED) do
+        for _, other in ipairs(objectrules.STORED) do
             if class ~= other then
                 refused(class .. " stored as " .. other, changed(object(class), 5, {"STOREF.I64." .. other, 2, 0, 1}))
             end
         end
     end
+end
+
+-- An object made for the caller takes a collected one's stores, and in a function
+-- entered by today's calls is one.
+function M.aResultTakesACollectedObjectsStores(): nil
+    needsTypedRuntime()
+    local code = changed(object("GC"), 2, {"NEW.RESULT", 2, 1, 2, 0})
+    accepted("RESULT", code, 7)
+    refused("RESULT stored as FRAME", changed(code, 5, {"STOREF.I64.FRAME", 2, 0, 1}))
+    refused("RESULT given to a return", changed(code, 9, {"Ret", 2}))
 end
 
 function M.onlyAnObjectHasFields(): nil

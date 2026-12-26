@@ -17,7 +17,9 @@ module nupp.runtime.core.chunkadmission
 -- or apply.
 const native = require("nupp.runtime.vm.intrinsics")
 const catalog = require("nupp.runtime.core.guestcatalog")
+const objectadmission = require("nupp.runtime.core.objectadmission")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
+const frames = require("nupp.runtime.core.frames")
 const framearrays = require("nupp.runtime.core.framearrayaccess")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
@@ -269,13 +271,18 @@ local function operands(
 end
 
 -- A typed signature (ENTER's word): a byte for how many parameters are of
--- each class, then the results, a count and two bits for each one's class.
+-- each class, then the results, a count and two bits for each one's class. When
+-- the one result is an object, its layout follows (objectadmission.resultLayout),
+-- then a hash of its fields, which only a reload compares.
 const PARAMETER_BITS: uint64 = 8ULL
 const RESULTS_SHIFT: uint64 = 32ULL
 const RESULT_MASK: uint64 = 15ULL
 const RESULT_LIMIT: uint64 = 14ULL
 const RESULT_BITS: uint64 = 2ULL
 const CLASS_MASK: uint64 = 3ULL
+-- Where a typed call names its result's storage (frames.RESULT_ codes), past its
+-- vector slot.
+const DESTINATION_SHIFT: uint64 = 8ULL
 -- The register classes a signature numbers.
 const VALUE_CLASS: uint64 = 0ULL
 const CLASSES: uint64 = 4ULL
@@ -315,6 +322,12 @@ local function entered(d: voidptr, code: uint64, size: uint64, nv: uint64, count
         return signature == 0ULL
     end
     if entry >= size or signature >> RESULTS_SHIFT & RESULT_MASK > RESULT_LIMIT then
+        return false
+    end
+    -- Only one value may be an object.
+    if objectadmission.resultLayout(signature) ~= 0ULL
+        and (signature >> RESULTS_SHIFT) & (RESULT_MASK | CLASS_MASK << 4ULL) ~= 1ULL
+    then
         return false
     end
     local class: uint64 = 0ULL
@@ -365,7 +378,7 @@ end
 local function typedCall(d: voidptr, at: uint64, pc: uint64, nv: uint64, counts: uint64, site: voidptr): boolean
     local target = native.load64(d, native.index(at + FUNCTION_FIELD))
     if target >= native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
-        or signedAt(d, at) > BYTE_MASK
+        or signedAt(d, at) >> DESTINATION_SHIFT > frames.RESULT_FORWARD
     then
         return false
     end
@@ -424,7 +437,7 @@ local function typedReturn(
         class = 3ULL
     end
 
-    return results == 1ULL | class << 4ULL
+    return results & (RESULT_MASK | CLASS_MASK << 4ULL) == 1ULL | class << 4ULL
 end
 
 -- Whether relocation word `word` moves the operand of the instruction at

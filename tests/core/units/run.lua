@@ -425,7 +425,10 @@ UNITS[#UNITS + 1] = {
         {"datastackunits", "commits", 1},
         {"datastackunits", "running", 1},
         {"datastackunits", "snapshot", 2},
-        {"datastackunits", "refusals", 1}
+        {"datastackunits", "refusals", 1},
+        {"datastackunits", "destinations", 1},
+        {"datastackunits", "regionResults", 1},
+        {"datastackunits", "twoStacks", 1}
     },
     cases = function()
         -- Each answers 0, or the bits of the checks that failed.
@@ -435,7 +438,7 @@ UNITS[#UNITS + 1] = {
         for _, length in ipairs({1, 3, 255}) do
             cases[#cases + 1] = {"arrays", {length}, 0}
         end
-        for which = 0, 1 do
+        for which = 0, 2 do
             cases[#cases + 1] = {"guard", {which}, 0}
         end
         -- Return, recovery at a protected call, a landing raise, cancelling.
@@ -447,8 +450,17 @@ UNITS[#UNITS + 1] = {
                 cases[#cases + 1] = {"traced", {count, stress}, 0}
             end
         end
-        for which = 0, 1 do
+        for which = 0, 2 do
             cases[#cases + 1] = {"commits", {which}, 0}
+        end
+        -- A result in its caller's frame: both callees return, and both are
+        -- unwound; and a result in its caller's region, many times over.
+        for how = 0, 1 do
+            cases[#cases + 1] = {"destinations", {how}, 0}
+        end
+        cases[#cases + 1] = {"regionResults", {100000}, 0}
+        for how = 0, 3 do
+            cases[#cases + 1] = {"twoStacks", {how}, 0}
         end
         -- A running thread's values stack is a root: in small increments
         -- and in one.

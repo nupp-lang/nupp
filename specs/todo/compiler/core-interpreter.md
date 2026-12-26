@@ -287,9 +287,10 @@ result kind is `TYPED_DESTINATION`, and the results of each class land in the
 caller's window of that class, from the slot `CALLT` named for its arguments, so values
 land from `a + 1`. Entered by
 any other call, the instruction goes on to the next one, where the lowering
-boxes the same results and gives them to today's return. So no function is
-compiled twice, and only today's returns know every way a boxed result is taken
-(`pcall`, a coroutine's end, a required module, a metamethod). A vector has no
+boxes the same results and gives them to today's return. So only a
+function that answers a typed object is compiled twice
+([caller-chosen storage](nogc.md#caller-chosen-storage)), and only today's returns
+know every way a boxed result is taken (`pcall`, a coroutine's end, a required module, a metamethod). A vector has no
 boxed form, so a function with one in its signature is called by `CALLT` alone,
 and using it as a value is refused when it is lowered.
 

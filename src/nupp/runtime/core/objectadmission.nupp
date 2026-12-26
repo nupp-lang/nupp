@@ -4,8 +4,8 @@ module nupp.runtime.core.objectadmission
 Which value slots hold a typed object, through every function of a loaded
 chunk (specs/todo/compiler/core-interpreter.md#checking-objects). `LOADF` and
 `STOREF` trust the object they are given, so a chunk is admitted only when
-every one of them reaches an object `NEW` made in the same function, inside
-its words, and nothing else reads one. What each opcode may do is
+every one of them reaches an object, inside its words, that `NEW` made in the
+same function or a typed call answers, and nothing else reads one. What each opcode may do is
 nupp.core.bytecode.objectrules' table; this follows it.
 
 A slot holds a plain value, an object of one layout, or either (MIXED), which
@@ -23,10 +23,17 @@ two paths bring is in the more of the two. Where paths meet with different
 counts open, only as many as the fewer has stay known, and nothing may close
 the rest.
 
+A function whose typed signature says its result is an object
+(`resultLayout`) returns to a typed call only what `NEW.RESULT` made, or a call
+that passes its result's storage on, laid out as the signature says. Its caller
+takes that layout from the same signature, and the class from where the call
+puts the result, so each function is checked alone.
+
 It runs after chunkadmission has held every register to its window and every
 branch to its function.
 ]]
 
+const frames = require("nupp.runtime.core.frames")
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")
@@ -54,11 +61,23 @@ const MIXED: uint64 = 1ULL
 const OBJECT: uint64 = 2ULL
 -- The layouts one function may use, which leaves a byte for a slot's state.
 const LAYOUTS: uint64 = 254ULL
--- The code of the region class in nupp.core.bytecode.objectrules.CLASSES.
+-- The codes of the classes in nupp.core.bytecode.objectrules.CLASSES.
 const CLASS_REGION: uint64 = 2ULL
+const CLASS_FRAME: uint64 = 1ULL
+const CLASS_GC: uint64 = 3ULL
+const CLASS_RESULT: uint64 = 4ULL
 -- A layout: its class's code, its references and its raw words.
 const REFS_SHIFT: uint64 = 8ULL
 const RAWS_SHIFT: uint64 = 16ULL
+-- A typed signature (ENTER's word) whose one result is an object: the bit that
+-- says so, then its references and its raw words.
+const FUNCTION_FIELD: uint64 = 8ULL
+const RESULT_OBJECT_SHIFT: uint64 = 40ULL
+const RESULT_REFS_SHIFT: uint64 = 41ULL
+const RESULT_RAWS_SHIFT: uint64 = 46ULL
+const RESULT_WORDS: uint64 = 31ULL
+-- Where a typed call names its result's storage, past its vector slot.
+const DESTINATION_SHIFT: uint64 = 8ULL
 -- The most regions known open at once, which leaves a byte for each number.
 const REGIONS: uint64 = 255ULL
 
@@ -74,6 +93,10 @@ local struct Work
     size: uint64
     slots: uint64
     integers: uint64
+    -- The id the artifact's first function joins the catalog at.
+    first: uint64
+    -- The layout of the object the function's typed return gives, or 0.
+    result: uint64
     -- By instruction, one more than the kept state a branch to it uses, or 0.
     targets: uint64
     -- Each kept state: whether a path reaches it, then a byte for each cell.
@@ -93,6 +116,18 @@ end
 
 local function signedAt(d: voidptr, at: uint64): uint64
     return native.word(native.load32(d, native.index(at + SIGNED_FIELD))) & SIGNED_MASK
+end
+
+--- The object typed signature `signature` answers, as its references and raw words
+--- where a layout keeps them over a class of CLASS_RESULT, or 0 when it answers none.
+export function resultLayout(signature: uint64): uint64
+    if (signature >> RESULT_OBJECT_SHIFT) & 1ULL == 0ULL then
+        return 0ULL
+    end
+    local refs = (signature >> RESULT_REFS_SHIFT) & RESULT_WORDS
+    local raws = (signature >> RESULT_RAWS_SHIFT) & RESULT_WORDS
+
+    return CLASS_RESULT | (refs << REFS_SHIFT) | (raws << RAWS_SHIFT)
 end
 
 -- Where the branch at instruction `pc` goes (guestops.branch).
@@ -296,7 +331,12 @@ local function reaches(w: voidptr, slot: uint64, offset: uint64, raw: boolean, c
     end
     local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
     local layout = native.load64(layouts, native.index((state - OBJECT) * WORD))
-    if class ~= 0ULL and layout & BYTE_MASK ~= class then
+    local held = layout & BYTE_MASK
+    -- A result takes a collected object's stores, wherever it is.
+    if held == CLASS_RESULT then
+        held = CLASS_GC
+    end
+    if class ~= 0ULL and held ~= class then
         return false
     end
     local refs = (layout >> REFS_SHIFT) & BYTE_MASK
@@ -423,6 +463,51 @@ local function reachesPlain(w: voidptr, d: voidptr, at: uint64, op: uint64, rule
     return true
 end
 
+-- The object the typed call at `at` answers (`resultLayout`), or 0.
+local function answered(d: voidptr, at: uint64, first: uint64): uint64
+    local callee = catalog.functionRecord(d, native.load64(d, native.index(at + FUNCTION_FIELD)) - first)
+    local code = native.load64(callee, native.fieldOffset<catalog.Function>("code"))
+
+    return resultLayout(native.load64(d, native.index(code + FUNCTION_FIELD)))
+end
+
+-- The object the typed call at `at` answers is now in its first result slot, in
+-- the storage the call names. Whether the function has room for its layout.
+local function takeResult(w: voidptr, d: voidptr, at: uint64): boolean
+    local layout = answered(d, at, native.load64(w, native.fieldOffset<Work>("first")))
+    if layout == 0ULL then
+        return true
+    end
+    local destination = signedAt(d, at) >> DESTINATION_SHIFT
+    local class = CLASS_GC
+    local inside: uint64 = 0ULL
+    if destination == frames.RESULT_FRAME then
+        class = CLASS_FRAME
+    elseif destination == frames.RESULT_REGION then
+        class = CLASS_REGION
+        inside = cellAt(w, OPEN_CELL)
+    elseif destination == frames.RESULT_FORWARD then
+        class = CLASS_RESULT
+    end
+    local made = stateOf(w, layout - CLASS_RESULT + class)
+    hold(w, byteAt(d, at, BYTE_A) + 1ULL, made, inside)
+
+    return made ~= PLAIN
+end
+
+-- Whether value slot `slot` holds what the function's typed return gives: the
+-- object its signature says, or a plain value.
+local function returns(w: voidptr, slot: uint64): boolean
+    local result = native.load64(w, native.fieldOffset<Work>("result"))
+    if result == 0ULL then
+        return heldIn(w, slot) == PLAIN
+    end
+    local state = heldIn(w, slot)
+    local layouts = native.pointer(native.load64(w, native.fieldOffset<Work>("layouts")))
+
+    return state >= OBJECT and native.load64(layouts, native.index((state - OBJECT) * WORD)) == result
+end
+
 -- Whether the instruction at `at` keeps its opcode's rule, leaving in the
 -- slots what it leaves there.
 local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
@@ -468,6 +553,8 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
         return reaches(w, a, c, raw, class) and (raw or heldIn(w, b) == PLAIN)
     elseif kind == 0ULL or kind >= opcodes.RULE_REFUSED then
         return false
+    elseif op == opcodes.TYPED_RET_V then
+        return returns(w, a)
     end
     if not readsPlain(w, d, at, opcodes.shape(op), rule) or not reachesPlain(w, d, at, op, rule, kind) then
         return false
@@ -475,6 +562,8 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     definePlain(w, d, at, rule)
     if op == opcodes.TYPED_CALLT then
         forgetStarts(w, b)
+
+        return takeResult(w, d, at)
     end
 
     return true
@@ -535,12 +624,16 @@ local function settles(w: voidptr, entry: uint64): boolean
 end
 
 -- Whether any instruction of the `size` at `code` has a rule only the full
--- check can hold it to.
-local function handles(d: voidptr, code: uint64, size: uint64): boolean
+-- check can hold it to, or is a typed call that answers an object.
+local function handles(d: voidptr, code: uint64, size: uint64, first: uint64): boolean
     local pc: uint64 = 0ULL
     while pc < size do
-        local kind = opcodes.objects(byteAt(d, code + pc * INSTRUCTION_BYTES, 0ULL)) & opcodes.RULE_MASK
+        local at = code + pc * INSTRUCTION_BYTES
+        local op = byteAt(d, at, 0ULL)
+        local kind = opcodes.objects(op) & opcodes.RULE_MASK
         if kind == 0ULL or kind >= opcodes.RULE_NEW then
+            return true
+        elseif op == opcodes.TYPED_CALLT and answered(d, at, first) ~= 0ULL then
             return true
         end
         pc = pc + 1ULL
@@ -574,16 +667,21 @@ local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targe
     return count
 end
 
--- Whether function `owner` of artifact `d` keeps the rules.
-local function admits(d: voidptr, owner: uint64): boolean
+-- Whether function `owner` of artifact `d`, whose functions join the catalog from
+-- `first`, keeps the rules.
+local function admits(d: voidptr, owner: uint64, first: uint64): boolean
     local fn = catalog.functionRecord(d, owner)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
     local size = native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
     local slots = native.load64(fn, native.fieldOffset<catalog.Function>("valueCount"))
-    if not handles(d, code, size) then
+    local result: uint64 = 0ULL
+    if size > 0ULL and byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then
+        result = resultLayout(native.load64(d, native.index(code + FUNCTION_FIELD)))
+    end
+    if result == 0ULL and not handles(d, code, size, first) then
         return true
     end
-    -- Only a function ENTER opens holds an instruction `handles` finds.
+    -- Only a function ENTER opens gets here.
     local entry = signedAt(d, code)
     local integers = byteAt(d, code, BYTE_A)
     local cells = cellCount(slots, integers)
@@ -604,6 +702,8 @@ local function admits(d: voidptr, owner: uint64): boolean
             native.store64(w, native.fieldOffset<Work>("size"), size)
             native.store64(w, native.fieldOffset<Work>("slots"), slots)
             native.store64(w, native.fieldOffset<Work>("integers"), integers)
+            native.store64(w, native.fieldOffset<Work>("first"), first)
+            native.store64(w, native.fieldOffset<Work>("result"), result)
             native.store64(w, native.fieldOffset<Work>("targets"), targets)
             native.store64(w, native.fieldOffset<Work>("states"), native.address(states as voidptr))
             native.store64(w, native.fieldOffset<Work>("layouts"), targets + size * WORD)
@@ -617,13 +717,14 @@ local function admits(d: voidptr, owner: uint64): boolean
     return admitted
 end
 
--- Whether every function of the admitted chunk artifact `d` uses typed
--- objects only as nupp.core.bytecode.objectrules allows.
-export function admitsObjects(d: voidptr): boolean
+-- Whether every function of the admitted chunk artifact `d`, whose functions join
+-- the catalog from `first`, uses typed objects only as
+-- nupp.core.bytecode.objectrules allows.
+export function admitsObjects(d: voidptr, first: uint64): boolean
     local owners = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
     local owner: uint64 = 0ULL
     while owner < owners do
-        if not admits(d, owner) then
+        if not admits(d, owner, first) then
             return false
         end
         owner = owner + 1ULL

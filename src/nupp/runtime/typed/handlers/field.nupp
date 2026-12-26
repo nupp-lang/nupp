@@ -10,7 +10,8 @@ verifier (nupp.core.bytecode.verify) holds it to: its object slot is a slot of
 that class, and a store into a collected object holds no frame, region or
 owned reference. A reference stored into a collected object goes through the
 barrier; a raw word is never traced, so it needs none, and no other class is
-collected. Owned storage is untraced, so it holds raw words alone.
+collected. An object `NEW.RESULT` made takes the collected class's stores, which
+leave the barrier out when it is on a values stack. Owned storage is untraced, so it holds raw words alone.
 
 | Opcode | Operands |
 | --- | --- |
@@ -21,8 +22,7 @@ collected. Owned storage is untraced, so it holds raw words alone.
 const declare = require("nupp.runtime.typed.declare")
 const native = require("nupp.runtime.vm.intrinsics")
 const slots = require("nupp.runtime.vm.slots")
-const values = require("nupp.runtime.vm.values")
-const guestscope = require("nupp.runtime.core.guestscope")
+const typedstorage = require("nupp.runtime.core.typedstorage")
 local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 local {objectAt, wordOffset} = require("nupp.runtime.typed.handlers.objects")
 
@@ -35,7 +35,7 @@ export const LOADF = declare.family({
     suspends = false
 })
 
---- Field `c` of a collected object in value slot `a` set to typed slot `b`.
+--- Field `c` of a collected or result object in value slot `a` set to typed slot `b`.
 export const STOREF_GC = declare.family({
     name = "STOREF",
     types = {"I64", "F64", "V"},
@@ -175,9 +175,9 @@ export function storefVGc(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    guestscope.store(
+    typedstorage.storeReference(
         ctx,
-        slots.readValue(frame, regs, fieldA(pc)) & values.PAYLOAD,
+        slots.readValue(frame, regs, fieldA(pc)),
         native.word(fieldC(pc)),
         slots.readValue(frame, regs, fieldB(pc))
     )

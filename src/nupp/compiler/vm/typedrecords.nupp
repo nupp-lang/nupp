@@ -20,6 +20,11 @@ field the construction's own block does not write before anything reads the
 object, since a typed object's words start as zeros, which are no value,
 and an owned or unboxed placement, which the lowering does not write yet.
 
+A call to a function that builds its result (nupp.compiler.vm.resultobjects) makes
+one too, held to the same uses, in the storage the call asks for. In the body such
+a function runs for a typed call, an object may also be returned, and goes where
+the call asked.
+
 A frame object built in a loop goes in a region the loop closes each pass
 (nupp.compiler.vm.loopregions), or on the collected heap when a pass can see
 one an earlier pass built.
@@ -54,26 +59,36 @@ export record Access
 end
 
 --- A graph's typed objects: by block id and operation index, what each
---- operation that touches one becomes, and the regions loops keep them in.
+--- operation that touches one becomes, by block id the object the call that ends it
+--- answers, and the regions loops keep them in.
 export record Plan
     count: integer
     at: {[integer]: {[integer]: Access}}
+    calls: {[integer]: Object}
     regions: loopregions.Regions
 end
 
 --- A plan that builds no typed object.
 export function none(): Plan
-    return Plan(count = 0, at = {}, regions = loopregions.Regions(count = 0, edges = {}))
+    return Plan(count = 0, at = {}, calls = {}, regions = loopregions.Regions(count = 0, edges = {}))
 end
+
+-- The opcode that builds an object where its function's caller asked for it.
+const RESULT_OPCODE = "NEW.RESULT"
 
 -- Moves `object`, which nothing has emitted yet, to storage class `class`.
 local function move(object: Object, class: string): nil
-    object.class, object.opcode = class, assert(placement.OPCODES[class])
+    object.class, object.opcode = class, class == "result" and RESULT_OPCODE or assert(placement.OPCODES[class])
 end
 
 --- Puts the region objects of `plan` on the collected heap, for a function with no
 --- register left for its loops' regions.
 export function collect(plan: Plan): nil
+    for _, object in pairs(plan.calls) do
+        if object.class == "region" then
+            move(object, "gc")
+        end
+    end
     for _, byBlock in pairs(plan.at) do
         for _, access in pairs(byBlock) do
             if access.object.class == "region" then
@@ -87,9 +102,9 @@ end
 -- The classes the lowering builds typed objects in.
 const LOWERED: {[string]: boolean} = {frame = true, region = true, gc = true}
 
--- The object construction `made` lays out, or nil when its class is not
--- one the lowering writes.
-local function layout(made: constructionsites.Construction): Object?
+--- The object construction `made` lays out, or nil when its class is not
+--- one the lowering writes.
+export function layout(made: constructionsites.Construction): Object?
     local proof = made.proof
     if not LOWERED[proof.class] or proof.opcode == nil then
         return nil
@@ -136,10 +151,11 @@ local function termValues(term: any): {integer}
     return out
 end
 
--- The values that hold what `value` made: it, and each block parameter every
--- edge into which passes one of them. Nil when an edge passes one where
--- another value also arrives, or into a call's result.
-local function aliasesOf(g: any, value: integer): {[integer]: boolean}?
+--- The values that hold what `value` made: it, and each block parameter every
+--- edge into which passes one of them. Nil when an edge passes one where
+--- another value also arrives, or into a call's result. `from` is the edge whose
+--- call made it, when a call did.
+export function aliasesOf(g: any, value: integer, from: any?): {[integer]: boolean}?
     local held: {[integer]: boolean} = {[value] = true}
     local changed = true
     while changed do
@@ -162,7 +178,8 @@ local function aliasesOf(g: any, value: integer): {[integer]: boolean}?
             local params = g.blocks[edge.target].params
             local offset = #params - #edge.args
             for index, param in ipairs(params) do
-                if held[param] and (index <= offset or not held[edge.args[index - offset]]) then
+                local made = edge == from and param == value
+                if held[param] and not made and (index <= offset or not held[edge.args[index - offset]]) then
                     return nil
                 end
             end
@@ -172,116 +189,20 @@ local function aliasesOf(g: any, value: integer): {[integer]: boolean}?
     return held
 end
 
--- What each operation touching the object `value` made at operation `at` of
--- block `start` becomes, as `{block id, operation index, access}`, and the values
--- that hold it; nil when anything but a field access sees it, or a field it reads
--- may be unwritten.
-local function trace(
-    g: any,
-    value: integer,
-    object: Object,
-    start: any,
-    at: integer,
-    names: {[integer]: string},
-    setmetatable: integer,
+--- What tracing an object through graph `g` reads of it: each value's block and
+--- operation, the string each string constant's value holds, the library id of
+--- `setmetatable`, and `immediates`, how many leading operands of each operation
+--- are not values.
+export record Reader
+    g: any
+    where: {[integer]: {integer}}
+    names: {[integer]: string}
+    setmetatable: integer
     immediates: {[string]: integer}
-): ({{any}}?, {[integer]: boolean}?)
-    local held = aliasesOf(g, value)
-    if held == nil then
-        return nil
-    end
-    local accesses: {{any}} = {{start.id, at, Access(kind = "new", object = object, offset = 0, word = "")}}
-    local skipped: {[integer]: boolean} = {}
-    local used: {[integer]: boolean} = {}
-    for _, block in ipairs(g.blocks) do
-        for index, op in ipairs(block.op) do
-            local args = block.args[index]
-            local touches = false
-            for position = (immediates[op] or 0) + 1, #args do
-                used[args[position]] = true
-                touches = touches or held[args[position]] == true
-            end
-            if touches then
-                local field = names[args[2]]
-                local offset = field ~= nil and object.offsets[field as string] or nil
-                local word: string = field ~= nil and object.words[field as string] or ""
-                local access: Access? = nil
-                if op == "SetIdx" and held[args[1]] and offset ~= nil and not held[args[3]] then
-                    access = Access(kind = "store", object = object, offset = offset, word = word)
-                elseif op == "GetIdx" and held[args[1]] and offset ~= nil then
-                    access = Access(kind = "load", object = object, offset = offset, word = word)
-                elseif op == "LibCall" and corelibrary.split(args[1]) == setmetatable and #args == 3 then
-                    if held[args[3]] then
-                        return nil
-                    end
-                    access = Access(kind = "skip", object = object, offset = 0, word = "")
-                    skipped[block.dst[index] or 0] = true
-                end
-                if access == nil then
-                    return nil
-                end
-                accesses[#accesses + 1] = {block.id, index, access}
-            end
-        end
-        for _, read in ipairs(termValues(block.term)) do
-            if held[read] then
-                return nil
-            end
-            used[read] = true
-        end
-        for _, edge in ipairs(block.term.edges or {}) do
-            for _, arg in ipairs(edge.args) do
-                used[arg] = true
-            end
-        end
-    end
-    -- What `setmetatable` answers is the table it was given, which nothing
-    -- may read in place of the object.
-    for dst in pairs(skipped) do
-        if dst ~= 0 and used[dst] then
-            return nil
-        end
-    end
-    -- The construction's block writes every field before anything reads one.
-    local written: {[string]: boolean} = {}
-    local count: integer = 0
-    for index = at + 1, #start.op do
-        local args = start.args[index]
-        local op = start.op[index]
-        if op == "SetIdx" and held[args[1]] then
-            local field = names[args[2]] as string
-            if not written[field] then
-                written[field], count = true, count + 1
-            end
-        elseif op == "GetIdx" and held[args[1]] then
-            break
-        end
-    end
-    local fields: integer = 0
-    for _ in pairs(object.offsets) do
-        fields += 1
-    end
-    if count ~= fields then
-        return nil
-    end
-
-    return accesses, held
 end
 
---- The plan for graph `g` given its constructions, `immediates` naming how
---- many leading operands of each operation are not values.
-export function plan(
-    g: any,
-    constructions: {[integer]: constructionsites.Construction},
-    immediates: {[string]: integer}
-): Plan
-    local out = none()
-    if next(constructions) == nil then
-        return out
-    end
-    local setmetatable = corelibrary.id("SETMETATABLE")
-    -- Each value's defining operation, and the string each string
-    -- constant's value holds.
+--- Reads graph `g` for tracing.
+export function reader(g: any, immediates: {[string]: integer}): Reader
     local names: {[integer]: string} = {}
     local where: {[integer]: {integer}} = {}
     for _, block in ipairs(g.blocks) do
@@ -299,36 +220,239 @@ export function plan(
         end
     end
 
-    -- What frame storage would hold, to place against the graph's loops.
-    local framed: {Object} = {}
-    local built: {{
-        block: integer,
-        held: {[integer]: boolean}
-    }} = {}
-    for value, made in pairs(constructions) do
-        local object = layout(made)
-        local site: {integer} = where[value] or {0, 0}
-        local start = g.blocks[site[1]]
-        if object ~= nil and start ~= nil and start.op[site[2]] == "NewTable" then
-            local accesses, held = trace(g, value, object, start, site[2], names, setmetatable, immediates)
-            if accesses ~= nil then
-                for _, access in ipairs(accesses) do
-                    local byBlock = out.at[access[1]]
-                    if byBlock == nil then
-                        byBlock = {}
-                        out.at[access[1]] = byBlock
+    return Reader(
+        g = g,
+        where = where,
+        names = names,
+        setmetatable = corelibrary.id("SETMETATABLE"),
+        immediates = immediates
+    )
+end
+
+--- An object traced through a graph: what each operation that touches it becomes,
+--- as `{block id, operation index, access}`, the values that hold it, the block
+--- that makes it, and whether a return gives it back.
+export record Traced
+    object: Object
+    accesses: {{any}}
+    held: {[integer]: boolean}
+    block: integer
+    returned: boolean
+end
+
+-- Traces `object`, made in block `block` and held by `held`; nil when anything but
+-- a field access sees it, or a return of it alone when `returning`.
+local function trace(
+    read: Reader,
+    object: Object,
+    held: {[integer]: boolean},
+    block: integer,
+    returning: boolean
+): Traced?
+    local traced = Traced(object = object, accesses = {}, held = held, block = block, returned = false)
+    local skipped: {[integer]: boolean} = {}
+    local used: {[integer]: boolean} = {}
+    for _, each in ipairs(read.g.blocks) do
+        for index, op in ipairs(each.op) do
+            local args = each.args[index]
+            local touches = false
+            for position = (read.immediates[op] or 0) + 1, #args do
+                used[args[position]] = true
+                touches = touches or held[args[position]] == true
+            end
+            if touches then
+                local field = read.names[args[2]]
+                local offset = field ~= nil and object.offsets[field as string] or nil
+                local word: string = field ~= nil and object.words[field as string] or ""
+                local access: Access? = nil
+                if op == "SetIdx" and held[args[1]] and offset ~= nil and not held[args[3]] then
+                    access = Access(kind = "store", object = object, offset = offset, word = word)
+                elseif op == "GetIdx" and held[args[1]] and offset ~= nil then
+                    access = Access(kind = "load", object = object, offset = offset, word = word)
+                elseif op == "LibCall" and corelibrary.split(args[1]) == read.setmetatable and #args == 3 then
+                    if held[args[3]] then
+                        return nil
                     end
-                    byBlock[access[2]] = access[3]
+                    access = Access(kind = "skip", object = object, offset = 0, word = "")
+                    skipped[each.dst[index] or 0] = true
                 end
-                out.count += 1
-                if object.class == "frame" then
-                    framed[#framed + 1] = object
-                    built[#built + 1] = {block = site[1], held = held as {[integer]: boolean}}
+                if access == nil then
+                    return nil
                 end
+                traced.accesses[#traced.accesses + 1] = {each.id, index, access}
+            end
+        end
+        local term = each.term
+        local alone = returning
+            and term.kind == "return"
+            and not term.spread
+            and (term.values == nil or #term.values == 1)
+        for _, value in ipairs(termValues(term)) do
+            if held[value] then
+                if not alone then
+                    return nil
+                end
+                traced.returned = true
+            end
+            used[value] = true
+        end
+        for _, edge in ipairs(term.edges or {}) do
+            for _, arg in ipairs(edge.args) do
+                used[arg] = true
             end
         end
     end
-    local placed, regions = loopregions.plan(g, built)
+    -- What `setmetatable` answers is the table it was given, which nothing
+    -- may read in place of the object.
+    for dst in pairs(skipped) do
+        if dst ~= 0 and used[dst] then
+            return nil
+        end
+    end
+
+    return traced
+end
+
+-- Whether block `start` writes every field of `object`, made at its operation `at`
+-- and held by `held`, before anything reads one.
+local function writesAll(read: Reader, object: Object, held: {[integer]: boolean}, start: any, at: integer): boolean
+    local written: {[string]: boolean} = {}
+    local missing: integer = 0
+    for _ in pairs(object.offsets) do
+        missing += 1
+    end
+    for index = at + 1, #start.op do
+        local args = start.args[index]
+        local op = start.op[index]
+        if op == "SetIdx" and held[args[1]] then
+            local field = read.names[args[2]] as string
+            if not written[field] then
+                written[field], missing = true, missing - 1
+            end
+        elseif op == "GetIdx" and held[args[1]] then
+            break
+        end
+    end
+
+    return missing == 0
+end
+
+--- The object construction `made` of value `value` builds, traced, or nil when it
+--- keeps its table. It may be returned when `returning`.
+export function built(read: Reader, value: integer, made: constructionsites.Construction, returning: boolean): Traced?
+    local object = layout(made)
+    local site: {integer} = read.where[value] or {0, 0}
+    local start = read.g.blocks[site[1]]
+    if object == nil or start == nil or start.op[site[2]] ~= "NewTable" then
+        return nil
+    end
+    local held = aliasesOf(read.g, value)
+    if held == nil then
+        return nil
+    end
+    local traced = trace(read, object, held, site[1], returning)
+    if traced == nil or not writesAll(read, object, held, start, site[2]) then
+        return nil
+    end
+    traced.accesses[
+        #traced.accesses + 1
+    ] = {site[1], site[2], Access(kind = "new", object = object, offset = 0, word = "")}
+
+    return traced
+end
+
+--- The value that holds the one result of the call that ends block `block` of `g`,
+--- and the edge it lands on; nil for a block that ends otherwise or whose call
+--- answers another count.
+export function answerOf(g: any, block: integer): (integer?, any?)
+    local term = g.blocks[block].term
+    local count: integer = term.results and #term.results or term.result ~= nil and 1 or 0
+    if term.kind ~= "invoke" or term.open or term.spread or count ~= 1 then
+        return nil, nil
+    end
+    local edge = term.edges[1]
+
+    return g.blocks[edge.target].params[1], edge
+end
+
+--- The object laid out as `answer` that the call ending block `block` answers,
+--- traced, or nil when its caller needs a table. It may be returned when
+--- `returning`.
+export function answered(read: Reader, block: any, answer: Object, returning: boolean): Traced?
+    local value, edge = answerOf(read.g, block.id)
+    if value == nil then
+        return nil
+    end
+    local held = aliasesOf(read.g, value as integer, edge)
+    if held == nil then
+        return nil
+    end
+    local object = Object(
+        type = answer.type,
+        opcode = answer.opcode,
+        class = answer.class,
+        refs = answer.refs,
+        raws = answer.raws,
+        offsets = answer.offsets,
+        words = answer.words
+    )
+
+    return trace(read, object, held, block.id, returning)
+end
+
+--- The plan for the graph `read` reads, given its constructions and, by block id,
+--- the object each call that may be typed answers. With `returning`, the plan of the
+--- body a typed call runs, which returns its objects.
+export function plan(
+    read: Reader,
+    constructions: {[integer]: constructionsites.Construction},
+    answers: {[integer]: Object},
+    returning: boolean
+): Plan
+    local out = none()
+    if next(constructions) == nil and next(answers) == nil then
+        return out
+    end
+    -- What frame storage would hold, to place against the graph's loops.
+    local framed: {Object} = {}
+    local placing: {{
+        block: integer,
+        held: {[integer]: boolean}
+    }} = {}
+
+    local function take(traced: Traced): nil
+        for _, access in ipairs(traced.accesses) do
+            local byBlock = out.at[access[1]]
+            if byBlock == nil then
+                byBlock = {}
+                out.at[access[1]] = byBlock
+            end
+            byBlock[access[2]] = access[3]
+        end
+        out.count += 1
+        if traced.returned then
+            move(traced.object, "result")
+        elseif traced.object.class == "frame" then
+            framed[#framed + 1] = traced.object
+            placing[#placing + 1] = {block = traced.block, held = traced.held}
+        end
+    end
+
+    for value, made in pairs(constructions) do
+        local traced = built(read, value, made, returning)
+        if traced ~= nil then
+            take(traced)
+        end
+    end
+    for id, answer in pairs(answers) do
+        local traced = answered(read, read.g.blocks[id], answer, returning)
+        if traced ~= nil then
+            move(traced.object, "frame")
+            take(traced)
+            out.calls[id] = traced.object
+        end
+    end
+    local placed, regions = loopregions.plan(read.g, placing)
     for index, object in ipairs(framed) do
         if placed[index] ~= "outside" then
             move(object, placed[index] == "inside" and "region" or "gc")

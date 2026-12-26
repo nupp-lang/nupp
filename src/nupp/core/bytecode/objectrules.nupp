@@ -48,8 +48,12 @@ export record Rule
     raw: boolean
 end
 
---- The storage classes a rule names, by their codes from one.
-export const CLASSES: {string} = {"FRAME", "REGION", "GC"}
+--- The storage classes a rule names, by their codes from one. A `RESULT` object is
+--- where the caller asked for it.
+export const CLASSES: {string} = {"FRAME", "REGION", "GC", "RESULT"}
+
+--- The classes a store names. A `RESULT` object takes a `GC` one's.
+export const STORED: {string} = {"FRAME", "REGION", "GC"}
 
 local function rule(
     kind: "plain"
@@ -87,6 +91,8 @@ each("LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", rule("plain"))
 each("Add Sub Mul Mod Lt Le Eq GetIdx SetIdx Len Destroy", rule("staged"))
 each("CallK CallV PCall RetN RetV XPHandle", rule("window", 1))
 each("NewClosure LibCall", rule("window", 2))
+-- `RET.V` and `CALLT` answer an object where the function's typed signature says
+-- so, which the runtime reads.
 each("CALLT RET.N", rule("window", 1))
 each("FrameGet", rule("array", 3))
 each("Move MOV.V", rule("copy"))
@@ -95,6 +101,8 @@ each("REGION.OPEN", rule("open"))
 each("REGION.CLOSE", rule("close"))
 for _, class in ipairs(CLASSES) do
     each("NEW." .. class, rule("new", 0, class))
+end
+for _, class in ipairs(STORED) do
     each("STOREF.V." .. class, rule("store", 0, class))
     each("STOREF.I64." .. class .. " STOREF.F64." .. class, rule("store", 0, class, true))
 end
