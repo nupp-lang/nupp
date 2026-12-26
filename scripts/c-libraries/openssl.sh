@@ -15,6 +15,9 @@ if [ "$SYSTEM" = windows ]; then assembly=no-asm; fi
 # ("OpenSSL-VERSION-nupp"), and there are none without it.
 config=no-autoload-config
 if [ "$SYSTEM" = windows ]; then config="$config -DOSSL_WINCTX=nupp"; fi
+# The header $floor names reads glibc's feature macros ahead of each source, too
+# early for the _GNU_SOURCE that OpenSSL's own sources define.
+if [ -n "$floor" ]; then config="$config -D_GNU_SOURCE"; fi
 # The libraries alone: the bridge and curl link them, and nothing runs the
 # openssl program, whose MinGW ARM64 link needs upstream's MinGW targets.
 if [ "$TARGET" = aarch64-pc-windows-gnullvm ]; then
