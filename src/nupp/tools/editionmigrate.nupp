@@ -1003,7 +1003,7 @@ local function flagAt(
     reason: string,
     notes: {string}
 ): Flag
-    local line, col = 1, 1
+    local line: integer, col: integer = 1, 1
     if offset then
         line, col = lineAndColumn(source, offset as integer)
     end
@@ -1083,7 +1083,7 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
                     newText = shortNames(edit.newText)
                 )
             end
-            local line, col = 0, 0
+            local line: integer, col: integer = 0, 0
             if place.offset > 0 then
                 line, col = lineAndColumn(moved, place.offset)
             end
