@@ -65,6 +65,9 @@ jobs:
           fi
           scripts/author-checks "$@"
 
+      - name: Check that each nupp.lua is what its package.nupp generates
+        run: luajit scripts/manifests.lua --check
+
       - name: Check that the nightly run covers every suite and job
         run: |
           luajit .github/scripts/validate-ci-coverage.lua
