@@ -15,7 +15,7 @@ local check: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")
 local cst: any = loader("nupp.compiler.syntax.cst")
 local test = loader("assert")
-local TESTS: string = loader("helpers.paths").tests
+local TESTS: string = loader("tests.helpers.paths").tests
 
 const ROOT = TESTS .. "/.."
 const LIST = TESTS .. "/compiler/check/effects/nogclibrary.txt"
