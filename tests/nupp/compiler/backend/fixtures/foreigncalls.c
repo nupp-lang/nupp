@@ -91,7 +91,8 @@ CALLED static int8_t narrow (int8_t a, uint8_t b, int16_t c, uint16_t d,
   return -3;
 }
 
-/* Narrow arguments past the registers: packed on macOS, a word each elsewhere. */
+/* Narrow arguments past the registers: packed on macOS, a word each elsewhere.
+ */
 CALLED static uint8_t narrowstack (int64_t a, int64_t b, int64_t c, int64_t d,
                                    int64_t e, int64_t f, int64_t g, int64_t h,
                                    int8_t i, uint8_t j, int16_t k, uint16_t l,
@@ -196,10 +197,10 @@ CALLED static double variadicfloats (double a, float b, const char *kinds,
 
 /* No register is left where the variadic arguments start, and a declared
  * argument is already on the stack. */
-CALLED static uint16_t variadicstack (int64_t a, int64_t b, int64_t c, int64_t d,
-                                      int64_t e, int64_t f, int64_t g,
-                                      int64_t h, int8_t i, const char *kinds,
-                                      ...) {
+CALLED static uint16_t variadicstack (int64_t a, int64_t b, int64_t c,
+                                      int64_t d, int64_t e, int64_t f,
+                                      int64_t g, int64_t h, int8_t i,
+                                      const char *kinds, ...) {
   LIST list;
 
   begin();
@@ -219,7 +220,7 @@ CALLED static uint16_t variadicstack (int64_t a, int64_t b, int64_t c, int64_t d
   return 65000;
 }
 
-typedef void (*function) (void);
+typedef void (*function)(void);
 
 static const function functions[] = {
     (function)words,          (function)narrow,        (function)narrowstack,
@@ -282,8 +283,7 @@ EXPORTED uint64_t foreigncallload (const char *code, uint64_t bytes) {
 #ifdef _WIN32
   DWORD before;
 
-  pages =
-      VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  pages = VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
 
   if (!pages) {
     return 0;
@@ -295,9 +295,10 @@ EXPORTED uint64_t foreigncallload (const char *code, uint64_t bytes) {
       !FlushInstructionCache(GetCurrentProcess(), pages, bytes)) {
     return 0;
   }
+
 #else
-  pages = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1,
-               0);
+  pages =
+      mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 
   if (pages == MAP_FAILED) {
     return 0;
@@ -317,6 +318,5 @@ EXPORTED uint64_t foreigncallload (const char *code, uint64_t bytes) {
 
 /* Runs code foreigncallload placed, which answers a word. */
 EXPORTED uint64_t foreigncallenter (uint64_t code) {
-  return ((uint64_t (*)(uint64_t *, uint64_t *))(uintptr_t)code)(arena,
-                                                                 packet);
+  return ((uint64_t (*)(uint64_t *, uint64_t *))(uintptr_t)code)(arena, packet);
 }
