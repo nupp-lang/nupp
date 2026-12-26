@@ -1,0 +1,88 @@
+@!internal
+
+--[[
+The regex intermediate representation.
+
+A parsed pattern is an arena of nodes addressed by index. Every atom that
+consumes input is a `SET` of scalars, already case folded, negated and
+combined, so nothing after the parser sees a flag. Sets are interned: equal
+sets share one index into `Ast.sets`.
+]]
+module regex.internal.syntax
+
+const {type Ranges} = require("regex.internal.sets")
+
+export const EMPTY = 1
+export const SET = 2
+export const LOOK = 3
+export const CONCAT = 4
+export const ALTERNATE = 5
+export const REPEAT = 6
+export const CAPTURE = 7
+
+-- Look-around assertions, the zero-width tests a `LOOK` node makes.
+export const LOOKSTART = 1
+export const LOOKEND = 2
+export const LOOKSTARTLINE = 3
+export const LOOKENDLINE = 4
+export const LOOKSTARTCRLF = 5
+export const LOOKENDCRLF = 6
+export const LOOKWORD = 7
+export const LOOKNOTWORD = 8
+export const LOOKWORDASCII = 9
+export const LOOKNOTWORDASCII = 10
+export const LOOKWORDSTART = 11
+export const LOOKWORDEND = 12
+export const LOOKWORDSTARTHALF = 13
+export const LOOKWORDENDHALF = 14
+export const LOOKWORDSTARTASCII = 15
+export const LOOKWORDENDASCII = 16
+export const LOOKWORDSTARTHALFASCII = 17
+export const LOOKWORDENDHALFASCII = 18
+
+--- An unbounded repetition's `max`.
+export const UNBOUNDED: integer = -1
+
+export record Node
+    kind: integer
+
+    --- The set index of a `SET`, or the assertion of a `LOOK`.
+    value: integer = 0
+
+    --- The operands of a `CONCAT` or an `ALTERNATE`, in order.
+    children: {integer}?
+
+    --- The operand of a `REPEAT` or a `CAPTURE`.
+    child: integer = 0
+
+    min: integer = 0
+    max: integer = 0
+    greedy: boolean = true
+
+    --- A capture's group number.
+    index: integer = 0
+
+    name: string?
+end
+
+export record Ast
+    nodes: {Node}
+    root: integer
+    sets: {Ranges}
+
+    --- The number of groups, the whole match included.
+    groups: integer
+
+    --- Each named group's number.
+    names: {[string]: integer}
+
+    --- Each group's name, or false, by number.
+    groupnames: {string | false}
+end
+
+--- A syntax error, with the inclusive byte span of the pattern it is about.
+export record Error
+    message: string
+    start: integer
+    stop: integer
+end

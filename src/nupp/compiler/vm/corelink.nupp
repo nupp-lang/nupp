@@ -13,7 +13,7 @@ module nupp.compiler.vm.corelink
 -- function or module the program has, by the signature its caller expects;
 -- that module names are unique and the entry initializes last; that what a
 -- piece read of another module's initializer result holds; and the program's
--- resource bounds, instance budget and frame depth (`executable.bound`).
+-- resource bounds, instance budget and frame depth (`coregraphextent.bound`).
 local metatable = require("nupp.internal.metatable")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")

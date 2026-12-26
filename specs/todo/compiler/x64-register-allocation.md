@@ -21,10 +21,10 @@ Keep the full release acceptance of the owned runtime in its current spec.
 
 These phases wait on the [optimizing tier](optimizing-tier.md#design).
 Before they start, its `opt-retarget-specs` task rewrites this spec as the
-allocator release builds use on both x86-64 and ARM64, held to `clang -O2`
-on the same graph as the
+allocator release builds use on both x86-64 and ARM64. Its eventual target is
+`clang -O2` on the same graph, as the
 [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
-requires.
+says.
 
 <!-- task-graph -->
 ```mermaid
