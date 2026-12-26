@@ -840,6 +840,7 @@ nupp/tools/template
 nupp/compiler/intern
 nupp/compiler/queries
 nupp/compiler/s0
+nupp/compiler/backend
 nupp/compiler/types
 nupp/test
 ]]
