@@ -10,6 +10,7 @@ local graphcalls = require("nupp.compiler.vm.graphcalls")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local taggedcalls = require("nupp.compiler.vm.taggedcalls")
+local taggedstructs = require("nupp.compiler.vm.taggedstructs")
 local arithmetic = taggedvalues.arithmetic
 local catalog = taggedvalues.catalog
 local cleanupGraphs = taggedvalues.cleanupGraphs
@@ -423,6 +424,17 @@ end
 local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
     local operation = node.op.kind or node.op.text
     need(expected == nil or expected == "tagged", "tagged result required")
+    -- A pointer moves by whole elements.
+    if operation == "+" or operation == "-" then
+        local pointed = taggedstructs.pointed(node.lhs.inferredType)
+        if pointed then
+            local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
+            if operands == nil then
+                return nil
+            end
+            return taggedstructs.movePointer(ctx, node, pointed, operands[1], operands[2], operation == "-")
+        end
+    end
     if node.setBitwise and setBits[operation] ~= nil then
         local operands = ctx.operands({node.lhs, node.rhs}, {"tagged", "tagged"})
         if operands == nil then
