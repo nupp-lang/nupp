@@ -326,11 +326,14 @@ export const STITCH_OLD: uint64 = 3ULL
 --- Stitched code: this header, an offset from the header for each of the
 --- function's instructions, 32 bits each, 0 where the code cannot be entered,
 --- then the code. `bytes` is what was mapped for all of it, and `older` the
---- code the function had before this, or 0.
+--- code the function had before this, or 0. `below` is the code that runs an
+--- instruction this has no entry for, or 0: whoever makes the code asks for that by
+--- leaving 1 there.
 export struct Stitched
     bytes: uint64
     instructions: uint64
     older: uint64
+    below: uint64
 end
 
 --- The interpreter's handler that looks for stitched code, by where it stands:

@@ -142,9 +142,14 @@ local function refused(held: uint64): boolean
         or held > compiled.STITCH_REFUSED and held & compiled.STITCH_OLD == compiled.STITCH_ABANDONED
 end
 
+-- The code that runs what the code `held` has no entry for, or 0.
+local function belowOf(held: uint64): uint64
+    return native.load64(native.pointer(held), native.fieldOffset<compiled.Stitched>("below"))
+end
+
 -- The address of the code for the instruction at `pc` of the function `frame`
--- runs, whose state is `held`, or INTERPRET when the code cannot be entered
--- there.
+-- runs, whose state is `held`: the newest there is with an entry there, or
+-- INTERPRET when none has one.
 local function codeAt(frame: voidptr, pc: voidptr, held: uint64): uint64
     if not usable(held) then
         return INTERPRET
@@ -152,16 +157,20 @@ local function codeAt(frame: voidptr, pc: voidptr, held: uint64): uint64
     local index = (
         native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))
     ) >> INSTRUCTION_SHIFT
-    local code = native.pointer(held)
-    if index >= native.load64(code, native.fieldOffset<compiled.Stitched>("instructions")) then
-        return INTERPRET
-    end
-    local offset = native.load32(code, native.index(native.sizeOf<compiled.Stitched>() + index * OFFSET_BYTES))
-    if offset == 0 then
-        return INTERPRET
+    local at = held
+    while at ~= 0ULL do
+        local code = native.pointer(at)
+        if index >= native.load64(code, native.fieldOffset<compiled.Stitched>("instructions")) then
+            return INTERPRET
+        end
+        local offset = native.load32(code, native.index(native.sizeOf<compiled.Stitched>() + index * OFFSET_BYTES))
+        if offset ~= 0 then
+            return at + native.word(offset)
+        end
+        at = belowOf(at)
     end
 
-    return held + native.word(offset)
+    return INTERPRET
 end
 
 -- The address of the last slot of `frame`'s value window.
@@ -223,6 +232,18 @@ local function finish(services: voidptr, frame: voidptr): nil
     local held = native.load64(native.pointer(state), 0)
     if held > compiled.STITCH_REFUSED then
         native.store64(native.pointer(at), native.fieldOffset<compiled.Stitched>("older"), held & ~compiled.STITCH_OLD)
+    end
+    if belowOf(at) ~= 0ULL then
+        -- Never the code this replaces, whose guesses may be the ones that failed,
+        -- but what was below that. Nor code that is no longer to be run.
+        local below: uint64 = 0ULL
+        if usable(held) then
+            below = belowOf(held)
+            if below == 0ULL then
+                below = held
+            end
+        end
+        native.store64(native.pointer(at), native.fieldOffset<compiled.Stitched>("below"), below)
     end
     if compiled.publishStitched(at) ~= 1ULL then
         refuse(state)
@@ -525,14 +546,23 @@ end
 
 --- Where stitched code left for the interpreter at `pc` in `frame`, or a call
 --- STARTED: the address of the code to go on in, when that frame's function
---- has some there, or as `typedCall` or `enter` answers.
-export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+--- has some there, or as `typedCall` or `enter` answers. `failed` is not 0 where
+--- code left because a guess it was made on is wrong: the code below it goes on
+--- there, since entering it at that instruction would fail the same guess again.
+export function resume(ctx: voidptr, frame: voidptr, pc: voidptr, failed: uint64): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local state = stateOf(services, frame)
     if state == 0ULL then
         return INTERPRET
     end
     local held = native.load64(native.pointer(state), 0)
+    if failed ~= 0ULL then
+        if not usable(held) then
+            return INTERPRET
+        end
+
+        return codeAt(frame, pc, belowOf(held))
+    end
     if usable(held) and field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) == 0ULL then
         if opcodeAt(pc) == opcodes.TYPED_CALLT then
             return typedCall(ctx, frame, pc)
@@ -792,7 +822,11 @@ local function reached(ctx: voidptr): uint64
         ctx,
         nowhere,
         nowhere
-    ) + backEdge(ctx, nowhere, nowhere) + resume(ctx, nowhere, nowhere) + stop(ctx, nowhere, nowhere) + site(ctx, 0ULL)
+    ) + backEdge(
+        ctx,
+        nowhere,
+        nowhere
+    ) + resume(ctx, nowhere, nowhere, 0ULL) + stop(ctx, nowhere, nowhere) + site(ctx, 0ULL)
 end
 
 --- The stitcher's calls (nupp.runtime.stitchcalls).

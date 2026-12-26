@@ -185,6 +185,7 @@ _Static_assert(offsetof(struct stitchedexit, frame) == 8, "frame");
 _Static_assert(offsetof(struct stitchedexit, regs) == 16, "regs");
 _Static_assert(offsetof(struct stitchedexit, ints) == 24, "ints");
 _Static_assert(offsetof(struct stitchedexit, floats) == 32, "floats");
+_Static_assert(offsetof(struct stitchedexit, failed) == 40, "failed");
 
 /* Entering and leaving are written with the registers of the stencils'
  * convention (nupp.core.stencils.convention) and not in C, whose compilers do

@@ -64,8 +64,10 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
       }
     }
 
-    answer =
-        checked(scope, stitching_resume(ctx, next->frame, next->pc, scope));
+    uint64_t failed = next->failed;
+    next->failed = 0;
+    answer = checked(
+        scope, stitching_resume(ctx, next->frame, next->pc, failed, scope));
   }
 
   return 0;
@@ -73,7 +75,7 @@ static __attribute__((noinline)) uint64_t follow (uint64_t answer, void *ctx,
 
 /* Goes on in the interpreter as `follow` leaves it. */
 #define FOLLOW(answer)                                                         \
-  struct stitchedexit next = {pc, frame, regs, ints, floats};                  \
+  struct stitchedexit next = {pc, frame, regs, ints, floats, 0};               \
   uint64_t result = follow((answer), ctx, &next);                              \
                                                                                \
   if (!next.pc) {                                                              \

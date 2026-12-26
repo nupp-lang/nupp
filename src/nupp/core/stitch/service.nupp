@@ -39,8 +39,9 @@ const WORD_BYTES: integer = program.WORD_BYTES
 const OFFSET_BYTES: integer = 4
 
 -- compiledcode.Stitched: the bytes mapped, how many instructions have an
--- offset after it, and a word the runtime fills.
-const HEADER_BYTES: integer = 24
+-- offset after it, a word the runtime fills, and one that is 0 for code nothing
+-- is below.
+const HEADER_BYTES: integer = 32
 const CODE_ALIGNMENT: integer = 16
 
 -- What `calls.request` answers for each of these.
@@ -134,7 +135,7 @@ local function place(source: Code, made: Stitched): (integer, integer)
         local header = patch.bytes(
             bytes,
             WORD_BYTES
-        ) .. patch.bytes(#made.positions, WORD_BYTES) .. patch.bytes(0, WORD_BYTES) .. table.concat(offsets)
+        ) .. patch.bytes(#made.positions, WORD_BYTES) .. patch.bytes(0, 2 * WORD_BYTES) .. table.concat(offsets)
         store(at, header .. ("\0"):rep(start - #header) .. made.code)
     end)
     if not ok then
