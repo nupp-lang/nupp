@@ -4,6 +4,7 @@ local graph = require("nupp.compiler.vm.graph")
 local library = require("nupp.compiler.vm.corelibrary")
 local recordplan = require("nupp.compiler.vm.recordplan")
 local recordkinds = require("nupp.compiler.vm.recordkinds")
+local variablerows = require("nupp.compiler.vm.variablerows")
 const RAW_SET = library.id("RAWSET")
 local {type Layout} = require("nupp.compiler.vm.recordplan")
 
@@ -90,6 +91,7 @@ export function apply(g: any, decisions: {any}, explain: boolean?): (boolean, {a
                 block.op[at], block.args[at] = "LibCall", {RAW_SET, args[1], args[2], args[3]}
                 block.dst[at] = graph.value(g, "v")
             end
+            variablerows.reuse(g, block.id, site.at, source.definition)
             changed = true
         end
         if results ~= nil then

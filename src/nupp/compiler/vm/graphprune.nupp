@@ -3,6 +3,7 @@ module nupp.compiler.vm.graphprune
 --- Passes over a verified graph: pruning transport values, dropping
 --- unreachable blocks, and finding the regions its annotations describe.
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
+local variablerows = require("nupp.compiler.vm.variablerows")
 
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local classes = graphsignatures.classes
@@ -219,6 +220,7 @@ export function prune(g: any): nil
     if g.nativePhysical then
         g.nativePhysical.values = physicalTypes
     end
+    variablerows.renumber(g, remap)
 end
 
 --- The region tree the frontend's annotations describe, as parallel columns: region `r`

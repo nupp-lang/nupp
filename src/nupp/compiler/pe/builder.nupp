@@ -530,7 +530,8 @@ export function temp(s: any): integer
 end
 
 --- Binds variable `var` to a value id or a known value here. A variable keeps
---- the kind of its first write.
+--- the kind of its first write. `options.written(var, binding, block, at)`, when
+--- given, is told of each write and how many operations its block holds then.
 export function write(s: any, var: integer, binding: any): nil
     local kind = kindOf(s, binding)
     local loops = s.loops
@@ -548,7 +549,11 @@ export function write(s: any, var: integer, binding: any): nil
     if s.described ~= nil and not known(binding) and s.descriptors[var] == nil then
         s.descriptors[var] = s.described[binding]
     end
-    s.defs[open(s)][var] = binding
+    local at = open(s)
+    s.defs[at][var] = binding
+    if s.options.written ~= nil then
+        s.options.written(var, binding, at, #s.g.blocks[at].op)
+    end
 end
 
 --- The value variable `var` holds here: a value id or a known value.
@@ -1239,6 +1244,45 @@ export function finalIds(s: any): function(integer): {integer}
 
         return ids
     end
+end
+
+--- What a build's bindings and blocks became in the graph `finish` made of it,
+--- as `nupp.compiler.vm.variablerows.Bindings` has it.
+export function bindings(s: any): any
+    local renumber, carry, defBlock = s.renumbered, s.carry, s.defBlock
+    assert(renumber ~= nil, "a build's bindings are known once it is finished")
+
+    return {
+        resolve = function(binding: any): any
+            return resolve(s, binding)
+        end,
+        predecessors = function(id: integer): {integer}
+            local out: {integer} = {}
+            for i, pred in ipairs(s.preds[id]) do
+                out[i] = pred.from
+            end
+
+            return out
+        end,
+        merged = function(id: integer): {[integer]: integer}
+            local out: {[integer]: integer} = {}
+            for _, phi in ipairs(s.phis[id]) do
+                if not phi.removed then
+                    out[phi.var] = phi.id
+                end
+            end
+
+            return out
+        end,
+        within = function(id: integer, v: integer): integer?
+            if v <= s.g.nparams or defBlock[v] == id then
+                return renumber[v]
+            end
+            local carried = carry[id][v]
+
+            return carried ~= nil and renumber[carried] or nil
+        end
+    }
 end
 
 --- Seals the existing blocks and closes the variables of an extension.

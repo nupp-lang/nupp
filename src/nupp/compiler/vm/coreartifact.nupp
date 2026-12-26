@@ -9,6 +9,7 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local sections = require("nupp.compiler.vm.typedsections")
+local debugsections = require("nupp.compiler.vm.debugsections")
 -- The constant-word tag of a v8 string constant; the payload is its offset.
 local STRING_CONSTANT = 0x7ffe000000000000
 -- A wide integer constant (past the 48-bit immediate) over its eight bytes'
@@ -171,6 +172,30 @@ export const fields = {
         "diagnosticCount",
         "identities",
         "typed"
+    },
+    DescriptorV6 = {
+        "version",
+        "bytes",
+        "ownerCount",
+        "entry",
+        "records",
+        "signatures",
+        "signatureCount",
+        "contracts",
+        "contractCount",
+        "targets",
+        "instanceBound",
+        "frameDepth",
+        "dispatch",
+        "handlerCount",
+        "moduleCount",
+        "modules",
+        "format",
+        "diagnostics",
+        "diagnosticCount",
+        "identities",
+        "typed",
+        "debug"
     },
     CallDiagnostic = {"method", "name", "forward"},
     Function = {
@@ -340,6 +365,13 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         assert(identities, "typed functions need their identities")
         descriptorName = "DescriptorV5"
     end
+    -- One built for `nupp run --debug` carries what names its variables, with or
+    -- without typed functions.
+    local debugBlock = debugsections.block(code.functions, code.debugClasses or {})
+    if debugBlock ~= nil then
+        assert(identities, "debug rows need their functions' identities")
+        descriptorName = "DescriptorV6"
+    end
     local cursor = layouts[descriptorName].size
     local recordOffset = cursor
     cursor += #records * layouts.Function.size
@@ -358,6 +390,10 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     local typedOffset = cursor
     if typedBlock ~= nil then
         cursor += #typedBlock.words * WORD_BYTES
+    end
+    local debugOffset = cursor
+    if debugBlock ~= nil then
+        cursor += #(debugBlock as string)
     end
     local targetOffset = cursor
     cursor += #records * 8
@@ -557,6 +593,11 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
     end
     if typedBlock ~= nil then
         descriptor.typed = typedOffset
+    end
+    if debugBlock ~= nil then
+        descriptor.typed = typedBlock ~= nil and typedOffset or 0
+        descriptor.debug = debugOffset
+        place(debugOffset, debugBlock as string)
     end
     record(descriptorName, 0, descriptor)
     local scalars = {["true"] = constants.TRUE, ["false"] = constants.FALSE, ["nil"] = constants.NIL}

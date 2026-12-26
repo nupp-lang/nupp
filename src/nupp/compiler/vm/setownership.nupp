@@ -3,6 +3,7 @@ module nupp.compiler.vm.setownership
 local library = require("nupp.compiler.vm.corelibrary")
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local operations = require("nupp.runtime.setoperations")
+local variablerows = require("nupp.compiler.vm.variablerows")
 
 const NEW_SET = library.id("TABLE_NEWSET")
 const CREATE_SET = library.id("TABLE_CREATESET")
@@ -222,6 +223,7 @@ export function apply(g: any): nil
         local right = aliases(links, {candidate.rhs})
         if not left[candidate.rhs] and prove(g, left, candidate, true) and prove(g, right, candidate, false) then
             g.constants[candidate.selector].value = tostring(operations.OWNED_UNION as integer)
+            variablerows.reuse(g, candidate.block.id, candidate.index, candidate.lhs)
         end
     end
 end

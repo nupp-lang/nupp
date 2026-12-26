@@ -16,7 +16,11 @@ local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
 local callstaging = require("nupp.compiler.vm.callstaging")
 local typedbranches = require("nupp.compiler.vm.typedbranches")
+local variablerows = require("nupp.compiler.vm.variablerows")
+local debugranges = require("nupp.compiler.vm.debugranges")
+local debugsource = require("nupp.compiler.vm.debugsource")
 local sections = require("nupp.compiler.vm.typedsections")
+local debugsections = require("nupp.compiler.vm.debugsections")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
@@ -1261,10 +1265,24 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         emit({"Nil", callBase + 1}, position)
     end
 
+    -- What a debug image's rows are worked out from, for one that has them: each
+    -- body's blocks as they were emitted, and the values that have no slot.
+    local rows = variablerows.of(g)
+    local emitted: {{debugranges.Emitted}} = {}
+    local slotless: {{[integer]: boolean}} = {}
+
     -- Emits the graph's blocks as `typedPlan` has them. `returning` when it is the
     -- body typed calls enter with objects.
     local function emitBody(returning: boolean): nil
         starts, patches = {}, {}
+        local tracked: {debugranges.Emitted}? = rows ~= nil and {} or nil
+        local hidden: {[integer]: boolean} = {}
+        if tracked ~= nil then
+            emitted[#emitted + 1], slotless[#slotless + 1] = tracked, hidden
+            for value in pairs(typedPlan.held) do
+                hidden[value] = true
+            end
+        end
         findForwards()
         for blockIndex, block in ipairs(g.blocks) do
             local nextBlock = g.blocks[blockIndex + 1]
@@ -1275,8 +1293,19 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             -- The test its branch runs as one jump, whose operations it replaces.
             local fused = typedValues and typedbranches.fused(block, typedClass, reads) or nil
             starts[block.id] = #instructions + 1
+            local track: debugranges.Emitted? = nil
+            if tracked ~= nil then
+                track = {id = block.id, first = #instructions + 1, last = 0, stops = {}}
+                tracked[#tracked + 1] = track
+            end
             for at, op in ipairs(block.op) do
+                if track ~= nil then
+                    track.stops[at - 1] = #instructions
+                end
                 if fused ~= nil and at >= (fused as typedbranches.Fused).from then
+                    for rest = at, #block.op do
+                        hidden[block.dst[rest]] = true
+                    end
                     break
                 end
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
@@ -1305,6 +1334,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     or typedClass[dst as integer] == nil,
                     "a frame's storage is not a number"
                 )
+                if objects and at == objects.start or data and at == data.start then
+                    -- An array in frame storage is no table a slot names.
+                    hidden[dst as integer] = true
+                end
                 if objects and at == objects.start then
                     continue
                 end
@@ -1461,6 +1494,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if dst ~= nil and dst ~= 0 then
                     unboxMade(dst as integer, position)
                 end
+            end
+            if track ~= nil and track.stops[#block.op] == nil then
+                track.stops[#block.op] = #instructions
             end
             local term, position = block.term, block.term.pos or 0
             local _ = switch term.kind do
@@ -1653,6 +1689,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 end
                 else -> error("core executable: unsupported terminator", 0)
             end
+            if track ~= nil then
+                track.last = #instructions
+            end
         end
         for _, patch in ipairs(patches) do
             instructions[
@@ -1701,7 +1740,42 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
+    -- A debug image's rows, which change nothing above.
+    local debug: debugsections.Function? = nil
+    if rows ~= nil then
+        local places: {function(integer): debugranges.Where?} = {}
+        for body, hidden in ipairs(slotless) do
+            places[body] = function(value: integer): debugranges.Where?
+                if hidden[value] then
+                    return nil
+                elseif typedClass[value] == "i" and intReg[value] ~= nil then
+                    return {kind = "integer", at = intReg[value] as integer}
+                elseif typedClass[value] == "f" and floatReg[value] ~= nil then
+                    return {kind = "float", at = floatReg[value] as integer}
+                elseif typedClass[value] ~= nil or value > g.nparams and staged[value] == nil and slotOf[value] == nil then
+                    return nil
+                end
+                return {kind = "value", at = physical(value)}
+            end
+        end
+        debug = {
+            name = g.name ~= nil and tostring(g.name) or "",
+            path = g.source ~= nil and tostring(g.source.path or "") or g.path ~= nil and tostring(g.path) or "",
+            positions = debugranges.positions(g, rows as variablerows.Rows, positions, #instructions),
+            variables = debugranges.ranges({
+                graph = g,
+                rows = rows as variablerows.Rows,
+                instructions = instructions,
+                positions = positions,
+                bodies = emitted,
+                places = places,
+                window = callBase
+            })
+        }
+    end
+
     return {
+        debug = debug,
         owner = g.programOwner,
         nparams = g.nparams,
         valueCount = highest + 1,
@@ -1922,6 +1996,16 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?, l
     local owners = (typedRequested() or listedTyped == true) and compiled.catalog.owners or nil
     local result = deriveCatalog(normalized, target, owners, listedTyped)
     described(result, compiled.catalog)
+    if variablerows.requested() then
+        local classes: {variablerows.Class} = {}
+        for _, module in ipairs(compiled.catalog.modules or {}) do
+            local root = module.parsed ~= nil and module.parsed.root or nil
+            for _, class in ipairs(root ~= nil and debugsource.classes(root) or {}) do
+                classes[#classes + 1] = class
+            end
+        end
+        result.debugClasses = classes
+    end
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.
     if chunk == true or diagnosed(diagnostics, normalized.graphs) then

@@ -1,0 +1,105 @@
+module nupp.compiler.vm.debugsource
+
+-- What a debug image says of its source that the graphs don't
+-- (nupp.compiler.vm.debugsections): where each variable is in scope, and the
+-- records and structs a module declares.
+
+local cst = require("nupp.compiler.syntax.cst")
+local variablerows = require("nupp.compiler.vm.variablerows")
+
+--- The places something in source starts and ends at.
+export type Extent = {from: variablerows.Place, till: variablerows.Place}
+
+-- The declarations whose fields a program's values hold.
+const DATA: {[string]: boolean} = {record = true, struct = true}
+
+--- Where `node` starts and ends.
+export function extent(node: any): Extent
+    local first, last = cst.firstToken(node), cst.lastToken(node)
+
+    return {
+        from = {line = first and first.line or 0, column = first and first.col or 0},
+        till = {line = last and last.line or 0, column = last and last.col or 0}
+    }
+end
+
+--- Where each variable function or module `node` declares is in scope, by its
+--- definition: from its own token to the end of the innermost block, loop or
+--- function around it. A nested function's own variables are among them.
+export function scopes(node: any): {[any]: Extent}
+    local out: {[any]: Extent} = {}
+
+    local function visit(at: any, till: variablerows.Place): nil
+        if type(at) ~= "table" then
+            return
+        end
+        if cst.isToken(at) then
+            local definition = at.definition
+            if definition ~= nil and rawequal(definition.token, at) and out[definition] == nil then
+                out[definition] = {from = {line = at.line, column = at.col}, till = till}
+            end
+            return
+        end
+        -- A block holds statements; a loop's names and a function's parameters
+        -- stand outside the block they are in scope through.
+        if at.stats ~= nil or at.kind == "fornumStmt" or at.kind == "forinStmt" or at.params ~= nil then
+            till = extent(at).till
+        end
+        for _, child in ipairs(at) do
+            visit(child, till)
+        end
+    end
+
+    visit(node, extent(node).till)
+
+    return out
+end
+
+-- Whether field declaration `field` is marked `@debug(redact = true)`.
+local function withheld(field: any): boolean
+    for _, application in ipairs(field.annotations or {}) do
+        local name = application.name
+        if name ~= nil and (type(name) == "table" and name.text or name) == "debug" then
+            local text = cst.textOf(application)
+            if text:find("redact%s*=%s*true") ~= nil then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+--- The records and structs the module with tree `root` declares, in order.
+export function classes(root: any): {variablerows.Class}
+    local out: {variablerows.Class} = {}
+
+    local function visit(at: any): nil
+        if type(at) ~= "table" or cst.isToken(at) then
+            return
+        end
+        if at.kind == "recordDecl" and DATA[at.declKind or "record"] and at.name ~= nil then
+            local class: variablerows.Class = {name = at.name.text, line = at.name.line, fields = {}}
+            for _, entry in ipairs(at.entries or {}) do
+                if entry.kind == "fieldDecl" and entry.name ~= nil then
+                    local written = entry.type ~= nil and cst.textOf(entry.type) or "any"
+                    class.fields[
+                        #class.fields + 1
+                    ] = {
+                        name = entry.name.text,
+                        type = (written:gsub("^%s+", ""):gsub("%s+$", "")),
+                        withheld = withheld(entry)
+                    }
+                end
+            end
+            out[#out + 1] = class
+        end
+        for _, child in ipairs(at) do
+            visit(child)
+        end
+    end
+
+    visit(root)
+
+    return out
+end

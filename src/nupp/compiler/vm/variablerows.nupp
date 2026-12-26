@@ -1,0 +1,356 @@
+module nupp.compiler.vm.variablerows
+
+--[[
+Where a graph's variables are, for the debug rows of `nupp run --debug`
+(specs/todo/runtime/debugger.md#debug-rows).
+
+The evaluator notes each variable it writes and the builder's finished blocks
+say what each holds where: a value, a constant, or nothing the graph kept. This
+is kept beside the graph rather than in it, as its checked kinds are
+(nupp.compiler.vm.checkedkinds), so a graph is the same one whether or not
+anything asked for rows. A pass that renumbers values or moves operations tells
+this module what it did.
+
+Nothing is noted unless `useDebug` or `request` turned it on.
+]]
+
+local metatable = require("nupp.internal.metatable")
+
+--- A place in source.
+export type Place = {line: integer, column: integer}
+
+--- A variable of a function: its name and type as source writes them, what
+--- declares it, and the places it is in scope between.
+export type Variable = {
+    name: string,
+    type: string,
+    kind: "local" | "parameter" | "capture",
+    line: integer,
+    from: Place,
+    till: Place,
+    cell: boolean,
+    -- A captured variable's place among its function's captures, from 0.
+    capture: integer?
+}
+
+--- What a variable holds: the value `value`, the constant in `constant`, or
+--- neither, where the graph kept nothing of it.
+export type Holding = {value: integer?, constant: {value: any}?}
+
+--- What happens after a block's first `at` operations: variable `variable` is
+--- given `holding`, or, with no variable, value `stale` stops being what it was,
+--- because an operation reused its storage.
+export type Event = {at: integer, variable: integer?, holding: Holding?, stale: integer?}
+
+--- A block's variables: what each holds as it starts, by variable, and its
+--- events in order. A variable absent from `entry` isn't declared there.
+export type Block = {entry: {[integer]: Holding}, events: {Event}}
+
+--- A field of a declared record or struct.
+export type Field = {name: string, type: string, withheld: boolean}
+
+--- A declared record or struct.
+export type Class = {name: string, line: integer, fields: {Field}}
+
+--- A graph's variables, by block, and the places its statements start.
+export type Rows = {
+    variables: {Variable},
+    blocks: {Block},
+    statements: {[string]: boolean}
+}
+
+-- By graph. Weak in the graph, so its rows live exactly as long.
+const recorded: {[any]: Rows} = metatable.weak("k")
+
+local chosen = false
+
+--- Builds every executable after this with debug rows, as `nupp run --debug`
+--- asks.
+export function useDebug(on: boolean): nil
+    chosen = on
+end
+
+--- Whether executables are built with debug rows.
+export function requested(): boolean
+    return chosen
+end
+
+--- Calls `body` with debug rows built or not, as `on` says, then puts back
+--- what was asked for before.
+export function during(on: boolean, body: function(): any): any
+    local before = chosen
+    chosen = on
+    local ok, answer = pcall(body)
+    chosen = before
+    if not ok then
+        error(answer, 0)
+    end
+
+    return answer
+end
+
+--- What a finished build answers about the ids and blocks it handed out
+--- (`nupp.compiler.pe.builder.bindings`): what binding `b` became, the blocks
+--- that go to one, the parameters that merge a variable's values in one, by
+--- variable, and the final id value `v` has in one.
+export type Bindings = {
+    resolve: function(any): any,
+    predecessors: function(integer): {integer},
+    merged: function(integer): {[integer]: integer},
+    within: function(integer, integer): integer?
+}
+
+--- What the evaluator notes while it builds one graph: every write of a
+--- variable, after the first `at` operations of `block`, the variables that are
+--- the source's, by the evaluator's numbers, and where its statements start.
+export record Log
+    writes: {{variable: integer, binding: any, block: integer, at: integer}}
+    variables: {[integer]: Variable}
+    captures: {Variable}
+    statements: {[string]: boolean}
+end
+
+export function log(): Log
+    return Log(writes = {}, variables = {}, captures = {}, statements = {})
+end
+
+--- The key of a place in `Rows.statements`.
+export function place(line: integer, column: integer): string
+    return tostring(line) .. ":" .. tostring(column)
+end
+
+--- Whether `at` is no earlier than `from` and no later than `till`.
+export function between(at: Place, from: Place, till: Place): boolean
+    if at.line < from.line or at.line == from.line and at.column < from.column then
+        return false
+    end
+
+    return at.line < till.line or at.line == till.line and at.column <= till.column
+end
+
+local function sameHolding(a: Holding, b: Holding): boolean
+    if a.value ~= b.value then
+        return false
+    end
+    local x, y = a.constant, b.constant
+    if x == nil or y == nil then
+        return x == nil and y == nil
+    end
+    local left, right = x.value, y.value
+
+    -- NaN is the same constant as itself, and 1 isn't 1.0.
+    return math.type(left) == math.type(right) and (left == right or left ~= left and right ~= right)
+end
+
+const LOST: Holding = {}
+
+-- What a variable holds where paths that leave it `a` and `b` meet, unless a
+-- block's parameter merges it.
+local function met(a: Holding, b: Holding): Holding
+    return sameHolding(a, b) and a or LOST
+end
+
+-- The constants a row can hold.
+const SCALARS: {[string]: boolean} = {["nil"] = true, boolean = true, number = true, string = true}
+
+--- Records graph `g`'s variables, from `noted` and the build `bound` answers for.
+export function record(g: any, bound: Bindings, noted: Log): nil
+    local rows: Rows = {variables = {}, blocks = {}, statements = noted.statements}
+    local index: {[integer]: integer} = {}
+    local order: {integer} = {}
+    for n in pairs(noted.variables) do
+        order[#order + 1] = n
+    end
+    table.sort(order, function(a: integer, b: integer): boolean
+        local x, y = noted.variables[a].from, noted.variables[b].from
+        if x.line ~= y.line then
+            return x.line < y.line
+        elseif x.column ~= y.column then
+            return x.column < y.column
+        end
+
+        return a < b
+    end)
+    for at, n in ipairs(order) do
+        rows.variables[at] = noted.variables[n]
+        index[n] = at
+    end
+    for _, captured in ipairs(noted.captures) do
+        rows.variables[#rows.variables + 1] = captured
+    end
+    local count = #g.blocks
+    local writes: {{any}} = {}
+    for id = 1, count do
+        writes[id] = {}
+    end
+    for _, write in ipairs(noted.writes) do
+        if index[write.variable] ~= nil then
+            local list = writes[write.block]
+            list[#list + 1] = write
+        end
+    end
+
+    local function holding(binding: any): Holding
+        local settled = bound.resolve(binding)
+        if type(settled) == "number" then
+            return {value = settled as integer}
+        elseif SCALARS[type(settled.value)] then
+            return {constant = {value = settled.value}}
+        end
+
+        return LOST
+    end
+
+    -- What each variable holds as each block starts, by the ids the builder
+    -- handed out: a block's own parameter for it, else what every path into
+    -- the block agrees on. A variable some path hasn't declared isn't declared.
+    local entries: {{[integer]: Holding}?} = {}
+    local exits: {{[integer]: Holding}?} = {}
+    local changed = true
+    while changed do
+        changed = false
+        for id = 1, count do
+            local entry: {[integer]: Holding}? = id == 1 and {} or nil
+            for _, from in ipairs(bound.predecessors(id)) do
+                local leaving = exits[from]
+                if leaving ~= nil then
+                    if entry == nil then
+                        entry = {}
+                        for n, held in pairs(leaving) do
+                            entry[n] = held
+                        end
+                    else
+                        local known = entry as {[integer]: Holding}
+                        for n, held in pairs(known) do
+                            local other = leaving[n]
+                            known[n] = other ~= nil and met(held, other) or nil
+                        end
+                    end
+                end
+            end
+            if entry ~= nil then
+                local known = entry as {[integer]: Holding}
+                for n, value in pairs(bound.merged(id)) do
+                    if known[n] ~= nil then
+                        known[n] = {value = value}
+                    end
+                end
+                local leaving: {[integer]: Holding} = {}
+                for n, held in pairs(known) do
+                    leaving[n] = held
+                end
+                for _, write in ipairs(writes[id]) do
+                    leaving[write.variable] = holding(write.binding)
+                end
+                local before = exits[id]
+                local moved = before == nil
+                if before ~= nil then
+                    for n, held in pairs(leaving) do
+                        local was = (before as {[integer]: Holding})[n]
+                        moved = moved or was == nil or not sameHolding(was as Holding, held)
+                    end
+                    for n in pairs(before as {[integer]: Holding}) do
+                        moved = moved or leaving[n] == nil
+                    end
+                end
+                entries[id], exits[id] = known, leaving
+                changed = changed or moved
+            end
+        end
+    end
+
+    -- The same by the ids the finished graph has, in each block its own.
+    local function settled(id: integer, held: Holding): Holding
+        if held.value == nil then
+            return held
+        end
+        local value = bound.within(id, held.value as integer)
+
+        return value ~= nil and {value = value} or LOST
+    end
+
+    for id = 1, count do
+        local block: Block = {entry = {}, events = {}}
+        for n, held in pairs(entries[id] or {}) do
+            block.entry[index[n]] = settled(id, held)
+        end
+        for _, write in ipairs(writes[id]) do
+            block.events[
+                #block.events + 1
+            ] = {at = write.at, variable = index[write.variable], holding = settled(id, holding(write.binding))}
+        end
+        rows.blocks[id] = block
+    end
+    recorded[g] = rows
+end
+
+--- Graph `g`'s variables, or nil when none were noted.
+export function of(g: any): Rows?
+    return recorded[g]
+end
+
+--- Gives graph `copy`, a copy of `g` with the same value ids, `g`'s rows.
+export function carry(g: any, copy: any): nil
+    local rows = recorded[g]
+    if rows ~= nil then
+        recorded[copy] = rows
+    end
+end
+
+--- Tells `g`'s rows that value `v` is now `remap[v]`, or gone.
+export function renumber(g: any, remap: {[integer]: integer}): nil
+    local rows = recorded[g]
+    if rows == nil then
+        return
+    end
+
+    local function renumbered(held: Holding): Holding
+        if held.value == nil then
+            return held
+        end
+        local value = remap[held.value as integer]
+
+        return value ~= nil and {value = value} or LOST
+    end
+
+    for _, block in ipairs(rows.blocks) do
+        for variable, held in pairs(block.entry) do
+            block.entry[variable] = renumbered(held)
+        end
+        for _, event in ipairs(block.events) do
+            if event.holding ~= nil then
+                event.holding = renumbered(event.holding as Holding)
+            else
+                event.stale = remap[event.stale as integer]
+            end
+        end
+    end
+end
+
+--- Tells `g`'s rows that what stood after the first `at` operations of block
+--- `id` now stands after the first `moved[at]`.
+export function move(g: any, id: integer, moved: {[integer]: integer}): nil
+    local rows = recorded[g]
+    if rows == nil then
+        return
+    end
+    for _, event in ipairs(rows.blocks[id].events) do
+        event.at = moved[event.at] or event.at
+    end
+end
+
+--- Tells `g`'s rows that operation `at` of block `id` reuses the storage of
+--- `value`, so a variable still holding it no longer has what it was given.
+export function reuse(g: any, id: integer, at: integer, value: integer): nil
+    local rows = recorded[g]
+    if rows == nil then
+        return
+    end
+    local events = rows.blocks[id].events
+    local place = #events + 1
+    -- Before what the operation's own result is then given to.
+    while place > 1 and events[place - 1].at >= at do
+        place -= 1
+    end
+    table.insert(events, place, {at = at, stale = value})
+end

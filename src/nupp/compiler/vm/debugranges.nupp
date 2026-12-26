@@ -1,0 +1,291 @@
+module nupp.compiler.vm.debugranges
+
+--[[
+Where each variable of a function is while each of its instructions runs
+(specs/todo/runtime/debugger.md#debug-rows). It reads what the lowering wrote
+and changes none of it.
+
+A block's parameters say where a variable is as the block starts, when the
+block still needs it. For one it no longer needs, the slot that held it still
+does until an instruction writes that slot, so a variable stays readable after
+its last use for as long as its value is really there. Whatever neither rule
+finds is `unavailable`.
+]]
+
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local variablerows = require("nupp.compiler.vm.variablerows")
+
+--- Where a variable is: in slot `at` of a window (`value`, `integer` or
+--- `float`), in capture `at`, the constant `constant`, or nowhere.
+export type Where = {
+    kind: "value" | "integer" | "float" | "capture" | "constant" | "unavailable",
+    at: integer,
+    constant: any,
+    -- The graph value it is, where one is known.
+    value: integer?
+}
+
+--- One run of instructions, from `first` up to `last`, and where the variable is
+--- in it. Instructions count from 0.
+export type Range = {first: integer, last: integer, where: Where}
+
+--- A variable and its ranges, in order.
+export type Variable = {declared: variablerows.Variable, ranges: {Range}}
+
+--- A block as the lowering emitted it: its instructions from `first` to
+--- `last`, counted from 1, and by operation the last instruction of it and what
+--- comes before it.
+export type Emitted = {id: integer, first: integer, last: integer, stops: {[integer]: integer}}
+
+--- What `ranges` reads of a function.
+export type Lowered = {
+    graph: any,
+    rows: variablerows.Rows,
+    instructions: {any},
+    -- Each instruction's place in the graph's positions, 0 where it has none.
+    positions: {integer},
+    -- Each body's blocks, in the order they were emitted.
+    bodies: {{Emitted}},
+    -- Where a value is held, by body, or nil for one with no slot of its own.
+    places: {function(integer): Where?},
+    -- The first slot of the call window, which a call takes apart.
+    window: integer
+}
+
+const LOST: Where = {kind = "unavailable", at = 0}
+
+-- The instructions that leave the call window as they find it.
+const QUIET: {[string]: boolean} = {
+    K = true,
+    Move = true,
+    Nil = true,
+    Not = true,
+    GetUpval = true,
+    GetCell = true,
+    NewCell = true,
+    SetCell = true,
+    NewTable = true,
+    MathFloor = true,
+    Jmp = true,
+    JmpIf = true,
+    JmpIfNot = true
+}
+
+const WINDOWS: {[string]: string} = {v = "value", i = "integer", f = "float"}
+
+local function same(a: Where, b: Where): boolean
+    if a.kind ~= b.kind or a.at ~= b.at or math.type(a.constant) ~= math.type(b.constant) then
+        return false
+    end
+
+    return a.constant == b.constant or a.constant ~= a.constant and b.constant ~= b.constant
+end
+
+-- The slots each opcode writes: its operand's place and the window it is in.
+local function writers(): function(string): {{operand: integer, kind: string}}
+    local found: {[string]: {{operand: integer, kind: string}}} = {}
+
+    return function(name: string): {{operand: integer, kind: string}}
+        local known = found[name]
+        if known ~= nil then
+            return known
+        end
+        local out: {{operand: integer, kind: string}} = {}
+        for index, field in ipairs(bytecode.describe(name).fields) do
+            if field.mode == "def" and WINDOWS[field.class] ~= nil then
+                out[#out + 1] = {operand = index + 1, kind = WINDOWS[field.class]}
+            end
+        end
+        found[name] = out
+
+        return out
+    end
+end
+
+--- The ranges of each variable of `lowered`.
+export function ranges(lowered: Lowered): {Variable}
+    local g, rows, instructions = lowered.graph, lowered.rows, lowered.instructions
+    local written = writers()
+    local out: {Variable} = {}
+    for index, declared in ipairs(rows.variables) do
+        out[index] = {declared = declared, ranges = {}}
+        if declared.capture ~= nil then
+            out[index].ranges[
+                1
+            ] = {first = 0, last = #instructions, where = {kind = "capture", at = declared.capture as integer}}
+        end
+    end
+    local sources: {[integer]: {integer}} = {}
+    for _, block in ipairs(g.blocks) do
+        for _, edge in ipairs(block.term.edges or {}) do
+            local from = sources[edge.target] or {}
+            sources[edge.target] = from
+            from[#from + 1] = block.id
+        end
+    end
+
+    local function placed(body: integer, held: variablerows.Holding): Where
+        if held.constant ~= nil then
+            local value = held.constant.value
+            -- An executable is compared as plain data, which NaN never equals.
+            return value == value and {kind = "constant", at = 0, constant = value} or LOST
+        elseif held.value == nil then
+            return LOST
+        end
+        local where = lowered.places[body](held.value as integer)
+        if where == nil then
+            return LOST
+        end
+
+        return {kind = where.kind, at = where.at, value = held.value}
+    end
+
+    -- Runs block `emitted` from `state`, telling `seen` what each instruction
+    -- finds before it runs.
+    local function run(
+        body: integer,
+        emitted: Emitted,
+        state: {[integer]: Where},
+        seen: (function(integer, {[integer]: Where}): nil)?
+    ): nil
+        local events = rows.blocks[emitted.id].events
+        local next = 1
+
+        local function settle(before: integer): nil
+            while next <= #events and (emitted.stops[events[next].at] or emitted.first - 1) < before do
+                local event = events[next]
+                next += 1
+                if event.variable ~= nil then
+                    state[event.variable as integer] = placed(body, event.holding as variablerows.Holding)
+                elseif event.stale ~= nil then
+                    for variable, where in pairs(state) do
+                        if where.value == event.stale then
+                            state[variable] = LOST
+                        end
+                    end
+                end
+            end
+        end
+
+        for index = emitted.first, emitted.last do
+            settle(index)
+            if seen ~= nil then
+                (seen as function(integer, {[integer]: Where}): nil)(index, state)
+            end
+            local instruction = instructions[index]
+            local name = instruction[1] as string
+            for _, target in ipairs(written(name)) do
+                local slot = instruction[target.operand]
+                for variable, where in pairs(state) do
+                    if where.kind == target.kind and where.at == slot then
+                        state[variable] = LOST
+                    end
+                end
+            end
+            if not QUIET[name] then
+                for variable, where in pairs(state) do
+                    if where.kind == "value" and where.at >= lowered.window then
+                        state[variable] = LOST
+                    end
+                end
+            end
+        end
+        settle(emitted.last + 2)
+    end
+
+    for body, blocks in ipairs(lowered.bodies) do
+        local exits: {[integer]: {[integer]: Where}} = {}
+
+        local function entering(id: integer): {[integer]: Where}
+            local state: {[integer]: Where} = {}
+            for variable, held in pairs(rows.blocks[id].entry) do
+                local where = placed(body, held)
+                if where.kind == "unavailable" then
+                    local agreed: Where? = nil
+                    for _, from in ipairs(sources[id] or {}) do
+                        local left = exits[from]
+                        if left ~= nil then
+                            local there = left[variable] or LOST
+                            if agreed == nil then
+                                agreed = there
+                            elseif not same(agreed as Where, there) then
+                                agreed = LOST
+                            end
+                        end
+                    end
+                    where = agreed or LOST
+                end
+                state[variable] = where
+            end
+
+            return state
+        end
+
+        local changed = true
+        while changed do
+            changed = false
+            for _, emitted in ipairs(blocks) do
+                local state = entering(emitted.id)
+                run(body, emitted, state, nil)
+                local before = exits[emitted.id]
+                local moved = before == nil
+                for variable, where in pairs(state) do
+                    local was = before ~= nil and before[variable] or nil
+                    moved = moved or was == nil or not same(was as Where, where)
+                end
+                exits[emitted.id] = state
+                changed = changed or moved
+            end
+        end
+
+        local at: variablerows.Place? = nil
+        for _, emitted in ipairs(blocks) do
+            run(body, emitted, entering(emitted.id), function(index: integer, state: {[integer]: Where}): nil
+                local position = g.positions[lowered.positions[index] or 0]
+                if position ~= nil and position.line > 0 then
+                    at = {line = position.line, column = position.column}
+                end
+                for variable, where in pairs(state) do
+                    local item = out[variable]
+                    local declared = item.declared
+                    if at == nil or variablerows.between(at as variablerows.Place, declared.from, declared.till) then
+                        local last = item.ranges[#item.ranges]
+                        if last ~= nil and last.last == index - 1 and same(last.where, where) then
+                            last.last = index
+                        else
+                            item.ranges[#item.ranges + 1] = {first = index - 1, last = index, where = where}
+                        end
+                    end
+                end
+            end)
+        end
+    end
+
+    return out
+end
+
+--- For each instruction, the line and column it came from, and whether it is
+--- the first of a statement.
+export function positions(
+    g: any,
+    rows: variablerows.Rows,
+    places: {integer},
+    count: integer
+): {{line: integer, column: integer, statement: boolean}}
+    local out: {{line: integer, column: integer, statement: boolean}} = {}
+    local line, column = -1, -1
+    for index = 1, count do
+        local at = g.positions[places[index] or 0]
+        local here, there: integer = at ~= nil and at.line or 0, at ~= nil and at.column or 0
+        out[
+            index
+        ] = {
+            line = here,
+            column = there,
+            statement = (here ~= line or there ~= column) and rows.statements[variablerows.place(here, there)] == true
+        }
+        line, column = here, there
+    end
+
+    return out
+end

@@ -1,0 +1,242 @@
+module nupp.compiler.vm.debugsections
+
+--[[
+The debug block of a program's artifact: what names its variables, places its
+instructions and describes its records, for a report of a failure
+(specs/todo/runtime/debugger.md#debug-rows, nupp.runtime.core.debugrows).
+
+Every offset in it counts from its own start and its strings are its own, so a
+report copies the block whole and reads it with no artifact. It is little-endian
+words:
+
+- the header: its bytes, its format, its function and class counts and the
+  offsets of their rows;
+- a row per function, by id: its name, its source path, its instruction count,
+  the offset of its positions, and its variable count and their offset;
+- a row per class: its name, its line, its field count and their offset;
+- then what the rows name.
+
+A string is a length word, its bytes and zeros to a whole word, and a zero
+offset is none.
+]]
+
+local debugranges = require("nupp.compiler.vm.debugranges")
+local imagebytes = require("nupp.compiler.vm.imagebytes")
+local variablerows = require("nupp.compiler.vm.variablerows")
+
+--- A function's debug rows, as the lowering gathers them.
+export type Function = {
+    name: string,
+    path: string,
+    positions: {{line: integer, column: integer, statement: boolean}},
+    variables: {debugranges.Variable}
+}
+
+--- The words the core reads a debug block by (nupp.runtime.core.debugrows).
+export const constants = {
+    DEBUG_FORMAT = 1,
+    DEBUG_HEADER_WORDS = 6,
+    DEBUG_FUNCTION_WORDS = 6,
+    DEBUG_CLASS_WORDS = 4,
+    DEBUG_FIELD_WORDS = 3,
+    DEBUG_VARIABLE_WORDS = 7,
+    DEBUG_RANGE_WORDS = 5,
+    -- A position: the line in the low 32 bits, the column in the next 24.
+    COLUMN_SHIFT = 32,
+    COLUMN_LAST = 16777215,
+    STATEMENT = 72057594037927936,
+    -- What declares a variable.
+    LOCAL = 1,
+    PARAMETER = 2,
+    CAPTURE = 3,
+    -- A variable whose slot holds a cell with its value.
+    IN_CELL = 1,
+    -- A field no report may show.
+    WITHHELD = 1,
+    -- Where a range has its variable.
+    IN_VALUE = 1,
+    IN_INTEGER = 2,
+    IN_FLOAT = 3,
+    IN_CAPTURE = 4,
+    IS_CONSTANT = 5,
+    UNAVAILABLE = 6,
+    -- A constant's kind.
+    CONSTANT_NIL = 1,
+    CONSTANT_FALSE = 2,
+    CONSTANT_TRUE = 3,
+    CONSTANT_INTEGER = 4,
+    CONSTANT_FLOAT = 5,
+    CONSTANT_STRING = 6
+}
+
+const WORD_BYTES = 8
+
+const KINDS: {[string]: integer} = {
+    ["local"] = constants.LOCAL,
+    parameter = constants.PARAMETER,
+    capture = constants.CAPTURE
+}
+
+const PLACES: {[string]: integer} = {
+    value = constants.IN_VALUE,
+    integer = constants.IN_INTEGER,
+    float = constants.IN_FLOAT,
+    capture = constants.IN_CAPTURE,
+    constant = constants.IS_CONSTANT,
+    unavailable = constants.UNAVAILABLE
+}
+
+-- The word eight little-endian bytes spell, and the bytes of one.
+local function wordOf(bytes: string): integer
+    local value: integer = 0
+    for index = WORD_BYTES, 1, -1 do
+        value = value << 8 | bytes:byte(index)
+    end
+
+    return value
+end
+
+local function wordbytes(value: integer): string
+    return string.char(
+        value & 255,
+        value >> 8 & 255,
+        value >> 16 & 255,
+        value >> 24 & 255,
+        value >> 32 & 255,
+        value >> 40 & 255,
+        value >> 48 & 255,
+        value >> 56 & 255
+    )
+end
+
+--- The debug block of a program of `functions`, whose modules declare
+--- `classes`, or nil when no function has debug rows. A function without any is
+--- an empty row.
+export function block(functions: {any}, classes: {variablerows.Class}): string?
+    local debugged = false
+    for _, fn in ipairs(functions) do
+        debugged = debugged or fn.debug ~= nil
+    end
+    if not debugged then
+        return nil
+    end
+
+    -- Its words, a string's bytes among them packed into theirs.
+    local words: {integer} = {}
+    local strings: {[string]: integer} = {}
+
+    local function reserve(count: integer): integer
+        local at = #words
+        for _ = 1, count do
+            words[#words + 1] = 0
+        end
+
+        return at
+    end
+
+    local function offset(at: integer): integer
+        return at * WORD_BYTES
+    end
+
+    local function text(value: string): integer
+        local known = strings[value]
+        if known ~= nil then
+            return known
+        end
+        local at = offset(#words)
+        words[#words + 1] = #value
+        for start = 1, #value, WORD_BYTES do
+            local word: integer = 0
+            for index = WORD_BYTES - 1, 0, -1 do
+                word = word << 8 | (value:byte(start + index) or 0)
+            end
+            words[#words + 1] = word
+        end
+        strings[value] = at
+
+        return at
+    end
+
+    local function constant(value: any): (integer, integer)
+        if value == nil then
+            return constants.CONSTANT_NIL, 0
+        elseif value == false then
+            return constants.CONSTANT_FALSE, 0
+        elseif value == true then
+            return constants.CONSTANT_TRUE, 0
+        elseif math.type(value) == "integer" then
+            return constants.CONSTANT_INTEGER, value as integer
+        elseif type(value) == "number" then
+            return constants.CONSTANT_FLOAT, wordOf(imagebytes.floatbytes(value as number))
+        end
+
+        return constants.CONSTANT_STRING, text(value as string)
+    end
+
+    reserve(constants.DEBUG_HEADER_WORDS)
+    local functionsAt = reserve(#functions * constants.DEBUG_FUNCTION_WORDS)
+    local classesAt = reserve(#classes * constants.DEBUG_CLASS_WORDS)
+    for index, fn in ipairs(functions) do
+        local held = fn.debug as Function?
+        if held ~= nil then
+            local row = functionsAt + (index - 1) * constants.DEBUG_FUNCTION_WORDS
+            words[row + 1], words[row + 2] = text(held.name), text(held.path)
+            words[row + 3] = #held.positions
+            local positions = reserve(#held.positions)
+            words[row + 4] = offset(positions)
+            for at, position in ipairs(held.positions) do
+                local column = math.min(position.column, constants.COLUMN_LAST) as integer
+                words[
+                    positions + at
+                ] = position.line | column << constants.COLUMN_SHIFT | (position.statement and constants.STATEMENT or 0)
+            end
+            local listed: {debugranges.Variable} = {}
+            for _, variable in ipairs(held.variables) do
+                if #variable.ranges > 0 then
+                    listed[#listed + 1] = variable
+                end
+            end
+            local variables = reserve(#listed * constants.DEBUG_VARIABLE_WORDS)
+            words[row + 5], words[row + 6] = #listed, offset(variables)
+            for at, variable in ipairs(listed) do
+                local declared = variable.declared
+                local place = variables + (at - 1) * constants.DEBUG_VARIABLE_WORDS
+                words[place + 1], words[place + 2] = text(declared.name), text(declared.type)
+                words[place + 3], words[place + 4] = KINDS[declared.kind], declared.line
+                words[place + 5] = declared.cell and constants.IN_CELL or 0
+                local ranges = reserve(#variable.ranges * constants.DEBUG_RANGE_WORDS)
+                words[place + 6], words[place + 7] = #variable.ranges, offset(ranges)
+                for number, range in ipairs(variable.ranges) do
+                    local to = ranges + (number - 1) * constants.DEBUG_RANGE_WORDS
+                    local kind, value = range.where.at, 0
+                    if range.where.kind == "constant" then
+                        kind, value = constant(range.where.constant)
+                    end
+                    words[to + 1], words[to + 2] = range.first, range.last
+                    words[to + 3], words[to + 4], words[to + 5] = PLACES[range.where.kind], kind, value
+                end
+            end
+        end
+    end
+    for index, class in ipairs(classes) do
+        local row = classesAt + (index - 1) * constants.DEBUG_CLASS_WORDS
+        words[row + 1], words[row + 2] = text(class.name), class.line
+        local rows = reserve(#class.fields * constants.DEBUG_FIELD_WORDS)
+        words[row + 3], words[row + 4] = #class.fields, offset(rows)
+        for number, field in ipairs(class.fields) do
+            local to = rows + (number - 1) * constants.DEBUG_FIELD_WORDS
+            words[to + 1], words[to + 2] = text(field.name), text(field.type)
+            words[to + 3] = field.withheld and constants.WITHHELD or 0
+        end
+    end
+    words[1], words[2] = offset(#words), constants.DEBUG_FORMAT
+    words[3], words[4] = #functions, #classes
+    words[5], words[6] = offset(functionsAt), offset(classesAt)
+
+    local bytes: {string} = {}
+    for index, word in ipairs(words) do
+        bytes[index] = wordbytes(word)
+    end
+
+    return table.concat(bytes)
+end

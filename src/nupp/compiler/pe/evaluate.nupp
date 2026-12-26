@@ -45,6 +45,8 @@ local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
 local types = require("nupp.compiler.types")
+local debugsource = require("nupp.compiler.vm.debugsource")
+local variablerows = require("nupp.compiler.vm.variablerows")
 const {type Module} = require("nupp.compiler.pe.coreform")
 local metatable = require("nupp.internal.metatable")
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
@@ -4051,6 +4053,9 @@ exec = function(ev: any, stats: {any}, start: integer?, within: boolean?): nil
         local s = stats[i]
         if s.line then
             builder.position(b, s.line, s.col)
+            if ev.noted ~= nil then
+                ev.noted.statements[variablerows.place(s.line, s.col or 0)] = true
+            end
         end
         local amid = open
         if ev.cleanups ~= nil and open == nil and (not within or #blocks > 0) then
@@ -4582,6 +4587,54 @@ local function madeBy(
     return out
 end
 
+-- Names the variables function `owner`'s build noted writes of, and those it
+-- captures, for its debug rows.
+local function nameVariables(ev: any, owner: any): nil
+    local noted: variablerows.Log = ev.noted
+    local scopes = debugsource.scopes(owner.node)
+    local parameters: {[integer]: boolean} = {}
+    for _, n in ipairs(ev.root.params) do
+        parameters[n] = true
+    end
+    for _, write in ipairs(noted.writes) do
+        local n = write.variable
+        local v = ev.m.vars[n]
+        local scope = v ~= nil and v.definition ~= nil and scopes[v.definition] or nil
+        if scope ~= nil and v.name ~= "" and noted.variables[n] == nil then
+            noted.variables[
+                n
+            ] = {
+                name = v.name,
+                type = v.type ~= nil and types.tostring(v.type) or "any",
+                kind = parameters[n] and "parameter" or "local",
+                line = scope.from.line,
+                from = scope.from,
+                till = scope.till,
+                cell = ev.slots[n] ~= nil and ev.slots[n].cell == true
+            }
+        end
+    end
+    local whole = debugsource.extent(owner.node)
+    for index, item in ipairs(owner.captures) do
+        local definition = item.definition
+        local n = ev.varOf[definition]
+        local t = n ~= nil and ev.m.vars[n].type or definition.type
+        local binding = ev.p.byDefinition[definition]
+        noted.captures[
+            index
+        ] = {
+            name = tostring(definition.name),
+            type = t ~= nil and types.tostring(t) or "any",
+            kind = "capture",
+            line = definition.token ~= nil and definition.token.line or 0,
+            from = whole.from,
+            till = whole.till,
+            cell = binding ~= nil and binding.storage == "cell" or ev.p.classCells[definition] ~= nil,
+            capture = item.id
+        }
+    end
+end
+
 local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: any): any
     local fn: any = nil
     local initializing = owner.kind == "module"
@@ -4665,6 +4718,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
     ev.constructions, ev.words, ev.cleaners = {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
+    ev.noted = variablerows.requested() and variablerows.log() or nil
     local b = builder.new(g, {
         kindOf = function(_: any): string
             return "v"
@@ -4674,7 +4728,11 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         end,
         materialize = function(_: any, x: any): integer
             return materialize(ev, x)
-        end
+        end,
+        written = ev.noted ~= nil and function(variable: integer, binding: any, block: integer, at: integer): nil
+            local writes = ev.noted.writes
+            writes[#writes + 1] = {variable = variable, binding = binding, block = block, at = at}
+        end or nil
     })
     ev.b, rolled.builder = b, b
     ev.ctx = guest.context(ev, p, owner, function(node: any): integer
@@ -4749,6 +4807,10 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         end
     end
     graph.verify(g)
+    if ev.noted ~= nil then
+        nameVariables(ev, owner)
+        variablerows.record(g, builder.bindings(b), ev.noted)
+    end
     chosen.finish(ev.ctx)
     -- What the checker says each value is, for a typed derivation to class it
     -- by (nupp.compiler.vm.checkedkinds): a number of one kind that cannot be

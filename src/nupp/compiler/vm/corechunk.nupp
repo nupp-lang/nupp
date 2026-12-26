@@ -21,6 +21,7 @@ local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local writer = require("nupp.compiler.vm.coreartifact")
+local variablerows = require("nupp.compiler.vm.variablerows")
 local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
 local lexer = require("nupp.compiler.syntax.lexer")
 local recordcallables = require("nupp.compiler.vm.recordcallables")
@@ -935,8 +936,10 @@ local function cacheStamp(target: coretarget.Snapshot): string?
 
     -- A chunk built for the typed interpreter is kept apart from one that is not.
     local typed = executable.typedRequested() and "\0typed" or ""
+    -- And one with debug rows from one without.
+    local debugged = variablerows.requested() and "\0debug" or ""
 
-    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target) .. typed)
+    return digest((stampMemo as string) .. "\0" .. coretarget.cacheInput(digest, target) .. typed .. debugged)
 end
 
 -- The per-user key, made on first use, or nil where it cannot be read or made.

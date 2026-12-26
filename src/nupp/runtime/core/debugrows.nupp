@@ -1,0 +1,291 @@
+module nupp.runtime.core.debugrows
+
+-- The debug block of an artifact built with debug rows
+-- (specs/todo/runtime/debugger.md#debug-rows), which names its variables, places
+-- its instructions and describes its records. nupp.compiler.vm.debugsections
+-- writes it and says what each word is. Every offset counts from the block's
+-- start, so a failure's report (nupp.runtime.core.failurereport) copies it whole.
+const native = require("nupp.runtime.vm.intrinsics")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+
+export const DEBUG_FORMAT: uint64 = 1ULL
+export const DEBUG_HEADER_WORDS: uint64 = 6ULL
+export const DEBUG_FUNCTION_WORDS: uint64 = 6ULL
+export const DEBUG_CLASS_WORDS: uint64 = 4ULL
+export const DEBUG_FIELD_WORDS: uint64 = 3ULL
+export const DEBUG_VARIABLE_WORDS: uint64 = 7ULL
+export const DEBUG_RANGE_WORDS: uint64 = 5ULL
+export const COLUMN_SHIFT: uint64 = 32ULL
+export const COLUMN_LAST: uint64 = 16777215ULL
+export const STATEMENT: uint64 = 72057594037927936ULL
+export const LOCAL: uint64 = 1ULL
+export const PARAMETER: uint64 = 2ULL
+export const CAPTURE: uint64 = 3ULL
+export const IN_CELL: uint64 = 1ULL
+export const WITHHELD: uint64 = 1ULL
+export const IN_VALUE: uint64 = 1ULL
+export const IN_INTEGER: uint64 = 2ULL
+export const IN_FLOAT: uint64 = 3ULL
+export const IN_CAPTURE: uint64 = 4ULL
+export const IS_CONSTANT: uint64 = 5ULL
+export const UNAVAILABLE: uint64 = 6ULL
+export const CONSTANT_NIL: uint64 = 1ULL
+export const CONSTANT_FALSE: uint64 = 2ULL
+export const CONSTANT_TRUE: uint64 = 3ULL
+export const CONSTANT_INTEGER: uint64 = 4ULL
+export const CONSTANT_FLOAT: uint64 = 5ULL
+export const CONSTANT_STRING: uint64 = 6ULL
+
+-- The words of the header and of each row, by place.
+const BYTES: uint64 = 0ULL
+const FORMAT: uint64 = 1ULL
+const FUNCTIONS: uint64 = 2ULL
+const CLASSES: uint64 = 3ULL
+const FUNCTIONS_AT: uint64 = 4ULL
+const CLASSES_AT: uint64 = 5ULL
+const FUNCTION_NAME: uint64 = 0ULL
+const FUNCTION_PATH: uint64 = 1ULL
+const FUNCTION_INSTRUCTIONS: uint64 = 2ULL
+const FUNCTION_POSITIONS: uint64 = 3ULL
+const FUNCTION_VARIABLES: uint64 = 4ULL
+const FUNCTION_VARIABLES_AT: uint64 = 5ULL
+const CLASS_NAME: uint64 = 0ULL
+const CLASS_FIELDS: uint64 = 2ULL
+const CLASS_FIELDS_AT: uint64 = 3ULL
+const FIELD_NAME: uint64 = 0ULL
+const FIELD_TYPE: uint64 = 1ULL
+const FIELD_FLAGS: uint64 = 2ULL
+const VARIABLE_NAME: uint64 = 0ULL
+const VARIABLE_TYPE: uint64 = 1ULL
+const VARIABLE_KIND: uint64 = 2ULL
+const VARIABLE_FLAGS: uint64 = 4ULL
+const VARIABLE_RANGES: uint64 = 5ULL
+const VARIABLE_RANGES_AT: uint64 = 6ULL
+const RANGE_FIRST: uint64 = 0ULL
+const RANGE_LAST: uint64 = 1ULL
+const RANGE_PLACE: uint64 = 2ULL
+const RANGE_AT: uint64 = 3ULL
+const RANGE_VALUE: uint64 = 4ULL
+-- The most captures a closure has.
+const CAPTURES: uint64 = 255ULL
+-- Counts past this are no program's, and would overflow a size.
+const COUNT_BOUND: uint64 = 16777216ULL
+
+local function word(at: uint64, index: uint64): uint64
+    return native.load64(native.pointer(at), native.index(index * 8ULL))
+end
+
+-- Whether `count` rows of `words` words at offset `at` lie in a block of `bytes`.
+local function holds(bytes: uint64, at: uint64, count: uint64, words: uint64): boolean
+    return count <= COUNT_BOUND
+        and at % 8ULL == 0ULL
+        and at <= bytes
+        and count * words * 8ULL <= bytes - at
+end
+
+-- Whether offset `at` names a string of the `bytes` at `block`, or none.
+local function named(block: uint64, bytes: uint64, at: uint64): boolean
+    if at == 0ULL then
+        return true
+    end
+    if not holds(bytes, at, 1ULL, 1ULL) then
+        return false
+    end
+
+    return word(block + at, 0ULL) <= bytes - at - 8ULL
+end
+
+-- Whether range `row` of a variable names somewhere a frame can have it.
+local function placed(block: uint64, bytes: uint64, row: uint64): boolean
+    local place, at = word(row, RANGE_PLACE), word(row, RANGE_AT)
+    if place == IN_VALUE or place == IN_INTEGER or place == IN_FLOAT then
+        return at < opcodes.REGISTER_CAPACITY
+    elseif place == IN_CAPTURE then
+        return at < CAPTURES
+    elseif place == IS_CONSTANT then
+        return at >= CONSTANT_NIL
+            and at <= CONSTANT_STRING
+            and (at ~= CONSTANT_STRING or word(row, RANGE_VALUE) ~= 0ULL and named(block, bytes, word(row, RANGE_VALUE)))
+    end
+
+    return place == UNAVAILABLE
+end
+
+local function variables(block: uint64, bytes: uint64, at: uint64, count: uint64, instructions: uint64): boolean
+    local index: uint64 = 0ULL
+    while index < count do
+        local row = block + at + index * DEBUG_VARIABLE_WORDS * 8ULL
+        local kind = word(row, VARIABLE_KIND)
+        local ranges, rangesAt = word(row, VARIABLE_RANGES), word(row, VARIABLE_RANGES_AT)
+        if not named(block, bytes, word(row, VARIABLE_NAME))
+            or not named(block, bytes, word(row, VARIABLE_TYPE))
+            or kind < LOCAL
+            or kind > CAPTURE
+            or word(row, VARIABLE_FLAGS) > IN_CELL
+            or not holds(bytes, rangesAt, ranges, DEBUG_RANGE_WORDS)
+        then
+            return false
+        end
+        local past: uint64 = 0ULL
+        local number: uint64 = 0ULL
+        while number < ranges do
+            local range = block + rangesAt + number * DEBUG_RANGE_WORDS * 8ULL
+            local first, last = word(range, RANGE_FIRST), word(range, RANGE_LAST)
+            if first < past or last <= first or last > instructions or not placed(block, bytes, range) then
+                return false
+            end
+            past = last
+            number = number + 1ULL
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+local function classes(block: uint64, bytes: uint64, at: uint64, count: uint64): boolean
+    local index: uint64 = 0ULL
+    while index < count do
+        local row = block + at + index * DEBUG_CLASS_WORDS * 8ULL
+        local fields, fieldsAt = word(row, CLASS_FIELDS), word(row, CLASS_FIELDS_AT)
+        if not named(block, bytes, word(row, CLASS_NAME)) or not holds(bytes, fieldsAt, fields, DEBUG_FIELD_WORDS) then
+            return false
+        end
+        local number: uint64 = 0ULL
+        while number < fields do
+            local field = block + fieldsAt + number * DEBUG_FIELD_WORDS * 8ULL
+            if not named(block, bytes, word(field, FIELD_NAME))
+                or not named(block, bytes, word(field, FIELD_TYPE))
+                or word(field, FIELD_FLAGS) > WITHHELD
+            then
+                return false
+            end
+            number = number + 1ULL
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+--- The bytes of the debug block at address `block`, which has `room` bytes to be
+--- in and describes `owners` functions, or 0 where it does not hold.
+export function admitted(block: uint64, room: uint64, owners: uint64): uint64
+    if room < DEBUG_HEADER_WORDS * 8ULL then
+        return 0ULL
+    end
+    local bytes = word(block, BYTES)
+    if bytes % 8ULL ~= 0ULL
+        or bytes > room
+        or bytes < DEBUG_HEADER_WORDS * 8ULL
+        or word(block, FORMAT) ~= DEBUG_FORMAT
+        or word(block, FUNCTIONS) ~= owners
+        or not holds(bytes, word(block, FUNCTIONS_AT), owners, DEBUG_FUNCTION_WORDS)
+        or not holds(bytes, word(block, CLASSES_AT), word(block, CLASSES), DEBUG_CLASS_WORDS)
+        or not classes(block, bytes, word(block, CLASSES_AT), word(block, CLASSES))
+    then
+        return 0ULL
+    end
+    local index: uint64 = 0ULL
+    while index < owners do
+        local row = block + word(block, FUNCTIONS_AT) + index * DEBUG_FUNCTION_WORDS * 8ULL
+        local instructions = word(row, FUNCTION_INSTRUCTIONS)
+        local count, at = word(row, FUNCTION_VARIABLES), word(row, FUNCTION_VARIABLES_AT)
+        if not named(block, bytes, word(row, FUNCTION_NAME))
+            or not named(block, bytes, word(row, FUNCTION_PATH))
+            or not holds(bytes, word(row, FUNCTION_POSITIONS), instructions, 1ULL)
+            or not holds(bytes, at, count, DEBUG_VARIABLE_WORDS)
+            or not variables(block, bytes, at, count, instructions)
+        then
+            return 0ULL
+        end
+        index = index + 1ULL
+    end
+
+    return bytes
+end
+
+--- The instructions the block's rows say function `owner` has: 0 for one with
+--- no rows.
+export function instructions(block: uint64, owner: uint64): uint64
+    return word(block + word(block, FUNCTIONS_AT) + owner * DEBUG_FUNCTION_WORDS * 8ULL, FUNCTION_INSTRUCTIONS)
+end
+
+--- How many bytes the block at `block` takes.
+export function size(block: uint64): uint64
+    return word(block, BYTES)
+end
+
+--- Whether any class of the block marks a field named by the `count` bytes at
+--- `bytes` as one no report may show.
+export function withholds(block: uint64, bytes: uint64, count: uint64): boolean
+    local class: uint64 = 0ULL
+    while class < word(block, CLASSES) do
+        local row = block + word(block, CLASSES_AT) + class * DEBUG_CLASS_WORDS * 8ULL
+        local number: uint64 = 0ULL
+        while number < word(row, CLASS_FIELDS) do
+            local field = block + word(row, CLASS_FIELDS_AT) + number * DEBUG_FIELD_WORDS * 8ULL
+            local name = word(field, FIELD_NAME)
+            if word(field, FIELD_FLAGS) == WITHHELD and name ~= 0ULL and word(block + name, 0ULL) == count then
+                local index: uint64 = 0ULL
+                while index < count
+                    and native.load8(native.pointer(block + name + 8ULL), native.index(index))
+                    == native.load8(native.pointer(bytes), native.index(index))
+                do
+                    index = index + 1ULL
+                end
+                if index == count then
+                    return true
+                end
+            end
+            number = number + 1ULL
+        end
+        class = class + 1ULL
+    end
+
+    return false
+end
+
+--- Where variable `index` of function `owner` is while `instruction` runs: the
+--- address of its range there, or 0 when it is not in scope.
+export function rangeAt(block: uint64, owner: uint64, index: uint64, instruction: uint64): uint64
+    local row = block + word(block, FUNCTIONS_AT) + owner * DEBUG_FUNCTION_WORDS * 8ULL
+    if index >= word(row, FUNCTION_VARIABLES) then
+        return 0ULL
+    end
+    local variable = block + word(row, FUNCTION_VARIABLES_AT) + index * DEBUG_VARIABLE_WORDS * 8ULL
+    local number: uint64 = 0ULL
+    while number < word(variable, VARIABLE_RANGES) do
+        local range = block + word(variable, VARIABLE_RANGES_AT) + number * DEBUG_RANGE_WORDS * 8ULL
+        if instruction >= word(range, RANGE_FIRST) and instruction < word(range, RANGE_LAST) then
+            return range
+        end
+        number = number + 1ULL
+    end
+
+    return 0ULL
+end
+
+--- How many variables function `owner` has.
+export function count(block: uint64, owner: uint64): uint64
+    return word(block + word(block, FUNCTIONS_AT) + owner * DEBUG_FUNCTION_WORDS * 8ULL, FUNCTION_VARIABLES)
+end
+
+--- Whether variable `index` of function `owner` lives in a cell.
+export function incell(block: uint64, owner: uint64, index: uint64): boolean
+    local row = block + word(block, FUNCTIONS_AT) + owner * DEBUG_FUNCTION_WORDS * 8ULL
+
+    return word(
+        block + word(row, FUNCTION_VARIABLES_AT) + index * DEBUG_VARIABLE_WORDS * 8ULL,
+        VARIABLE_FLAGS
+    ) == IN_CELL
+end
+
+--- Where a range has its variable, and which slot, capture or constant kind.
+export function place(range: uint64): uint64
+    return word(range, RANGE_PLACE)
+end
+
+export function slot(range: uint64): uint64
+    return word(range, RANGE_AT)
+end

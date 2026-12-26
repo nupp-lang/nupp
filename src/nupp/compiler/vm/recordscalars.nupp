@@ -3,6 +3,7 @@ module nupp.compiler.vm.recordscalars
 local graph = require("nupp.compiler.vm.graph")
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local recordplan = require("nupp.compiler.vm.recordplan")
+local variablerows = require("nupp.compiler.vm.variablerows")
 local {type Block, type Edits, type Fields, type Layout} = require("nupp.compiler.vm.recordplan")
 
 local type Flow = {
@@ -190,7 +191,10 @@ export function apply(g: any, rewrites: any, flow: Flow?): nil
         local write: integer = 0
         local boundary = boundaries[block]
         local insertion: integer? = nil
+        -- How many operations stand where the first `at` did.
+        local moved: {[integer]: integer} = {}
         for at = 1, length do
+            moved[at] = write
             if boundary and at >= boundary.at then
                 insertion = insertion or (write + 1) as integer
                 replaceOperands(ops[at], args[at], assert(aliases), boundary.value)
@@ -206,6 +210,7 @@ export function apply(g: any, rewrites: any, flow: Flow?): nil
                 ops[write], args[write] = ops[at], args[at]
             end
             dst[write], positions[write], certs[write] = dst[at], positions[at], certs[at]
+            moved[at] = write
         end
         for at = write + 1, length do
             ops[at], dst[at], args[at], positions[at], certs[at] = nil, nil, nil, nil, nil
@@ -219,6 +224,10 @@ export function apply(g: any, rewrites: any, flow: Flow?): nil
                 table.move(boundary.code[column], 1, size, at, list)
             end
             replaceTerm(block.term, assert(aliases), boundary.value)
+            for from = boundary.at as integer, length do
+                moved[from] = moved[from] + size
+            end
         end
+        variablerows.move(g, block.id, moved)
     end
 end
