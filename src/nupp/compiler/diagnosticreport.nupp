@@ -8,7 +8,7 @@ record.
 module nupp.compiler.diagnosticreport
 
 const terminal = require("io.cli")
-const {type Source, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
+const {type Source, placeIn, sourceReader} = require("nupp.compiler.diagnosticsource")
 
 local policy = require("nupp.compiler.diagnosticpolicy")
 
@@ -61,7 +61,7 @@ export function render(values: {any}, style: terminal.Style, read: (function(str
     for _, diagnostic in ipairs(values) do
         local file = diagnostic.span.file
         local source = sourceFor(file ~= "" and file or nil)
-        local at = positionAtByte(source, diagnostic.span.offset)
+        local at = placeIn(source, file, diagnostic.span.offset)
         local severity = policy.severityOf(diagnostic)
         if severity == "error" then
             failed = true
@@ -86,7 +86,7 @@ export function render(values: {any}, style: terminal.Style, read: (function(str
         for _, related in ipairs(diagnostic.related or {}) do
             local path = related.span.file
             local other = sourceFor(path)
-            local place = positionAtByte(other, related.span.offset)
+            local place = placeIn(other, path, related.span.offset)
             out[
                 #out + 1
             ] = style.path(

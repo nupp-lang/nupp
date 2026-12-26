@@ -22,7 +22,7 @@ See `docs/reference/diagnostics.md` for the shape of what is being rendered, and
 module nupp.compiler.diagnostics
 
 const terminal = require("io.cli")
-const {type Source, lineAndColumn, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
+const {type Source, lineAndColumn, placeIn, sourceReader} = require("nupp.compiler.diagnosticsource")
 
 local policy = require("nupp.compiler.diagnosticpolicy")
 local diagnosticMod = require("nupp.compiler.diagnostic")
@@ -54,7 +54,7 @@ export function where(value: diagnosticMod.Diagnostic, source: string?): string
     if source ~= nil then
         line, column = lineAndColumn(source, value.span.offset)
     else
-        local at = positionAtByte(sourceReader()(value.span.file), value.span.offset)
+        local at = placeIn(sourceReader()(value.span.file), value.span.file, value.span.offset)
         line, column = at.line, at.column
     end
 
@@ -112,7 +112,7 @@ export record Diagnostics
     --- The 1-based line and byte column a span starts at, or two zeros for one
     --- with no place in source.
     function position(self, span: diagnosticMod.Span): (integer, integer)
-        local at = positionAtByte(textOf(self)(span.file), span.offset)
+        local at = placeIn(textOf(self)(span.file), span.file, span.offset)
 
         return at.line, at.column
     end

@@ -13,6 +13,7 @@ that defines it.
 ]]
 module nupp.tools.lsp.diagnostics
 
+const {libraryText} = require("nupp.compiler.diagnosticsource")
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local text = require("nupp.tools.lsp.text")
 local wire = require("nupp.tools.lsp.wire")
@@ -91,7 +92,7 @@ export function install(s: Session): Api
                 local relatedDoc = uri and s.documents[uri] or nil
                 local relatedSource = relatedDoc and relatedDoc.text
                     or (uri and s.inc.fileText(path))
-                    or (uri and readFile(path))
+                    or (uri and (readFile(path) or libraryText(path)))
                 local at = math.max(1, item.span.offset)
                 local relatedStart = relatedSource and positionAtOffset(relatedSource, at) or {line = 0, character = 0}
                 local relatedFinish = relatedSource and positionAtOffset(relatedSource, at + item.span.length)

@@ -68,6 +68,16 @@ function M.aRelatedPlaceInAnotherFileUsesThatFilesText(): nil
     assert(tostring(list):find("b.nupp:2:1: note: declared here\n 2 | def\n", 1, true), tostring(list))
 end
 
+function M.aPlaceInALibraryModuleHasItsLine(): nil
+    local found = coded(checked("return os.randombytes(1, 2, 3)\n"), "NUPP2007")
+    local span = found.related[1].span
+    testAssert.eq(span.file, "nupp.runtime.standardos")
+    local line, column = diagnostics.list({found}):position(span)
+    assert(line > 1 and column > 1, line .. ":" .. column)
+    local note = ("nupp.runtime.standardos:%d:%d: note: called function is declared here\nhelp"):format(line, column)
+    assert(tostring(found):find(note, 1, true), "no source line is quoted: " .. tostring(found))
+end
+
 function M.aFixAppliesAsByteSplices(): nil
     local source = "local \u{e9}: {horizontal: number} = {horizontal = 1}\nreturn \u{e9}.horizonal\n"
     local found = coded(checked(source), "NUPP2004")

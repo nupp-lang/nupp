@@ -59,6 +59,34 @@ export function offsetAt(source: Source?, line: integer, column: integer): integ
     return start and start + column - 1 or 0
 end
 
+--- The text of a library module, which a diagnostic names by its module, or of a
+--- prelude file, named `nupp:` and its file name. Nil for any other name.
+export function libraryText(name: string): string?
+    local bundled = require("nupp.compiler.bundled")
+    local file = require("nupp.compiler.project.carried").implementations[name]
+    local prelude = name:match("^nupp:(.+)$")
+    if prelude ~= nil then
+        for _, candidate in ipairs(require("nupp.compiler.preludecontracts").files) do
+            if candidate == "/prelude/" .. prelude then
+                file = candidate
+            end
+        end
+    end
+    if file == nil then
+        return nil
+    end
+
+    return bundled.source(file) or bundled.source((file:gsub("%.nupp$", "/init.nupp")))
+end
+
+--- Where `offset` is in `path`, whose text is `source`. A library module is not a
+--- file that can be read, so its lines are found in the text the compiler carries.
+export function placeIn(source: Source?, path: string, offset: integer): any
+    local text = source == nil and offset > 0 and libraryText(path) or nil
+
+    return positionAtByte(text and indexed(text) or source, offset)
+end
+
 --- Reads and indexes each file at most once, even when many diagnostics point
 --- into it. `texts` answers for a file before the disk does.
 export function sourceReader(texts: {[string]: string}?): function(string?): Source?
