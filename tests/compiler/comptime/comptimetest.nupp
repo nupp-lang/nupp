@@ -1029,7 +1029,7 @@ function M.aLoopReachesItsBoundAtTheSameCountEverywhere(): nil
     testAssert.eq(#codes, 0, "the last iteration the bound allows")
     local past, diags = errorsOf(counting(100001))
     testAssert.eq(past[1], "NUPP2412", "the first iteration past the bound")
-    assert(diags[1].msg:find("exceeded 100000 steps", 1, true), diags[1].msg)
+    assert(diags[1].message:find("exceeded 100000 steps", 1, true), diags[1].message)
 end
 
 function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
