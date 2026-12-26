@@ -148,7 +148,18 @@ returned, or by being stored in another object that does. An allocation that
 could leave any other way is `NEW.GC`. One that stays is `NEW.FRAME`.
 
 `NEW.FRAME` and `REGION.OPEN` push on the frame's own stack rather than always
-on stack 0. Frame arrays (`vm/framearrays.nupp`) do the same.
+on stack 0. Frame arrays do the same: `dataarrayaccess.nupp` reserves and pops
+on the frame's own stack. The array an element access reads may be the caller's,
+on the other stack, so the access finds the stack by the address, which lies in
+one of the two reservations.
+
+The raw stack stays shared and is popped at every return, so nothing on it can
+be part of a result. An allocation that needs it and leaves the body in the
+result is `NEW.GC`.
+
+A result called for with code 1 while the caller has a region open lands inside
+the region's extent. `closeRegion` keeps it, as it keeps the caller's own frame
+objects there, and pops only what lies above the last of them.
 
 #### Suspension and snapshots
 
@@ -162,7 +173,10 @@ crosses from one task's stacks to another's.
 The collector traces both stacks of a parked task. A coroutine that is cancelled
 unwinds frame by frame, and one that is dropped frees both stacks with it. A
 snapshot saves both stacks and each frame's mark, and a restore rebuilds each
-stack at its saved depth and relocates references into either one.
+stack at its saved depth and relocates references into either one. That is a new
+version of the task format (`datasnapshot.nupp`). A restore refuses a mark whose
+depth is past the stack it names, or whose frame would share its own stack with
+its result.
 
 #### What keeps it safe
 
@@ -220,7 +234,8 @@ Placement has no rule for it yet, and
 - One that does outlive it goes on the collected heap, with that as its reason,
   unless the loop's count is a small constant.
 
-A call's result follows the same rule: code 2 or code 0. This is only the
+A call's result follows the same rule: code 2 or code 0, never code 1, which
+would grow the caller's frame storage on every pass. This is only the
 lowering's choice, and it doesn't decide whether a loop body is a region in the
 language.
 
@@ -348,9 +363,12 @@ graph TD
     - Door: one-way: the calling convention and the image format gain a result destination.
     - One compiled function returns its value into the caller's frame and onto the collected heap, by an in-process test that reads the class of each result.
     - 100,000 calls with code 2 in a loop leave both stacks at the depth they had before it, and a frame object the loop's function built while a region was open is still intact.
+    - A call with code 1 inside an open region keeps its result when the region closes, and frees the region's objects above it.
+    - A callee on one stack reads and writes elements of its caller's array on the other, and of its own.
+    - An allocation on the raw stack that leaves in the result is a `NEW.GC`, with that reason.
     - A panic after `NEW.RESULT` has allocated, caught in the caller's caller, leaves both stacks at the marks of the frames that are left and no slot holding the partial result.
     - A coroutine yields inside a callee with a frame result, a collection and other tasks' calls run, and it resumes to the right result.
-    - A snapshot taken with live objects on both stacks restores to the same result, and to the same depths.
+    - A snapshot taken with live objects on both stacks restores to the same result, and to the same depths, and one whose mark names an impossible depth or stack is refused.
     - In-process tests cover a destination that aliases an argument, a result returned through two calls, and a panic partway through construction, which leaves no partial result visible.
 - [ ] `nogc-fallbacks` Report and refuse fallbacks (**PHASE**)
   - [x] `nogc-report` Report every collected-heap fallback (R4)
