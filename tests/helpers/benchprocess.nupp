@@ -174,7 +174,7 @@ export function benchmarkProgram(name: any): ...any
         assert(ok, chunk)
         local bytes = assert(chunk, problem)
         local execute = [[
-local _: any, problem: any = load(bytes, "@" .. path, "b")
+local _, problem = load(bytes, "@" .. path, "b")
 assert(problem == nil, problem)
 ]]
 
@@ -183,10 +183,10 @@ assert(problem == nil, problem)
             fs.writeFile(
                 directory .. "/out/benchmark.lua",
                 [[
-local source: any = debug.getinfo(1, "S").source:gsub("\\", "/")
-local path: any = assert(source:match("^@(.*)/[^/]+$")) .. "/benchmark.bin"
-local file: any = assert(io.open(path, "rb"))
-local bytes: any = file:read("*a")
+local source = debug.getinfo(1, "S").source:gsub("\\", "/")
+local path = assert(source:match("^@(.*)/[^/]+$")) .. "/benchmark.bin"
+local file = assert(io.open(path, "rb"))
+local bytes = file:read("*a")
 file:close()
 ]]
                 .. execute

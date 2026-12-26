@@ -18,8 +18,8 @@ export const program: any = loader("tests.program")
 
 export function run(source: any): ...any
     source = [[local byteapi = require("bytes")
-local serde: any = require("serde")
-local typedJSON: any = require("serde.json")
+local serde = require("serde")
+local typedJSON = require("serde.json")
 local function decode<T>(binding: serde.Binding<T>, bytes: string): (T?, string?)
     local ok, value = pcall(typedJSON.decode, binding, bytes)
     if not ok then return nil, tostring(value) end

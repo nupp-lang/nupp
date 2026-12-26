@@ -98,15 +98,15 @@ return {
 ]]
 
 export const MAIN: any = [[
-local greet: any = require("app.greet")
+local greet = require("app.greet")
 print(greet.hello("world"))
 
-local embedded: any = require("nupp.embedded") as {[string]: string}
+local embedded = require("nupp.embedded") as {[string]: string}
 print(tostring(embedded["/data/note.txt"]))
 ]]
 
 export const GREET: any = [[
-local greet: any = {}
+local greet = {}
 
 function greet.hello(who: string): string
     return "hello, " .. who
@@ -149,7 +149,7 @@ return {
 ]]
 
 export const ROCK_MAIN: any = [[
-local tiny: any = require("tinyrock") as {answer: integer}
+local tiny = require("tinyrock") as {answer: integer}
 print("answer " .. tostring(tiny.answer))
 ]]
 
