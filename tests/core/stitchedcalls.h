@@ -2,6 +2,8 @@
  * @file
  * @brief A function stitched for each machine, which stitchtest writes.
  */
+#include <stddef.h>
+
 #if defined(__x86_64__)
 static const unsigned char stitchedcode[] = {
     0x50, 0x49, 0x8b, 0x5e, 0x78, 0x49, 0x8b, 0xb5, 0x10, 0x00, 0x00, 0x00,
