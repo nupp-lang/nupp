@@ -11,6 +11,7 @@ local program: any = loader("nupp.core.stitch.program")
 local patch: any = loader("nupp.core.stitch.patch")
 local stencils: any = loader("nupp.core.stencils")
 local words: any = loader("nupp.core.bytecode.words")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local fs: any = loader("nupp.compiler.fs")
 
 local M = {}
@@ -365,6 +366,59 @@ function M.anInstructionWithoutAStencilLeaves(): nil
         -- What leaves takes the instruction's address with it.
         assert(touches(stencil(machine, "LEAVE generic").main, "NUPP_HOLE_PC"), machine)
     end
+end
+
+-- Today's jump `name`, testing value slot `a`.
+local function jumping(name: string, a: integer, d: integer): {integer}
+    return {(bytecode.describe(name).id as integer) | a << 8 | (d & 0xffffffff) << 32, 0}
+end
+
+-- The name and operands of what the jump `name` is read as where it follows
+-- `before`.
+local function readAs(name: string, before: {{integer}}): (string, any)
+    local instructions = {wide("ENTER", 4, 0, 0, 0, 0)}
+    for _, instruction in ipairs(before) do
+        instructions[#instructions + 1] = instruction
+    end
+    instructions[#instructions + 1] = jumping(name, 2, 1)
+    instructions[#instructions + 1] = {UNTYPED, 0}
+    instructions[#instructions + 1] = {UNTYPED, 0}
+    local code = running(instructions, 3, 4)
+    local jump = code.instructions[#before + 2]
+    if jump.target ~= nil then
+        test.eq(jump.target, #before + 4)
+    end
+
+    return jump.opcode.name, jump.operands
+end
+
+function M.aJumpOnAComparisonIsReadAsOne(): nil
+    local less = wide("LT.I64", 2, 0, 1, 0, 0)
+    local name, operands = readAs("JmpIf", {less})
+    test.eq(name, "JLT.I64")
+    test.eq(operands.a, 0)
+    test.eq(operands.b, 1)
+    -- `not (a < b)` is `b <= a`, but not of floats.
+    name, operands = readAs("JmpIfNot", {less})
+    test.eq(name, "JLE.I64")
+    test.eq(operands.a, 1)
+    test.eq(operands.b, 0)
+    test.eq((readAs("JmpIf", {wide("LT.F64", 2, 0, 1, 0, 0)})), "JLT.F64")
+    test.eq((readAs("JmpIfNot", {wide("LT.F64", 2, 0, 1, 0, 0)})), "LEAVE")
+    test.eq((readAs("JmpIfNot", {wide("EQ.F64", 2, 0, 1, 0, 0)})), "JNE.F64")
+    -- Another slot may be written between them, one it compares may not.
+    test.eq((readAs("JmpIf", {less, wide("KINT", 3, 0, 0, 5, 0)})), "JLT.I64")
+    test.eq((readAs("JmpIf", {less, wide("KINT", 1, 0, 0, 5, 0)})), "LEAVE")
+    test.eq((readAs("JmpIf", {wide("LT.I64", 1, 0, 1, 0, 0)})), "LEAVE", "another slot's answer")
+    test.eq((readAs("JmpIf", {less, {UNTYPED, 0}})), "LEAVE", "after what is not typed")
+    test.eq((readAs("JmpIf", {jumping("Jmp", 0, 1), less})), "LEAVE", "where a jump lands")
+end
+
+function M.onlyAForwardJumpIsStitched(): nil
+    test.eq((readAs("Jmp", {})), "JMP")
+    local code = running({wide("ENTER", 1, 0, 0, 0, 0), jumping("Jmp", 0, -1)}, 1, 1)
+    test.eq(code.instructions[2].opcode.name, "LEAVE")
+    test.eq(code.instructions[2].target, nil)
 end
 
 function M.aFunctionThatGoesOnAfterFailingKeepsItsFrame(): nil

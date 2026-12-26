@@ -13,7 +13,7 @@
 #include "servicescope.h"
 #include "stitching.h"
 
-enum { INSTRUCTION_BYTES = 16, DISPLACEMENT_OFFSET = 4 };
+enum { DISPLACEMENT_OFFSET = 4 };
 
 extern const nupp_handler nupp_dispatch[256];
 
@@ -100,17 +100,16 @@ static NUPP_HANDLER uint64_t enterfunction (void *pc, void *regs, void *ints,
   FOLLOW(answer);
 }
 
-/* A typed jump, which is a loop's back edge when it goes back. */
+/* A jump, conditional or not, which closes a loop when it goes back. */
 static NUPP_HANDLER uint64_t jump (void *pc, void *regs, void *ints,
                                    void *floats, void *ctx, void *frame) {
   int64_t displacement = native_load32(pc, DISPLACEMENT_OFFSET);
   uint64_t answer = STITCHING_INTERPRET;
 
   if (displacement < 0) {
-    void *header = NUPP_AT(pc, (displacement + 1) * INSTRUCTION_BYTES);
     servicescope_ServiceScope *scope =
         native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
-    answer = checked(scope, stitching_backEdge(ctx, frame, pc, header, scope));
+    answer = checked(scope, stitching_backEdge(ctx, frame, pc, scope));
   }
 
   if (answer == STITCHING_INTERPRET) {

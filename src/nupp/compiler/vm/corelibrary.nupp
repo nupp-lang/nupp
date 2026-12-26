@@ -866,7 +866,7 @@ local grouprows: {Group} = {
         call = "HOST_FILES",
         modules = {"stitchcalls"},
         operations = {
-            {name = "STITCH_INSTALL", library = "stitchcalls.install", operation = 71, arguments = 3},
+            {name = "STITCH_INSTALL", library = "stitchcalls.install", operation = 71, arguments = 1},
             {name = "STITCH_REQUEST", library = "stitchcalls.request", operation = 72, arguments = 1},
             {name = "STITCH_STOPPER", library = "stitchcalls.stopper", operation = 73, arguments = 1},
             {name = "STITCH_BREAKPOINT", library = "stitchcalls.breakpoint", operation = 74, arguments = 3}

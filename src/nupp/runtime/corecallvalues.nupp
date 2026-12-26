@@ -277,8 +277,8 @@ export const modules: {[string]: {[string]: any}} = {
         end
     },
     ["nupp.runtime.stitchcalls"] = {
-        install = function(a1: any, a2: any, a3: any): any
-            return stitchcalls.install(a1, a2, a3)
+        install = function(a1: any): any
+            return stitchcalls.install(a1)
         end,
         request = function(a1: any): any
             return stitchcalls.request(a1)

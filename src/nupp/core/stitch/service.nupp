@@ -18,7 +18,6 @@ const tables = require("nupp.core.stencils.tables")
 const variants = require("nupp.core.stencils.variants")
 const calls = require("nupp.runtime.stitchcalls")
 const system = require("nupp.runtime.system")
-local bytecode = require("nupp.compiler.vm.corebytecode")
 const {type Table} = require("nupp.core.stencils.format")
 const {type Code} = require("nupp.core.stitch")
 const {type Stitched} = require("nupp.core.stitch")
@@ -199,15 +198,14 @@ export function start(at: Leaves?): boolean
     if MACHINES[system.architecture] == nil then
         return false
     end
-    local ids = bytecode.typedIds()
     leaves = at
 
-    return calls.install(stitchFunction, ids.ENTER as integer, ids.JMP as integer)
+    return calls.install(stitchFunction)
 end
 
 --- Has the runtime stitch no more functions. What is stitched keeps running.
 export function stop(): nil
-    calls.install(nil, 0, 0)
+    calls.install(nil)
 end
 
 --- How many functions were stitched, and why each other one was refused.

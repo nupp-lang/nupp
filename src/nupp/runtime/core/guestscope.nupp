@@ -279,12 +279,9 @@ export struct Services
     stitched: uint64
     stitchedbytes: uint64
     stitchedcount: uint64
-    -- The opcodes that look for stitched code; the addresses of the
-    -- instructions with a breakpoint, in a mapping of so many bytes close
-    -- unmaps, and how many there are; and 1 while the running call is
-    -- `stopper`'s.
-    stitchentry: uint64
-    stitchjump: uint64
+    -- The addresses of the instructions with a breakpoint, in a mapping of
+    -- so many bytes close unmaps, and how many there are; and 1 while the
+    -- running call is `stopper`'s.
     breakpoints: uint64
     breakpointbytes: uint64
     breakpointcount: uint64

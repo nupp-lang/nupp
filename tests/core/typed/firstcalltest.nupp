@@ -155,6 +155,50 @@ return tostring(sum(1000)) .. " " .. tostring(mean(1000))
     )
 end
 
+-- Each comparison jumps when it holds and when it doesn't, with NaN on either
+-- side, and one whose operands change before the jump keeps its first answer.
+function M.comparisonsJumpAsTheInterpretersDo(): nil
+    local source = [[
+local function integers(a: integer, b: integer): integer
+    local seen: integer = 0
+    if a < b then seen = seen + 1 end
+    if a <= b then seen = seen + 2 end
+    if a == b then seen = seen + 4 end
+    if a ~= b then seen = seen + 8 end
+    if not (a < b) then seen = seen + 16 end
+    if a > b or a == 2 then seen = seen + 32 end
+    local before = a < b
+    a = a + 2
+    if before then seen = seen + 64 end
+    return seen + a
+end
+
+local function floats(a: float64, b: float64): integer
+    local seen: integer = 0
+    if a < b then seen = seen + 1 end
+    if a <= b then seen = seen + 2 end
+    if a == b then seen = seen + 4 end
+    if a ~= b then seen = seen + 8 end
+    if not (a < b) then seen = seen + 16 end
+    if not (a <= b) then seen = seen + 32 end
+    repeat a = a + 1.5 until a >= b or a ~= a or b ~= b
+    if a > b then seen = seen + 64 end
+    return seen
+end
+
+local nan: float64 = 0.0 / 0.0
+local out: {string} = {}
+for a = 1, 3 do
+    out[#out + 1] = tostring(integers(a, 2))
+    out[#out + 1] = tostring(floats(a + 0.5, 2.5))
+end
+out[#out + 1] = tostring(floats(nan, 1.0))
+out[#out + 1] = tostring(floats(1.0, nan))
+return table.concat(out, " ")
+]]
+    same(source, "78 75 58 86 61 120 56 56", 3)
+end
+
 -- The function was entered before the stitcher was installed, so only its back
 -- edges can find it hot.
 function M.aLoopAlreadyRunningGoesOnInStitchedCode(): nil
@@ -219,7 +263,7 @@ local function mix(n: integer): string
     local a: integer = 1
     local b: integer = -7
     local x: float64 = 0.5
-    local narrow: int32 = 3 as int32
+    local narrow: int32 = 3
     local text = "s"
     local trace: {string} = {}
     for i = 1, n do
@@ -230,7 +274,7 @@ local function mix(n: integer): string
             b = b + twice(j)
         end
         if a % 2 == 0 then
-            narrow = narrow + (1 as int32)
+            narrow = narrow + 1
             text = text .. "e"
         else
             x = x - 2.0
@@ -271,18 +315,17 @@ end
 
 -- A function without branches, so it runs its instructions in order.
 local STRAIGHT = [[
-local function straight(a: integer, x: float64): string
-    local b: integer = a * 3 + 1
-    local y: float64 = x / 2.0
-    b = b - 4
-    y = y + 1.5
-    return tostring(b) .. " " .. tostring(y)
+local function straight(a: integer, b: integer): integer
+    local c: integer = a - 4
+    local d: integer = c - b
+    c = d - c
+    return c - a
 end
 
 return straight
 ]]
 
--- What `fn(5, 3.0)` answers, and the instructions it stopped before, with a
+-- What `fn(5, 3)` answers, and the instructions it stopped before, with a
 -- breakpoint at each one it has.
 local function stopping(fn: any): (any, {integer})
     local seen: {integer} = {}
@@ -298,7 +341,7 @@ local function stopping(fn: any): (any, {integer})
     ) do
         count = count + 1
     end
-    local answer = fn(5, 3.0)
+    local answer = fn(5, 3)
     for at = 1, count do
         service.clearBreakpoint(fn, at)
     end
@@ -324,12 +367,12 @@ function M.aBreakpointStopsBeforeEachInstructionInOrder(): nil
         local fn = run(STRAIGHT)
         for _ = 1, 2 do
             local answer, seen = stopping(fn)
-            test.eq(answer, "12 3.0")
+            test.eq(answer, -8)
             for at, index in ipairs(seen) do
                 test.eq(index, at)
             end
             test.eq(service.report().failed, nil)
-            test.eq(fn(5, 3.0), "12 3.0", "with no breakpoint left")
+            test.eq(fn(5, 3), -8, "with no breakpoint left")
         end
     end
     service.stop()

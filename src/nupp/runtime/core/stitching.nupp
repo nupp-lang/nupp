@@ -5,8 +5,8 @@ The first compiled tier at run time (specs/todo/compiler/stencil-tier.md,
 "Stitching and publication"). A program that carries the stitcher
 (nupp.core.stitch.service) installs it here with `install`, which puts two
 handlers of native/corec/stitchhandlers.c in the entry's dispatch table: one
-for a typed function's first instruction, one for a typed jump. The
-interpreter's own handlers stay as they are, so a program without the
+for a typed function's first instruction, one for the jumps that close loops.
+The interpreter's own handlers stay as they are, so a program without the
 stitcher, or without NUPP_CORE_JIT=1, runs nothing of this.
 
 A function's first instruction calls the stitcher, as a loop's back edge
@@ -15,6 +15,10 @@ whose value is kept meanwhile, and the instruction runs again when the call
 returns. Then it takes the code the stitcher made, or marks the function as
 one to interpret. A function already running when the stitcher was installed
 has its back edges counted, and the one that makes it hot stitches it.
+
+Stitched code leaves at a back edge, where the interpreter stops a cancelled
+program, charges a budget and runs finalizers (gueststep). It goes on at the
+loop's header at once when there is nothing of that to do.
 
 The code of a function stays mapped until the entry closes: a function's id
 is never reused and its bytecode never moves (guestloader). Its header says
@@ -40,8 +44,10 @@ const values = require("nupp.runtime.vm.values")
 const context = require("nupp.runtime.core.context")
 const access = require("nupp.runtime.core.frameaccess")
 const catalog = require("nupp.runtime.core.guestcatalog")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
 const compiled = require("nupp.runtime.core.compiledcode")
 const frames = require("nupp.runtime.core.frames")
+const finalizers = require("nupp.runtime.core.guestfinalizers")
 const guestops = require("nupp.runtime.core.guestops")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guestvalues = require("nupp.runtime.core.guestvalues")
@@ -77,6 +83,10 @@ const ANY: uint64 = 2ULL
 const INTERPRETER: uint64 = 256ULL
 
 const OPCODES: uint64 = 256ULL
+
+-- Where a jump has the slot it tests and how far it goes.
+const TESTED: int64 = 1
+const DISPLACEMENT: int64 = 4
 
 -- The most breakpoints a program has at once.
 const BREAKPOINTS: uint64 = 8192ULL
@@ -276,9 +286,49 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     return stitch(ctx, services, frame, pc, state)
 end
 
---- A back edge at `pc` in `frame` to the loop header at `header`: the address
---- of the header's code, or as `enter` answers.
-export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr, header: voidptr): uint64
+-- The opcode of the instruction at `pc`.
+local function opcodeAt(pc: voidptr): uint64
+    return native.word(native.load8(pc, 0))
+end
+
+-- The loop header the instruction at `pc` in `frame` goes back to, or 0 when
+-- it goes on instead.
+local function headerFrom(frame: voidptr, pc: voidptr): uint64
+    local displacement = native.load32(pc, DISPLACEMENT)
+    local opcode = opcodeAt(pc)
+    if displacement >= 0 or opcode ~= opcodes.JMP and opcode ~= opcodes.JMP_IF and opcode ~= opcodes.JMP_IF_NOT then
+        return 0ULL
+    end
+    if opcode ~= opcodes.JMP then
+        local tested = native.load64(
+            native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
+            native.index(native.word(native.load8(pc, TESTED)) * WORD_BYTES)
+        )
+        local isFalse = tested == values.NIL or tested == values.FALSE
+        if isFalse ~= (opcode == opcodes.JMP_IF_NOT) then
+            return 0ULL
+        end
+    end
+
+    return native.address(native.offset(pc, (native.index(native.word(displacement)) + 1) << 4))
+end
+
+-- Whether a back edge has more to do than jump, which is the interpreter's.
+local function busy(ctx: voidptr): boolean
+    return native.load64(ctx, context.STATUS) ~= 0ULL
+        or native.load64(ctx, context.CANCELLED) ~= 0ULL
+        or native.load64(ctx, context.REMAINING) ~= context.UNLIMITED
+        or not finalizers.idle(ctx)
+end
+
+--- The instruction at `pc` in `frame`, a jump that goes back when it is taken:
+--- the address of its loop header's code, or as `enter` answers.
+export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local header = headerFrom(frame, pc)
+    local first = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("code")))
+    if header == 0ULL or opcodeAt(first) ~= opcodes.TYPED_ENTER or busy(ctx) then
+        return INTERPRET
+    end
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local state = stateOf(services, frame)
     if state == 0ULL then
@@ -289,7 +339,7 @@ export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr, header: void
     end
     local held = native.load64(native.pointer(state), 0)
     if usable(held) then
-        return codeAt(frame, header, held)
+        return codeAt(frame, native.pointer(header), held)
     end
     if refused(held) then
         return INTERPRET
@@ -358,9 +408,9 @@ end
 export function site(ctx: voidptr, opcode: uint64): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     if field(services, native.fieldOffset<guestscope.Services>("stitched")) ~= 0ULL then
-        if opcode == field(services, native.fieldOffset<guestscope.Services>("stitchentry")) then
+        if opcode == opcodes.TYPED_ENTER then
             return FIRST_INSTRUCTION
-        elseif opcode == field(services, native.fieldOffset<guestscope.Services>("stitchjump")) then
+        elseif opcode == opcodes.JMP or opcode == opcodes.JMP_IF or opcode == opcodes.JMP_IF_NOT then
             return JUMP
         end
     end
@@ -372,12 +422,24 @@ end
 --- address of the code to go on in, when that frame's function has some
 --- there, or INTERPRET.
 export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    local state = stateOf(native.loadPointer(ctx, context.SERVICE_SCOPE), frame)
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local state = stateOf(services, frame)
     if state == 0ULL then
         return INTERPRET
     end
+    local held = native.load64(native.pointer(state), 0)
+    if usable(held) and field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) == 0ULL then
+        local header = headerFrom(frame, pc)
+        if header ~= 0ULL then
+            if busy(ctx) then
+                return INTERPRET
+            end
 
-    return codeAt(frame, pc, native.load64(native.pointer(state), 0))
+            return codeAt(frame, native.pointer(header), held)
+        end
+    end
+
+    return codeAt(frame, pc, held)
 end
 
 -- Has the entry's dispatch table send opcode `opcode` to `handler`.
@@ -419,9 +481,8 @@ local function callable(value: uint64): boolean
 end
 
 -- Makes `stitcher` the function that stitches, or none for nil: whether this
--- runtime runs what it makes. `entry` and `jump` are the ids of the opcodes a
--- typed function starts with and a typed loop goes back by.
-local function install(ctx: voidptr, stitcher: uint64, entry: uint64, jump: uint64): boolean
+-- runtime runs what it makes.
+local function install(ctx: voidptr, stitcher: uint64): boolean
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     if stitcher == values.NIL then
         native.store64(services, native.fieldOffset<guestscope.Services>("stitcher"), 0ULL)
@@ -439,8 +500,6 @@ local function install(ctx: voidptr, stitcher: uint64, entry: uint64, jump: uint
         native.store64(services, native.fieldOffset<guestscope.Services>("stitchedbytes"), FUNCTIONS * WORD_BYTES)
     end
     native.store64(services, native.fieldOffset<guestscope.Services>("stitcher"), stitcher)
-    native.store64(services, native.fieldOffset<guestscope.Services>("stitchentry"), entry)
-    native.store64(services, native.fieldOffset<guestscope.Services>("stitchjump"), jump)
     redirect(ctx)
 
     return true
@@ -561,12 +620,7 @@ local function reached(ctx: voidptr): uint64
         ctx,
         nowhere,
         nowhere
-    ) + backEdge(
-        ctx,
-        nowhere,
-        nowhere,
-        nowhere
-    ) + resume(ctx, nowhere, nowhere) + stop(ctx, nowhere, nowhere) + site(ctx, 0ULL)
+    ) + backEdge(ctx, nowhere, nowhere) + resume(ctx, nowhere, nowhere) + stop(ctx, nowhere, nowhere) + site(ctx, 0ULL)
 end
 
 --- The stitcher's calls (nupp.runtime.stitchcalls).
@@ -575,7 +629,7 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: u
         return reached(ctx)
     end
     if operation == layouts.STITCH_INSTALL then
-        if install(ctx, a, number(b), number(c)) then
+        if install(ctx, a) then
             return values.TRUE
         end
 

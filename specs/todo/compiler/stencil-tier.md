@@ -223,7 +223,7 @@ reach, and it stays in the interpreter.
 At run time the stitcher is Nupp code the program carries
 (`src/nupp/core/stitch/service.nupp`), which installs itself in the runtime
 (`src/nupp/runtime/core/stitching.nupp`). Installing it puts two handlers in
-the entry's dispatch table, one for `ENTER` and one for `JMP`. The
+the entry's dispatch table, one for `ENTER` and one for jumps. The
 interpreter's own handlers don't change, so a program without the stitcher
 pays nothing for it.
 

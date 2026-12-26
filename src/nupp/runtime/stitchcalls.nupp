@@ -5,10 +5,9 @@ module nupp.runtime.stitchcalls
 --- is the core's own library call, and requiring this module loads nothing.
 local record stitchcalls
     --- Makes `stitch` the function the runtime calls the first time it enters
-    --- a typed function, or none for nil. `enter` and `jump` are the ids of
-    --- the opcodes `ENTER` and `JMP`. Answers false, and changes nothing,
+    --- a typed function, or none for nil. Answers false, and changes nothing,
     --- where the runtime runs no stitched code.
-    install: function(stitch: (function(): any)?, enter: integer, jump: integer): boolean
+    install: function(stitch: (function(): any)?): boolean
 
     --- What the function being stitched has: 0 asks for the address of its
     --- first instruction, 1 for how many it has, 2 for its frame's value
