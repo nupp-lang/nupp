@@ -26,8 +26,8 @@ export type Entry = {
 const OBJECT_PARAMETERS_SHIFT = 51
 const OBJECT_PARAMETERS = 13
 
---- Whether `g` lands its calls' errors, which keeps its records tables
---- (nupp.runtime.core.objectadmission).
+--- Whether `g` lands its calls' errors, and so goes on after an instruction that failed
+--- (nupp.runtime.core.guestlanding).
 export function landsErrors(g: any): boolean
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do

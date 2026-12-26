@@ -16,9 +16,6 @@ local M = {}
 -- Where a typed signature flags the value parameters that are objects.
 const FLAGS = 51
 
--- The word of a function's record that says errors land in it (guestcatalog.Function).
-const LANDS = 14
-
 -- Two records and functions that take them, which `body` calls.
 local function lending(body: string): string
     return [[
@@ -454,11 +451,8 @@ function M.alteredObjectParametersAreRefused(): nil
     local taking, lenders = 0, 0
     for _, fn in ipairs(functions) do
         local code: integer, rows: integer = fn.code, fn.typed
-        local record: integer = fn.record
-        local lands = record + LANDS * 8
         if word(chunk, code + 8) >> FLAGS == 1 then
             taking = taking + 1
-            refusedChunk(chunk, name, lands, "\1", "an object where errors land")
             local top = chunk:byte(code + 15)
             refusedChunk(chunk, name, code + 14, string.char(top & 7), "an object its signature leaves out")
             refusedChunk(chunk, name, code + 14, string.char(top | 16), "an object past its parameters")
@@ -484,7 +478,6 @@ function M.alteredObjectParametersAreRefused(): nil
             local at = code + pc * 16
             if chunk:byte(at + 1) == ids["NEW.FRAME"] then
                 lenders = lenders + 1
-                refusedChunk(chunk, name, lands, "\1", "a call whose failure leaves no object")
                 refusedChunk(chunk, name, at + 3, "\3", "a larger object than the callee takes")
             end
         end

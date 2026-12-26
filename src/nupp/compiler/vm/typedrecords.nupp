@@ -258,18 +258,19 @@ end
 
 --- What tracing an object through graph `g` reads of it: each value's block and
 --- operation, the string each string constant's value holds, the library id of
---- `setmetatable`, and `immediates`, how many leading operands of each operation
---- are not values.
+--- `setmetatable`, `immediates`, how many leading operands of each operation are not
+--- values, and whether the graph lands errors.
 export record Reader
     g: any
     where: {[integer]: {integer}}
     names: {[integer]: string}
     setmetatable: integer
     immediates: {[string]: integer}
+    lands: boolean
 end
 
 --- Reads graph `g` for tracing.
-export function reader(g: any, immediates: {[string]: integer}): Reader
+export function reader(g: any, immediates: {[string]: integer}, lands: boolean): Reader
     local names: {[integer]: string} = {}
     local where: {[integer]: {integer}} = {}
     for _, block in ipairs(g.blocks) do
@@ -292,7 +293,8 @@ export function reader(g: any, immediates: {[string]: integer}): Reader
         where = where,
         names = names,
         setmetatable = corelibrary.id("SETMETATABLE"),
-        immediates = immediates
+        immediates = immediates,
+        lands = lands
     )
 end
 
@@ -436,6 +438,11 @@ local function built(read: Reader, value: integer, made: constructionsites.Const
     if object == nil or start == nil or start.op[site[2]] ~= "NewTable" then
         return nil
     end
+    -- With no field to write, a check for a landed error could follow the `NEW`, which
+    -- `load` refuses (nupp.runtime.core.objectadmission).
+    if read.lands and object.refs + object.raws == 0 then
+        return nil
+    end
     local held = aliasesOf(read.g, value)
     if held == nil then
         return nil
@@ -546,7 +553,8 @@ local function objectsOf(
         end
     end
     for block in pairs(taken) do
-        local answer = assert(callees[block]).result
+        -- A call an error landed at answers nil, which no object slot may hold.
+        local answer = not read.lands and assert(callees[block]).result or nil
         local traced = answer ~= nil and answered(read, block, answer as Object, uses) or nil
         if traced ~= nil then
             out.answers[block] = traced

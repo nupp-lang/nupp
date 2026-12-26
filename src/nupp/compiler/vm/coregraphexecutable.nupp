@@ -444,6 +444,33 @@ local function typedRegisters(g: any, class: {[integer]: string}): Registers?
     return out
 end
 
+-- The slots of graph `g`'s values (`assignSlots`), whose plans of typed objects are
+-- `bodies`. An error that `lands` leaves a slot what it held before the instruction
+-- that failed, so there no value that may be a typed object shares one with a value
+-- that can't (nupp.runtime.core.objectadmission).
+local function objectSlots(g: any, bodies: {typedrecords.Plan}, lands: boolean): (any, integer)
+    local objects: {[integer]: boolean} = {}
+    for _, each in ipairs(bodies) do
+        for value in pairs(each.held) do
+            objects[value] = true
+        end
+    end
+    if not lands or next(objects) == nil then
+        return assignSlots(g)
+    end
+    local slotOf, count = assignSlots(g, function(value: integer): boolean
+        return value > g.nparams and not objects[value]
+    end)
+    local own, used = assignSlots(g, function(value: integer): boolean
+        return value > g.nparams and objects[value] == true
+    end)
+    for value, slot in pairs(own as {[integer]: integer}) do
+        slotOf[value] = count + slot
+    end
+
+    return slotOf, count + used
+end
+
 -- Where a call puts an object result, by the class its caller holds it in, as
 -- `CALLT` names it (nupp.runtime.core.frames.RESULT_HEAP and on).
 const DESTINATIONS: {[string]: integer} = {gc = 0, frame = 1, region = 2, result = 3}
@@ -631,7 +658,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
     need(g.nparams <= 63, "fixed parameter capacity")
     local valueBase = (g.nparams as integer) + 2
-    local slotOf, slotCount = assignSlots(g)
+    local slotOf, slotCount = objectSlots(g, bodies, lands or checks)
     -- The frame's private object range sits below call scratch, so the
     -- ordinary call ABI and its top-of-window metamethod slots still agree.
     local objectBase = valueBase + slotCount
@@ -664,16 +691,6 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             g.name
         ) .. " in " .. tostring(g.path) .. " needs " .. tostring(highest)
     )
-    -- `load` refuses typed objects where errors land (objectadmission).
-    if typedValues and (lands or checks) then
-        need(not takesObjects, "a function that lands errors takes no typed object")
-        typedPlan = typedrecords.none()
-        bodies = {typedPlan}
-        typedValues = next(typedClass) ~= nil
-        if not typedValues then
-            intCount, floatCount = 0, 0
-        end
-    end
     -- A frame array's table is a table, whatever else might build it.
     -- The callers of a function that gives or takes objects, and what it calls with
     -- them, count on its plan, so there the array gives way.
@@ -1770,9 +1787,9 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 wraps = checkedkinds.wrapsOf(g),
                 classes = classes,
                 entries = entries,
-                read = typedrecords.reader(g, immediateOperands),
+                read = typedrecords.reader(g, immediateOperands, typedentries.landsErrors(g)),
                 callees = {},
-                objects = fits and not typedentries.landsErrors(g)
+                objects = fits
             }
             local entry = typedentries.entryOf(
                 g,
