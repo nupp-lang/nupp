@@ -261,11 +261,11 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
             local declaration, isAnnotation, deprecated, exported = annotatedDeclaration(stat)
             if stat.kind == "exportStmt" and stat.published then
                 local parts: {string} = {}
-                for index, token in ipairs(stat.publishedPath) do
+                for index, token in ipairs(stat.publishedPath or {}) do
                     parts[index] = token.text
                 end
                 local source = table.concat(parts, ".")
-                for _, name in ipairs(stat.publishedNames) do
+                for _, name in ipairs(stat.publishedNames or {}) do
                     produced.declarations[
                         #produced.declarations + 1
                     ] = {

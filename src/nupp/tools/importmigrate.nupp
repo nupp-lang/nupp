@@ -39,9 +39,9 @@ local function parentOf(path: string): string?
     return path:match("^(.*)%.[^.]+$")
 end
 
--- The literal path `node` requires, `false` when it chooses one while running, and
--- nil when it is no call of the global `require`.
-local function required(node: any): string | false | nil
+-- The literal path `node` requires, and whether it calls the global `require` at
+-- all: a call with no path chooses one while running.
+local function required(node: any): (string?, boolean)
     if node == nil
         or node.kind ~= "call"
         or node.obj.kind ~= "name"
@@ -49,14 +49,14 @@ local function required(node: any): string | false | nil
         or node.obj.token.missing
         or node.obj.token.definition and node.obj.token.definition.lexical
     then
-        return nil
+        return nil, false
     end
     local argument = node.args and node.args.exprs and #node.args.exprs == 1 and node.args.exprs[1]
     if argument and argument.kind == "string" then
-        return argument.token.text:match("^[\"']([%w_.]+)[\"']$") or false
+        return (argument.token.text as string):match("^[\"']([%w_.]+)[\"']$"), true
     end
 
-    return false
+    return nil, true
 end
 
 --- Plans the rewrite of one Nupp file.
@@ -94,9 +94,20 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     local types: {[string]: {[string]: boolean}} = {}
     local taken: {[string]: boolean} = {}
 
+    local function typesOf(module: string): {[string]: boolean}
+        local found = types[module]
+        if found then
+            return found
+        end
+        local made: {[string]: boolean} = {}
+        types[module] = made
+
+        return made
+    end
+
     local function bind(token: Token, module: string, member: string?, typeOnly: boolean): nil
         local exports = member and env.resolveModuleExports(env, module) or nil
-        local isType = typeOnly or exports ~= nil and exports.types ~= nil and exports.types[member as string] ~= nil
+        local isType = typeOnly or exports ~= nil and exports.types ~= nil and exports.types[member] ~= nil
         bindings[#bindings + 1] = {path = module, member = member, isType = isType, token = token}
         if token.definition then
             ours[token.definition] = true
@@ -118,8 +129,7 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
             end
             local module = table.concat(parts, ".")
             for _, entry in ipairs(stat.pattern or {}) do
-                types[module] = types[module] or {}
-                types[module][entry.sourceName.text] = true
+                typesOf(module)[entry.sourceName.text] = true
                 taken[entry.sourceName.text] = true
             end
             if not stat.pattern then
@@ -174,9 +184,10 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         if node.kind == "exportStmt" and node.published then
             return
         end
-        local module = required(node)
-        if module == false then
+        local module, called = required(node)
+        if called and not module then
             leave(node.obj.token, "the module is chosen while the program runs, which no import can say")
+            return
         elseif module then
             local statement = parent ~= nil and parent.kind == "callStmt"
             if statement then
@@ -225,8 +236,9 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
 
     -- What the file writes for `module`, importing it or its parent when it must.
     local function spell(module: string): string?
-        if modules[module] then
-            return modules[module]
+        local known = modules[module]
+        if known then
+            return known
         end
         local name = lastPart(module)
         if not taken[name] then
@@ -239,8 +251,9 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
         if not parent then
             return nil
         end
-        if modules[parent] then
-            return modules[parent] .. "." .. name
+        local bound = modules[parent]
+        if bound then
+            return bound .. "." .. name
         end
         local outer = lastPart(parent)
         if taken[outer] then
@@ -265,22 +278,27 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     for _, binding in ipairs(bindings) do
         local text: string? = nil
         local member = binding.member
-        if member and binding.isType and (types[binding.path] and types[binding.path][member] or not taken[member]) then
-            if not (types[binding.path] and types[binding.path][member]) then
-                types[binding.path] = types[binding.path] or {}
-                types[binding.path][member] = true
+        local imported = typesOf(binding.path)
+        if member and binding.isType and (imported[member] or not taken[member]) then
+            if not imported[member] then
+                imported[member] = true
                 taken[member] = true
-                if not introducedTypes[binding.path] then
-                    introducedTypes[binding.path] = {}
+                local names = introducedTypes[binding.path]
+                if not names then
+                    names = {}
+                    introducedTypes[binding.path] = names
                     typeOrder[#typeOrder + 1] = binding.path
                 end
-                local names = introducedTypes[binding.path]
                 names[#names + 1] = member
             end
             text = member
         else
             local module = spell(binding.path)
-            text = module and (member and module .. "." .. member or module)
+            if module and member then
+                text = module .. "." .. member
+            else
+                text = module
+            end
         end
         if not text then
             leave(
@@ -358,14 +376,15 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
             local kind, text, offset = lexer.triviaFields(token, index)
             if kind == "comment" and text:sub(1, 3) == "---" then
                 local tag, name = text:match("^(%-%-%-%s*@raises%s+)([%a_][%w_]*)")
-                if name and renamed[name] then
-                    replace(offset + #tag, offset + #tag + #name - 1, renamed[name])
+                local spelled = name and renamed[name]
+                if tag and name and spelled then
+                    replace(offset + #tag, offset + #tag + #name - 1, spelled)
                 end
             end
         end
     end
     for _, module in ipairs(typeOrder) do
-        local names = introducedTypes[module]
+        local names = introducedTypes[module] or {}
         table.sort(names)
         lines[#lines + 1] = "import " .. module .. ".{" .. table.concat(names, ", ") .. "}"
     end

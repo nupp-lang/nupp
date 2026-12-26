@@ -181,7 +181,6 @@ export function settle(c: state.Checker, stat: any): boolean
         local entry = c.scope.vars[name.text]
         if entry then
             entry.requiredModule = path
-            entry.namespaceOnly = true
         end
         return true
     end

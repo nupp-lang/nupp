@@ -3407,12 +3407,17 @@ export function parse(source: string, filename: string?): ParseResult
     --- require("a.internal.b").y` it runs as; the checker drops the ones that are
     --- types alone.
     local function parsePublish(): Node
-        local n = cst.ExportStmt(published = {}, publishedNames = {}, kind = "exportStmt")
+        local n = cst.ExportStmt(kind = "exportStmt")
         n.keyword = add(n, advance())
         n.keyword.contextualOp = true
         local first = add(n, expectName("after 'export'"))
         local parts = {first.text}
-        n.publishedPath = {first}
+        local segments: {Token} = {first}
+        local names: {Token} = {}
+        local published: {cst.ExportStmt} = {}
+        n.publishedPath = segments
+        n.publishedNames = names
+        n.published = published
         while cur().kind == "." do
             add(n, advance())
             if cur().kind == "{" then
@@ -3420,14 +3425,14 @@ export function parse(source: string, filename: string?): ParseResult
             end
             local segment = add(n, expectName("after '.' in an export"))
             parts[#parts + 1] = segment.text
-            n.publishedPath[#n.publishedPath + 1] = segment
+            segments[#segments + 1] = segment
         end
         add(n, expect("{", "to open the names an export publishes"))
         if cur().kind == "}" then
             errAt(cur(), "an export's braces need at least one name", "NUPP1002")
         end
         while cur().kind ~= "}" do
-            n.publishedNames[#n.publishedNames + 1] = add(n, expectName("in an export's braces"))
+            names[#names + 1] = add(n, expectName("in an export's braces"))
             if cur().kind ~= "," then
                 break
             end
@@ -3435,7 +3440,7 @@ export function parse(source: string, filename: string?): ParseResult
         end
         add(n, expect("}", "to close an export"))
         local path = table.concat(parts, ".")
-        for index, name in ipairs(n.publishedNames) do
+        for index, name in ipairs(names) do
             local member = cst.DotIndex(kind = "dotIndex")
             member.obj = add(member, impliedRequire(path, first))
             add(member, implied(".", ".", name))
@@ -3448,7 +3453,7 @@ export function parse(source: string, filename: string?): ParseResult
             local exported = cst.ExportStmt(kind = "exportStmt")
             exported.keyword = add(exported, implied("name", "export", name))
             exported.stat = add(exported, bound)
-            n.published[index] = exported
+            published[index] = exported
             table.insert(n, 1 + index, exported)
         end
 

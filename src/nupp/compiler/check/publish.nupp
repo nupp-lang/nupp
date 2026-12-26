@@ -276,7 +276,7 @@ export function publish(c: state.Checker, wrapper: any, publishValue: function(a
             local before = c.scope.vars[text]
             c.scope.vars[text] = nil
             publishValue(single)
-            c.scope.vars[text] = before
+            c.scope.vars[text] = before as state.Binding
             if exports.valueDefs and exports.valueDefs[text] then
                 c.moduleExports.valueDefs[text] = exports.valueDefs[text]
                 c.moduleFieldDefs[text] = exports.valueDefs[text]

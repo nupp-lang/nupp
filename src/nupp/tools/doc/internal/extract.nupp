@@ -2262,7 +2262,7 @@ end
 
 -- What `export a.b.{X, y}` publishes: an alias of each declaration, which the
 -- declaration's own documentation is then shown under.
-local function publishedItems(stat: any, moduleName: string, items: {any}): nil
+local function publishedItems(stat: any, publisher: string, items: {any}): nil
     local parts = {}
     for _, part in ipairs(stat.publishedPath) do
         parts[#parts + 1] = part.text
@@ -2278,7 +2278,7 @@ local function publishedItems(stat: any, moduleName: string, items: {any}): nil
             signature = "const " .. name.text .. " = " .. value,
             aliasSource = value,
             doc = parseDoc({}),
-            path = moduleName .. "." .. name.text,
+            path = publisher .. "." .. name.text,
             line = name.line,
             members = {},
             params = {},

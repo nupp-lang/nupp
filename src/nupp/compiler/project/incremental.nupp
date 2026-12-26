@@ -66,7 +66,10 @@ export type Header = {
     moduleLocal: string?,
 
     declarations: {Decl},
-    dependencies: {string}
+    dependencies: {string},
+
+    --- The dependencies the module loads as it initializes.
+    loads: {string}
 }
 
 --- The result of checking a module.

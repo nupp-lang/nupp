@@ -402,11 +402,11 @@ export function plan(
 
     local edits: {any} = {}
     if #declarations > 0 then
-        local insertion, afterModule = insertionPoint(view, source, tokens, root)
-        if not insertion then
+        local at, afterModule = insertionPoint(view, source, tokens, root)
+        if not at then
             return nil
         end
-        edits[1] = insertionEdit(source, insertion, afterModule, declarations)
+        edits[1] = insertionEdit(source, at, afterModule, declarations)
     end
     for _, use in ipairs(uses) do
         edits[#edits + 1] = {offset = use.first, length = use.last - use.first + 1, newText = use.text}
