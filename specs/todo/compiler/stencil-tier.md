@@ -232,12 +232,14 @@ counted, and past the threshold it is stitched and goes on at the header's
 flushed entry with the frame as it is. Each function's state is a word in a
 table by its id: a count, its code's address, or that it stays interpreted.
 
-An instruction with no stencil, such as an untyped one, is stitched as
+An instruction with no stencil, such as an untyped call, is stitched as
 `LEAVE`, which stores the instruction's address and leaves for the
 interpreter. The interpreter runs it, and execution goes on in stitched code
-at the next loop header or function entered. Calls and returns leave the same
-way, and go on at once in the code of the function they reach. Tier 2 deopt
-lands on a flushed entry too, once optimizing-tier builds it.
+at the next loop header or function entered. An untyped instruction that means
+what a typed one does, such as a copy, a forward jump or an index, is stitched
+as the typed one instead. Calls and returns leave the same way as `LEAVE`, and
+go on at once in the code of the function they reach. Tier 2 deopt lands on a
+flushed entry too, once optimizing-tier builds it.
 
 Calls from a stencil into the runtime, for allocation slow paths, failure and
 the dynamic edge, reach what `native/corec/stencilcalls.c` names. Every
