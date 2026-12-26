@@ -10,7 +10,7 @@ another type's `close`, and `file:close()` doesn't say which one it calls.
 
 ```text
 $ nupp grep File.close
-src/app/file.nupp:14    function close(takes self): nil
+src/app/file.nupp:14    function File.close(takes self): nil
 
 src/app/load.nupp:31    file:close()
 src/app/save.nupp:58    file:close()
@@ -37,7 +37,12 @@ src/app/pool.nupp:22    item:close()    Closeable.close
   prints its JSON Schema.
 - R7. A file with errors is still searched, and the output names each file
   whose uses may be incomplete.
-- R8. The search is one function that returns data. The command, the
+- R8. Finding definitions, `*` patterns, `--show` and `--outline` read only
+  the parsed source and never wait for a check. A search that also wants
+  uses prints the definition at once and each use as it is found.
+- R9. `--outline` prints a type's fields and the signature of each of its
+  functions, or a module's exports, and marks an interface's defaults.
+- R10. The search is one function that returns data. The command, the
   language server and a later MCP tool all call it.
 
 ## Design
@@ -55,6 +60,9 @@ up on a small file:
 
 `nupp grep` uses the same index and fixes the first gap in it, so
 `nupp lsp symbols` and the editor's symbol search gain those names too.
+Methods inside a block stay valid until
+[methods move outside it](../../language/methods.md), and the index lists
+both forms.
 
 ### Names
 
@@ -102,26 +110,50 @@ The search covers the project's own sources, tests included. `--deps` adds
 the standard library and the packages the project uses, and a definition
 there is always found, since that is where a name often leads.
 
-The first search has to check the project. On this repository, a first
-`nupp lsp symbols` with nothing cached took 2 minutes 39 seconds, most of it
-checking. Later ones reuse the cached checks. The uses in each module are
-stored with its check, so a search after an edit checks only what the edit
-reached. A name's definition can be found from the parsed headers alone, so
-it prints first, while the uses are still being collected.
+Only uses need types, so only they need a check. Everything else comes from
+parsed source:
+
+- A definition is looked up in the headers a check or an earlier search
+  stored for each unchanged file.
+- With nothing stored, the search first drops every file whose text doesn't
+  contain the name, then parses the rest.
+
+The parser reads about 1.7 MB a second on one core of an M1, over five large
+files. This repository has 29 MB of `.nupp` source, so parsing all of it
+would take about 17 seconds. `catalogModule` appears in 2 of its 2,527
+files, and `close`, one of the most common names, in 631.
+
+The targets on this repository, on that machine, are recorded and block
+nothing:
+
+| Search | Target |
+| --- | --- |
+| Definition, `--show` or `--outline`, headers stored | Under 1 second |
+| The same with nothing stored, for a name in few files | Under 2 seconds |
+| The same with nothing stored, for `close` | Under 5 seconds |
+
+Uses are slower the first time. A first `nupp lsp symbols` with nothing
+stored took 2 minutes 39 seconds here, nearly all of it checking. The search
+checks the files that contain the name first, so uses start to appear
+before the rest is done. The uses in each module are stored with its check,
+so a later search checks only what an edit reached.
+
+`--json` prints one document when the search ends. `--json-lines` prints
+each result as it is found, for a caller that doesn't want to wait.
 
 ### MCP
 
 The built-in MCP server isn't specified yet. When it is, its search tool
-calls the function R8 names and returns the `--json` form. Nothing here
+calls the function R10 names and returns the `--json` form. Nothing here
 depends on it.
 
 <!-- task-graph -->
 ```mermaid
 graph TD
   subgraph phase_grep_command["grep-command Search by name"]
-    grep_index["grep-index List every declaration by its qualified name (R2)"]
-    grep_uses["grep-uses Find uses, with calls through interfaces apart (R1, R3, R7, R8)"]
-    grep_cli["grep-cli Add the command (R4, R5, R6)"]
+    grep_index["grep-index List every declaration from parsed source (R2, R4, R8, R9)"]
+    grep_uses["grep-uses Find uses, with calls through interfaces apart (R1, R3, R7, R8, R10)"]
+    grep_cli["grep-cli Add the command (R4, R5, R6, R9)"]
     grep_warm["grep-warm Keep uses with each module's check"]
   end
   grep_index --> grep_uses
@@ -133,23 +165,27 @@ graph TD
 ## Tasks
 
 - [ ] `grep-command` Search by name (**PHASE**)
-  - [ ] `grep-index` List every declaration by its qualified name (R2)
+  - [ ] `grep-index` List every declaration from parsed source (R2, R4, R8, R9)
     - Methods inside a block, static functions, fields, local types and
       re-exported names are each found by bare and qualified name, in
       in-process tests.
     - `nupp lsp symbols` lists the methods and local records it omits today.
-  - [ ] `grep-uses` Find uses, with calls through interfaces apart (R1, R3, R7, R8)
+    - An in-process test shows that a definition, a pattern and an outline
+      check no module, and the time of each search in the design's table is
+      recorded.
+  - [ ] `grep-uses` Find uses, with calls through interfaces apart (R1, R3, R7, R8, R10)
     - One function takes a name and returns definitions and uses as data,
       each use with its relation, in in-process tests that cover a direct
       call, a function passed as a value, a call through an interface, a
       call on `any` and a use through a re-export.
     - Two types with a method of the same name never share uses.
+    - The definition arrives before any module is checked.
     - A project with one broken file returns the other files' uses and names
       the broken one.
-  - [ ] `grep-cli` Add the command (R4, R5, R6)
+  - [ ] `grep-cli` Add the command (R4, R5, R6, R9)
     - Door: one-way: `nupp grep` and its JSON form are public.
-    - Exact names, `*` patterns, `--show`, `--callers`, `--deps`, `--any`,
-      `--json` and `--schema` work as the design says, and a name with no
+    - Exact names, `*` patterns, `--show`, `--outline`, `--callers`,
+      `--deps`, `--any`, `--json`, `--json-lines` and `--schema` work as the design says, and a name with no
       match exits with status 1.
     - The CLI reference documents the command, and `AGENTS.md` names it for
       finding a definition and its callers.
