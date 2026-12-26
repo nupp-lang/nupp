@@ -224,7 +224,18 @@ end
 --- @param store what to restore from
 export function install(c: state.Checker, store: Store): Ops
     local result = c.result
-    local outline = outlineMod.of(result, store.settings, store.digest, store.seen)
+    local split: outlineMod.Outline? = nil
+
+    -- The file's functions, worked out at the first one the walk reaches and not
+    -- sooner. Splitting the file looks at the modules it requires, and one that
+    -- requires this file back is checked against what this file has declared by then.
+    local function outlined(): outlineMod.Outline
+        local known = split or outlineMod.of(result, store.settings, store.digest, store.seen)
+        split = known
+
+        return known
+    end
+
     local restored: {[Unit]: Record} = {}
     -- What the walk of each function left to record, or false for one that cannot be.
     local walked: {[Unit]: any} = {}
@@ -414,8 +425,8 @@ export function install(c: state.Checker, store: Store): Ops
     end
 
     function ops.body(body: any, selfType: any, walk: function(body: any, selfType: any): any): any
-        local unit = outline.byBody[body]
-        if unit == nil or c.scope ~= c.rootScope or walked[unit] ~= nil or restored[unit] ~= nil then
+        local unit = c.scope == c.rootScope and outlined().byBody[body] or nil
+        if unit == nil or walked[unit] ~= nil or restored[unit] ~= nil then
             return walk(body, selfType)
         end
         local record = store.previous[unit.name]
@@ -431,10 +442,10 @@ export function install(c: state.Checker, store: Store): Ops
         if offset == nil then
             return nil
         end
-        local low: integer, high: integer = 1, #outline.units
+        local low: integer, high: integer = 1, #outlined().units
         while low <= high do
             local middle = (low + high) // 2
-            local unit = outline.units[middle]
+            local unit = outlined().units[middle]
             if offset < unit.from then
                 high = middle - 1
             elseif offset >= unit.to then
@@ -474,7 +485,7 @@ export function install(c: state.Checker, store: Store): Ops
         local ordinals: {[string]: integer} = {}
         local replaced: {any} = {}
         for _, info in ipairs(functions) do
-            local unit = info.body and outline.byBody[info.body] or nil
+            local unit = info.body and outlined().byBody[info.body] or nil
             local key: string
             if unit then
                 key = unit.name
@@ -643,7 +654,7 @@ export function install(c: state.Checker, store: Store): Ops
         local otherRests = store.digest(table.concat(others, "\0"))
         local named: {[string]: Unit} = {}
         local shapes: {[string]: string} = {}
-        for _, unit in ipairs(outline.units) do
+        for _, unit in ipairs(outlined().units) do
             named[unit.name] = unit
             local record: any = restored[unit] or walked[unit]
             shapes[unit.name] = record and record.shape or store.digest(
@@ -710,7 +721,7 @@ export function install(c: state.Checker, store: Store): Ops
         local stale: {[string]: boolean} = {}
         local walkedNames: {string}, restoredNames: {string} = {}, {}
         local signatures: integer, moved: integer = 0, 0
-        for _, unit in ipairs(outline.units) do
+        for _, unit in ipairs(outlined().units) do
             local record = restored[unit]
             local before = store.previous[unit.name]
             local flags: {string} = {rests[unit.name] or ""}
