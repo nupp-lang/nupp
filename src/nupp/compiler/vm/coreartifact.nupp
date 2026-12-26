@@ -48,6 +48,7 @@ export const constants = {
     IDENTITY_WORDS = 2,
     LINE_TRAILER = 3,
     MAGIC = 0x0001007070754E1B,
+    COMPILE_TIME_MAGIC = 0x0101007070754E1B,
     RELOCATE_FUNCTION = 1,
     RELOCATE_MODULE = 2,
     RELOCATION_SHIFT = 48,
@@ -739,7 +740,8 @@ end
 -- relocations; then the artifact, whose dispatch table the running
 -- program's stands in for; then a word per relocation, each its kind over
 -- the artifact offset of an instruction's function operand, in order.
-export function chunk(code: any): string
+-- A `compileTime` chunk is marked as no part of the program that loads it.
+export function chunk(code: any, compileTime: boolean?): string
     local dispatch: {integer} = {}
     for index = 1, HANDLERS do
         dispatch[index] = 0
@@ -760,5 +762,7 @@ export function chunk(code: any): string
     end
     local bytes = packed.bytes as string
 
-    return wordbytes(constants.MAGIC) .. wordbytes(#bytes) .. wordbytes(#words) .. bytes .. table.concat(words)
+    local magic = compileTime and constants.COMPILE_TIME_MAGIC or constants.MAGIC
+
+    return wordbytes(magic) .. wordbytes(#bytes) .. wordbytes(#words) .. bytes .. table.concat(words)
 end

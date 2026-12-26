@@ -48,6 +48,7 @@ const tables = require("nupp.runtime.core.coretables")
 const strings = require("nupp.runtime.core.corestrings")
 const storage = require("nupp.runtime.core.corestorage")
 const guestsnapshot = require("nupp.runtime.core.guestsnapshot")
+const loader = require("nupp.runtime.core.guestloader")
 const snapshotstorage = require("nupp.runtime.core.guestsnapshotstorage")
 const scratch = require("nupp.runtime.core.snapshotscratch")
 
@@ -819,12 +820,13 @@ local function writeCallable(ctx: voidptr, e: voidptr, value: uint64): uint64
         return ASK
     end
     local id = target - 1ULL
-    if not catalog.closureLayout(native.loadPointer(ctx, context.CATALOG), id, length - 1ULL, false) then
+    local c = native.loadPointer(ctx, context.CATALOG)
+    if not catalog.closureLayout(c, id, length - 1ULL, false) or loader.compileTime(c, id) then
         return ASK
     end
     needCode(e)
     putByte(e, KIND_CLOSURE)
-    putWord(e, id)
+    putWord(e, loader.savedId(c, id))
     putWord(e, length - 1ULL)
     local index: uint64 = 1ULL
     while index < length do

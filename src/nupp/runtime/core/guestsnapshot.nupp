@@ -7,6 +7,7 @@ const context = require("nupp.runtime.core.context")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const ops = require("nupp.runtime.core.guestops")
 const scope = require("nupp.runtime.core.guestscope")
+const loader = require("nupp.runtime.core.guestloader")
 const hash = require("nupp.runtime.core.guesthash")
 const reload = require("nupp.runtime.core.guestreload")
 const tables = require("nupp.runtime.core.coretables")
@@ -97,15 +98,15 @@ local function remember(c: voidptr, known: voidptr): nil
     native.store64(known, native.fieldOffset<scratch.Identity>("known"), 1ULL)
 end
 
--- Code includes the immutable original catalog and every admitted chunk,
--- in installation order, irrespective of virtual addresses.
+-- Code includes the immutable original catalog and every admitted chunk but
+-- compile-time code, in installation order, irrespective of virtual addresses.
 local function computeIdentity(ctx: voidptr, c: voidptr): uint64
     local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
     local bytes = native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
     if native.load64(
         c,
         native.fieldOffset<catalog.Catalog>("count")
-    ) == native.load64(data, native.fieldOffset<catalog.Descriptor>("ownerCount")) then
+    ) - loader.compileTimeCount(c) == native.load64(data, native.fieldOffset<catalog.Descriptor>("ownerCount")) then
         return hash.sha256Bytes(ctx, data, bytes)
     end
     local chunks = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
@@ -156,6 +157,7 @@ export function reloadRecipe(ctx: voidptr): uint64
     return values.TAG_OBJ | made
 end
 
+-- The number closure `value`'s function is saved by, or the cells' own.
 export function functionId(ctx: voidptr, value: uint64): uint64
     local kind = guestvalues.objkind(value)
     if kind ~= heap.KIND_CLOSURE and kind ~= heap.KIND_CELL then
@@ -182,7 +184,7 @@ export function functionId(ctx: voidptr, value: uint64): uint64
         error("snapshot: closure is not in the loaded program")
     end
 
-    return values.TAG_INTEGER | id
+    return values.TAG_INTEGER | loader.savedId(native.loadPointer(ctx, context.CATALOG), id)
 end
 
 export function capture(value: uint64, key: uint64): uint64
@@ -217,14 +219,19 @@ export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
     if id == ((0ULL - snapshotobjects.SET) & values.PAYLOAD) then
         return guesttables.newSet(ctx, size)
     end
-    local kind, marker, length = heap.KIND_CLOSURE, id + 1ULL, count + 1ULL
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local kind, marker, length = heap.KIND_CLOSURE, 0ULL, count + 1ULL
     if target == (values.TAG_INTEGER | values.PAYLOAD) then
         if count ~= 1ULL then
             error("snapshot: invalid cell size")
         end
         kind, marker, length = heap.KIND_CELL, 1ULL, 1ULL
-    elseif not catalog.closureLayout(native.loadPointer(ctx, context.CATALOG), id, count, false) then
-        error("snapshot: invalid closure target or captures")
+    else
+        local restored = loader.restoredId(c, id)
+        if not catalog.closureLayout(c, restored, count, false) then
+            error("snapshot: invalid closure target or captures")
+        end
+        marker = restored + 1ULL
     end
     local header = scope.allocate(ctx, kind, length)
     native.store32(native.pointer(header), native.fieldOffset<heap.Header>("aux"), native.index(marker))

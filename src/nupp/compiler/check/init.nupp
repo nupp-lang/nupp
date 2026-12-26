@@ -1302,19 +1302,6 @@ export function check(
     c.nogc = nogcMod.install(c)
     c.falseDefault = falsedefault.install(c)
     c.inlining = inliningMod.install(c)
-    c.storedEvaluation = function(key: string): (any, any)
-        local store = c.env and c.env.openTypeFunctionStore and c.env.openTypeFunctionStore(c.env) or nil
-        if store == nil then
-            return nil, nil
-        end
-        local found = store.get(key)
-        if found == nil and c.env.refillTypeFunctionStore ~= nil then
-            store = c.env.refillTypeFunctionStore() or store
-            found = store.get(key)
-        end
-
-        return store, found
-    end
     c.typeFunctionEvaluator = function(helper, arguments, helpers)
         local program = comptime.sealTypeFunction(
             helper,
@@ -1384,7 +1371,8 @@ export function check(
         if cached then
             return cached.result, cached.failure
         end
-        local persistent, persisted = c.storedEvaluation(key)
+        local persistent = c.env and c.env.openTypeFunctionStore and c.env.openTypeFunctionStore(c.env) or nil
+        local persisted = persistent and persistent.get(key) or nil
         if persisted then
             local persistedType = typeblueprint.validate(persisted, permitted)
             if persistedType then

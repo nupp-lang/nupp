@@ -1049,10 +1049,6 @@ export record Checker
     --- pure resolver independent of the evaluator and reflection module graph.
     typeFunctionEvaluator: (function(any, {any}, any): (any, any))?
 
-    --- The project's store of what compile-time code worked out, or nil without
-    --- one, and what it holds for a key.
-    storedEvaluation: function(key: string): (any, any)
-
     --- Successful and failed closed applications memoized for this checker run.
     typeFunctionMemo: {[any]: any}
 

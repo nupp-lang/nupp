@@ -125,6 +125,44 @@ function M.aSaveLeavesAProgramsChangesToItsGlobalsBehind(): nil
     assert(restored.added() == nil, "a global the save added is not there")
 end
 
+-- The compiler loads compile-time code only when no earlier run stored its
+-- answer, so what it loads changes neither what a save holds nor what it means.
+function M.compileTimeCodeIsNoPartOfAProgramsSaves(): nil
+    local loader: any = require
+    local chunks = loader("nupp.compiler.vm.corechunk")
+    local vm = loader("nupp.vm.snapshot")
+    local before = assert(load("return function() return 'before' end", "=before", "t"))() as any
+    local first = snapshot.save({call = before})
+
+    local bytes = assert(chunks.compileClosed("return 7", "comptime"))
+    local compileTime = assert(load(bytes, "=comptime", "b")) as any
+    assert(compileTime() ~= nil, "compile-time code runs")
+    assert(snapshot.save({call = before}) == first, "a save is what it was before the code loaded")
+    assert(snapshot.load(first).call() == "before", "and an earlier one still loads")
+
+    fails("a function of compile-time code cannot be saved", function(): nil
+        snapshot.save({call = compileTime})
+    end)
+
+    -- What loads afterward is saved by numbers that don't count that code.
+    local source = [[
+        local added = 1
+        local function step(value)
+            local given = coroutine.yield(value + added)
+            return given * 10
+        end
+        return {step = step, name = function() return 'after' end}
+    ]]
+    local after = assert(load(source, "=after", "t"))() as any
+    local restored = snapshot.load(snapshot.save({before = before, after = after}))
+    assert(restored.before() == "before" and restored.after.name() == "after", "each function restores as itself")
+    local paused = coroutine.create(after.step)
+    local ok, sent = coroutine.resume(paused, 4)
+    assert(ok and sent == 5)
+    local resumed, answer = coroutine.resume(vm.loadThread(vm.saveThread(paused)), 3)
+    assert(resumed and answer == 30, "so does a stopped coroutine's")
+end
+
 function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
     local copy = snapshot.load(snapshot.save(markers))

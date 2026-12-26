@@ -71,38 +71,6 @@ local function coreProgram(path: string, compiler: any): (any, string?)
     end, nil
 end
 
--- Set for a child that fills the project's stores and runs nothing (`storeFiller`).
-const FILL_STORES = "NUPP_RUN_FILL_STORES"
-const FILL_STORES_TIMEOUT_MS = 120000
-
--- Fills the project's stores from a child that compiles the same program. A
--- snapshot's code identity covers every chunk this process loads, and compile-time
--- code is such chunks: a run that worked an answer out would save what no later
--- run, which finds it stored, could restore. Where the child fails, this process
--- works it out.
-local function storeFiller(options: any): function(): nil
-    local process = require("nupp.compiler.process")
-
-    return function(): nil
-        local root = os.getenv("NUPP_COMPILER_ROOT")
-        local executable = root and require("nupp.compiler.fs").join(root, "bin/nupp")
-            or tostring(cliModule.args[0] or "nupp")
-        local argv: {string} = {executable, "run"}
-        for _, option in ipairs({"root", "core"}) do
-            if options[option] ~= nil then
-                argv[#argv + 1] = "--" .. option
-                argv[#argv + 1] = options[option]
-            end
-        end
-        argv[#argv + 1] = "--"
-        argv[#argv + 1] = options.file
-        local _ = pcall(process.captureIsolated, argv, {
-            env = {[FILL_STORES] = "1"},
-            timeoutMs = FILL_STORES_TIMEOUT_MS
-        })
-    end
-end
-
 local function run(options: any): integer
     local positional: {string} = {options.file}
     for _, value in ipairs(options.arguments) do
@@ -139,12 +107,7 @@ local function run(options: any): integer
     if directory == nil then
         return usageError(tostring(rootProblem))
     end
-    -- The stores are filled once by a child of this process, never by its own.
-    local filler = storeFiller(options)
-    local filling = os.getenv(FILL_STORES) == "1"
-    local projectEnv = require(
-        "nupp.compiler.project.env"
-    ).new(directory, not (filling or watching) and {fillStores = filler} or nil)
+    local projectEnv = require("nupp.compiler.project.env").new(directory)
     local nativeCompiler = coreCompiler(projectEnv)
     local chunk, err
     local coreWatch: any = nil
@@ -174,11 +137,6 @@ local function run(options: any): integer
     -- Without it every run read and parsed every file under the include roots
     -- again, which is most of starting a benchmark child.
     require("nupp.compiler.project.env").persist(projectEnv)
-    if filling then
-        return 0
-    end
-    -- What the program compiles as it runs is never stored, so each run works it out.
-    projectEnv.fillStores = nil
 
     local runtime = require("nupp.compiler.runtime")
 
