@@ -256,7 +256,7 @@ function M.aLibraryCallThatAnswersANumberIsClear(): nil
         "heaplibrarycalls",
         [[
 local floor = math.floor
-local function halves(n: number): integer
+local function halves(n: number): number
     return floor(n / 2) + math.max(1, 2)
 end
 local function first(text: string): integer

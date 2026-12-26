@@ -553,7 +553,8 @@ local function closeRegion(w: voidptr, slot: uint64): boolean
 end
 
 -- Whether the slots the instruction at `at` reaches past its operands, as
--- rule `kind` says, hold plain values, but for the first of a window when `lent`.
+-- rule `kind` says, hold plain values, but for `borrowed`, the slot after a window's
+-- base, when it isn't 0.
 local function reachesPlain(
     w: voidptr,
     d: voidptr,
@@ -561,7 +562,7 @@ local function reachesPlain(
     op: uint64,
     rule: uint64,
     kind: uint64,
-    lent: boolean
+    borrowed: uint64
 ): boolean
     local count = slotCount(w)
     local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
@@ -585,26 +586,45 @@ local function reachesPlain(
             end
         end
 
-        return plainRange(w, byteAt(d, at, base) + native.asWord(lent), count)
+        local first = byteAt(d, at, base)
+        if borrowed ~= 0ULL then
+            if heldIn(w, first) ~= PLAIN then
+                return false
+            end
+            first = borrowed + 1ULL
+        end
+
+        return plainRange(w, first, count)
     end
 
     return true
 end
 
 -- The byte of the instruction at `at` that names a slot holding a table in frame
--- storage the instruction may take, or 0 when none does.
-local function lentTable(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): uint64
+-- storage the instruction reads, writes or measures, or 0 when none does.
+local function lentTable(w: voidptr, d: voidptr, at: uint64, rule: uint64, kind: uint64): uint64
     local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
-    if base == 0ULL or not holdsTable(w, byteAt(d, at, base)) then
-        return 0ULL
-    elseif kind == opcodes.RULE_STAGED then
-        return base
-    elseif op ~= librarylayouts.OPCODE_LIBCALL then
+    if kind ~= opcodes.RULE_STAGED or base == 0ULL or not holdsTable(w, byteAt(d, at, base)) then
         return 0ULL
     end
-    local id = native.word(native.load32(d, native.index(at + librarylayouts.ID_OFFSET))) & SIGNED_MASK
 
-    return native.chooseWord(opcodes.borrows(id), base, 0ULL)
+    return base
+end
+
+-- The slot of the first argument of the library call at `at`, just past its window's
+-- base, when it holds a table in frame storage the call may borrow, or 0, which no
+-- argument is in.
+local function borrowedSlot(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64): uint64
+    if op ~= librarylayouts.OPCODE_LIBCALL then
+        return 0ULL
+    end
+    local slot = byteAt(d, at, (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK) + 1ULL
+    local id = native.word(native.load32(d, native.index(at + librarylayouts.ID_OFFSET))) & SIGNED_MASK
+    if slot >= slotCount(w) or not holdsTable(w, slot) or not opcodes.borrows(id) then
+        return 0ULL
+    end
+
+    return slot
 end
 
 -- The function in artifact `d` the typed call at `at` is of.
@@ -779,17 +799,17 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
         return false
     end
     local reached = false
-    local lent = lentTable(w, d, at, op, rule, kind)
+    local borrowed = borrowedSlot(w, d, at, op, rule)
     if op == opcodes.TYPED_CALLT then
         reached = lends(w, d, at)
     else
-        reached = reachesPlain(w, d, at, op, rule, kind, lent ~= 0ULL)
+        reached = reachesPlain(w, d, at, op, rule, kind, borrowed)
     end
-    if not reached or not readsPlain(w, d, at, opcodes.shape(op), rule, lent) then
+    if not reached or not readsPlain(w, d, at, opcodes.shape(op), rule, lentTable(w, d, at, rule, kind)) then
         return false
     end
-    if lent ~= 0ULL and kind == opcodes.RULE_WINDOW then
-        hold(w, byteAt(d, at, lent), MIXED, 0ULL)
+    if borrowed ~= 0ULL then
+        hold(w, borrowed, MIXED, 0ULL)
     end
     definePlain(w, d, at, rule)
     if op == opcodes.TYPED_CALLT then

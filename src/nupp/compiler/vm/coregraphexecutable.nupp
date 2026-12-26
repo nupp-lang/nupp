@@ -1212,8 +1212,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         emit({"LibCall", physical(dst), id, callBase, count}, position)
                         -- Only the instructions that borrow a table in frame storage
                         -- may find one in the call window.
-                        if typedPlan.tabled[args[2]] and physical(dst) ~= callBase then
-                            emit({"Nil", callBase}, position)
+                        if typedPlan.tabled[args[2]] and physical(dst) ~= callBase + 1 then
+                            emit({"Nil", callBase + 1}, position)
                         end
                         yield nil
                     end
