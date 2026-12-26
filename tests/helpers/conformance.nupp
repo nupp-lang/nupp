@@ -299,8 +299,9 @@ const RECORD: {
     words: integer,
     code: integer,
     instructions: integer,
-    values: integer
-} = {words = 15, code = 5, instructions = 6, values = 7}
+    values: integer,
+    lands: integer
+} = {words = 15, code = 5, instructions = 6, values = 7, lands = 14}
 
 -- The little-endian word at byte `at` (from zero) of `bytes`.
 local function wordAt(bytes: string, at: integer): integer
@@ -359,12 +360,12 @@ local function repeats(chunk: string, at: integer, count: integer): integer
     return found
 end
 
--- Where `body`'s instructions start in `chunk`, how many it has and how many
--- value slots its frame holds.
-local function bodyOf(chunk: string): (integer, integer, integer)
+-- Where `body`'s instructions start in `chunk`, how many it has, how many value
+-- slots its frame holds and where its record starts.
+local function bodyOf(chunk: string): (integer, integer, integer, integer)
     local enter = carried("nupp.compiler.vm.corebytecode").typedIds()["ENTER"] as integer
     local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
-    local start: integer, count: integer, values: integer = -1, 0, 0
+    local start: integer, count: integer, values: integer, found: integer = -1, 0, 0, 0
     local most: integer = 0
     for id = 0, wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.owners * WORD) - 1 do
         local record = records + id * RECORD.words * WORD
@@ -377,6 +378,7 @@ local function bodyOf(chunk: string): (integer, integer, integer)
             if same > most then
                 most = same
                 start, count, values = at, instructions, wordAt(chunk, record + RECORD.values * WORD)
+                found = record
             end
         end
     end
@@ -384,7 +386,7 @@ local function bodyOf(chunk: string): (integer, integer, integer)
         error("the carrier has no typed function", 0)
     end
 
-    return start, count, values
+    return start, count, values, found
 end
 
 --- How many value slots the frame `runCode` runs its code in holds.
@@ -400,10 +402,11 @@ end
 --- nupp.compiler.vm.corebytecode encodes, such as `{"ADD.I32X4", 2, 0, 1}`;
 --- the first is `ENTER` and the last returns. Value slot 1 holds the
 --- function's one argument, after the function in slot 0, which `BOX.I 0`
---- and `Ret 0` may answer through once it is written.
+--- and `Ret 0` may answer through once it is written. With `lands`, errors land in
+--- the function as in one that owns affine values.
 ---
 --- @raises string when the code does not fit the carrier or what it raises
-export function runCode(code: {{any}}, main: string?): any
+export function runCode(code: {{any}}, main: string?, lands: boolean?): any
     if recorded ~= nil then
         recorded.codes[#recorded.codes + 1] = code
         recorded.mains[#recorded.mains + 1] = main or CALL_BODY
@@ -411,7 +414,7 @@ export function runCode(code: {{any}}, main: string?): any
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
     local chunk = carrier(main or CALL_BODY, makesObject(code))
-    local start, count = bodyOf(chunk)
+    local start, count, _, record = bodyOf(chunk)
     if #code > count then
         error(("%d instructions do not fit the carrier's %d"):format(#code, count), 0)
     end
@@ -425,6 +428,10 @@ export function runCode(code: {{any}}, main: string?): any
     end
     local text = table.concat(encoded)
     local patched = chunk:sub(1, start) .. text .. chunk:sub(start + count * INSTRUCTION + 1)
+    if lands then
+        local at = record + RECORD.lands * WORD
+        patched = patched:sub(1, at) .. "\1" .. patched:sub(at + 2)
+    end
     local path = display()
     local loaded, failure = load(patched, "@" .. path, "b")
     if failure ~= nil then

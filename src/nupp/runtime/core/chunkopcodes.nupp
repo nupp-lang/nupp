@@ -69,7 +69,14 @@ export const JMP: uint64 = 9ULL
 export const JMP_IF: uint64 = 10ULL
 export const JMP_IF_NOT: uint64 = 11ULL
 export const TYPED_ENTER: uint64 = 12ULL
+export const TYPED_MOV_I: uint64 = 13ULL
+export const TYPED_MOV_F: uint64 = 14ULL
+export const TYPED_MOV_V: uint64 = 15ULL
+export const TYPED_BOX_I: uint64 = 31ULL
 export const MOD: uint64 = 32ULL
+export const TYPED_BOX_F: uint64 = 33ULL
+export const TYPED_UNBOX_I: uint64 = 34ULL
+export const TYPED_UNBOX_F: uint64 = 35ULL
 export const REQUIRE: uint64 = 36ULL
 export const CALL_K: uint64 = 50ULL
 export const RET: uint64 = 56ULL
@@ -132,11 +139,11 @@ export function shape(op: uint64): uint64
         return 0x3802ULL
     elseif op == TYPED_ENTER then
         return 0x7000ULL
-    elseif op == 13ULL then -- TYPED_MOV_I
+    elseif op == TYPED_MOV_I then
         return 0x67000ULL
-    elseif op == 14ULL then -- TYPED_MOV_F
+    elseif op == TYPED_MOV_F then
         return 0x6007000ULL
-    elseif op == 15ULL then -- TYPED_MOV_V
+    elseif op == TYPED_MOV_V then
         return 0x7006ULL
     elseif op == 16ULL then -- TYPED_KINT
         return 0x27000ULL
@@ -168,15 +175,15 @@ export function shape(op: uint64): uint64
         return 0xE007000ULL
     elseif op == 30ULL then -- TYPED_NEG_F64
         return 0x6007000ULL
-    elseif op == 31ULL then -- TYPED_BOX_I
+    elseif op == TYPED_BOX_I then
         return 0x47002ULL
     elseif op == MOD then
         return 0x300EULL
-    elseif op == 33ULL then -- TYPED_BOX_F
+    elseif op == TYPED_BOX_F then
         return 0x4007002ULL
-    elseif op == 34ULL then -- TYPED_UNBOX_I
+    elseif op == TYPED_UNBOX_I then
         return 0x27004ULL
-    elseif op == 35ULL then -- TYPED_UNBOX_F
+    elseif op == TYPED_UNBOX_F then
         return 0x2007004ULL
     elseif op == REQUIRE then
         return 0x3402ULL
@@ -552,11 +559,11 @@ export function objects(op: uint64): uint64
         return 0x1ULL
     elseif op == TYPED_ENTER then
         return 0x1ULL
-    elseif op == 13ULL then -- TYPED_MOV_I
+    elseif op == TYPED_MOV_I then
         return 0x20000000006ULL
-    elseif op == 14ULL then -- TYPED_MOV_F
+    elseif op == TYPED_MOV_F then
         return 0x1ULL
-    elseif op == 15ULL then -- TYPED_MOV_V
+    elseif op == TYPED_MOV_V then
         return 0x200000005ULL
     elseif op == 16ULL then -- TYPED_KINT
         return 0x20000000001ULL
@@ -588,15 +595,15 @@ export function objects(op: uint64): uint64
         return 0x1ULL
     elseif op == 30ULL then -- TYPED_NEG_F64
         return 0x1ULL
-    elseif op == 31ULL then -- TYPED_BOX_I
+    elseif op == TYPED_BOX_I then
         return 0x200000001ULL
     elseif op == MOD then
         return 0x200000002ULL
-    elseif op == 33ULL then -- TYPED_BOX_F
+    elseif op == TYPED_BOX_F then
         return 0x200000001ULL
-    elseif op == 34ULL then -- TYPED_UNBOX_I
+    elseif op == TYPED_UNBOX_I then
         return 0x20000000001ULL
-    elseif op == 35ULL then -- TYPED_UNBOX_F
+    elseif op == TYPED_UNBOX_F then
         return 0x1ULL
     elseif op == REQUIRE then
         return 0x200000001ULL

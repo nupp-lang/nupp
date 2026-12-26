@@ -90,7 +90,7 @@ local function evaluateTypeBlueprint(body: any): (any, any)
     assert(returned.kind == "returnStmt")
     local node = returned.exprs[1]
     assert(node.kind == "comptimeExpr")
-    local _, _, failure, envelope = comptime.evaluateDirect(node, node.body, {}, {}, {})
+    local _, _, failure, envelope = comptime.evaluate(node, node.body, {}, {}, {})
     if failure then
         error(("unexpected %s: %s"):format(failure.code, failure.message), 2)
     end
@@ -110,7 +110,7 @@ local function typeBlueprintFailure(body: any): any
     assert(returned.kind == "returnStmt")
     local node = returned.exprs[1]
     assert(node.kind == "comptimeExpr")
-    local _, _, failure = comptime.evaluateDirect(node, node.body, {}, {}, {})
+    local _, _, failure = comptime.evaluate(node, node.body, {}, {}, {})
     if not failure then
         error("expected the type blueprint to fail", 2)
     end
@@ -383,7 +383,7 @@ function M.separatesAuthoredTypeFailureFromEvaluatorFailure(): nil
     assert(returned.kind == "returnStmt")
     local node = returned.exprs[1]
     assert(node.kind == "comptimeExpr")
-    local _, _, failure = comptime.evaluateDirect(node, node.body, {}, {}, {})
+    local _, _, failure = comptime.evaluate(node, node.body, {}, {}, {})
     if not failure then
         error("expected an authored type failure", 2)
     end
@@ -712,12 +712,52 @@ return CRC
                 acc = word.shiftrightlogical(acc, 1)
             end
         end
-        want[byte + 1] = word.toi32(acc)
+        -- An `integer` is 64 bits wide in a block, as it is at run time.
+        local signed = word.toi32(acc)
+        want[byte + 1] = signed < 0 and signed + 4294967296 or signed
     end
     testAssert.eq(#got, 256, "entry count")
     for index = 1, 256 do
         testAssert.eq(got[index], want[index], "entry " .. index)
     end
+end
+
+-- The table a block makes meets the program's own bitwise operators, so both have
+-- to be as wide. This is the example docs/learn/language/comptime.md opens with.
+function M.aTableFromABlockChecksumsAtRunTime(): nil
+    local answer = run(
+        "comptimetest.aTableFromABlockChecksumsAtRunTime",
+        [[
+@comptime
+local function step(acc: integer): integer
+    return acc & 1 ~= 0 and 0xedb88320 ~ (acc >> 1) or acc >> 1
+end
+
+const CRC32 = comptime do
+    const entries = {}
+    for byte = 0, 255 do
+        local acc = byte
+        for _ = 1, 8 do
+            acc = step(acc)
+        end
+        entries[byte + 1] = acc
+    end
+    return entries
+end
+
+local function checksum(text: string): integer
+    local acc = 0xffffffff
+    for index = 1, #text do
+        acc = CRC32[((acc ~ text:byte(index)) & 0xff) + 1] ~ (acc >> 8)
+    end
+
+    return acc ~ 0xffffffff
+end
+
+return checksum("123456789")
+]]
+    )
+    testAssert.eq(answer, 0xcbf43926, "CRC-32's published check value")
 end
 
 function M.staysAName(): nil
@@ -881,6 +921,7 @@ function M.refusesAnOperandTheOperatorHasNoMeaningFor(): nil
         any
     } = {
         {"nil .. \"a\"", "t.missing .. \"a\"", "the left operand of '..' is nil, and '..' needs strings or numbers"},
+        {"a numeric string + 1", "(\"10\" as any) + 1", "the left operand of '+' is string, and '+' needs numbers"},
         {"nil + 1", "t.missing + 1", "the left operand of '+' is nil, and '+' needs numbers"},
         {"1 < nil", "1 < t.missing", "'<' orders two numbers or two strings, and these are number and nil"},
         {"nil & 1", "t.missing & 1", "the left operand of '&' is nil, and '&' needs numbers"},
@@ -902,16 +943,11 @@ function M.refusesAnOperandTheOperatorHasNoMeaningFor(): nil
     end
 end
 
--- The coercion Lua itself performs stays performed, so a block and the runtime do not
--- disagree about the same expression.
+-- A number concatenates, so a block and the runtime do not disagree about the same
+-- expression. A string does no arithmetic in either.
 function M.keepsLuaOperandCoercion(): nil
     testAssert.eq(
-        run("comptimetest.keepsLuaOperandCoercion.fragment_1", "return comptime do return (\"10\" as any) + 1 end"),
-        11,
-        "a numeric string still converts for arithmetic"
-    )
-    testAssert.eq(
-        run("comptimetest.keepsLuaOperandCoercion.fragment_2", "return comptime do return 1 .. 2 end"),
+        run("comptimetest.keepsLuaOperandCoercion.fragment_1", "return comptime do return 1 .. 2 end"),
         "12",
         "a number still spells itself for concatenation"
     )
@@ -977,47 +1013,23 @@ function M.boundsAnEndlessLoop(): nil
         end
     end
     assert(
-        found and (found:find("steps", 1, true) or found:find("timeout", 1, true)),
+        found and found:find("exceeded 100000 steps", 1, true),
         "the diagnostic names the bound: " .. tostring(found)
     )
 end
 
-function M.recoversWhenTheWorkerCrashes(): nil
-    if (loader("nupp.compiler.targetlayout").hostKey() or ""):find("windows", 1, true) then
-        return
+-- The bound counts loop iterations and calls, never time, so the last iteration
+-- it allows is the same one on every machine.
+function M.aLoopReachesItsBoundAtTheSameCountEverywhere(): nil
+    local function counting(limit: integer): string
+        return "return comptime do local n = 0 for i = 1, " .. tostring(limit) .. " do n = i end return n end"
     end
-    local root = os.tmpname()
-    os.remove(root)
-    assert(loader("nupp.compiler.fs").mkdir(root .. "/bin"))
-    local launcher = assert(io.open(root .. "/bin/nupp", "wb"))
-    launcher:write("#!/bin/sh\nkill -9 $$\n")
-    launcher:close()
-    -- rwxr-xr-x, so the worker can start the launcher that kills itself.
-    assert(loader("nupp.runtime.filesystem").chmod(root .. "/bin/nupp", 493))
-    local worker = loader("nupp.compiler.comptime.worker")
-    local _, failure = worker.evaluate("comptime do return 1 end", root .. "/bin/nupp")
-    loader("helpers.scratchdir").remove(root)
-    assert(failure and failure.message:find("crashed", 1, true), "the parent converts a worker crash into one failure")
-end
 
---- The worker protocol carries bytes, because a string is bytes.
----
---- JSON is a UTF-8 document format and a string literal's value is whatever the
---- program spelled -- lunajson writes `'[^\32-\255]'`, whose bytes are not text in
---- any encoding. Both directions are covered here: the result of this block
---- crosses back as data the parent decodes, and a checked project whose pattern
---- is that one crosses out as a type-function argument.
-function M.theWorkerProtocolCarriesBytesNoEncodingWouldRead(): nil
-    local worker = loader("nupp.compiler.comptime.worker")
-    local bytes = string.char(0, 31, 128, 255)
-    local quoted, failure = worker.evaluate(
-        ("comptime do return string.char(%d, %d, %d, %d) end"):format(bytes:byte(1, 4)),
-        HERE .. "/../bin/nupp"
-    )
-    testAssert.eq(failure and failure.message or nil, nil, "the response decodes")
-    local chunk = loadstring("return " .. tostring(quoted))
-    assert(chunk ~= nil, "the quoted result is a value: " .. tostring(quoted))
-    testAssert.eq(chunk(), bytes, "and it is the bytes the block returned")
+    local codes = errorsOf(counting(100000))
+    testAssert.eq(#codes, 0, "the last iteration the bound allows")
+    local past, diags = errorsOf(counting(100001))
+    testAssert.eq(past[1], "NUPP2412", "the first iteration past the bound")
+    assert(diags[1].msg:find("exceeded 100000 steps", 1, true), diags[1].msg)
 end
 
 function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
@@ -1027,7 +1039,7 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
     local source = assert(io.open(dir .. "/patterns.lua", "wb"))
     -- The shape lunajson has: one local bound to a control-byte pattern on one
     -- branch and a high-byte one on the other, then matched. Both literal types
-    -- reach `string.find`'s type function, which is evaluated in the worker.
+    -- reach `string.find`'s type function, evaluated at check time.
     source:write(
         "local find = string.find\nlocal pattern\n"
         .. "if _VERSION == \"Lua 5.1\" then\n  pattern = \"[^\\32-\\255]\"\n"
@@ -1038,22 +1050,7 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
     local incli = loader("helpers.incli")
     local _, _, _, out = incli.run({"check", dir .. "/patterns.lua"}, {env = {NO_COLOR = ""}})
     loader("helpers.scratchdir").remove(dir)
-    testAssert.eq(out, "", "the pattern reaches the worker and back unchanged")
-end
-
-function M.workerCancellationStopsIsolatedEvaluation(): nil
-    local worker = loader("nupp.compiler.comptime.worker")
-    local pumped = 0
-    local _, failure = worker.evaluate("comptime do while true do end end", HERE .. "/../bin/nupp", {}, {}, {}, {
-        pump = function()
-            pumped = pumped + 1
-        end,
-        cancelled = function()
-            return true
-        end,
-    })
-    assert(failure and failure.message:find("canceled", 1, true), "canceled worker reports a cancellation failure")
-    assert(pumped > 0, "the host is serviced while the worker is in flight")
+    testAssert.eq(out, "", "the pattern reaches the evaluator unchanged")
 end
 
 function M.boundsAComptimeStringSizeBomb(): nil
@@ -1274,7 +1271,7 @@ return graph.value, graph.nodes
 ]]
     local value, nodes = run("comptimetest.materializesACyclicOpaqueGraphAtAnExplicitBoundary", src)
     testAssert.eq(value, 18, "the provider lowers its canonical payload")
-    testAssert.eq(nodes, 2, "the cyclic graph crosses the worker as flat data")
+    testAssert.eq(nodes, 2, "the cyclic graph is kept as flat data")
     testAssert.eq(image(src):find("__materializationTest", 1, true), nil, "no opaque construction reaches runtime")
 end
 
@@ -1381,8 +1378,6 @@ end
 end
 
 function M.fingerprintsEquivalentOpaqueGraphsIdentically(): nil
-    local worker = loader("nupp.compiler.comptime.worker")
-    local executable = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/bin/nupp"
     local first = [[comptime do
        const a = nupp.__materializationTest.node(1)
        const b = nupp.__materializationTest.node(2)
@@ -1397,8 +1392,17 @@ function M.fingerprintsEquivalentOpaqueGraphsIdentically(): nil
        a:link(b)
        return a
    end]]
-    local _, failureA, envelopeA = worker.evaluate(first, executable)
-    local _, failureB, envelopeB = worker.evaluate(second, executable)
+
+    local function evaluated(source: string): (any, any)
+        local parsed = parser.parse("return " .. source, "opaque-graph-test.nupp")
+        local node = parsed.root.blocks[1].stats[1].exprs[1]
+        local _, _, failure, envelope = comptime.evaluate(node, node.body, {}, {}, {})
+
+        return failure, envelope
+    end
+
+    local failureA, envelopeA = evaluated(first)
+    local failureB, envelopeB = evaluated(second)
     testAssert.eq(failureA, nil, "first graph finalizes")
     testAssert.eq(failureB, nil, "second graph finalizes")
     testAssert.eq(envelopeA.fingerprint, envelopeB.fingerprint, "construction order does not enter the fingerprint")

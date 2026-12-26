@@ -44,6 +44,7 @@ local namedarguments = require("nupp.compiler.vm.namedarguments")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
+local types = require("nupp.compiler.types")
 const {type Module} = require("nupp.compiler.pe.coreform")
 local metatable = require("nupp.internal.metatable")
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
@@ -4550,7 +4551,8 @@ local function madeBy(
     local out: {[integer]: constructionsites.Construction} = {}
     local disputed: {[integer]: boolean} = {}
     for value, node in pairs(constructions) do
-        local t = node.inferredType
+        -- One that owns itself has its record's type inside its own.
+        local t: any = node.inferredType ~= nil and types.unwrapOwnership(node.inferredType) or nil
         local proof = proofs[node]
         local declared = t ~= nil and t.tag == "nominal" and t.declKind == "record" and (t.origin or t) or nil
         local key = declared ~= nil and declared.runtimeDeclarationKey or nil
@@ -4661,7 +4663,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
-    ev.constructions, ev.words = {}, {}
+    ev.constructions, ev.words, ev.cleaners = {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(_: any): string
@@ -4791,6 +4793,24 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     local constructions = ev.constructions
     constructionsites.record(g, function(): {[integer]: constructionsites.Construction}
         return madeBy(p, constructions, finalIds)
+    end)
+    local cleaners = ev.cleaners
+    constructionsites.recordCleanups(g, function(): {[integer]: integer}
+        local found: {[integer]: integer} = {}
+        local disputed: {[integer]: boolean} = {}
+        for value, cleaner in pairs(cleaners as {[integer]: integer}) do
+            for _, id in ipairs(finalIds(value)) do
+                disputed[id] = disputed[id] or found[id] ~= nil and found[id] ~= cleaner
+                found[id] = cleaner
+            end
+        end
+        for id, differs in pairs(disputed) do
+            if differs then
+                found[id] = nil
+            end
+        end
+
+        return found
     end)
 
     return g

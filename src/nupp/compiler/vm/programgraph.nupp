@@ -1052,7 +1052,19 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         need(input.diagnostics ~= nil and #parsed.errors == 0, "checked diagnostics required")
         -- A chunk compiles whatever its checking found, as Lua's `load` does.
         for _, diagnostic in ipairs(input.diagnostics) do
-            need(p.chunk or diagnostic.severity ~= "error", "module has checker errors")
+            if not p.chunk and diagnostic.severity == "error" then
+                need(
+                    false,
+                    (
+                        "module has checker errors: %s:%s: %s %s"
+                    ):format(
+                        tostring(input.name),
+                        tostring(diagnostic.line),
+                        tostring(diagnostic.code),
+                        tostring(diagnostic.msg)
+                    )
+                )
+            end
         end
         -- A chunk's Lua source, the name Lua's `load` was given; a module's
         -- is "@" and its path.
