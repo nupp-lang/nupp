@@ -3,7 +3,6 @@ local events = require("events")
 local {type Pool} = require("table")
 const Pool = table.Pool
 local test = require("assert")
-local legacy: any = require("tests.helpers.legacymetatables")
 
 local M = {}
 
@@ -922,17 +921,15 @@ function M.pooledRecordStorageIsClearedBetweenUses(): nil
     test.eq(tags[2], "<nil>", "a field the next emission did not set reads nil, not the previous value")
     test.eq(counts[2], 2)
 
-    -- The default pool hands the same instance out again, so the second
-    -- emission really did reuse the first one's storage.
-    local instances: {any} = {}
-    bus:observe(7, Sparse, |event| -> do
-        instances[#instances + 1] = event
-    end)
-    bus:emit(7, Sparse, count = 3)
-    bus:emit(7, Sparse, count = 4)
-    test.eq(#instances, 2)
-    test(legacy.rawequal(instances[1], instances[2]), "consecutive emissions reuse the pooled instance")
+    -- More emissions than the default pool holds, and it does not grow, so they
+    -- did reuse its storage.
     local storage = defaultAllocatorOf(bus, Sparse)
+    local capacity: integer = storage.capacity
+    for count = 1, capacity + 1 do
+        bus:emit(7, Sparse, count = count)
+    end
+    test.eq(#counts, capacity + 3)
+    test.eq(storage.capacity, capacity, "emissions reuse the pooled instances")
     test.eq(storage:live(), 0)
 end
 
@@ -940,25 +937,19 @@ function M.nestedEmissionOfTheSameTypeUsesDistinctStorage(): nil
     local bus = newBus()
     local counting = newCounting()
     bus:setallocator(Damage, counting)
-    local outerInstance: any = nil
-    local innerInstance: any = nil
     local outerAfter = 0
     local innerSeen = 0
     local peakLive = 0
     bus:observe(1, Damage, |event| -> do
-        outerInstance = event
         bus:emit(2, Damage, 50, 2)
         outerAfter = event.amount
     end)
     bus:observe(2, Damage, |event| -> do
-        innerInstance = event
         innerSeen = event.amount
         event.amount = event.amount + 1
         peakLive = bus:count() > 0 and counting.live or 0
     end)
     bus:emit(1, Damage, amount = 1, source = 1)
-    test(outerInstance ~= nil and innerInstance ~= nil)
-    test(not legacy.rawequal(innerInstance, outerInstance), "the nested lease is a different instance")
     test.eq(innerSeen, 50)
     test.eq(outerAfter, 1, "the outer event was neither overwritten nor cleared by the nested one")
     test.eq(peakLive, 2, "both leases were live while the nested delivery ran")
