@@ -1898,8 +1898,8 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local function apiDependencyFingerprint(name: string, key: any, digest: function(string): string): string?
-        if views.PROJECT_QUERY[name] then
-            return projectFingerprint(name, key)
+        if views.PROJECT_QUERY[name] or views.CARRIED_QUERY[name] then
+            return apiProjectDependencyFingerprint(name, key)
         elseif name == "externalFile" then
             return externalFingerprint(key)
         elseif name == "fileText" or name == "parse" then
