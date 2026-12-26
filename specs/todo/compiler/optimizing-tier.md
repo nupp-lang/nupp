@@ -551,7 +551,9 @@ graph TD
   - [ ] `opt-hot-reload` Extend safe-point hot reload to tier 2 (R3)
     - Replacing a function invalidates every tier 2 body that inlined it, a layout change is refused or migrated as safe-point replacement does today, and a pending task and a schema keep their behavior across the replacement, each in an in-process test.
   - [ ] `opt-result-destinations` Write returned records into the caller's destination
-    - A call that returns a record writes it into the result destination the bytecode names, which the caller owns, and in-process tests cover rooting the destination, a destination that aliases an argument and a panic partway through construction, which leaves no partial result visible.
+    - The bytecode names a storage class for the result, not an address: a `CALLT` says whether the caller keeps it collected, in its own frame, in its region or wherever its own result goes, as [caller-chosen storage](nogc.md#caller-chosen-storage) defines. `NEW.RESULT` is an allocation, a call and a safepoint, and its result aliases nothing.
+    - A function that returns a record it built has two bodies in one code array, one per calling convention, and a graph is built from its typed entry alone.
+    - A call that returns a record builds it in the storage the caller chose, and in-process tests cover rooting the destination, a destination that aliases an argument and a panic partway through construction, which leaves no partial result visible.
 - [ ] `opt-tier-up` Tier up at run time (**PHASE**)
   - [ ] `opt-background-compile` Compile hot functions on a background worker (R5)
     - A function past its entry threshold runs on in tier 0 or 1 while the background worker compiles it by linear scan, and its next call enters the published tier 2 code, shown by an in-process test.
@@ -570,7 +572,7 @@ graph TD
     - An in-process test reads one load and one arithmetic value where the graph had two equal ones with no store between, and the conformance suite agrees with the interpreter with the pass on and off.
   - [x] `opt-licm` Hoist loop-invariant code (R4)
     - A value a loop does not change is computed in its preheader, read from the graph by an in-process test, and the conformance suite agrees with the interpreter with the pass on and off.
-  - [ ] `opt-rce` Eliminate the range checks refinements leave and check each removal (R4, R12)
+  - [x] `opt-rce` Eliminate the range checks refinements leave and check each removal (R4, R12)
     - A counted loop over a `Span<T>` indexed by its induction variable has no bounds check in its graph, and an index that leaves the span still panics at the same iteration, each in an in-process test.
     - Every access without a bounds check cites its fact, and the checker re-derives each one from the final graph of every conformance function and random graph. In-process tests move an access above its compare, widen its index and swap its span, and the checker refuses each.
 - [ ] `opt-checkpoint` Pass the throughput checkpoint (**PHASE**)
