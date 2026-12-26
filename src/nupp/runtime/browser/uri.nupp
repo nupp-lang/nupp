@@ -48,4 +48,5 @@ function provider.parse(text: string): (contracts.UriParts?, string?)
 end
 
 local checked: contracts.UriProvider = {parse = provider.parse}
-export = checked
+
+export const parse = checked.parse

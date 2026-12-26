@@ -15,8 +15,6 @@ module nupp.tools.doc.home
 
 local pageMod = require("nupp.tools.doc.page")
 
-local home = {}
-
 local HERO_OPEN, HERO_CLOSE = "<!-- nupp:hero -->", "<!-- /nupp:hero -->"
 local FEATURES_OPEN, FEATURES_CLOSE = "<!-- nupp:features -->", "<!-- /nupp:features -->"
 
@@ -24,7 +22,7 @@ local FEATURES_OPEN, FEATURES_CLOSE = "<!-- nupp:features -->", "<!-- /nupp:feat
 ---
 --- The leftover keeps the features marker where the region was, so a page still decides
 --- whether the showcase comes before or after its own prose.
-type home.Sections = {
+export type Sections = {
     features: {pageMod.Feature}?,
     heroActions: {pageMod.HeroAction}?,
     heroContent: string?,
@@ -81,55 +79,12 @@ local function actions(block: string): {pageMod.HeroAction}?
     return found
 end
 
---- The hero, the features, and the prose a home page holds besides them.
----
---- A page with neither region returns its own markdown unchanged, which is
---- every page but the one.
-function home.parse(markdown: string): home.Sections
-    local sections: home.Sections = {markdown = markdown}
-    local hero: string?
-    hero, sections.markdown = region(sections.markdown, HERO_OPEN, HERO_CLOSE, "")
-    if hero then
-        local copy: {string} = {}
-        for _, block in ipairs(paragraphs(hero)) do
-            local heading = block:match("^#%s+(.*)$")
-            local alt, image = block:match("^!%[([^%]]*)%]%(([^%)]*)%)$")
-            if heading then
-                sections.heroTitle = heading
-            elseif image then
-                sections.heroImage, sections.heroImageAlt = image, alt
-            else
-                local links = actions(block)
-                if links then
-                    sections.heroActions = links
-                else
-                    copy[#copy + 1] = (block:gsub("%s*\n%s*", " "))
-                end
-            end
-        end
-        sections.heroText = copy[1]
-        if #copy > 1 then
-            sections.heroContent = table.concat(copy, " ", 2)
-        end
-        -- The page's own prose starts where the hero stopped, not at the blank line
-        -- left behind by lifting it out.
-        sections.markdown = (sections.markdown:gsub("^\n+", ""))
-    end
-    local features: string?
-    features, sections.markdown = region(sections.markdown, FEATURES_OPEN, FEATURES_CLOSE, FEATURES_OPEN)
-    if features then
-        sections.features = home.features(features)
-    end
-
-    return sections
-end
-
 --- The feature cards a region holds: one per `##` heading, its prose the caption and
 --- its fenced block the sample.
 ---
 --- A card that fences nothing and shows an image shows that instead, which is what the
 --- showcase does with the two it is given.
-function home.features(text: string): {pageMod.Feature}
+export function features(text: string): {pageMod.Feature}
     -- Git may check Markdown out with CRLF on Windows. Normalize the region before
     -- recognizing line-oriented fences so their language never retains a trailing
     -- carriage return.
@@ -193,12 +148,53 @@ function home.features(text: string): {pageMod.Feature}
     return found
 end
 
+--- The hero, the features, and the prose a home page holds besides them.
+---
+--- A page with neither region returns its own markdown unchanged, which is
+--- every page but the one.
+export function parse(markdown: string): Sections
+    local sections: Sections = {markdown = markdown}
+    local hero: string?
+    hero, sections.markdown = region(sections.markdown, HERO_OPEN, HERO_CLOSE, "")
+    if hero then
+        local copy: {string} = {}
+        for _, block in ipairs(paragraphs(hero)) do
+            local heading = block:match("^#%s+(.*)$")
+            local alt, image = block:match("^!%[([^%]]*)%]%(([^%)]*)%)$")
+            if heading then
+                sections.heroTitle = heading
+            elseif image then
+                sections.heroImage, sections.heroImageAlt = image, alt
+            else
+                local links = actions(block)
+                if links then
+                    sections.heroActions = links
+                else
+                    copy[#copy + 1] = (block:gsub("%s*\n%s*", " "))
+                end
+            end
+        end
+        sections.heroText = copy[1]
+        if #copy > 1 then
+            sections.heroContent = table.concat(copy, " ", 2)
+        end
+        -- The page's own prose starts where the hero stopped, not at the blank line
+        -- left behind by lifting it out.
+        sections.markdown = (sections.markdown:gsub("^\n+", ""))
+    end
+    local featureText: string?
+    featureText, sections.markdown = region(sections.markdown, FEATURES_OPEN, FEATURES_CLOSE, FEATURES_OPEN)
+    if featureText then
+        sections.features = features(featureText)
+    end
+
+    return sections
+end
+
 --- Whether a page's markdown holds either region, which is what makes it a home page's
 --- markdown rather than an ordinary page's.
-function home.decorated(markdown: string): boolean
+export function decorated(markdown: string): boolean
     return markdown:find(HERO_OPEN, 1, true) ~= nil or markdown:find(FEATURES_OPEN, 1, true) ~= nil
 end
 
-home.FEATURES = FEATURES_OPEN
-
-export = home
+export const FEATURES = FEATURES_OPEN

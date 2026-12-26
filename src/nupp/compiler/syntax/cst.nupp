@@ -20,8 +20,6 @@ module nupp.compiler.syntax.cst
 
 local lexer = require("nupp.compiler.syntax.lexer")
 
-local cst = {}
-
 ----------------------------------------------------------------------------
 -- What a pass leaves on a node
 ----------------------------------------------------------------------------
@@ -30,29 +28,35 @@ local cst = {}
 --- what a name means; the generator needs the answer and must not work it out again.
 --- These belong to no one kind, so they are declared once and included by every node
 --- rather than repeated on each.
-interface cst.Hints
+export interface Hints
     --- Built-in annotations qualifying this type primary.
-    typeAnnotations: {cst.Node}?
+    typeAnnotations: {Node}?
 
     --- Only compiler-registered type annotations may attach here.
     typeAttachment: boolean?
 
     --- Prefix annotations keep the operand's kind and result-count semantics.
-    expressionAnnotations: {cst.Node}?
+    expressionAnnotations: {Node}?
 
     --- With unary power precedence, permission stops before the binary operator
     --- even though that operator is nested inside the unary expression's CST.
-    expressionPermissionOperand: cst.Node?
+    expressionPermissionOperand: Node?
 
     --- Only compiler-registered expression annotations may attach here.
     expressionAttachment: boolean?
+
+    --- The root a snapshot capture saves, and the type the checker inferred for it,
+    --- for the capturability sweep.
+    snapshotCaptureRoot: boolean?
+
+    snapshotCaptureType: any?
 
     --- A type/declaration imported from an annotated plain-Lua comment. It belongs to
     --- the semantic tree but not the lossless ordered children.
     foreignAnnotation: boolean?
 
     --- Additional callable contracts imported from `---@overload`.
-    foreignOverloads: {cst.Node}?
+    foreignOverloads: {Node}?
 
     foreignAnnotationsDecorated: boolean?
 
@@ -168,7 +172,7 @@ interface cst.Hints
 
     --- The selected operand of a constant short-circuit expression. It still
     --- produces exactly one value and may have runtime effects.
-    foldedExpression: cst.Node?
+    foldedExpression: Node?
 
     --- Every edge from a const root to this expression is read-only.
     immutablePath: boolean?
@@ -192,13 +196,13 @@ interface cst.Hints
     callableBindings: any
 
     --- A branch whose preceding conditions the optimizer proved false.
-    constantBranch: cst.Node?
+    constantBranch: Node?
 
     --- Runtime conditions left after removing constant arms, with the final
     --- selected fallback body (if any).
-    constantClauses: {cst.Node}?
+    constantClauses: {Node}?
 
-    constantElse: cst.Node?
+    constantElse: Node?
 
     --- A `..` the checker resolved to Lua's primitive concatenation: no `__concat` was
     --- reached, and neither side was `any`. False or absent means a rewrite may not
@@ -463,7 +467,7 @@ interface cst.Hints
     hoistedAlias: any
 
     --- The declaration entry a pre-pass hoisted.
-    hoistedEntry: cst.Node?
+    hoistedEntry: Node?
 
     --- The module a `require` names, so an alias can name its types.
     requiredModule: string?
@@ -725,14 +729,14 @@ end
 ----------------------------------------------------------------------------
 
 --- A parsed file: its top-level blocks and the eof token that ends it.
-record cst.Chunk is cst.Hints
-    {cst.Node | lexer.Token}
+export record Chunk is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "chunk"
 
     --- The top-level blocks, one per recovery region.
-    blocks: {cst.Block}
+    blocks: {Block}
 
     --- A leading `@!nofmt` inner annotation, which applies to this file only.
     formatDisabled: boolean?
@@ -750,27 +754,27 @@ record cst.Chunk is cst.Hints
 end
 
 --- A sequence of statements.
-record cst.Block is cst.Hints
-    {cst.Node | lexer.Token}
+export record Block is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "block"
 
     --- The statements, in source order.
-    stats: {cst.Node}
+    stats: {Node}
 end
 
 --- A lone `;`.
-record cst.EmptyStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record EmptyStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "emptyStmt"
 end
 
 --- `module a.b.c`, naming the canonical module implemented by this source file.
-record cst.ModuleStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record ModuleStmt is Hints
+    {Node | lexer.Token}
 
     kind: "moduleStmt"
     keyword: lexer.Token?
@@ -780,33 +784,33 @@ end
 --- `export` applied to a declaration, or `export = value` for an existing module
 --- value. The assignment form lets an established Lua-shaped module adopt a declared
 --- identity without changing its runtime identity or allocating wrappers per member.
-record cst.ExportStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record ExportStmt is Hints
+    {Node | lexer.Token}
 
     kind: "exportStmt"
     keyword: lexer.Token?
     equal: lexer.Token?
-    value: cst.Node?
-    stat: cst.Node?
+    value: Node?
+    stat: Node?
 end
 
 --- An `if` and everything that belongs to it.
-record cst.IfStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record IfStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "ifStmt"
 
     --- The `if` clause and any `elseif` clauses, in order.
-    clauses: {cst.IfClause | cst.ElseifClause}
+    clauses: {IfClause | ElseifClause}
 
     --- The `else`, when there is one.
-    elseClause: cst.Node?
+    elseClause: Node?
 end
 
 --- The leading `if cond then ...` arm.
-record cst.IfClause is cst.Hints
-    {cst.Node | lexer.Token}
+export record IfClause is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "ifClause"
@@ -819,15 +823,15 @@ record cst.IfClause is cst.Hints
     eq: lexer.Token?
 
     --- The condition, or the bound expression of a binding clause.
-    cond: cst.Node?
+    cond: Node?
 
     --- The block it guards.
-    body: cst.Node?
+    body: Node?
 end
 
 --- An `elseif cond then ...` arm.
-record cst.ElseifClause is cst.Hints
-    {cst.Node | lexer.Token}
+export record ElseifClause is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "elseifClause"
@@ -840,51 +844,51 @@ record cst.ElseifClause is cst.Hints
     eq: lexer.Token?
 
     --- The condition, or the bound expression of a binding clause.
-    cond: cst.Node?
+    cond: Node?
 
     --- The block it guards.
-    body: cst.Node?
+    body: Node?
 end
 
 --- The `else` arm.
-record cst.ElseClause is cst.Hints
-    {cst.Node | lexer.Token}
+export record ElseClause is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "elseClause"
 
     --- The block it guards.
-    body: cst.Node?
+    body: Node?
 end
 
 --- `while cond do ... end`.
-record cst.WhileStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record WhileStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "whileStmt"
 
     --- The condition, tested before each iteration.
-    cond: cst.Node?
+    cond: Node?
 
     --- The loop body.
-    body: cst.Node?
+    body: Node?
 end
 
 --- A bare `do ... end` block.
-record cst.DoStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record DoStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "doStmt"
 
     --- The block.
-    body: cst.Node?
+    body: Node?
 end
 
 --- A numeric `for`.
-record cst.FornumStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record FornumStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "fornumStmt"
@@ -893,21 +897,21 @@ record cst.FornumStmt is cst.Hints
     var: lexer.Token?
 
     --- The first value.
-    start: cst.Node?
+    start: Node?
 
     --- The bound.
-    stop: cst.Node?
+    stop: Node?
 
     --- The step, when one was written.
-    step: cst.Node?
+    step: Node?
 
     --- The loop body.
-    body: cst.Node?
+    body: Node?
 end
 
 --- A generic `for ... in ...`.
-record cst.ForinStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record ForinStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "forinStmt"
@@ -921,29 +925,29 @@ record cst.ForinStmt is cst.Hints
     loopOwnerNames: any
 
     --- The iterator expression list.
-    exprs: {cst.Node}
+    exprs: {Node}
 
     --- The loop body.
-    body: cst.Node?
+    body: Node?
 end
 
 --- `repeat ... until cond`.
-record cst.RepeatStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record RepeatStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "repeatStmt"
 
     --- The block, whose scope reaches the condition.
-    body: cst.Node?
+    body: Node?
 
     --- The condition, tested after each iteration.
-    cond: cst.Node?
+    cond: Node?
 end
 
 --- `function a.b:c(...) ... end`.
-record cst.FuncStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record FuncStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "funcStmt"
@@ -953,10 +957,10 @@ record cst.FuncStmt is cst.Hints
     comptimeTok: lexer.Token?
 
     --- The `funcname` naming what it attaches to.
-    name: cst.Node?
+    name: Node?
 
     --- The parameters, returns and block.
-    body: cst.Node?
+    body: Node?
 
     --- Compiler-only function metadata; none of it reaches generated Lua.
     comptimeName: string?
@@ -966,8 +970,8 @@ record cst.FuncStmt is cst.Hints
 end
 
 --- The dotted, optionally method-qualified name of a function statement.
-record cst.Funcname is cst.Hints
-    {cst.Node | lexer.Token}
+export record Funcname is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "funcname"
@@ -981,8 +985,8 @@ end
 
 --- `local function f(...) ... end`, its `const` spelling, and their
 --- compile-time-only `@comptime` forms.
-record cst.LocalFuncStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record LocalFuncStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "localFuncStmt"
@@ -997,15 +1001,15 @@ record cst.LocalFuncStmt is cst.Hints
     name: lexer.Token?
 
     --- The parameters, returns and block.
-    body: cst.Node?
+    body: Node?
 
     --- Expression-shaped initializer used when the function itself is affine.
-    affineInitializer: cst.Node?
+    affineInitializer: Node?
 end
 
 --- `local a, b: T = ...`, and its `const` spelling.
-record cst.LocalStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record LocalStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "localStmt"
@@ -1022,21 +1026,21 @@ record cst.LocalStmt is cst.Hints
 
     --- Their annotations, indexed to match `names`; a slot is absent when that name was
     --- not annotated.
-    types: {cst.Node}
+    types: {Node}
 
     --- The initializers, when there are any.
-    exprs: {cst.Node}?
+    exprs: {Node}?
 
     --- The shallow named entries when this declaration uses `{field as local}`.
-    pattern: {cst.BindingEntry}?
+    pattern: {BindingEntry}?
 
     --- The one value selected by a binding pattern.
-    patternSource: cst.Node?
+    patternSource: Node?
 end
 
 --- A field selected by a shallow local or const binding pattern.
-record cst.BindingEntry is cst.Hints
-    {cst.Node | lexer.Token}
+export record BindingEntry is Hints
+    {Node | lexer.Token}
 
     kind: "bindingEntry"
 
@@ -1050,15 +1054,15 @@ record cst.BindingEntry is cst.Hints
     alias: lexer.Token?
 
     --- The optional annotation on the resulting local.
-    type: cst.Node?
+    type: Node?
 
     --- The field declaration resolved by the checker.
     selectedDefinition: any
 end
 
 --- `::name::`.
-record cst.LabelStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record LabelStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "labelStmt"
@@ -1068,8 +1072,8 @@ record cst.LabelStmt is cst.Hints
 end
 
 --- `goto name`.
-record cst.GotoStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record GotoStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "gotoStmt"
@@ -1079,63 +1083,63 @@ record cst.GotoStmt is cst.Hints
 end
 
 --- `break`.
-record cst.BreakStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record BreakStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "breakStmt"
 end
 
 --- `continue`.
-record cst.ContinueStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record ContinueStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "continueStmt"
 end
 
 --- `return` and its expression list.
-record cst.ReturnStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record ReturnStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "returnStmt"
 
     --- The returned expressions, empty for a bare return.
-    exprs: {cst.Node}
+    exprs: {Node}
 
     --- A constructor returns its allocated instance, including on an early exit.
     constructorReturn: boolean?
 end
 
 --- `yield value` completes the nearest do expression, without suspending.
-record cst.YieldStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record YieldStmt is Hints
+    {Node | lexer.Token}
 
     kind: "yieldStmt"
-    value: cst.Node?
+    value: Node?
 end
 
 --- `x += e` and the rest of the compound assignments.
-record cst.CompoundAssign is cst.Hints
-    {cst.Node | lexer.Token}
+export record CompoundAssign is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "compoundAssign"
 
     --- What is assigned to.
-    target: cst.Node?
+    target: Node?
 
     --- The compound operator.
     op: lexer.Token?
 
     --- The right-hand side.
-    value: cst.Node?
+    value: Node?
 end
 
 --- `a, b = e1, e2`.
-record cst.AssignStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record AssignStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "assignStmt"
@@ -1147,37 +1151,37 @@ record cst.AssignStmt is cst.Hints
     deepConst: boolean?
 
     --- What is assigned to.
-    targets: {cst.Node}
+    targets: {Node}
 
     --- The values.
-    exprs: {cst.Node}
+    exprs: {Node}
 end
 
 --- A call in statement position.
-record cst.CallStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record CallStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "callStmt"
 
     --- The call.
-    expr: cst.Node?
+    expr: Node?
 end
 
 --- A statement the parser could not make sense of. It still owns its tokens.
-record cst.ErrorStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record ErrorStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "errorStmt"
 
     --- Annotations attached to it inside a declaration body.
-    annotations: {cst.Node}?
+    annotations: {Node}?
 end
 
 --- `@name(...)` decorating the statement that follows it.
-record cst.PragmaStmt is cst.Hints
-    {cst.Node | lexer.Token}
+export record PragmaStmt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "pragmaStmt"
@@ -1189,13 +1193,13 @@ record cst.PragmaStmt is cst.Hints
     open: lexer.Token?
 
     --- The arguments, one `annotationArg` each.
-    annotationArgs: {cst.AnnotationArg}?
+    annotationArgs: {AnnotationArg}?
 
     --- The `)` closing them.
     close: lexer.Token?
 
     --- The statement it decorates.
-    stat: cst.Node?
+    stat: Node?
 
     --- For an `@allow`, the lint names and codes it silences, `*` for every lint.
     --- Set by the checker for a lint that judges the tree after the walk.
@@ -1207,8 +1211,8 @@ end
 ----------------------------------------------------------------------------
 
 --- `@name(...)` attached to a declaration member rather than a statement.
-record cst.AnnotationApply is cst.Hints
-    {cst.Node | lexer.Token}
+export record AnnotationApply is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "annotationApply"
@@ -1220,7 +1224,7 @@ record cst.AnnotationApply is cst.Hints
     open: lexer.Token?
 
     --- The arguments, one `annotationArg` each.
-    annotationArgs: {cst.AnnotationArg}?
+    annotationArgs: {AnnotationArg}?
 
     --- The `)` closing them.
     close: lexer.Token?
@@ -1230,8 +1234,8 @@ record cst.AnnotationApply is cst.Hints
 end
 
 --- An argument of an annotation: `value` or `name = value`.
-record cst.AnnotationArg is cst.Hints
-    {cst.Node | lexer.Token}
+export record AnnotationArg is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "annotationArg"
@@ -1243,7 +1247,7 @@ record cst.AnnotationArg is cst.Hints
     eq: lexer.Token?
 
     --- The value.
-    expr: cst.Node?
+    expr: Node?
 end
 
 ----------------------------------------------------------------------------
@@ -1256,8 +1260,8 @@ end
 --- nested alias mean different things, are reached differently, and want different
 --- answers from tooling. What an occurrence means -- stating a requirement or
 --- answering one -- is decided from the declaration it sits in, not here.
-record cst.AssociatedDecl is cst.Hints
-    {cst.Node | lexer.Token}
+export record AssociatedDecl is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "associatedDecl"
@@ -1272,25 +1276,25 @@ record cst.AssociatedDecl is cst.Hints
     name: lexer.Token?
 
     --- The bound written after `is`, when one was.
-    bound: cst.Node?
+    bound: Node?
 
     --- The type written after `=` or `==`, when one was. An interface states a
     --- default with `=` and a fixed equality with `==`; anything else answers with
     --- `=`. Which is which is not the parser's to say.
-    value: cst.Node?
+    value: Node?
 
     --- Whether `==` was written rather than `=`: a fixed equality, which an
     --- implementor may not answer otherwise, rather than a default it may replace.
     fixed: boolean?
 
     --- Annotations attached to it.
-    annotations: {cst.Node}?
+    annotations: {Node}?
 end
 
 --- `type Name = Type`, optionally introduced by `comptime` when the alias may
 --- name compiler-only value types.
-record cst.TypeAlias is cst.Hints
-    {cst.Node | lexer.Token}
+export record TypeAlias is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "typeAlias"
@@ -1317,16 +1321,16 @@ record cst.TypeAlias is cst.Hints
     qualifiers: {lexer.Token}?
 
     --- Its generic parameters, when it has any.
-    generics: cst.Node?
+    generics: Node?
 
     --- The type it names.
-    value: cst.Node?
+    value: Node?
 
 end
 
 --- A `record`, `interface` or `struct` declaration.
-record cst.RecordDecl is cst.Hints
-    {cst.Node | lexer.Token}
+export record RecordDecl is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "recordDecl"
@@ -1353,38 +1357,38 @@ record cst.RecordDecl is cst.Hints
     qualifiers: {lexer.Token}?
 
     --- Its generic parameters, when it has any.
-    generics: cst.Node?
+    generics: Node?
 
     --- The contracts named after `is`.
-    supertypes: {cst.Node}?
+    supertypes: {Node}?
 
     --- A `where` refinement, when one was written.
-    whereClause: cst.Node?
+    whereClause: Node?
 
     --- Its fields, methods, metamethods and nested declarations.
-    entries: {cst.Node}
+    entries: {Node}
 
     --- Validated `@derive` wrappers attached to this declaration.
-    deriveApplications: {cst.PragmaStmt}?
+    deriveApplications: {PragmaStmt}?
 
     --- The finalized, source-free lowering plan consumed by code generation.
     deriveRecipe: any
 end
 
 --- A declaration refinement introduced by `where`.
-record cst.WhereClause is cst.Hints
-    {cst.Node | lexer.Token}
+export record WhereClause is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "whereClause"
 
     --- The predicate.
-    expr: cst.Node?
+    expr: Node?
 end
 
 --- `name: T` inside a declaration body.
-record cst.FieldDecl is cst.Hints
-    {cst.Node | lexer.Token}
+export record FieldDecl is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "fieldDecl"
@@ -1397,48 +1401,48 @@ record cst.FieldDecl is cst.Hints
     privacy: lexer.Token?
 
     --- Its type.
-    type: cst.Node?
+    type: Node?
 
     --- The integer width after a C bitfield's second colon.
     bitWidth: lexer.Token?
 
     --- The constant value used when construction omits this field.
-    defaultValue: cst.Node?
+    defaultValue: Node?
 
     --- Annotations attached to it.
-    annotations: {cst.Node}?
+    annotations: {Node}?
 end
 
 --- `[K]: V` in a declaration.
-record cst.IndexerDecl is cst.Hints
-    {cst.Node | lexer.Token}
+export record IndexerDecl is Hints
+    {Node | lexer.Token}
 
     kind: "indexerDecl"
 
-    key: cst.Node?
+    key: Node?
 
-    value: cst.Node?
+    value: Node?
 
-    annotations: {cst.Node}?
+    annotations: {Node}?
 end
 
 --- A record's array part, written as the array type it is.
-record cst.ArrayPart is cst.Hints
-    {cst.Node | lexer.Token}
+export record ArrayPart is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "arrayPart"
 
     --- The array type.
-    type: cst.Node?
+    type: Node?
 
     --- Annotations attached to it.
-    annotations: {cst.Node}?
+    annotations: {Node}?
 end
 
 --- An ordinary method written inside a declaration body.
-record cst.InlineMethod is cst.Hints
-    {cst.Node | lexer.Token}
+export record InlineMethod is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "inlineMethod"
@@ -1447,15 +1451,15 @@ record cst.InlineMethod is cst.Hints
     name: lexer.Token?
 
     --- Its parameters, returns and block.
-    body: cst.Node?
+    body: Node?
 
     --- Annotations attached to it.
-    annotations: {cst.Node}?
+    annotations: {Node}?
 end
 
 --- A bodyless `metamethod __name: function(...)` contract.
-record cst.MetamethodDecl is cst.Hints
-    {cst.Node | lexer.Token}
+export record MetamethodDecl is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "metamethodDecl"
@@ -1464,15 +1468,15 @@ record cst.MetamethodDecl is cst.Hints
     name: lexer.Token?
 
     --- Its declared function type.
-    type: cst.Node?
+    type: Node?
 
     --- Annotations attached to it.
-    annotations: {cst.Node}?
+    annotations: {Node}?
 end
 
 --- `cdef function f(...): T from "lib"`.
-record cst.CdefFunc is cst.Hints
-    {cst.Node | lexer.Token}
+export record CdefFunc is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "cdefFunc"
@@ -1481,13 +1485,13 @@ record cst.CdefFunc is cst.Hints
     name: lexer.Token?
 
     --- Its parameters.
-    params: {cst.Node}
+    params: {Node}
 
     --- Whether it ends in C varargs.
     varargs: boolean?
 
     --- Its return type, when one was written.
-    ret: cst.Node?
+    ret: Node?
 
     --- The library named by a `from` clause.
     fromLib: lexer.Token?
@@ -1518,8 +1522,8 @@ record cst.CdefFunc is cst.Hints
 end
 
 --- `cdef struct Name ... end`.
-record cst.CdefStruct is cst.Hints
-    {cst.Node | lexer.Token}
+export record CdefStruct is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "cdefStruct"
@@ -1531,7 +1535,7 @@ record cst.CdefStruct is cst.Hints
     aggregateKind: string?
 
     --- Its fields.
-    entries: {cst.Node}
+    entries: {Node}
 
     --- The layout semantics behind `cdefIdentity`, for hot reload.
     cdefSemantic: string?
@@ -1542,8 +1546,8 @@ end
 ----------------------------------------------------------------------------
 
 --- A generic parameter clause, `<K, V is Bound>`.
-record cst.Generics is cst.Hints
-    {cst.Node | lexer.Token}
+export record Generics is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "generics"
@@ -1552,7 +1556,7 @@ record cst.Generics is cst.Hints
     names: {lexer.Token}
 
     --- Upper bounds, indexed to match `names`; an absent slot is unbounded.
-    bounds: {cst.Node}
+    bounds: {Node}
 
     --- Whether the aligned name is a generic pack binder, `A...`.
     packs: {boolean}
@@ -1565,12 +1569,12 @@ record cst.Generics is cst.Hints
 
     --- Defaults, indexed to match `names`. An absent slot has none, and an
     --- application may leave out every parameter that has one.
-    defaults: {cst.Node}
+    defaults: {Node}
 end
 
 --- A parameter of a function body, a short function, or a cdef.
-record cst.Param is cst.Hints
-    {cst.Node | lexer.Token}
+export record Param is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "param"
@@ -1594,7 +1598,7 @@ record cst.Param is cst.Hints
     vararg: boolean?
 
     --- Its annotation, when one was written.
-    type: cst.Node?
+    type: Node?
 
     --- The physical count parameter named by a cdef pointer qualifier.
     countedBy: lexer.Token?
@@ -1603,45 +1607,45 @@ record cst.Param is cst.Hints
 end
 
 --- The parameters, return annotation and block of a function.
-record cst.Funcbody is cst.Hints
-    {cst.Node | lexer.Token}
+export record Funcbody is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "funcbody"
 
     --- Its generic parameters, when it has any.
-    generics: cst.Node?
+    generics: Node?
 
     --- Its parameters.
-    params: {cst.Node}
+    params: {Node}
 
     --- Its return annotations, when they were written.
-    rets: {cst.Node}?
+    rets: {Node}?
 
-    returnPack: cst.Node?
+    returnPack: Node?
 
-    yieldPack: cst.Node?
+    yieldPack: Node?
 
-    resumePack: cst.Node?
+    resumePack: Node?
 
     --- Equalities assumed by the function body and checked at every call.
-    equalities: cst.FunctionEqualities?
+    equalities: FunctionEqualities?
 
     --- The block.
-    body: cst.Node?
+    body: Node?
 
     --- The named vararg parameter, when it has one.
-    varargParam: cst.Node?
+    varargParam: Node?
 
     --- Owners moved into this closure at construction.
-    captureTakes: cst.Node?
+    captureTakes: Node?
 
     --- Sources explicitly borrowed by this closure.
-    captureBorrows: cst.Node?
+    captureBorrows: Node?
 
     --- A trailing `borrows (...)` that may instead qualify the first result.
     --- The checker resolves the ambiguity from the enclosing bindings.
-    captureBorrowsCandidate: cst.Node?
+    captureBorrowsCandidate: Node?
 
     --- Semantic ownership metadata attached by the checker.
     takenCaptures: any
@@ -1655,8 +1659,8 @@ record cst.Funcbody is cst.Hints
 end
 
 --- An ownership clause on a closure, `takes (...)` or `borrows (...)`.
-record cst.CaptureClause is cst.Hints
-    {cst.Node | lexer.Token}
+export record CaptureClause is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "captureClause"
@@ -1669,23 +1673,23 @@ record cst.CaptureClause is cst.Hints
 end
 
 --- The `where` clause of a function signature.
-record cst.FunctionEqualities is cst.Hints
-    {cst.Node | lexer.Token}
+export record FunctionEqualities is Hints
+    {Node | lexer.Token}
 
     kind: "functionEqualities"
 
-    equalities: {cst.TypeEquality}
+    equalities: {TypeEquality}
 end
 
 --- Two types equated in a function signature.
-record cst.TypeEquality is cst.Hints
-    {cst.Node | lexer.Token}
+export record TypeEquality is Hints
+    {Node | lexer.Token}
 
     kind: "typeEquality"
 
-    left: cst.Node?
+    left: Node?
 
-    right: cst.Node?
+    right: Node?
 end
 
 ----------------------------------------------------------------------------
@@ -1693,8 +1697,8 @@ end
 ----------------------------------------------------------------------------
 
 --- A reference to a name.
-record cst.NameExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record NameExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "name"
@@ -1704,8 +1708,8 @@ record cst.NameExpr is cst.Hints
 end
 
 --- A numeric literal.
-record cst.NumberLit is cst.Hints
-    {cst.Node | lexer.Token}
+export record NumberLit is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "number"
@@ -1715,8 +1719,8 @@ record cst.NumberLit is cst.Hints
 end
 
 --- A string literal.
-record cst.StringLit is cst.Hints
-    {cst.Node | lexer.Token}
+export record StringLit is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "string"
@@ -1726,8 +1730,8 @@ record cst.StringLit is cst.Hints
 end
 
 --- A long string with its closing delimiter's indentation removed from content lines.
-record cst.DedentString is cst.Hints
-    {cst.Node | lexer.Token}
+export record DedentString is Hints
+    {Node | lexer.Token}
 
     kind: "dedentString"
 
@@ -1739,8 +1743,8 @@ record cst.DedentString is cst.Hints
 end
 
 --- `nil`.
-record cst.NilExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record NilExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "nilExpr"
@@ -1750,8 +1754,8 @@ record cst.NilExpr is cst.Hints
 end
 
 --- `true`.
-record cst.TrueExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record TrueExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "trueExpr"
@@ -1761,8 +1765,8 @@ record cst.TrueExpr is cst.Hints
 end
 
 --- `false`.
-record cst.FalseExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record FalseExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "falseExpr"
@@ -1772,8 +1776,8 @@ record cst.FalseExpr is cst.Hints
 end
 
 --- `...` in expression position.
-record cst.Vararg is cst.Hints
-    {cst.Node | lexer.Token}
+export record Vararg is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "vararg"
@@ -1783,14 +1787,14 @@ record cst.Vararg is cst.Hints
 end
 
 --- A parenthesized expression, which also truncates a multi-value one.
-record cst.Paren is cst.Hints
-    {cst.Node | lexer.Token}
+export record Paren is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "paren"
 
     --- What is inside.
-    expr: cst.Node?
+    expr: Node?
 end
 
 --- `comptime do ... end`: an expression whose value is computed while compiling.
@@ -1799,14 +1803,14 @@ end
 --- and `cst.textOf` reproduce what was written. What evaluation produced is hung off
 --- `comptimeValue` rather than spliced into the children, which is what lets syntax
 --- tools keep seeing the source while `gen` emits the result.
-record cst.ComptimeExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record ComptimeExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "comptimeExpr"
 
     --- The block between `do` and `end`.
-    body: cst.Node?
+    body: Node?
 end
 
 --- `satisfies |self| -> test` in an interface body: the runtime test for `is`.
@@ -1818,20 +1822,20 @@ end
 --- Both function spellings are accepted, as they are anywhere else a function is
 --- written: the short `|self| -> test` and the long `(self): boolean ... end`. The
 --- long one's body says the same single thing, so it is one `return`.
-record cst.SatisfiesDecl is cst.Hints
-    {cst.Node | lexer.Token}
+export record SatisfiesDecl is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "satisfiesDecl"
 
     --- The test, read off whichever spelling was written.
-    expr: cst.Node?
+    expr: Node?
 
     --- The function it was written as, short or long.
-    body: cst.Node?
+    body: Node?
 
     --- Annotations written above it.
-    annotations: {cst.Node}?
+    annotations: {Node}?
 end
 
 --- `constructor(self, ...) ... end` in a declaration body: what `T(...)` runs.
@@ -1841,36 +1845,36 @@ end
 --- may state the affine policy introduced by construction, but must erase to the
 --- instance representation. The receiver is written out the way a method's is, and is
 --- no more an argument than a method's is: `T(...)` passes what follows it.
-record cst.ConstructorDecl is cst.Hints
-    {cst.Node | lexer.Token}
+export record ConstructorDecl is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "constructorDecl"
 
     --- The parameter list and body.
-    body: cst.Node?
+    body: Node?
 
     --- Annotations written above it.
-    annotations: {cst.Node}?
+    annotations: {Node}?
 
     --- The runtime name the generator minted for it.
     constructorName: string?
 end
 
 --- An expression the parser could not make sense of.
-record cst.ErrorExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record ErrorExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "errorExpr"
 
     --- The subject it had already parsed, when there was one.
-    obj: cst.Node?
+    obj: Node?
 end
 
 --- `obj.name`.
-record cst.DotIndex is cst.Hints
-    {cst.Node | lexer.Token}
+export record DotIndex is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "dotIndex"
@@ -1880,41 +1884,41 @@ record cst.DotIndex is cst.Hints
     gradualIndex: boolean?
 
     --- What is being indexed.
-    obj: cst.Node?
+    obj: Node?
 
     --- The member's name.
     name: lexer.Token?
 
     --- The type argument of an ffi intrinsic written `ffi.new<T>`.
-    ffiTypeArg: cst.Node?
+    ffiTypeArg: Node?
 
     --- The owner type of `own.adopt<T>`.
-    ownershipTypeArg: cst.Node?
+    ownershipTypeArg: Node?
 end
 
 --- `obj[e]`.
-record cst.BracketIndex is cst.Hints
-    {cst.Node | lexer.Token}
+export record BracketIndex is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "bracketIndex"
 
     --- What is being indexed.
-    obj: cst.Node?
+    obj: Node?
 
     --- The key.
-    expr: cst.Node?
+    expr: Node?
 end
 
 --- `obj:name(...)`, and its two safe-navigation spellings.
-record cst.MethodCall is cst.Hints
-    {cst.Node | lexer.Token}
+export record MethodCall is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "methodCall"
 
     --- The receiver.
-    obj: cst.Node?
+    obj: Node?
 
     --- The method's name.
     name: lexer.Token?
@@ -1926,17 +1930,17 @@ record cst.MethodCall is cst.Hints
     safeMethod: lexer.Token?
 
     --- The argument list.
-    args: cst.Node?
+    args: Node?
 
     --- Explicit type arguments written after the method name.
-    typeArgs: {cst.Node}?
+    typeArgs: {Node}?
 
     methodEntry: any
 end
 
 --- `obj?.name`, which yields nil rather than raising on a nil receiver.
-record cst.SafeIndex is cst.Hints
-    {cst.Node | lexer.Token}
+export record SafeIndex is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "safeIndex"
@@ -1945,93 +1949,93 @@ record cst.SafeIndex is cst.Hints
     gradualIndex: boolean?
 
     --- What is being indexed.
-    obj: cst.Node?
+    obj: Node?
 
     --- The member's name.
     name: lexer.Token?
 end
 
 --- `obj?.[e]`.
-record cst.SafeBracket is cst.Hints
-    {cst.Node | lexer.Token}
+export record SafeBracket is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "safeBracket"
 
     --- What is being indexed.
-    obj: cst.Node?
+    obj: Node?
 
     --- The key.
-    expr: cst.Node?
+    expr: Node?
 end
 
 --- `obj?.(...)`.
-record cst.SafeCall is cst.Hints
-    {cst.Node | lexer.Token}
+export record SafeCall is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "safeCall"
 
     --- The callee.
-    obj: cst.Node?
+    obj: Node?
 
     --- The argument list.
-    args: cst.Node?
+    args: Node?
 end
 
 --- `f(...)`, `f"..."` and `f{...}`.
-record cst.Call is cst.Hints
-    {cst.Node | lexer.Token}
+export record Call is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "call"
 
     --- The callee.
-    obj: cst.Node?
+    obj: Node?
 
     --- The argument list.
-    args: cst.Node?
+    args: Node?
 
     --- Type arguments written at the call, when it supplied them.
-    typeArgs: {cst.Node}?
+    typeArgs: {Node}?
 end
 
 --- A call's arguments, however they were written.
-record cst.Args is cst.Hints
-    {cst.Node | lexer.Token}
+export record Args is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "args"
 
     --- The parenthesized argument list.
-    exprs: {cst.Node}?
+    exprs: {Node}?
 
     --- The first argument when a compiler intrinsic parses it in a type position.
-    typeArg: cst.Node?
+    typeArg: Node?
 
     -- The ordinary expression alternative when the intrinsic root is shadowed.
-    ordinaryTypeArg: cst.Node?
+    ordinaryTypeArg: Node?
 
     --- The table of `f{...}`.
-    table: cst.Node?
+    table: Node?
 
     --- The string of `f"..."`.
     str: lexer.Token?
 end
 
 --- `name = value` in a parenthesized call argument list.
-record cst.NamedArg is cst.Hints
-    {cst.Node | lexer.Token}
+export record NamedArg is Hints
+    {Node | lexer.Token}
 
     kind: "namedArg"
     name: lexer.Token?
-    value: cst.Node?
+    value: Node?
 end
 
 --- `{x} = value`, or `{x, y} = value`, in a parenthesized call argument list.
 --- Each name is filled from the field of `value` that the name itself selects.
-record cst.PluckArg is cst.Hints
-    {cst.Node | lexer.Token}
+export record PluckArg is Hints
+    {Node | lexer.Token}
 
     kind: "pluckArg"
 
@@ -2039,37 +2043,37 @@ record cst.PluckArg is cst.Hints
     names: {lexer.Token}
 
     --- The path the fields are read from.
-    value: cst.Node?
+    value: Node?
 end
 
 --- A table constructor.
-record cst.TableExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record TableExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tableExpr"
 
     --- Its entries, in source order.
-    fields: {cst.FieldItem | cst.FieldNamed | cst.FieldBracket | cst.ErrorExpr}
+    fields: {FieldItem | FieldNamed | FieldBracket | ErrorExpr}
 end
 
 --- `[k] = v` in a table constructor.
-record cst.FieldBracket is cst.Hints
-    {cst.Node | lexer.Token}
+export record FieldBracket is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "fieldBracket"
 
     --- The key.
-    key: cst.Node?
+    key: Node?
 
     --- The value.
-    value: cst.Node?
+    value: Node?
 end
 
 --- `name = v` in a table constructor.
-record cst.FieldNamed is cst.Hints
-    {cst.Node | lexer.Token}
+export record FieldNamed is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "fieldNamed"
@@ -2081,65 +2085,65 @@ record cst.FieldNamed is cst.Hints
     name: lexer.Token?
 
     --- The value.
-    value: cst.Node?
+    value: Node?
 end
 
 --- A positional entry of a table constructor.
-record cst.FieldItem is cst.Hints
-    {cst.Node | lexer.Token}
+export record FieldItem is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "fieldItem"
 
     --- The value.
-    value: cst.Node?
+    value: Node?
 end
 
 --- A short function, `|a, b| -> e` or `x -> do ... end`.
-record cst.Shortfn is cst.Hints
-    {cst.Node | lexer.Token}
+export record Shortfn is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "shortfn"
 
     --- Its parameters.
-    params: {cst.Node}
+    params: {Node}
 
     --- The named vararg parameter, when it has one.
-    varargParam: cst.Node?
+    varargParam: Node?
 
     --- The block, for the `-> do ... end` form.
-    body: cst.Node?
+    body: Node?
 
     --- The result expression, for the `-> e` form.
-    expr: cst.Node?
+    expr: Node?
 end
 
 --- An interpolated string.
-record cst.Istring is cst.Hints
-    {cst.Node | lexer.Token}
+export record Istring is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "istring"
 
     --- The interpolated expressions, in order.
-    parts: {cst.Node}
+    parts: {Node}
 end
 
 --- `function(...) ... end` in expression position.
-record cst.FuncExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record FuncExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "funcExpr"
 
     --- The parameters, returns and block.
-    body: cst.Node?
+    body: Node?
 end
 
 --- A unary operator applied to one operand.
-record cst.Unop is cst.Hints
-    {cst.Node | lexer.Token}
+export record Unop is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "unop"
@@ -2148,7 +2152,7 @@ record cst.Unop is cst.Hints
     op: lexer.Token?
 
     --- What it applies to.
-    operand: cst.Node?
+    operand: Node?
 
     --- Set when the result is a 64-bit integer, which LuaJIT boxes in a fresh
     --- cdata object: an allocation a `@noalloc` region has to hear about.
@@ -2159,20 +2163,20 @@ record cst.Unop is cst.Hints
 end
 
 --- A binary operator and its two sides.
-record cst.Binop is cst.Hints
-    {cst.Node | lexer.Token}
+export record Binop is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "binop"
 
     --- The left side.
-    lhs: cst.Node?
+    lhs: Node?
 
     --- The operator.
     op: lexer.Token?
 
     --- The right side.
-    rhs: cst.Node?
+    rhs: Node?
 
     --- Set when the result is a 64-bit integer, which LuaJIT boxes in a fresh
     --- cdata object: an allocation a `@noalloc` region has to hear about.
@@ -2186,44 +2190,44 @@ record cst.Binop is cst.Hints
 end
 
 --- `e as T`, which asserts a type rather than checking one.
-record cst.CastExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record CastExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "castExpr"
 
     --- The value.
-    expr: cst.Node?
+    expr: Node?
 
     --- The asserted type.
-    type: cst.Node?
+    type: Node?
 end
 
 --- `e is T`, which tests a type and narrows on the result.
-record cst.IsExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record IsExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "isExpr"
 
     --- The value.
-    expr: cst.Node?
+    expr: Node?
 
     --- The tested type.
-    type: cst.Node?
+    type: Node?
 end
 
 --- `e or return`, `e or break`, `e or continue`: a contextual suffix at the `or`
 --- tier. Ordinary operands test and yield result one. Direct protected calls
 --- test the status and yield the protected function's first result.
-record cst.OrExitExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record OrExitExpr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "orExitExpr"
 
     --- The expression evaluated once before selecting success or the exit.
-    operand: cst.Node?
+    operand: Node?
 
     --- The `or`, whichever of the two spellings was written.
     orToken: lexer.Token?
@@ -2236,8 +2240,8 @@ record cst.OrExitExpr is cst.Hints
 end
 
 --- A directly destructured field in a switch type pattern.
-record cst.SwitchField is cst.Hints
-    {cst.Node | lexer.Token}
+export record SwitchField is Hints
+    {Node | lexer.Token}
 
     kind: "switchField"
     name: lexer.Token?
@@ -2245,70 +2249,70 @@ record cst.SwitchField is cst.Hints
 end
 
 --- A `case` in a switch expression.
-record cst.SwitchCase is cst.Hints
-    {cst.Node | lexer.Token}
+export record SwitchCase is Hints
+    {Node | lexer.Token}
 
     kind: "switchCase"
     patternKind: "static" | "type"
-    values: {cst.Node}
-    type: cst.Node?
+    values: {Node}
+    type: Node?
     binding: lexer.Token?
-    fields: {cst.SwitchField}
+    fields: {SwitchField}
 
     --- The `where` predicate narrowing this arm, when one was written.
-    guard: cst.WhereClause?
+    guard: WhereClause?
 
-    expr: cst.Node?
-    body: cst.Node?
+    expr: Node?
+    body: Node?
 end
 
 --- The fallback arm of a switch expression.
-record cst.SwitchElse is cst.Hints
-    {cst.Node | lexer.Token}
+export record SwitchElse is Hints
+    {Node | lexer.Token}
 
     kind: "switchElse"
-    expr: cst.Node?
-    body: cst.Node?
+    expr: Node?
+    body: Node?
 end
 
 --- `switch selector do case ... else ... end`.
-record cst.SwitchExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record SwitchExpr is Hints
+    {Node | lexer.Token}
 
     kind: "switchExpr"
     switchTok: lexer.Token?
-    selector: cst.Node?
+    selector: Node?
     doTok: lexer.Token?
-    cases: {cst.SwitchCase}
-    elseCase: cst.SwitchElse?
+    cases: {SwitchCase}
+    elseCase: SwitchElse?
     endTok: lexer.Token?
 end
 
 --- A lexical block that produces one value through `yield`.
-record cst.DoExpr is cst.Hints
-    {cst.Node | lexer.Token}
+export record DoExpr is Hints
+    {Node | lexer.Token}
 
     kind: "doExpr"
     doTok: lexer.Token?
-    body: cst.Node?
+    body: Node?
     endTok: lexer.Token?
 end
 
 --- `cond ? a : b`.
-record cst.Ternary is cst.Hints
-    {cst.Node | lexer.Token}
+export record Ternary is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "ternary"
 
     --- The condition.
-    cond: cst.Node?
+    cond: Node?
 
     --- The value when it holds.
-    ifTrue: cst.Node?
+    ifTrue: Node?
 
     --- The value when it does not.
-    ifFalse: cst.Node?
+    ifFalse: Node?
 end
 
 ----------------------------------------------------------------------------
@@ -2316,40 +2320,40 @@ end
 ----------------------------------------------------------------------------
 
 --- `const T`, a read-only view.
-record cst.Tconst is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tconst is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tconst"
 
     --- The type it wraps.
-    inner: cst.Node?
+    inner: Node?
 end
 
 --- `keyof T` or `writekeyof T`.
-record cst.Tkeyof is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tkeyof is Hints
+    {Node | lexer.Token}
 
     kind: "tkeyof"
 
     --- `read` for `keyof`, `write` for `writekeyof`.
     capability: string
 
-    inner: cst.Node?
+    inner: Node?
 end
 
 --- `writeof T.[K]`.
-record cst.Twriteof is cst.Hints
-    {cst.Node | lexer.Token}
+export record Twriteof is Hints
+    {Node | lexer.Token}
 
     kind: "twriteof"
 
-    inner: cst.Node?
+    inner: Node?
 end
 
 --- A literal type: the set containing exactly one value.
-record cst.Tliteral is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tliteral is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tliteral"
@@ -2363,8 +2367,8 @@ record cst.Tliteral is cst.Hints
 end
 
 --- A named type, possibly dotted and possibly applied.
-record cst.Tname is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tname is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tname"
@@ -2373,7 +2377,7 @@ record cst.Tname is cst.Hints
     base: lexer.Token?
 
     --- Type arguments of a generic application.
-    typeArgs: {cst.Node}?
+    typeArgs: {Node}?
 
     --- Which C status means the call succeeded, read off `Success<T, N>` or
     --- `Failure<T, N>` on a cdef return and applied to that function's outputs.
@@ -2381,58 +2385,58 @@ record cst.Tname is cst.Hints
 end
 
 --- A closed or deferred `@comptime function` call in type position.
-record cst.Ttypecall is cst.Hints
-    {cst.Node | lexer.Token}
+export record Ttypecall is Hints
+    {Node | lexer.Token}
 
     kind: "ttypecall"
 
-    callee: cst.Node?
+    callee: Node?
 
-    arguments: {cst.Node}
+    arguments: {Node}
 end
 
 --- A parenthesized type.
-record cst.Tparen is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tparen is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tparen"
 
     --- The type it wraps.
-    inner: cst.Node?
+    inner: Node?
 end
 
 --- `{[K]: V}`.
-record cst.Tmap is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tmap is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tmap"
 
     --- The key type.
-    key: cst.Node?
+    key: Node?
 
     --- The value type.
-    value: cst.Node?
+    value: Node?
 
     --- Annotations attached to this structural indexer.
-    annotations: {cst.AnnotationApply}?
+    annotations: {AnnotationApply}?
 end
 
 --- `{x: T, y: U}`, a table known by its fields.
-record cst.Tshape is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tshape is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tshape"
 
     --- The declared fields.
-    fields: {cst.Node}
+    fields: {Node}
 end
 
 --- A field of a shape type.
-record cst.TshapeField is cst.Hints
-    {cst.Node | lexer.Token}
+export record TshapeField is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tshapeField"
@@ -2441,65 +2445,65 @@ record cst.TshapeField is cst.Hints
     name: lexer.Token?
 
     --- Annotations attached to this structural field.
-    annotations: {cst.AnnotationApply}?
+    annotations: {AnnotationApply}?
 
     --- Its type.
-    type: cst.Node?
+    type: Node?
 end
 
 --- `{T, U}`, a fixed sequence.
-record cst.Ttuple is cst.Hints
-    {cst.Node | lexer.Token}
+export record Ttuple is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "ttuple"
 
     --- The element types, in position order.
-    types: {cst.Node}
+    types: {Node}
 
     --- A computed tuple appended with `unpackof`, when present.
-    tail: cst.Node?
+    tail: Node?
 end
 
 --- A value sequence in type position, `(T, U, R...)`, `R...`, or `...T`.
-record cst.Tpack is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tpack is Hints
+    {Node | lexer.Token}
 
     kind: "tpack"
 
     --- Fixed head types.
-    types: {cst.Node}
+    types: {Node}
 
     --- A generic tail name, homogeneous tail type, or computed tuple/array type.
-    tail: cst.Node?
+    tail: Node?
 
     --- `generic`, `homogeneous`, or `computed` when a tail is present.
     tailKind: string?
 end
 
 --- Alternative complete value sequences, `(Pack | Pack)`.
-record cst.TpackUnion is cst.Hints
-    {cst.Node | lexer.Token}
+export record TpackUnion is Hints
+    {Node | lexer.Token}
 
     kind: "tpackUnion"
 
-    packs: {cst.Node}
+    packs: {Node}
 end
 
 --- `{T}`, a one-based Lua array.
-record cst.Tarray is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tarray is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tarray"
 
     --- The element type.
-    element: cst.Node?
+    element: Node?
 end
 
 --- A function type.
-record cst.Tfunc is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tfunc is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tfunc"
@@ -2526,32 +2530,32 @@ record cst.Tfunc is cst.Hints
     comptimeOnly: boolean?
 
     --- Its generic parameters, when it has any.
-    generics: cst.Node?
+    generics: Node?
 
     --- Its parameters.
-    params: {cst.Node}
+    params: {Node}
 
     --- Its return types, when they were written.
-    rets: {cst.Node}?
+    rets: {Node}?
 
-    paramPack: cst.Node?
+    paramPack: Node?
 
-    returnPack: cst.Node?
+    returnPack: Node?
 
-    yieldPack: cst.Node?
+    yieldPack: Node?
 
-    resumePack: cst.Node?
+    resumePack: Node?
 
     --- Equalities assumed by the function body and checked at every call.
-    equalities: cst.FunctionEqualities?
+    equalities: FunctionEqualities?
 
     --- Sources retained by the callable value rather than by one of its results.
-    captureBorrows: cst.Node?
+    captureBorrows: Node?
 end
 
 --- A parameter of a function type.
-record cst.TfuncParam is cst.Hints
-    {cst.Node | lexer.Token}
+export record TfuncParam is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tfuncParam"
@@ -2568,7 +2572,7 @@ record cst.TfuncParam is cst.Hints
     name: lexer.Token?
 
     --- Its type.
-    type: cst.Node?
+    type: Node?
 
     pack: boolean?
 
@@ -2576,103 +2580,103 @@ record cst.TfuncParam is cst.Hints
 end
 
 --- `T?`, which admits nil.
-record cst.Topt is cst.Hints
-    {cst.Node | lexer.Token}
+export record Topt is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "topt"
 
     --- The type it wraps.
-    inner: cst.Node?
+    inner: Node?
 end
 
 --- `T*`, a pointer.
-record cst.Tptr is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tptr is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tptr"
 
     --- The pointee type.
-    inner: cst.Node?
+    inner: Node?
 end
 
 --- `T[?]` and `T[N]`, contiguous zero-based C arrays.
-record cst.Tcarray is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tcarray is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tcarray"
 
     --- The element type.
-    element: cst.Node?
+    element: Node?
 
     --- The fixed length, absent for `T[?]`.
-    count: cst.Node?
+    count: Node?
 end
 
 --- `T.[K]`, an indexed semantic member type.
-record cst.Tmember is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tmember is Hints
+    {Node | lexer.Token}
 
     kind: "tmember"
 
-    object: cst.Node?
+    object: Node?
 
-    key: cst.Node?
+    key: Node?
 end
 
 --- `{@readonly [K in Keys]: Value}` or its write-only counterpart.
-record cst.Tmapped is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tmapped is Hints
+    {Node | lexer.Token}
 
     kind: "tmapped"
 
     --- Annotations attached to this mapped field.
-    annotations: {cst.AnnotationApply}?
+    annotations: {AnnotationApply}?
 
     binder: lexer.Token?
 
-    keys: cst.Node?
+    keys: Node?
 
-    remap: cst.Node?
+    remap: Node?
 
-    value: cst.Node?
+    value: Node?
 end
 
 --- `A | B`.
-record cst.Tunion is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tunion is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tunion"
 
     --- The members.
-    types: {cst.Node}
+    types: {Node}
 end
 
 --- `A & B`.
-record cst.Tintersection is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tintersection is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tintersection"
 
     --- The members.
-    types: {cst.Node}
+    types: {Node}
 end
 
 --- A type the parser could not make sense of.
-record cst.ErrorType is cst.Hints
-    {cst.Node | lexer.Token}
+export record ErrorType is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "errorType"
 end
 
 --- `x is T` as a return type: calling it proves something about `x`.
-record cst.Tpredicate is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tpredicate is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tpredicate"
@@ -2681,18 +2685,18 @@ record cst.Tpredicate is cst.Hints
     param: lexer.Token?
 
     --- What it proves.
-    type: cst.Node?
+    type: Node?
 end
 
 --- `T borrows p`: the result may not outlive its sources.
-record cst.Tborrows is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tborrows is Hints
+    {Node | lexer.Token}
 
     --- Names the production this node stands for.
     kind: "tborrows"
 
     --- The borrowed type.
-    type: cst.Node?
+    type: Node?
 
     --- Every parameter it borrows from.
     params: {lexer.Token}?
@@ -2703,13 +2707,13 @@ end
 
 --- `T preserves p`: the result is the same capability-bearing value passed as `p`,
 --- with only its payload type changed by generic substitution or narrowing.
-record cst.Tpreserves is cst.Hints
-    {cst.Node | lexer.Token}
+export record Tpreserves is Hints
+    {Node | lexer.Token}
 
     kind: "tpreserves"
 
     --- The result payload type.
-    type: cst.Node?
+    type: Node?
 
     --- The parameter whose complete capability is transferred to this result slot.
     param: lexer.Token?
@@ -2722,133 +2726,133 @@ end
 --- A node of the concrete syntax tree: one of the productions above, told apart by its
 --- `kind`. Reading a field that belongs to another kind is an error, which is what
 --- makes a dispatch loop check.
-type cst.Node = cst.Chunk
-    | cst.Block
-    | cst.EmptyStmt
-    | cst.ModuleStmt
-    | cst.ExportStmt
-    | cst.IfStmt
-    | cst.IfClause
-    | cst.ElseifClause
-    | cst.ElseClause
-    | cst.WhileStmt
-    | cst.DoStmt
-    | cst.FornumStmt
-    | cst.ForinStmt
-    | cst.RepeatStmt
-    | cst.FuncStmt
-    | cst.Funcname
-    | cst.LocalFuncStmt
-    | cst.LocalStmt
-    | cst.BindingEntry
-    | cst.LabelStmt
-    | cst.GotoStmt
-    | cst.BreakStmt
-    | cst.ContinueStmt
-    | cst.ReturnStmt
-    | cst.YieldStmt
-    | cst.CompoundAssign
-    | cst.AssignStmt
-    | cst.CallStmt
-    | cst.ErrorStmt
-    | cst.PragmaStmt
-    | cst.AnnotationApply
-    | cst.AnnotationArg
-    | cst.AssociatedDecl
-    | cst.TypeAlias
-    | cst.RecordDecl
-    | cst.WhereClause
-    | cst.FieldDecl
-    | cst.IndexerDecl
-    | cst.ArrayPart
-    | cst.InlineMethod
-    | cst.MetamethodDecl
-    | cst.CdefFunc
-    | cst.CdefStruct
-    | cst.Generics
-    | cst.Param
-    | cst.Funcbody
-    | cst.CaptureClause
-    | cst.FunctionEqualities
-    | cst.TypeEquality
-    | cst.NameExpr
-    | cst.NumberLit
-    | cst.StringLit
-    | cst.DedentString
-    | cst.NilExpr
-    | cst.TrueExpr
-    | cst.FalseExpr
-    | cst.Vararg
-    | cst.Paren
-    | cst.ComptimeExpr
-    | cst.ConstructorDecl
-    | cst.SatisfiesDecl
-    | cst.ErrorExpr
-    | cst.DotIndex
-    | cst.BracketIndex
-    | cst.MethodCall
-    | cst.SafeIndex
-    | cst.SafeBracket
-    | cst.SafeCall
-    | cst.Call
-    | cst.Args
-    | cst.NamedArg
-    | cst.PluckArg
-    | cst.TableExpr
-    | cst.FieldBracket
-    | cst.FieldNamed
-    | cst.FieldItem
-    | cst.Shortfn
-    | cst.Istring
-    | cst.FuncExpr
-    | cst.Unop
-    | cst.Binop
-    | cst.CastExpr
-    | cst.IsExpr
-    | cst.OrExitExpr
-    | cst.SwitchField
-    | cst.SwitchCase
-    | cst.SwitchElse
-    | cst.SwitchExpr
-    | cst.DoExpr
-    | cst.Ternary
-    | cst.Tconst
-    | cst.Tkeyof
-    | cst.Twriteof
-    | cst.Tliteral
-    | cst.Tname
-    | cst.Ttypecall
-    | cst.Tparen
-    | cst.Tmap
-    | cst.Tshape
-    | cst.TshapeField
-    | cst.Tmapped
-    | cst.Ttuple
-    | cst.Tarray
-    | cst.Tfunc
-    | cst.Tpack
-    | cst.TpackUnion
-    | cst.TfuncParam
-    | cst.Topt
-    | cst.Tptr
-    | cst.Tcarray
-    | cst.Tmember
-    | cst.Tunion
-    | cst.Tintersection
-    | cst.ErrorType
-    | cst.Tpredicate
-    | cst.Tborrows
-    | cst.Tpreserves
+export type Node = Chunk
+    | Block
+    | EmptyStmt
+    | ModuleStmt
+    | ExportStmt
+    | IfStmt
+    | IfClause
+    | ElseifClause
+    | ElseClause
+    | WhileStmt
+    | DoStmt
+    | FornumStmt
+    | ForinStmt
+    | RepeatStmt
+    | FuncStmt
+    | Funcname
+    | LocalFuncStmt
+    | LocalStmt
+    | BindingEntry
+    | LabelStmt
+    | GotoStmt
+    | BreakStmt
+    | ContinueStmt
+    | ReturnStmt
+    | YieldStmt
+    | CompoundAssign
+    | AssignStmt
+    | CallStmt
+    | ErrorStmt
+    | PragmaStmt
+    | AnnotationApply
+    | AnnotationArg
+    | AssociatedDecl
+    | TypeAlias
+    | RecordDecl
+    | WhereClause
+    | FieldDecl
+    | IndexerDecl
+    | ArrayPart
+    | InlineMethod
+    | MetamethodDecl
+    | CdefFunc
+    | CdefStruct
+    | Generics
+    | Param
+    | Funcbody
+    | CaptureClause
+    | FunctionEqualities
+    | TypeEquality
+    | NameExpr
+    | NumberLit
+    | StringLit
+    | DedentString
+    | NilExpr
+    | TrueExpr
+    | FalseExpr
+    | Vararg
+    | Paren
+    | ComptimeExpr
+    | ConstructorDecl
+    | SatisfiesDecl
+    | ErrorExpr
+    | DotIndex
+    | BracketIndex
+    | MethodCall
+    | SafeIndex
+    | SafeBracket
+    | SafeCall
+    | Call
+    | Args
+    | NamedArg
+    | PluckArg
+    | TableExpr
+    | FieldBracket
+    | FieldNamed
+    | FieldItem
+    | Shortfn
+    | Istring
+    | FuncExpr
+    | Unop
+    | Binop
+    | CastExpr
+    | IsExpr
+    | OrExitExpr
+    | SwitchField
+    | SwitchCase
+    | SwitchElse
+    | SwitchExpr
+    | DoExpr
+    | Ternary
+    | Tconst
+    | Tkeyof
+    | Twriteof
+    | Tliteral
+    | Tname
+    | Ttypecall
+    | Tparen
+    | Tmap
+    | Tshape
+    | TshapeField
+    | Tmapped
+    | Ttuple
+    | Tarray
+    | Tfunc
+    | Tpack
+    | TpackUnion
+    | TfuncParam
+    | Topt
+    | Tptr
+    | Tcarray
+    | Tmember
+    | Tunion
+    | Tintersection
+    | ErrorType
+    | Tpredicate
+    | Tborrows
+    | Tpreserves
 
 --- What a node holds: another node, or a token.
-type cst.Child = cst.Node | lexer.Token
+export type Child = Node | lexer.Token
 
 --- The two declaration forms, which share a visibility, a name and the tables the name
 --- attaches to.
-type cst.Declaration = cst.TypeAlias | cst.RecordDecl
+export type Declaration = TypeAlias | RecordDecl
 
 --- What may take a generic parameter clause.
-type cst.Generic = cst.Funcbody | cst.Tfunc | cst.TypeAlias | cst.RecordDecl
+export type Generic = Funcbody | Tfunc | TypeAlias | RecordDecl
 
 ----------------------------------------------------------------------------
 -- Reading a tree
@@ -2859,11 +2863,9 @@ type cst.Generic = cst.Funcbody | cst.Tfunc | cst.TypeAlias | cst.RecordDecl
 --- rather than checked, which is what a predicate is for.
 ---
 --- @param x the child to classify
-local function isToken(x: cst.Child): x is lexer.Token
+export function isToken(x: Child): x is lexer.Token
     return (x as lexer.Token).trivia ~= nil
 end
-
-cst.isToken = isToken
 
 --- Ownership helper names the compiler recognizes before resolution. This table
 --- describes syntax only; each caller separately rejects shadowed bare names and
@@ -2888,7 +2890,7 @@ local OWNERSHIP_INTRINSICS: {
 
 local QUALIFIED_OWNERSHIP_NAMES: {[string]: string} = {attemptall = "attemptAll", borrowfrom = "borrowFrom",}
 
-function cst.ownershipIntrinsicName(member: string): string?
+export function ownershipIntrinsicName(member: string): string?
     return member == member:lower() and OWNERSHIP_INTRINSICS[member] and member or QUALIFIED_OWNERSHIP_NAMES[member]
 end
 
@@ -2904,7 +2906,7 @@ end
 --- @return the intrinsic's name, or nil
 --- @return whether it was written qualified, which is what the base name has to be
 ---     checked for
-function cst.ownershipIntrinsicSpelling(callee: cst.Node?): string?, boolean?
+export function ownershipIntrinsicSpelling(callee: Node?): string?, boolean?
     if not callee then
         return nil
     end
@@ -2920,7 +2922,7 @@ function cst.ownershipIntrinsicSpelling(callee: cst.Node?): string?, boolean?
     end
     local base = callee.obj
     local member = callee.name and callee.name.text or ""
-    local intrinsic = cst.ownershipIntrinsicName(member)
+    local intrinsic = ownershipIntrinsicName(member)
     if not base or base.kind ~= "name" or not intrinsic then
         return nil
     end
@@ -2936,7 +2938,7 @@ local COMPTIME_TYPE_INTRINSICS: {[string]: boolean} = {sizeof = true, alignof = 
 --- @param callee the expression being applied
 --- @return the intrinsic's name, or nil
 --- @return whether it was written on `types`
-function cst.comptimeTypeIntrinsicSpelling(callee: cst.Node?): string?, boolean?
+export function comptimeTypeIntrinsicSpelling(callee: Node?): string?, boolean?
     if not callee then
         return nil
     end
@@ -2967,9 +2969,9 @@ end
 ---
 --- @param n the node to append to
 --- @param child the token or node to append, if there is one
-function cst.add<T>(n: cst.Node, child: T): T
+export function add<T>(n: Node, child: T): T
     if child ~= nil then
-        n[#n + 1] = child as cst.Child
+        n[#n + 1] = child as Child
     end
     return child
 end
@@ -2981,7 +2983,7 @@ end
 --- what the bracket form is for.
 ---
 --- @param name the field or key to write
-function cst.identifier(name: string): boolean
+export function identifier(name: string): boolean
     return not lexer.KEYWORDS[name] and name:match("^[%a_][%w_]*$") ~= nil
 end
 
@@ -2989,7 +2991,7 @@ end
 --- its children in source order, so this is the leftmost leaf.
 ---
 --- @param x the node or token to descend into
-function cst.firstToken(x: cst.Child?): lexer.Token?
+export function firstToken(x: Child?): lexer.Token?
     local at = x
     while at and not isToken(at) do
         at = at[1]
@@ -3001,7 +3003,7 @@ end
 --- The last token under `x`, which is where an edit appending to it goes.
 ---
 --- @param x the node or token to descend into
-function cst.lastToken(x: cst.Child?): lexer.Token?
+export function lastToken(x: Child?): lexer.Token?
     local at = x
     while at and not isToken(at) do
         at = at[#at]
@@ -3015,10 +3017,10 @@ end
 --- annotations, whose tokens the root keeps in `innerAnnotations` instead.
 ---
 --- @param x the node or token to print
-function cst.textOf(x: cst.Child): string
+export function textOf(x: Child): string
     local parts: {string} = {}
 
-    local function walk(y: cst.Child)
+    local function walk(y: Child)
         if isToken(y) then
             for index = 1, y.triviaCount do
                 parts[#parts + 1] = lexer.triviaText(y, index)
@@ -3038,13 +3040,13 @@ end
 
 --- Last name token in a syntax node. A qualified type's `base` is its leading
 --- component, while generators that match a local declaration need the leaf.
-function cst.lastName(x: cst.Child?): string?
+export function lastName(x: Child?): string?
     local found = nil
-    if not x or cst.isToken(x) then
+    if not x or isToken(x) then
         return x and x.kind == "name" and x.text or nil
     end
     for _, child in ipairs(x) do
-        if cst.isToken(child) and child.kind == "name" then
+        if isToken(child) and child.kind == "name" then
             found = child.text
         end
     end
@@ -3052,7 +3054,7 @@ function cst.lastName(x: cst.Child?): string?
     return found
 end
 
-const FUNCTION_DECLARATIONS: {
+export const FUNCTION_DECLARATIONS: {
     [string]: boolean
 } = {
     localFuncStmt = true,
@@ -3064,7 +3066,6 @@ const FUNCTION_DECLARATIONS: {
 }
 
 --- The syntax that owns a function body, which is the syntax that can name one.
-cst.FUNCTION_DECLARATIONS = FUNCTION_DECLARATIONS
 
 --- What a function is called, for a reader rather than for a linker.
 ---
@@ -3083,8 +3084,8 @@ cst.FUNCTION_DECLARATIONS = FUNCTION_DECLARATIONS
 --- @param node a declaration from `cst.FUNCTION_DECLARATIONS`
 --- @return its name, or nothing for an anonymous one
 --- @raises never
-function cst.functionName(node: any): string?
-    if not node or cst.isToken(node) then
+export function functionName(node: any): string?
+    if not node or isToken(node) then
         return nil
     end
     local name = node.name or node.token
@@ -3100,7 +3101,7 @@ function cst.functionName(node: any): string?
     -- A qualified name is its leaf. `function shapes.scaledTotal` declares
     -- `scaledTotal`; `shapes` is the table it is being attached to, and a report
     -- that named the table would name it once per function in the file.
-    local leaf = cst.lastName(name)
+    local leaf = lastName(name)
     if leaf then
         return leaf
     end
@@ -3114,7 +3115,7 @@ end
 --- The local an expression names as a module table. A bare `M` names itself, and
 --- `setmetatable(M, mt)` returns its first argument, so the table it is wrapping is
 --- still the module. Anything else has no single table to speak of and yields nil.
-local function namedModuleLocal(expr: cst.Node?): string?
+local function namedModuleLocal(expr: Node?): string?
     local named = expr
     if named and named.kind == "call" then
         local callee = named.obj
@@ -3141,8 +3142,8 @@ end
 ---
 --- @param root the chunk node
 --- @return the returned local's name, or nil
-function cst.returnedLocal(root: cst.Chunk): string?
-    local returned: cst.Node? = nil
+export function returnedLocal(root: Chunk): string?
+    local returned: Node? = nil
     for _, block in ipairs(root.blocks) do
         if block.kind == "block" then
             for _, stat in ipairs(block.stats) do
@@ -3158,7 +3159,7 @@ function cst.returnedLocal(root: cst.Chunk): string?
 end
 
 --- A declared module's `export = value`, if it has one.
-function cst.exportAssignment(root: cst.Chunk): cst.ExportStmt?
+export function exportAssignment(root: Chunk): ExportStmt?
     for _, block in ipairs(root.blocks) do
         if block.kind == "block" then
             for _, stat in ipairs(block.stats) do
@@ -3173,11 +3174,11 @@ function cst.exportAssignment(root: cst.Chunk): cst.ExportStmt?
 end
 
 --- Whether any top-level statement of a file is an `export`.
-local function exports(root: cst.Chunk): boolean
+local function exports(root: Chunk): boolean
     for _, block in ipairs(root.blocks) do
         if block.kind == "block" then
             for _, stat in ipairs(block.stats) do
-                local actual: cst.Node? = stat
+                local actual: Node? = stat
                 while actual and actual.kind == "pragmaStmt" do
                     actual = actual.stat
                 end
@@ -3192,7 +3193,7 @@ local function exports(root: cst.Chunk): boolean
 end
 
 --- The `return value` that ends a file, if it ends in one of a single value.
-function cst.moduleReturn(root: cst.Chunk): cst.ReturnStmt?
+export function moduleReturn(root: Chunk): ReturnStmt?
     local blocks = root.blocks
     local block = blocks[#blocks]
     local stats = block and block.kind == "block" and block.stats or {}
@@ -3204,12 +3205,12 @@ end
 --- The value a declared module names as its own, written `return value` at the end of
 --- the file or `export = value`. Without one the compiler builds a table from the
 --- exports.
-function cst.moduleValue(root: cst.Chunk): cst.Node?
-    local assignment = cst.exportAssignment(root)
+export function moduleValue(root: Chunk): Node?
+    local assignment = exportAssignment(root)
     if assignment then
         return assignment.value
     end
-    local returned = cst.moduleReturn(root)
+    local returned = moduleReturn(root)
 
     return returned and returned.exprs[1] or nil
 end
@@ -3219,8 +3220,8 @@ end
 --- Only an annotated array local and a local literal method table connected by
 --- `export = setmetatable(argv, {__index = M})` publish M's namespace. Computed
 --- metatables and extra metamethods keep the ordinary export boundary.
-function cst.arrayExportLocal(root: cst.Chunk): string?
-    local value = cst.moduleValue(root)
+export function arrayExportLocal(root: Chunk): string?
+    local value = moduleValue(root)
     if not value or value.kind ~= "call" then
         return nil
     end
@@ -3245,12 +3246,12 @@ function cst.arrayExportLocal(root: cst.Chunk): string?
     if not methods or methods.kind ~= "name" or not methods.token or methods.token.text == array.token.text then
         return nil
     end
-    local arrayType: cst.Node? = nil
+    local arrayType: Node? = nil
     local localMethods = false
     for _, block in ipairs(root.blocks) do
         if block.kind == "block" then
             for _, wrapped in ipairs(block.stats) do
-                local stat: cst.Node? = wrapped
+                local stat: Node? = wrapped
                 while stat and stat.kind == "pragmaStmt" do
                     stat = stat.stat
                 end
@@ -3278,8 +3279,8 @@ end
 --- The local named by a declared module's value, including the conventional
 --- `return setmetatable(M, mt)` form. Like `returnedLocal`, this is intentionally
 --- syntax-only so headers can identify qualified public declarations before checking.
-function cst.exportedLocal(root: cst.Chunk): string?
-    return cst.arrayExportLocal(root) or namedModuleLocal(cst.moduleValue(root))
+export function exportedLocal(root: Chunk): string?
+    return arrayExportLocal(root) or namedModuleLocal(moduleValue(root))
 end
 
 --- The effective visibility of a declaration, given the local its file returns. A
@@ -3289,7 +3290,7 @@ end
 --- @param declaration the typeAlias or recordDecl node
 --- @param moduleLocal the name from cst.returnedLocal, when the file has one
 --- @return "local", "module" or "nested"
-function cst.declVisibility(declaration: cst.Declaration, moduleLocal: string?): string
+export function declVisibility(declaration: Declaration, moduleLocal: string?): string
     local written = declaration.visibility
     if written == "local" or written == "nested" then
         return written
@@ -3310,7 +3311,7 @@ end
 --- one. A file that exports needs no such line: it is the module its path names.
 ---
 --- @param pathName the name the file's path gives it, for a file with no `module` line
-function cst.declaredModule(root: cst.Chunk?, pathName: string?): string?, cst.ModuleStmt?
+export function declaredModule(root: Chunk?, pathName: string?): string?, ModuleStmt?
     for _, block in ipairs(root and root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
             if stat.kind == "moduleStmt" then
@@ -3333,7 +3334,7 @@ end
 --- their text, missing tokens as «kind», nodes as (kind child...).
 ---
 --- @param x the node or token to render
-function cst.dump(x: cst.Child): string
+export function dump(x: Child): string
     if isToken(x) then
         if x.missing then
             return "\194\171" .. x.kind .. "\194\187" -- «kind»
@@ -3343,7 +3344,7 @@ function cst.dump(x: cst.Child): string
     local parts: {string} = {"(", x.kind}
     for _, child in ipairs(x) do
         parts[#parts + 1] = " "
-        parts[#parts + 1] = cst.dump(child)
+        parts[#parts + 1] = dump(child)
     end
     parts[#parts + 1] = ")"
 
@@ -3362,7 +3363,7 @@ const LOOPS: {[string]: boolean} = {whileStmt = true, fornumStmt = true, forinSt
 --- @param loop a `repeatStmt`
 --- @return the `continueStmt` and its statement's index, or nothing
 --- @raises never
-function cst.repeatContinue(loop: any): (any, integer?)
+export function repeatContinue(loop: any): (any, integer?)
     local found: any = nil
 
     local function walk(node: any): nil
@@ -3402,8 +3403,8 @@ end
 --- @param loop a `repeatStmt`
 --- @return the `continueStmt`, and the name in the condition that reads the local
 --- @raises never
-function cst.skippedUntilLocal(loop: any): (any, lexer.Token?)
-    local continued, first = cst.repeatContinue(loop)
+export function skippedUntilLocal(loop: any): (any, lexer.Token?)
+    local continued, first = repeatContinue(loop)
     if continued == nil or loop.cond == nil then
         return nil, nil
     end
@@ -3447,5 +3448,3 @@ function cst.skippedUntilLocal(loop: any): (any, lexer.Token?)
 
     return continued, reading
 end
-
-export = cst

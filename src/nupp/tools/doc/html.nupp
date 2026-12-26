@@ -32,7 +32,7 @@ module nupp.tools.doc.html
 const {type Links} = require("nupp.tools.doc.urls")
 
 local stringsMod = require("nupp.tools.doc.strings")
-local highlightMod = require("nupp.tools.doc.highlight")
+local highlightMod = require("nupp.tools.doc.internal.highlight")
 local urlsMod = require("nupp.tools.doc.urls")
 local syntax = require("nupp.compiler.syntax.docsyntax")
 local markdownhost = require("nupp.tools.doc.markdownhost")
@@ -43,17 +43,15 @@ local headingId = stringsMod.headingId
 local rewriteSymbolLinks = urlsMod.rewriteSymbolLinks
 local codeHtml = highlightMod.codeHtml
 
-local html = {}
-
 --- A heading of a rendered document: the slug it is reachable at, the text as it
 --- reads once its markup is stripped, and how deep it sits.
-type html.Heading = {
+export type Heading = {
     path: string,
     name: string,
     level: integer
 }
 
-local function tableHtml(headers: {string}, rows: {{string}}): string
+export function tableHtml(headers: {string}, rows: {{string}}): string
     local out = {"<table><thead><tr>"}
     for _, header in ipairs(headers) do
         out[#out + 1] = "<th>" .. header .. "</th>"
@@ -76,7 +74,7 @@ local function kindClass(kind: string): string
     return (htmlEscape(class))
 end
 
-local function kindBadge(kind: string): string
+export function kindBadge(kind: string): string
     local label = kind == "annotation" and "Annotation" or kind == "comptime function" and "comptime" or kind
     return "<span class=\"nuppdoc-kind-badge nuppdoc-kind-" .. kindClass(
         kind
@@ -115,7 +113,7 @@ local function uniqueHeading(base: string, used: {[string]: boolean}): string
     return id
 end
 
-local function markdownOutline(text: string?): {html.Heading}
+export function markdownOutline(text: string?): {Heading}
     local out, fenced = {}, nil
     local namedAnchor: string? = nil
     local used: {[string]: boolean} = {}
@@ -148,7 +146,7 @@ local function markdownOutline(text: string?): {html.Heading}
 end
 
 local codeGroupIndex = 0
-local markdownHtml: (function(text: string?, links: Links?, headingShift: integer?, headingScope: string?): string)
+local renderMarkdown: (function(text: string?, links: Links?, headingShift: integer?, headingScope: string?): string)
 
 local ADMONITION_TITLES = {
     note = "Note",
@@ -254,7 +252,7 @@ end
 
 local function admonitionHtml(kind, title, source, links)
     title = title ~= "" and title or ADMONITION_TITLES[kind]
-    local body = "<div class=\"nuppdoc-admonition-body\">" .. markdownHtml(source, links) .. "</div>"
+    local body = "<div class=\"nuppdoc-admonition-body\">" .. renderMarkdown(source, links) .. "</div>"
     local classes = "nuppdoc-admonition nuppdoc-admonition-" .. htmlEscape(kind)
     if COLLAPSED[kind] then
         return "<details class=\"" .. classes .. "\"><summary class=\"nuppdoc-admonition-title\">" .. htmlEscape(
@@ -303,7 +301,7 @@ local function readFence(lines: {string}, index: integer): (any?, integer)
 end
 
 -- Reads a `:::` region while respecting nested containers and fenced code. The inner
--- source is handed back to markdownHtml, so an admonition does not create a second,
+-- source is handed back to renderMarkdown, so an admonition does not create a second,
 -- less capable Markdown dialect.
 local function readContainer(lines: {string}, index: integer): (string?, integer)
     local body, depth, fenced = {}, 1, nil
@@ -368,7 +366,7 @@ local function extractBlocks(text, links, rendered)
             if body then
                 index = after - 1
                 body = body:gsub("^<a id=\"[^\"]+\"></a>\n", "", 1)
-                local content = markdownHtml(body, links, 0, path)
+                local content = renderMarkdown(body, links, 0, path)
                 local headingId = content:match("^<h[2-6] id=\"([^\"]+)\">")
                 content = content:gsub("^<h([2-6]) id=\"[^\"]+\">", "<h%1>", 1)
                 content = content:gsub("href=\"#([^\"]+)\"", function(target: string): string
@@ -409,7 +407,7 @@ local function extractBlocks(text, links, rendered)
             local body, after = readContainer(lines, index)
             if body then
                 index = after - 1
-                placeholder("<section class=\"nuppdoc-api-group\">" .. markdownHtml(body, links, 0) .. "</section>")
+                placeholder("<section class=\"nuppdoc-api-group\">" .. renderMarkdown(body, links, 0) .. "</section>")
             else
                 out[#out + 1] = line
             end
@@ -428,7 +426,7 @@ local function extractBlocks(text, links, rendered)
                     "<section class=\"nuppdoc-overview-section\"><div class=\"nuppdoc-overview nuppdoc-overview-"
                     .. columns
                     .. "\">"
-                    .. markdownHtml(
+                    .. renderMarkdown(
                         body,
                         links,
                         0
@@ -457,7 +455,7 @@ local function extractBlocks(text, links, rendered)
                 for _, group in ipairs(groups) do
                     sections[
                         #sections + 1
-                    ] = "<div class=\"nuppdoc-column\">" .. markdownHtml(
+                    ] = "<div class=\"nuppdoc-column\">" .. renderMarkdown(
                         table.concat(group, "\n"),
                         links,
                         0
@@ -594,7 +592,7 @@ local function apiDefinitionHtml(rendered: string): string
     end))
 end
 
-markdownHtml = function(text: string?, links: Links?, headingShift: integer?, headingScope: string?): string
+renderMarkdown = function(text: string?, links: Links?, headingShift: integer?, headingScope: string?): string
     -- A Windows checkout hands the page to us with CRLF endings. The fenced-block
     -- pass is line-oriented and rebuilds its input with LF, so normalize before it
     -- sees a stray carriage return.
@@ -658,8 +656,8 @@ end
 -- The same renderer where a paragraph would be in the way: a summary in a table cell is
 -- a sentence, not a block. Only a document that is exactly one paragraph is unwrapped,
 -- so anything longer keeps its structure.
-local function inlineHtml(text: string?, links: Links?): string
-    local out = markdownHtml(text, links)
+export function inlineHtml(text: string?, links: Links?): string
+    local out = renderMarkdown(text, links)
     local inner = out:match("^<p>(.*)</p>$")
     if inner and not inner:find("<p>", 1, true) then
         return inner
@@ -668,17 +666,10 @@ local function inlineHtml(text: string?, links: Links?): string
     return out
 end
 
-html.tableHtml = tableHtml
-
 --- What a declaration is, as the pill that sits beside its name: the badge a module
 --- page carries and a generated page's heading ends with.
 ---
 --- @param kind the one word the badge reads, such as `function` or `record`
 --- @return the badge's markup
-html.kindBadge = kindBadge
 
-html.markdownHtml = markdownHtml
-html.inlineHtml = inlineHtml
-html.markdownOutline = markdownOutline
-
-export = html
+export const markdownHtml = renderMarkdown

@@ -98,31 +98,30 @@ const {type Reader} = require("nupp.io")
 const {type Path} = require("io.internal.files.path")
 const paths = require("io.internal.pathtypes")
 local provider: contracts.Provider = require("nupp.runtime.bindings.http")
-local http = {}
 
-type http.Client = contracts.Client
-type http.Response = contracts.Response
-type http.Capabilities = messages.Capabilities
-type http.Version = messages.Version
-type http.Options = messages.Options
-type http.Request = messages.Request
-http.Request = messages.Request
-type http.ReaderBody = messages.ReaderBody
-http.ReaderBody = messages.ReaderBody
-type http.FileBody = messages.FileBody
-http.FileBody = messages.FileBody
-type http.RequestBody = messages.RequestBody
+export type Client = contracts.Client
+export type Response = contracts.Response
+export type Capabilities = messages.Capabilities
+export type Version = messages.Version
+export type Options = messages.Options
+export type Request = messages.Request
+export const Request = messages.Request
+export type ReaderBody = messages.ReaderBody
+export const ReaderBody = messages.ReaderBody
+export type FileBody = messages.FileBody
+export const FileBody = messages.FileBody
+export type RequestBody = messages.RequestBody
 
 --- Opens a connection pool owned by the caller.
 ---
 --- Every option is optional, so `http.Client.create()` is a client with the defaults
 --- [](nupp.io.http.Options) describes.
 --- @return the open client
-const http.newClient = provider.newclient
+export const newClient = provider.newclient
 
 --- Reports the selected provider's observable HTTP guarantees.
 --- @return the provider capabilities
-const http.capabilities = provider.capabilities
+export const capabilities = provider.capabilities
 
 --- Builds a request body that streams from a reader.
 ---
@@ -149,7 +148,7 @@ const http.capabilities = provider.capabilities
 --- @return the request body
 --- @raises string when reader does not implement the reader contract, length is
 ---     negative, or contenttype is not a string
-function http.reader(takes reader: Reader, len: integer?, contenttype: string?): http.ReaderBody
+export function reader(takes reader: Reader, len: integer?, contenttype: string?): ReaderBody
     if type(reader) ~= "table"
         or type((reader as any).read) ~= "function"
         or (type((reader as any).readinto) ~= "function" and type((reader as any).readspan) ~= "function")
@@ -181,7 +180,7 @@ end
 --- @return the request body
 --- @raises string when path is neither a string nor a path, or contenttype is not a
 ---     string
-function http.file(path: Path, contenttype: string?): http.FileBody
+export function file(path: Path, contenttype: string?): FileBody
     if type(path) ~= "string" and not paths.ispath(path) then
         error("nupp: HTTP file body needs a path", 2)
     end
@@ -189,7 +188,5 @@ function http.file(path: Path, contenttype: string?): http.FileBody
         error("nupp: HTTP content type must be a string", 2)
     end
 
-    return http.FileBody(path = path, contenttype = contenttype)
+    return FileBody(path = path, contenttype = contenttype)
 end
-
-export = http
