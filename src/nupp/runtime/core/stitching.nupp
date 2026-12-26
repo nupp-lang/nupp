@@ -52,10 +52,10 @@ const threads = require("nupp.runtime.core.threads")
 
 --- What `enter` and `backEdge` answer besides the address of code to run: go
 --- on interpreting, the stitcher's frame is active, or the entry failed.
-export const INTERPRET: uint64 = 0ULL
+const INTERPRET: uint64 = 0ULL
 
-export const STARTED: uint64 = 1ULL
-export const FAILED: uint64 = 2ULL
+const STARTED: uint64 = 1ULL
+const FAILED: uint64 = 2ULL
 
 -- The back edges a function takes before it is hot.
 const THRESHOLD: uint64 = 32ULL
@@ -70,11 +70,11 @@ const INSTRUCTION_SHIFT: uint64 = 4ULL
 -- The sites compiledcode.stitchingHandler answers for: the last is any
 -- instruction while there are breakpoints. From INTERPRETER on, it answers
 -- the interpreter's own handler of each opcode.
-export const FIRST_INSTRUCTION: uint64 = 0ULL
+const FIRST_INSTRUCTION: uint64 = 0ULL
 
-export const JUMP: uint64 = 1ULL
-export const ANY: uint64 = 2ULL
-export const INTERPRETER: uint64 = 256ULL
+const JUMP: uint64 = 1ULL
+const ANY: uint64 = 2ULL
+const INTERPRETER: uint64 = 256ULL
 
 const OPCODES: uint64 = 256ULL
 
