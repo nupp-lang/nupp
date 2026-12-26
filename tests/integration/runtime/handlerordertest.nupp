@@ -133,7 +133,7 @@ function M.aNonStringFailureSurvivesACleanupFailure(): nil
     end)
     test.eq(ok, false)
     test.eq(events[1], "destroy breaking")
-    local kept = rawequal(problem, body) or type(problem) == "table" and rawequal((problem as any).primary, body)
+    local kept = problem == body or type(problem) == "table" and (problem as any).primary == body
     test.eq(kept, true)
 end
 

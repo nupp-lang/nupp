@@ -3,6 +3,8 @@
 --
 --   NUPP_RUNTIME=core bin/nupp run tests/core/guests/incremental.lua
 --
+-- The nightly run does so through projectfixpointtest.
+--
 -- The program is four modules staged under the guest project, beside a
 -- fifth its checks read for a type that the program does not carry. It is
 -- built cold by the parallel workers, then again unchanged, after an edit to

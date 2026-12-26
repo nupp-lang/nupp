@@ -1,0 +1,360 @@
+-- The method protocol: what a type's reserved methods define, whether a value
+-- is typed or reached through `any`.
+local test = require("assert")
+local protocol = require("nupp.protocol")
+
+local M = {}
+
+local record Version
+    major: integer
+    minor: integer
+
+    function __eq(self, other: Version): boolean
+        return self.major == other.major and self.minor == other.minor
+    end
+
+    function __hash(self): uint64
+        return protocol.combine(protocol.hash(self.major), protocol.hash(self.minor))
+    end
+
+    function __cmp(self, other: Version): int32
+        if self.major ~= other.major then
+            return self.major < other.major and -1 or 1
+        end
+
+        return self.minor < other.minor and -1 or self.minor > other.minor and 1 or 0
+    end
+end
+
+local record Plain
+    name: string
+end
+
+local struct Point
+    x: float64
+    y: float64
+end
+
+local struct Tagged
+    id: int32
+    note: int32
+
+    function __eq(self, other: Tagged): boolean
+        return self.id == other.id
+    end
+
+    function __hash(self): uint64
+        return protocol.hash(self.id)
+    end
+end
+
+local function version(major: integer, minor: integer): Version
+    return Version(major = major, minor = minor)
+end
+
+local function keyOf<K is Hash>(key: K): uint64
+    return key:__hash()
+end
+
+local function same<K is Eq>(left: K, right: K): boolean
+    return left:__eq(right)
+end
+
+local function largest<T is Ord>(items: {T}): T
+    local best = items[1]
+    for _, item in ipairs(items) do
+        if best < item then
+            best = item
+        end
+    end
+
+    return best
+end
+
+function M.oneComparisonMethodAnswersAllFour(): nil
+    local old, new = version(1, 2), version(1, 10)
+    local dold: any, dnew: any = old, new
+    test.truthy(old < new and old <= new and new > old and new >= old)
+    test.truthy(dold < dnew and dold <= dnew and dnew > dold and dnew >= dold)
+    test.falsy(new < old or dnew < dold)
+    test.truthy(old <= version(1, 2) and old >= version(1, 2))
+    local list = {version(2, 0), version(1, 10), version(1, 2)}
+    table.sort(list)
+    test.eq(list[1].minor, 2)
+    test.eq(list[3].major, 2)
+end
+
+function M.equalValuesHashAlike(): nil
+    test.truthy(version(1, 2) == version(1, 2))
+    test.eq(protocol.hash(version(1, 2)), protocol.hash(version(1, 2)))
+    test.truthy(protocol.hash(version(1, 2)) ~= protocol.hash(version(2, 1)))
+end
+
+function M.aRecordWithoutEqualityComparesByIdentity(): nil
+    local a, b = Plain(name = "a"), Plain(name = "a")
+    test.falsy(a == b)
+    test.truthy(a == a)
+    test.eq(protocol.hash(a), protocol.hash(a))
+    test.truthy(protocol.hash(a) ~= protocol.hash(b))
+end
+
+function M.aStructComparesFieldByField(): nil
+    local a, b, c = Point(1, 2), Point(1, 2), Point(1, 3)
+    local da: any, db: any, dc: any = a, b, c
+    test.truthy(a == b and da == db)
+    test.falsy(a == c or da == dc)
+    test.truthy(a ~= c and da ~= dc)
+    test.eq(protocol.hash(a), protocol.hash(b))
+    test.truthy(protocol.hash(a) ~= protocol.hash(c))
+end
+
+function M.aStructsOwnMethodsReplaceItsFields(): nil
+    local a, b = Tagged(1, 2), Tagged(1, 3)
+    local da: any, db: any = a, b
+    test.truthy(a == b and da == db)
+    test.eq(protocol.hash(a), protocol.hash(b))
+end
+
+function M.primitivesHashAndCompareWithoutMethods(): nil
+    test.eq(keyOf(1), keyOf(1))
+    test.eq(protocol.hash(1), protocol.hash(1.0))
+    test.eq(keyOf("ab"), keyOf("a" .. "b"))
+    test.truthy(keyOf(1) ~= keyOf(2) and keyOf("a") ~= keyOf("b") and keyOf(true) ~= keyOf(false))
+    test.eq(protocol.hash(0.5), protocol.hash(0.5))
+    test.truthy(same("a", "a") and same(version(1, 1), version(1, 1)) and not same(1, 2))
+    test.eq(largest({3, 9, 4}), 9)
+    test.eq(largest({"b", "c", "a"}), "c")
+    test.eq(largest({false, true, false}), true)
+    test.eq(largest({version(1, 2), version(3, 0), version(2, 9)}).major, 3)
+    test.eq(protocol.compare(1, 2), -1)
+    test.eq(protocol.compare("b", "a"), 1)
+    test.eq(protocol.compare(version(1, 0), version(1, 0)), 0)
+    test.raises(
+        function(): nil
+            protocol.hash(0 / 0)
+        end,
+        "NaN has no hash"
+    )
+end
+
+local record Scale
+    by: float64
+
+    function __mul(self, other: float64): Scale
+        return Scale(by = self.by * other)
+    end
+
+    function __sub(self, other: float64): Scale
+        return Scale(by = self.by - other)
+    end
+end
+
+function M.aCommutativeOperatorAsksTheRightOperand(): nil
+    local scale = Scale(by = 3)
+    local dynamic: any = scale
+    test.eq((scale * 2.0).by, 6)
+    test.eq((2.0 * scale).by, 6)
+    local doubled: any, onTheRight: any, less: any = dynamic * 2.0, 2.0 * dynamic, dynamic - 1.0
+    test.eq(doubled.by, 6)
+    test.eq(onTheRight.by, 6)
+    test.eq(less.by, 2)
+    test.raises(
+        function(): any
+            return 1.0 - dynamic
+        end,
+        "on the left"
+    )
+    scale *= 2.0
+    test.eq(scale.by, 6)
+end
+
+function M.aRecordPrintsItsFields(): nil
+    test.eq(tostring(Plain(name = "a")), "Plain(name = \"a\")")
+    test.eq(("%s"):format(version(1, 2)), "Version(major = 1, minor = 2)")
+end
+
+local record Entries<K is Hash, V>
+    map: HashMap<K, V>
+    at: integer
+
+    function __next(self): (K?, V?)
+        self.at = self.at + 1
+
+        return self.map.names[self.at], self.map.items[self.at]
+    end
+end
+
+local record HashMap<K is Hash, V>
+    buckets: {[integer]: {integer}}
+    names: {K}
+    items: {V}
+
+    function __literal(count: integer): HashMap<K, V>
+        return HashMap(buckets = {}, names = {}, items = {})
+    end
+
+    function place(self, key: K): integer?
+        for _, at in ipairs(self.buckets[(protocol.hash(key) & 7ULL) as integer] or {}) do
+            if self.names[at] == key then
+                return at
+            end
+        end
+
+        return nil
+    end
+
+    function __index(self, key: K): V?
+        local at = self:place(key)
+
+        return at and self.items[at] or nil
+    end
+
+    function __newindex(self, key: K, value: V): nil
+        local at = self:place(key)
+        if at then
+            self.items[at] = value
+            return
+        end
+        local slot = (protocol.hash(key) & 7ULL) as integer
+        local bucket = self.buckets[slot] or {}
+        self.buckets[slot] = bucket
+        self.names[#self.names + 1] = key
+        self.items[#self.items + 1] = value
+        bucket[#bucket + 1] = #self.names
+    end
+
+    function __len(self): integer
+        return #self.names
+    end
+
+    function get(self, key: K): V?
+        return self[key]
+    end
+
+    function __iter(self): Entries<K, V>
+        return Entries(map = self, at = 0)
+    end
+end
+
+function M.aMapIsBuiltFromTheProtocol(): nil
+    local ages: HashMap<string, integer> = {ada = 36, ["get"] = 1}
+    test.eq(#ages, 2)
+    test.eq(ages["ada"], 36)
+    test.eq(ages["get"], 1)
+    test.eq(ages:get("get"), 1)
+    ages["ada"] = (ages["ada"] or 0) + 1
+    ages["bob"], ages["cy"] = 5, 6
+    test.eq(ages["ada"], 37)
+    test.eq(ages["missing"], nil)
+    local seen: {string} = {}
+    for name, age in ages do
+        seen[#seen + 1] = name .. "=" .. tostring(age)
+    end
+    test.eq(table.concat(seen, " "), "ada=37 get=1 bob=5 cy=6")
+
+    local dynamic: any = ages
+    test.eq(dynamic["ada"], 37)
+    dynamic["dee"] = 7
+    test.eq(#dynamic, 5)
+    test.eq(dynamic:get("dee"), 7)
+    local count = 0
+    for _ in dynamic do
+        count = count + 1
+    end
+    test.eq(count, 5)
+end
+
+function M.aRecordKeysTheMapByValue(): nil
+    local names: HashMap<Version, string> = {[version(1, 0)] = "one"}
+    names[version(2, 0)] = "two"
+    test.eq(names[version(1, 0)], "one")
+    test.eq(names[version(2, 0)], "two")
+    test.eq(names[version(3, 0)], nil)
+end
+
+local record List<T>
+    held: {T}
+    reserved: integer
+
+    function __literal(count: integer): List<T>
+        return List(held = {}, reserved = count)
+    end
+
+    function __push(self, value: T): nil
+        self.held[#self.held + 1] = value
+    end
+
+    function __index(self, at: integer): T
+        return self.held[at]
+    end
+
+    function __newindex(self, at: integer, value: T): nil
+        self.held[at] = value
+    end
+
+    function __len(self): integer
+        return #self.held
+    end
+end
+
+local function three(): (integer, integer, integer)
+    return 7, 8, 9
+end
+
+local function total(list: List<integer>): integer
+    local sum: integer = 0
+    for at = 1, #list do
+        sum = sum + list[at]
+    end
+
+    return sum
+end
+
+function M.anArrayIsBuiltFromALiteral(): nil
+    local list: List<integer> = {4, 5, 6}
+    test.eq(list.reserved, 3)
+    test.eq(#list, 3)
+    test.eq(list[2], 5)
+    list[1], list[2] = list[2], list[1]
+    test.eq(list[1], 5)
+    test.eq(list[2], 4)
+    list[2] += 3
+    test.eq(list[2], 7)
+    test.eq(total({1, 2, 3}), 6)
+    test.eq(total({1, three()}), 25)
+    local empty: List<integer>? = {}
+    test.eq(empty and #empty, 0)
+    local wide: List<float64> = {1, 2}
+    test.eq(math.type(wide[1]), "float")
+end
+
+local closed: {string} = {}
+
+local record Handle
+    name: string
+
+    function __close(takes self): nil
+        closed[#closed + 1] = self.name
+    end
+end
+
+local record Lease
+    name: string
+
+    function __drop(takes self): nil
+        closed[#closed + 1] = self.name
+    end
+end
+
+function M.anOwnerClosesOrDropsItsValueOnce(): nil
+    closed = {}
+    do
+        local first = Handle(name = "first")
+        local second = Lease(name = "second")
+        test.eq(first.name .. second.name, "firstsecond")
+        test.eq(#closed, 0)
+    end
+    test.eq(table.concat(closed, " "), "second first")
+end
+
+return M

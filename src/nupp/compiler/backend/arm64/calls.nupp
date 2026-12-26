@@ -10,6 +10,7 @@ const shape = require("nupp.compiler.backend.arm64.shape")
 const state = require("nupp.compiler.backend.arm64.state")
 const plan = require("nupp.compiler.backend.arm64.plan")
 const foreign = require("nupp.compiler.backend.arm64.foreign")
+const metatable = require("nupp.internal.metatable")
 
 const ICONST: 1 = ir.OP_ICONST as 1
 const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
@@ -18,7 +19,7 @@ const RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
 const RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
 
 -- The fast path's argument kinds, past its function, by signature.
-local registerParams: {[any]: {integer}} = setmetatable({}, {__mode = "k"})
+local registerParams: {[any]: {integer}} = metatable.weak("k")
 
 -- Selects call instruction `i`.
 export function call(s: state.State, i: state.Instruction): nil

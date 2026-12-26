@@ -2,6 +2,7 @@ module nupp.compiler.project.libraries
 
 local fs = require("nupp.compiler.fs")
 local targetLayout = require("nupp.compiler.targetlayout")
+local metatable = require("nupp.internal.metatable")
 
 export type Binding = {
     name: string,
@@ -143,7 +144,7 @@ end
 local PENDING: {[any]: {
     deferred: {[string]: boolean},
     script: string
-}} = setmetatable({}, {__mode = "k"})
+}} = metatable.weak("k")
 
 --- Builds or finds at once the standard libraries `names` names that
 --- `bindings` resolves on first use, so each answers without asking for the
@@ -200,7 +201,7 @@ end
 -- Bindings resolved on first use, by the bindings table they belong to, with
 -- what their resolution depends on for `fingerprint`: the pins they are built
 -- from, where they are built, and whether they are named beside the bundle.
-local LAZY: {[any]: string} = setmetatable({}, {__mode = "k"})
+local LAZY: {[any]: string} = metatable.weak("k")
 
 local function regularFile(path: string): boolean
     return os.stat(path) == "file"
@@ -543,7 +544,7 @@ export function resolve(root: string, config: any, options: any?): Plan
         LAZY[bindings] = (LAZY[bindings] or "") .. "\0guest\0" .. guestKey
     end
     if LAZY[bindings] ~= nil then
-        setmetatable(bindings as any, {
+        metatable.set(bindings as any, {
             __index = function(table: any, name: string): Binding?
                 -- Resolve the dependency group together so the normal
                 -- search and dependency checks still see every companion.

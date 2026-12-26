@@ -19,6 +19,7 @@ local cstflat = require("nupp.compiler.syntax.cstflat")
 local lexer = require("nupp.compiler.syntax.lexer")
 local postorder = require("nupp.compiler.syntax.postorder")
 local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
+local metatable = require("nupp.internal.metatable")
 
 local Chunk = syntaxtree.Chunk
 local ComptimeExpr = syntaxtree.ComptimeExpr
@@ -116,7 +117,7 @@ export type Flat = {
 
 -- One set of arrays a parse, made the first time a question needs them. A parse is
 -- not edited once it is made, so neither are they.
-local flats: {[Parse]: Flat} = setmetatable({}, {__mode = "k"})
+local flats: {[Parse]: Flat} = metatable.weak("k")
 
 --- The postorder arrays of `result`.
 export function flatOf(result: Parse): Flat

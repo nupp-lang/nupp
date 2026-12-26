@@ -575,14 +575,14 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         {"negation", "local t: any = {} local a = open(1) local q = -t.x", "o1 c1 raised"},
         {
             "interpolation",
-            "local t: any = setmetatable({}, {__tostring = function(): string return fail(\"display\") as any end}) "
+            "local record T function __tostring(self): string return fail(\"display\") as any end end local t: any = T() "
             .. "local a = open(1) return `value ${t}`",
             "o1 c1 raised"
         },
         {
             "printArguments",
-            "local t: any = setmetatable({}, {__tostring = function(): string return fail(\"display\") as any end}) "
-            .. "local other: any = setmetatable({}, {__tostring = function(): string say(\"later\") return \"text\" end}) "
+            "local record T function __tostring(self): string return fail(\"display\") as any end end local t: any = T() "
+            .. "local record O function __tostring(self): string say(\"later\") return \"text\" end end local other: any = O() "
             .. "local a = open(1) print(t, other)",
             "o1 c1 raised"
         },
@@ -603,7 +603,7 @@ function M.aFaultDuringAnOperationClosesLiveOwners()
         },
         {
             "indexerRaises",
-            "local t: any = setmetatable({}, {__index = function(): integer return fail(\"index\") end}) "
+            "local record T function __index(self, _key: string): integer return fail(\"index\") end end local t: any = T() "
             .. "local function g(): any local a = open(1) return t.x end "
             .. "say(xpcall(g, handler))",
             "o1 h c1 false handled index"

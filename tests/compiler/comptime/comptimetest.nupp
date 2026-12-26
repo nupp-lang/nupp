@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 -- Comptime, C1: expression blocks.
 --
@@ -1111,11 +1112,11 @@ end
     local diagnostics = check.check(checked, "phaseexports.nupp", envMod.new(HERE .. "/..", {cache = false}))
     testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
     testAssert.eq(type(checked.moduleExports.comptimeFunctions.debug), "table")
-    local originalDebug = rawget(_G, "debug")
+    local originalDebug = legacy.rawget(_G, "debug")
     local priorModule = package.loaded.phaseexports
     local ok, exported = pcall(program.run, checked, "phaseexports", "phaseexports.nupp")
-    local after = rawget(_G, "debug")
-    rawset(_G, "debug", originalDebug)
+    local after = legacy.rawget(_G, "debug")
+    legacy.rawset(_G, "debug", originalDebug)
     package.loaded.phaseexports = priorModule
     testAssert(ok, exported)
     testAssert.eq(after, originalDebug, "an erased provider must not replace the debug library")
@@ -1126,12 +1127,12 @@ end
 end
 
 function M.thePublicTypeFacadeDoesNotReplaceTheHostDebugLibrary(): nil
-    local originalDebug = rawget(_G, "debug")
+    local originalDebug = legacy.rawget(_G, "debug")
     local priorModule = package.loaded.types
     package.loaded.types = nil
     local ok, exported = pcall(require, "types")
-    local after = rawget(_G, "debug")
-    rawset(_G, "debug", originalDebug)
+    local after = legacy.rawget(_G, "debug")
+    legacy.rawset(_G, "debug", originalDebug)
     package.loaded.types = priorModule
     testAssert(ok, exported)
     testAssert.eq(after, originalDebug, "loading types must preserve the host debug library")

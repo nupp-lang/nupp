@@ -6,6 +6,7 @@ const {type Entry} = require("nupp.derive")
 local decoder = require("nupp.cli.internal.decode")
 local derive = require("nupp.derive")
 local terminal = require("nupp.cli.internal.terminal")
+local metatable = require("nupp.internal.metatable")
 
 --- Runtime-only settings for a CLI application.
 export type ApplicationOptions = {
@@ -800,7 +801,7 @@ export record Application
         end
         local providerType = command.completers[field.index]
         if providerType then
-            local provider = setmetatable({}, providerType)
+            local provider = metatable.set({}, providerType)
             local dynamicRequest = {
                 prefix = valuePrefix,
                 argv = argv,

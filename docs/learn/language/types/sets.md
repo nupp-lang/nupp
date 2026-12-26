@@ -98,13 +98,12 @@ destination raise a runtime error.
 ## Equality and table keys
 
 Set equality compares membership. Table keys use object identity even
-when two sets compare equal. Use `rawequal` to test whether two references
-point to the same set.
+when two sets compare equal.
 
 ```nupp
 local left = table.createset("red")
 local right = table.createset("red")
-assert(left == right and not rawequal(left, right))
+assert(left == right)
 
 local labels: {[table]: string} = {}
 labels[left] = "first"
@@ -115,7 +114,7 @@ assert(labels[left] == "first" and labels[right] == "second")
 ## Implementing the Set contract
 
 A record declares `is Set<T>` and implements the inherited
-[metamethod contracts](../metamethods.md#contract-inheritance-and-bounds).
+[protocol methods](../metamethods.md), and the two that only a set has.
 `__contains` serves `table.contains`, `__len` returns the number of
 members, and `__pairs` returns an iterator, its state, and its initial key.
 The iterator returns each member with exactly `true` and ends with `nil`.
@@ -164,31 +163,29 @@ return found
 ```
 
 The element type carries through the inherited contract. An incompatible
-metamethod declaration is refused.
+method is refused.
 
 ```nupp:refused
 local record Prefix is Set<integer>
-    metamethod __contains: function(self, element: string): boolean -- NUPP2118
+    function __contains(self, element: string): boolean -- NUPP2118
+        return element ~= ""
+    end
 end
 ```
 
 ## Overriding default operators
 
 The default operators use the three primitives. To specialize an
-operation, declare its metamethod on the record and install a matching
-method. Add `__band` to `Prefix` to intersect two prefixes by comparing
+operation, define its method in the record. Add `__band` to `Prefix` to intersect two prefixes by comparing
 their bounds.
 
 ```nupp:fragment
 local record Prefix is Set<integer>
     limit: integer
-    metamethod __band: function(self, right: Prefix): Prefix
-end
-```
 
-```nupp:fragment
-function Prefix:__band(right: Prefix): Prefix
-    return Prefix(limit = math.min(self.limit, right.limit))
+    function __band(self, right: Prefix): Prefix
+        return Prefix(limit = math.min(self.limit, right.limit))
+    end
 end
 
 local overlap: Prefix = Prefix(limit = 3) & Prefix(limit = 5)

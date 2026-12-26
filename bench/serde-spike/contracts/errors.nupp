@@ -9,7 +9,7 @@ local input = "{\"identifier\":42,\"created\":0}"
 local ok, problem = pcall(function(): unknown
     return profileJson:decode(binding, input)
 end)
-assert(not ok and getmetatable(problem) == errors.Error)
+assert(not ok and problem is errors.Error)
 local diagnostic = problem as errors.Error
 assert(diagnostic.code == "syntax")
 assert(diagnostic.path == "$[\"id\"]")
@@ -19,7 +19,7 @@ local validSyntax = "{\"identifier\":\"ok\",\"created\":\"not an epoch\"}"
 local success, failure = pcall(function(): unknown
     return profileJson:decode(binding, validSyntax)
 end)
-assert(not success and getmetatable(failure) == errors.Error)
+assert(not success and failure is errors.Error)
 local conversion = failure as errors.Error
 assert(conversion.code == "model" and conversion.path == "$[\"created\"]")
 assert(conversion.cause ~= nil and conversion.byte ~= nil)

@@ -1,6 +1,7 @@
 -- The process surfaces: readers and writers apart, shared views, validated
 -- inputs, and popen's one implementation, its close status and its exit values.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 local testAssert = require("assert")
 local suspensionHost: any = loader("coroutine.host")
@@ -147,8 +148,8 @@ function M.exitValuesArePlainDataAndSuccessIncludesTerminationFlags(): nil
 
         local child = spawnOn(backend, {args = {"fixture"}})
         local result = assert(child:communicate())
-        assert(rawequal(result.exit, exit), "the provider returns plain exit data")
-        testAssert.eq(getmetatable(result.exit), nil)
+        assert(legacy.rawequal(result.exit, exit), "the provider returns plain exit data")
+        testAssert.eq(legacy.get(result.exit), nil)
         testAssert.eq(result.exit.succeeded, nil)
         testAssert.eq(result:succeeded(), fields[4])
         child:_drop()
@@ -156,7 +157,7 @@ function M.exitValuesArePlainDataAndSuccessIncludesTerminationFlags(): nil
 end
 
 function M.luaGcRetainsTheChildWhileAStreamIsReachable(): nil
-    if rawget(_G, "newproxy") == nil then
+    if legacy.rawget(_G, "newproxy") == nil then
         return
     end
     local drove = 0
@@ -177,7 +178,7 @@ function M.luaGcRetainsTheChildWhileAStreamIsReachable(): nil
     local function readWhileReachable()
         local child = spawnOn(backend, {args = {"fixture"}})
         local stream = child.stdout
-        weak = setmetatable({child}, {__mode = "v"})
+        weak = legacy.set({child}, {__mode = "v"})
         child = nil
         collectgarbage("collect")
         collectgarbage("collect")

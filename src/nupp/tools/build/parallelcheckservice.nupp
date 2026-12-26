@@ -230,6 +230,7 @@ local function startDescription(
             return false
         end
         checkedModule.witnesses = module.witnesses
+        checkedModule["interface"] = module["interface"]
         checkedModule.definitionsOnly = program.discovery == true
         support[name] = checkedModule
         loaded += 1
@@ -345,6 +346,7 @@ end
 
 -- Checks that a live tree still fits the retained program before lowering it.
 local function coreRecord(context: any, source: any, module: any): (any?, string?)
+    local checkinputs = require("nupp.compiler.project.checkinputs")
     local guestbuild = require("nupp.core.guestbuild")
     local keptcatalog = require("nupp.core.keptcatalog")
     local inc = context.session.inc
@@ -374,12 +376,13 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
                 context.checkedFacts = require("nupp.core.piecestore").checkedFacts(inc)
             end
             record.keyFacts = context.checkedFacts(name, module.path)
+            -- The piece names its module by this, as a serial build's does.
+            module["interface"] = checkinputs.named(record.keyFacts["interface"])
         end
 
         return record, nil
     end
     if context.coreInterface == nil then
-        local checkinputs = require("nupp.compiler.project.checkinputs")
         local piecestore = require("nupp.core.piecestore")
 
         -- Keeps the image for a later build's workers to import, and says
@@ -402,6 +405,7 @@ local function coreRecord(context: any, source: any, module: any): (any?, string
     context.compareInterface = comparison
     local iface = context.coreInterface(name)
     context.compareInterface = nil
+    module["interface"] = checkinputs.named(iface)
     local record = keptcatalog.moduleRecord(inc, module, request, reached, iface)
     if record.source ~= source.hash then
         return nil, "source"
