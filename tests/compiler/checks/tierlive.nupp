@@ -503,6 +503,10 @@ export type Function = {
 export type Live = {
     runtime: Runtime,
     machine: string,
+
+    --- The entry's address.
+    handler: integer,
+
     entries: integer,
     count: integer,
     exits: integer,
@@ -525,7 +529,7 @@ local function installed(bytes: string): integer
     return at
 end
 
---- Puts the entry in this process's dispatch table.
+--- Lays out the entry, which each `install` puts in this process's dispatch table.
 export function open(): Live
     local runtime = findRuntime()
     local machine = (targetlayout.hostKey() as string):match("^[^-]+") as string
@@ -533,11 +537,11 @@ export function open(): Live
     local exits = arena + ARENA_BYTES - 128
     local build = machine == ARM64 and arm64Entry or x64Entry
     local made = build(entries, exits, arena, runtime.context)
-    poke(runtime.dispatch + runtime.spare * WORD, wordBytes(installed(made)))
 
     return {
         runtime = runtime,
         machine = machine,
+        handler = installed(made),
         entries = entries,
         count = 0,
         exits = exits,
@@ -677,6 +681,8 @@ export function install(live: Live, made: Function): integer
     assert(#bytes <= size, "the code outgrew its pages")
     poke(at, bytes)
     seal(at, size)
+    -- A program that starts or stops profiling has the runtime write the whole table.
+    poke(live.runtime.dispatch + live.runtime.spare * WORD, wordBytes(live.handler))
     local spare = string.char(live.runtime.spare)
     for _, byte in ipairs(lower.entriesOf(place) as {integer}) do
         local pc = made.code + byte
