@@ -1,0 +1,23 @@
+--[[
+The backends this build includes. Code that generates machine code finds a
+processor's record here.
+]]
+module nupp.compiler.backend.list
+
+const {type Backend} = require("nupp.compiler.backend.backend")
+const arm64 = require("nupp.compiler.backend.arm64.backend")
+const x64 = require("nupp.compiler.backend.x64.backend")
+
+--- Every backend, in the order tests visit them.
+export const backends: {Backend} = {arm64.backend, x64.backend}
+
+--- The backend of the processor `name`, or nil when the build has none.
+export function find(name: string): Backend?
+    for _, backend in ipairs(backends) do
+        if backend.target.name == name then
+            return backend
+        end
+    end
+
+    return nil
+end

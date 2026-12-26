@@ -9,9 +9,9 @@ local nativegraph = require("nupp.compiler.vm.nativegraph")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
 local unit = require("nupp.compiler.vm.nativeunit")
-local machine = require("nupp.compiler.s0.nativegraph")
-local selector = require("nupp.compiler.s0.win64stack")
-local x64select = require("nupp.compiler.s0.x64select")
+local machine = require("nupp.compiler.backend.nativegraph")
+local selector = require("nupp.compiler.backend.x64.win64stack")
+local x64select = require("nupp.compiler.backend.x64.select")
 local stepHandlers = require("nupp.compiler.pe.handlers")
 
 const LINUX = "x86_64-unknown-linux-gnu"

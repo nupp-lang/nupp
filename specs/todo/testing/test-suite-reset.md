@@ -212,7 +212,7 @@ The deleted `compiler-checks` spec's open tasks go as follows:
 | `compiler-checks-passes` | optimizing-tier, `opt-pass-check`: random tier 2 graphs before and after each pass, and through each backend's lowering. |
 | `compiler-checks-warm` | incremental-core, `incr-warm-check`: a warm check against a fresh one after random edits. It holds the project model the query engine replaces. |
 | `compiler-checks-rows` | Here, `suite-reset-check-rows`, for the exports, deleted names and deleted cases rows. The processes row is not needed: `testprocesslinttest` holds every suite's process starts to its allowlist. |
-| `compiler-checks-reach` | Not needed. Its fit was to be measured on `pe/evaluate.nupp` and `s0/allocate.nupp`, which optimizing-tier and owned-backend-arm64 delete, `nupp test --coverage` records no file of this repository, and it served ending review, which has ended. |
+| `compiler-checks-reach` | Not needed. Its fit was to be measured on `pe/evaluate.nupp` and `backend/allocate.nupp`, which optimizing-tier and owned-backend-arm64 delete, `nupp test --coverage` records no file of this repository, and it served ending review, which has ended. |
 | `compiler-checks-old-bugs` | Not needed. Its patches put back bugs in the partial evaluator, the graph passes and chunk admission, which member specs delete, to prove the checks before review ended. `incr-warm-check` puts back #808's two stale checks. |
 | `compiler-checks-review-paths` | Not needed. [AGENTS.md](../../../AGENTS.md#work-loop-sessions) waives review for every PR into `main`, so no workflow decides which PRs need one. |
 

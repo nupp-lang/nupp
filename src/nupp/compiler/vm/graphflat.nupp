@@ -1,0 +1,572 @@
+module nupp.compiler.vm.graphflat
+
+--[[
+The graph tier 2 builds and optimizes: closed blocks as
+nupp.compiler.vm.graph's, kept in flat arrays. A value, an instruction, a
+block and an edge are each a number, and every fact about one is an entry of a
+column at that number, so building and walking a graph allocates no table for
+an instruction.
+
+A block's instructions are a linked list, which a pass inserts into and
+removes from without moving the rest. The operands of every instruction and
+terminator are runs of one array, and the parameters of a block and the
+arguments of an edge are runs that move to the end of theirs when they grow.
+
+Every value has an exact kind, and a block parameter takes the kind of the
+value it carries. `value` is the one boxed kind: a typed value becomes one
+only through `ValueOf`, and one is read as bits only through `ValueBits`.
+
+Each instruction has two more columns that later passes carry with it: the
+bounds fact an access without a check cites, and the frame state an exit
+rebuilds the interpreter's frame from. Zero is none.
+]]
+
+local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+
+--- What an operation takes and gives, and what a pass may do with it.
+export type Operation = {
+    --- The class letter of its result (`I`, `F`, `V`, `X`), `*` for the class
+    --- of whatever kind it is emitted with, or `-` for none.
+    result: string,
+
+    --- Each operand's class: `i`, `f`, `v` or `x`, `a` for a value of any
+    --- class, or anything else for an immediate.
+    operands: {string},
+
+    --- Whether values of any class may follow those operands.
+    variadic: boolean,
+
+    --- `pure`; `trap`, pure where it runs but undefined for some operands;
+    --- `read` or `write` of memory; or `call`, which may do anything.
+    effect: string
+}
+
+export type Graph = {
+    -- Values: the exact kind, the instruction that defines each (0 for a
+    -- parameter) and the block it is defined in (0 for a function parameter).
+    kinds: {string},
+    definitions: {integer},
+    homes: {integer},
+
+    --- How many of the first values are the function's parameters.
+    parameterCount: integer,
+
+    --- The exact kind the function returns, or `nil`.
+    result: string,
+
+    -- Instructions.
+    operations: {string},
+    results: {integer},
+    owners: {integer},
+    nexts: {integer},
+    previous: {integer},
+    argumentStarts: {integer},
+    argumentCounts: {integer},
+    positions: {integer},
+    facts: {integer},
+    states: {integer},
+
+    --- The operands of every instruction and terminator: a value, or an
+    --- immediate of any type.
+    arguments: {any},
+
+    -- Blocks: the first and last instruction, the run of parameters, and the
+    -- terminator with its run of operands, its run of edges and its position.
+    heads: {integer},
+    tails: {integer},
+    parameterStarts: {integer},
+    parameterCounts: {integer},
+    parameterRooms: {integer},
+    terminators: {string},
+    terminatorStarts: {integer},
+    terminatorCounts: {integer},
+    terminatorPositions: {integer},
+    edgeStarts: {integer},
+    edgeCounts: {integer},
+
+    --- The parameters of every block.
+    parameters: {integer},
+
+    -- Edges: the block each reaches and its run of arguments.
+    targets: {integer},
+    carriedStarts: {integer},
+    carriedCounts: {integer},
+    carriedRooms: {integer},
+
+    --- The arguments of every edge.
+    carried: {integer}
+}
+
+-- The operations tier 2's graph adds. A slot is read and written through the
+-- base of its class's window, `RuntimeCall`'s first operand is its declaration
+-- ({module, name, params, result, effect}), and `CodeAddress` is the address
+-- of an instruction of the function being compiled.
+const ADDED: {
+    [string]: Operation
+} = {
+    ValueOf = {result = "V", operands = {"i"}, variadic = false, effect = "pure"},
+    ValueBits = {result = "I", operands = {"v"}, variadic = false, effect = "pure"},
+    CodeAddress = {result = "I", operands = {"#"}, variadic = false, effect = "pure"},
+    SlotLoad = {result = "*", operands = {"i", "#"}, variadic = false, effect = "read"},
+    SlotStore = {result = "-", operands = {"i", "a", "#"}, variadic = false, effect = "write"},
+    RuntimeCall = {result = "*", operands = {"#"}, variadic = true, effect = "call"}
+}
+
+-- The effect of each shared operation that is not pure.
+const EFFECTS: {
+    [string]: string
+} = {
+    NativeUDiv = "trap",
+    NativeURem = "trap",
+    NativeSDiv = "trap",
+    NativeSRem = "trap",
+    NativeFloatToInt = "trap",
+    NativeLoad = "read",
+    NativeFieldLoad = "read",
+    NativeVLoad = "read",
+    ProgramLoad = "read",
+    FrameSlotRead = "read",
+    FrameVarargRead = "read",
+    NativeStore = "write",
+    FrameSlotWrite = "write",
+    FrameStatus = "call",
+    FrameRecover = "call",
+    FrameWindow = "call",
+    NativeHelperCall = "call",
+    NativeLeafCall = "call",
+    NativeLocal = "call",
+    NativeStackBytes = "call"
+}
+
+-- What gives a value of any class, whatever its signature's letter says.
+const OF_ANY_CLASS: {[string]: boolean} = {NativeLoad = true, NativeSelect = true}
+
+--- Every operation of the flat graph by name: the native ones the owned
+--- backends select, and those this graph adds.
+export const OPERATIONS: {[string]: Operation} = {}
+
+for name in pairs(graphsignatures.signatures) do
+    if graphsignatures.nativeOnly[name] or graphsignatures.nativeArithmetic[name] then
+        local parsed = graphsignatures.parsed[name]
+        OPERATIONS[
+            name
+        ] = {
+            result = OF_ANY_CLASS[name] and "*" or parsed.result,
+            operands = parsed.args,
+            variadic = parsed.variadic == true,
+            effect = EFFECTS[name] or "pure"
+        }
+    end
+end
+
+for name, added in pairs(ADDED) do
+    OPERATIONS[name] = added
+end
+
+--- The operation named `name`.
+--- @raises string when there is none
+export function operationNamed(name: string): Operation
+    local operation = OPERATIONS[name]
+    if operation == nil then
+        error("flat graph: no operation " .. name, 0)
+    end
+
+    return operation as Operation
+end
+
+-- How many edges each terminator has; `leave` has any number. `return` gives
+-- its operand to the caller, `fail` answers a recorded failure, and `leave`
+-- runs whatever its operands name and resumes at one of its edges, whose
+-- blocks read the frame again.
+const EDGES: {[string]: integer} = {jump = 1, branch = 2, ["return"] = 0, fail = 0, leave = -1}
+
+--- How many of the first parameters of a block a `leave` resumes at come from
+--- the dispatch that resumes it: the handler ABI's arguments.
+export const RESUMED = 6
+
+-- The room a run of parameters or arguments starts with once it moves.
+const FIRST_ROOM = 4
+
+--- The class of exact kind `kind`, or nil when there is no such kind.
+export function classOf(kind: string): string?
+    if kind == "value" then
+        return "v"
+    end
+
+    return (graphsignatures.nativeClasses as {[string]: string})[kind]
+end
+
+--- Whether an operand of class `class` is a value rather than an immediate.
+export function isValueClass(class: string): boolean
+    return class == "i" or class == "f" or class == "v" or class == "x" or class == "a"
+end
+
+--- The class of operand `index` of `operation`.
+export function operandClass(operation: Operation, index: integer): string
+    return operation.operands[index] or "a"
+end
+
+--- A graph of a function taking values of `kinds`, which are its first values,
+--- and returning `result` (`nil` for nothing).
+--- @raises string when a kind is unknown
+export function new(kinds: {string}, result: string): Graph
+    local g: Graph = {
+        kinds = {},
+        definitions = {},
+        homes = {},
+        parameterCount = #kinds,
+        result = result,
+        operations = {},
+        results = {},
+        owners = {},
+        nexts = {},
+        previous = {},
+        argumentStarts = {},
+        argumentCounts = {},
+        positions = {},
+        facts = {},
+        states = {},
+        arguments = {},
+        heads = {},
+        tails = {},
+        parameterStarts = {},
+        parameterCounts = {},
+        parameterRooms = {},
+        terminators = {},
+        terminatorStarts = {},
+        terminatorCounts = {},
+        terminatorPositions = {},
+        edgeStarts = {},
+        edgeCounts = {},
+        parameters = {},
+        targets = {},
+        carriedStarts = {},
+        carriedCounts = {},
+        carriedRooms = {},
+        carried = {}
+    }
+    for index, kind in ipairs(kinds) do
+        if classOf(kind) == nil then
+            error("flat graph: no kind " .. kind, 0)
+        end
+        g.kinds[index], g.definitions[index], g.homes[index] = kind, 0, 0
+    end
+
+    return g
+end
+
+-- A value of `kind` defined by instruction `definition` in block `home`.
+local function define(g: Graph, kind: string, definition: integer, home: integer): integer
+    if classOf(kind) == nil then
+        error("flat graph: no kind " .. kind, 0)
+    end
+    local id = #g.kinds + 1
+    g.kinds[id], g.definitions[id], g.homes[id] = kind, definition, home
+
+    return id
+end
+
+--- Appends a block, unterminated and without parameters.
+export function block(g: Graph): integer
+    local id = #g.heads + 1
+    g.heads[id], g.tails[id] = 0, 0
+    g.parameterStarts[id], g.parameterCounts[id], g.parameterRooms[id] = 0, 0, 0
+    g.terminators[id] = ""
+    g.terminatorStarts[id], g.terminatorCounts[id], g.terminatorPositions[id] = 0, 0, 0
+    g.edgeStarts[id], g.edgeCounts[id] = 0, 0
+
+    return id
+end
+
+-- Room for one more entry in the run of `values` at `id`: where it goes. A
+-- run at the end of `values` grows there, and any other moves to the end with
+-- room to double.
+local function extend(values: {integer}, starts: {integer}, counts: {integer}, rooms: {integer}, id: integer): integer
+    local start, count, room = starts[id], counts[id], rooms[id]
+    if count == room then
+        if count > 0 and start + room == #values + 1 then
+            room += 1
+            values[#values + 1] = 0
+        else
+            local moved = #values + 1
+            room = math.max(FIRST_ROOM, count * 2)
+            for offset = 0, room - 1 do
+                values[moved + offset] = offset < count and values[start + offset] or 0
+            end
+            start = moved
+            starts[id] = start
+        end
+        rooms[id] = room
+    end
+    counts[id] = count + 1
+
+    return start + count
+end
+
+--- Adds a parameter to block `at` that carries values of `kind`. Every edge
+--- to the block then owes one more argument (`carry`).
+export function parameter(g: Graph, at: integer, kind: string): integer
+    local id = define(g, kind, 0, at)
+    g.parameters[extend(g.parameters, g.parameterStarts, g.parameterCounts, g.parameterRooms, at)] = id
+
+    return id
+end
+
+--- Parameter `index` of block `at`.
+export function parameterOf(g: Graph, at: integer, index: integer): integer
+    return g.parameters[g.parameterStarts[at] + index - 1]
+end
+
+--- Operand `index` of instruction `id`: a value or an immediate.
+export function argument(g: Graph, id: integer, index: integer): any
+    return g.arguments[g.argumentStarts[id] + index - 1]
+end
+
+--- Replaces operand `index` of instruction `id`.
+export function setArgument(g: Graph, id: integer, index: integer, operand: any): nil
+    g.arguments[g.argumentStarts[id] + index - 1] = operand
+end
+
+-- An instruction of block `at` with no place in it yet; the caller links it.
+local function instruction(g: Graph, at: integer, name: string, kind: string?, position: integer): integer
+    local operation = operationNamed(name)
+    local id = #g.operations + 1
+    local result: integer = 0
+    if operation.result == "-" then
+        if kind ~= nil then
+            error("flat graph: " .. name .. " has no result", 0)
+        end
+    elseif kind ~= nil then
+        result = define(g, kind, id, at)
+    elseif operation.result ~= "*" then
+        error("flat graph: " .. name .. " gives a value, and no kind was named", 0)
+    end
+    g.operations[id], g.results[id], g.owners[id] = name, result, at
+    g.nexts[id], g.previous[id] = 0, 0
+    g.positions[id], g.facts[id], g.states[id] = position, 0, 0
+
+    return id
+end
+
+-- Links instruction `id` into its block ahead of `before`, or last for 0.
+local function link(g: Graph, id: integer, before: integer): nil
+    local at = g.owners[id]
+    local after = before == 0 and g.tails[at] or g.previous[before]
+    g.previous[id], g.nexts[id] = after, before
+    if after == 0 then
+        g.heads[at] = id
+    else
+        g.nexts[after] = id
+    end
+    if before == 0 then
+        g.tails[at] = id
+    else
+        g.previous[before] = id
+    end
+end
+
+-- Appends the operands a call passed one by one, up to the first left out.
+local function operands(g: Graph, id: integer, first: any, second: any, third: any, fourth: any): nil
+    local start = #g.arguments + 1
+    local count: integer = 0
+    if first ~= nil then
+        g.arguments[start], count = first, 1
+    end
+    if second ~= nil then
+        g.arguments[start + 1], count = second, 2
+    end
+    if third ~= nil then
+        g.arguments[start + 2], count = third, 3
+    end
+    if fourth ~= nil then
+        g.arguments[start + 3], count = fourth, 4
+    end
+    g.argumentStarts[id], g.argumentCounts[id] = start, count
+end
+
+--- Appends operation `name` to block `at` with up to four operands, and
+--- answers the instruction. `kind` is its result's exact kind, nil when it
+--- gives nothing.
+--- @raises string when the operation or the kind is unknown
+export function append(
+    g: Graph,
+    at: integer,
+    name: string,
+    kind: string?,
+    position: integer,
+    first: any?,
+    second: any?,
+    third: any?,
+    fourth: any?
+): integer
+    local id = instruction(g, at, name, kind, position)
+    operands(g, id, first, second, third, fourth)
+    link(g, id, 0)
+
+    return id
+end
+
+--- Appends operation `name` as `append` does, with the operands in `list`.
+export function appendList(g: Graph, at: integer, name: string, kind: string?, position: integer, list: {any}): integer
+    local id = instruction(g, at, name, kind, position)
+    local start = #g.arguments + 1
+    for index = 1, #list do
+        g.arguments[start + index - 1] = list[index]
+    end
+    g.argumentStarts[id], g.argumentCounts[id] = start, #list
+    link(g, id, 0)
+
+    return id
+end
+
+--- Puts operation `name` ahead of instruction `before`, as `append` puts it
+--- last.
+export function insert(
+    g: Graph,
+    before: integer,
+    name: string,
+    kind: string?,
+    position: integer,
+    first: any?,
+    second: any?,
+    third: any?,
+    fourth: any?
+): integer
+    local id = instruction(g, g.owners[before], name, kind, position)
+    operands(g, id, first, second, third, fourth)
+    link(g, id, before)
+
+    return id
+end
+
+--- Puts operation `name` first in block `at`.
+export function prepend(
+    g: Graph,
+    at: integer,
+    name: string,
+    kind: string?,
+    position: integer,
+    first: any?,
+    second: any?,
+    third: any?,
+    fourth: any?
+): integer
+    local before = g.heads[at]
+    if before == 0 then
+        return append(g, at, name, kind, position, first, second, third, fourth)
+    end
+
+    return insert(g, before, name, kind, position, first, second, third, fourth)
+end
+
+-- Takes instruction `id` out of its block's list.
+local function unlink(g: Graph, id: integer): nil
+    local at, before, after = g.owners[id], g.nexts[id], g.previous[id]
+    if after == 0 then
+        g.heads[at] = before
+    else
+        g.nexts[after] = before
+    end
+    if before == 0 then
+        g.tails[at] = after
+    else
+        g.previous[before] = after
+    end
+end
+
+--- Removes instruction `id`. Its number and its result's are never used
+--- again, and nothing may still read the result.
+export function remove(g: Graph, id: integer): nil
+    unlink(g, id)
+    g.owners[id] = 0
+    if g.results[id] ~= 0 then
+        g.homes[g.results[id]] = -1
+    end
+end
+
+--- Moves instruction `id` to the end of block `at`, ahead of its terminator.
+export function moveTo(g: Graph, id: integer, at: integer): nil
+    unlink(g, id)
+    g.owners[id] = at
+    if g.results[id] ~= 0 then
+        g.homes[g.results[id]] = at
+    end
+    link(g, id, 0)
+end
+
+--- Ends block `at` with terminator `name`: its operands, and an edge to each
+--- of `reached`, carrying nothing yet.
+--- @raises string when the block is terminated or the terminator is unknown
+export function terminate(
+    g: Graph,
+    at: integer,
+    name: string,
+    values: {any},
+    reached: {integer},
+    position: integer
+): nil
+    local edges = EDGES[name]
+    if edges == nil then
+        error("flat graph: no terminator " .. name, 0)
+    elseif edges >= 0 and #reached ~= edges then
+        error(("flat graph: %s has %d edges, not %d"):format(name, edges, #reached), 0)
+    elseif g.terminators[at] ~= "" then
+        error(("flat graph: block %d is terminated twice"):format(at), 0)
+    end
+    g.terminators[at], g.terminatorPositions[at] = name, position
+    g.terminatorStarts[at], g.terminatorCounts[at] = #g.arguments + 1, #values
+    for _, operand in ipairs(values) do
+        g.arguments[#g.arguments + 1] = operand
+    end
+    g.edgeStarts[at], g.edgeCounts[at] = #g.targets + 1, #reached
+    for _, target in ipairs(reached) do
+        local edge = #g.targets + 1
+        g.targets[edge] = target
+        g.carriedStarts[edge], g.carriedCounts[edge], g.carriedRooms[edge] = 0, 0, 0
+    end
+end
+
+--- Edge `index` of block `at`.
+export function edgeOf(g: Graph, at: integer, index: integer): integer
+    return g.edgeStarts[at] + index - 1
+end
+
+--- Passes value `id` as edge `edge`'s next argument.
+export function carry(g: Graph, edge: integer, id: integer): nil
+    g.carried[extend(g.carried, g.carriedStarts, g.carriedCounts, g.carriedRooms, edge)] = id
+end
+
+--- Argument `index` of edge `edge`.
+export function carriedOf(g: Graph, edge: integer, index: integer): integer
+    return g.carried[g.carriedStarts[edge] + index - 1]
+end
+
+--- Replaces argument `index` of edge `edge`.
+export function setCarried(g: Graph, edge: integer, index: integer, id: integer): nil
+    g.carried[g.carriedStarts[edge] + index - 1] = id
+end
+
+--- Removes parameter `index` of block `at`; the caller removes the argument
+--- each edge passes it (`dropCarried`).
+export function dropParameter(g: Graph, at: integer, index: integer): nil
+    local start, count = g.parameterStarts[at], g.parameterCounts[at]
+    g.homes[g.parameters[start + index - 1]] = -1
+    for place = start + index - 1, start + count - 2 do
+        g.parameters[place] = g.parameters[place + 1]
+    end
+    g.parameterCounts[at] = count - 1
+end
+
+--- Removes argument `index` of edge `edge`.
+export function dropCarried(g: Graph, edge: integer, index: integer): nil
+    local start, count = g.carriedStarts[edge], g.carriedCounts[edge]
+    for place = start + index - 1, start + count - 2 do
+        g.carried[place] = g.carried[place + 1]
+    end
+    g.carriedCounts[edge] = count - 1
+end
+
+--- Cites bounds fact `fact` for instruction `id`, an access with no check.
+export function cite(g: Graph, id: integer, fact: integer): nil
+    g.facts[id] = fact
+end

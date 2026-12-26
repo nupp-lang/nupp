@@ -1,0 +1,231 @@
+module nupp.compiler.backend.arm64.scalar
+
+-- Scalar arithmetic: literals and addresses, integer and float operations.
+
+const ir = require("nupp.compiler.backend.ir")
+const arm = require("nupp.compiler.backend.arm64.encode")
+const target = require("nupp.compiler.backend.arm64.target")
+const shape = require("nupp.compiler.backend.arm64.shape")
+const state = require("nupp.compiler.backend.arm64.state")
+
+const ICONST: 1 = ir.OP_ICONST as 1
+const FCONST: 2 = ir.OP_FCONST as 2
+const IADD: 3 = ir.OP_IADD as 3
+const ISUB: 4 = ir.OP_ISUB as 4
+const IMUL: 5 = ir.OP_IMUL as 5
+const UDIV: 6 = ir.OP_UDIV as 6
+const SDIV: 7 = ir.OP_SDIV as 7
+const UREM: 8 = ir.OP_UREM as 8
+const SREM: 9 = ir.OP_SREM as 9
+const UMULHI: 10 = ir.OP_UMULHI as 10
+const SMULHI: 11 = ir.OP_SMULHI as 11
+const BAND: 12 = ir.OP_BAND as 12
+const BOR: 13 = ir.OP_BOR as 13
+const BXOR: 14 = ir.OP_BXOR as 14
+const BNOT: 15 = ir.OP_BNOT as 15
+const ISHL: 16 = ir.OP_ISHL as 16
+const USHR: 17 = ir.OP_USHR as 17
+const SSHR: 18 = ir.OP_SSHR as 18
+const POPCNT: 19 = ir.OP_POPCNT as 19
+const FADD: 32 = ir.OP_FADD as 32
+const FSUB: 33 = ir.OP_FSUB as 33
+const FMUL: 34 = ir.OP_FMUL as 34
+const FDIV: 35 = ir.OP_FDIV as 35
+const FNEG: 36 = ir.OP_FNEG as 36
+const FABS: 37 = ir.OP_FABS as 37
+const SQRT: 38 = ir.OP_SQRT as 38
+const FLOOR: 39 = ir.OP_FLOOR as 39
+const CEIL: 40 = ir.OP_CEIL as 40
+const FMA: 41 = ir.OP_FMA as 41
+const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
+
+--- Selects an integer operation or a literal.
+export function integer(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local code = s.code
+    local at, op, kind, width, recipe, immediate = i.at, i.op, i.kind, i.width, i.recipe, i.immediate
+    local immediateArg, rd, x, y, z = i.immediateArg, i.rd, i.x, i.y, i.z
+    local _ = switch op do
+        case ICONST -> do
+            if not i.omitted then
+                state.constant(
+                    s,
+                    rd,
+                    f.imm[at] & ((1 << shape.bits(kind)) - 1 | (shape.bits(kind) == 64 and -1 or 0)),
+                    width
+                )
+                s.extended = true
+            end
+            yield true
+        end
+        case FCONST -> do
+            local temp = state.temporary(s, false)
+            state.constant(s, temp, f.imm[at], shape.bits(kind));
+            state.emit(s, arm.fmov_from_int(shape.bits(kind), rd, temp))
+            yield true
+        end
+        case STACK_ADDR -> state.addOffset(s, rd, 23, code.stackOffsets[f.aux[at]] + f.imm[at])
+        case IADD, ISUB -> do
+            if recipe and recipe[1] == IMUL then
+                state.emit(s, op == IADD and arm.madd(width, rd, x, y, z) or arm.msub(width, rd, x, y, z))
+            elseif immediate ~= nil then
+                local amount = immediate < 0 and -immediate or immediate
+                local shifted = amount > 4095 and 1 or 0
+                local encoded = shifted == 1 and amount >> 12 or amount
+                local base = immediateArg == 1 and y or x
+                state.emit(
+                    s,
+                    (op == ISUB) ~= (immediate < 0) and arm.sub_imm(width, rd, base, encoded, shifted)
+                    or arm.add_imm(width, rd, base, encoded, shifted)
+                )
+            else
+                state.emit(
+                    s,
+                    op == IADD and arm.add_reg(width, rd, x, y, recipe and recipe[2] or 0)
+                    or arm.sub_reg(width, rd, x, y, recipe and recipe[2] or 0)
+                )
+            end
+            yield true
+        end
+        case IMUL -> do
+            if immediate ~= nil then
+                local base = immediateArg == 1 and y or x
+                state.emit(s, arm.ubfm(width, rd, base, -immediate & (width - 1), width - 1 - immediate))
+            else
+                state.emit(s, arm.madd(width, rd, x, y, 31))
+            end
+            yield true
+        end
+        case UMULHI, SMULHI -> do
+            assert(width == 64, "S0 select: narrow multiply-high unsupported")
+            state.emit(s, op == UMULHI and arm.umulh(rd, x, y) or arm.smulh(rd, x, y))
+            yield true
+        end
+        case BAND, BOR, BXOR -> do
+            if recipe then
+                state.emit(s, arm.ubfm(width, rd, x, recipe[2], recipe[3]))
+                yield true
+            end
+            local n: integer = -1
+            local r: integer = 0
+            local last: integer = 0
+            local operand = immediateArg == 1 and y or x
+            if immediate ~= nil then
+                n, r, last = shape.logical(immediate, width)
+            end
+            if n >= 0 then
+                state.emit(
+                    s,
+                    op == BAND and arm.and_imm(width, rd, operand, n, r, last)
+                    or op == BOR and arm.orr_imm(width, rd, operand, n, r, last)
+                    or arm.eor_imm(width, rd, operand, n, r, last)
+                )
+            else
+                state.emit(
+                    s,
+                    op == BAND and arm.and_reg(width, rd, x, y)
+                    or op == BOR and arm.orr_reg(width, rd, x, y)
+                    or arm.eor_reg(width, rd, x, y)
+                )
+            end
+            yield true
+        end
+        case BNOT -> state.emit(s, arm.mvn(width, rd, x))
+        case ISHL, USHR, SSHR -> do
+            if shape.bits(kind) < 32 then
+                local temp = state.temporary(s, false)
+                state.emit(s, arm.ubfm(32, temp, y, 0, kind == ir.I8 and 2 or 3));
+                y = temp
+                if op == SSHR then
+                    local signed = state.temporary(s, false);
+                    state.emit(s, arm.sbfm(32, signed, x, 0, shape.bits(kind) - 1));
+                    x = signed
+                end
+            end
+            if immediate ~= nil then
+                local rotation = op == ISHL and (-immediate & (width - 1)) or immediate
+                local last = op == ISHL and width - 1 - immediate or width - 1
+                state.emit(
+                    s,
+                    op == SSHR and arm.sbfm(width, rd, x, rotation, last) or arm.ubfm(width, rd, x, rotation, last)
+                )
+            else
+                state.emit(
+                    s,
+                    op == ISHL and arm.lslv(width, rd, x, y)
+                    or op == USHR and arm.lsrv(width, rd, x, y)
+                    or arm.asrv(width, rd, x, y)
+                )
+            end
+            yield true
+        end
+        case POPCNT -> do
+            local t = state.temporary(s, false)
+            state.emit(s, arm.ubfm(width, t, x, 1, width - 1))
+            state.emit(s, arm.and_imm(width, t, t, 0, 0, 60))
+            state.emit(s, arm.sub_reg(width, rd, x, t, 0))
+            state.emit(s, arm.ubfm(width, t, rd, 2, width - 1))
+            state.emit(s, arm.and_imm(width, t, t, 0, 0, 57))
+            state.emit(s, arm.and_imm(width, rd, rd, 0, 0, 57))
+            state.emit(s, arm.add_reg(width, rd, rd, t, 0))
+            state.emit(s, arm.ubfm(width, t, rd, 4, width - 1))
+            state.emit(s, arm.add_reg(width, rd, rd, t, 0))
+            state.emit(s, arm.and_imm(width, rd, rd, 0, 0, 51))
+            state.constant(s, t, width == 64 and 0x0101010101010101 or 0x01010101, width)
+            state.emit(s, arm.madd(width, rd, rd, t, 31));
+            state.emit(s, arm.ubfm(width, rd, rd, width - 8, width - 1))
+            yield true
+        end
+        case UDIV, SDIV, UREM, SREM -> do
+            local signed = op == SDIV or op == SREM
+            if signed and shape.bits(kind) < 32 then
+                local tx, ty = state.temporary(s, false), state.temporary(s, false)
+                state.emit(s, arm.sbfm(32, tx, x, 0, shape.bits(kind) - 1));
+                state.emit(s, arm.sbfm(32, ty, y, 0, shape.bits(kind) - 1));
+                x, y = tx, ty
+            end
+            state.emit(s, arm.cbnz(width, y, 8));
+            state.emit(s, arm.brk(1))
+            if op == SDIV then
+                local t = state.temporary(s, false)
+                state.constant(s, t, 1 << (shape.bits(kind) - 1), width)
+                if shape.bits(kind) < 32 then
+                    state.emit(s, arm.sbfm(32, t, t, 0, shape.bits(kind) - 1))
+                end
+                state.emit(s, arm.cmp_reg(width, x, t));
+                local skip = #code.words + 1;
+                state.emit(s, arm.b_cond(target.NE, 0))
+                state.constant(s, t, -1, width);
+                state.emit(s, arm.cmp_reg(width, y, t));
+                state.emit(s, arm.b_cond(target.NE, 8));
+                state.emit(s, arm.brk(2))
+                code.words[skip] = arm.b_cond(target.NE, (#code.words + 1 - skip) * 4)
+            end
+            local quotient = (op == UREM or op == SREM) and state.temporary(s, false) or rd
+            state.emit(s, signed and arm.sdiv(width, quotient, x, y) or arm.udiv(width, quotient, x, y))
+            if quotient ~= rd then
+                state.emit(s, arm.msub(width, rd, quotient, y, x))
+            end
+            yield true
+        end
+        else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
+    end
+end
+
+--- Selects a float operation.
+export function float(s: state.State, i: state.Instruction): nil
+    local op, kind, rd, x, y, z = i.op, i.kind, i.rd, i.x, i.y, i.z
+    local _ = switch op do
+        case FADD -> state.emit(s, arm.fadd(shape.bits(kind), rd, x, y))
+        case FSUB -> state.emit(s, arm.fsub(shape.bits(kind), rd, x, y))
+        case FMUL -> state.emit(s, arm.fmul(shape.bits(kind), rd, x, y))
+        case FDIV -> state.emit(s, arm.fdiv(shape.bits(kind), rd, x, y))
+        case FNEG -> state.emit(s, arm.fneg(shape.bits(kind), rd, x))
+        case FABS -> state.emit(s, arm.fabs(shape.bits(kind), rd, x))
+        case SQRT -> state.emit(s, arm.fsqrt(shape.bits(kind), rd, x))
+        case FLOOR -> state.emit(s, arm.frintm(shape.bits(kind), rd, x))
+        case CEIL -> state.emit(s, arm.frintp(shape.bits(kind), rd, x))
+        case FMA -> state.emit(s, arm.fmadd(shape.bits(kind), rd, x, y, z))
+        else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
+    end
+end
