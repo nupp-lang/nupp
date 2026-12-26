@@ -845,7 +845,7 @@ return use
         wrong = "export function ask(): nil\n    coroutine.yield(\"name\")\nend\n",
         right = "export function ask() yields(string) resumes(any): nil\n    coroutine.yield(\"name\")\nend\n",
         related = {"NUPP2010"},
-        docs = "docs/learn/runtime/concurrency/suspension.md",
+        docs = "docs/learn/runtime/concurrency/suspension.md#raw-coroutine-yields-keep-explicit-control",
     },
     {
         code = "NUPP2157",

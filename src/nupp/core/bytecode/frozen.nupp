@@ -1,0 +1,551 @@
+module nupp.core.bytecode.frozen
+
+--[[
+The frozen region of an image
+(specs/design/planning/rewrite-core/typed-bytecode.md#image-format): a graph of
+plain values, comptime results among them, written once and read back with its
+identity. A table reached by two paths is one object, and a cycle is written
+once. Saves use the same encoding.
+
+The region is a string of bytes. A count, an id or a length is a varint, seven
+bits to a byte and the lowest first. In order:
+
+| Part | Contents |
+| --- | --- |
+| Version | `VERSION` |
+| Strings | A count, then each string's length and bytes |
+| Shapes | A count, then each shape's field count and its fields' string ids |
+| Objects | A count, each object's heading, then each object's body |
+| Root | One value |
+
+Ids count from 0 in the order the encoder first met each thing, breadth first
+from the root with a table's keys in order, so equal graphs are equal bytes. An
+object's heading is `SET` for a set, or one more than a table's shape id. A
+set's body is a count and its members, and a table's is:
+
+- one value for each of its shape's fields, its string keys;
+- its sequence, the entries from 1 to the first hole: a count and, unless it is
+  empty, a column kind and the column;
+- its other entries: a count, then a key and a value for each.
+
+A value is a tag and what the tag says follows. An integer is zigzagged, so a
+small negative is short. A float is its eight bytes, low byte first, so a zero
+keeps its sign. A NaN's payload is not kept.
+]]
+
+const storage = require("nupp.runtime.storage")
+const metatable = require("nupp.internal.metatable")
+const protocol = require("nupp.runtime.tableprotocol")
+
+const VERSION = 1
+
+-- The heading of an object that is a set.
+const SET = 0
+
+-- What a value's tag says it is.
+const NIL = 0
+const FALSE = 1
+const TRUE = 2
+const INTEGER = 3
+const FLOAT = 4
+const STRING = 5
+const OBJECT = 6
+
+-- What a sequence's column holds: tagged values, each integer's difference
+-- from the one before it, or bare floats.
+const VALUES = 0
+const INTEGERS = 1
+const FLOATS = 2
+
+const FLOAT_BYTES = 8
+const GROUP_BITS = 7ULL
+const GROUP_MASK = 0x7fULL
+const MORE = 0x80ULL
+-- The shift of a varint's tenth byte, which holds the 64th bit alone.
+const LAST_SHIFT = 63ULL
+-- The largest count or id. No region is as long.
+const MOST = 0xffffffffULL
+
+-- The order a table's keys, or a set's members, are written in.
+const KEY_RANKS: {[string]: integer} = {number = 1, boolean = 2, string = 3}
+
+local function fail(message: string): never
+    error("frozen region: " .. message, 0)
+end
+
+-- `value` with its sign in the lowest bit.
+local function zigzag(value: uint64): uint64
+    local doubled = value << 1ULL
+
+    return (value >> LAST_SHIFT) == 1ULL and ~doubled or doubled
+end
+
+local function unzigzag(value: uint64): uint64
+    local half = value >> 1ULL
+
+    return value & 1ULL == 1ULL and ~half or half
+end
+
+local function varint(value: uint64): string
+    local bytes: {string} = {}
+    while value > GROUP_MASK do
+        bytes[#bytes + 1] = string.char(((value & GROUP_MASK) | MORE) as integer)
+        value = value >> GROUP_BITS
+    end
+    bytes[#bytes + 1] = string.char(value as integer)
+
+    return table.concat(bytes)
+end
+
+-- One table met: the table, and the object and key it was first reached by,
+-- which name it in a refusal.
+local type Met = {
+    value: {[any]: any},
+    parent: integer?,
+    key: any
+}
+
+-- One table's entries, split as its object writes them.
+local type Entries = {
+    fields: {string},
+    sequence: {any},
+    others: {any}
+}
+
+-- Whether key `left` is written before `right`.
+local function keyBefore(left: any, right: any): boolean
+    local a, b = type(left), type(right)
+    if a ~= b then
+        return KEY_RANKS[a] < KEY_RANKS[b]
+    end
+
+    return a == "boolean" and (not left and right) or a ~= "boolean" and left < right
+end
+
+-- One step of the path a refusal names.
+local function step(key: any): string
+    if type(key) == "string" and (key as string):match("^[%a_][%w_]*$") ~= nil then
+        return "." .. (key as string)
+    elseif type(key) == "string" then
+        return ("[%q]"):format(key as string)
+    end
+
+    return "[" .. tostring(key) .. "]"
+end
+
+-- Where the entry `key` of object `index` sits under the root.
+local function pathOf(objects: {Met}, index: integer?, key: any): string
+    local steps: {string} = {}
+    while index ~= nil do
+        table.insert(steps, 1, step(key))
+        local met = objects[index as integer]
+        index, key = met.parent, met.key
+    end
+
+    return #steps == 0 and "at the root" or "at " .. (table.concat(steps):gsub("^%.", ""))
+end
+
+-- The keys of `value` that `wanted` wants, in the order they are written. `at`
+-- places a key that is refused.
+local function keysOf(value: {[any]: any}, at: function(any): string, wanted: function(any): boolean): {any}
+    local keys: {any} = {}
+    for key in pairs(value) do
+        if KEY_RANKS[type(key)] == nil then
+            fail(("a %s is no key a frozen table can have, %s"):format(type(key), at(key)))
+        elseif wanted(key) then
+            keys[#keys + 1] = key
+        end
+    end
+    table.sort(keys, keyBefore)
+
+    return keys
+end
+
+-- Splits table `value`'s entries. `at` places a key that is refused.
+local function split(value: {[any]: any}, at: function(any): string): Entries
+    local sequence: {any} = {}
+    while rawget(value, #sequence + 1) ~= nil do
+        sequence[#sequence + 1] = rawget(value, #sequence + 1)
+    end
+
+    local fields: {string} = {}
+    local others = keysOf(value, at, function(key: any): boolean
+        if type(key) == "string" then
+            fields[#fields + 1] = key as string
+            return false
+        end
+
+        return not (math.type(key) == "integer" and key >= 1 and key <= #sequence)
+    end)
+    table.sort(fields)
+
+    return {fields = fields, sequence = sequence, others = others}
+end
+
+-- The kind of column that holds `sequence`.
+local function columnOf(sequence: {any}): integer
+    local kind = math.type(sequence[1])
+    for _, value in ipairs(sequence) do
+        if math.type(value) ~= kind then
+            return VALUES
+        end
+    end
+    if kind == "integer" then
+        return INTEGERS
+    elseif kind == "float" then
+        return FLOATS
+    end
+
+    return VALUES
+end
+
+--- The region holding `root` and everything it reaches.
+---
+--- @param root nil, a boolean, a number, a string or a table of them
+--- @return the region's bytes
+--- @raises string naming the path to a value no region can hold: a function, a
+---   table with a metatable, or a table used as a key
+export function encode(root: any): string
+    local strings: {[string]: integer} = {}
+    local stringCount: integer = 0
+    local stringParts: {string} = {}
+    local shapes: {[string]: integer} = {}
+    local shapeCount: integer = 0
+    local shapeParts: {string} = {}
+    local objects: {Met} = {}
+    local headings: {string} = {}
+    local ids: {[any]: integer} = {}
+    local parts: {string} = {}
+
+    local function count(value: integer): nil
+        parts[#parts + 1] = varint(value as uint64)
+    end
+
+    local function stringId(value: string): integer
+        local id = strings[value]
+        if id == nil then
+            id = stringCount
+            strings[value] = id
+            stringCount += 1
+            stringParts[#stringParts + 1] = varint(#value as uint64)
+            stringParts[#stringParts + 1] = value
+        end
+
+        return id as integer
+    end
+
+    local function shapeId(fields: {string}): integer
+        local written: {string} = {varint(#fields as uint64)}
+        for index, field in ipairs(fields) do
+            written[index + 1] = varint(stringId(field) as uint64)
+        end
+        local shape = table.concat(written)
+        local id = shapes[shape]
+        if id == nil then
+            id = shapeCount
+            shapes[shape] = id
+            shapeCount += 1
+            shapeParts[#shapeParts + 1] = shape
+        end
+
+        return id as integer
+    end
+
+    -- The object of `value`, first met as the entry `key` of object `parent`.
+    local function objectId(value: any, parent: integer?, key: any): integer
+        local id = ids[value]
+        if id == nil then
+            if metatable.get(value) ~= nil then
+                fail("a table with a metatable cannot be frozen, " .. pathOf(objects, parent, key))
+            end
+            id = #objects
+            ids[value] = id
+            objects[#objects + 1] = {value = value as {[any]: any}, parent = parent, key = key}
+        end
+
+        return id as integer
+    end
+
+    local function put(value: any, parent: integer?, key: any): nil
+        local kind = type(value)
+        if value == nil then
+            count(NIL)
+        elseif kind == "boolean" then
+            count(value and TRUE or FALSE)
+        elseif math.type(value) == "integer" then
+            count(INTEGER)
+            parts[#parts + 1] = varint(zigzag(value as uint64))
+        elseif kind == "number" then
+            count(FLOAT)
+            parts[#parts + 1] = storage.encodeFloat64(value as number)
+        elseif kind == "string" then
+            count(STRING)
+            count(stringId(value as string))
+        elseif kind == "table" then
+            count(OBJECT)
+            count(objectId(value, parent, key))
+        else
+            fail(("a %s cannot be frozen, %s"):format(kind, pathOf(objects, parent, key)))
+        end
+    end
+
+    local function putSequence(sequence: {any}, index: integer): nil
+        count(#sequence)
+        if #sequence == 0 then
+            return
+        end
+
+        local column = columnOf(sequence)
+        count(column)
+        local before = 0ULL
+        for key, value in ipairs(sequence) do
+            if column == INTEGERS then
+                parts[#parts + 1] = varint(zigzag((value as uint64) - before))
+                before = value as uint64
+            elseif column == FLOATS then
+                parts[#parts + 1] = storage.encodeFloat64(value as number)
+            else
+                put(value, index, key)
+            end
+        end
+    end
+
+    put(root, nil, nil)
+    local rootBytes = table.concat(parts)
+    parts = {}
+
+    local function putObject(value: {[any]: any}, index: integer): nil
+        local function at(key: any): string
+            return pathOf(objects, index, key)
+        end
+
+        if protocol.counted(value) then
+            local members = keysOf(value, at, function(_: any): boolean
+                return true
+            end)
+            headings[index] = varint(SET)
+            count(#members)
+            for _, member in ipairs(members) do
+                put(member, index, member)
+            end
+            return
+        end
+
+        local entries = split(value, at)
+        headings[index] = varint(shapeId(entries.fields) as uint64 + 1ULL)
+        for _, field in ipairs(entries.fields) do
+            put(rawget(value, field), index, field)
+        end
+        putSequence(entries.sequence, index)
+        count(#entries.others)
+        for _, key in ipairs(entries.others) do
+            put(key, index, key)
+            put(rawget(value, key), index, key)
+        end
+    end
+
+    -- Writing an object appends the ones it meets first to `objects`.
+    local index: integer = 1
+    while index <= #objects do
+        putObject(objects[index].value, index)
+        index += 1
+    end
+
+    return table.concat({
+        varint(VERSION),
+        varint(stringCount as uint64),
+        table.concat(stringParts),
+        varint(shapeCount as uint64),
+        table.concat(shapeParts),
+        varint(#objects as uint64),
+        table.concat(headings),
+        table.concat(parts),
+        rootBytes
+    })
+end
+
+--- The value the region `bytes` holds. Every table of it is frozen.
+---
+--- An image may come from anywhere, so a region that breaks a rule is refused
+--- before anything of it is returned, and no count makes the reader allocate
+--- more than the region's own length.
+---
+--- @raises string saying what is wrong with the region
+export function decode(bytes: string): any
+    local at: integer = 1
+
+    local function wide(what: string): uint64
+        local value = 0ULL
+        local shift = 0ULL
+        while true do
+            local byte = bytes:byte(at)
+            if byte == nil then
+                fail(what .. " is cut short")
+            end
+            at += 1
+            local group = byte as uint64
+            if shift == LAST_SHIFT and group > 1ULL then
+                fail(what .. " is past 64 bits")
+            end
+            value = value | ((group & GROUP_MASK) << shift)
+            if group & MORE == 0ULL then
+                return value
+            end
+            shift = shift + GROUP_BITS
+        end
+    end
+
+    -- A count of things that each take at least `size` of the bytes left.
+    local function count(what: string, size: integer): integer
+        local value = wide(what)
+        if value > MOST or (value as integer) * size > #bytes - at + 1 then
+            fail(what .. " is past the region's end")
+        end
+
+        return value as integer
+    end
+
+    -- An id below `limit`.
+    local function id(what: string, limit: integer): integer
+        local value = wide(what)
+        if value >= limit as uint64 then
+            fail(("%s names one of %d"):format(what, limit))
+        end
+
+        return value as integer
+    end
+
+    local function float(): number
+        if #bytes - at + 1 < FLOAT_BYTES then
+            fail("a float is cut short")
+        end
+        local raw = bytes:sub(at, at + FLOAT_BYTES - 1)
+        at += FLOAT_BYTES
+
+        return storage.decodeFloat64(raw) as number
+    end
+
+    if wide("the version") ~= VERSION as uint64 then
+        fail("the version is not " .. tostring(VERSION))
+    end
+
+    local strings: {string} = {}
+    for index = 1, count("the string count", 1) do
+        local length = count("a string's length", 1)
+        strings[index] = bytes:sub(at, at + length - 1)
+        at += length
+    end
+
+    local shapes: {{string}} = {}
+    for index = 1, count("the shape count", 1) do
+        local fields: {string} = {}
+        for field = 1, count("a field count", 1) do
+            fields[field] = strings[id("a field", #strings) + 1]
+        end
+        shapes[index] = fields
+    end
+
+    -- Every object exists before any is filled, so a value may name one that
+    -- comes later. An object takes at least a heading and a count.
+    const OBJECT_BYTES = 2
+    local objects: {{[any]: any}} = {}
+    local headings: {integer} = {}
+    for index = 1, count("the object count", OBJECT_BYTES) do
+        local heading = id("an object's heading", #shapes + 1)
+        headings[index] = heading
+        objects[index] = heading == SET and table.createset() or {}
+    end
+
+    local function take(): any
+        local tag = wide("a value") as integer
+        if tag == NIL then
+            return nil
+        elseif tag == FALSE then
+            return false
+        elseif tag == TRUE then
+            return true
+        elseif tag == INTEGER then
+            return unzigzag(wide("an integer")) as integer
+        elseif tag == FLOAT then
+            return float()
+        elseif tag == STRING then
+            return strings[id("a string", #strings) + 1]
+        elseif tag == OBJECT then
+            return objects[id("an object", #objects) + 1]
+        end
+        fail("a value has no tag " .. tostring(tag))
+    end
+
+    local function store(object: {[any]: any}, key: any, value: any): nil
+        if value == nil then
+            fail("an entry holds nil")
+        end
+        if rawget(object, key) ~= nil then
+            fail("a table has a key twice")
+        end
+        object[key] = value
+    end
+
+    local function fillSequence(object: {[any]: any}): nil
+        local length = count("a sequence's length", 1)
+        if length == 0 then
+            return
+        end
+
+        local column = wide("a column") as integer
+        if column == FLOATS and length * FLOAT_BYTES > #bytes - at + 1 then
+            fail("a column is past the region's end")
+        elseif column ~= VALUES and column ~= INTEGERS and column ~= FLOATS then
+            fail("a column has no kind " .. tostring(column))
+        end
+
+        local before = 0ULL
+        for index = 1, length do
+            if column == INTEGERS then
+                before = before + unzigzag(wide("an integer"))
+                store(object, index, before as integer)
+            elseif column == FLOATS then
+                store(object, index, float())
+            else
+                store(object, index, take())
+            end
+        end
+    end
+
+    -- A value that may be a key.
+    local function takeKey(): any
+        local key = take()
+        if KEY_RANKS[type(key)] == nil or key ~= key then
+            fail("a table has a key no frozen table can have")
+        end
+
+        return key
+    end
+
+    for index, object in ipairs(objects) do
+        if headings[index] == SET then
+            for _ = 1, count("a set's count", 1) do
+                store(object, takeKey(), true)
+            end
+        else
+            for _, field in ipairs(shapes[headings[index]]) do
+                store(object, field, take())
+            end
+            fillSequence(object)
+            for _ = 1, count("an entry count", 2) do
+                local key = takeKey()
+                store(object, key, take())
+            end
+        end
+    end
+
+    local root = take()
+    if at <= #bytes then
+        fail(("%d bytes follow the root"):format(#bytes - at + 1))
+    end
+    for _, object in ipairs(objects) do
+        table.freeze(object)
+    end
+
+    return root
+end
