@@ -37,8 +37,8 @@ typed bytecode, profiles
   budget decides termination.
 - R2. A runtime value becomes static only through `assume`. Every guard
   carries the frame state at its bytecode position, and a failed guard writes
-  the canonical frame and resumes in tier 1, or in the interpreter where no
-  tier 1 exists, following every recovery contract. A guard that fails three
+  the canonical frame and resumes in a lower tier, following every
+  [recovery contract](#leaving-compiled-code). A guard that fails three
   times is recompiled without its assumption, and no function recompiles in a
   loop.
 - R3. Calls are resolved from types first and profiles second, and inlined
@@ -69,8 +69,8 @@ typed bytecode, profiles
   [performance tuning](../performance/performance-tuning.md#design), and no task
   here waits on a number.
 - R9. Compiled code is visible to `perf` through its map and jitdump
-  interfaces on Linux, and a tier 2 frame being debugged deoptimizes to tier 1
-  first.
+  interfaces on Linux. A debugger stops a tier 2 frame where it already leaves
+  compiled code, and changes nothing about how a function is compiled.
 - R10. The last phase deletes the core-form route and generated C, and the
   owned backends then build the runtime on every CI target.
 - R11. Everything this spec adds to `src/` uses only what the pinned seed
@@ -165,7 +165,7 @@ live value from the register or spill slot the exit map names, writes it to its
 canonical slot by kind, roots every live reference before a recipe allocates,
 materializes each virtual object once so every alias names it, rebuilds every
 inlined frame from innermost to outermost, and resumes at the bytecode position
-in tier 1 or the interpreter. The guard sits before any store, barrier, call or
+in a lower tier. The guard sits before any store, barrier, call or
 allocation of its operation, so resuming repeats nothing. These are the
 [recovery contracts](../../design/planning/rewrite-core/handlers-and-staging.md#deopt-and-recovery).
 
@@ -177,6 +177,47 @@ collector does not move objects, so it reads these slots as roots and never
 updates them. Spill slots are frame slots in the arena frame, so a reference
 held only by a scalar-replaced object is still found. Scalars stay where the
 allocator put them, and an exit reads them there.
+
+### Leaving compiled code
+
+The canonical frame, the one the interpreter and tier 1 share, is the only thing
+compiled code hands over. Code leaves at these places and no others:
+
+| Where | What the frame holds | What happens next |
+| --- | --- | --- |
+| A guard on an `assume` | Every slot the guard's state lists, written by its exit block | The instruction runs again from its start in a lower tier |
+| A check that raises, such as an overflow | Every slot, written in the block that raises | The error is raised there, and nothing runs again |
+| A call, or a runtime function that may call, allocate or raise | Every slot, written ahead of it | It returns by dispatch to the instruction that waits on it, or lands its error there |
+| A poll that has something to do | Every slot, written in the block that serves the request | As for a call |
+
+- **What runs again.** Only a failed guard runs an instruction again, and a guard
+  comes before anything its instruction does. An instruction that has stored,
+  called or allocated can still raise, but it raises where it stands, so no store
+  or call is repeated.
+- **Runtime functions.** One that writes nothing back first is listed as pure or
+  as a read in `build/declarations/builders.nupp`, and may not raise. Every other
+  one may do anything.
+- **Which tier.** Leaving code does not choose one. The runtime goes on at the
+  instruction in tier 1 when the function has code that can be entered there and
+  no breakpoint is set, and otherwise in the interpreter, whose dispatch table is
+  what a breakpoint changes.
+- **Invalidation.** Code can lose an assumption only while a call or a poll of its
+  own runs something else, and its frame is whole then. Invalidating a function
+  sends the instructions that wait on calls and polls to a lower tier, so it needs
+  no state besides what they write already.
+- **Dead slots.** A slot no path reads again needs no value, so a guard and a poll
+  do not keep one alive once liveness over the bytecode is known. A debugger says
+  that such a variable is gone.
+- **Budgets.** Every tier charges where the bytecode does, at calls and polls, and
+  an inlined call still charges, so a budget runs out at the same instruction
+  in all of them.
+- **The debugger.** Compiling a function takes nothing that says whether one is
+  attached, so ordinary code has no spill, poll or charge for it. A stop is a
+  poll's request or a breakpoint, and a counted loop with no poll finishes first.
+
+The frame is written in the cold block of a guard, a check or a poll, so what
+those cost the path beside them is the registers that hold its values until then.
+`opt-deopt` measures it before anything is said of it.
 
 ### Devirtualization and inlining
 
@@ -197,7 +238,7 @@ Each compiled function records the assumptions it was built on: the receiver
 sets its resolutions used and the functions it inlined. Loading a module that
 adds a receiver type, replacing a function by hot reload, or loading a plugin
 invalidates exactly the functions whose records name what changed, and a frame
-running one deoptimizes at its next safepoint.
+running one goes on in a lower tier when the call or poll it waits on returns.
 
 ### Passes
 
@@ -315,8 +356,10 @@ specialized at run time are text matching's `text-regex-specialized`.
 
 ### Debugging and profiling
 
-A tier 2 frame being debugged deoptimizes to tier 1 first, so stepping and
-breakpoints keep tier 1's one-to-one map to bytecode. With `NUPP_PERF=map`
+A function with a breakpoint is not entered in tier 2, and a frame already in its
+code [leaves](#leaving-compiled-code) at its next call or poll. Stepping and
+breakpoints then keep the one-to-one map to bytecode that tier 1 and the
+interpreter have. With `NUPP_PERF=map`
 the runtime appends each function it publishes to `/tmp/perf-PID.map`, and
 with `NUPP_PERF=jitdump` it writes a jitdump file with code bytes and line
 tables. Neither is written by default.
@@ -404,7 +447,7 @@ graph TD
   subgraph phase_opt_tier_up["opt-tier-up Tier up at run time"]
     opt_background_compile["opt-background-compile Compile hot functions on a background worker (R5)"]
     opt_osr["opt-osr Enter tier 2 at a loop header (R5)"]
-    opt_perf["opt-perf Publish compiled code to perf and deoptimize for the debugger (R9)"]
+    opt_perf["opt-perf Publish compiled code to perf and stop for the debugger (R9)"]
   end
   subgraph phase_opt_scalar_passes["opt-scalar-passes Number values, hoist and remove range checks"]
     opt_pass_check["opt-pass-check Check each pass on random graphs (R4)"]
@@ -501,6 +544,8 @@ graph TD
   - [ ] `opt-deopt` Resume in tier 1 or the interpreter at a failed guard (R2)
     - An in-process test fails every guard of the conformance functions in turn, with inlined frames live, and each run gives the interpreter's result, resuming in tier 1 and, with stencils off, in the interpreter.
     - A site whose type alternates is recompiled once, at its third failure, and never assumed again, shown by an in-process test.
+    - An in-process test makes every check of the conformance functions raise in turn, and each run repeats no store or call, runs each cleanup once and gives the interpreter's error.
+    - The conformance functions' spills, code size and run time are recorded with and without guards, and with dead slots kept and dropped.
   - [ ] `opt-safepoint-maps` Root tier 2's live references at safepoints
     - Each tier 2 safepoint lists the spill slots of its live references, and a test that collects at every allocation during tier 2 code holding frame, region, owned and collected references gives the interpreter's result.
   - [ ] `opt-allocation-check` Check every allocation before publishing it (R12)
@@ -524,10 +569,11 @@ graph TD
     - A function past its entry threshold runs on in tier 0 or 1 while the background worker compiles it by linear scan, and its next call enters the published tier 2 code, shown by an in-process test.
   - [ ] `opt-osr` Enter tier 2 at a loop header (R5)
     - A loop past its threshold moves from a tier 1 frame and from an interpreter frame into tier 2 at its header and finishes with the interpreter's result, each in an in-process test.
-  - [ ] `opt-perf` Publish compiled code to `perf` and deoptimize for the debugger (R9)
+  - [ ] `opt-perf` Publish compiled code to `perf` and stop for the debugger (R9)
     - Door: one-way: `NUPP_PERF` is a new environment variable that profiling scripts will set.
     - With `NUPP_PERF=map` each published function appears in the perf map with its address and size, and with `NUPP_PERF=jitdump` in a jitdump file with its line table, each read back by an in-process test.
-    - A breakpoint set in a function running in tier 2 deoptimizes its frame to tier 1 before stopping, and stepping from there follows tier 1's bytecode map.
+    - A breakpoint set in a function running in tier 2 has its frame leave at the next call or poll, and stepping from there follows the bytecode.
+    - The conformance functions compile to the same bytes with a debugger attached and with none, shown by an in-process test.
 - [ ] `opt-scalar-passes` Number values, hoist and remove range checks (**PHASE**) (**PARALLEL**)
   - [x] `opt-pass-check` Check each pass on random graphs (R4)
     - The check makes small random tier 2 graphs, including blocks that branch to themselves, a store after a load a pass carries and words with bits set above a mask, and runs each before and after every pass tier 2 runs, applied alone, and after each backend's lowering, comparing the answer and the memory.
