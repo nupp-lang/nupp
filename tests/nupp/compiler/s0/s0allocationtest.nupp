@@ -370,6 +370,31 @@ block0(v0: i64):
     )
     assert(check.run(early, wide, allocate.run(early, wide)))
 
+    -- A loop entered at both its blocks keeps the literals of each: one made on
+    -- the way into the first is not made on the way into the second.
+    local twoWays = parse(
+        [[
+function %twoWays(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    brif v0, block1(), block3(v1)
+block1:
+    v2 = iadd v1, v1
+    jump block2(v2)
+block2(v3: i64):
+    v4 = ishl v3, v1
+    brif v4, block3(v4), block4()
+block3(v5: i64):
+    v6 = iconst.i64 81985529216486895
+    v7 = imul v5, v6
+    jump block2(v7)
+block4:
+    return v0
+}
+]]
+    )
+    local bothWays = allocate.run(twoWays, saving)
+    assert(check.run(twoWays, saving, bothWays))
+
     return "S0 allocation cases passed"
 end
 

@@ -1760,7 +1760,8 @@ local OP_ICONST_HOIST, OP_JUMP_HOIST = ir.opcode("iconst"), ir.opcode("jump")
 -- loop, and the loop reads those. A literal an instruction takes as an
 -- immediate still folds; one a store or a move needs stays in a register
 -- across the loop. A loop is what reaches a back edge's source back from
--- its header; one with a call in it, or more than one way in, is left.
+-- its header; one with a call in it, or more than one way in, is left. A way
+-- in elsewhere than the header leads that reach back to the first block.
 local function hoist(f: ir.Function): nil
     local count = #f.blockStart
     local blockOf: {integer} = {}
@@ -1840,7 +1841,7 @@ local function hoist(f: ir.Function): nil
                 entering, ways = from, ways + 1
             end
         end
-        if not calls and ways == 1 and #literals > 0 and header ~= 1 then
+        if not calls and ways == 1 and #literals > 0 and not inside[1] then
             table.sort(literals)
             -- The block made before the loop: its literals, then a jump to
             -- the header passing what the way in passed.
