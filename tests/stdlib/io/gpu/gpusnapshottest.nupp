@@ -260,7 +260,12 @@ function M.aClosedContextsResourcesRestoreWithoutADevice(): nil
         resume
     )
     local bound: any = provider.bindingRestore.capture(binding)
-    assert(bound.closed and bound.count == COUNT and rawequal(bound.kernel, kernel))
+    assert(bound.closed and bound.count == COUNT and bound.kernel == kernel)
+    -- A save finds each policy, though another module declares its record.
+    local restored = snapshot.load(snapshot.save({allocation = allocation, kernel = kernel, binding = binding}))
+    assert(restored.allocation ~= allocation and restored.allocation.released)
+    assert(restored.kernel._released and restored.binding._kernel == restored.kernel)
+    assert(restored.binding._context == restored.allocation.context, "one restored context")
 end
 
 function M.onlyAValueWithContentsTakesAStrategy(): nil

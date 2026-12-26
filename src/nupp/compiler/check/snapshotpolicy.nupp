@@ -85,7 +85,8 @@ export type Ops = {
     exported: function(nameTok: any, expr: any),
     resolve: function(target: T.Type): Policy?,
     packageOf: function(moduleName: string): string,
-    sweep: function(queries: any)
+    sweep: function(queries: any),
+    settle: function()
 }
 
 local function origin(t: T.Type): T.Type
@@ -147,6 +148,10 @@ export function install(c: state.Checker): Ops
     local declaringCalls: {[string]: any} = {}
     local order: {Policy} = {}
     local resolved: {[string]: Policy | false} = {}
+    local bound: {{
+        token: any,
+        target: T.Nominal
+    }} = {}
 
     local function currentModule(): string
         return c.result.moduleName or c.filename or "<module>"
@@ -171,7 +176,7 @@ export function install(c: state.Checker): Ops
 
     --- Writes `node`, a policy's declaration, as a call that tells the runtime
     --- which record the policy covers. Answers false for one that covers none,
-    --- which `sweep` reports.
+    --- which `sweep` reports. `settle` writes the record's lasting key.
     function ops.bind(node: any): boolean
         local written = node.typeArgs or {}
         if node.snapshotBound or #written ~= 2 then
@@ -188,6 +193,7 @@ export function install(c: state.Checker): Ops
             local token = syntax.tokenAt(at, "string", ("%q"):format(text))
             exprs[#exprs + 1] = {token, kind = "string", token = token}
         end
+        bound[#bound + 1] = {token = exprs[2].token, target = declared as T.Nominal}
         local args = syntax.argsNode(at, exprs)
         rawset(node, "args", args)
         rawset(node, 2, args)
@@ -485,6 +491,14 @@ export function install(c: state.Checker): Ops
             end
         end
         c.result.restorePolicies = order
+    end
+
+    --- Names each bound policy's record by the key its saves use, which a record
+    --- of this file has only once the file is checked.
+    function ops.settle()
+        for _, binding in ipairs(bound) do
+            binding.token.text = ("%q"):format(assert(T.snapshotKey(binding.target)))
+        end
     end
 
     return ops

@@ -3840,6 +3840,7 @@ export function check(
         result.moduleExports = c.moduleExports
         result.cNamespaceType = c.cNamespaceType()
         reflection.bindRuntimeDeclarations(result.root, result.moduleName or result.declaredModuleName or "<chunk>")
+        c.snapshotPolicy.settle()
 
         -- Copies, so an answer kept from an earlier run is not rewritten by this one
         -- and can be compared with it.

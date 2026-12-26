@@ -132,6 +132,63 @@ function M.resolvingPoliciesAgainAnswersTheSame()
     end)
 end
 
+-- A program run from a checkout can compile a module by itself, under a path the
+-- project's index does not hold, beside modules that import it through the index.
+function M.aRecordHasOneKeyInItsModuleAndInThoseThatImportIt()
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE}, function(dir)
+        local checker = require("nupp.compiler.check")
+        local T = require("nupp.compiler.types")
+        local alone = parser.parse(WORLD, "elsewhere/world.nupp")
+        checker.check(
+            alone,
+            "elsewhere/world.nupp",
+            envMod.new(dir, {
+                config = {include = {"."}},
+                cache = false
+            }),
+            {
+                moduleName = "game.world"
+            }
+        )
+        local expected = {}
+
+        local function records(node)
+            if type(node) ~= "table" or node.text ~= nil then
+                return
+            end
+            if node.kind == "recordDecl" then
+                expected[node.name.text] = T.snapshotKey(node.resolvedType)
+            end
+            for _, child in ipairs(node) do
+                records(child)
+            end
+        end
+
+        records(alone.root)
+        assert(expected.Handle and expected.Atlas and expected.Handle ~= expected.Atlas, "each record has a key")
+
+        local parsed = checked(dir, "game/restore.nupp", "NUPP2833")
+        local bound = {}
+
+        local function policies(node)
+            if type(node) ~= "table" or node.text ~= nil then
+                return
+            end
+            if node.snapshotBound and not node.snapshotPolicyCall then
+                local exprs = node.args.exprs
+                bound[load("return " .. exprs[4].token.text)()] = load("return " .. exprs[2].token.text)()
+            end
+            for _, child in ipairs(node) do
+                policies(child)
+            end
+        end
+
+        policies(parsed.root)
+        testAssert.eq(bound.Handle, expected.Handle, "the policy's key for Handle")
+        testAssert.eq(bound.Atlas, expected.Atlas, "the policy's key for Atlas")
+    end)
+end
+
 function M.findsThePolicyAnotherModuleOfThePackageDeclares()
     local scene = [[
 module game.scene
