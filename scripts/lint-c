@@ -276,7 +276,8 @@ flags() {
             ;;
         tests/fixtures/c-libraries/probe.c)
             echo "-isystem $(zlib) -isystem $(openssl)/include -isystem $(libcurl)/include" \
-                "'-DNUPP_EXPECT_TARGET=\\\"lint\\\"'"
+                "'-DNUPP_EXPECT_TARGET=\\\"lint\\\"'" \
+                "'-DNUPP_PROBE_CONFIG=\\\"openssl.cnf\\\"'"
             ;;
         tests/fixtures/c-libraries/sqlite/probe.c) echo "-isystem $(sqlite)" ;;
         scripts/c-libraries/libffiprobe.c) echo "-isystem $(libffi)" ;;
