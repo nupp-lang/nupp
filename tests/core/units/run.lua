@@ -413,6 +413,17 @@ local UNITS = {
 }
 
 UNITS[#UNITS + 1] = {
+    name = "reloadfieldsunits",
+    modules = {"reloadfieldsunits", "unitentry"},
+    entries = {{"reloadfieldsunits", "fields", 1}},
+    cases = function()
+        -- Equal; two fields that trade places; one more field; no entry; an
+        -- entry that is no type.
+        return {{"fields", {0}, 1}, {"fields", {1}, 0}, {"fields", {2}, 0}, {"fields", {3}, 0}, {"fields", {4}, 0}}
+    end
+}
+
+UNITS[#UNITS + 1] = {
     name = "datastackunits",
     modules = {"datastackunits", "unitentry"},
     entries = {

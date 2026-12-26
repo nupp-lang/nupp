@@ -302,7 +302,9 @@ call made. A typed call has a call-site row, as today's calls do, so tracebacks
 and checkpoints read it the same way. The handlers then check nothing about the signature. `CALLT`
 checks that the closure in slot `a` is of function `w` or a reload of it, as
 today's calls check their hint, and a reload refuses a replacement whose
-parameter counts or result word differ (`guestreload.sameConvention`).
+parameter counts or result word differ (`guestreload.sameConvention`). An object
+result's word gives only its size. The function's first typed pool entry names its
+record and each field's word and offset, and a reload compares that text whole.
 
 **What does not change.** `Frame`, the window order and the resume point stay
 as they are, so the collector, tracebacks, snapshots and suspension walk a
@@ -422,6 +424,18 @@ object:
    `objectadmission.follows` what it needs and what it leaves in its slots.
 3. Add a program that keeps the rule, and the one change that breaks it, to
    `tests/core/typed/objectadmissiontest.nupp`.
+
+A function whose signature says it answers an object has a table body, for today's
+calls, and a typed one. `load` holds both sides to that signature:
+
+- **The callee:** its typed return gives an object `NEW.RESULT` made, of the
+  signature's size. No path from its typed entry reaches one of today's returns
+  first, so a typed call never gets the table.
+- **The caller:** the object a `CALLT` answers has the callee's size and the class
+  of the storage the call names. Both functions are in the chunk, so the caller has
+  no second account of the size that could differ.
+- **The pool:** a function without the entry that names the fields is refused, so a
+  reload always has both texts to compare.
 
 A close frees every region object made since its region opened, so the check
 numbers the open regions from the outermost. It keeps, for each value slot, how

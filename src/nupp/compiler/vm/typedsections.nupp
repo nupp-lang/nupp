@@ -71,6 +71,14 @@ export function recordType(pool: {Entry}, key: string): integer
     return #pool - 1
 end
 
+--- Names the fields of the object a function answers in the first entry of its
+--- `pool`, where a reload compares them (nupp.runtime.core.guestreload): `text` is
+--- its record's run-time key and what follows from the layout, so it is no record's.
+export function resultType(pool: {Entry}, text: string): nil
+    assert(#pool == 0, "typed sections: an object result is its pool's first entry")
+    recordType(pool, text)
+end
+
 --- The frame layout table of a function with `values` value slots, then
 --- `integers` integer and `floats` float slots. A value slot is a tagged value
 --- of any kind, as today's instructions share them, and no safepoint's live

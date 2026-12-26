@@ -27,7 +27,9 @@ A function whose typed signature says its result is an object
 (`resultLayout`) returns to a typed call only what `NEW.RESULT` made, or a call
 that passes its result's storage on, laid out as the signature says. Its caller
 takes that layout from the same signature, and the class from where the call
-puts the result, so each function is checked alone.
+puts the result, so each function is checked alone. No path from the typed entry
+of such a function gives back a table with one of today's returns, which are for a
+frame today's call entered.
 
 It runs after chunkadmission has held every register to its window and every
 branch to its function.
@@ -72,6 +74,8 @@ const RAWS_SHIFT: uint64 = 16ULL
 -- A typed signature (ENTER's word) whose one result is an object: the bit that
 -- says so, then its references and its raw words.
 const FUNCTION_FIELD: uint64 = 8ULL
+const RESULT_COUNT_SHIFT: uint64 = 32ULL
+const RESULT_COUNT: uint64 = 15ULL
 const RESULT_OBJECT_SHIFT: uint64 = 40ULL
 const RESULT_REFS_SHIFT: uint64 = 41ULL
 const RESULT_RAWS_SHIFT: uint64 = 46ULL
@@ -102,8 +106,9 @@ local struct Work
     -- Each kept state: whether a path reaches it, then a byte for each cell.
     states: uint64
     -- The cells at the instruction being walked: how many regions are known
-    -- open, what each value slot holds, how many regions the object in each
-    -- is in, and the region whose start each integer slot holds, or 0.
+    -- open, whether a typed call may have entered, what each value slot holds, how
+    -- many regions the object in each is in, and the region whose start each
+    -- integer slot holds, or 0.
     current: uint64
     layouts: uint64
     layoutCount: uint64
@@ -121,7 +126,10 @@ end
 --- The object typed signature `signature` answers, as its references and raw words
 --- where a layout keeps them over a class of CLASS_RESULT, or 0 when it answers none.
 export function resultLayout(signature: uint64): uint64
-    if (signature >> RESULT_OBJECT_SHIFT) & 1ULL == 0ULL then
+    -- Past a single result, those bits are the classes of more of them.
+    if (signature >> RESULT_COUNT_SHIFT) & RESULT_COUNT ~= 1ULL
+        or (signature >> RESULT_OBJECT_SHIFT) & 1ULL == 0ULL
+    then
         return 0ULL
     end
     local refs = (signature >> RESULT_REFS_SHIFT) & RESULT_WORDS
@@ -150,9 +158,11 @@ local function setCell(w: voidptr, cell: uint64, value: uint64): nil
     native.store8(native.pointer(native.load64(w, native.fieldOffset<Work>("current"))), native.index(cell), value)
 end
 
--- The cell of how many regions are known open, and the first value slot's.
+-- The cell of how many regions are known open, the cell of whether a typed call
+-- may have entered the frame, and the first value slot's.
 const OPEN_CELL: uint64 = 0ULL
-const FIRST_SLOT: uint64 = 1ULL
+const TYPED_CELL: uint64 = 1ULL
+const FIRST_SLOT: uint64 = 2ULL
 
 local function slotCount(w: voidptr): uint64
     return native.load64(w, native.fieldOffset<Work>("slots"))
@@ -271,6 +281,9 @@ local function join(w: voidptr, kept: uint64): nil
         open = keptCell(kept, OPEN_CELL)
     end
     keep(w, kept, OPEN_CELL, open)
+    if cellAt(w, TYPED_CELL) ~= 0ULL then
+        keep(w, kept, TYPED_CELL, 1ULL)
+    end
     while cell < slots do
         joinSlot(w, kept, cell, open)
         cell = cell + 1ULL
@@ -554,7 +567,15 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     elseif kind == 0ULL or kind >= opcodes.RULE_REFUSED then
         return false
     elseif op == opcodes.TYPED_RET_V then
+        -- Only a frame today's call entered goes on.
+        setCell(w, TYPED_CELL, 0ULL)
+
         return returns(w, a)
+    elseif cellAt(w, TYPED_CELL) ~= 0ULL
+        and native.load64(w, native.fieldOffset<Work>("result")) ~= 0ULL
+        and (op == opcodes.RET or op == opcodes.RET_N or op == opcodes.RET_V)
+    then
+        return false
     end
     if not readsPlain(w, d, at, opcodes.shape(op), rule) or not reachesPlain(w, d, at, op, rule, kind) then
         return false
@@ -607,7 +628,10 @@ end
 -- names, start with plain values: a frame's slots begin nil.
 local function settles(w: voidptr, entry: uint64): boolean
     join(w, keptAt(w, 0ULL))
-    join(w, keptAt(w, entry))
+    if entry ~= 0ULL then
+        setCell(w, TYPED_CELL, 1ULL)
+        join(w, keptAt(w, entry))
+    end
     local walks: uint64 = 0ULL
     while walks < WALKS do
         native.store64(w, native.fieldOffset<Work>("changed"), 0ULL)

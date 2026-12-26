@@ -8,6 +8,7 @@ local test = require("assert")
 -- by name when it runs.
 local loader: any = require
 local sections: any = loader("nupp.compiler.vm.typedsections")
+local resultobjects: any = loader("nupp.compiler.vm.resultobjects")
 local layouts: any = loader("nupp.core.bytecode.layout")
 
 local M = {}
@@ -40,6 +41,30 @@ function M.aPoolNamesEachTypeOnce(): nil
     test.eq(sections.recordType(pool, LABEL), 1)
     test.eq(sections.recordType(pool, COUNTER), 0)
     test.eq(#pool, 2)
+end
+
+-- An object result's fields are the pool's first entry. Two records of one size
+-- whose fields trade places have different ones.
+function M.anObjectResultNamesItsFieldsFirst(): nil
+    local function described(left: integer, right: integer): string
+        return resultobjects.describe({
+            type = COUNTER,
+            opcode = "NEW.RESULT",
+            class = "result",
+            refs = 0,
+            raws = 2,
+            offsets = {left = left, right = right},
+            words = {left = "I64", right = "I64"}
+        })
+    end
+
+    test.eq(described(0, 1), described(0, 1))
+    test(described(0, 1) ~= described(1, 0), "fields that trade places")
+    local pool: any = {}
+    sections.resultType(pool, described(0, 1))
+    test.eq(sections.recordType(pool, COUNTER), 1, "the record itself is another entry")
+    test.eq(pool[1].type.symbol, described(0, 1))
+    test(not pcall(sections.resultType, pool, described(1, 0)), "named after another entry")
 end
 
 function M.functionsShareOneTypeTable(): nil

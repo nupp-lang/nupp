@@ -308,13 +308,15 @@ function M.aRecordTheNextPassReadsIsKept(): nil
             [[
     local last = Pair(left = 0, right = 0)
     for i = 1, count // 100 do
-        local pair = Pair(left = i, right = last.left)
-        total = total + pair.right
+        local pair = Pair(left = i, right = 1)
+        for _ = 1, 2 do
+            total = total + last.left * pair.right
+        end
         last = pair
     end
     total = total + last.left]]
         ),
-        450015000
+        900000000
     )
 end
 
@@ -507,21 +509,32 @@ end
 -- function record that name its functions and their code (guestcatalog).
 const HEADER = 24
 const RECORD_WORDS = 15
+-- The descriptor word that finds the typed block.
+const TYPED_WORD = 20
 
 -- `source` compiled for the typed interpreter: its chunk, the name it loads
--- under, and each typed function's code, instruction and value counts.
+-- under, and each typed function's code, instruction and value counts, and row in
+-- the typed block.
 local function typedChunk(source: string): (string, string, {any})
     local made, name = compiled(source, true)
     local chunk: string = made
     local enter = bytecode.typedIds()["ENTER"]
     local functions: {any} = {}
+    -- The typed rows follow the block's header, C signatures and types.
+    local block = HEADER + word(chunk, HEADER + TYPED_WORD * 8)
+    local rows = block + (3 + word(chunk, block + 8) * 4 + word(chunk, block + 16) * 3) * 8
     for owner = 0, word(chunk, HEADER + 2 * 8) - 1 do
         local record = HEADER + word(chunk, HEADER + 4 * 8) + owner * RECORD_WORDS * 8
         local code = HEADER + word(chunk, record + 5 * 8)
         if chunk:byte(code + 1) == enter then
             functions[
                 #functions + 1
-            ] = {code = code, count = word(chunk, record + 6 * 8), values = word(chunk, record + 7 * 8)}
+            ] = {
+                code = code,
+                count = word(chunk, record + 6 * 8),
+                values = word(chunk, record + 7 * 8),
+                typed = rows + owner * 3 * 8
+            }
         end
     end
 
@@ -1031,6 +1044,11 @@ function M.alteredObjectResultsAreRefused(): nil
             refusedChunk(chunk, name, code + 13, string.char(top & 0xfe), "an object its signature leaves out")
             refusedChunk(chunk, name, code + 13, string.char(top + 2), "an object with fewer references than it says")
             refusedChunk(chunk, name, code + 12, "\17", "an object said to be an integer")
+            refusedChunk(chunk, name, code + 14, string.char(chunk:byte(code + 15) | 8), "bits past the object")
+            refusedChunk(chunk, name, code + 4, "\1\0\0\0", "the table body as the typed one")
+            refusedChunk(chunk, name, fn.typed + 8, string.rep("\0", 8), "an object without its fields")
+            local pool = HEADER + word(chunk, fn.typed)
+            refusedChunk(chunk, name, pool, "\1", "fields that are a number")
             for pc = 1, fn.count - 1 do
                 local at = code + pc * 16
                 if chunk:byte(at + 1) == ids["NEW.RESULT"] then
@@ -1044,6 +1062,23 @@ function M.alteredObjectResultsAreRefused(): nil
         end
     end
     assert(objects > 0 and returned > 0, "no function that answers an object")
+    -- What the caller does with the answer is held to the callee's signature.
+    local read = 0
+    for _, fn in ipairs(functions) do
+        local called = false
+        for pc = 1, fn.count - 1 do
+            local at = fn.code + pc * 16
+            local op = chunk:byte(at + 1)
+            called = called or op == ids["CALLT"]
+            if called and op == ids["LOADF.I64"] then
+                read = read + 1
+                refusedChunk(chunk, name, at + 3, "\9", "a field past the answer")
+                refusedChunk(chunk, name, at, string.char(ids["LOADF.V"]), "a raw field as a value")
+                refusedChunk(chunk, name, at, string.char(bytecode.opcodeIds()["Len"]), "the answer used as a table")
+            end
+        end
+    end
+    assert(read > 0, "no caller that reads an answer")
 end
 
 return M

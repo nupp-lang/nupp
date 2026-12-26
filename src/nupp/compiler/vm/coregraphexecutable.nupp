@@ -610,9 +610,9 @@ end
 
 -- The word ENTER gives `entry` in: a byte for how many parameters are values,
 -- integers, floats and vectors, then one result and its class
--- (nupp.runtime.core.frames.FunctionInfo). An object result adds a flag, its
--- reference and raw words (nupp.runtime.core.objectadmission.resultLayout), and a
--- hash of its fields.
+-- (nupp.runtime.core.frames.FunctionInfo). An object result adds a flag and its
+-- reference and raw words (nupp.runtime.core.objectadmission.resultLayout); the
+-- function's pool names its fields.
 local function signatureWord(entry: TypedEntry): integer
     local result: integer = entry.result == "i" and 1 or entry.result == "f" and 2 or 0
     local word: integer = (1 | result << 4) << 32
@@ -621,7 +621,7 @@ local function signatureWord(entry: TypedEntry): integer
     end
     local object = entry.object
     if object ~= nil then
-        word |= 1 << 40 | object.refs << 41 | object.raws << 46 | resultobjects.hash(object) << 51
+        word |= 1 << 40 | object.refs << 41 | object.raws << 46
     end
 
     return word
@@ -966,6 +966,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local constants = copy(g.constants)
     -- What its typed instructions name, beside today's constants.
     local pool: {sections.Entry} = {}
+    if own ~= nil and (own as TypedEntry).object ~= nil then
+        sections.resultType(pool, resultobjects.describe((own as TypedEntry).object as typedrecords.Object))
+    end
 
     local function integerConstant(value: integer): integer
         local text = imagebytes.widetextbytes(tostring(value))

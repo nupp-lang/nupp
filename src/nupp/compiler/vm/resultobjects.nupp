@@ -38,32 +38,30 @@ end
 
 -- The most reference and raw words a typed signature has room for.
 const RESULT_WORDS = 31
--- What a signature keeps of a hash of the fields.
-const HASH_VALUES = 4096
 
---- A number for the fields of `object` and their order, so that a reload which
---- changes the record changes its functions' signatures.
-export function hash(object: typedrecords.Object): integer
+--- What a typed caller knows of `object`: its record's run-time key, then each
+--- field's name, word and offset. Two functions answer the same object only when
+--- these are equal, which a reload checks (nupp.runtime.core.guestreload).
+export function describe(object: typedrecords.Object): string
     local names: {string} = {}
     for name in pairs(object.offsets) do
         names[#names + 1] = name
     end
     table.sort(names)
-    local text = object.type
+    local parts: {string} = {object.type, "\0fields"}
     for _, name in ipairs(names) do
-        text = text .. "\0" .. name .. "\0" .. tostring(object.words[name]) .. tostring(object.offsets[name])
-    end
-    local made: integer = 0
-    for index = 1, #text do
-        made = (made * 31 + text:byte(index)) % HASH_VALUES
+        local word = assert(object.words[name])
+        parts[
+            #parts + 1
+        ] = "\0" .. tostring(#name) .. ":" .. name .. " " .. word .. " " .. tostring(object.offsets[name])
     end
 
-    return made
+    return table.concat(parts)
 end
 
 -- Whether a typed caller of `one` may read what `other` lays out.
 local function alike(one: typedrecords.Object, other: typedrecords.Object): boolean
-    return one.type == other.type and one.refs == other.refs and one.raws == other.raws and hash(one) == hash(other)
+    return one.refs == other.refs and one.raws == other.raws and describe(one) == describe(other)
 end
 
 -- What each return of `each` gives back, or nil when one gives back anything but a
