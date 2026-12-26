@@ -12,11 +12,15 @@ local memory = require("nupp.runtime.provider.wgpumemory")
 local span = require("bytes.span")
 local limits = require("nupp.gpu.limits")
 
+-- One environment for every program checked: it holds the library modules they
+-- share, whose check is most of the cost of checking one of them.
+local shared = nil
+
 local function checked(source, path, module)
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
-    local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
-    for _, diag in ipairs(checker.check(parsed, path, env, {moduleName = module, strict = false})) do
+    shared = shared or environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
+    for _, diag in ipairs(checker.check(parsed, path, shared, {moduleName = module, strict = false})) do
         assert(diag.severity ~= "error", ("%s:%d:%d: %s"):format(path, diag.line, diag.column, diag.msg))
     end
 

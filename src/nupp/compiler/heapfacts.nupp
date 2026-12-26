@@ -1,0 +1,475 @@
+--[[
+Which functions can allocate on the collected heap
+(specs/todo/compiler/nogc.md#nogc).
+
+A function reaches the collected heap through an allocation placement leaves
+there (nupp.compiler.placement), a store that grows a collection kept there, or a
+call that does either. The first one found is the fact, with where it is and why,
+and it joins over calls to a fixpoint, so recursion alone reaches nothing.
+
+Growing a collection a function was given allocates wherever the caller keeps it.
+That is not the function's answer to give, so the fact records the parameter and
+each caller answers for its own argument.
+
+A body that is not visible answers by its contract. An interface method, a function
+value and an unknown callee answer nothing, so a call to one may allocate: no type can
+promise otherwise until a program can write `@nogc`.
+Raising an error is not counted: it ends the work the answer is about.
+]]
+module nupp.compiler.heapfacts
+
+const cst = require("nupp.compiler.syntax.cst")
+const placement = require("nupp.compiler.placement")
+const storeeffects = require("nupp.compiler.storeeffects")
+const T = require("nupp.compiler.types")
+
+-- One way to the collected heap: where it is in the function's own body, and why.
+-- Plain data, since a module's interface carries it.
+local type Reach = {
+    line: integer,
+    column: integer,
+    reason: string
+}
+
+-- What a function can do to the collected heap.
+local type Fact = {
+    --- The first way there, or nil when there is none.
+    reach: Reach?,
+
+    --- The parameters whose storage it may grow, parameter 1 in bit 0.
+    grows: integer
+}
+
+const FUNCTIONS: {
+    [string]: boolean
+} = {
+    localFuncStmt = true,
+    funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
+    funcExpr = true,
+    shortfn = true
+}
+const CALLS: {[string]: boolean} = {call = true, methodCall = true, safeCall = true}
+const INDEXES: {[string]: boolean} = {dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true}
+
+-- Library functions with no body to read that allocate nothing. `error` and
+-- `assert` allocate only to raise.
+const FREE: {
+    [string]: boolean
+} = {
+    type = true,
+    tonumber = true,
+    select = true,
+    rawequal = true,
+    rawget = true,
+    rawlen = true,
+    ipairs = true,
+    pairs = true,
+    next = true,
+    error = true,
+    assert = true
+}
+
+-- The part of a body that decides its fact, read once.
+local record Body
+    info: any
+    fact: Fact
+
+    -- The parameter each binding is.
+    positions: {[any]: integer}
+
+    -- What can reach the heap in it, in source order.
+    calls: {any}
+
+    -- The locals whose storage it grows, to hold against their placement.
+    grown: {[any]: Reach}
+end
+
+-- A type without the ownership and constness written around it.
+local function plain(t: any): any
+    local raw = t and T.unwrapOwnership(t)
+    while raw and raw.tag == "const" do
+        raw = T.unwrapOwnership(raw.inner)
+    end
+
+    return raw
+end
+
+local function firstToken(node: any): any
+    while node ~= nil and not cst.isToken(node) do
+        node = node[1]
+    end
+
+    return node
+end
+
+local function reachAt(node: any, reason: string): Reach
+    local token = firstToken(node)
+
+    return {line = token and token.line or 0, column = token and token.col or 0, reason = reason}
+end
+
+-- The binding a value is read from whole, or nil.
+local function bindingOf(node: any): any
+    while node ~= nil and (node.kind == "paren" or node.kind == "castExpr") do
+        node = node.expr
+    end
+
+    return node and node.kind == "name" and node.token and node.token.definition or nil
+end
+
+-- What a call is written as, for a reason to name.
+local function nameOf(call: any): string
+    local callee = call.obj
+    if call.kind == "methodCall" and call.name then
+        return tostring(call.name.text)
+    elseif callee and callee.name and callee.name.text then
+        return tostring(callee.name.text)
+    end
+
+    return callee and callee.token and tostring(callee.token.text) or "a function value"
+end
+
+-- Whether storing into `target` may add to the collection it indexes. A record or
+-- struct has every field already, and an index proved in range names an element that
+-- is there.
+local function grows(target: any): boolean
+    if not INDEXES[target.kind] or target.rangeProvenNoRaise then
+        return false
+    end
+    local t = plain(target.obj and target.obj.inferredType)
+    if t == nil or t.tag ~= "nominal" then
+        return true
+    end
+
+    return t.declKind ~= "record" and t.declKind ~= "struct"
+end
+
+-- Joins growing the value of `node` into `body`: a parameter's caller answers for it,
+-- a local's placement does, and nothing answers for any other.
+local function grow(body: Body, node: any, at: any): boolean
+    local binding = bindingOf(node)
+    local position = binding and body.positions[binding]
+    if position ~= nil then
+        local wider = body.fact.grows | (1 << (position - 1))
+        local changed = wider ~= body.fact.grows
+        body.fact.grows = wider
+        return changed
+    end
+    local reach = reachAt(at, "it may grow a collection the collected heap holds")
+    if binding ~= nil then
+        body.grown[binding] = body.grown[binding] or reach
+        return false
+    end
+    body.fact.reach = reach
+
+    return true
+end
+
+-- Whether converting a value of type `t` to text runs no code of the program's.
+local function printsAlone(t: any): boolean
+    local raw = plain(t)
+    if raw == nil then
+        return false
+    elseif raw.tag == "union" then
+        for _, member in ipairs(raw.members or {}) do
+            if not printsAlone(member) then
+                return false
+            end
+        end
+        return true
+    end
+
+    return raw.tag == "string"
+        or raw.tag == "number"
+        or raw.tag == "integer"
+        or raw.tag == "float"
+        or raw.tag == "boolean"
+        or raw.tag == "literal"
+end
+
+-- Why `node` itself runs code nothing here can see, or nil.
+local function hidden(node: any): string?
+    if node.effectUnknownOperation then
+        return "an operator here may run a method"
+    elseif node.kind == "vararg" then
+        return "extra arguments are packed into a table"
+    elseif node.kind == "yieldStmt" or node.trustedYield or node.rawYield then
+        return "a suspension keeps its values on the collected heap"
+    elseif node.kind == "istring" then
+        for _, part in ipairs(node.parts or {}) do
+            if not printsAlone((part.expr or part).inferredType) then
+                return "writing a value as text may run its method"
+            end
+        end
+    elseif node.kind == "forinStmt" then
+        local source = node.exprs and node.exprs[1]
+        local library = source and source.kind == "call" and FREE[source.resolvedGlobal or ""]
+        local t = plain(source and source.inferredType)
+        if not library and not (t and (t.tag == "array" or t.tag == "map" or t.tag == "table")) then
+            return "its iterator may allocate"
+        end
+    end
+
+    return nil
+end
+
+-- What the summary of a callee with no visible fact promises.
+local function declaredReach(summary: any, call: any): Reach?
+    if summary.top or summary.external then
+        return reachAt(call, nameOf(call) .. " may do anything")
+    elseif summary.allocates then
+        return reachAt(call, nameOf(call) .. " is declared to allocate")
+    end
+
+    return nil
+end
+
+-- Joins what one call does into `body`. Answers whether anything changed.
+local function join(body: Body, call: any, callee: any): boolean
+    if call.scalarIntrinsic
+        or call.ownershipIntrinsic == "adopt"
+        or call.ownershipIntrinsic == "release"
+        or call.construction and not call.constructorEntry
+        or FREE[call.resolvedGlobal or ""] and not callee
+    then
+        return false
+    end
+    if callee == nil then
+        body.fact.reach = reachAt(call, nameOf(call) .. " has no body to read")
+        return true
+    end
+    local fact = callee.summary.heap as Fact?
+    if fact == nil then
+        body.fact.reach = declaredReach(callee.summary, call)
+        return body.fact.reach ~= nil
+    elseif fact.reach ~= nil then
+        body.fact.reach = reachAt(call, "it calls " .. nameOf(call) .. ", where " .. fact.reach.reason)
+        return true
+    elseif fact.grows == 0 then
+        return false
+    end
+    local args = storeeffects.arguments(call)
+    if args == nil then
+        body.fact.reach = reachAt(call, nameOf(call) .. " may grow a collection it is given")
+        return true
+    end
+    local changed = false
+    for index, value in ipairs(args) do
+        if body.fact.reach == nil and fact.grows & (1 << (index - 1)) ~= 0 then
+            changed = grow(body, value, call) or changed
+        end
+    end
+
+    return changed
+end
+
+-- Joins the cleanups that leaving `node` runs.
+local function cleanups(body: Body, node: any): nil
+    for _, owner in ipairs(node.automaticOwners or {}) do
+        for _, cleanup in ipairs(owner.cleanups or {}) do
+            body.calls[#body.calls + 1] = {cleanup = cleanup, at = node}
+        end
+    end
+end
+
+-- Reads the body of `info` once, stopping at the first thing no call can clear.
+local function read(info: any, contents: any): Body
+    local positions: {[any]: integer} = {}
+    for binding, position in pairs(info.params or {}) do
+        positions[binding] = position
+    end
+    local body = Body(info = info, fact = {reach = nil, grows = 0}, positions = positions, calls = {}, grown = {})
+
+    local function walk(node: any): nil
+        if node == nil or cst.isToken(node) or body.fact.reach ~= nil then
+            return
+        end
+        if FUNCTIONS[node.kind] then
+            return
+        end
+        local reason = hidden(node)
+        if reason ~= nil then
+            body.fact.reach = reachAt(node, reason)
+            return
+        end
+        cleanups(body, node)
+        if CALLS[node.kind] then
+            body.calls[#body.calls + 1] = node
+        elseif node.kind == "assignStmt" then
+            for _, target in ipairs(node.targets or {}) do
+                if grows(target) then
+                    grow(body, target.obj, target)
+                end
+            end
+        elseif node.kind == "compoundAssign" and grows(node.target) then
+            grow(body, node.target.obj, node)
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    if #(info.paramNames or {}) > storeeffects.MAX_PARAMS then
+        body.fact.reach = reachAt(info.node, "it has too many parameters to follow")
+    elseif contents ~= nil then
+        walk(contents)
+    end
+
+    return body
+end
+
+-- The function a cleanup runs, or nil when it is not visible.
+local function terminalOf(cleanup: any, byDefinition: {[any]: any}): any
+    local operation = cleanup
+    while operation ~= nil and operation.kind == "field" do
+        operation = operation.cleanup
+    end
+    local token = operation and operation.kind == "function" and operation.token or nil
+
+    return token and byDefinition[token.definition] or nil
+end
+
+--- The fact of each function in a module, left on its summary for its callers and its
+--- interface to read.
+---
+--- @param functions the module's functions, each with its body and parameters
+--- @param byDefinition the function each binding names
+--- @param known the visible callee of a call
+--- @param contentsOf the syntax a body runs
+--- @param queries what placement asks of the analysis
+--- @param root the module's tree
+export function run(
+    functions: {any},
+    byDefinition: {[any]: any},
+    known: function(any, {[any]: any}): any,
+    contentsOf: function(any): any,
+    queries: placement.Queries,
+    root: any
+): nil
+    local bodies: {Body} = {}
+    local bodyOf: {[any]: Body} = {}
+    for _, info in ipairs(functions) do
+        if info.body then
+            local body = read(info, contentsOf(info.body))
+            bodies[#bodies + 1] = body
+            bodyOf[info] = body
+            -- The callers here read the one, and an interface carries the other.
+            info.summary.heap = body.fact
+            info.body.effectSummary.heap = body.fact
+        end
+    end
+
+    -- The functions that call each one, and so follow a change in it.
+    local callersOf: {[any]: {[any]: Body}} = {}
+
+    local function calleeOf(call: any): any
+        if storeeffects.dispatches(call) then
+            return nil
+        elseif call.kind == "methodCall" and not call.methodEntry and call.name and call.name.definition then
+            return byDefinition[call.name.definition] or known(call, byDefinition)
+        end
+
+        return known(call, byDefinition)
+    end
+
+    local function settle(pending: {[Body]: boolean}): nil
+        while next(pending) do
+            for _, body in ipairs(bodies) do
+                if pending[body] then
+                    pending[body] = nil
+                    local changed = false
+                    for _, call in ipairs(body.calls) do
+                        if body.fact.reach ~= nil then
+                            break
+                        end
+                        local callee = call.cleanup and terminalOf(call.cleanup, byDefinition)
+                            or not call.cleanup and calleeOf(call)
+                            or nil
+                        if callee and bodyOf[callee] then
+                            local callers = callersOf[callee] or {}
+                            callersOf[callee] = callers
+                            callers[body.info] = body
+                        end
+                        if not call.cleanup then
+                            changed = join(body, call, callee) or changed
+                        elseif callee == nil then
+                            body.fact.reach = reachAt(call.at, "it closes a value whose cleanup has no body to read")
+                        else
+                            local fact = callee.summary.heap as Fact?
+                            if fact == nil and (callee.summary.top or callee.summary.allocates)
+                                or fact ~= nil and (fact.reach ~= nil or fact.grows ~= 0)
+                            then
+                                body.fact.reach = reachAt(call.at, "it closes a value whose cleanup may allocate")
+                            end
+                        end
+                    end
+                    if changed or body.fact.reach ~= nil then
+                        for _, caller in pairs(callersOf[body.info] or {}) do
+                            if caller.fact.reach == nil then
+                                pending[caller] = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local pending: {[Body]: boolean} = {}
+    for _, body in ipairs(bodies) do
+        pending[body] = true
+    end
+    settle(pending)
+
+    -- Placement is asked only about a body no call has answered for already.
+    local open: {[any]: Body} = {}
+    local unanswered: {any} = {}
+    for _, body in ipairs(bodies) do
+        if body.fact.reach == nil then
+            open[body.info.node] = body
+            unanswered[#unanswered + 1] = body.info.node
+        end
+    end
+    if #unanswered == 0 then
+        return
+    end
+    local placed: {[any]: boolean} = {}
+    placement.each(queries, root, unanswered, |site, proof| -> do
+        local body = open[site.body]
+        if body == nil then
+            return
+        elseif proof.class ~= "gc" then
+            if site.definition ~= nil then
+                placed[site.definition] = true
+            end
+        elseif body.fact.reach == nil then
+            local why = proof.refused[2]
+            body.fact.reach = reachAt(
+                site.node,
+                "it builds " .. placement.describe(site.kind) .. " and " .. (why and why.reason or proof.reason)
+            )
+            pending[body] = true
+        end
+    end)
+    for _, body in ipairs(bodies) do
+        if body.fact.reach == nil then
+            for definition, reach in pairs(body.grown) do
+                local first = body.fact.reach
+                if not placed[definition]
+                    and (
+                        first == nil
+                        or reach.line < first.line
+                        or reach.line == first.line and reach.column < first.column
+                    )
+                then
+                    body.fact.reach = reach
+                    pending[body] = true
+                end
+            end
+        end
+    end
+    -- A function that reached the heap here answers for its callers.
+    settle(pending)
+end

@@ -43,8 +43,12 @@ end
 
 --- A budget for this process: the start time and journal the runner passes in
 --- `NUPP_CHECK_STARTED` and `NUPP_CHECK_JOURNAL`, or, run by hand, this
---- process's own start and no journal.
+--- process's own start and no journal. The runner first runs a check only to load
+--- it, with `NUPP_CHECK_PREPARE` set, and that run ends here.
 export function open(): Budget
+    if os.getenv("NUPP_CHECK_PREPARE") ~= nil then
+        os.exit(0)
+    end
     local started = tonumber(os.getenv("NUPP_CHECK_STARTED") or "") or os.monotonic()
     local path = os.getenv("NUPP_CHECK_JOURNAL")
     local opener: any = io.open

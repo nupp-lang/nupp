@@ -201,12 +201,56 @@ do local scope = tasks.scope() ;
     answer = scope:spawn(function(): integer return 42 end):await()
 end
 print(answer)
+
+-- Each call holds a 250-element array, 2,008 bytes of its task's frame
+-- storage, across the calls that adding to `below` makes. So 2,100 of them hold
+-- 4 MiB, whose pages the returns give back and the next turn, after it has
+-- parked at the bottom, commits again (nupp.runtime.core.frames).
+local below: any = nil
+local function nested(depth: integer, a: any, b: any, last: any): any
+    if depth == 0 then
+        collectgarbage("collect")
+        return coroutine.yield("bottom")
+    end
+    local items: {any} = {]]
+        .. string.rep(
+            "b, a, ",
+            125
+        )
+        .. [[}
+    local rest: any = below + (depth - 1)
+    local own: any = items[last]
+
+    return (own as integer) + (rest as integer)
+end
+local record Below
+    last: integer
+
+    function __add(self, depth: integer): any
+        return nested(depth, depth, -1, self.last)
+    end
+end
+below = Below(last = 250)
+local thread = coroutine.create(function(): any
+    local total = 0
+    for _ = 1, 3 do
+        total += nested(2100, 2100, -1, 250) as integer
+    end
+
+    return total
+end)
+local ok, value = coroutine.resume(thread)
+while ok and coroutine.status(thread) ~= "dead" do
+    assert(value == "bottom")
+    ok, value = coroutine.resume(thread, 0)
+end
+print(value)
 ]],
     })
     local out, ok = run(dir, "'" .. NUPP .. "' build")
     assert(ok, "the coroutine-only task program builds: " .. out)
     local ran, ranOk = run(dir, EXECUTABLE)
-    assert(ranOk and ran == "42\n", "the standalone task program runs: " .. ran)
+    assert(ranOk and ran == "42\n6618150\n", "the standalone task program runs: " .. ran)
     loader("helpers.scratchdir").remove(dir)
 end
 

@@ -71,8 +71,8 @@ local function wholePages(base: voidptr, bytes: uint64): boolean
 end
 
 -- Makes the `bytes` at `base`, whole pages of a mapping mapPages made,
--- inaccessible and uncommitted, reserved address space a touch faults on:
--- 0, or the system's error number, or REFUSED for an extent that is not
+-- inaccessible and uncommitted, reserved address space a touch faults on, their
+-- bytes lost: 0, or the system's error number, or REFUSED for an extent that is not
 -- whole pages from a page boundary.
 export function guardPages(base: voidptr, bytes: uint64): uint64
     if not wholePages(base, bytes) then

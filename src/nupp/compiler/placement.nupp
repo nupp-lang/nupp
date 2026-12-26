@@ -387,24 +387,58 @@ local function leaves(
     return mention(queries, found.parents, site.node, site.kind, returning)
 end
 
---- The class of every allocation in `root`, a checked module's tree: by the
---- expression that allocates, then by the kind of what it allocates. Raises for a
---- kind with no rule.
-export function decisions(queries: Queries, root: any): {[any]: {[string]: Proof}}
-    local decided: {[any]: {[string]: Proof}} = {}
-    local found = allocationsites.of(root)
+-- What each kind of allocation is called in a sentence.
+const DESCRIPTIONS: {
+    [string]: string
+} = {
+    record = "a record",
+    array = "an array",
+    map = "a map",
+    set = "a set",
+    table = "a table",
+    string = "a string",
+    closure = "a closure",
+    any = "an `any`"
+}
+
+--- What an allocation of `kind` is called in a sentence.
+export function describe(kind: string): string
+    return DESCRIPTIONS[kind] or kind
+end
+
+--- Gives `visit` each allocation in `root`, a checked module's tree, with its proof, in
+--- source order. `within`, when given, holds the functions whose allocations are
+--- wanted. Raises for a kind with no rule.
+export function each(
+    queries: Queries,
+    root: any,
+    within: {any}?,
+    visit: function(site: allocationsites.Site, proof: Proof)
+): nil
+    local found = allocationsites.of(root, within)
     for _, site in ipairs(found.sites) do
         local rule = RULES[site.kind]
         if rule == nil then
             error(("no rule places the %s a %s builds"):format(site.kind, site.node.kind))
         end
         local never, needs = rule(site)
-        local proofs = decided[site.node] or {}
-        decided[site.node] = proofs
-        proofs[site.kind] = place(site.node.inferredType, never, needs, |returning| -> do
+        local proof = place(site.node.inferredType, never, needs, |returning| -> do
             return leaves(queries, found, site, returning)
         end)
+        visit(site, proof)
     end
+end
+
+--- The class of every allocation in `root`, a checked module's tree: by the
+--- expression that allocates, then by the kind of what it allocates. Raises for a
+--- kind with no rule.
+export function decisions(queries: Queries, root: any): {[any]: {[string]: Proof}}
+    local decided: {[any]: {[string]: Proof}} = {}
+    each(queries, root, nil, |site, proof| -> do
+        local proofs = decided[site.node] or {}
+        decided[site.node] = proofs
+        proofs[site.kind] = proof
+    end)
 
     return decided
 end

@@ -478,11 +478,28 @@ UNITS[#UNITS + 1] = {
 UNITS[#UNITS + 1] = {
     name = "typedstorageunits",
     modules = {"typedstorageunits", "unitentry"},
-    entries = {{"typedstorageunits", "regions", 2}},
+    entries = {
+        {"typedstorageunits", "regions", 2},
+        {"typedstorageunits", "pages", 2},
+        {"typedstorageunits", "growth", 2},
+        {"typedstorageunits", "storeInRegion", 1}
+    },
     cases = function()
-        -- A frame object allocated inside an open region, with and without
-        -- a region object above it, and a region holding none.
-        return {{"regions", {1, 0}, 0}, {"regions", {1, 1}, 0}, {"regions", {0, 0}, 0}, {"regions", {0, 1}, 0}}
+        return {
+            -- A frame object allocated inside an open region, with and without
+            -- a region object above it, and a region holding none.
+            {"regions", {1, 0}, 0},
+            {"regions", {1, 1}, 0},
+            {"regions", {0, 0}, 0},
+            {"regions", {0, 1}, 0},
+            -- 4 MiB of frame objects, given back at every return.
+            {"pages", {5000, 1}, 0},
+            {"pages", {5000, 1000}, 0},
+            -- An array that outgrows pages, and one collected at every step.
+            {"growth", {20000, 0}, 0},
+            {"growth", {3000, 1}, 0},
+            {"storeInRegion", {1000}, 0}
+        }
     end
 }
 
