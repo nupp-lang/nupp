@@ -52,7 +52,11 @@ export type Result = {
     built: integer,
 
     --- The blocks each instruction starts, one for each set of facts.
-    blocks: {{integer}}
+    blocks: {{integer}},
+
+    --- By block a dispatch may come back to, the byte of the instruction it
+    --- comes back at.
+    resumes: {[integer]: integer}
 }
 
 -- One instruction under one set of facts.
@@ -198,5 +202,5 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     local graph = staged.finish(b)
     flatverify.verify(graph)
 
-    return {graph = graph, built = built, blocks = blocks}
+    return {graph = graph, built = built, blocks = blocks, resumes = b.resumes}
 end

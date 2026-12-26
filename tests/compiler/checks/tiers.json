@@ -1,0 +1,6 @@
+{
+  "about": "Tier 2 against the interpreter: every conformance program compiled by the owned backend for this machine, before and after the passes, gives the interpreter's result",
+  "command": ["env", "NUPP_CORE_JIT=1", "sh", "bin/nupp", "run", "tests/compiler/checks/tiers.nupp"],
+  "floor": 60,
+  "paths": ["src/nupp/core/optimize/", "src/nupp/compiler/backend/", "src/nupp/compiler/vm/graphflat", "src/nupp/build/declarations/", "src/nupp/runtime/typed/", "tests/conformance/", "tests/compiler/checks/tier"]
+}

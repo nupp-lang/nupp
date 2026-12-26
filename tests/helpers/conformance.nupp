@@ -111,10 +111,12 @@ end
 -- Programs
 ---------------------------------------------------------------------------
 
---- What cases ran: each program's source, and each function's typed code.
+--- What cases ran: each program's source, and each function's typed code with
+--- the program that calls it.
 export type Ran = {
     programs: {string},
-    codes: {{{any}}}
+    codes: {{{any}}},
+    mains: {string}
 }
 
 -- Where `recording` keeps what runs, while it does.
@@ -126,7 +128,7 @@ local recorded: Ran? = nil
 --- @raises string what `body` raises
 export function recording(body: function(): nil): Ran
     local before = recorded
-    local ran: Ran = {programs = {}, codes = {}}
+    local ran: Ran = {programs = {}, codes = {}, mains = {}}
     recorded = ran
     local passed, failure = pcall(body)
     recorded = before
@@ -204,6 +206,9 @@ const CARRIER = (function(): string
     return table.concat(lines, "\n") .. "\n"
 end)()
 
+-- The program after the carrier that calls it with one.
+const CALL_BODY = "return body(1)\n"
+
 -- Where a loaded chunk keeps its functions (nupp.runtime.core.guestcatalog):
 -- after a header of three words, the descriptor's words and each function
 -- record's, by field.
@@ -271,10 +276,11 @@ end
 export function runCode(code: {{any}}, main: string?): any
     if recorded ~= nil then
         recorded.codes[#recorded.codes + 1] = code
+        recorded.mains[#recorded.mains + 1] = main or CALL_BODY
         skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
-    local chunk = carrier(main or "return body(1)\n")
+    local chunk = carrier(main or CALL_BODY)
     local enter = bytecode.typedIds()["ENTER"] as integer
     local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
     local start, count = -1, 0

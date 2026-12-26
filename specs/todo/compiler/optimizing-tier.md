@@ -566,9 +566,9 @@ graph TD
     - The check makes small random tier 2 graphs, including blocks that branch to themselves, a store after a load a pass carries and words with bits set above a mask, and runs each before and after every pass tier 2 runs, applied alone, and after each backend's lowering, comparing the answer and the memory.
     - A pass added later joins the check through its registration, with no edit to the check, and seeds work as `interp-random-programs`' do, with a fixed range of their own in the nightly run.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three runs, each at most 60 s.
-  - [ ] `opt-gvn` Number values globally and move code (R4)
+  - [x] `opt-gvn` Number values globally and move code (R4)
     - An in-process test reads one load and one arithmetic value where the graph had two equal ones with no store between, and the conformance suite agrees with the interpreter with the pass on and off.
-  - [ ] `opt-licm` Hoist loop-invariant code (R4)
+  - [x] `opt-licm` Hoist loop-invariant code (R4)
     - A value a loop does not change is computed in its preheader, read from the graph by an in-process test, and the conformance suite agrees with the interpreter with the pass on and off.
   - [ ] `opt-rce` Eliminate the range checks refinements leave and check each removal (R4, R12)
     - A counted loop over a `Span<T>` indexed by its induction variable has no bounds check in its graph, and an index that leaves the span still panics at the same iteration, each in an in-process test.
