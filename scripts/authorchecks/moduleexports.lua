@@ -34,12 +34,12 @@ function M.check(c, ctx)
     end
     local problems = {}
     for path in paths:gmatch("[^\n]+") do
-        if not returnsValue(c.head(path)) then
-            -- The word opens a line of prose or of an example.
-        elseif not retained[path] then
+        local returned = path:find("%.nupp$") and returnsValue(c.head(path))
+        -- Otherwise the word opens a line of prose or of an example.
+        if returned and not retained[path] then
             problems[#problems + 1] = path .. " returns its module value without a retained entry in " .. inventory
-            retained[path] = nil
-        else
+        end
+        if returned then
             retained[path] = nil
         end
     end
