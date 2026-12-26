@@ -46,7 +46,7 @@ export function scopeclose(stress: uint64, ticketFirst: uint64): uint64
         local wrong: uint64 = 0ULL
         do
             local a = arena.open(ARENA_BYTES)
-            local services = scope.open(a, stress)
+            local services = native.pointer(scope.open(a, stress))
             @unsafe do
                 local h = native.pointer(
                     native.load64(services, native.fieldOffset<guestscope.Services>("heap"))

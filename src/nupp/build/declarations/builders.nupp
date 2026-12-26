@@ -25,10 +25,10 @@ const nativegraph = require("nupp.compiler.vm.nativegraph")
 const oracle = require("nupp.compiler.backend.oracle")
 const ir = require("nupp.compiler.backend.ir")
 
---- A handler to compile: its opcode, and the constant its arm tests for.
+--- A handler to compile: its opcode, and the number its arm tests for.
 export type Arm = {
     opcode: string,
-    constant: string,
+    number: integer,
 
     --- Whether execution goes on at the next instruction, so a handler that
     --- dispatches elsewhere, as a call does, comes back there.
@@ -938,7 +938,7 @@ export function generate(step: string, wanted: {Arm}, runtime: {[string]: string
         helper(module, node, body)
     end
     for _, arm in ipairs(wanted) do
-        local source = arms[arm.constant]
+        local source = arms[tostring(arm.number)]
         if source == nil then
             error("declarations: the step module has no arm for " .. arm.opcode, 0)
         end
