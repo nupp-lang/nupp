@@ -712,27 +712,19 @@ export function new(rootDir: string, opts: table?): Inc
     -- project: staging one carried source mid-build re-checked every bundled module,
     -- each fresh copy of their types failed the exports cutoff, and every module
     -- that requires one was checked again -- once per staging.
-    env.projectEntries = function(_: any, name: string): any
-        return q:get("projectEntries", name)
+    local function keyed(name: string): function(any, string): any
+        return function(_: any, key: string): any
+            return q:get(name, key)
+        end
     end
-    env.projectPathEntries = function(_: any, path: string): any
-        return q:get("projectPathEntries", path)
-    end
-    env.projectModulePath = function(_: any, name: string): any
-        return q:get("projectModulePath", name)
-    end
-    env.projectModuleBasenames = function(_: any, short: string): any
-        return q:get("projectModuleBasenames", short)
-    end
-    env.projectAnnotations = function(_: any, name: string): any
-        return q:get("projectAnnotations", name)
-    end
-    env.projectRestorePolicies = function(_: any, package: string): any
-        return q:get("projectRestorePolicies", package)
-    end
-    env.projectCycle = function(_: any, module: string): any
-        return q:get("projectCycle", module)
-    end
+
+    env.projectEntries = keyed("projectEntries")
+    env.projectPathEntries = keyed("projectPathEntries")
+    env.projectModulePath = keyed("projectModulePath")
+    env.projectModuleBasenames = keyed("projectModuleBasenames")
+    env.projectAnnotations = keyed("projectAnnotations")
+    env.projectRestorePolicies = keyed("projectRestorePolicies")
+    env.projectCycle = keyed("projectCycle")
 
     --- Where a module name resolves to, preferring project files.
     local function modulePath(self: any, name: string): string?

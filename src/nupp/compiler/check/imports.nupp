@@ -266,12 +266,9 @@ export function sweep(c: state.Checker, root: any): nil
         c.diag(
             "NUPP2169",
             at,
-            ("top-level code in `%s` reads `%s`, and `%s` and `%s` import each other"):format(
-                here,
-                spelled,
-                here,
-                module
-            ),
+            (
+                "top-level code in `%s` reads `%s`, and `%s` and `%s` import each other"
+            ):format(here, spelled, here, module),
             nil,
             {help = ("compute it inside a function, or move `%s` out of the cycle"):format(spelled)}
         )

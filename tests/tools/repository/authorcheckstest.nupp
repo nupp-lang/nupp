@@ -426,6 +426,8 @@ function M.anExportsNameIsTheWordAfterItsKind(): nil
     test.eq(change.exportName("export sealed interface Shape"), "Shape")
     test.eq(change.exportName("export const LIMIT = 4"), "LIMIT")
     test.eq(change.exportName("local function x()"), nil)
+    test.eq(change.exportName("export = require(\"a.b\")"), nil)
+    test.eq(change.exportName("export a.internal.b.{X}"), nil)
     test.eq(change.moduleName("src/os/path.nupp"), "os.path")
     test.eq(change.moduleName("src/serde/init.nupp"), "serde")
 end

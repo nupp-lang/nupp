@@ -83,7 +83,10 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     end
 
     local bindings: {Binding} = {}
-    local inPlace: {{node: any, path: string}} = {}
+    local inPlace: {{
+        node: any,
+        path: string
+    }} = {}
     local removed: {any} = {}
     local ours: {[any]: boolean} = {}
     -- Modules and types the file's own imports already bind, by path and name.
