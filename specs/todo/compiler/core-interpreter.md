@@ -280,7 +280,8 @@ row, so a replacement body, which has a row of its own, starts at 0. An address
 kept from before the array grew names a row nothing publishes to.
 
 **Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names,
-`RET.0` returns nothing, and `RET.N` returns several: `a`, `b`, `c` and the low
+`RET.0` returns nothing (the lowering answers nil with `RET.V` instead, since a call
+takes one result), and `RET.N` returns several: `a`, `b`, `c` and the low
 byte of `d` are its first value, integer, float and vector result slots, and
 the results of a class are consecutive there. Entered by `CALLT`, the frame's
 result kind is `TYPED_DESTINATION`, and the results of each class land in the

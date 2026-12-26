@@ -44,7 +44,7 @@ end
 
 --- The typed entry of `g`, whose typed values are `class` and whose signature takes
 --- parameters of `kinds`, or nil when only today's calls enter it: it lands errors
---- (nupp.compiler.vm.coregraphexecutable), returns other than one value, or takes a
+--- (nupp.compiler.vm.coregraphexecutable), returns several values, or takes a
 --- value whose kind each of today's calls checks. One that types nothing takes and
 --- gives values alone.
 export function entryOf(g: any, kinds: {string}, class: {[integer]: string}): Entry?
@@ -55,10 +55,11 @@ export function entryOf(g: any, kinds: {string}, class: {[integer]: string}): En
     for _, block in ipairs(g.blocks) do
         local term = block.term
         if term.kind == "return" then
-            if term.spread or term.value == nil or term.values and #term.values ~= 1 then
+            if term.spread or term.value == nil or term.values and #term.values > 1 then
                 return nil
             end
-            local returned = class[term.value] or "v"
+            -- A typed call takes one result, so a return of none answers it nil.
+            local returned = (term.values == nil or #term.values == 1) and class[term.value] or "v"
             result = (result == nil or result == returned) and returned or "v"
         end
     end

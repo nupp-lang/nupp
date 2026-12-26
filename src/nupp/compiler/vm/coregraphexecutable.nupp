@@ -1261,10 +1261,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- Where each block of the first body starts.
     local firstStarts: {[integer]: integer} = starts
 
-    -- Emits the return of `value` to a typed call.
-    local function typedReturn(value: integer, position: integer): nil
+    -- Emits the return `term` to a typed call.
+    local function typedReturn(term: any, position: integer): nil
+        local value: integer = term.value
         local class = (own as TypedEntry).result
-        if class == "v" then
+        if term.values and #term.values == 0 then
+            emit({"Nil", callBase}, position)
+            emit({"RET.V", callBase}, position)
+        elseif class == "v" then
             emit({"RET.V", valueIn(value, position)}, position)
         else
             emit({class == "i" and "RET.I" or "RET.F", register(value)}, position)
@@ -1472,7 +1476,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                             moveInto(callBase + index - 1, value, position)
                         end
                         emit({"RetV", callBase, #(term.values or {}), physical(term.spread)}, position)
-                    elseif term.values and #term.values ~= 1 then
+                    elseif term.values and #term.values ~= 1 and not returning then
+                        if own ~= nil and not doubled then
+                            typedReturn(term, position)
+                        end
                         for index, value in ipairs(term.values) do
                             moveInto(callBase + index - 1, value, position)
                         end
@@ -1480,13 +1487,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     elseif returning then
                         -- Only typed calls enter this body, so nothing gets past the
                         -- return.
-                        typedReturn(term.value, position)
+                        typedReturn(term, position)
                         emit({"Nil", callBase}, position)
                         emit({"Ret", callBase}, position)
                     else
                         if own ~= nil and not doubled then
                             -- To a typed call; any other goes on to today's return.
-                            typedReturn(term.value, position)
+                            typedReturn(term, position)
                         end
                         emit({"Ret", valueIn(term.value, position)}, position)
                     end
@@ -1788,7 +1795,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
             local classes = coretyping.classes(
                 g,
                 owner,
-                function(term: any): string?
+                function(term: any): any
                     local contract = normalized.contracts[term.contract + 1]
                     -- A protected or handled call answers a status before
                     -- the callee's results.
@@ -1798,7 +1805,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                     and contract.target ~= normalized.schema.absent
                     and checked[(contract.target as integer) + 1]
 
-                    return callee and callee.resultKind or nil
+                    return callee or nil
                 end,
                 checkedkinds.of(g)
             )
