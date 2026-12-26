@@ -2759,6 +2759,12 @@ local function piecesOf(
     return pieces, reused
 end
 
+-- Checked catalog `catalog` compiled whole. Each module is typed on its own, so the
+-- executable is the one its pieces link to.
+local function wholeProgram(catalog: any, version: integer): any
+    return executable.fromChecked(programgraph.compile(catalog, route.profile()), version, nil, nil, true)
+end
+
 -- The checked program for a case, compiled to the core executable. A v8
 -- program is compiled a module at a time, reusing kept pieces, and linked;
 -- NUPP_GUEST_PIECES=compare also compiles it whole and requires the two to be
@@ -2806,9 +2812,8 @@ local function compileProgram(
     local described = os.clock()
     timings["compile catalog"] = (timings["compile catalog"] or 0) + described - began
     memory("catalog")
-    local profile = route.profile()
     if version ~= corepiece.VERSION then
-        return executable.fromChecked(programgraph.compile(catalog, profile), version)
+        return wholeProgram(catalog, version)
     end
     local covering = projectEntry ~= nil and coverage.request() or nil
     if covering ~= nil then
@@ -2822,7 +2827,7 @@ local function compileProgram(
             end
         end
         local ok, compiled = pcall(function(): any
-            return executable.fromChecked(programgraph.compile(catalog, profile), version)
+            return wholeProgram(catalog, version)
         end)
         for _, module in ipairs(catalog.modules) do
             if module.parsed ~= nil then
@@ -2835,15 +2840,10 @@ local function compileProgram(
 
         return compiled
     end
-    -- Pieces are lowered untyped (corepiece), so a typed build lowers the
-    -- whole program.
-    if executable.typedRequested() then
-        return executable.fromChecked(programgraph.compile(catalog, profile), version)
-    end
     if projectEntry ~= nil then
         local store = piecestore.project(assert(os.getenv("NUPP_COMPILER_ROOT")), snapshot)
         if store == nil then
-            return executable.fromChecked(programgraph.compile(catalog, profile), version)
+            return wholeProgram(catalog, version)
         end
         local ok, linked = pcall(function(): any
             local pieces, reused = require("nupp.core.projectpieces").compile(catalog, store)
@@ -2861,12 +2861,12 @@ local function compileProgram(
         end)
         if os.getenv("NUPP_GUEST_PIECES") == "compare" then
             assert(ok, tostring(linked))
-            local whole = executable.fromChecked(programgraph.compile(catalog, profile), version)
+            local whole = wholeProgram(catalog, version)
             local found = difference(linked, whole, "executable")
             assert(found == nil, "project pieces differ from whole compilation at " .. tostring(found))
         elseif not ok then
             progress("project pieces: compiling the whole program: ", tostring(linked), "\n")
-            return executable.fromChecked(programgraph.compile(catalog, profile), version)
+            return wholeProgram(catalog, version)
         end
         return linked
     end
@@ -2946,11 +2946,8 @@ local function compileProgram(
     if compare then
         local linkedAt = os.clock()
         -- A catalog with stubs is compared with the whole program it stands for.
-        local whole = executable.fromChecked(
-            programgraph.compile(
-                catalog.kept and programCatalog(caseName, fixture, version, snapshot, true) or catalog,
-                profile
-            ),
+        local whole = wholeProgram(
+            catalog.kept and programCatalog(caseName, fixture, version, snapshot, true) or catalog,
             version
         )
         timings["compile whole"] = (timings["compile whole"] or 0) + os.clock() - linkedAt

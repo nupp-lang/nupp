@@ -1313,7 +1313,8 @@ export function run(input: any): (any?, string?)
                 coreRecords[name] = record
                 local result = corepiece.initializerResult(piece)
                 assert(
-                    not coreProgram.savedInitializers or coreProgram.ready[name] == result,
+                    not coreProgram.savedInitializers
+                    or corepiece.initializerKind(coreProgram.ready[name]) == corepiece.initializerKind(result),
                     "initializer result changed for core module " .. name
                 )
                 initializerKinds[name] = result

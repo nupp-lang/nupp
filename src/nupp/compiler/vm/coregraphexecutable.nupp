@@ -11,8 +11,8 @@ local coretarget = require("nupp.compiler.vm.coretarget")
 local coretyping = require("nupp.compiler.vm.coretyping")
 const {type Entry as TypedEntry} = require("nupp.compiler.vm.typedentries")
 local typedentries = require("nupp.compiler.vm.typedentries")
-local checkedkinds = require("nupp.compiler.vm.checkedkinds")
-local constructionsites = require("nupp.compiler.vm.constructionsites")
+const {type Facts, type Registers, type Typing} = require("nupp.compiler.vm.functiontyping")
+local functiontyping = require("nupp.compiler.vm.functiontyping")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
 local callstaging = require("nupp.compiler.vm.callstaging")
 local typedbranches = require("nupp.compiler.vm.typedbranches")
@@ -104,51 +104,6 @@ local function callRoom(term: any, nargs: integer): integer
     return own + CALL_CHAIN
 end
 
--- Each typed value's register, by value id, and how many each class takes.
-local record Registers
-    ints: {[integer]: integer}
-    floats: {[integer]: integer}
-    intCount: integer
-    floatCount: integer
-end
-
--- The registers of the values of `g` that `class` types, or nil when they
--- outgrow a class's window.
-local function typedRegisters(g: any, class: {[integer]: string}): Registers?
-    local out = Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
-    -- A typed parameter, live in every block, keeps a register of its own, in
-    -- the order typed calls pass them; every other typed value shares its
-    -- class's registers with the values not live beside it, as value slots
-    -- are shared.
-    for value = 1, g.nparams as integer do
-        if class[value] == "i" then
-            out.ints[value], out.intCount = out.intCount, out.intCount + 1
-        elseif class[value] == "f" then
-            out.floats[value], out.floatCount = out.floatCount, out.floatCount + 1
-        end
-    end
-    for _, name in ipairs({"i", "f"}) do
-        local registers, used = slotassignment.assignSlots(g, function(value: integer): boolean
-            return value > g.nparams and class[value] == name
-        end)
-        local base = name == "i" and out.intCount or out.floatCount
-        local into = name == "i" and out.ints or out.floats
-        for value, slot in pairs(registers as {[integer]: integer}) do
-            into[value] = base + slot
-        end
-        if name == "i" then
-            out.intCount = base + used
-        else
-            out.floatCount = base + used
-        end
-    end
-    if out.intCount + 1 >= bytecode.REGISTER_CAPACITY or out.floatCount + 2 >= bytecode.REGISTER_CAPACITY then
-        return nil
-    end
-
-    return out
-end
-
 -- The slots of graph `g`'s values (`assignSlots`), whose plans of typed objects are
 -- `bodies`. An error that `lands` leaves a slot what it held before the instruction
 -- that failed, so there no value that may be a typed object shares one with a value
@@ -184,15 +139,12 @@ const DESTINATION_SHIFT = 8
 -- What the stores into an object name, by the class its function holds it in. Any
 -- other is where some caller put it.
 const STORED: {[string]: string} = {frame = ".FRAME", region = ".REGION", gc = ".GC"}
--- The registers of a class a function that takes or gives typed objects may use,
--- which leaves the calls' windows and its loops' regions room.
-const OBJECT_REGISTERS = 120
 
 -- Graph `g`'s executable function: its instructions, calls and frame plan.
 -- `catalog` answers its contracts and modules by the ids its graph names,
 -- which its instructions carry: a whole program's, or a module piece's
 -- symbols (nupp.compiler.vm.corepiece).
-export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typing: any?): any
+export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typing: Typing?): any
     local snapshot = target or coretarget.capture()
     -- The values the typed interpreter holds unboxed (nupp.compiler.vm.coretyping),
     -- each in a register of its class, then a scratch register for each
@@ -217,9 +169,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         typedPlan = bodies[1]
     end
     local takesObjects = doubled or next(typedPlan.taken) ~= nil
-    local registers = typedRegisters(g, typedClass)
+    local registers = functiontyping.registers(g, typedClass)
     if registers == nil then
-        typedClass, registers = {}, Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
+        typedClass, registers = {}, functiontyping.Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
     end
     local intReg, floatReg = (registers as Registers).ints, (registers as Registers).floats
     local intCount, floatCount = (registers as Registers).intCount, (registers as Registers).floatCount
@@ -989,7 +941,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
                 local access = typedObjects and typedObjects[at] or nil
                 if access ~= nil and access.kind == "release" then
-                    releaseObject(typedrecords.cleanerAt(typing.read, block.id, at), args, position, inLoop[block.id])
+                    releaseObject(typedrecords.cleanerAt((typing as Typing).read, block.id, at), args, position, inLoop[block.id])
                     continue
                 elseif access ~= nil then
                     objectAccess(access, args, dst, position)
@@ -1498,67 +1450,49 @@ export function typedRequested(): boolean
     return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
 end
 
-local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?, listed: boolean?): any
+--- Whether a build for runtime `target` lowers for the typed interpreter: this process
+--- asks for it (`typedRequested`) and the runtime runs what it makes.
+export function typedFor(target: coretarget.Snapshot): boolean
+    return typedRequested() and runsTyped(target)
+end
+
+-- The typing of each graph of `normalized`, whose functions' checked owners are
+-- `owners` by program id. Every function's facts come first, since a typed call needs
+-- its callee's typed entry, then which functions pass objects: across the program, or
+-- only within each module when they are typed `apart`, as pieces are.
+local function typingsOf(normalized: any, owners: {any}, apart: boolean?): {Typing}
+    local known: {Facts} = {}
+    for index, g in ipairs(normalized.graphs) do
+        local id = (g.programOwner as integer) + 1
+        known[index] = functiontyping.facts(
+            g,
+            owners[id],
+            normalized.signatures[normalized.catalog[id].signature + 1].params,
+            function(term: any): any
+                return functiontyping.calleeOf(normalized, owners, term)
+            end,
+            function(owner: integer): integer?
+                return (apart ~= true or owners[owner + 1].scope == owners[id].scope) and owner or nil
+            end
+        )
+    end
+
+    return apart and functiontyping.placeApart(normalized, known, owners) or functiontyping.place(normalized, known)
+end
+
+local function deriveCatalog(
+    normalized: any,
+    target: coretarget.Snapshot,
+    owners: {any}?,
+    listed: boolean?,
+    apart: boolean?
+): any
     semantic.semantic(normalized)
     local functions = {}
     -- A listing shows the typed form whichever runtime is at hand; a run
     -- takes it only from a runtime whose dispatch names every typed opcode.
     local typed = owners ~= nil and normalized.schema.version == 8 and (listed == true or runsTyped(target))
-    -- Every function's classes come first, since a typed call needs its
-    -- callee's typed entry, then which functions pass objects.
-    local typings: {any} = {}
-    local entries: {[integer]: TypedEntry} = {}
-    if typed then
-        for index, g in ipairs(normalized.graphs) do
-            local checked = owners as {any}
-            local owner = checked[(g.programOwner as integer) + 1]
-            local classes = coretyping.classes(
-                g,
-                owner,
-                function(term: any): any
-                    local contract = normalized.contracts[term.contract + 1]
-                    -- A protected or handled call answers a status before
-                    -- the callee's results.
-                    local callee = contract
-                    and not contract.protected
-                    and not contract.handled
-                    and contract.target ~= normalized.schema.absent
-                    and checked[(contract.target as integer) + 1]
-
-                    return callee or nil
-                end,
-                checkedkinds.of(g)
-            )
-            local registers = typedRegisters(g, classes)
-            local read = typedrecords.reader(g, immediateOperands, typedentries.landsErrors(g))
-            if registers == nil then
-                classes = {}
-            end
-            local fits = registers ~= nil
-                and (registers as Registers).intCount <= OBJECT_REGISTERS
-                and (registers as Registers).floatCount <= OBJECT_REGISTERS
-            typings[
-                index
-            ] = {
-                constructions = typedrecords.madeAt(read, constructionsites.of(g)),
-                wraps = checkedkinds.wrapsOf(g),
-                classes = classes,
-                entries = entries,
-                read = read,
-                callees = {},
-                objects = fits
-            }
-            local entry = typedentries.entryOf(
-                g,
-                normalized.signatures[normalized.catalog[(g.programOwner as integer) + 1].signature + 1].params,
-                classes
-            )
-            if entry ~= nil then
-                entries[g.programOwner as integer] = entry as TypedEntry
-            end
-        end
-        typedentries.place(normalized, typings, entries)
-    end
+    local typings: {Typing} = typed and typingsOf(normalized, owners as {any}, apart) or {}
     for index, g in ipairs(normalized.graphs) do
         functions[index] = derive(g, normalized, target, typings[index])
     end
@@ -1634,8 +1568,15 @@ end
 -- A `chunk` is installed into a program whose library may raise argument
 -- errors or read call names at the chunk's own calls, so it always carries
 -- its calls' rows. `listedTyped` derives the typed form for a listing
--- (`nupp bc --core typed`), whatever runtime is at hand.
-export function fromChecked(compiled: any, version: integer?, chunk: boolean?, listedTyped: boolean?): any
+-- (`nupp bc --core typed`), whatever runtime is at hand. A program typed
+-- `apart` is the one its modules' pieces link to.
+export function fromChecked(
+    compiled: any,
+    version: integer?,
+    chunk: boolean?,
+    listedTyped: boolean?,
+    apart: boolean?
+): any
     local target: coretarget.Snapshot = compiled.catalog.runtimeTarget or coretarget.capture()
     local normalized, diagnostics = contracts.normalize(compiled, version)
     need(
@@ -1644,7 +1585,7 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?, l
     )
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
     local owners = (typedRequested() or listedTyped == true) and compiled.catalog.owners or nil
-    local result = deriveCatalog(normalized, target, owners, listedTyped)
+    local result = deriveCatalog(normalized, target, owners, listedTyped, apart)
     described(result, compiled.catalog)
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.
@@ -1658,14 +1599,15 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?, l
 end
 
 -- The executable a link joined from module pieces (nupp.compiler.vm.corelink):
--- `functions` by program id, `semantic` its tables and `diagnostics` its
--- calls' rows when it needs them. No checker object stands behind it, so
+-- `functions` by program id, `semantic` its tables, `diagnostics` its calls'
+-- rows when it needs them and `callOrigins` the contract each call is by when
+-- they differ (`coregraphextent.numberCalls`). No checker object stands behind it, so
 -- validating it holds it to what was issued.
-export function fromLinked(semantic: any, functions: {any}, diagnostics: {any}?): any
+export function fromLinked(semantic: any, functions: {any}, diagnostics: {any}?, callOrigins: {integer}?): any
     need(semantic.schema.version == 8, "linked executables are v8 programs")
     need(semantic.modules[#semantic.modules].chunk == semantic.entry, "entry module must initialize last")
     local result = assemble(semantic, functions)
-    result.diagnostics = diagnostics
+    result.diagnostics, result.callOrigins = diagnostics, callOrigins
     issued[result] = {snapshot = copy(result)}
 
     return result
