@@ -822,7 +822,7 @@ export function make(left: integer, right: integer): Pair
     return Pair(left = left, right = right)
 end
 export function total(n: integer): integer
-    local sum = 0
+    local sum: integer = 0
     for i = 1, n do
         local pair = make(i, 1)
         sum = sum + pair.left + pair.right
