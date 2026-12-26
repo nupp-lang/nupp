@@ -157,7 +157,14 @@ local function carried(name: string): any
     return loader(name)
 end
 
+-- Whether it is settled what typed programs run on.
 local tiered = false
+
+--- Has typed programs run in the interpreter whatever NUPP_CORE_JIT says, for a
+--- check that holds compiled code to it.
+export function interpreted(): nil
+    tiered = true
+end
 
 -- Has typed programs run stitched code from their first call when the suites
 -- run for the typed interpreter with NUPP_CORE_JIT=1.

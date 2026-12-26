@@ -388,6 +388,7 @@ local function snapshots(case_: Case): boolean
     return case_.source:find("nupp.vm.snapshot", 1, true) ~= nil
 end
 
+conformance.interpreted()
 os.execute("mkdir -p build/compiler-checks")
 local chunk: string, cases: {Case} = "", {}
 if arg[1] ~= nil then
