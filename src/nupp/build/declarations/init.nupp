@@ -746,11 +746,9 @@ local function checkBindingTimes(declared: {Family}, all: {Opcode}): nil
     end
 end
 
---- Generates every output from `sources`: each output's path from the
---- repository root, and its text.
---- @raises string when the declarations, the list and the handlers disagree
-export function generate(sources: Sources): {[string]: string}
-    local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
+-- The families `sources` declares, in the order their handlers are written, and
+-- their opcodes under numbering `list`.
+local function declaredBy(sources: Sources, list: Numbering): ({Family}, {Opcode})
     local files: {string} = {}
     for file in pairs(sources.families) do
         files[#files + 1] = file
@@ -774,23 +772,54 @@ export function generate(sources: Sources): {[string]: string}
             ordered[#ordered + 1] = family
         end
     end
-    declared = ordered
-    local all = opcodes(declared, list)
-    checkBindingTimes(declared, all)
+    local all = opcodes(ordered, list)
+    checkBindingTimes(ordered, all)
 
+    return ordered, all
+end
+
+-- The builder module of the opcodes of `all` that `only` holds, or of every one
+-- with no `only`, from the step module's text.
+local function builderModule(
+    stepText: string,
+    all: {Opcode},
+    runtime: {[string]: string},
+    only: {[string]: boolean}?
+): string
+    local wanted: {builders.Arm} = {}
+    for _, opcode in ipairs(all) do
+        if opcode.name ~= numbering.EXT_NAME and not opcode.extended and (only == nil or only[opcode.name]) then
+            wanted[
+                #wanted + 1
+            ] = {opcode = opcode.name, constant = constantName(opcode.name), continues = opcode.flow == "next"}
+        end
+    end
+
+    return builders.generate(stepText, wanted, runtime)
+end
+
+--- The builder module's text for the opcodes `only` holds, or for every one with
+--- no `only`: compiling them all takes most of a minute, which a test that needs
+--- a few has no use for.
+--- @raises string when the declarations, the list and the handlers disagree
+export function buildersFor(sources: Sources, only: {[string]: boolean}?): string
+    local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
+    local declared, all = declaredBy(sources, list)
+
+    return builderModule(step(declared, all), all, sources.runtime or {}, only)
+end
+
+--- Generates every output from `sources`: each output's path from the
+--- repository root, and its text.
+--- @raises string when the declarations, the list and the handlers disagree
+export function generate(sources: Sources): {[string]: string}
+    local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
+    local declared, all = declaredBy(sources, list)
     local stepText = step(declared, all)
     local outputs: {[string]: string} = {[STEP_PATH] = stepText, [TABLE_PATH] = compilerTable(list, all)}
     local builderText: string? = nil
     if sources.runtime ~= nil then
-        local wanted: {builders.Arm} = {}
-        for _, opcode in ipairs(all) do
-            if opcode.name ~= numbering.EXT_NAME and not opcode.extended then
-                wanted[
-                    #wanted + 1
-                ] = {opcode = opcode.name, constant = constantName(opcode.name), continues = opcode.flow == "next"}
-            end
-        end
-        builderText = builders.generate(stepText, wanted, sources.runtime)
+        builderText = builderModule(stepText, all, sources.runtime as {[string]: string}, nil)
     end
     -- Formatted as `nupp fmt` writes them, so a checked-in output is one the
     -- formatter leaves alone.

@@ -1,9 +1,9 @@
 -- Tier 2's graph builders, generated from the interpreter's handlers
 -- (nupp.build.declarations.builders), and the walk that calls them
 -- (nupp.core.optimize.construct): one builder call for each instruction under
--- each set of facts, over every function the conformance suite runs.
+-- each set of facts. The tier 2 check holds every function the conformance
+-- suite runs to the same (tests/compiler/checks/tiers.nupp).
 local test = require("assert")
-local conformance = require("tests.helpers.conformance")
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
@@ -13,27 +13,28 @@ local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
-local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
 local passes: any = loader("nupp.core.optimize.passes")
-local program: any = loader("nupp.compiler.vm.programgraph")
-local route: any = loader("nupp.compiler.pe.route")
 local staged: any = loader("nupp.core.optimize.builder")
 
 local M = {}
 
--- The schema an executable is issued under (nupp.compiler.vm.coreinspect).
-const VERSION = 8
+-- The opcodes with a builder that the functions here hold.
+const HELD = {"ENTER", "KINT", "UNBOX.I", "BOX.I", "JLE.I64", "ADD.I64", "LT.I64X2", "JMP", "PANIC"}
 
-local generated: {[string]: string} = declarations.generate(declarations.sourcesAt("."))
+local sources: any = declarations.sourcesAt(".")
 local builders: any = nil
 
--- The generated builders, compiled the first time a case needs them.
+-- The builders of `HELD`, compiled the first time a case needs them.
 local function built(): any
     if builders == nil then
-        local bytes, problem = corechunk.compileModule(generated[declarations.BUILDERS_PATH], "builders.nupp")
+        local only: {[string]: boolean} = {}
+        for _, name in ipairs(HELD) do
+            only[name] = true
+        end
+        local bytes, problem = corechunk.compileModule(declarations.buildersFor(sources, only), "builders.nupp")
         assert(bytes ~= nil, problem)
         local module, failure = load(bytes, "@builders.nupp", "b")
         assert(failure == nil, failure)
@@ -78,79 +79,16 @@ local function requireOneCallEach(code: any): any
     return result
 end
 
--- The typed code of each function `source` compiles to.
-local function codeOf(source: string): any
-    local catalog, problem = corechunk.describeModule(
-        source,
-        "builders.nupp",
-        "@builders.nupp",
-        "builders",
-        nil,
-        nil,
-        nil,
-        true
-    )
-    assert(catalog ~= nil, problem)
-    local compiled = program.compile(catalog, route.profile())
-    local codes: {any} = {}
-    for index, fn in ipairs(executable.fromChecked(compiled, VERSION, true, true).functions as {any}) do
-        codes[index] = fn.instructions
-    end
-
-    return codes
-end
-
--- What the conformance suite runs. Its cases answer for themselves in their
--- own suites, so one that fails here is passed over.
-local function conformanceRuns(): any
-    return conformance.recording(function(): nil
-        for _, path in ipairs(os.glob("tests/conformance/*/*test.nupp") or {}) do
-            local suite: any = loader((tostring(path):gsub("%.nupp$", ""):gsub("/", ".")))
-            for _, body in pairs(suite) do
-                pcall(body)
-            end
-        end
-    end)
-end
-
 function M.everyHandlerHasABuilder(): nil
+    local text: string = declarations.buildersFor(sources)
     local missing: {string} = {}
     for name in pairs(opcodes.BY_NAME) do
-        if built()[name] == nil then
+        if text:find(("BY_NAME[%q] = function"):format(name), 1, true) == nil then
             missing[#missing + 1] = name
         end
     end
     table.sort(missing)
     test.eq(table.concat(missing, " "), "")
-end
-
-function M.everyConformanceFunctionBuildsOnceForEachInstruction(): nil
-    local ran = conformanceRuns()
-    local functions, typed = 0, 0
-
-    local function hold(code: any, what: string): nil
-        local ok, problem = pcall(function(): nil
-            local result = requireOneCallEach(code)
-            typed += result.built
-        end)
-        if not ok then
-            error(what .. ": " .. tostring(problem), 0)
-        end
-        functions += 1
-    end
-
-    for _, code in ipairs(ran.codes) do
-        hold(code, "a function given as code")
-    end
-    for _, source in ipairs(ran.programs) do
-        -- A program the compiler refuses is one of the suite's own cases.
-        local compiled, codes = pcall(codeOf, source)
-        for _, code in ipairs(compiled and codes or {}) do
-            hold(code, source)
-        end
-    end
-    test(#ran.codes > 0 and #ran.programs > 0, "the suites run code and programs")
-    test(functions > 50 and typed > 500, ("%d functions, %d builder calls"):format(functions, typed))
 end
 
 -- A comparison's handler stores a lane's mask in both arms of an `if`.

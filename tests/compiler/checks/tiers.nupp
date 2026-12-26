@@ -241,6 +241,19 @@ local compiledCount: integer = 0
 -- Every opcode a compiled function held.
 local reached: {[string]: boolean} = {}
 
+-- Holds the walk that built `built` to one builder call for each instruction it
+-- reached, since nothing assumes a fact yet.
+local function requireOneCallEach(built: any, instructions: {any}): nil
+    local calls = 0
+    for index, blocks in ipairs(built.blocks as {{integer}}) do
+        assert(#blocks <= 1, "instruction " .. index .. " is built more than once")
+        if #blocks == 1 and builders[instructions[index][1]] ~= nil then
+            calls += 1
+        end
+    end
+    assert(built.built == calls, "a builder is called once for each instruction reached")
+end
+
 -- Compiles function `id` with tier 2, after the passes when `passed`, and marks
 -- it.
 local function install(id: integer, passed: boolean): nil
@@ -259,6 +272,7 @@ local function install(id: integer, passed: boolean): nil
         reached[instruction[1] as string] = true
     end
     local built = construct.build(instructions, builders, {flowOf = flowOf})
+    requireOneCallEach(built, instructions)
     if passed then
         passes.run(built.graph)
     end
