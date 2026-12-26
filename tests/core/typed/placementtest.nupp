@@ -153,6 +153,51 @@ return run
     test.eq(found.Node.refused[2].reason, "the callee keeps its parameter node")
 end
 
+function M.aCalleeThatBuildsSomethingElseKeepsTheFrame(): nil
+    local found = proofs(
+        [[
+local record Node
+    value: integer
+end
+local record Total
+    sum: integer
+end
+local function add(node: Node, names: {string}): Total
+    local label = {"node " .. node.value}
+    names[#names + 1] = label[1]
+    return Total(sum = node.value)
+end
+local function run(names: {string}): integer
+    local node = Node(value = 1)
+    local total = add(node, names)
+    return node.value + total.sum
+end
+return run
+]]
+    )
+    test.eq(found.Node.class, "frame")
+end
+
+function M.aCalleeThatPutsItsArgumentInATableRefusesTheFrame(): nil
+    local found = proofs(
+        [[
+local record Node
+    value: integer
+end
+local function count(node: Node): integer
+    local nodes = {node}
+    return #nodes
+end
+local function run(): integer
+    local node = Node(value = 1)
+    return count(node)
+end
+return run
+]]
+    )
+    test.eq(found.Node.class, "gc")
+end
+
 function M.aNestedFunctionThatNamesItRefusesTheFrame(): nil
     local found = proofs(
         [[

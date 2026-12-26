@@ -3,12 +3,12 @@ Placement: the storage class each allocation site takes, and the proof that
 admitted it
 (specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes).
 
-A site is a record construction. It tries the classes in order and takes the
-first its proof admits:
+A site is any expression that allocates (nupp.compiler.allocationsites). It
+tries the classes in order and takes the first its proof admits:
 
 | Class | Admitted when |
 | --- | --- |
-| Unboxed | the type is a struct, which is never allocated |
+| Unboxed | nothing is allocated: a struct, a closure that captures nothing, or a constant `any` |
 | Frame | the value stays in the body that builds it |
 | Region | a scope the program names holds it; none can be named yet |
 | Owned | the value is affine and only leaves the body by being returned |
@@ -19,11 +19,16 @@ The lowering writes the decision as the allocation opcode, `NEW.<CLASS>`
 (nupp.runtime.typed.handlers.alloc), and the verifier holds the slot it
 defines to the class (nupp.core.bytecode.verify).
 
+`decisions` answers for every site, by a rule per kind, and raises for a kind with
+no rule, so an allocation added later cannot go undecided.
+
 "Stays in the body" is the local half of escape that the effect summaries
 leave out (nupp.compiler.analysis): every mention of the binding is the
-object of a field access, or an argument to a call whose summary the
-analysis can see whole and which neither keeps nor returns that parameter
-nor allocates, so it cannot capture the value in something it builds. A
+object of a field access, or an argument to a call that neither keeps nor
+returns that parameter nor puts it in something it builds. The store facts
+(nupp.compiler.storeeffects) say so. They leave strings out, so a string passed to
+a call is collected. A value no local binds stays when the operation that reads it
+is one of these, or copies what it needs. A
 nested function that names it, an assignment to it, and every other use as a
 value fail closed, as do a construction not bound by `local` and a
 summary that widened to `top`. Storing the value into an object is such a
@@ -32,7 +37,9 @@ into a collected object is collected itself.
 ]]
 module nupp.compiler.placement
 
+const allocationsites = require("nupp.compiler.allocationsites")
 const cst = require("nupp.compiler.syntax.cst")
+const storeeffects = require("nupp.compiler.storeeffects")
 const types = require("nupp.compiler.types")
 
 --- The storage classes, in the order a site tries them.
@@ -113,68 +120,109 @@ local function positionIn(list: {any}?, node: any): integer
     return 0
 end
 
--- Whether some path in `paths` is rooted at parameter `name`.
-local function rooted(paths: {[string]: any}?, name: string, numbered: boolean): boolean
-    for path in pairs(paths or {}) do
-        local root = numbered and path:match("^%d+=([%a_][%w_]*)") or path:match("^([%a_][%w_]*)")
-        if root == name then
-            return true
-        end
-    end
-
-    return false
-end
-
 -- Nil when the call `call` lets its argument `index` stay in the caller's
 -- body, or why not. Argument 0 is a method call's receiver.
 local function borrows(queries: Queries, call: any, index: integer): string?
     local known = queries.callee(call)
-    local summary = known and known.summary or nil
-    local visible, why = queries.visible(summary)
-    if not visible then
-        return why
+    local places = storeeffects.ofCall(call, known)
+    local position = index + (call.kind == "methodCall" and 1 or 0)
+    if places.top or position < 1 or position > storeeffects.MAX_PARAMS then
+        return "nothing says where the callee puts it"
     end
-    local names = known.paramNames or {}
-    local offset = call.kind == "methodCall" and names[1] == "self" and 1 or 0
-    local name = (index + offset > 0 and names[index + offset] or nil) as string?
-    if name == nil then
-        return "it is passed where the callee names no parameter"
+    local names = known and known.paramNames or {}
+    if call.kind == "methodCall" and names[1] ~= "self" then
+        names = {"self", table.unpack(names)}
     end
-    if rooted(summary.escapes, name, false) then
-        return ("the callee keeps its parameter %s"):format(name)
+    local name = names[position] and "its parameter " .. names[position] or "that argument"
+    local bit = 1 << (position - 1)
+    if places.escapes & bit ~= 0 or (places.into[position] or 0) ~= 0 then
+        return "the callee keeps " .. name
     end
-    if rooted(summary.returns, name, true) then
-        return ("the callee returns its parameter %s"):format(name)
+    for _, returned in pairs(places.returns) do
+        if returned & bit ~= 0 then
+            return "the callee returns " .. name
+        end
     end
-    if summary.allocatesBeyondWideArithmetic then
-        return "the callee allocates, and may capture it in what it builds"
+    if places.held & bit ~= 0 then
+        return ("the callee puts %s in something it builds"):format(name)
     end
 
     return nil
 end
 
--- Nil when the mention `name`, whose enclosing nodes are `stack` (the
--- nearest last), keeps the value in the body, or why it does not. A return
--- of it is allowed when `returning` is set.
-local function mention(queries: Queries, stack: {any}, name: any, returning: boolean): string?
-    local parent = stack[#stack]
-    local kind = parent.kind
-    if INDEX[kind] and parent.obj == name then
+-- Library functions that read an argument and answer with a value of its own.
+const READERS: {[string]: boolean} = {type = true, rawlen = true, rawequal = true, tonumber = true}
+
+-- Operators whose result shares nothing with their operands.
+const COPYING: {
+    [string]: boolean
+} = {
+    ["=="] = true,
+    ["~="] = true,
+    ["<"] = true,
+    ["<="] = true,
+    [">"] = true,
+    [">="] = true,
+    ["#"] = true,
+    ["not"] = true
+}
+
+-- Whether the operation `parent` only reads its operand `value`, which is a `kind`.
+local function reads(parents: {[any]: any}, value: any, kind: string): boolean
+    local parent = parents[value]
+    local operation = parent.kind
+    if parent.effectUnknownOperation then
+        return false
+    elseif operation == "binop" or operation == "unop" then
+        local operator = parent.op and parent.op.kind
+
+        return COPYING[operator] == true or operator == ".." and kind == "string" and parent.plainConcat ~= false
+    elseif operation == "istring" or operation == "compoundAssign" then
+        return kind == "string" and parent.target ~= value
+    elseif operation == "args" then
+        local call = parents[parent]
+        local library = call.resolvedGlobal or ""
+        local around = parents[call]
+
+        return READERS[library] == true
+            or (library == "ipairs" or library == "pairs")
+            and around ~= nil
+            and around.kind == "forinStmt"
+            and positionIn(around.exprs, call) > 0
+    end
+
+    return parent.cond == value
+end
+
+-- Nil when the use `value` keeps a value of `kind` in the body, or why it does
+-- not. `parents` holds the node around each node. A return is allowed when
+-- `returning` is set.
+local function mention(queries: Queries, parents: {[any]: any}, value: any, kind: string, returning: boolean): string?
+    local parent = parents[value]
+    local use = parent.kind
+    if INDEX[use] and parent.obj == value or reads(parents, value, kind) then
         return nil
-    elseif kind == "methodCall" and parent.obj == name then
+    elseif use == "paren" then
+        return mention(queries, parents, parent, kind, returning)
+    elseif use == "call" and parent.obj == value and kind == "closure" then
+        return nil
+    elseif use == "methodCall" and parent.obj == value and kind ~= "string" then
         return borrows(queries, parent, 0)
-    elseif kind == "args" then
-        local call = stack[#stack - 1]
-        local index = positionIn(argumentsOf(call), name)
+    elseif use == "args" then
+        local call = parents[parent]
+        local index = positionIn(argumentsOf(call), value)
         if index > 0 and (call.kind == "call" or call.kind == "methodCall") then
+            if kind == "string" then
+                return "it is a string passed to a call, which may keep it"
+            end
             return borrows(queries, call, index)
         end
-    elseif kind == "returnStmt" then
+    elseif use == "returnStmt" then
         if returning then
             return nil
         end
         return "it is returned"
-    elseif kind == "assignStmt" and positionIn(parent.targets, name) > 0 then
+    elseif use == "assignStmt" and positionIn(parent.targets, value) > 0 or use == "compoundAssign" then
         return "it is assigned again"
     end
 
@@ -184,8 +232,9 @@ end
 --- Nil when every mention of `definition` in `body` keeps the value there,
 --- or why one does not. A `return` of it counts as staying when `returning`
 --- is set, as it does for an owned value, whose owner moves to the caller.
-export function escapes(queries: Queries, body: any, definition: any, returning: boolean): string?
-    local stack: {any} = {}
+--- `kind` is the kind of its site, a record's when it is left out.
+export function escapes(queries: Queries, body: any, definition: any, returning: boolean, kind: string?): string?
+    local parents: {[any]: any} = {}
     local nested: integer = 0
 
     local function walk(node: any): string?
@@ -196,21 +245,20 @@ export function escapes(queries: Queries, body: any, definition: any, returning:
             if nested > 0 then
                 return "a nested function names it"
             end
-            return mention(queries, stack, node, returning)
+            return mention(queries, parents, node, kind or "record", returning)
         end
         local opens = NESTED[node.kind] == true and node ~= body
         if opens then
             nested = nested + 1
         end
-        stack[#stack + 1] = node
         local found: string? = nil
         for _, child in ipairs(node) do
+            parents[child] = node
             found = walk(child)
             if found ~= nil then
                 break
             end
         end
-        stack[#stack] = nil
         if opens then
             nested = nested - 1
         end
@@ -231,32 +279,61 @@ local function affine(t: any): boolean
     return t ~= nil and types.capabilityKind(types.capability(t)) == "affine"
 end
 
---- The class `site` takes and the proof that admitted it.
-export function decide(queries: Queries, site: Site): Proof
+-- Why a site of each kind is never allocated, or why it is.
+local type Unboxing = function(site: allocationsites.Site): (string?, string)
+
+--- The rule for each kind of site: why it needs no storage, or nil, and why it does.
+export const RULES: {[string]: Unboxing} = {
+    record = |site| -> do
+        return unboxed(site.node.inferredType) and "a struct is never allocated" or nil, "it is not a struct"
+    end,
+    array = |site| -> do
+        return nil, "an array has storage of its own"
+    end,
+    map = |site| -> do
+        return nil, "a map has storage of its own"
+    end,
+    set = |site| -> do
+        return nil, "a set has storage of its own"
+    end,
+    table = |site| -> do
+        return nil, "a table has storage of its own"
+    end,
+    string = |site| -> do
+        return nil, "its bytes are built at run time"
+    end,
+    closure = |site| -> do
+        return not site.captures and "it captures nothing, so one serves every use" or nil, "it captures a local"
+    end,
+    any = |site| -> do
+        return site.constant and "it is a constant" or nil, "its value is known only at run time"
+    end
+}
+
+-- The class a value takes. `never` says why it needs no storage, `needs` why it
+-- does, `stays` why it leaves its body, given whether a return is allowed.
+local function place(t: any, never: string?, needs: string, stays: function(returning: boolean): string?): Proof
     local refused: {Refusal} = {}
 
     local function refuse(class: string, reason: string): nil
         refused[#refused + 1] = Refusal(class = class, reason = reason)
     end
 
-    local t = site.call.inferredType
-    if unboxed(t) then
-        return Proof(class = "unboxed", opcode = nil, reason = "a struct is never allocated", refused = refused)
+    if never ~= nil then
+        return Proof(class = "unboxed", opcode = nil, reason = never, refused = refused)
     end
-    refuse("unboxed", "it is not a struct")
-    local definition = site.definition
-    local stays = definition == nil and "it is not bound by a local" or escapes(queries, site.body, definition, false)
-    if stays == nil then
+    refuse("unboxed", needs)
+    local leaves = stays(false)
+    if leaves == nil then
         return Proof(class = "frame", opcode = OPCODES.frame, reason = "it stays in its body", refused = refused)
     end
-    refuse("frame", stays)
+    refuse("frame", leaves)
     refuse("region", "no region scope is named around it")
     if not affine(t) then
         refuse("owned", "it is not affine")
     else
-        local leaves = definition == nil and "it is not bound by a local"
-            or escapes(queries, site.body, definition, true)
-        if leaves == nil then
+        local returned = stays(true)
+        if returned == nil then
             return Proof(
                 class = "owned",
                 opcode = OPCODES.owned,
@@ -264,11 +341,84 @@ export function decide(queries: Queries, site: Site): Proof
                 refused = refused
             )
         end
-        refuse("owned", leaves)
+        refuse("owned", returned)
     end
     refuse("shared", "a site never allocates shared storage")
 
     return Proof(class = "gc", opcode = OPCODES.gc, reason = "no class above admits it", refused = refused)
+end
+
+--- The class `site` takes and the proof that admitted it.
+export function decide(queries: Queries, site: Site): Proof
+    local t = site.call.inferredType
+    local definition = site.definition
+
+    return place(t, unboxed(t) and "a struct is never allocated" or nil, "it is not a struct", |returning| -> do
+        if definition == nil then
+            return "it is not bound by a local"
+        end
+        return escapes(queries, site.body, definition, returning)
+    end)
+end
+
+-- Nil when the value of `site` stays in its body, or why it does not.
+local function leaves(
+    queries: Queries,
+    found: allocationsites.Found,
+    site: allocationsites.Site,
+    returning: boolean
+): string?
+    if site.definition ~= nil then
+        for _, use in ipairs(found.uses[site.definition] or {}) do
+            local why = use.body ~= site.body and "a nested function names it"
+                or mention(queries, found.parents, use.node, site.kind, returning)
+            if why then
+                return why
+            end
+        end
+
+        return nil
+    elseif site.node.kind == "compoundAssign" then
+        return "it is assigned again"
+    elseif found.parents[site.node] == nil then
+        return "it is used as a value"
+    end
+
+    return mention(queries, found.parents, site.node, site.kind, returning)
+end
+
+--- The class of every allocation in `root`, a checked module's tree: by the
+--- expression that allocates, then by the kind of what it allocates. Raises for a
+--- kind with no rule.
+export function decisions(queries: Queries, root: any): {[any]: {[string]: Proof}}
+    local decided: {[any]: {[string]: Proof}} = {}
+    local found = allocationsites.of(root)
+    for _, site in ipairs(found.sites) do
+        local rule = RULES[site.kind]
+        if rule == nil then
+            error(("no rule places the %s a %s builds"):format(site.kind, site.node.kind))
+        end
+        local never, needs = rule(site)
+        local proofs = decided[site.node] or {}
+        decided[site.node] = proofs
+        proofs[site.kind] = place(site.node.inferredType, never, needs, |returning| -> do
+            return leaves(queries, found, site, returning)
+        end)
+    end
+
+    return decided
+end
+
+--- The proof of what `node` allocates as a `kind`. Raises when it has none, so the
+--- lowering cannot allocate without a decision.
+export function decisionOf(decided: {[any]: {[string]: Proof}}, node: any, kind: string): Proof
+    local proofs = decided[node]
+    local proof = proofs and proofs[kind]
+    if proof == nil then
+        error(("no storage class was decided for the %s a %s builds"):format(kind, node.kind))
+    end
+
+    return proof
 end
 
 --- Every construction in `root`, a checked module's tree, with the body that
