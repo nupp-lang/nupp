@@ -1,11 +1,11 @@
 -- A compiler check: tier 2's code against the interpreter.
 --
--- Each program the conformance suite runs, and each function of `tiercodes.nupp`,
--- is compiled to typed bytecode, run by
--- the interpreter, and run twice more with every function it holds built into a
--- tier 2 graph and compiled by the owned backend for this processor
--- (`tierlive.nupp`): once from the graph as built and once after the passes. All
--- three answer the same, down to the message of a failure.
+-- Each program the conformance suite runs, each function of `tiercodes.nupp` and
+-- each program of `tierfloats.nupp`, whose answers are written out, is compiled to
+-- typed bytecode, run by the interpreter, and run twice more with every function
+-- it holds built into a tier 2 graph and compiled by the owned backend for this
+-- processor (`tierlive.nupp`): once from the graph as built and once after the
+-- passes. All three answer the same, down to the message of a failure.
 --
 -- What takes long is not what is checked: compiling the generated builders and
 -- running the conformance suite for its programs. The run that only loads the
@@ -26,6 +26,7 @@ local budget = require("tests.compiler.checks.budget")
 local conformance = require("tests.helpers.conformance")
 local live = require("tests.compiler.checks.tierlive")
 local tiercodes = require("tests.compiler.checks.tiercodes")
+local tierfloats = require("tests.compiler.checks.tierfloats")
 local passes: any = loader("nupp.core.optimize.passes")
 
 const INSTRUCTION_BYTES = 16
@@ -121,7 +122,9 @@ local type Case = {
     name: string,
     source: string,
     bytes: string?,
-    code: {{any}}?
+    code: {{any}}?,
+    -- What it answers, as `answer` writes it, where that is written out.
+    answers: string?
 }
 
 -- `source` as a typed program's chunk, or nil where the compiler refuses it.
@@ -131,6 +134,36 @@ local function compile(source: string, display: string): string?
     executable.useTyped(false)
 
     return ok and bytes as string? or nil
+end
+
+-- `text` without the addresses and serial numbers two runs differ by.
+local function steady(text: string): string
+    text = text:gsub("0x%x+", "0x")
+    text = text:gsub("conformance%d+", "conformance")
+
+    return text
+end
+
+-- `value` as text two runs can compare: a float by its bits, a table by its
+-- entries, and any other object by its type.
+local function shown(value: any, depth: integer): string
+    local kind = type(value)
+    if kind == "number" then
+        return math.type(value) == "integer" and tostring(value) or ("%a"):format(value)
+    elseif kind == "string" then
+        return ("%q"):format(steady(value as string))
+    elseif kind ~= "table" then
+        return steady(tostring(value))
+    elseif depth == 4 then
+        return "{...}"
+    end
+    local entries: {string} = {}
+    for key, held in next, value as {[any]: any} do
+        entries[#entries + 1] = shown(key, depth + 1) .. "=" .. shown(held, depth + 1)
+    end
+    table.sort(entries)
+
+    return "{" .. table.concat(entries, ",") .. "}"
 end
 
 -- The next edition's names of the types today's sources spell out, which its
@@ -162,6 +195,15 @@ local function conformanceCases(): {Case}
     for _, own in ipairs(tiercodes.all()) do
         cases[#cases + 1] = {name = own.name, source = "return body(1)\n", code = own.code}
     end
+    for _, own in ipairs(tierfloats.all()) do
+        local held = conformance.opcodes(own.source, true)
+        for _, opcode in ipairs(own.opcodes) do
+            assert((held[opcode] or 0) > 0, own.name .. " does not lower to " .. opcode)
+        end
+        local made = assert(programCase(own.name, own.source), "the compiler refuses " .. own.name)
+        made.answers = "answers " .. shown(own.answers, 0)
+        cases[#cases + 1] = made
+    end
 
     return cases
 end
@@ -192,6 +234,7 @@ local function keep(chunk: string, cases: {Case}): nil
         put(case_.name)
         put(case_.source)
         put(case_.bytes or "")
+        put(case_.answers or "")
         put(tostring(#(case_.code or {})))
         for _, instruction in ipairs(case_.code or {}) do
             put(table.concat(instruction as any, " "))
@@ -207,7 +250,7 @@ local function kept(text: string): (string, {Case})
     local chunk = take()
     local cases: {Case} = {}
     for index = 1, tonumber(take()) as integer do
-        local made: Case = {name = take(), source = take(), bytes = take()}
+        local made: Case = {name = take(), source = take(), bytes = take(), answers = take()}
         local code: {{any}} = {}
         for at = 1, tonumber(take()) as integer do
             local instruction: {any} = {}
@@ -215,6 +258,9 @@ local function kept(text: string): (string, {Case})
                 instruction[#instruction + 1] = #instruction == 0 and word or math.tointeger(tonumber(word))
             end
             code[at] = instruction
+        end
+        if made.answers == "" then
+            made.answers = nil
         end
         if made.bytes == "" then
             made.bytes, made.code = nil, code
@@ -290,36 +336,6 @@ local function install(id: integer, passed: boolean): nil
     compiledCount += 1
 end
 
--- `text` without the addresses and serial numbers two runs differ by.
-local function steady(text: string): string
-    text = text:gsub("0x%x+", "0x")
-    text = text:gsub("conformance%d+", "conformance")
-
-    return text
-end
-
--- `value` as text two runs can compare: a float by its bits, a table by its
--- entries, and any other object by its type.
-local function shown(value: any, depth: integer): string
-    local kind = type(value)
-    if kind == "number" then
-        return math.type(value) == "integer" and tostring(value) or ("%a"):format(value)
-    elseif kind == "string" then
-        return ("%q"):format(steady(value as string))
-    elseif kind ~= "table" then
-        return steady(tostring(value))
-    elseif depth == 4 then
-        return "{...}"
-    end
-    local entries: {string} = {}
-    for key, held in next, value as {[any]: any} do
-        entries[#entries + 1] = shown(key, depth + 1) .. "=" .. shown(held, depth + 1)
-    end
-    table.sort(entries)
-
-    return "{" .. table.concat(entries, ",") .. "}"
-end
-
 -- The programs around a typed function whose own functions were compiled, by
 -- whether the passes ran: many cases share one, and only their code differs.
 local around: {[string]: boolean} = {}
@@ -365,6 +381,9 @@ end
 
 local function compare(case_: Case): nil
     local expected = answer(case_, true, nil)
+    if case_.answers ~= nil and expected ~= case_.answers then
+        error(("%s\ninterpreted: %s\nexpected:    %s"):format(case_.name, expected, case_.answers as string), 0)
+    end
     for _, passed in ipairs({false, true}) do
         local shared = tostring(passed) .. case_.source
         local count = compiledCount
