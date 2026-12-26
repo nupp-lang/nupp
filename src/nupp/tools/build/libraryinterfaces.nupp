@@ -84,10 +84,20 @@ export function bytes(root: string, wanted: {string}?): (string?, string?)
     for _, name in ipairs(names) do
         local _ = env.bundled[name]
     end
+    -- One module can answer to two names (`ffi` is `nupp.host.internal.ffi`). A read of
+    -- either is a read of the one the library carries.
+    local memos: {[string]: any} = inc.q.memo.bundledModule or {}
+    local carriedName: {[any]: string} = {}
+    for name in pairs(carried.implementations) do
+        local memo = memos[name]
+        if memo ~= nil and memo.value then
+            carriedName[memo.value] = name
+        end
+    end
     local checked: {string} = {}
     local semantics: {[string]: any} = {}
     local needs: {[string]: {string}} = {}
-    for key, memo in pairs(inc.q.memo.bundledModule or {}) do
+    for key, memo in pairs(memos) do
         local name = key as string
         local record = memo.value
         if record and record.exports ~= nil and carried.implementations[name] ~= nil then
@@ -103,8 +113,10 @@ export function bytes(root: string, wanted: {string}?): (string?, string?)
             }
             local reads: {string} = {}
             for _, dep in ipairs(memo.deps) do
-                if MODULE_READS[dep.name] and dep.key ~= name then
-                    reads[#reads + 1] = dep.key
+                local read = MODULE_READS[dep.name] and memos[dep.key]
+                local needed = read and read.value and carriedName[read.value] or dep.key
+                if read and needed ~= name then
+                    reads[#reads + 1] = needed
                 end
             end
             needs[name] = reads
