@@ -35,7 +35,8 @@ export type Place = {
     --- may no longer hold.
     opcodes: {integer},
 
-    --- The address of the exit record: EXIT_BYTES the code may write.
+    --- The address of the exit record, which the code writes up to the word at
+    --- EXIT_HANDLER.
     exits: integer,
 
     --- Where the guest context holds the address of the dispatch table.
@@ -57,8 +58,6 @@ const WORD = 8
 --- Where the exit record holds the address of the handler to go on in, after
 --- the arguments it takes.
 export const EXIT_HANDLER = flat.RESUMED * WORD
-
-export const EXIT_BYTES = EXIT_HANDLER + WORD
 
 -- The service scope's word that a failure sets.
 const SCOPE_ERROR = "nupp.runtime.core.servicescope.ServiceScope.error"
