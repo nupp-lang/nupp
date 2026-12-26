@@ -589,8 +589,9 @@ export function install(c: state.Checker): Intrinsic
             end
         end
 
-        -- A literal ffi.declare block declares to the compiler as well as to the runtime,
-        -- which is what lets the type strings that follow mean something at check time.
+        -- A literal ffi.declare block declares to the compiler as well as to the
+        -- runtime, which is what lets the type strings that follow mean something at
+        -- check time.
         if baseName == "ffi" and DECLARES[memberName] then
             local args = argExprs
             local strTok = argStr
