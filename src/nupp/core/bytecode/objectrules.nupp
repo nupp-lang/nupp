@@ -91,7 +91,7 @@ each("LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", rule("plain"))
 each("GETCELL.V SETCELL.V GETUPVAL.V KV KSTR JT.V JF.V NOT.V ISNIL.V", rule("plain"))
 each("Add Sub Mul Mod Lt Le Eq GetIdx SetIdx Len Destroy", rule("staged"))
 each("GETKEY.V SETKEY.V GETIDX.V SETIDX.V EQ.V", rule("staged"))
-each("CallK CallV PCall RetN RetV XPHandle", rule("window", 1))
+each("CallK CallV PCall RetN RetV XPHandle CALLF CALLI", rule("window", 1))
 each("NewClosure LibCall", rule("window", 2))
 -- `RET.V` and `CALLT` answer an object where the function's typed signature says
 -- so, which the runtime reads.
@@ -118,7 +118,7 @@ for _, width in ipairs({"I64", "F64", "V"}) do
     each(("SPANSET.%s.BOUNDS SPANSET.%s.CITED"):format(width, width), rule("refused"))
 end
 -- The callees these name are not checked, and the compiler emits none.
-each("CALL CALLIMPORT CALLF CALLI CALLC PANIC", rule("refused"))
+each("CALL CALLIMPORT CALLC PANIC", rule("refused"))
 
 --- Every rule a row states, by opcode name.
 export function rows(): {[string]: Rule}
