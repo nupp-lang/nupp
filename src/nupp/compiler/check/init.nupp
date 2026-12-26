@@ -3842,7 +3842,7 @@ export function check(
             ] = name .. "=" .. tostring(c.moduleExports.comptimeFunctions[name].identity)
         end
         c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
-        editions.report(c)
+        editions.report(c, result.root)
         protocolrefusals.report(c)
         -- By position, and at one position in the order they were reported: a sort
         -- that is not stable answered differently on LuaJIT and the VM.
