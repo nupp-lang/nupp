@@ -21,13 +21,15 @@ local type RecordType = {
     symbol: string
 }
 
---- One entry of a function's typed pool: a `type`, or the number of an `i64`. It, its
---- type and the sections that hold it are plain tables, since an issued executable is
---- compared and copied as plain data (nupp.compiler.vm.coregraphexecutable).
+--- One entry of a function's typed pool: a `type`, the number of an `i64`, or the text
+--- of a `string`. It, its type and the sections that hold it are plain tables, since an
+--- issued executable is compared and copied as plain data
+--- (nupp.compiler.vm.coregraphexecutable).
 export type Entry = {
-    kind: "type" | "i64",
+    kind: "type" | "i64" | "string",
     type: RecordType?,
-    value: integer?
+    value: integer?,
+    text: string?
 }
 
 --- A function's typed sections.
@@ -68,6 +70,19 @@ export function recordType(pool: {Entry}, key: string): integer
         end
     end
     pool[#pool + 1] = {kind = "type", type = {digest = "", symbol = key}}
+
+    return #pool - 1
+end
+
+--- The index in `pool` of string `text`, added when it has none. The function's
+--- constants hold the string too, which is what puts its bytes in the artifact.
+export function string(pool: {Entry}, text: string): integer
+    for index, entry in ipairs(pool) do
+        if entry.text == text then
+            return index - 1
+        end
+    end
+    pool[#pool + 1] = {kind = "string", text = text}
 
     return #pool - 1
 end
@@ -174,7 +189,13 @@ export function block(functions: {any}): Block?
                 out.offsets[#out.offsets + 1] = row + 1
                 for _, entry in ipairs(held.pool) do
                     words[#words + 1] = poolCode(entry.kind)
-                    words[#words + 1] = entry.type ~= nil and assert(ids[typeKey(entry.type)]) or assert(entry.value)
+                    if entry.text ~= nil then
+                        words[#words + 1] = 0
+                        out.strings[#out.strings + 1] = Named(at = #words, text = entry.text)
+                    else
+                        words[#words + 1] = entry.type ~= nil and assert(ids[typeKey(entry.type)])
+                            or assert(entry.value)
+                    end
                 end
             end
             words[row + 3] = #words * WORD_BYTES

@@ -1235,4 +1235,42 @@ return {
     assert(not ok and out:find("stub must be \"nupp\"", 1, true), "a foreign stub is refused: " .. out)
 end
 
+-- Edition 2 counts positions from 0, so a program linked by edition 1's rules
+-- reads the wrong elements without a word.
+function M.aBuiltProgramKeepsItsProjectsEdition(): nil
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {
+   edition = 2,
+   include = {"src"},
+   build = {default = "app", targets = {app = {
+      kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
+   }}},
+}
+]],
+        ["src/picks.nupp"] = [[
+module picks
+
+export function second(xs: {i64}): i64
+    return xs[1]
+end
+]],
+        [
+            "src/main.nupp"
+        ] = [[
+local picks = require("picks")
+
+local xs: {i64} = {10, 20, 30}
+print(xs[0], picks.second(xs))
+]],
+    })
+    local out, built = run(dir, "'" .. NUPP .. "' build")
+    assert(built, "an edition 2 program builds: " .. out)
+    local answer = run(dir, EXECUTABLE)
+    loader("tests.helpers.scratchdir").remove(dir)
+    assert(answer == "10\t20\n", "the program indexes from 0, as `nupp run` does: " .. answer)
+end
+
 return M
