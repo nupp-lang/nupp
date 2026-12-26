@@ -129,10 +129,15 @@ static NUPP_HANDLER uint64_t stopat (void *pc, void *regs, void *ints,
   uint64_t answer = checked(scope, stitching_stop(ctx, frame, pc, scope));
 
   if (answer == STITCHING_INTERPRET) {
-    uint64_t site = stitching_site(ctx, *(const uint8_t *)pc);
-    nupp_handler handler = (nupp_handler)(uintptr_t)nuppstitchhandler(site);
-
-    NUPP_MUSTTAIL return handler(pc, regs, ints, floats, ctx, frame);
+    switch (stitching_site(ctx, *(const uint8_t *)pc)) {
+      case STITCHING_FIRST_INSTRUCTION:
+        NUPP_MUSTTAIL return enterfunction(pc, regs, ints, floats, ctx, frame);
+      case STITCHING_JUMP:
+        NUPP_MUSTTAIL return jump(pc, regs, ints, floats, ctx, frame);
+      default:
+        NUPP_MUSTTAIL return nupp_dispatch[*(const uint8_t *)pc](
+            pc, regs, ints, floats, ctx, frame);
+    }
   }
 
   FOLLOW(answer);
