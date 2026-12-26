@@ -115,8 +115,8 @@ conformance.case("typed-bytecode#typed-opcodes", "CALLI an interface's method is
         "CALLI",
         [[
 local interface Scaled
-    function name(self): string
-    function scale(self, n: int64): int64
+    name: function(self): string
+    scale: function(self, n: int64): int64
 end
 
 local record Double is Scaled

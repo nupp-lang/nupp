@@ -215,7 +215,7 @@ function M.callsOfUnknownFunctionsRaiseAsTodays(): nil
     same(
         [[
 local interface Scaled
-    function scale(self, n: int64): int64
+    scale: function(self, n: int64): int64
 end
 
 local record Double is Scaled

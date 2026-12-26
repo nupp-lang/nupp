@@ -355,9 +355,12 @@ conformance.case(
         conformance.lowersTo(
             "CALLF",
             [[
-const snapshots = require("nupp.vm.snapshot")
+-- The coroutine holds this alone, where `coroutine` would have it hold every library.
+local yield: any = coroutine.yield
+local loader: any = require
+local snapshots: any = loader("nupp.vm.snapshot")
 local function pause(n: int64): int64
-    coroutine.yield(n)
+    yield(n)
     return n + 1
 end
 local function outer(f: function(n: int64): int64, n: int64): int64
@@ -387,15 +390,18 @@ conformance.case(
         conformance.lowersTo(
             "CALLI",
             [[
-const snapshots = require("nupp.vm.snapshot")
+-- The coroutine holds this alone, where `coroutine` would have it hold every library.
+local yield: any = coroutine.yield
+local loader: any = require
+local snapshots: any = loader("nupp.vm.snapshot")
 local interface Paused
-    function pause(self, n: int64): int64
+    pause: function(self, n: int64): int64
 end
 local record Once is Paused
     by: int64
 
     function pause(self, n: int64): int64
-        coroutine.yield(n)
+        yield(n)
         return n + self.by
     end
 end
