@@ -522,7 +522,7 @@ function suite.fixture(key: string, produce: function(string): any): (string, an
 function private.hidden(): nil end
 local callable = {eq = equal, raises = raises}
 callable.suite = suite
-export = setmetatable(callable, {__call = original})
+return setmetatable(callable, {__call = original})
 ]]
     local module, errors = doc.extract(source, "src/assert.nupp", "assert")
     assert(module, errors and errors[1] and errors[1].msg)
@@ -566,7 +566,7 @@ local function _translate<T>(borrows value: T, label: "_translate"): T
     return value
 end
 local callable = {map = _translate, again = _translate, ["bracket"] = _translate} as Callable
-export = setmetatable(callable, {__call = original})
+return setmetatable(callable, {__call = original})
 ]]
     local module = assert(doc.extract(source, "src/operations.nupp", "operations"))
     assert(#module.items == 3, "public aliases replace the private implementation name")
@@ -2017,7 +2017,7 @@ api.mutable = 42
 other.leak = 42
 --- @export
 api._private = 42
-export = api
+return api
 ]],
             "src/sample.nupp",
             "sample"
@@ -2488,7 +2488,7 @@ const api._secret = implementation.make
 local hidden = {}
 const hidden.leak = implementation.make
 api.mutable = implementation.make
-export = api
+return api
 ]],
         [
             "src/private/implementation.nupp"
@@ -2891,7 +2891,7 @@ record PrivateLibrary
     next: function(value: integer): integer
 end
 local record Namespaces end
-export = Namespaces
+return Namespaces
 ]]
     local module, errors, namespaces = doc.extract(source, "sample.nupp", "private")
     assert(module, errors and errors[1] and errors[1].msg)
@@ -2918,7 +2918,7 @@ function implementation.write(message: implementation.Message): nil end
 --- The private host value.
 --- @internal
 implementation.value = {}
-export = implementation
+return implementation
 ]]
     for _, includePrivate in ipairs({false, true}) do
         local original, errors, extra = doc.extract(source, "console.nupp", "package.internal.console", {
@@ -4278,7 +4278,7 @@ record widget.Hidden
     --- The private integration hook.
     integration: function(): nil
 end
-export = widget
+return widget
 ]],
     })
     local module = assert(byName.widget, "the public facade is missing")
@@ -5603,7 +5603,7 @@ function M.userAnnotationDefinitionsHaveTheSameDeclarationKind(): nil
                 "end",
                 "@nosuspend",
                 "function metadata.run(): nil end",
-                "export = metadata",
+                "return metadata",
             },
             "\n"
         ),
@@ -5793,7 +5793,7 @@ function M.callableModuleExportsShowTheirPublicCall(): nil
     local module, errors = doc.extract(
         [=[
 local api = {}
-export = setmetatable(api, {
+return setmetatable(api, {
     __call = function(self: any, value: number): number
         return value
     end,
@@ -5914,7 +5914,7 @@ function M.publicFunctionSignaturesDoNotExposeImplementationBindings(): nil
         doc.extract(
             [[
 const implementation: function(value: string): string = function(value: string): string return value end
-export = {call = implementation}
+return {call = implementation}
 ]],
             "src/example.nupp",
             "example"
@@ -7123,7 +7123,7 @@ record implementation.Process
     type Result = shared.Result
 end
 function implementation.Reader.hiddenMethod(self): nil end
-export = implementation
+return implementation
 ]],
         [
             "src/api.nupp"

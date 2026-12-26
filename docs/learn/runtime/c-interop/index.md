@@ -440,7 +440,7 @@ The Nupp module binds deterministic private symbols such as
 cdef function __nupp_bridge_fingerprint(value: int32): int32 from "@lib/libimage.so"
 local image_triple = __nupp_bridge_fingerprint
 
-export = { image_triple = image_triple }
+return { image_triple = image_triple }
 ```
 
 The real suffix is a 24-character hexadecimal digest. The leading `@` names the

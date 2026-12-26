@@ -14,4 +14,4 @@ local record Frames
     floats: function(context: voidptr, frame: voidptr): voidptr
 end
 
-export = Frames
+return Frames

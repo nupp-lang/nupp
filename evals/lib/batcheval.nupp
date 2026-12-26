@@ -282,4 +282,4 @@ function batch.run(options: batch.Options, codes: {string}): {any}
     )
 end
 
-export = batch
+return batch

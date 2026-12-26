@@ -50,4 +50,4 @@ structs.referenceValued = nil
 
 local provider: CstorageProvider = binding
 
-export = provider
+return provider

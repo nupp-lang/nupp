@@ -42,4 +42,4 @@ local record Atomic
     fence: function(): nil
 end
 
-export = Atomic
+return Atomic

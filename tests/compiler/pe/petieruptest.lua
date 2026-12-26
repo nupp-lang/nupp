@@ -721,7 +721,7 @@ local function scalarFixture(fixture, module, names, cases, target)
     source[#source + 1] = "end"
     -- A boxed int64 such as fibPair(93) cannot cross the raw result word.
     source[#source + 1] = "print(result)"
-    source[#source + 1] = "export = 0"
+    source[#source + 1] = "return 0"
     write(paths.root .. "/" .. fixture .. ".nupp", table.concat(source, "\n") .. "\n")
 
     return inputs

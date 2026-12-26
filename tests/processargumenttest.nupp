@@ -51,7 +51,7 @@ end
     local source = (
         "module %s\nlocal file = require(\"io.internal.fileformat\")\nlocal record %s\n"
         .. "function seek(self, direction: any, offset: any): (any, any)\n"
-        .. "local value, problem = file.seek(self, %s)\nreturn value, problem\nend\nend\nexport = %s\n"
+        .. "local value, problem = file.seek(self, %s)\nreturn value, problem\nend\nend\nreturn %s\n"
     ):format(moduleName, recordName, swapped and "offset, direction" or "direction, offset", recordName)
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)

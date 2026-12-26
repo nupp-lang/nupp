@@ -14,4 +14,4 @@ local record gccalls
     handler: function(table: any): any
 end
 
-export = gccalls
+return gccalls

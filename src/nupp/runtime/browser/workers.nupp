@@ -831,4 +831,4 @@ end
 @allow("unused-binding")
 local checked: contracts.Provider = workers
 
-export = workers
+return workers

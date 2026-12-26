@@ -10,4 +10,4 @@ warn("cannot read ", "settings.json")
 
 local log = require("debug.log")
 
-export = log.warner
+return log.warner

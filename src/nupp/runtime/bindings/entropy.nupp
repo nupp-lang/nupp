@@ -11,4 +11,4 @@ local implementation: contracts.EntropyProvider = do
     yield _G.require("nupp.runtime.browser.crypto") as contracts.EntropyProvider
 end
 
-export = implementation
+return implementation

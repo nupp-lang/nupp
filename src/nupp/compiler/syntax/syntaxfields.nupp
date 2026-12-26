@@ -3078,4 +3078,4 @@ end
 
 syntaxfields.Tpreserves = Tpreserves
 
-export = syntaxfields
+return syntaxfields

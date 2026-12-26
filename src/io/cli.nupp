@@ -826,4 +826,4 @@ function cliModule.severity(styles: cliModule.Style, name: string?): function(st
     return require("nupp.cli.internal.terminal").forSeverity(styles, name)
 end
 
-export = cliModule
+return cliModule

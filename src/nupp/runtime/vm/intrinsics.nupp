@@ -78,4 +78,4 @@ local record Native
     helper: function(context: voidptr, regs: voidptr, ints: voidptr, floats: voidptr, frame: voidptr): nil
 end
 
-export = Native
+return Native

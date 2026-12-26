@@ -10,4 +10,4 @@ local provider: contracts.PathProvider = do
     yield _G.require("nupp.runtime.browser.path") as contracts.PathProvider
 end
 
-export = provider
+return provider

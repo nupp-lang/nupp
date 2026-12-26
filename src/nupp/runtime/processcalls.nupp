@@ -52,4 +52,4 @@ local record processcalls
     close: function(): nil
 end
 
-export = processcalls
+return processcalls

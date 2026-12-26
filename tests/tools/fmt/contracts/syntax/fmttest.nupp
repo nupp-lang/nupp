@@ -68,7 +68,7 @@ function M.declaredModulesAndExports(): nil
     local expected = "export record Thing\n    value: integer\nend\n"
         .. "export function make(value: integer): Thing\n    return Thing(value = value)\nend\n"
         .. "\nconst {type External as LocalExternal, value as result} = require(\"other\")\n"
-        .. "export = setmetatable(result, {__call = make})\n"
+        .. "return setmetatable(result, {__call = make})\n"
     local formatted = fmt1(source)
     testAssert.eq(formatted, expected)
     testAssert.eq(fmt1(formatted), expected, "declared module formatting is idempotent")

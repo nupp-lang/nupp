@@ -52,4 +52,4 @@ local record taskcalls
     kept: function(value: any): any
 end
 
-export = taskcalls
+return taskcalls

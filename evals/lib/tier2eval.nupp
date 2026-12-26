@@ -289,4 +289,4 @@ function tier2.prompt(names: {string}): string
     return text
 end
 
-export = tier2
+return tier2

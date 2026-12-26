@@ -3183,4 +3183,4 @@ function generics.addSelf(ft: Type, selfType: Type, selfMode: string?): Type
     })
 end
 
-export = generics
+return generics

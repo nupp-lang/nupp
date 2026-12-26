@@ -1694,7 +1694,7 @@ local function modulesmany()
                 #lines + 1
             ] = ("local function f%d(answer: boolean): boolean\n    return f%d(answer)\nend"):format(k, k - 1)
         end
-        lines[#lines + 1] = "export = f16(true)"
+        lines[#lines + 1] = "return f16(true)"
         local text = table.concat(lines, "\n") .. "\n"
         write(OUT .. "/generated/" .. name .. ".nupp", text)
         write(staged .. "/catalog" .. name .. ".nupp", text)
@@ -1704,7 +1704,7 @@ local function modulesmany()
     for _, name in ipairs(names) do
         main[#main + 1] = ("if not require(\"nupp.core.catalog%s\") then\n    all = false\nend"):format(name)
     end
-    main[#main + 1] = "export = all"
+    main[#main + 1] = "return all"
     local text = table.concat(main, "\n") .. "\n"
     write(OUT .. "/generated/modulesmany.nupp", text)
     write(staged .. "/catalogmodulesmany.nupp", text)

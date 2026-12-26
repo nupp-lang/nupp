@@ -411,4 +411,4 @@ function harness.rounded(value: number, places: integer): number
     return rounded(value, places)
 end
 
-export = harness
+return harness

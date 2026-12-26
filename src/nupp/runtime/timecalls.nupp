@@ -29,4 +29,4 @@ local record timecalls
     format: function(t: integer, utc: integer, spec: string): string?
 end
 
-export = timecalls
+return timecalls

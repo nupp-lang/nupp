@@ -13,4 +13,4 @@ local provider: contracts.UuidProvider = do
     yield _G.require("nupp.runtime.browser.crypto") as contracts.UuidProvider
 end
 
-export = provider
+return provider

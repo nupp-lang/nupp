@@ -220,4 +220,4 @@ function tier1.evaluate(
     return record
 end
 
-export = tier1
+return tier1

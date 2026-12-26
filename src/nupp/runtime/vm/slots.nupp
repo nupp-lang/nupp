@@ -32,4 +32,4 @@ local record Slots
     writeVectorHigh: function(frame: voidptr, window: voidptr, slot: int64, value: uint64): nil
 end
 
-export = Slots
+return Slots

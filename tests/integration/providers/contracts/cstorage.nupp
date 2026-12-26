@@ -60,4 +60,4 @@ function suite.test(provider: any): (boolean, string?)
     return ok, not ok and tostring(reason) or nil
 end
 
-export = suite
+return suite

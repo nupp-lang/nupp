@@ -22,7 +22,7 @@ local reader = box.read
 box:read("x")
 reader(box, "x")
 pcall(reader, box, "x")
-export = nil
+return nil
 ]],
         path
     )
@@ -85,7 +85,7 @@ local function plain(value: any): nil
     return nil
 end
 plain(nil)
-export = nil
+return nil
 ]]
         ),
         8
@@ -221,7 +221,7 @@ local function failure(): nil
 end
 readFile("x")
 failure()
-export = nil
+return nil
 ]]
     ):format(name, member)
 end

@@ -11,4 +11,4 @@ local implementation: contracts.SystemProvider = do
     yield _G.require("nupp.runtime.browser.system") as contracts.SystemProvider
 end
 
-export = implementation
+return implementation

@@ -26,4 +26,4 @@ local record stitchcalls
     breakpoint: function(fn: any, index: integer, set: boolean): integer?
 end
 
-export = stitchcalls
+return stitchcalls

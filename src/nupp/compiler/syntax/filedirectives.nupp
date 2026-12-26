@@ -11,4 +11,4 @@ local directives: {[string]: {
     nofmt = {doc = "Disables formatting for a file.", formatDisabled = true},
 }
 
-export = directives
+return directives

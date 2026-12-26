@@ -748,7 +748,7 @@ callable.suite = suite
 
 rawset(_G, "assert", callable)
 
-export = metatable.set(callable, {
+return metatable.set(callable, {
     __call = function<A...>(_self: Callable, ...: A...): A...
         return original(...)
     end

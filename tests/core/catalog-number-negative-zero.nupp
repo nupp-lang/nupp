@@ -4,4 +4,4 @@ end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = add(-0.0, -0.0)
+return add(-0.0, -0.0)

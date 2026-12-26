@@ -317,7 +317,7 @@ function shapes.origin(): shapes.Point
     return shapes.Point(x = 0, y = 0)
 end
 
-export = shapes
+return shapes
 ```
 
 The value is evaluated once and becomes the module value itself, preserving

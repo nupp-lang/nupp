@@ -47,4 +47,4 @@ function probe.run(): integer
     return 42
 end
 
-export = probe
+return probe

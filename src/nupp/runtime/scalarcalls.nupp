@@ -51,4 +51,4 @@ local record scalarcalls
     u64prefixxor: @nosuspend function(a: uint64): uint64
 end
 
-export = scalarcalls
+return scalarcalls

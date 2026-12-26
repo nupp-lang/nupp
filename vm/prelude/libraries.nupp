@@ -696,4 +696,4 @@ local record Libraries
     }
 end
 
-export = Libraries
+return Libraries

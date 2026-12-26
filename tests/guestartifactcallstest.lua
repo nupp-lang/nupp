@@ -30,7 +30,7 @@ local function fixture()
 
     local name = "nupp.core.artifactcallfixture"
     local path = "=" .. name .. ".nupp"
-    local parsed = parser.parse("module " .. name .. "\nexport = true", path)
+    local parsed = parser.parse("module " .. name .. "\nreturn true", path)
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, path, env, {moduleName = name})
     for _, d in ipairs(diagnostics) do

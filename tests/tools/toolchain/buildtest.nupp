@@ -217,7 +217,7 @@ function resource.release(takes value: resource.Value): nil
         local _value = @unsafe own.release(value)
     end
 end
-export = resource
+return resource
 ]],
         [
             "main.nupp"

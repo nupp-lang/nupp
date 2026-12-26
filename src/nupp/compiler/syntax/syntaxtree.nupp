@@ -4701,4 +4701,4 @@ end
 
 syntaxtree.Tpreserves = Tpreserves
 
-export = syntaxtree
+return syntaxtree

@@ -1868,7 +1868,7 @@ end
 cdef function mini_length(point: mini_point*?): float from"mini"
 cdef function mini_version(): int32 from"mini"
 
-export = {mini_point = mini_point, mini_length = mini_length, mini_version = mini_version}
+return {mini_point = mini_point, mini_length = mini_length, mini_version = mini_version}
 ```
 
 Every imported pointer is nullable unless you edit the generated module to add

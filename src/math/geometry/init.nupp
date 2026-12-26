@@ -14,7 +14,7 @@ produce a `Mat4` to preserve any shear. Point transformation and perspective
 division are separate operations. Bounds include their endpoints.
 ]]
 
-export = {
+return {
     f32 = require("math.geometry.f32"),
     f64 = require("math.geometry.f64"),
     camera = require("math.geometry.camera"),

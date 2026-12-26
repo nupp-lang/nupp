@@ -40,7 +40,7 @@ return {
     assert(exists(dir .. "/out/lib/" .. libraryName("tiny")), "C shared library emitted")
     local binding = read(dir .. "/out/generated/tiny.nupp")
     assert(binding:find("module tiny", 1, true), "C binding is a declared module")
-    assert(binding:find("export = {", 1, true), "C binding exports its collected declarations")
+    assert(binding:find("return {", 1, true), "C binding exports its collected declarations")
     assert(binding:find("cdef function tiny_add", 1, true), "typed binding generated")
     write(dir .. "/native/tiny.h", table.concat({"int tiny_add(int a, int b);", "int tiny_sub(int a, int b);",}, "\n"))
     write(

@@ -8,4 +8,4 @@ end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = choose(true)
+return choose(true)

@@ -2,4 +2,4 @@
 
 local native = require("nupp.runtime.native")
 
-export = native.C
+return native.C

@@ -238,14 +238,14 @@ local function mark<T is table>(takes value: T): T preserves value
     return value
 end
 const value: contract.Provider = {make = make, mark = mark}
-export = value
+return value
 ]],
         [
             "assembled.nupp"
         ] = [[
 local provider = {ready = true, label = "fixture", call = function(): string return "yes" end}
 function provider.extra(): number return 1 end
-export = provider
+return provider
 ]],
         [
             "main.nupp"
@@ -402,7 +402,7 @@ end
 local function helpers(late: contracts.Late, policy: contracts.Policy, cast: contracts.CastElements): nil
     late(policy, cast)
 end
-export = {implementations = implementations, helpers = helpers}
+return {implementations = implementations, helpers = helpers}
 ]],
         nil,
         "nupp.test.contracts"

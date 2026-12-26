@@ -249,12 +249,12 @@ local record Namespaces
     own: {}
 end
 local types = Namespaces.types
-export = Namespaces
+return Namespaces
 ]]
         )
         write(
             dir .. "/vm/prelude/libraries.nupp",
-            "local record Libraries\n    os: {}\nend\nexport = Libraries\n"
+            "local record Libraries\n    os: {}\nend\nreturn Libraries\n"
         )
         write(
             dir .. "/vm/prelude/globals.nupp",
@@ -267,13 +267,13 @@ local record Globals
     print: function(): nil
     @readonly table: {}
 end
-export = Globals
+return Globals
 ]]
         )
         for _, name in ipairs({"atomic", "frames", "intrinsics", "os", "program", "slots"}) do
             write(
                 dir .. "/src/nupp/runtime/vm/" .. name .. ".nupp",
-                "module nupp.runtime.vm." .. name .. "\nlocal record Native end\nexport = Native\n"
+                "module nupp.runtime.vm." .. name .. "\nlocal record Native end\nreturn Native\n"
             )
         end
     end

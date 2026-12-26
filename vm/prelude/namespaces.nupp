@@ -2282,4 +2282,4 @@ record nupp.MathLibrary
     dtangle: function(from: number, to: number): number
 end
 
-export = Namespaces
+return Namespaces

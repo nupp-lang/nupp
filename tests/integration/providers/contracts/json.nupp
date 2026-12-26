@@ -95,4 +95,4 @@ function jsonSuite.test(provider: any): (boolean, string?)
     return true
 end
 
-export = jsonSuite
+return jsonSuite

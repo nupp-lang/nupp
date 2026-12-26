@@ -2587,4 +2587,4 @@ end
 
 rawset(tasks, "__lifecycle", lifecycle)
 
-export = tasks
+return tasks

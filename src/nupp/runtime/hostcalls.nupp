@@ -109,4 +109,4 @@ local record hostcalls
     collector: function(words: integer): voidptr
 end
 
-export = hostcalls
+return hostcalls

@@ -6,4 +6,4 @@ local record NetCalls
     receive: function(operation: integer, key: integer, borrows option: integer | uint8[?]): string | integer
 end
 
-export = NetCalls
+return NetCalls

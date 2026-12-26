@@ -9,4 +9,4 @@ local implementation: contracts.HostProvider = do
     yield _G.require("nupp.runtime.browser.host") as contracts.HostProvider
 end
 
-export = implementation
+return implementation

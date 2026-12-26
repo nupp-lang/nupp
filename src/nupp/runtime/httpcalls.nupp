@@ -32,4 +32,4 @@ local record HttpCalls
     failure: function(request: integer): string?
 end
 
-export = HttpCalls
+return HttpCalls

@@ -37,4 +37,4 @@ local record poolcalls
     cancel: function(ticket: integer): integer
 end
 
-export = poolcalls
+return poolcalls

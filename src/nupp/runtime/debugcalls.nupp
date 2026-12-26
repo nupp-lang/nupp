@@ -51,4 +51,4 @@ local record debugcalls
     vararg: function(target: any): boolean?
 end
 
-export = debugcalls
+return debugcalls

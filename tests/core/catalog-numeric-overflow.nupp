@@ -10,4 +10,4 @@ end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is the result itself.
-export = count(140737488355320, 10)
+return count(140737488355320, 10)

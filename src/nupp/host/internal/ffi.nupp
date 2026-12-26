@@ -52,4 +52,4 @@ local record ffi
     arch: string
 end
 
-export = ffi
+return ffi

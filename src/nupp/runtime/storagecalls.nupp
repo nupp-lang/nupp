@@ -59,4 +59,4 @@ local record storagecalls
     declare: function(key: string, metatable: any): nil
 end
 
-export = storagecalls
+return storagecalls

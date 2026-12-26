@@ -2191,7 +2191,7 @@ export function import(headerPath: string, opts: Options): string?, {string}, De
     for _, name in ipairs(exports) do
         pairsOut[#pairsOut + 1] = name .. " = " .. name
     end
-    emit("export = { " .. table.concat(pairsOut, ", ") .. " }")
+    emit("return { " .. table.concat(pairsOut, ", ") .. " }")
     emit("")
 
     if #bridgeLines > 0 then

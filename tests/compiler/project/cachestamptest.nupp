@@ -536,7 +536,7 @@ export type Handle = io.File
 function handles.identity(value: io.File): io.File
     return value
 end
-export = handles
+return handles
 ]],
     })
     local first = envMod.new(dir, {cache = false})
@@ -635,7 +635,7 @@ local twice = {}
 @comptime function twice.of(n: integer): integer
     return n * 2
 end
-export = twice
+return twice
 ]],
         [
             "src/user.nupp"

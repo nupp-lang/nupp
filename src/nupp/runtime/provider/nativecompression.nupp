@@ -324,4 +324,4 @@ for name in pairs(contract.formatids) do
 end
 
 local provider: contract.Provider = {formats = formats}
-export = provider
+return provider

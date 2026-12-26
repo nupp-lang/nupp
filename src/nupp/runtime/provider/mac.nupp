@@ -20,4 +20,4 @@ local record Algorithm is contract.Algorithm
     end
 end
 local provider: contract.Provider = {algorithms = {["hmac-sha256"] = Algorithm()}}
-export = provider
+return provider

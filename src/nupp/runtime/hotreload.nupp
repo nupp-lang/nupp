@@ -484,4 +484,4 @@ end
 
 _G[API_KEY] = hotreload
 
-export = hotreload
+return hotreload

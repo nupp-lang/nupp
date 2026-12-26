@@ -326,4 +326,4 @@ else
     result = programs(state, nil, nil)
 end
 
-export = result
+return result

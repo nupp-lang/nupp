@@ -235,4 +235,4 @@ if state ~= nil then
     end
 end
 
-export = agreed
+return agreed

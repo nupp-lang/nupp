@@ -33,4 +33,4 @@ local function stable(value: unknown, seen: {[unknown]: boolean}?): string
     return "{" .. table.concat(parts, ",") .. "}"
 end
 
-export = stable
+return stable

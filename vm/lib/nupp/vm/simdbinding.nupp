@@ -21,4 +21,4 @@ for _, namespace in ipairs({binding.horizontal, binding.reducer}) do
     end
 end
 
-export = binding
+return binding

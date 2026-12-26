@@ -4,4 +4,4 @@ end
 
 -- Graph profiles before version 8 have no tables to export from, so the
 -- module value is what its requirer reads.
-export = identity(false)
+return identity(false)

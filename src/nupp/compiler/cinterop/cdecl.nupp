@@ -69,4 +69,4 @@ function cdecl.inspect(text: string | {string}, prelude: (string | {string})?): 
     return request("inspect", json.encode({text = text, prelude = prelude}))
 end
 
-export = cdecl
+return cdecl

@@ -161,7 +161,7 @@ export function text(list: {declare.Production}?): string
         lines[#lines + 1] = ("syntaxtree.%s = %s"):format(item.name, item.name)
     end
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "export = syntaxtree"
+    lines[#lines + 1] = "return syntaxtree"
 
     return table.concat(lines, "\n") .. "\n"
 end
@@ -243,7 +243,7 @@ export function fieldsText(list: {declare.Production}?): string
         lines[#lines + 1] = ("syntaxfields.%s = %s"):format(item.name, item.name)
     end
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "export = syntaxfields"
+    lines[#lines + 1] = "return syntaxfields"
 
     return table.concat(lines, "\n") .. "\n"
 end

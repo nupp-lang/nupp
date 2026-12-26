@@ -42,4 +42,4 @@ function bitopsSuite.test(provider: any): (boolean, string?)
     return true
 end
 
-export = bitopsSuite
+return bitopsSuite

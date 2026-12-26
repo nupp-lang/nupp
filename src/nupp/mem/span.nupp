@@ -1165,4 +1165,4 @@ end
 
 rawset(span as table, "__sharedRef", sharedRef)
 
-export = span
+return span

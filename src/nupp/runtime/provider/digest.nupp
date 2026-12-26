@@ -15,4 +15,4 @@ for _, name in ipairs(builtin.names()) do
     algorithms[name] = assert(builtin.lookup(name))
 end
 local provider: contract.Provider = {algorithms = algorithms}
-export = provider
+return provider

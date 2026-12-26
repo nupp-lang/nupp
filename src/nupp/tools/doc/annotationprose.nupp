@@ -299,4 +299,4 @@ declaration or first statement.
 ]====],
 }
 
-export = prose
+return prose

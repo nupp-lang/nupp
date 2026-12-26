@@ -1181,4 +1181,4 @@ local record Globals
     warn: function(message: string, ...: string): nil
 end
 
-export = Globals
+return Globals

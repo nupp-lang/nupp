@@ -15,4 +15,4 @@ local record FilesystemCalls
     query: function(which: integer, source: string): string | integer
 end
 
-export = FilesystemCalls
+return FilesystemCalls

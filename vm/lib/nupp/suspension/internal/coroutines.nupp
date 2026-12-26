@@ -50,4 +50,4 @@ function coroutines.create(body: any, ...: any): thread
     return @unsafe own.release(rawCreate(body, ...))
 end
 
-export = coroutines
+return coroutines

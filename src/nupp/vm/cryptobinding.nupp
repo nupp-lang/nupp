@@ -5,4 +5,4 @@ const binding = require("nupp.runtime.provider.osentropy")
 
 local provider: Provider = binding
 
-export = provider
+return provider

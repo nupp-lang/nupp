@@ -65,4 +65,4 @@ rawset(workers, "__runScheduler", provider.runscheduler)
 rawset(workers, "__defineSendable", provider.definesendable)
 rawset(workers, "__sendable", provider.describesendable)
 
-export = workers
+return workers

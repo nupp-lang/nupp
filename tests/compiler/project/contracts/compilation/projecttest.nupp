@@ -359,7 +359,7 @@ local api = {}
 interface api.Runnable
     run: function(self): integer
 end
-export = api
+return api
 ]],
         [
             "src/example/entry.nupp"
@@ -371,13 +371,13 @@ local record Entry is api.Runnable
         return root.ready and 0 or 1
     end
 end
-export = {commandType = Entry}
+return {commandType = Entry}
 ]],
         [
             "src/example/root.nupp"
         ] = [[
 local entry = require("example.entry")
-export = {commandType = entry.commandType, ready = true}
+return {commandType = entry.commandType, ready = true}
 ]],
     })
     local env = compilerEnv.new(dir, {cache = false})

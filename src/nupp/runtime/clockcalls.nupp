@@ -4,4 +4,4 @@ local record Clock
     walltime: function(): number
 end
 
-export = Clock
+return Clock

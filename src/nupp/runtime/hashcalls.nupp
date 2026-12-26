@@ -8,4 +8,4 @@ local record Hashes
     sha256: function(text: string): string
 end
 
-export = Hashes
+return Hashes

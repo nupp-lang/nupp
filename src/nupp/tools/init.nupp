@@ -13,4 +13,4 @@ The dependency runs one way. A tool may use anything in `nupp.compiler`; no
 holds it to.
 ]]
 
-export = {}
+return {}

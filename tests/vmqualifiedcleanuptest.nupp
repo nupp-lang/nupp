@@ -51,7 +51,7 @@ end
 function resources.run(): nil
     Factory(value = 7):use()
 end
-export = resources
+return resources
 ]]
     local resources: any = program.run(checked(source, name), name, name .. ".nupp")
     resources.run()

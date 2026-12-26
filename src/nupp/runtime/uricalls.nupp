@@ -5,4 +5,4 @@ local record UriCalls
     asciiDomain: function(domain: string): string | integer
 end
 
-export = UriCalls
+return UriCalls

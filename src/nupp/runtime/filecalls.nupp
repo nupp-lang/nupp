@@ -55,4 +55,4 @@ local record filecalls
     unlink: function(parent: integer, name: string, directory: integer): integer
 end
 
-export = filecalls
+return filecalls

@@ -132,7 +132,7 @@ local function tohex(value: number, digits: number?): string
     return upper and text:upper() or text
 end
 
-export = {
+return {
     tobit = tobit,
     band = band,
     bor = bor,

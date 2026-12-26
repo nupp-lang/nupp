@@ -1318,7 +1318,7 @@ function M.checkRefusesAManifestItCannotLoad(): nil
     manifest:write("return {\n")
     manifest:close()
     local file = assert(io.open(dir .. "/m.nupp", "wb"))
-    file:write("export = {}\n")
+    file:write("return {}\n")
     file:close()
     local output, code = captureStatusAt(dir, "check m.nupp")
     assert(code == 1, "a broken manifest fails the check rather than " .. "checking the file standalone: " .. output)

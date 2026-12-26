@@ -47,4 +47,4 @@ local function fileOf(_: any, path: string): any
     return file
 end
 
-export = metatable.set({}, {__index = fileOf})
+return metatable.set({}, {__index = fileOf})

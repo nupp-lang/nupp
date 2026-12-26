@@ -164,4 +164,4 @@ if state ~= nil then
     io.stderr:write("tierup compiled ", tostring(state.compiled), "\n")
 end
 
-export = agreed
+return agreed
