@@ -1528,7 +1528,7 @@ export function install(c: state.Checker): state.ExprHandlers
             and apiidentity.canonical(selectedExport.module) == "simd"
             and selectedExport.member:match("^horizontal%.") ~= nil
         then
-            local vector = argExprs[1] and rawType(argExprs[1].inferredType or c.infer(argExprs[1])) or nil
+            local vector = argExprs[1] and rawType((argExprs[1] as any).inferredType or c.infer(argExprs[1])) or nil
             local nominal: T.Nominal? = nil
             if vector and vector.tag == "nominal" then
                 nominal = vector
