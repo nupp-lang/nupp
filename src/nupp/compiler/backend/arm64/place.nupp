@@ -1,0 +1,52 @@
+-- Puts arm64 code where it runs: calls bound, and far callees through veneers.
+module nupp.compiler.backend.arm64.place
+
+const {type Code} = require("nupp.compiler.backend.backend")
+const arm = require("nupp.compiler.backend.arm64.encode")
+const target = require("nupp.compiler.backend.arm64.target")
+
+-- `bl` reaches 128 MiB either way.
+const BL_RANGE = 1 << 27
+-- A veneer loads the callee's address in four instructions and branches.
+const VENEER_WORDS = 5
+const WORD_BYTES = 4
+
+--- The words of `code` at byte `address`, its calls bound to the bytes
+--- `symbols` gives by name, in the same space as `address`: addresses, or
+--- offsets in one image. A callee out of `bl` range is called through a veneer
+--- after the code, one per callee in the order the calls first need it, and
+--- then `symbols` must hold addresses.
+export function place(code: Code, address: integer, symbols: {[string]: integer}): {integer}
+    local words: {integer} = {}
+    for i, word in ipairs(assert(code.words)) do
+        words[i] = word
+    end
+    local veneers: {[string]: integer} = {}
+    for _, call in ipairs(code.calls) do
+        local name = call.name
+        local callee = assert(symbols[name], "arm64: an unbound callee " .. name)
+        local at = assert(call.word)
+        local site = address + (at - 1) * WORD_BYTES
+        if callee - site < -BL_RANGE or callee - site >= BL_RANGE then
+            local veneer = veneers[name]
+            if veneer == nil then
+                veneer = #words
+                veneers[name] = veneer
+                words[#words + 1] = arm.movz(64, target.SCRATCH, callee & 0xffff, 0)
+                for half = 1, 3 do
+                    words[#words + 1] = arm.movk(64, target.SCRATCH, (callee >> (half * 16)) & 0xffff, half)
+                end
+                words[#words + 1] = arm.br(target.SCRATCH)
+            end
+            callee = address + veneer * WORD_BYTES
+        end
+        words[at] = arm.bl(callee - site)
+    end
+
+    return words
+end
+
+--- The most bytes `place` takes for `code`, which calls `callees` functions.
+export function extent(code: Code, callees: integer): integer
+    return (#assert(code.words) + callees * VENEER_WORDS) * WORD_BYTES
+end

@@ -1,0 +1,378 @@
+-- The generator of the stencil tables (nupp.core.stencils): the variants each
+-- opcode has, the graph and the C of one, the objects clang makes of them, and
+-- the checked-in tables, which the pinned clang makes again where it is
+-- installed.
+local test = require("assert")
+
+-- The generator is internal to the `nupp` namespace, so the suite reaches it
+-- by name when it runs.
+local loader: any = require
+local stencils: any = loader("nupp.core.stencils")
+local elf: any = loader("nupp.core.stencils.elf")
+local format: any = loader("nupp.core.stencils.format")
+local layout: any = loader("nupp.core.stencils.layout")
+local render: any = loader("nupp.core.stencils.render")
+local specialize: any = loader("nupp.core.stencils.specialize")
+local variants: any = loader("nupp.core.stencils.variants")
+local convention: any = loader("nupp.core.stencils.convention")
+local opcodes: any = loader("nupp.core.bytecode.opcodes")
+local handlers: any = loader("nupp.compiler.pe.handlers")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local fs: any = loader("nupp.compiler.fs")
+
+local M = {}
+
+local ROOT = "."
+local FIXTURES = "tests/core/typed/stencils/"
+
+local function read(path: string): string
+    return assert(fs.readFile(path))
+end
+
+local function opcode(name: string): any
+    for _, found in ipairs(opcodes.LIST) do
+        if found.name == name then
+            return found
+        end
+    end
+    error("no opcode " .. name)
+end
+
+local function variant(name: string, wanted: string): any
+    for _, found in ipairs(variants.of(opcode(name))) do
+        if found.name == wanted then
+            return found
+        end
+    end
+    error(name .. " has no variant " .. wanted)
+end
+
+-- What `run` raises.
+local function refusal(run: function(): any): string
+    local ok, problem = pcall(run)
+    assert(not ok, "it is refused")
+
+    return tostring(problem)
+end
+
+-- The runtime whose handlers the stencils are of, built once for the suite.
+local held: any = nil
+
+local function runtime(): any
+    held = held or stencils.runtime(ROOT)
+    return held
+end
+
+local function stencil(name: string, wanted: string): any
+    local op = opcode(name)
+    return specialize.specialize(handlers.dispatched(runtime(), op.constant), op, variant(name, wanted))
+end
+
+function M.everyOpcodeHasAGenericVariantAndAtMostEightMore(): nil
+    for _, op in ipairs(opcodes.LIST) do
+        local found = variants.of(op)
+        test.eq(found[1].name, variants.GENERIC, op.name)
+        assert(#found - 1 <= variants.LIMIT, op.name)
+        local seen: any = {}
+        for _, one in ipairs(found) do
+            assert(not seen[one.name], op.name .. " has " .. one.name .. " twice")
+            seen[one.name] = true
+        end
+    end
+    test.eq(#variants.of(opcode("CALL")), 1, "a call reads the frame")
+    test.eq(#variants.of(opcode("ADD.I64")), 9)
+end
+
+function M.theShippedTablesHaveEveryVariant(): nil
+    local wanted: any = {}
+    for _, op in ipairs(opcodes.LIST) do
+        for _, one in ipairs(variants.of(op)) do
+            wanted[#wanted + 1] = op.name .. " " .. one.name
+        end
+    end
+    for _, machine in ipairs(stencils.MACHINES) do
+        local contents = stencils.shipped(machine)
+        test.eq(contents.machine, machine)
+        test.eq(contents.clang, stencils.pinnedClang(ROOT))
+        test.eq(#contents.stencils, #wanted, machine)
+        for index, found in ipairs(contents.stencils) do
+            test.eq(found.opcode .. " " .. found.variant, wanted[index], machine)
+        end
+        local used: any = {}
+        for _, name in ipairs(convention.ARGUMENTS) do
+            local register = contents.registers[name]
+            assert(register ~= nil and not used[register], machine .. " passes " .. name .. " in its own register")
+            used[register] = true
+        end
+        test.eq(
+            stencils.moduleText(contents),
+            read(stencils.tablePath(machine)):gsub("\r\n", "\n"),
+            machine .. " reads back as written"
+        )
+    end
+end
+
+function M.arithmeticFallsThroughToTheNextStencil(): nil
+    for _, machine in ipairs(stencils.MACHINES) do
+        local contents = stencils.shipped(machine)
+        for _, name in ipairs({"ADD.I64", "SUB.I64", "ADD.F64", "MOV.I", "LT.I64", "JLT.I64", "JLT.F64"}) do
+            for _, one in ipairs(variants.of(opcode(name))) do
+                assert(contents.byName[name .. " " .. one.name].falls, machine .. " " .. name .. " " .. one.name)
+            end
+        end
+        -- Both operands and the result are in registers, so no slot is reached.
+        local add = contents.byName["ADD.I64 r0,r0,r1"]
+        for _, hole in ipairs(add.main.holes) do
+            assert(hole.to:find("SLOT", 1, true) == nil, machine .. " reaches " .. hole.to)
+        end
+        test.eq(#add.cold, 1, "overflow fails out of line")
+    end
+end
+
+function M.theTablesAreOfTheHandlersTheRepositoryHas(): nil
+    local sources = stencils.sources(runtime())
+    local text = stencils.source(sources)
+    for _, machine in ipairs(stencils.MACHINES) do
+        test.eq(
+            stencils.shipped(machine).source,
+            stencils.digest(ROOT, machine, text),
+            machine .. "'s table is stale: run `nupp task stencils`"
+        )
+    end
+    local clang = stencils.findClang(ROOT)
+    if clang == nil then
+        return
+    end
+    for _, machine in ipairs(stencils.MACHINES) do
+        test.eq(
+            stencils.moduleText(stencils.build(ROOT, clang, machine, sources)),
+            read(stencils.tablePath(machine)):gsub("\r\n", "\n"),
+            machine .. "'s table is what the pinned clang makes"
+        )
+    end
+end
+
+function M.aVariantReadsEachOperandWhereItIs(): nil
+    local generic = render.stencil(stencil("ADD.I64", "generic"), "add")
+    test.contains(generic, "NUPP_SLOT_WORD(NUPP_HOLE_SLOT_I_B, 0)")
+    test.contains(generic, "NUPP_SLOT_WORD(NUPP_HOLE_SLOT_I_C, 0)")
+    test.contains(generic, "NUPP_SET_SLOT_WORD(NUPP_HOLE_SLOT_I_A, 0, ")
+    test.contains(generic, "NUPP_HOLE_NEXT(NUPP_STENCIL_ARGS)")
+    local cached = render.stencil(stencil("ADD.I64", "r0,r0,k"), "add")
+    assert(cached:find("NUPP_HOLE_SLOT", 1, true) == nil, cached)
+    test.contains(cached, "NUPP_HOLE_CONSTANT_C")
+    local branch = stencil("JLT.I64", "r0,s")
+    local text = render.stencil(branch, "jump")
+    test.contains(text, "NUPP_HOLE_TARGET(NUPP_STENCIL_ARGS)")
+    test.contains(text, "__builtin_expect")
+    test.eq(next(branch.cold), nil, "a compare cannot fail")
+end
+
+-- A handler graph of one block: the program counter's byte `offset` named by
+-- value 8, or `index` in its place, read as an integer slot.
+local function slotGraph(index: any): any
+    local read = {class = "i", kind = "int64", write = false}
+    return {
+        source = {path = "fixture.nupp"},
+        positions = {{line = 12, column = 5}},
+        native = {abi = "handler", params = {}},
+        exactTypes = {
+            "voidptr",
+            "voidptr",
+            "voidptr",
+            "voidptr",
+            "voidptr",
+            "voidptr",
+            "int64",
+            "int64",
+            "int64",
+            "int64",
+            "voidptr"
+        },
+        blocks = {
+            {
+                id = 1,
+                params = {},
+                op = {
+                    "NativeConstant",
+                    "ProgramLoad",
+                    "NativeLoad",
+                    "FrameSlotRead",
+                    "NativeConstant",
+                    "PointerOffset"
+                },
+                dst = {7, 8, 9, 10, 12, 11},
+                args = {
+                    {"2"},
+                    {1, 7, {kind = "uint8", width = 1}},
+                    {5, 7, {kind = "int64", width = 8}},
+                    {6, 3, index, read},
+                    {"16"},
+                    {1, 12}
+                },
+                pos = {0, 0, 0, 1, 0, 0},
+                term = {kind = "dispatch", args = {11, 2, 3, 4, 5, 6}}
+            }
+        }
+    }
+end
+
+function M.aDynamicValueReachesNoStaticPosition(): nil
+    local op = opcode("NEG.I64")
+    local generic = {name = "generic", locations = {}}
+    local good = specialize.specialize(slotGraph(8), op, generic)
+    test.eq(good.graph.blocks[1].term.to, "NEXT")
+    test.eq(
+        refusal(function(): any
+            return specialize.specialize(slotGraph(9), op, generic)
+        end),
+        "fixture.nupp:12:5: handler of NEG.I64: a slot operand is static, and this one is computed at run time"
+    )
+    local elsewhere = slotGraph(8)
+    elsewhere.blocks[1].args[5] = {"32"}
+    test.contains(
+        refusal(function(): any
+            return specialize.specialize(elsewhere, op, generic)
+        end),
+        "it dispatches neither the next instruction nor its jump's target"
+    )
+end
+
+function M.theRendererRequiresNothingOfGeneratedC(): nil
+    local seen: any = {}
+    local pending: any = {"nupp.core.stencils.render"}
+    while #pending > 0 do
+        local name = table.remove(pending)
+        if not seen[name] then
+            seen[name] = true
+            assert(name:find("^nupp%.compiler%.cemit") == nil, "the renderer reaches " .. name)
+            local path = "src/" .. name:gsub("%.", "/") .. ".nupp"
+            local text = fs.readFile(path) or read((path:gsub("%.nupp$", "/init.nupp")))
+            assert(#parser.parse(text, path).errors == 0, path)
+            for required in text:gmatch("require%(\"([%w_.]+)\"%)") do
+                pending[#pending + 1] = required
+            end
+        end
+    end
+end
+
+function M.anX64ObjectReadsAsCodeAndHoles(): nil
+    local object = elf.parse(read(FIXTURES .. "x64.o"))
+    test.eq(object.machine, "x64")
+    local add = object.byName.add
+    test.eq(#add.holes, 5)
+    test.eq(add.holes[1].to .. " " .. add.holes[1].kind, "NUPP_HOLE_SLOT_I_B abs32")
+    test.eq(add.holes[1].addend, 0)
+    local last = add.holes[#add.holes]
+    test.eq(last.to .. " " .. last.kind .. " " .. last.addend, "add_cold2 rel32 -4")
+    test.eq(object.byName.add_cold2.holes[1].to, "nupp.runtime.core.guestops.fail")
+    local negate = object.byName.negate
+    test.eq(negate.holes[1].to .. " " .. negate.holes[1].addend, "data -4")
+    test.eq(#negate.data, 16)
+    test.eq(negate.data:byte(8), 0x80, "the sign of the first lane")
+    test.eq(layout.falls("x64", negate), true)
+    test.eq(layout.falls("x64", add), false, "its failure is laid out after it")
+    test.eq(layout.falls("x64", object.byName.below), false)
+end
+
+function M.anArm64ObjectReadsAsCodeAndHoles(): nil
+    local object = elf.parse(read(FIXTURES .. "arm64.o"))
+    test.eq(object.machine, "arm64")
+    local add = object.byName.add
+    test.eq(add.holes[1].to .. " " .. add.holes[1].kind, "NUPP_HOLE_SLOT_I_B slot")
+    test.eq(add.holes[#add.holes].to .. " " .. add.holes[#add.holes].kind, "add_cold2 branch26")
+    test.eq(object.byName.add_cold2.holes[1].kind, "branch26")
+    test.eq(layout.falls("arm64", object.byName.negate), true)
+    test.eq(layout.falls("arm64", add), false)
+end
+
+function M.anObjectThatIsNotOfStencilsIsRefused(): nil
+    local bytes = read(FIXTURES .. "x64.o")
+
+    local function parsing(text: string): string
+        return refusal(function(): any
+            return elf.parse(text)
+        end)
+    end
+
+    -- The first relocation of `add`: R_X86_64_32S, and its symbol above it.
+    local at = 0
+    for index = 1, #bytes - 23 do
+        if bytes:sub(index, index + 11) == "\3\0\0\0\0\0\0\0\11\0\0\0" then
+            at = index
+        end
+    end
+    assert(at > 0, "the fixture has the relocation")
+    test.eq(parsing(bytes:sub(1, at + 7) .. "\42" .. bytes:sub(at + 9)), "stencil object: add has relocation type 42")
+    test.contains(parsing("not an object"), "not an ELF file")
+    test.contains(parsing(bytes:sub(1, 200)), "it ends early")
+    test.contains(parsing(bytes:sub(1, 18) .. "\8" .. bytes:sub(20)), "machine 8")
+    test.contains(parsing(bytes:sub(1, 16) .. "\2" .. bytes:sub(18)), "not relocatable")
+end
+
+local function laid(machine: string, lines: any): string
+    local text = "stencil:\n" .. table.concat(lines, "\n") .. "\n.Lfunc_end0:\n"
+    return (layout.lay(machine, text):gsub("^stencil:\n", ""):gsub("\n%.Lfunc_end0:\n$", ""))
+end
+
+function M.theJumpToTheNextStencilIsLaidLast(): nil
+    test.eq(
+        laid("x64", {
+            "\tjs\t.LBB0_2",
+            "\tjmp\tNUPP_HOLE_NEXT",
+            ".LBB0_2:",
+            "\tjmp\tcold"
+        }),
+        "\tjs\tcold\n\tjmp\tNUPP_HOLE_NEXT",
+        "a branch through a jump"
+    )
+    test.eq(
+        laid("x64", {
+            "\tjge\tNUPP_HOLE_NEXT                  # TAILCALL",
+            "\tjmp\tNUPP_HOLE_TARGET                # TAILCALL"
+        }),
+        "\tjl\tNUPP_HOLE_TARGET\n\tjmp\tNUPP_HOLE_NEXT",
+        "a branch inverted"
+    )
+    test.eq(
+        laid("arm64", {
+            "\tcbnz\tx8, .LBB0_2",
+            "\tb\tNUPP_HOLE_TARGET",
+            ".LBB0_2:",
+            "\tb\tNUPP_HOLE_NEXT"
+        }),
+        "\tcbz\tx8, NUPP_HOLE_TARGET\n\tb\tNUPP_HOLE_NEXT",
+        "both"
+    )
+    test.eq(
+        laid("arm64", {
+            "\ttbnz\tx8, #63, .LBB0_2",
+            "\tret",
+            ".LBB0_2:",
+            "\tmov\tx1, x2",
+            "\tb\tNUPP_HOLE_NEXT",
+            ".LBB0_3:",
+            "\tmov\tx3, x4",
+            "\tb\t.LBB0_2",
+        }),
+        "\ttbnz\tx8, #63, .LBB0_2\n\tret\n.LBB0_3:\n\tmov\tx3, x4\n\tb\t.LBB0_2\n.LBB0_2:\n\tmov\tx1, x2\n\tb\tNUPP_HOLE_NEXT",
+        "a block moved"
+    )
+end
+
+function M.aMalformedTableIsRefused(): nil
+    test.contains(
+        refusal(function(): any
+            return format.decode("format 1\nmachine x64\ncode 90\n")
+        end),
+        "stencil table:3: malformed"
+    )
+    test.contains(
+        refusal(function(): any
+            return format.decode("format 2\n")
+        end),
+        "stencil table:1: malformed"
+    )
+end
+
+return M

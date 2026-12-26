@@ -1,0 +1,308 @@
+-- Tier 2's graph builders, generated from the interpreter's handlers
+-- (nupp.build.declarations.builders), and the walk that calls them
+-- (nupp.core.optimize.construct): one builder call for each instruction under
+-- each set of facts, over every function the conformance suite runs.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+-- The compiler's own modules are internal to the `nupp` namespace, so the
+-- suite reaches them by name when it runs.
+local loader: any = require
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local construct: any = loader("nupp.core.optimize.construct")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local declarations: any = loader("nupp.build.declarations")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local flat: any = loader("nupp.compiler.vm.graphflat")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local opcodes: any = loader("nupp.core.bytecode.opcodes")
+local passes: any = loader("nupp.core.optimize.passes")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local route: any = loader("nupp.compiler.pe.route")
+local staged: any = loader("nupp.core.optimize.builder")
+
+local M = {}
+
+-- The schema an executable is issued under (nupp.compiler.vm.coreinspect).
+const VERSION = 8
+
+local generated: {[string]: string} = declarations.generate(declarations.sourcesAt("."))
+local builders: any = nil
+
+-- The generated builders, compiled the first time a case needs them.
+local function built(): any
+    if builders == nil then
+        local bytes, problem = corechunk.compileModule(generated[declarations.BUILDERS_PATH], "builders.nupp")
+        assert(bytes ~= nil, problem)
+        local module, failure = load(bytes, "@builders.nupp", "b")
+        assert(failure == nil, failure)
+        builders = (type(module) == "function" and (module as any)() or module as any).BY_NAME
+    end
+
+    return builders
+end
+
+-- How an opcode of today's interpreter, which no builder covers, goes on.
+local function flowOf(name: string): any
+    local described = bytecode.describe(name)
+    for index, field in ipairs(described.fields) do
+        if field.class == "j" then
+            return {flow = described.flow, jump = index}
+        end
+    end
+
+    return {flow = described.flow}
+end
+
+local function build(code: any, observe: any?): any
+    return construct.build(code, built(), {flowOf = flowOf, observe = observe})
+end
+
+-- Holds the walk over `code` to one builder call for each instruction it
+-- reaches, since nothing here assumes a fact.
+local function requireOneCallEach(code: any): any
+    local result = build(code)
+    local calls = 0
+    for index, blocks in ipairs(result.blocks) do
+        test(#blocks <= 1, "instruction " .. index .. " is built once")
+        if #blocks == 1 and built()[code[index][1]] ~= nil then
+            calls += 1
+        end
+    end
+    test.eq(result.built, calls, "one builder call for each instruction reached")
+    passes.run(result.graph)
+    flatverify.verify(result.graph)
+
+    return result
+end
+
+-- The typed code of each function `source` compiles to.
+local function codeOf(source: string): any
+    local catalog, problem = corechunk.describeModule(
+        source,
+        "builders.nupp",
+        "@builders.nupp",
+        "builders",
+        nil,
+        nil,
+        nil,
+        true
+    )
+    assert(catalog ~= nil, problem)
+    local compiled = program.compile(catalog, route.profile())
+    local codes: {any} = {}
+    for index, fn in ipairs(executable.fromChecked(compiled, VERSION, true, true).functions as {any}) do
+        codes[index] = fn.instructions
+    end
+
+    return codes
+end
+
+-- What the conformance suite runs. Its cases answer for themselves in their
+-- own suites, so one that fails here is passed over.
+local function conformanceRuns(): any
+    return conformance.recording(function(): nil
+        for _, path in ipairs(os.glob("tests/conformance/*/*test.nupp") or {}) do
+            local suite: any = loader((tostring(path):gsub("%.nupp$", ""):gsub("/", ".")))
+            for _, body in pairs(suite) do
+                pcall(body)
+            end
+        end
+    end)
+end
+
+function M.everyHandlerHasABuilder(): nil
+    local missing: {string} = {}
+    for name in pairs(opcodes.BY_NAME) do
+        if built()[name] == nil then
+            missing[#missing + 1] = name
+        end
+    end
+    table.sort(missing)
+    test.eq(table.concat(missing, " "), "")
+end
+
+function M.everyConformanceFunctionBuildsOnceForEachInstruction(): nil
+    local ran = conformanceRuns()
+    local functions, typed = 0, 0
+
+    local function hold(code: any, what: string): nil
+        local ok, problem = pcall(function(): nil
+            local result = requireOneCallEach(code)
+            typed += result.built
+        end)
+        if not ok then
+            error(what .. ": " .. tostring(problem), 0)
+        end
+        functions += 1
+    end
+
+    for _, code in ipairs(ran.codes) do
+        hold(code, "a function given as code")
+    end
+    for _, source in ipairs(ran.programs) do
+        -- A program the compiler refuses is one of the suite's own cases.
+        local compiled, codes = pcall(codeOf, source)
+        for _, code in ipairs(compiled and codes or {}) do
+            hold(code, source)
+        end
+    end
+    test(#ran.codes > 0 and #ran.programs > 0, "the suites run code and programs")
+    test(functions > 50 and typed > 500, ("%d functions, %d builder calls"):format(functions, typed))
+end
+
+-- Sums the integers below the first argument.
+const LOOP = {
+    {"ENTER", 4, 0, 0},
+    {"UNBOX.I", 0, 0},
+    {"KINT", 1, 0},
+    {"KINT", 2, 0},
+    {"JLE.I64", 0, 2, 4},
+    {"ADD.I64", 1, 1, 2},
+    {"KINT", 3, 1},
+    {"ADD.I64", 2, 2, 3},
+    {"JMP", -5},
+    {"BOX.I", 1, 1},
+    {"PANIC", 1}
+}
+
+function M.aLoopOverDynamicDataIsNotUnrolled(): nil
+    local result = requireOneCallEach(LOOP)
+    test.eq(result.built, #LOOP)
+    -- The header is reached from ahead of the loop and from its end.
+    local header = result.blocks[5][1]
+    local ways = 0
+    local g = result.graph
+    for edge = 1, #g.targets do
+        if g.targets[edge] == header then
+            ways += 1
+        end
+    end
+    test.eq(ways, 2)
+end
+
+-- `ways` tests that each go to the last instruction, under a fact of its own.
+local function merging(ways: integer): (any, any)
+    local code: {any} = {{"ENTER", 2, 0, 0}, {"KINT", 0, 1}, {"KINT", 1, 2}}
+    local first = #code + 1
+    for way = 1, ways do
+        code[#code + 1] = {"JLE.I64", 0, 1, ways - way + 1}
+    end
+    code[#code + 1] = {"PANIC", 0}
+    code[#code + 1] = {"BOX.I", 0, 0}
+    code[#code + 1] = {"PANIC", 0}
+
+    local function observe(b: any, index: integer): nil
+        if index >= first and index < first + ways then
+            staged.assume(b, staged.valueSlot(0), "kind " .. index)
+        end
+    end
+
+    return code, observe
+end
+
+function M.aFifthSetOfFactsTakesTheGenericPath(): nil
+    for ways = 2, 7 do
+        local code, observe = merging(ways)
+        local result = build(code, observe)
+        local merged = #code - 1
+        local blocks = #result.blocks[merged]
+        test.eq(blocks, math.min(ways, construct.FACT_SETS + 1), ways .. " sets of facts")
+        local calls = 0
+        for _, at in ipairs(result.blocks) do
+            calls += #at
+        end
+        test.eq(result.built, calls)
+    end
+end
+
+-- What `verify` says of `g`, "" when it holds.
+local function problemWith(g: any): string
+    local ok, problem = pcall(flatverify.verify, g)
+
+    return ok and "" or tostring(problem)
+end
+
+-- Two blocks, the second taking a parameter of `kind` that the first passes
+-- the `uint64` it is given, by way of operation `by` when there is one.
+local function passing(kind: string, by: string?): any
+    local g = flat.new({"uint64"}, "nil")
+    local from, to = flat.block(g), flat.block(g)
+    flat.parameter(g, to, kind)
+    local passed = 1
+    if by ~= nil then
+        passed = g.results[flat.append(g, from, by, kind, 0, 1)]
+    end
+    flat.terminate(g, from, "jump", {}, {to}, 0)
+    flat.carry(g, flat.edgeOf(g, from, 1), passed)
+    flat.terminate(g, to, "return", {}, {}, 0)
+
+    return g
+end
+
+function M.aTypedValueReachesABoxedParameterOnlyBoxed(): nil
+    test.eq(problemWith(passing("uint64")), "")
+    test.eq(problemWith(passing("value", "ValueOf")), "")
+    local unboxed = problemWith(passing("value"))
+    test(unboxed:find("reaches a boxed parameter without ValueOf", 1, true) ~= nil, unboxed)
+    local changed = problemWith(passing("int64"))
+    test(changed:find("uint64 value 1 reaches a int64 parameter", 1, true) ~= nil, changed)
+end
+
+-- The operations of block `at` of `g`, in order.
+local function operationsOf(g: any, at: integer): string
+    local names: {string} = {}
+    local id = g.heads[at]
+    while id ~= 0 do
+        names[#names + 1] = g.operations[id]
+        id = g.nexts[id]
+    end
+
+    return table.concat(names, " ")
+end
+
+function M.aPassInsertsRemovesAndMovesInPlace(): nil
+    local g = flat.new({"uint64"}, "uint64")
+    local first, second = flat.block(g), flat.block(g)
+    local one = flat.append(g, first, "NativeConstant", "uint64", 0, 1)
+    local sum = flat.append(g, first, "IAdd", "uint64", 0, 1, g.results[one])
+    flat.terminate(g, first, "jump", {}, {second}, 0)
+    local last = flat.append(g, second, "INot", "uint64", 0, 1)
+    flat.terminate(g, second, "return", {g.results[last]}, {}, 0)
+    test.eq(problemWith(g), "")
+    flat.insert(g, sum, "INot", "uint64", 0, 1)
+    flat.prepend(g, first, "NativeConstant", "uint64", 0, 2)
+    test.eq(operationsOf(g, first), "NativeConstant NativeConstant INot IAdd")
+    test.eq(problemWith(g), "")
+    flat.remove(g, sum)
+    flat.moveTo(g, one, second)
+    test.eq(operationsOf(g, first), "NativeConstant INot")
+    test.eq(operationsOf(g, second), "INot NativeConstant")
+    test.eq(problemWith(g), "")
+end
+
+function M.parametersGrowAndDropWithTheirArguments(): nil
+    local g = flat.new({"uint64"}, "uint64")
+    local first, second = flat.block(g), flat.block(g)
+    flat.terminate(g, first, "jump", {}, {second}, 0)
+    local edge = flat.edgeOf(g, first, 1)
+    local kept: {integer} = {}
+    -- Two runs that grow at once, so each has to move past the other.
+    local third = flat.block(g)
+    for index = 1, 20 do
+        kept[index] = flat.parameter(g, second, "uint64")
+        flat.parameter(g, third, "uint64")
+        flat.carry(g, edge, 1)
+    end
+    flat.terminate(g, second, "return", {kept[20]}, {}, 0)
+    flat.terminate(g, third, "return", {flat.parameterOf(g, third, 1)}, {}, 0)
+    test.eq(problemWith(g), "")
+    for _ = 1, 19 do
+        flat.dropParameter(g, second, 1)
+        flat.dropCarried(g, edge, 1)
+    end
+    test.eq(flat.parameterOf(g, second, 1), kept[20])
+    test.eq(problemWith(g), "")
+end
+
+return M

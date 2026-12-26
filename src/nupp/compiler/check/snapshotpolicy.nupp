@@ -348,6 +348,10 @@ export function install(c: state.Checker): Ops
     end
 
     function ops.sweep(queries: any)
+        -- What an earlier sweep of this file declared and resolved is not declared
+        -- twice, and a policy another module exports is read again.
+        declared, tokens, declaringCalls, order = {}, {}, {}, {}
+        resolved, placed, visiting, cyclic = {}, {}, {}, {}
         local keys: {string} = {}
         for _, node in ipairs(calls) do
             local nameTok = node.snapshotPolicyExport

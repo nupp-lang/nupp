@@ -19,6 +19,21 @@ local function destroy(entry: any, index: integer): nil
     end
 end
 
+--- The first cleanup failure, with the ones after it.
+local record Failure
+    primary: any
+    suppressed: {any}
+
+    function __tostring(self): string
+        local text = tostring(self.primary)
+        for _, reason in ipairs(self.suppressed) do
+            text = text .. "\ncleanup: " .. tostring(reason)
+        end
+
+        return text
+    end
+end
+
 local function failure(errors: {any}, count: integer): any
     local primary = errors[1]
     local suppressed: {any} = {}
@@ -31,16 +46,7 @@ local function failure(errors: {any}, count: integer): any
         return primary
     end
 
-    return metatable.set({primary = primary, suppressed = suppressed}, {
-        __tostring = function(value: any): string
-            local text = tostring(value.primary)
-            for _, reason in ipairs(value.suppressed) do
-                text = text .. "\ncleanup: " .. tostring(reason)
-            end
-
-            return text
-        end
-    })
+    return Failure(primary = primary, suppressed = suppressed)
 end
 
 export function create(body: any, captured: any): any

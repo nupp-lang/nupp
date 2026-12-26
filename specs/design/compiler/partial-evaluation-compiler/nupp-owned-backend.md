@@ -101,7 +101,7 @@ pointer induction variables and tail masks. The plan was dropped on 2026-10-15
 when its AOT tier was deleted. Its encoder and selection patterns were ported
 to Nupp as E0 and E1 below.
 
-The Nupp port lives in `src/nupp/compiler/s0/`: machine IR, its interpreter
+The Nupp port lives in `src/nupp/compiler/backend/`: machine IR, its interpreter
 oracle, linear scan with an allocation checker, and ARM64 and Win64 x86-64
 selection. The core's guest artifacts use it today. Later iteration on it was
 slow mostly because every edit paid for a long build and compile cycle. The
@@ -391,7 +391,7 @@ compile latency and run time reported against the interpreter and against
 
 - [ ] Write the x86-64 target, encoders with golden data, and selection for
       the operations the compiled tiers use, including its machine-level work.
-      The Win64 leaf and stack selection already in `s0/` (`win64leaf.nupp`,
+      The Win64 leaf and stack selection already in `backend/x64/` (`win64leaf.nupp`,
       `win64stack.nupp`) is the starting point.
 - [ ] Add SysV and Win64 C boundaries, including Win64 shadow space and its
       saved vector registers. Native stack frames exist only at these

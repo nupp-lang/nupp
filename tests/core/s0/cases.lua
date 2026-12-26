@@ -1,4 +1,4 @@
--- The cases run.lua selects and runs: IR text (nupp.compiler.s0.reader),
+-- The cases run.lua selects and runs: IR text (nupp.compiler.backend.reader),
 -- runs of integer arguments with the result each must give, and what the
 -- selected code must or must not contain. `inspect` is run.lua's.
 return function(inspect)

@@ -1,6 +1,6 @@
 -- Emit x64 callers that exercise native register, stack and C call boundaries.
-local reader = require("nupp.compiler.s0.reader")
-local selector = require("nupp.compiler.s0.win64stack")
+local reader = require("nupp.compiler.backend.reader")
+local selector = require("nupp.compiler.backend.x64.win64stack")
 local destination = assert(arg[1], "output assembly required")
 local systemV = arg[2] == "sysv"
 assert(systemV or arg[2] == "win64", "expected sysv or win64")

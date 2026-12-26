@@ -6,7 +6,8 @@ module nupp.core.x64publication
 local guestbuild = require("nupp.core.guestbuild")
 
 local graphstage = require("nupp.compiler.pe.graphstage")
-local x64 = require("nupp.compiler.s0.x64")
+local x64 = require("nupp.compiler.backend.x64.encode")
+local x64code = require("nupp.compiler.backend.x64.code")
 local tierup = require("nupp.compiler.pe.tierup")
 local layout = require("nupp.compiler.targetlayout")
 
@@ -171,7 +172,7 @@ local bound: {[string]: integer} = {}
 for name, offset in pairs(symbols) do
     bound[name] = (runtime as integer) + offset
 end
-local expected = graphstage.placeX64(made.code, address as integer, bound)
+local expected = x64code.place(made.code, address as integer, bound)
 for index, word in ipairs(codeWords(expected)) do
     local offset = ((index - 1) * 8) as uint64
     assert(nupp_core_code(LOAD, address + offset, 0ULL) == word as uint64, "published bytes differ")

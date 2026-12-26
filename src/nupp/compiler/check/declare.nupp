@@ -1161,6 +1161,26 @@ export function install(
                     end
                 end
             end
+            -- A contract the prelude gives an interface as an operator is no member
+            -- of it, so `Set`'s `__contains` and `__pairs` are compared here.
+            for name, inherited in pairs(super.metamethods or {}) do
+                local state = localMembers[name]
+                local have = state and state.method and n.byname[name]
+                local want = substType(inherited, selfMap)
+                if have
+                    and not (super.byname or {})[name]
+                    and not relations.memberIsA(have, withoutYieldGuarantee(want))
+                then
+                    conflict(
+                        name,
+                        state.at,
+                        (
+                            "%s declares %q as %s, which does not satisfy %s's %s"
+                        ):format(n.name, name, T.tostring(have), superName, T.tostring(want)),
+                        "give the member a type that fits the contract, or drop `is " .. superName .. "`"
+                    )
+                end
+            end
             for name in pairs(super.writeByname or {}) do
                 local state = localMembers[name]
                 if state and not state.method and not defaults[name] and not n.writeByname[name] then
@@ -2283,6 +2303,12 @@ export function install(
                 if F.InlineMethod.is(view, e) then
                     local receiver = hasReceiver(view, F.InlineMethod.body(view, e), stat.declKind)
                     e.inlineStatic = not receiver
+                    F.InlineMethod.body(view, e).publishedBy = c.visibilityOf(stat) == "module"
+                    for _, application in ipairs(F.InlineMethod.annotations(view, e) or {}) do
+                        if F.AnnotationApply.name(view, application).text == "unsafe" then
+                            (F.InlineMethod.body(view, e) as any).declaredUnsafe = true
+                        end
+                    end
                     local signature = c.signatureOf(F.InlineMethod.body(view, e), receiver and n or nil)
                     local name = F.InlineMethod.name(view, e).text
                     local groups = receiver and inlineSignatures or staticSignatures

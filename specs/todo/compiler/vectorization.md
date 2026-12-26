@@ -25,7 +25,7 @@ for `guest-aot`.
 
 For `graph-vectorize`, the vector operations, their `graph.verify`
 rules in `vm/graphnative.nupp` and their NEON selection in
-`s0/select.nupp` exist, covered by `nativegraphcontracttest`,
+`backend/arm64/` exist, covered by `nativegraphcontracttest`,
 `s0selectiontest` and `s0arm64test`. The pass is `pe/vectorize.nupp`,
 covered by `pevectorizetest`, and `test_sums_of_an_array_are_vectorized`
 runs the `wsum` programs with the pass on and off; the table under

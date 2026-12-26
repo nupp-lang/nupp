@@ -718,6 +718,7 @@ for _, tree in ipairs({
     "src/nupp/gamepad",
     "src/nupp/gpu",
     "src/nupp/host",
+    "src/nupp/internal",
     "src/nupp/io",
     "src/nupp/mem",
     "src/nupp/serde",
@@ -848,6 +849,10 @@ return {
         proofs = {
             description = "Run all CBMC proofs or the named proofs",
             argv = {"sh", "bin/nupp", "run", "native/proofs/proofs.nupp"},
+        },
+        stencils = {
+            description = "Compile the typed handlers into the stencil tables with the pinned clang",
+            argv = {"sh", "bin/nupp", "run", "src/nupp/core/stencils/main.nupp"},
         },
         [
             "syntax-tree"
