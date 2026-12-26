@@ -148,7 +148,14 @@ at an exit, a safepoint or a call that reads it.
 ### Speculation and recovery
 
 `assume(value, profile)` returns its value in tiers 0 and 1 and records what
-it saw in the site's profile, which the frame layout table names. In tier 2 it
+it saw in the site's profile, which the frame layout table names. A handler
+spells it `ops.assume(ctx, frame, pc, fact)`, and its family declares the operand
+the site is of as `profile`. `CALLF` and `CALLI` have the first two, whose fact
+is the function called. The profile hangs from the function's window plan, which
+is its frame layout table at run time, and is made when something is first
+recorded (`src/nupp/runtime/core/profiles.nupp`). The handlers that find
+stitched code count entries and back edges, so a program that records nothing
+runs the interpreter as it was. In tier 2 it
 emits a guard against the profile's answer, and the continuation treats the
 value as static. A guard carries its frame state: the bytecode position, and
 for each live slot the graph value that holds it, through every inlined frame.

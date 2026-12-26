@@ -34,6 +34,11 @@ wherever the frame holds every slot.
 One function is stitched at a time. What the stitcher itself calls meanwhile
 is interpreted, unless it has code already.
 
+While a program records profiles (nupp.runtime.core.profiles), the same three
+handlers count its entries and back edges, with or without a stitcher. An
+instruction that runs again after the stitcher's call is counted once, when it
+goes on.
+
 A breakpoint is an instruction the program asks to stop before. While there
 is one, the dispatch table sends every opcode to a handler that looks its
 instruction up, and that calls the program's stopper as the stitcher is
@@ -59,6 +64,7 @@ const guestscope = require("nupp.runtime.core.guestscope")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const ints = require("nupp.runtime.core.coreintegers")
 const layouts = require("nupp.runtime.core.librarylayouts")
+const profiles = require("nupp.runtime.core.profiles")
 const reload = require("nupp.runtime.core.guestreload")
 const threads = require("nupp.runtime.core.threads")
 
@@ -283,10 +289,8 @@ local function returned(services: voidptr, frame: voidptr, pc: voidptr): boolean
         and field(services, native.fieldOffset<guestscope.Services>("stitchpc")) == native.address(pc)
 end
 
---- The first instruction of the typed function `frame` runs, at `pc`: the
---- address of its code, STARTED when the stitcher is to make it first,
---- INTERPRET or FAILED.
-export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+-- What `enter` answers.
+local function entering(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local state = stateOf(services, frame)
     if state == 0ULL then
@@ -304,6 +308,18 @@ export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     end
 
     return stitch(ctx, services, frame, pc, functionOf(frame))
+end
+
+--- The first instruction of the typed function `frame` runs, at `pc`: the
+--- address of its code, STARTED when the stitcher is to make it first,
+--- INTERPRET or FAILED.
+export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local answer = entering(ctx, frame, pc)
+    if answer ~= STARTED and answer ~= FAILED then
+        profiles.entered(ctx, functionOf(frame))
+    end
+
+    return answer
 end
 
 -- The opcode of the instruction at `pc`.
@@ -347,12 +363,10 @@ local function busy(ctx: voidptr): boolean
         or not finalizers.idle(ctx)
 end
 
---- The instruction at `pc` in `frame`, a jump that goes back when it is taken:
---- the address of its loop header's code, or as `enter` answers.
-export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
-    local header = headerFrom(frame, pc)
+-- What `backEdge` answers for a jump to `header`.
+local function goingBack(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint64): uint64
     local first = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("code")))
-    if header == 0ULL or opcodeAt(first) ~= opcodes.TYPED_ENTER or busy(ctx) then
+    if opcodeAt(first) ~= opcodes.TYPED_ENTER or busy(ctx) then
         return INTERPRET
     end
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
@@ -379,6 +393,21 @@ export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     end
 
     return stitch(ctx, services, frame, pc, functionOf(frame))
+end
+
+--- The instruction at `pc` in `frame`, a jump that goes back when it is taken:
+--- the address of its loop header's code, or as `enter` answers.
+export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local header = headerFrom(frame, pc)
+    if header == 0ULL then
+        return INTERPRET
+    end
+    local answer = goingBack(ctx, frame, pc, header)
+    if answer ~= STARTED and answer ~= FAILED then
+        profiles.looped(ctx, frame, native.pointer(header))
+    end
+
+    return answer
 end
 
 -- The word at `index` in the breakpoints, each an instruction's address.
@@ -433,7 +462,7 @@ end
 --- INTERPRETER and more for the interpreter's own.
 export function site(ctx: voidptr, opcode: uint64): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    if field(services, native.fieldOffset<guestscope.Services>("stitched")) ~= 0ULL then
+    if field(services, native.fieldOffset<guestscope.Services>("stitched")) ~= 0ULL or profiles.active(ctx) then
         if opcode == opcodes.TYPED_ENTER then
             return FIRST_INSTRUCTION
         elseif opcode == opcodes.JMP or opcode == opcodes.JMP_IF or opcode == opcodes.JMP_IF_NOT then
@@ -489,6 +518,7 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         return FAILED
     end
     access.refresh(s, native.pointer(child), ctx)
+    profiles.entered(ctx, functionOf(native.pointer(child)))
 
     return STARTED
 end
@@ -513,11 +543,21 @@ export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
                 return INTERPRET
             end
 
-            return codeAt(frame, native.pointer(header), held)
+            local next = codeAt(frame, native.pointer(header), held)
+            if next ~= INTERPRET then
+                profiles.looped(ctx, frame, native.pointer(header))
+            end
+
+            return next
         end
     end
+    local next = codeAt(frame, pc, held)
+    -- The interpreter's handler counts an entry it is left to.
+    if next ~= INTERPRET and opcodeAt(pc) == opcodes.TYPED_ENTER then
+        profiles.entered(ctx, functionOf(frame))
+    end
 
-    return codeAt(frame, pc, held)
+    return next
 end
 
 -- Has the entry's dispatch table send opcode `opcode` to `handler`.
@@ -619,19 +659,52 @@ local function infoOf(c: voidptr, id: uint64): voidptr
     )
 end
 
+-- The function of closure `fn` as it is now, plus one, or 0 when it is none of
+-- the catalog's.
+local function functionNamed(ctx: voidptr, fn: uint64): uint64
+    local target = guestops.heapTarget(fn)
+    local c = native.loadPointer(ctx, context.CATALOG)
+    if target == 0ULL or target > native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+        return 0ULL
+    end
+
+    return reload.body(c, target - 1ULL) + 1ULL
+end
+
+-- Records what functions do from now on, or stops: whether this runtime can.
+local function profile(ctx: voidptr, on: boolean): boolean
+    if on and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE)) then
+        return false
+    end
+    profiles.begin(ctx, on)
+    redirect(ctx)
+
+    return true
+end
+
+-- Word `index` of the profile of closure `fn`'s function, or nil past its end or
+-- when nothing was recorded of it.
+local function profiled(ctx: voidptr, fn: uint64, index: uint64): uint64
+    local id = functionNamed(ctx, fn)
+    if id == 0ULL or not profiles.holds(ctx, id - 1ULL, index) then
+        return values.NIL
+    end
+
+    return ints.make(guestvalues.guestheap(ctx), profiles.word(ctx, id - 1ULL, index))
+end
+
 -- Sets a breakpoint on instruction `index`, from zero, of closure `fn`, or
 -- clears it: the instruction's address, or nil when there is no such
 -- instruction or no room.
 local function mark(ctx: voidptr, fn: uint64, index: uint64, set: boolean): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local base = field(services, native.fieldOffset<guestscope.Services>("breakpoints"))
-    local target = guestops.heapTarget(fn)
-    local c = native.loadPointer(ctx, context.CATALOG)
-    if base == 0ULL or target == 0ULL or target > native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
+    local id = functionNamed(ctx, fn)
+    if base == 0ULL or id == 0ULL then
         return values.NIL
     end
-    local actual = reload.body(c, target - 1ULL)
-    local info = infoOf(c, actual)
+    local actual = id - 1ULL
+    local info = infoOf(native.loadPointer(ctx, context.CATALOG), actual)
     if index >= native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount")) then
         return values.NIL
     end
@@ -743,6 +816,16 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: u
     end
     if operation == layouts.STITCH_BREAKPOINT then
         return mark(ctx, a, number(b), c == values.TRUE)
+    end
+    if operation == layouts.STITCH_PROFILE then
+        if profile(ctx, a == values.TRUE) then
+            return values.TRUE
+        end
+
+        return values.FALSE
+    end
+    if operation == layouts.STITCH_PROFILED then
+        return profiled(ctx, a, number(b))
     end
 
     return request(ctx, number(a))

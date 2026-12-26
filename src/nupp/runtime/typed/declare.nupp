@@ -56,6 +56,10 @@ export type Family = {
     --- the generator of a compiler built before typed calls still reads.
     target: string?,
 
+    --- The operand field whose value a profile is kept of at each
+    --- instruction, which is what its handler gives `ops.assume` a fact of.
+    profile: string?,
+
     --- The kind of constant pool entry its `k` operand names, which a call's
     --- role fixes and any other family with a `k` operand states.
     pool: string?

@@ -287,6 +287,10 @@ export struct Services
     breakpointbytes: uint64
     breakpointcount: uint64
     stopping: uint64
+    -- 1 while what functions do is recorded (`profiles`), and the newest of the
+    -- mappings that holds what was, which close unmaps, or 0.
+    profiling: uint64
+    profiles: uint64
 end
 
 --- Services.jit before tier-up asks the bridge for the JIT, and once it
@@ -408,6 +412,8 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("breakpointbytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("breakpointcount"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("stopping"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("profiling"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("profiles"), 0ULL)
 
     return native.address(services)
 end
@@ -644,6 +650,26 @@ local function unmapEntry(services: voidptr, field: int64): nil
     end
 end
 
+--- The start of each mapping profiles are kept in (`profiles`): the one before
+--- it, or 0, its bytes and how many of them are taken.
+export struct ProfileMapping
+    previous: uint64
+    bytes: uint64
+    taken: uint64
+end
+
+-- Unmaps what was recorded of the program's functions.
+local function releaseProfiles(services: voidptr): nil
+    local newest = native.load64(services, native.fieldOffset<Services>("profiles"))
+    while newest ~= 0ULL do
+        local mapping = native.pointer(newest)
+        newest = native.load64(mapping, native.fieldOffset<ProfileMapping>("previous"))
+        os.unmapPages(mapping, native.load64(mapping, native.fieldOffset<ProfileMapping>("bytes")))
+    end
+    native.store64(services, native.fieldOffset<Services>("profiles"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("profiling"), 0ULL)
+end
+
 -- Unmaps the chunks the initializers' frame stacks grew into past the pool and
 -- their data stacks, and the coroutines' first chunks kept for reuse.
 local function releaseStacks(services: voidptr): nil
@@ -744,6 +770,7 @@ export function close(services: voidptr): nil
         unmapEntry(services, native.fieldOffset<Services>("stitched"))
     end
     unmapEntry(services, native.fieldOffset<Services>("breakpoints"))
+    releaseProfiles(services)
     unmapEntry(services, native.fieldOffset<Services>("calls"))
     unmapEntry(services, native.fieldOffset<Services>("fields"))
     unmapEntry(services, native.fieldOffset<Services>("constants"))

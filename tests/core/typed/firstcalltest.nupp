@@ -12,6 +12,8 @@ local legacy: any = loader("tests.helpers.legacymetatables")
 local perf: any = loader("nupp.core.stitch.perf")
 local service: any = loader("nupp.core.stitch.service")
 
+local conformance: any = loader("tests.helpers.conformance")
+
 const JIT = "NUPP_CORE_JIT"
 const PERF = "NUPP_CORE_PERF"
 
@@ -514,6 +516,105 @@ function M.withoutTheVariableTheInterpreterRunsEverything(): nil
     test.eq(service.start(), false, "nothing is installed")
     test.eq(run("local function one(): integer return 1 end\nreturn one()"), 1)
     test.eq(service.report().stitched, before, "and nothing is stitched")
+end
+
+-- Calls its argument, a function, three times: a loop headed by instruction 4
+-- around the call at 6.
+const CALLS_THRICE: {
+    {any}
+} = {
+    {"ENTER", 3, 0, 0, 0, 0},
+    {"KINT", 0, 0},
+    {"KINT", 1, 3},
+    {"KINT", 2, 1},
+    {"MOV.V", 2, 1},
+    {"BOX.I", 3, 0},
+    {"CALLF", 2, 1, 1},
+    {"ADD.I64", 0, 0, 2},
+    {"JLE.I64", 1, 0, 1},
+    {"JMP", -6},
+    {"Ret", 3}
+}
+
+-- Calls it with one function twice and another once, then reads its profile, and
+-- calls it again once nothing is recorded.
+const PROFILED = [[
+const calls = require("nupp.runtime.stitchcalls")
+local function same(n: any): any
+    return n
+end
+local function negated(n: any): any
+    return -(n as integer)
+end
+if not calls.profile(true) then
+    return nil
+end
+local answers: {any} = {body(same), body(same)}
+local function read(fn: any): {any}
+    local words: {any} = {}
+    while true do
+        local word = calls.profiled(fn, #words)
+        if word == nil then
+            return words
+        end
+        words[#words + 1] = word
+    end
+end
+local once = read(body)
+answers[3] = body(negated)
+calls.profile(false)
+answers[4] = body(same)
+return {answers = answers, once = once, words = read(body)}
+]]
+
+-- What the program above recorded, checked. Nil when this runtime records nothing.
+local function profiled(): any
+    allow("1")
+    local ok, answer = pcall(conformance.runCode, CALLS_THRICE, PROFILED)
+    allow("0")
+    if not ok then
+        error(answer, 0)
+    end
+    if answer == nil then
+        return nil
+    end
+    test.eq(table.concat(answer.answers, " "), "2 2 -2 2")
+
+    -- Three entries, one loop and one site; the loop goes back twice a call; the
+    -- site saw the second function three times, the first six before.
+    local words = answer.words
+    test.eq(#words, 9)
+    test.eq(table.concat(words, " ", 1, 6), "3 1 1 4 6 6")
+    test.eq(table.concat(words, " ", 8, 9), "3 2")
+    local once = answer.once
+    test.eq(table.concat(once, " ", 1, 6), "2 1 1 4 4 6")
+    test.eq(table.concat(once, " ", 8, 9), "6 1")
+    test(once[7] ~= 0 and once[7] ~= words[7], "both functions gave the site one answer")
+
+    return answer
+end
+
+function M.theInterpreterRecordsWhatFunctionsDo(): nil
+    if not runtimeRunsTyped() or profiled() == nil then
+        test.suite.skip("this runtime records no profiles")
+    end
+end
+
+function M.stitchedCodeRecordsWhatTheInterpreterDoes(): nil
+    allow("1")
+    if not runtimeRunsTyped() or not service.start() then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local before = service.report().stitched as integer
+    local ok, problem = pcall(profiled)
+    service.stop()
+    allow("0")
+    if not ok then
+        error(problem, 0)
+    end
+    assert(service.report().stitched as integer > before, table.concat(service.report().refused, "; "))
 end
 
 if not runtimeRunsTyped() then

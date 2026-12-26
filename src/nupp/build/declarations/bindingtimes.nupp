@@ -20,6 +20,9 @@ export type Rules = {
     --- Whether the handler's family may allocate.
     allocates: boolean,
 
+    --- Whether the handler's family has a profile site, and so may assume.
+    profiled: boolean,
+
     --- Each function's parameters declared `Static<T>`, by position.
     statics: {[string]: {[integer]: boolean}},
 
@@ -272,7 +275,7 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
                 if callee == "step" or reached then
                     refuse(path, name, node, "no handler calls another handler or the step function")
                 end
-                if moduleName == "native" and field == "assume" then
+                if field == "assume" and (moduleName == "native" or moduleName == "ops" and not rules.profiled) then
                     refuse(path, name, node, "`assume` applies only to an operand with a profile site")
                 end
                 if not rules.allocates and (moduleName == HEAP_MODULE or ALLOCATING[callee]) then

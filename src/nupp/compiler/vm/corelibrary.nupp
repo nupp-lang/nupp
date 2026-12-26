@@ -910,7 +910,8 @@ local grouprows: {Group} = {
     {
         -- The first compiled tier's: the function that stitches another, and
         -- what it asks of the one it was called for (nupp.core.stitch.service),
-        -- then the function called at a breakpoint, and setting one.
+        -- then the function called at a breakpoint, and setting one, then
+        -- recording what functions do, and reading what was recorded.
         name = "STITCH",
         call = "HOST_FILES",
         modules = {"stitchcalls"},
@@ -918,7 +919,9 @@ local grouprows: {Group} = {
             {name = "STITCH_INSTALL", library = "stitchcalls.install", operation = 71, arguments = 1},
             {name = "STITCH_REQUEST", library = "stitchcalls.request", operation = 72, arguments = 1},
             {name = "STITCH_STOPPER", library = "stitchcalls.stopper", operation = 73, arguments = 1},
-            {name = "STITCH_BREAKPOINT", library = "stitchcalls.breakpoint", operation = 74, arguments = 3}
+            {name = "STITCH_BREAKPOINT", library = "stitchcalls.breakpoint", operation = 74, arguments = 3},
+            {name = "STITCH_PROFILE", library = "stitchcalls.profile", operation = 75, arguments = 1},
+            {name = "STITCH_PROFILED", library = "stitchcalls.profiled", operation = 76, arguments = 2}
         }
     },
     {

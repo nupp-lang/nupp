@@ -43,6 +43,8 @@ export struct WindowPlan
     vectors: uint64
     objects: uint64
     spills: uint64
+    -- What was recorded of the function (`profiles`), or 0 for nothing yet.
+    profile: uint64
 end
 
 export struct Frame

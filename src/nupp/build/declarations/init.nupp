@@ -132,7 +132,10 @@ export type Opcode = {
     allocates: boolean,
     suspends: boolean,
     role: string,
-    pool: string
+    pool: string,
+
+    --- The operand field a profile is kept of, for an opcode with a site.
+    profile: string?
 }
 
 local function fail(message: string): never
@@ -295,6 +298,14 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                     )
                 end
             end
+            local profiled = fields.profile
+            if profiled ~= nil and not tostring((fields.operands or {})[profiled]):match("^[ifvt]$") then
+                fail(
+                    (
+                        "%s:%d: %s keeps a profile of operand %s, which is no register it reads"
+                    ):format(family.path, declaration.line, tostring(fields.name), tostring(profiled))
+                )
+            end
             for _, name in ipairs(expand(fields)) do
                 if byName[name] ~= nil then
                     fail(("%s:%d: %s is declared twice"):format(family.path, declaration.line, name))
@@ -340,7 +351,8 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                     allocates = fields.allocates == true,
                     suspends = fields.suspends == true,
                     role = role,
-                    pool = poolKind
+                    pool = poolKind,
+                    profile = profiled
                 }
             end
         end
@@ -657,7 +669,10 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
         "    allocates: boolean,",
         "    suspends: boolean,",
         "    role: string,",
-        "    pool: string",
+        "    pool: string,",
+        "",
+        "    --- The operand field a profile is kept of, for one with a site.",
+        "    profile: string?",
         "}",
         "",
         "--- The image format version the numbering belongs to.",
@@ -678,7 +693,7 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
         out[
             #out + 1
         ] = (
-            "    {name = %q, constant = %q, number = %d, extended = %s, flow = %q, fields = {%s}, allocates = %s, suspends = %s, role = %q, pool = %q}%s"
+            "    {name = %q, constant = %q, number = %d, extended = %s, flow = %q, fields = {%s}, allocates = %s, suspends = %s, role = %q, pool = %q%s}%s"
         ):format(
             opcode.name,
             constantName(opcode.name),
@@ -690,6 +705,7 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
             tostring(opcode.suspends),
             opcode.role,
             opcode.pool,
+            opcode.profile ~= nil and (", profile = %q"):format(opcode.profile as string) or "",
             index < #all and "," or ""
         )
     end
@@ -759,6 +775,7 @@ local function checkBindingTimes(declared: {Family}, all: {Opcode}): nil
             end
             bindingtimes.check(family.path, opcode.handler, handler.node, {
                 allocates = opcode.allocates,
+                profiled = opcode.profile ~= nil,
                 statics = statics,
                 handlers = others,
                 families = familyNames,

@@ -18,6 +18,7 @@ const report = require("nupp.runtime.core.guestreport")
 const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const reload = require("nupp.runtime.core.guestreload")
+const profiles = require("nupp.runtime.core.profiles")
 const sites = require("nupp.runtime.vm.allocationsites")
 
 export const INVALID: uint64 = 4ULL
@@ -315,6 +316,14 @@ export function heapTarget(callee: uint64): uint64
     local first = native.load64(native.pointer(native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))), 0)
 
     return (first & values.PAYLOAD) + 1ULL
+end
+
+--- A handler's guess about `value`, a fact of the operand its family declares a
+--- profile site for: answers it and records it at the site of the instruction at
+--- `pc`. Tier 2 builds a guard on the site's answer instead, and what follows
+--- takes it for a constant.
+export function assume(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64): uint64
+    return profiles.assume(ctx, frame, pc, value)
 end
 
 -- 1 when a v7 or later callee is not a closure: calling it is a guest

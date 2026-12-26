@@ -71,7 +71,8 @@ export const CALLF = declare.family({
     operands = {a = "v", b = "n", c = "n"},
     allocates = true,
     suspends = false,
-    role = "callf"
+    role = "callf",
+    profile = "a"
 })
 
 --- A call of the interface method in method table slot `d`.
@@ -80,7 +81,8 @@ export const CALLI = declare.family({
     operands = {a = "v", b = "n", c = "n", d = "n"},
     allocates = true,
     suspends = false,
-    role = "callf"
+    role = "callf",
+    profile = "a"
 })
 
 --- A call of C through C signature `d`.
@@ -186,6 +188,7 @@ export function callf(
     ctx: voidptr,
     frame: voidptr
 ): uint64
+    local _ = ops.assume(ctx, frame, pc, ops.heapTarget(slots.readValue(frame, regs, fieldA(pc))))
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
@@ -219,6 +222,7 @@ export function calli(
     ctx: voidptr,
     frame: voidptr
 ): uint64
+    local _ = ops.assume(ctx, frame, pc, ops.heapTarget(slots.readValue(frame, regs, fieldA(pc))))
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end

@@ -22,6 +22,8 @@ export const TYPED: uint64 = 16384ULL
 export const INTEGER_REGISTERS: uint64 = 16ULL
 export const FLOAT_REGISTERS: uint64 = 24ULL
 export const VECTOR_REGISTERS: uint64 = 32ULL
+-- A typed opcode with a profile site (nupp.runtime.core.profiles).
+export const PROFILED: uint64 = 32768ULL
 -- The kind of typed pool entry a typed opcode's signed word names, by its
 -- code from this bit; 0 for none.
 export const POOL_SHIFT: uint64 = 40ULL
@@ -240,9 +242,9 @@ export function shape(op: uint64): uint64
     elseif op == 62ULL then -- TYPED_CALLIMPORT
         return 0x50000007002ULL
     elseif op == 63ULL then -- TYPED_CALLF
-        return 0x7002ULL
+        return 0xF002ULL
     elseif op == 64ULL then -- TYPED_CALLI
-        return 0x7002ULL
+        return 0xF002ULL
     elseif op == 65ULL then -- TYPED_CALLC
         return 0x60000007002ULL
     elseif op == 66ULL then -- TYPED_PANIC
