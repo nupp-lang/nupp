@@ -803,17 +803,24 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- typed copies would hide, so it stays untyped.
     if typedValues and (lands or checks) then
         typedClass, intReg, floatReg, intCount, floatCount, typedValues = {}, {}, {}, 0, 0, false
-        typedPlan = typedrecords.Plan(count = 0, at = {})
+        typedPlan = typedrecords.none()
     end
     -- A frame array's table is a table, whatever else might build it.
     for _, held in ipairs({array, stacked}) do
         if held ~= nil then
             local claimed = typedPlan.at[held.block]
             if claimed ~= nil and claimed[held.start] ~= nil then
-                typedPlan = typedrecords.Plan(count = 0, at = {})
+                typedPlan = typedrecords.none()
             end
         end
     end
+    -- Each region a loop closes every pass (nupp.compiler.vm.loopregions) keeps
+    -- its start in an integer register of its own.
+    if intCount + typedPlan.regions.count >= bytecode.REGISTER_CAPACITY then
+        typedrecords.collect(typedPlan)
+    end
+    local regionStarts: integer = intCount
+    intCount += typedPlan.regions.count
     -- A function with a typed entry keeps its value parameters where typed
     -- calls pass them, from slot 1; the slots of the typed ones follow.
     local entries: {[integer]: TypedEntry} = typing and typing.entries or {}
@@ -1116,7 +1123,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- parameters. Value slots are copied in parallel first; then typed
     -- arguments are boxed into tagged parameters, each typed class is copied
     -- in parallel, results are unboxed into typed parameters, and last a
-    -- parameter typed by its checked kind unboxes what came in tagged.
+    -- parameter typed by its checked kind unboxes what came in tagged. An edge
+    -- into a loop that keeps typed objects opens its region, and one back to its
+    -- header closes it.
     local function edgeMoves(edge: any, results: integer, resultClass: string?): {{any}}
         local params = g.blocks[edge.target].params
         local destinations, sources = {}, {}
@@ -1190,6 +1199,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
         for _, instruction in ipairs(late) do
             out[#out + 1] = instruction
+        end
+        local crossing = typedPlan.regions.edges[edge]
+        if crossing ~= nil then
+            out[#out + 1] = {crossing.opens and "REGION.OPEN" or "REGION.CLOSE", regionStarts + crossing.region}
         end
 
         return out

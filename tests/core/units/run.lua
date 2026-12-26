@@ -482,7 +482,8 @@ UNITS[#UNITS + 1] = {
         {"typedstorageunits", "regions", 2},
         {"typedstorageunits", "pages", 2},
         {"typedstorageunits", "growth", 2},
-        {"typedstorageunits", "storeInRegion", 1}
+        {"typedstorageunits", "storeInRegion", 1},
+        {"typedstorageunits", "arrayInRegion", 1}
     },
     cases = function()
         return {
@@ -498,7 +499,9 @@ UNITS[#UNITS + 1] = {
             -- An array that outgrows pages, and one collected at every step.
             {"growth", {20000, 0}, 0},
             {"growth", {3000, 1}, 0},
-            {"storeInRegion", {1000}, 0}
+            {"storeInRegion", {1000}, 0},
+            {"arrayInRegion", {1}, 0},
+            {"arrayInRegion", {250}, 0}
         }
     end
 }

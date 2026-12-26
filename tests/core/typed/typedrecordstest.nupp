@@ -152,6 +152,75 @@ function M.anObjectAnEdgeCarriesIsFollowed(): nil
     test.eq(typedrecords.plan(g, {[2] = counter("frame")}, IMMEDIATES).count, 0)
 end
 
+-- A function that enters a loop from block 1, builds a Counter in value 2 in each
+-- pass of block 2 and goes round again from block 3, or leaves for block 4. The
+-- header takes `params`, which both ways in pass `entering` and `round`.
+local function looping(params: {integer}, entering: {integer}, round: {integer}): any
+    local g = building({kind = "branch", value = 1, edges = {{target = 3, args = {}}, {target = 4, args = {}}}})
+    local body = g.blocks[1]
+    body.id, body.params = 2, params
+    g.blocks = {
+        block(1, {}, {}, {
+            kind = "jump",
+            edges = {{target = 2, args = entering}}
+        }),
+        body,
+        block(3, {}, {}, {
+            kind = "jump",
+            edges = {{target = 2, args = round}}
+        }),
+        block(4, {}, {}, {kind = "return", values = {1}, edges = {}})
+    }
+
+    return g
+end
+
+function M.anObjectBuiltInALoopGoesInItsRegion(): nil
+    local g = looping({}, {}, {})
+    local plan = typedrecords.plan(g, {[2] = counter("frame")}, IMMEDIATES)
+    test.eq(plan.at[2][1].object.opcode, "NEW.REGION")
+    test.eq(plan.at[2][1].object.class, "region")
+    test.eq(plan.regions.count, 1)
+    local entering, back = g.blocks[1].term.edges[1], g.blocks[3].term.edges[1]
+    test.eq(plan.regions.edges[entering].opens, true)
+    test.eq(plan.regions.edges[back].opens, false)
+    test(plan.regions.edges[g.blocks[2].term.edges[2]] == nil, "leaving the loop closes nothing")
+
+    typedrecords.collect(plan)
+    test.eq(plan.at[2][1].object.opcode, "NEW.GC")
+    test.eq(plan.regions.count, 0)
+    test(plan.regions.edges[entering] == nil, "a function with no register for the region has none")
+end
+
+function M.everyLoopAroundAnObjectTakesARegion(): nil
+    -- Block 4 goes round an outer loop headed by block 1's successor, block 5.
+    local g = looping({}, {}, {})
+    g.blocks[1].term.edges[1].target = 5
+    g.blocks[4].term = {kind = "branch", value = 1, edges = {{target = 5, args = {}}, {target = 6, args = {}}}}
+    g.blocks[5] = block(5, {}, {}, {kind = "jump", edges = {{target = 2, args = {}}}})
+    g.blocks[6] = block(6, {}, {}, {kind = "return", values = {1}, edges = {}})
+    local plan = typedrecords.plan(g, {[2] = counter("frame")}, IMMEDIATES)
+    local edges = plan.regions.edges
+    test.eq(plan.regions.count, 2)
+    local outer = edges[g.blocks[1].term.edges[1]]
+    local inner = edges[g.blocks[5].term.edges[1]]
+    test(outer.opens and inner.opens and outer.region ~= inner.region, "each loop opens its own")
+    local again = edges[g.blocks[4].term.edges[1]]
+    test(not again.opens and again.region == outer.region, "the outer loop closes its own")
+end
+
+function M.aCollectedObjectInALoopTakesNoRegion(): nil
+    local plan = typedrecords.plan(looping({}, {}, {}), {[2] = counter("gc")}, IMMEDIATES)
+    test.eq(plan.at[2][1].object.opcode, "NEW.GC")
+    test.eq(plan.regions.count, 0)
+end
+
+function M.anObjectTheNextPassReadsKeepsItsTable(): nil
+    -- The header's parameter holds the last pass's object, or the metatable.
+    local plan = typedrecords.plan(looping({9}, {1}, {2}), {[2] = counter("frame")}, IMMEDIATES)
+    test.eq(plan.count, 0)
+end
+
 function M.aFieldReadBeforeItIsWrittenKeepsTheTable(): nil
     local made = counter("frame", {{"count", "I64"}, {"label", "V"}})
     test.eq(typedrecords.plan(building(), {[2] = made}, IMMEDIATES).count, 0)

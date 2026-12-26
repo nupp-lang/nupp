@@ -19,10 +19,16 @@ anywhere, a comparison or any other operation keeps the table. So does a
 field the construction's own block does not write before anything reads the
 object, since a typed object's words start as zeros, which are no value,
 and an owned or unboxed placement, which the lowering does not write yet.
+
+A frame object built in a loop goes in a region the loop closes each pass
+(nupp.compiler.vm.loopregions), or on the collected heap when a pass can see
+one an earlier pass built.
 ]]
 
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
+const loopregions = require("nupp.compiler.vm.loopregions")
+const placement = require("nupp.compiler.placement")
 
 --- An object the typed interpreter builds: its record's declaration key, the
 --- `NEW` opcode and class that place it, and its reference and raw word
@@ -48,10 +54,34 @@ export record Access
 end
 
 --- A graph's typed objects: by block id and operation index, what each
---- operation that touches one becomes.
+--- operation that touches one becomes, and the regions loops keep them in.
 export record Plan
     count: integer
     at: {[integer]: {[integer]: Access}}
+    regions: loopregions.Regions
+end
+
+--- A plan that builds no typed object.
+export function none(): Plan
+    return Plan(count = 0, at = {}, regions = loopregions.Regions(count = 0, edges = {}))
+end
+
+-- Moves `object`, which nothing has emitted yet, to storage class `class`.
+local function move(object: Object, class: string): nil
+    object.class, object.opcode = class, placement.OPCODES[class]
+end
+
+--- Puts the region objects of `plan` on the collected heap, for a function with no
+--- register left for its loops' regions.
+export function collect(plan: Plan): nil
+    for _, byBlock in pairs(plan.at) do
+        for _, access in pairs(byBlock) do
+            if access.object.class == "region" then
+                move(access.object, "gc")
+            end
+        end
+    end
+    plan.regions = loopregions.Regions(count = 0, edges = {})
 end
 
 -- The classes the lowering builds typed objects in.
@@ -143,8 +173,9 @@ local function aliasesOf(g: any, value: integer): {[integer]: boolean}?
 end
 
 -- What each operation touching the object `value` made at operation `at` of
--- block `start` becomes, as `{block id, operation index, access}`; nil when
--- anything but a field access sees it, or a field it reads may be unwritten.
+-- block `start` becomes, as `{block id, operation index, access}`, and the values
+-- that hold it; nil when anything but a field access sees it, or a field it reads
+-- may be unwritten.
 local function trace(
     g: any,
     value: integer,
@@ -154,7 +185,7 @@ local function trace(
     names: {[integer]: string},
     setmetatable: integer,
     immediates: {[string]: integer}
-): {{any}}?
+): ({{any}}?, {[integer]: boolean}?)
     local held = aliasesOf(g, value)
     if held == nil then
         return nil
@@ -234,7 +265,7 @@ local function trace(
         return nil
     end
 
-    return accesses
+    return accesses, held
 end
 
 --- The plan for graph `g` given its constructions, `immediates` naming how
@@ -244,7 +275,7 @@ export function plan(
     constructions: {[integer]: constructionsites.Construction},
     immediates: {[string]: integer}
 ): Plan
-    local out = Plan(count = 0, at = {})
+    local out = none()
     if next(constructions) == nil then
         return out
     end
@@ -268,12 +299,18 @@ export function plan(
         end
     end
 
+    -- What frame storage would hold, to place against the graph's loops.
+    local framed: {Object} = {}
+    local built: {{
+        block: integer,
+        held: {[integer]: boolean}
+    }} = {}
     for value, made in pairs(constructions) do
         local object = layout(made)
         local site: {integer} = where[value] or {0, 0}
         local start = g.blocks[site[1]]
         if object ~= nil and start ~= nil and start.op[site[2]] == "NewTable" then
-            local accesses = trace(g, value, object, start, site[2], names, setmetatable, immediates)
+            local accesses, held = trace(g, value, object, start, site[2], names, setmetatable, immediates)
             if accesses ~= nil then
                 for _, access in ipairs(accesses) do
                     local byBlock = out.at[access[1]]
@@ -284,9 +321,20 @@ export function plan(
                     byBlock[access[2]] = access[3]
                 end
                 out.count += 1
+                if object.class == "frame" then
+                    framed[#framed + 1] = object
+                    built[#built + 1] = {block = site[1], held = held as {[integer]: boolean}}
+                end
             end
         end
     end
+    local placed, regions = loopregions.plan(g, built)
+    for index, object in ipairs(framed) do
+        if placed[index] ~= "outside" then
+            move(object, placed[index] == "inside" and "region" or "gc")
+        end
+    end
+    out.regions = regions
 
     return out
 end

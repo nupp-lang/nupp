@@ -34,9 +34,15 @@ opened it allocated a frame object while it was open, which lives until that
 frame returns: the close then pops only what lies above the last such object,
 and the region objects below it, whose references it clears so they keep
 nothing alive, are given back when the frame returns. Every reservation inside
-an open region is the opening frame's own typed object, since a callee's
-reservations are popped at its return before the region can close; a word the
-close cannot read as one stops it popping anything above that word.
+an open region is the opening frame's own typed object or data array
+(nupp.runtime.core.dataarrayaccess), since a callee's reservations are popped at
+its return before the region can close. One block makes and reads a data array, so
+it is done with by the close, which frees it as a region object. A word the close
+cannot read as either stops it popping anything above that word.
+
+A region's start is a depth, not an address: it is kept in an integer register,
+which a checkpoint saves as the number it is and may restore onto a stack
+somewhere else.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -48,6 +54,7 @@ const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
 const guestscope = require("nupp.runtime.core.guestscope")
 const tables = require("nupp.runtime.core.coretables")
+const dataarrayaccess = require("nupp.runtime.core.dataarrayaccess")
 
 cdef function calloc(count: uint64, size: uint64): voidptr
 cdef function free(borrows block: voidptr)
@@ -153,16 +160,16 @@ export function regionObjectIn(state: voidptr, refs: uint64, raws: uint64): uint
     return stacked(state, CLASS_REGION, refs, raws)
 end
 
---- Opens a region on the values stack of `state`: its start, which its
---- close is given; 0 for a state without data stacks or a stack not yet
---- mapped, whose region starts at the base it is mapped at.
+--- Opens a region on the values stack of `state`: its start, the stack's depth in
+--- bytes, which its close is given; 0 for a state without data stacks or a stack
+--- not yet mapped.
 export function openRegionIn(state: voidptr): uint64
     local stack = valuesStack(state)
     if stack == 0ULL then
         return 0ULL
     end
 
-    return cursorOf(stack)
+    return cursorOf(stack) - native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
 end
 
 --- Closes the region that opened at `start` on the values stack of `state`,
@@ -176,18 +183,13 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
     end
     local cursor = cursorOf(stack)
     local base = native.load64(native.pointer(stack), native.fieldOffset<frames.DataStack>("base"))
-    -- A region opened before the stack's first reservation mapped it starts
-    -- at its base.
-    if start == 0ULL then
-        start = base
-    end
-    if start < base or start > cursor then
+    if start > cursor - base then
         return 0ULL
     end
     -- The end of the last frame object, or of the first word that is no
     -- object of this frame's, above which the close pops.
-    local keep = start
-    local at = start
+    local keep = base + start
+    local at = base + start
     while at < cursor do
         local word = native.load64(native.pointer(at), 0)
         local class = classOf(word)
@@ -207,8 +209,13 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
             at = at + reservedBytes(native.load64(native.pointer(at), STORE_WORDS) & values.PAYLOAD)
             keep = at
         else
-            keep = cursor
-            at = cursor
+            local words = dataarrayaccess.lengthIn(word)
+            if words ~= 0ULL then
+                at = at + dataarrayaccess.reserved(words)
+            else
+                keep = cursor
+                at = cursor
+            end
         end
     end
     frames.popStack(native.pointer(stack), keep)

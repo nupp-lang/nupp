@@ -19,8 +19,8 @@ const opcodes = require("nupp.runtime.core.chunkopcodes")
 -- data stacks, or without room on them, keeps the array in a fresh table
 -- instead, which DataPut and DataGet read and write raw.
 
--- The bytes a reservation of `length` elements takes on the stack.
-local function reserved(length: uint64): uint64
+--- The bytes a reservation of `length` elements takes on the stack.
+export function reserved(length: uint64): uint64
     return ((length + 1ULL) * 8ULL + 15ULL) & 0xfffffffffffffff0ULL
 end
 
@@ -28,6 +28,16 @@ end
 const LENGTH_SHIFT: uint64 = 8ULL
 const LENGTH_BITS: uint64 = 0xff00ULL
 const OTHER_BITS: uint64 = 0xffffffffffff00ffULL
+
+--- The length of the reservation that leading word `word` opens, or 0 for a word
+--- that opens none.
+export function lengthIn(word: uint64): uint64
+    if word & OTHER_BITS ~= values.TAG_INTEGER then
+        return 0ULL
+    end
+
+    return (word & LENGTH_BITS) >> LENGTH_SHIFT
+end
 
 local function valuesStack(state: voidptr): voidptr
     local data = native.load64(state, native.fieldOffset<frames.State>("data"))
@@ -70,11 +80,7 @@ local function lengthOf(state: voidptr, array: uint64): uint64
     if base == 0ULL or address < base or address >= cursor or (address - base) & 15ULL ~= 0ULL then
         return 0ULL
     end
-    local word = native.load64(native.pointer(address), 0)
-    if word & OTHER_BITS ~= values.TAG_INTEGER then
-        return 0ULL
-    end
-    local length = (word & LENGTH_BITS) >> LENGTH_SHIFT
+    local length = lengthIn(native.load64(native.pointer(address), 0))
     if reserved(length) > cursor - address then
         return 0ULL
     end

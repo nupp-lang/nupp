@@ -276,6 +276,28 @@ export function growth(count: uint64, stress: uint64): uint64
     return answer
 end
 
+-- A region holds a data array between two of its objects, and its close frees all
+-- three: a data array lives no longer than the block that made it.
+export function arrayInRegion(length: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        local state = native.pointer(stateWithStacks(a))
+        local kept = typedstorage.frameObjectIn(state, 1ULL, 0ULL)
+        local before = cursor(state)
+        local start = typedstorage.openRegionIn(state)
+        local below = typedstorage.regionObjectIn(state, 1ULL, 0ULL)
+        local array = dataarrays.reserve(state, length)
+        local above = typedstorage.regionObjectIn(state, 0ULL, 1ULL)
+        answer = answer | bit(kept == 0ULL or below == 0ULL or array == 0ULL or above == 0ULL, 1ULL)
+        answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 2ULL)
+        answer = answer | bit(cursor(state) ~= before, 4ULL)
+        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+    end
+
+    return answer
+end
+
 -- A region that opens over a store and closes: the store made inside it, which
 -- is frame storage, outlives the close with its words.
 export function storeInRegion(words: uint64): uint64
