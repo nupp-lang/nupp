@@ -11,6 +11,7 @@ Nothing here runs unless the process was started with NUPP_CORE_JIT=1.
 module nupp.core.stitch.service
 
 const patch = require("nupp.core.stitch.patch")
+const perf = require("nupp.core.stitch.perf")
 const program = require("nupp.core.stitch.program")
 const stitch = require("nupp.core.stitch")
 const tables = require("nupp.core.stencils.tables")
@@ -38,9 +39,9 @@ const MACHINES: {[string]: string} = {aarch64 = "arm64", x86_64 = "x64"}
 const WORD_BYTES: integer = program.WORD_BYTES
 const OFFSET_BYTES: integer = 4
 
--- compiledcode.Stitched: the bytes mapped, and how many instructions have an
--- offset after it.
-const HEADER_BYTES: integer = 16
+-- compiledcode.Stitched: the bytes mapped, how many instructions have an
+-- offset after it, and a word the runtime fills.
+const HEADER_BYTES: integer = 24
 const CODE_ALIGNMENT: integer = 16
 
 -- What `calls.request` answers for each of these.
@@ -48,15 +49,27 @@ const CODE: integer = 0
 const INSTRUCTIONS: integer = 1
 const VALUES: integer = 2
 const INTEGERS: integer = 3
+const STOPPED: integer = 4
 
 --- What stitching has done so far in this program.
 export type Counts = {
     stitched: integer,
-    refused: {string}
+    refused: {string},
+
+    --- What the last breakpoint's function to fail raised.
+    failed: string?
 }
+
+--- Whether stitched code leaves for the interpreter at instruction `index`,
+--- from 1, of a function of `count` instructions.
+export type Leaves = function(index: integer, count: integer): boolean
 
 local counts: Counts = {stitched = 0, refused = {}}
 local stencils: Table? = nil
+local leaves: Leaves? = nil
+
+-- What to call at each breakpoint, by its instruction's address.
+local stops: {[integer]: function(): nil} = {}
 
 -- Where stitched code reaches each function a stencil names.
 local addresses: {[string]: integer} = {}
@@ -106,8 +119,8 @@ local function resolve(name: string): integer
 end
 
 -- Maps pages for `made`, the code of `source`, and fills them as the runtime
--- reads them: their address.
-local function place(source: Code, made: Stitched): integer
+-- reads them: their address, and the code's.
+local function place(source: Code, made: Stitched): (integer, integer)
     local offsets: {string} = {}
     local start = HEADER_BYTES + #made.positions * OFFSET_BYTES
     start += -start % CODE_ALIGNMENT
@@ -121,7 +134,7 @@ local function place(source: Code, made: Stitched): integer
         local header = patch.bytes(
             bytes,
             WORD_BYTES
-        ) .. patch.bytes(#made.positions, WORD_BYTES) .. table.concat(offsets)
+        ) .. patch.bytes(#made.positions, WORD_BYTES) .. patch.bytes(0, WORD_BYTES) .. table.concat(offsets)
         store(at, header .. ("\0"):rep(start - #header) .. made.code)
     end)
     if not ok then
@@ -129,12 +142,20 @@ local function place(source: Code, made: Stitched): integer
         error(problem, 0)
     end
 
-    return at
+    return at, at + start
+end
+
+-- The function whose first instruction called the stitcher, as Lua names it.
+local function called(): string
+    local info = debug.getinfo(3, "S")
+
+    return ("%s:%d"):format(info.short_src, info.linedefined)
 end
 
 -- What the runtime calls for the function it is about to run: the address of
 -- its code, or false when it is to be interpreted.
 local function stitchFunction(): any
+    local name = perf.path() ~= nil and called() or nil
     local ok, answer = pcall(function(): integer
         local held = stencils
         if held == nil then
@@ -148,8 +169,17 @@ local function stitchFunction(): any
             calls.request(INTEGERS) as integer,
             load
         )
+        local chosen = leaves
+        program.leave(code, function(index: integer, count: integer): boolean
+            return stops[code.instructions[index].address as integer] ~= nil or chosen ~= nil and chosen(index, count)
+        end)
+        local made = stitch.stitch(held as Table, code, resolve)
+        local pages, start = place(code, made)
+        if name ~= nil then
+            perf.record(name as string, start, made.code)
+        end
 
-        return place(code, stitch.stitch(held as Table, code, resolve))
+        return pages
     end)
     if not ok then
         counts.refused[#counts.refused + 1] = tostring(answer)
@@ -162,12 +192,15 @@ end
 
 --- Has the runtime stitch each typed function it enters from now on: whether
 --- it does. It does not without NUPP_CORE_JIT=1, or on a machine or in a
---- runtime that has no stitched code.
-export function start(): boolean
+--- runtime that has no stitched code. With `at`, stitched code leaves for the
+--- interpreter where that says, as well as where it has no stencil, and goes
+--- on in stitched code from the next loop's header or call.
+export function start(at: Leaves?): boolean
     if MACHINES[system.architecture] == nil then
         return false
     end
     local ids = bytecode.typedIds()
+    leaves = at
 
     return calls.install(stitchFunction, ids.ENTER as integer, ids.JMP as integer)
 end
@@ -180,4 +213,46 @@ end
 --- How many functions were stitched, and why each other one was refused.
 export function report(): Counts
     return counts
+end
+
+-- What the runtime calls before it runs an instruction with a breakpoint.
+local function stopFunction(): any
+    local chosen = stops[calls.request(STOPPED) as integer]
+    if chosen ~= nil then
+        local ok, problem = pcall(chosen)
+        if not ok then
+            counts.failed = tostring(problem)
+        end
+    end
+
+    return nil
+end
+
+--- Has `chosen` called each time the program is about to run instruction
+--- `index`, from 1, of the function `fn`, whether it is stitched or
+--- interpreted: false when `fn` has no such instruction, or where the runtime
+--- cannot stop. While there is a breakpoint, the interpreter looks for one at
+--- every instruction. An error `chosen` raises ends in `report().failed`.
+export function setBreakpoint(fn: any, index: integer, chosen: function(): nil): boolean
+    if index < 1 or not calls.stopper(stopFunction) then
+        return false
+    end
+    local address = calls.breakpoint(fn, index - 1, true)
+    if address == nil then
+        return false
+    end
+    stops[address as integer] = chosen
+
+    return true
+end
+
+--- Undoes `setBreakpoint`.
+export function clearBreakpoint(fn: any, index: integer): nil
+    if index < 1 then
+        return
+    end
+    local address = calls.breakpoint(fn, index - 1, false)
+    if address ~= nil then
+        stops[address as integer] = nil
+    end
 end

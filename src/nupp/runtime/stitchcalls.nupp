@@ -12,8 +12,19 @@ local record stitchcalls
 
     --- What the function being stitched has: 0 asks for the address of its
     --- first instruction, 1 for how many it has, 2 for its frame's value
-    --- slots and 3 for its integer slots.
+    --- slots and 3 for its integer slots. 4 asks for the address of the
+    --- instruction the running call was made from.
     request: function(which: integer): integer?
+
+    --- Makes `stop` the function the runtime calls before it runs an
+    --- instruction with a breakpoint, or none for nil. Answers false, and
+    --- changes nothing, where the runtime cannot stop.
+    stopper: function(stop: (function(): any)?): boolean
+
+    --- Sets a breakpoint on instruction `index`, from zero, of the function
+    --- `fn`, or clears it. Answers the instruction's address, or nil when it
+    --- has no such instruction.
+    breakpoint: function(fn: any, index: integer, set: boolean): integer?
 end
 
 export = stitchcalls

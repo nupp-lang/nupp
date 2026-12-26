@@ -110,8 +110,7 @@ static NUPP_HANDLER uint64_t jump (void *pc, void *regs, void *ints,
     void *header = NUPP_AT(pc, (displacement + 1) * INSTRUCTION_BYTES);
     servicescope_ServiceScope *scope =
         native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
-    answer =
-        checked(scope, stitching_backEdge(ctx, frame, pc, header, scope));
+    answer = checked(scope, stitching_backEdge(ctx, frame, pc, header, scope));
   }
 
   if (answer == STITCHING_INTERPRET) {
@@ -122,12 +121,35 @@ static NUPP_HANDLER uint64_t jump (void *pc, void *regs, void *ints,
   FOLLOW(answer);
 }
 
+/* Any instruction, while there are breakpoints. */
+static NUPP_HANDLER uint64_t stopat (void *pc, void *regs, void *ints,
+                                     void *floats, void *ctx, void *frame) {
+  servicescope_ServiceScope *scope =
+      native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
+  uint64_t answer = checked(scope, stitching_stop(ctx, frame, pc, scope));
+
+  if (answer == STITCHING_INTERPRET) {
+    uint64_t site = stitching_site(ctx, *(const uint8_t *)pc);
+    nupp_handler handler = (nupp_handler)(uintptr_t)nuppstitchhandler(site);
+
+    NUPP_MUSTTAIL return handler(pc, regs, ints, floats, ctx, frame);
+  }
+
+  FOLLOW(answer);
+}
+
 uint64_t nuppstitchhandler (uint64_t site) {
+  if (site >= STITCHING_INTERPRETER) {
+    return (uint64_t)(uintptr_t)nupp_dispatch[(uint8_t)site];
+  }
+
   switch (site) {
-    case 0:
+    case STITCHING_FIRST_INSTRUCTION:
       return (uint64_t)(uintptr_t)enterfunction;
-    case 1:
+    case STITCHING_JUMP:
       return (uint64_t)(uintptr_t)jump;
+    case STITCHING_ANY:
+      return (uint64_t)(uintptr_t)stopat;
     default:
       return 0;
   }

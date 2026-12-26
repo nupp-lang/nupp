@@ -93,3 +93,17 @@ export function read(
 
     return {instructions = instructions, values = values, integers = integers, pinned = {}, lands = lands}
 end
+
+--- Has `code` leave for the interpreter at each instruction `at` answers true
+--- for, given its index and how many there are. The interpreter runs that
+--- instruction itself.
+export function leave(code: Code, at: function(integer, integer): boolean): nil
+    local count = #code.instructions
+    for index, instruction in ipairs(code.instructions) do
+        if at(index, count) then
+            code.instructions[
+                index
+            ] = {opcode = variants.LEAVE, operands = {}, target = nil, address = instruction.address}
+        end
+    end
+end

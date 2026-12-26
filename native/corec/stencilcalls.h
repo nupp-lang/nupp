@@ -51,7 +51,9 @@ uint64_t nuppstencilcall (const char *name, size_t bytes);
 /**
  * @brief Finds a handler that goes into stitched code (stitchhandlers.c).
  *
- * @param site 0 for a typed function's first instruction, 1 for a typed jump.
+ * @param site 0 for a typed function's first instruction, 1 for a typed jump, 2
+ * for any instruction while there are breakpoints, and 256 and more for the
+ * interpreter's own handler of each opcode.
  * @return The handler's address, for an entry's dispatch table, or 0.
  */
 uint64_t nuppstitchhandler (uint64_t site);

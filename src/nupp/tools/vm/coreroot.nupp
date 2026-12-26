@@ -19,6 +19,7 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
 @requires-dynamically nupp.core.stencils
 @requires-dynamically nupp.core.stitch
+@requires-dynamically nupp.core.stitch.perf
 @requires-dynamically nupp.core.stitch.program
 @requires-dynamically nupp.core.stitch.service
 @requires-dynamically nupp.core.stitch.source

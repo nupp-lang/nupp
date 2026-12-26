@@ -316,17 +316,27 @@ end
 --- stays interpreted, or the address of its stitched code.
 export const STITCH_REFUSED: uint64 = 64ULL
 
+--- What the address of a function's code carries in its low bits once it is no
+--- longer run: that the function is to be stitched again, or stays interpreted.
+export const STITCH_STALE: uint64 = 1ULL
+
+export const STITCH_ABANDONED: uint64 = 2ULL
+export const STITCH_OLD: uint64 = 3ULL
+
 --- Stitched code: this header, an offset from the header for each of the
 --- function's instructions, 32 bits each, 0 where the code cannot be entered,
---- then the code. `bytes` is what was mapped for all of it.
+--- then the code. `bytes` is what was mapped for all of it, and `older` the
+--- code the function had before this, or 0.
 export struct Stitched
     bytes: uint64
     instructions: uint64
+    older: uint64
 end
 
 --- The interpreter's handler that looks for stitched code, by where it stands:
---- 0 at a typed function's first instruction, 1 at a jump. 0 when this
---- runtime runs none.
+--- 0 at a typed function's first instruction, 1 at a jump, 2 at any
+--- instruction while there are breakpoints, and from 256 on the
+--- interpreter's own handler of each opcode. 0 when this runtime runs none.
 export function stitchingHandler(site: uint64): uint64
     return nupp_core_code(HANDLER, native.pointer(0ULL), site)
 end
@@ -350,10 +360,12 @@ export function freeStitched(table: uint64, count: uint64): nil
     local words = native.pointer(table)
     local at: uint64 = 0ULL
     while at < count do
-        local held = native.load64(words, native.index(at * 8ULL))
-        if held > STITCH_REFUSED then
+        local held = native.load64(words, native.index(at * 8ULL)) & ~STITCH_OLD
+        while held > STITCH_REFUSED do
             local pages = native.pointer(held)
+            local older = native.load64(pages, native.fieldOffset<Stitched>("older"))
             local _ = nupp_core_code(FREE, pages, native.load64(pages, native.fieldOffset<Stitched>("bytes")))
+            held = older
         end
         at = at + 1ULL
     end

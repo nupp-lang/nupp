@@ -125,10 +125,12 @@ The compiler itself is built by `scripts/core-self-build`, which
 | --- | --- |
 | `src/nupp/core/stencils/` | The generator: specialization of each handler, the C rendering, the ELF object reader, the register conventions and the variant set |
 | `src/nupp/core/stencils/tables/` | `arm64.nupp` and `x64.nupp`, the stencil tables the generator writes and a test holds to it |
-| `src/nupp/core/stitch/` | The stitcher: typed bytecode and a stencil table in, code bytes and a position map out, required by the runtime's first-call path and the compiler's dev build alike |
+| `src/nupp/core/stitch/` | The stitcher: typed bytecode and a stencil table in, code bytes and a position map out, required by the runtime's first-call path and the compiler's dev build alike, with the perf map and jitdump writer |
 | `src/nupp/compiler/queries/code.nupp` | The Code query kind |
 | `native/corec/stencilcalls.c` | The way into stitched code, out of it, and from it to the runtime, per operating system |
-| `native/corebridge/` | The address of what a stencil names, and the perf map and jitdump writer |
+| `native/corec/stitchhandlers.c` | The handlers that go from the interpreter into stitched code, and the one that stops at a breakpoint |
+| `src/nupp/runtime/core/stitching.nupp` | Each function's state at run time, the call of the stitcher, and breakpoints |
+| `native/corebridge/` | The address of what a stencil names |
 | `bench/gates/` | The `stencil-speedup` gate |
 
 ### Generating the stencils
@@ -218,12 +220,24 @@ On arm64 a conditional branch straight to `NUPP_HOLE_TARGET` reaches 1 MB, or
 as far away, so the stitcher refuses a function with a branch that does not
 reach, and it stays in the interpreter.
 
-At run time a function's entry starts in the interpreter's first-call stub,
-which stitches it and repoints the entry. A loop header counts iterations in
-the interpreter, and past the threshold the loop's function is stitched and
-the interpreter jumps to the header's flushed entry with the frame as it is.
-A safepoint or block entry that must return to the interpreter, as a
-breakpoint does, jumps to the interpreter at the same position. Tier 2 deopt
+At run time the stitcher is Nupp code the program carries
+(`src/nupp/core/stitch/service.nupp`), which installs itself in the runtime
+(`src/nupp/runtime/core/stitching.nupp`). Installing it puts two handlers in
+the entry's dispatch table, one for `ENTER` and one for `JMP`. The
+interpreter's own handlers don't change, so a program without the stitcher
+pays nothing for it.
+
+`ENTER` calls the stitcher the first time a function is entered and then runs
+the code it made. A function already running then has its backward jumps
+counted, and past the threshold it is stitched and goes on at the header's
+flushed entry with the frame as it is. Each function's state is a word in a
+table by its id: a count, its code's address, or that it stays interpreted.
+
+An instruction with no stencil, such as an untyped one, is stitched as
+`LEAVE`, which stores the instruction's address and leaves for the
+interpreter. The interpreter runs it, and execution goes on in stitched code
+at the next loop header or function entered. Calls and returns leave the same
+way, and go on at once in the code of the function they reach. Tier 2 deopt
 lands on a flushed entry too, once optimizing-tier builds it.
 
 Calls from a stencil into the runtime, for allocation slow paths, failure and
@@ -264,8 +278,12 @@ deletions follow.
 
 ### Debugging
 
-The position map gives breakpoints their one-to-one mapping: setting one at
-a position patches its flushed entry to the interpreter's trap. On Linux,
+A breakpoint is the address of an instruction. While a program has one, the
+dispatch table sends every opcode to a handler that looks its instruction up
+and calls the program's function before running it. The bytecode doesn't
+change, because the runtime reads the instruction a frame waits at. A
+function's code is stitched again when it gains or loses a breakpoint, with
+`LEAVE` at each, so stitched code elsewhere keeps its speed. On Linux,
 `NUPP_CORE_PERF=map` appends each published function to `/tmp/perf-PID.map`,
 and `NUPP_CORE_PERF=jitdump` writes the jitdump records `perf inject` reads.
 Neither is written by default.
@@ -410,13 +428,13 @@ graph TD
     - An in-process test stitches a summing loop and finds no frame load or store between its add and compare stencils, a fall-through with no jump, and a flushed entry at every block entry, call and safepoint in its position map.
   - [x] `stencil-shims` Call the runtime from stencils through per-system shims (R5)
     - Allocation slow paths, failures and the dynamic edge reach the runtime from stitched code on Linux, macOS and Windows, each in a bridge contract that `scripts/core-bridge --sanitize --test` runs.
-  - [ ] `stencil-first-call` Stitch run-time code on first call (R7)
+  - [x] `stencil-first-call` Stitch run-time code on first call (R7)
     - With `NUPP_CORE_JIT=1`, an in-process test sees a function's first call stitch it and a hot loop entered in the interpreter continue in stitched code at its header, and without it sees the interpreter run both.
-  - [ ] `stencil-transfer` Move between the interpreter and stitched code by a jump (R4)
+  - [x] `stencil-transfer` Move between the interpreter and stitched code by a jump (R4)
     - An in-process test leaves stitched code for the interpreter at every flushed entry of a fixture function and enters it back at each loop header, and every run returns the interpreter's result with the same frame contents.
   - [ ] `stencil-conformance` Pass the conformance suite on stitched code (R5)
     - `./bin/nupp test --group=conformance --core typed` with the harness's tier-up threshold at zero passes every case the interpreter passes, on arm64 and x86-64 Linux, on macOS and on the Windows legs.
-  - [ ] `stencil-debug` Map breakpoints and publish code to perf (R8)
+  - [x] `stencil-debug` Map breakpoints and publish code to perf (R8)
     - Door: one-way: `NUPP_CORE_PERF` is a new environment variable with the values `map` and `jitdump`.
     - An in-process test sets a breakpoint at every position of a fixture function and stops at each in order, and on Linux reads every published function from the perf map and from the jitdump file.
 - [ ] `stencil-gate` Measure stitched code against the interpreter (**PHASE**)
