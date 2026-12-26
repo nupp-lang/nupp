@@ -67,10 +67,10 @@ local STATEMENT_REFUSALS: {
 -- of their name. The host tells one from another function of the same name.
 const TAKES_TYPE: {[string]: boolean} = {reflect = true, sizeof = true, alignof = true, offsetof = true, helper = true}
 
-type Scope = {
-    parent: Scope?,
+local record Scope
+    parent: Scope?
     names: {[string]: boolean}
-}
+end
 
 --- Writes `body`, with `params` declared in it, as a chunk that returns the
 --- function.
@@ -83,7 +83,7 @@ export function render(params: {any}, body: any, at: any): Rendered
     local nodes: {any} = {}
     local first: integer = at and at.line or 1
     local line: integer = first
-    local scope: Scope = {parent = nil, names = {}}
+    local scope: Scope = Scope(parent = nil, names = {})
     local expression: function(any): nil
     local nested: function(any, {any}?): nil
     local block: function(any): nil
@@ -104,7 +104,7 @@ export function render(params: {any}, body: any, at: any): Rendered
         sync(token)
         write(token.text)
         local _, breaks = token.text:gsub("\n", "\n")
-        line = line + breaks
+        line = line + (breaks as integer)
     end
 
     local function siteOf(node: any): string
@@ -119,7 +119,7 @@ export function render(params: {any}, body: any, at: any): Rendered
     end
 
     local function open(): nil
-        scope = {parent = scope, names = {}}
+        scope = Scope(parent = scope, names = {})
     end
 
     local function close(): nil
@@ -371,27 +371,34 @@ export function render(params: {any}, body: any, at: any): Rendered
         local _ = switch kind do
             case "number" -> do
                 number(node)
+                yield nil
             end
             case "string" -> do
                 literal(node.token)
+                yield nil
             end
             case "nilExpr" -> do
                 write("nil")
+                yield nil
             end
             case "trueExpr" -> do
                 write("true")
+                yield nil
             end
             case "falseExpr" -> do
                 write("false")
+                yield nil
             end
             case "paren", "castExpr" -> do
                 write("(")
                 expression(node.expr)
                 write(")")
+                yield nil
             end
             case "name" -> do
                 local name = node.token and node.token.text or ""
                 write(declared(name) and name or ENVIRONMENT .. "." .. name)
+                yield nil
             end
             case "unop" -> do
                 write("(")
@@ -399,9 +406,11 @@ export function render(params: {any}, body: any, at: any): Rendered
                 write(" ")
                 expression(node.operand)
                 write(")")
+                yield nil
             end
             case "binop" -> do
                 binary(node)
+                yield nil
             end
             case "ternary" -> do
                 write("(")
@@ -411,34 +420,42 @@ export function render(params: {any}, body: any, at: any): Rendered
                 write(" : ")
                 expression(node.ifFalse)
                 write(")")
+                yield nil
             end
             case "orExitExpr" -> do
                 orExit(node)
+                yield nil
             end
             case "doExpr" -> do
                 write("do ")
                 nested(node.body)
                 write(" end")
+                yield nil
             end
             case "switchExpr" -> do
                 switchForm(node)
+                yield nil
             end
             case "tableExpr" -> do
                 tableForm(node)
+                yield nil
             end
             case "istring" -> do
                 interpolation(node)
+                yield nil
             end
             case "dotIndex", "safeIndex" -> do
                 expression(node.obj)
                 write(kind == "safeIndex" and "?." or ".")
                 literal(node.name)
+                yield nil
             end
             case "bracketIndex", "safeBracket" -> do
                 expression(node.obj)
                 write(kind == "safeBracket" and "?.[" or "[")
                 expression(node.expr)
                 write("]")
+                yield nil
             end
             case "call" -> do
                 if node.construction then
@@ -446,15 +463,19 @@ export function render(params: {any}, body: any, at: any): Rendered
                 else
                     call(node)
                 end
+                yield nil
             end
             case "safeCall" -> do
                 safeCall(node, false)
+                yield nil
             end
             case "methodCall" -> do
                 methodCall(node)
+                yield nil
             end
             else -> do
                 refuse(node, EXPRESSION_REFUSALS[kind] or ("a %s expression"):format(kind))
+                yield nil
             end
         end
     end
@@ -611,18 +632,22 @@ export function render(params: {any}, body: any, at: any): Rendered
         local _ = switch kind do
             case "localStmt" -> do
                 localForm(stat)
+                yield nil
             end
             case "assignStmt" -> do
                 assignment(stat)
+                yield nil
             end
             case "compoundAssign" -> do
                 compound(stat)
+                yield nil
             end
             case "yieldStmt" -> do
                 -- `yield (` would read as a call.
                 write("local __value = ")
                 expression(stat.value)
                 write(" yield __value")
+                yield nil
             end
             case "returnStmt" -> do
                 local exprs = stat.exprs or {}
@@ -633,9 +658,11 @@ export function render(params: {any}, body: any, at: any): Rendered
                     expression(exprs[1])
                     write(")")
                 end
+                yield nil
             end
             case "breakStmt" -> do
                 write("break")
+                yield nil
             end
             case "callStmt" -> do
                 -- An expression that is no call by itself, as a safe call is
@@ -643,14 +670,17 @@ export function render(params: {any}, body: any, at: any): Rendered
                 write("do local _ = ")
                 expression(stat.expr)
                 write(" end")
+                yield nil
             end
             case "doStmt" -> do
                 write("do ")
                 nested(stat.body)
                 write(" end")
+                yield nil
             end
             case "ifStmt" -> do
                 conditional(stat)
+                yield nil
             end
             case "whileStmt" -> do
                 write("while ")
@@ -659,6 +689,7 @@ export function render(params: {any}, body: any, at: any): Rendered
                 charge(stat)
                 nested(stat.body)
                 write(" end")
+                yield nil
             end
             case "repeatStmt" -> do
                 write("repeat ")
@@ -668,22 +699,28 @@ export function render(params: {any}, body: any, at: any): Rendered
                 write(" until ")
                 expression(stat.cond)
                 close()
+                yield nil
             end
             case "fornumStmt" -> do
                 numericLoop(stat)
+                yield nil
             end
             case "forinStmt" -> do
                 genericLoop(stat)
+                yield nil
             end
             case "emptyStmt" -> do
+                yield nil
             end
             case "pragmaStmt" -> do
                 if stat.stat and not isToken(stat.stat) then
                     statement(stat.stat)
                 end
+                yield nil
             end
             else -> do
                 refuse(stat, STATEMENT_REFUSALS[kind] or ("a %s statement"):format(kind))
+                yield nil
             end
         end
     end

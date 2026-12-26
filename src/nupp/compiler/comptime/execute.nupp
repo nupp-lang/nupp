@@ -109,7 +109,7 @@ end
 
 -- A compiled body: the function that makes an instance of it, and how its
 -- chunk's lines and nodes read.
-type Compiled = {
+local type Compiled = {
     make: any,
     root: any,
     nodes: {any},
