@@ -330,6 +330,42 @@ function M.typedCallsAndReturnsNameTheirHandlers(): nil
     test.eq(table.concat(constants, " "), "RET RETX RET0 RETN")
 end
 
+-- Each instruction on tagged values is run by the handler its name gives, and only
+-- those that may call a metamethod charge for the call.
+function M.valueInstructionsNameTheirHandlers(): nil
+    local plain = {
+        ["GETCELL.V"] = "getcellV",
+        ["SETCELL.V"] = "setcellV",
+        ["GETUPVAL.V"] = "getupvalV",
+        ["KV"] = "kv",
+        ["KSTR"] = "kstr",
+        ["JT.V"] = "jtV",
+        ["JF.V"] = "jfV",
+        ["NOT.V"] = "notV",
+        ["ISNIL.V"] = "isnilV"
+    }
+    local calling = {
+        ["GETKEY.V"] = "getkeyV",
+        ["SETKEY.V"] = "setkeyV",
+        ["GETIDX.V"] = "getidxV",
+        ["SETIDX.V"] = "setidxV",
+        ["EQ.V"] = "eqV"
+    }
+    local bodies = handlerBodies()
+
+    local function named(expected: {[string]: string}, charges: boolean): nil
+        for opcode, handler in pairs(expected) do
+            test.eq(declarations.handlerName(opcode), handler)
+            local body = bodies[handler]
+            test(body ~= nil, handler .. " is a handler")
+            test.eq(body:find("ops.charge(", 1, true) ~= nil, charges, handler)
+        end
+    end
+
+    named(plain, false)
+    named(calling, true)
+end
+
 function M.onlyAnycastReadsABoxsTypeId(): nil
     local readers: {string} = {}
     for name, body in pairs(handlerBodies()) do
