@@ -2265,7 +2265,7 @@ export function install(
                 if F.InlineMethod.is(view, e) then
                     local receiver = hasReceiver(view, F.InlineMethod.body(view, e), stat.declKind)
                     e.inlineStatic = not receiver
-                    F.InlineMethod.body(view, e).publishedBy = n
+                    F.InlineMethod.body(view, e).publishedBy = c.visibilityOf(stat) == "module"
                     local signature = c.signatureOf(F.InlineMethod.body(view, e), receiver and n or nil)
                     local name = F.InlineMethod.name(view, e).text
                     local groups = receiver and inlineSignatures or staticSignatures
