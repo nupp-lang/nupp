@@ -173,7 +173,7 @@ const DECLARATIONS = [[
 cdef function foreigncalladdress(index: uint64): uint64 from "LIBRARY"
 cdef function foreigncallcount(): uint64 from "LIBRARY"
 cdef function foreigncallkept(index: uint64): uint64 from "LIBRARY"
-cdef function foreigncallput(index: uint64, value: uint64): nil from "LIBRARY"
+cdef function foreigncallput(index: uint64, value: uint64) from "LIBRARY"
 cdef function foreigncallget(index: uint64): uint64 from "LIBRARY"
 cdef function foreigncallbits(value: double, bytes: uint64): uint64 from "LIBRARY"
 cdef function foreigncallload(code: cstring, bytes: uint64): uint64 from "LIBRARY"
