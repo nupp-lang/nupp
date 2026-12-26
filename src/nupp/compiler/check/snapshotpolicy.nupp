@@ -17,6 +17,7 @@ See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md).
 ]]
 module nupp.compiler.check.snapshotpolicy
 
+local cst = require("nupp.compiler.syntax.cst")
 local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local apiidentity = require("nupp.compiler.apiidentity")
@@ -112,6 +113,13 @@ export function ownerOf(t: T.Type): string?
     return declared.moduleName
 end
 
+--- The last part of the name a type was declared with.
+local function declaredName(t: T.Type): string
+    local name = (origin(t) as T.Nominal).name
+
+    return name:match("([^.]+)$") or name
+end
+
 --- `T` and `D` of a `RestorePolicy<T, D>` value type, read off its `capture`.
 local function policyTypes(t: T.Type?): (T.Type?, T.Type?)
     if not t then
@@ -196,7 +204,10 @@ export function install(c: state.Checker): Ops
         end
     end
 
-    --- The policy another module of the type's package exports for it.
+    --- The policy another module of the type's package exports for it. Only a
+    --- module whose policy names a type of this name is checked for it: resolving
+    --- one checks its module, and a module that checked every other policy's would
+    --- depend on all of them.
     local function exportedPolicy(target: T.Type, key: string): Policy?
         local env = c.env
         local owner = ownerOf(target)
@@ -204,9 +215,10 @@ export function install(c: state.Checker): Ops
             return nil
         end
         local here = currentModule()
+        local named = declaredName(target)
         for _, site in ipairs(env.restorePolicySites(env, packageOf(owner))) do
             local initializing = env.moduleInitializing and env.moduleInitializing(env, site.moduleName)
-            if site.moduleName ~= here and not initializing then
+            if site.target == named and site.moduleName ~= here and not initializing then
                 local exports = env.resolveModuleExports(env, site.moduleName)
                 local covered, descriptor = policyTypes(exports and exports.values[site.name] or nil)
                 if covered and descriptor and identityOf(covered) == key then
@@ -369,6 +381,17 @@ export function install(c: state.Checker): Ops
             end
             return nil
         end
+        if cst.writtenTypeName(written[1]) ~= declaredName(target) then
+            -- The project index finds a type's policy by this name.
+            c.diag(
+                "NUPP2830",
+                written[1],
+                ("a restore policy names the type it covers as it was declared, %q"):format(declaredName(target)),
+                nil,
+                {help = "write the type's own name rather than an alias of it"}
+            )
+            return nil
+        end
         local owner = ownerOf(target) or here
         if packageOf(owner) ~= packageOf(here) then
             c.diag(
@@ -383,7 +406,9 @@ export function install(c: state.Checker): Ops
             return nil
         end
         local earlier = declared[key]
-        local elsewhere = not earlier and exportedPolicy(target, key) or nil
+        -- The standard library's own policies are never duplicates, and looking
+        -- would make each of its modules depend on another with the same type name.
+        local elsewhere = not earlier and not node.snapshotStandard and exportedPolicy(target, key) or nil
         if earlier or elsewhere then
             local where = earlier and "this module" or ("module %q"):format((elsewhere as Policy).moduleName)
             c.diag(

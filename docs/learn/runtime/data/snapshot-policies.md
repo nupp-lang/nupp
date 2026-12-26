@@ -72,8 +72,8 @@ The checker finds a type's policy by the type's identity. No registry exists at
 run time. That is why a policy has a fixed form:
 
 - It is the initializer of an exported module constant. A call anywhere else
-  is `NUPP2830`, and so is one that leaves out the type or the descriptor, or
-  calls `policy` through another name.
+  is `NUPP2830`, and so is one that leaves out the type or the descriptor,
+  names the type through an alias, or calls `policy` through another name.
 - It covers a declared type: a record, struct, interface or `cdef` type
   (`NUPP2831`).
 - It is declared in the package that declares the type. For a `cdef` handle,

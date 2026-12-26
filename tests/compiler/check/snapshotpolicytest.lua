@@ -775,6 +775,52 @@ local helpers = require("game.helpers")
     assert(found[1].msg:find("names a function whose body the checker cannot see", 1, true), found[1].msg)
 end
 
+function M.aPolicyNamesItsTypeAsDeclared()
+    local aliased = RESTORE:gsub("local record HandleState", "local type Grip = world.Handle\n\n%0", 1)
+        :gsub("policy<world%.Handle,", "policy<Grip,", 1)
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = aliased}, function(dir)
+        local _, found = checked(dir, "game/restore.nupp", "NUPP2830")
+        testAssert.eq(#found, 1, "the index finds a policy by its type's name")
+        assert(found[1].msg:find('as it was declared, "Handle"', 1, true), found[1].msg)
+    end)
+end
+
+-- Resolving a policy checks its module, so a module that looked at every policy of
+-- its package would depend on every module declaring one.
+function M.checksOnlyThePolicyModulesThatNameTheType()
+    local door = [[
+module game.door
+
+local snapshot = require("nupp.snapshot")
+
+export record Door
+    open: boolean
+end
+
+export const door = snapshot.policy<Door, boolean>({
+    capture = function(value: Door): boolean
+        return value.open
+    end,
+    prepare = function(open: boolean, _: snapshot.RestoreContext): Door
+        return Door(open = open)
+    end,
+})
+]]
+    local files = {["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE, ["game/door.nupp"] = door}
+    project(files, function(dir)
+        local env = envMod.new(dir, {config = {include = {"."}}, cache = false})
+        local resolveModuleExports = env.resolveModuleExports
+        local resolved = {}
+        env.resolveModuleExports = function(self, name)
+            resolved[name] = true
+            return resolveModuleExports(self, name)
+        end
+        local path = dir .. "/game/door.nupp"
+        check.check(parser.parse(door, path), path, env)
+        assert(not resolved["game.restore"], "a door's policy needs nothing of the world's")
+    end)
+end
+
 function M.aPolicySpelledThroughAnotherNameIsRefused()
     local aliased = RESTORE:gsub(
         "export const handle = snapshot.policy<",
