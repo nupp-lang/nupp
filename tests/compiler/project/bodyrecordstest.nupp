@@ -98,7 +98,8 @@ local function copied(files: {[string]: string}): {[string]: string}
     return copy
 end
 
-local function replaced(text: string, old: string, new: string): string
+local function replaced(given: string?, old: string, new: string): string
+    local text = assert(given, "the project has no such file")
     local from, to = text:find(old, 1, true)
     assert(from ~= nil and to ~= nil, "the edit no longer applies: " .. old)
 
