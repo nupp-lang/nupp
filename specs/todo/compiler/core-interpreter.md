@@ -755,7 +755,7 @@ graph TD
     - The `Differential` job is gone with `pecappeddifferentialtest`, and `.github/review.md` names `interp-random-programs`'s leg in its place.
 - [ ] `interp-references` Hold typed objects behind `any` and interfaces (**PHASE**)
   - [ ] `interp-typed-references` Give an `any` and an interface value typed objects
-    - No thread owns this yet. An `any` or an interface value may hold a typed object with its type id, and `ANYCAST.REF` narrows one to a record type, refusing another type, each in an in-process test.
+    - An `any` or an interface value may hold a typed object with its type id, and `ANYCAST.REF` narrows one to a record type, refusing another type, each in an in-process test.
     - An interface method called on a typed object is found through the type's method table, by the number `CALLI` names, and a table still answers through its metatable.
     - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The two pending `ANYCAST` conformance cases pass.
   - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
