@@ -525,7 +525,9 @@ export function writePointed(ctx: any, node: any, spec: any, object: integer, in
     end
 end
 
--- Pointer `object` moved by `count` elements, back when `back`.
+-- Pointer `object` moved by `count` elements, back when `back`. In a generic
+-- body the size of what an address points at is not known, and it moves by
+-- bytes, which is right for the byte spans that step one (mem.span's `ref`).
 export function movePointer(ctx: any, node: any, spec: any, object: integer, count: integer, back: boolean): integer
     if spec.block and spec.size == 0 then
         return object
@@ -535,7 +537,13 @@ export function movePointer(ctx: any, node: any, spec: any, object: integer, cou
     if back then
         by = ctx.emit(node, "Sub", {integerConstant(ctx, node, 0), count}, "tagged") as integer
     end
-    local value = pointedAt(ctx, node, spec, ctx.readHeld(receiver), by)
+    local value: integer
+    if spec.kind == 0 then
+        -- Adding to storage is a view from that element on.
+        value = ctx.emit(node, "Add", {ctx.readHeld(receiver), by}, "tagged") as integer
+    else
+        value = pointedAt(ctx, node, spec, ctx.readHeld(receiver), by)
+    end
     ctx.release(receiver)
 
     return value
