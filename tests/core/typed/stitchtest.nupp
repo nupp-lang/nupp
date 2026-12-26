@@ -10,6 +10,7 @@ local source: any = loader("nupp.core.stitch.source")
 local patch: any = loader("nupp.core.stitch.patch")
 local stencils: any = loader("nupp.core.stencils")
 local words: any = loader("nupp.core.bytecode.words")
+local fs: any = loader("nupp.compiler.fs")
 
 local M = {}
 
@@ -201,6 +202,91 @@ end
 -- The word of an arm64 instruction, or `code` itself.
 local function word(value: integer): string
     return patch.bytes(value, 4)
+end
+
+-- Calls the runtime every way a stencil does: `BOX.I` allocates, `CALL` takes
+-- the dynamic edge and `ADD.I64` can fail.
+local function calling(): any
+    return read({{"ENTER", 2, 0, 0}, {"BOX.I", 1, 0}, {"CALL", 0, 1, 1, 0}, {"ADD.I64", 0, 0, 1}, {"JMP", -1}}, {
+        "box",
+        "box",
+        "raw",
+        "raw"
+    })
+end
+
+-- What stands for a function outside until the code is loaded: its number in
+-- the low half.
+const PLACEHOLDER: integer = 0x5717c0de00000000
+
+local CALLS = "tests/core/stitchedcalls.h"
+
+-- `calling` stitched for each machine as the C the bridge's contracts run:
+-- its bytes, where its last two instructions are, and where the address of
+-- each function outside goes.
+local function stitchedCalls(): string
+    local out: {
+        string
+    } = {"/**", " * @file", " * @brief A function stitched for each machine, which stitchtest writes.", " */"}
+    for _, machine in ipairs(MACHINES) do
+        local names: {string} = {}
+        local made = stitch.stitch(stencils.shipped(machine), calling(), function(name: string): integer
+            names[#names + 1] = name
+
+            return PLACEHOLDER + #names
+        end)
+        out[#out + 1] = "#if" .. (machine == "x64" and " defined(__x86_64__)" or " defined(__aarch64__)")
+        out[#out + 1] = "static const unsigned char stitchedcode[] = {"
+        for at = 1, #made.code, 12 do
+            local line = made.code:sub(at, at + 11):gsub(".", function(byte: string): string
+                return ("0x%02x, "):format(byte:byte() as integer)
+            end)
+            out[#out + 1] = "    " .. line:sub(1, -2)
+        end
+        out[#out + 1] = "};"
+        out[#out + 1] = ("enum { STITCHED_AFTER_CALL = %d };"):format(made.positions[4].offset)
+        out[#out + 1] = "static const struct stitchedcall {"
+        out[#out + 1] = "  size_t offset;"
+        out[#out + 1] = "  const char *name;"
+        out[#out + 1] = "} stitchedcalls[] = {"
+        for number, name in ipairs(names) do
+            local at = assert(made.code:find(patch.bytes(PLACEHOLDER + number, 8), 1, true)) as integer
+            out[#out + 1] = ("    {%d, \"%s\"},"):format(at - 1, name)
+        end
+        out[#out + 1] = "};"
+        out[#out + 1] = "#endif"
+    end
+
+    return table.concat(out, "\n") .. "\n"
+end
+
+function M.theBridgesContractsRunWhatIsStitchedNow(): nil
+    local made = stitchedCalls()
+    if fs.readFile(CALLS) ~= made then
+        assert(fs.writeFile("build/stitchedcalls.h", made))
+        error(CALLS .. " is stale: copy build/stitchedcalls.h there", 0)
+    end
+end
+
+function M.theRuntimeHasEveryFunctionAStencilCalls(): nil
+    local known = assert(fs.readFile("native/corec/stencilcalls.c")) as string
+    local missing: {string} = {}
+    for _, machine in ipairs(MACHINES) do
+        for _, found in pairs(stencils.shipped(machine).byName) do
+            local pieces: {any} = {found.main}
+            for _, cold in ipairs(found.cold) do
+                pieces[#pieces + 1] = cold
+            end
+            for _, piece in ipairs(pieces) do
+                for _, hole in ipairs(piece.holes) do
+                    if hole.to:find("^nupp%.") ~= nil and known:find("\"" .. hole.to .. "\"", 1, true) == nil then
+                        missing[#missing + 1] = hole.to
+                    end
+                end
+            end
+        end
+    end
+    test.eq(table.concat(missing, " "), "")
 end
 
 function M.eachHoleIsFilledAsItsInstructionEncodesIt(): nil

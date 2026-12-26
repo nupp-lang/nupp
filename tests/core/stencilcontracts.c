@@ -1,0 +1,284 @@
+/**
+ * @file
+ * @brief Runs stitched code against a stand-in runtime.
+ *
+ * The code is what the stitcher makes of a function that allocates, calls and
+ * fails (tests/core/stitchedcalls.h, which stitchtest holds to it). Each
+ * runtime function here notes what it was called with, so the contract sees
+ * that the arguments cross from the stencils' convention to the platform's,
+ * and that entering and leaving stitched code keep the caller's registers.
+ */
+#include "../../native/corec/stencilcalls.c" /* NOLINT(bugprone-suspicious-include) */
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+
+#ifdef __APPLE__
+#include <libkern/OSCacheControl.h>
+#endif
+
+#include "stitchedcalls.h"
+
+enum { CODE_BYTES = 65536, STORAGE_WORDS = 1024, SLOTS = 4, NOTES = 1024 };
+
+/* The word of the context that holds its service scope
+ * (nupp.runtime.core.context). */
+enum { SERVICE_SCOPE = 15 };
+
+/* The stand-in runtime's memory: a context, its service scope, a state, and the frames of the
+ * caller and of the function it calls, with the window of each. */
+static uint64_t context[STORAGE_WORDS];
+static uint64_t scope[STORAGE_WORDS];
+static uint64_t state[STORAGE_WORDS];
+static uint64_t frames[2][STORAGE_WORDS];
+static uint64_t windows[2][SLOTS];
+static uint64_t callee[1];
+
+/* What was called, in order. */
+static char notes[NOTES];
+
+static void note (const char *name) {
+  size_t used = strlen(notes);
+  int written = snprintf(notes + used, sizeof(notes) - used, "%s ", name);
+
+  assert(written > 0 && (size_t)written < sizeof(notes) - used);
+}
+
+/* The address of the instruction `index` counts from 1 (stitchtest). */
+static void *instruction (uintptr_t index) {
+  return (void *)(0x100000 + (index - 1) * 16);
+}
+
+static uint64_t word (const void *pointer) {
+  return (uint64_t)(uintptr_t)pointer;
+}
+
+uint64_t guestscope_integer (void *ctx, uint64_t bits) {
+  note("integer");
+  assert(ctx == context);
+  assert(bits == INT64_MAX);
+
+  return 77;
+}
+
+uint64_t guestops_charge (void *ctx, void *frame, void *pc) {
+  note("charge");
+  assert(ctx == context);
+  assert(frame == frames[0]);
+  assert(pc == instruction(3));
+
+  return 1;
+}
+
+uint64_t guestops_callTable (void *ctx, void *frame, void *pc, uint64_t base,
+                             uint64_t nargs, uint64_t wanted,
+                             uint64_t protected) {
+  note("callTable");
+  assert(ctx == context);
+  assert(frame == frames[0]);
+  assert(pc == instruction(3));
+  assert(base == 0 && nargs == 1 && wanted == 1 && protected == 0);
+  assert(windows[0][1] == 77);
+
+  return 1;
+}
+
+uint64_t guestops_state (void *ctx) {
+  assert(ctx == context);
+
+  return word(state);
+}
+
+uint64_t frameaccess_active (void *at) {
+  assert(at == state);
+
+  return word(frames[1]);
+}
+
+uint64_t frameaccess_values (void *at, void *frame) {
+  assert(at == state && frame == frames[1]);
+
+  return word(windows[1]);
+}
+
+uint64_t frameaccess_integers (void *at, void *frame) {
+  assert(at == state && frame == frames[1]);
+
+  return word(windows[1] + 1);
+}
+
+uint64_t frameaccess_floats (void *at, void *frame) {
+  assert(at == state && frame == frames[1]);
+
+  return word(windows[1] + 2);
+}
+
+uint64_t frameaccess_pc (void *at, void *frame) {
+  assert(at == state && frame == frames[1]);
+
+  return word(callee);
+}
+
+void frameaccess_refresh (void *at, void *frame, void *ctx) {
+  note("refresh");
+  assert(at == state && frame == frames[1] && ctx == context);
+}
+
+void guesterrors_fault (void *ctx, uint64_t kind, uint64_t culprit,
+                        uint64_t other) {
+  (void)kind;
+  (void)culprit;
+  (void)other;
+  note("fault");
+  assert(ctx == context);
+}
+
+void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status) {
+  note("fail");
+  assert(ctx == context);
+  assert(frame == frames[0]);
+  assert(pc == instruction(4));
+  assert(status != 0);
+}
+
+/* The functions this code does not call. */
+#define ABSENT(result, name, parameters)                                       \
+  result name parameters {                                                     \
+    abort();                                                                   \
+  }
+
+/* NOLINTBEGIN(misc-unused-parameters): each has its declaration's. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+
+ABSENT(uint64_t, coreintegers_bitsOf, (uint64_t value))
+ABSENT(uint64_t, coreintegers_floatToBits, (uint64_t fbits))
+ABSENT(bool, coreintegers_integralFloat, (uint64_t fbits))
+ABSENT(bool, coreintegers_isInteger, (uint64_t value))
+ABSENT(uint64_t, guestscope_packValues, (void *ctx, void *source, uint64_t count, uint64_t extra))
+ABSENT(void, guestscope_raise, (void *ctx, uint64_t value, uint64_t level))
+ABSENT(void, guestscope_store, (void *ctx, uint64_t header, uint64_t index, uint64_t value))
+ABSENT(uint64_t, threads_park, (void *ctx, void *frame, void *pc, uint64_t slot))
+ABSENT(uint64_t, threads_yieldValue, (void *ctx, void *frame, void *pc, uint64_t slot, uint64_t value))
+ABSENT(uint64_t, typedstorage_closeRegion, (void *ctx, uint64_t start))
+ABSENT(uint64_t, typedstorage_collectedObject, (void *ctx, uint64_t refs, uint64_t raws))
+ABSENT(uint64_t, typedstorage_frameObject, (void *ctx, uint64_t refs, uint64_t raws))
+ABSENT(uint64_t, typedstorage_openRegion, (void *ctx))
+ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
+ABSENT(uint64_t, typedstorage_regionObject, (void *ctx, uint64_t refs, uint64_t raws))
+ABSENT(void, typedstorage_releaseOwned, (void *ctx, uint64_t object))
+ABSENT(uint64_t, step_boxedType, (uint64_t value))
+ABSENT(uint64_t, step_foreignCall, (void *ctx, uint64_t descriptor, uint64_t pack))
+
+#pragma GCC diagnostic pop
+/* NOLINTEND(misc-unused-parameters) */
+
+/* Loads the code into executable pages, each function outside where the
+ * stitcher left room for its address. */
+static unsigned char *load (void) {
+#ifdef _WIN32
+  unsigned char *code =
+      VirtualAlloc(NULL, CODE_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+#else
+  unsigned char *code = mmap(NULL, CODE_BYTES, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  assert(code != MAP_FAILED);
+#endif
+
+  assert(code);
+  _Static_assert(sizeof(stitchedcode) <= CODE_BYTES, "the code fits");
+  memcpy(code, stitchedcode, sizeof(stitchedcode));
+
+  for (size_t at = 0; at < sizeof(stitchedcalls) / sizeof(stitchedcalls[0]);
+       at++) {
+    const char *name = stitchedcalls[at].name;
+    uint64_t address = nuppstencilcall(name, strlen(name));
+
+    assert(address);
+    memcpy(code + stitchedcalls[at].offset, &address, sizeof(address));
+  }
+
+#ifdef _WIN32
+
+  DWORD before;
+
+  assert(VirtualProtect(code, CODE_BYTES, PAGE_EXECUTE_READ, &before));
+  assert(FlushInstructionCache(GetCurrentProcess(), code, CODE_BYTES));
+#else
+
+  assert(!mprotect(code, CODE_BYTES, PROT_READ | PROT_EXEC));
+
+#ifdef __APPLE__
+
+  sys_icache_invalidate(code, CODE_BYTES);
+#else
+
+  __builtin___clear_cache((char *)code, (char *)code + CODE_BYTES);
+#endif
+#endif
+
+  return code;
+}
+
+/* The platform's ABI probe (tests/core/bridgeabi.S and its siblings): it calls
+ * `entry` with known values in the registers a function must keep, and
+ * reports what it answered and a mask of those it changed. */
+typedef uint64_t (*Entry)(const uint64_t *packet, uint64_t *output);
+
+extern void nuppabiprobe (Entry entry, const uint64_t *packet, uint64_t *output,
+                          uint64_t *report);
+
+/* Enters the code at `packet`, which leaves at `output`. */
+static uint64_t enter (const uint64_t *packet, uint64_t *output) {
+  return nuppstitchedenter(packet, frames[0], windows[0], context,
+                           (struct stitchedexit *)output);
+}
+
+/* Enters the code at `entry` and answers what it did, with the caller's
+ * registers kept. */
+static uint64_t run (const unsigned char *entry, struct stitchedexit *left) {
+  uint64_t report[2] = {0, 0};
+
+  notes[0] = 0;
+  nuppabiprobe(enter, (const uint64_t *)entry, (uint64_t *)left, report);
+  assert(report[1] == 0);
+
+  return report[0];
+}
+
+int main (void) {
+  const unsigned char *code = load();
+  struct stitchedexit left;
+
+  context[SERVICE_SCOPE] = word(scope);
+
+  /* The value slots, then the integers: the largest there is, and one. */
+  windows[0][2] = INT64_MAX;
+  windows[0][3] = 1;
+
+  /* The box and the call run, and the callee is the interpreter's. */
+  run(code, &left);
+  assert(!strcmp(notes, "integer charge callTable refresh "));
+  assert(left.pc == callee);
+  assert(left.frame == frames[1]);
+  assert(left.regs == windows[1]);
+  assert(left.ints == windows[1] + 1);
+  assert(left.floats == windows[1] + 2);
+
+  /* The callee returned, and the sum overflows. */
+  assert(run(code + STITCHED_AFTER_CALL, &left) == 0);
+  assert(!left.pc);
+  assert(!strcmp(notes, "fault fail "));
+
+  assert(!nuppstencilcall("nupp", strlen("nupp")));
+  puts("stitched code contracts passed");
+
+  return 0;
+}

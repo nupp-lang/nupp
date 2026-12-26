@@ -127,7 +127,8 @@ The compiler itself is built by `scripts/core-self-build`, which
 | `src/nupp/core/stencils/tables/` | `arm64.nupp` and `x64.nupp`, the stencil tables the generator writes and a test holds to it |
 | `src/nupp/core/stitch/` | The stitcher: typed bytecode and a stencil table in, code bytes and a position map out, required by the runtime's first-call path and the compiler's dev build alike |
 | `src/nupp/compiler/queries/code.nupp` | The Code query kind |
-| `native/corebridge/` | The runtime entry shims stencils call through, per operating system, and the perf map and jitdump writer |
+| `native/corec/stencilcalls.c` | The way into stitched code, out of it, and from it to the runtime, per operating system |
+| `native/corebridge/` | The address of what a stencil names, and the perf map and jitdump writer |
 | `bench/gates/` | The `stencil-speedup` gate |
 
 ### Generating the stencils
@@ -226,9 +227,16 @@ breakpoint does, jumps to the interpreter at the same position. Tier 2 deopt
 lands on a flushed entry too, once optimizing-tier builds it.
 
 Calls from a stencil into the runtime, for allocation slow paths, failure and
-the dynamic edge, go through shims in `native/corebridge/` that take the
-stencil convention and call the runtime with the platform's own, one set per
-operating system.
+the dynamic edge, reach what `native/corec/stencilcalls.c` names. Every
+system but Windows x64 takes a stencil's call as it is, so there a stencil
+calls the runtime's own function. On Windows x64 it calls one that takes
+System V's arguments and passes them on as Win64's.
+
+The same file enters and leaves stitched code, in assembler that names each
+register. A stencil's convention is what the pinned clang makes of
+`preserve_none`, which the clang that builds a runtime need not share. So the
+interpreter calls stitched code, which returns where it left: at the next
+instruction of whatever frame is active, or with the word that ends the run.
 
 ### Dev builds
 
@@ -400,7 +408,7 @@ graph TD
 - [ ] `stencil-run` Run code loaded at run time on stitched code (**PHASE**)
   - [x] `stencil-stitcher` Stitch a function from its stencils (R3, R4)
     - An in-process test stitches a summing loop and finds no frame load or store between its add and compare stencils, a fall-through with no jump, and a flushed entry at every block entry, call and safepoint in its position map.
-  - [ ] `stencil-shims` Call the runtime from stencils through per-system shims (R5)
+  - [x] `stencil-shims` Call the runtime from stencils through per-system shims (R5)
     - Allocation slow paths, failures and the dynamic edge reach the runtime from stitched code on Linux, macOS and Windows, each in a bridge contract that `scripts/core-bridge --sanitize --test` runs.
   - [ ] `stencil-first-call` Stitch run-time code on first call (R7)
     - With `NUPP_CORE_JIT=1`, an in-process test sees a function's first call stitch it and a hot loop entered in the interpreter continue in stitched code at its header, and without it sees the interpreter run both.

@@ -61,6 +61,13 @@
 #include <libkern/OSCacheControl.h>
 #endif
 
+/* The runtime a C compiler built is the one stitched code calls. The owned
+ * backend's functions keep registers by its own convention. */
+#if defined(NUPP_CORE_CATALOG_RUNTIME) && !defined(NUPP_CORE_OWNED_RUNTIME)
+#define NUPP_CORE_STITCHES
+#include "../corec/stencilcalls.h"
+#endif
+
 /* The number of elements in an array the compiler can see the size of. */
 #define ARRAY_LENGTH(array) (sizeof(array) / sizeof(*(array)))
 
@@ -896,7 +903,8 @@ enum codeoperation {
   CODE_FORGET,
   CODE_LOAD,
   CODE_STORE32,
-  CODE_STORE64
+  CODE_STORE64,
+  CODE_CALL
 };
 
 /* The compile requests a thread's running program has made and its compiler
@@ -1129,6 +1137,10 @@ static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
       return storecode(code, bytes, sizeof(uint32_t));
     case CODE_STORE64:
       return storecode(code, bytes, sizeof(uint64_t));
+#ifdef NUPP_CORE_STITCHES
+    case CODE_CALL:
+      return code ? nuppstencilcall(code, bytes) : 0;
+#endif
     default:
       return 0;
   }
@@ -1166,7 +1178,9 @@ static int jitallowed (void) {
  * only that `code` is not null. A store is refused, answering 0, unless its
  * word lies wholly in pages CODE_MAP answered and neither CODE_PROTECT nor
  * CODE_FREE has reached since, or in one of the newest CODE_REQUESTS
- * records this thread's CODE_TAKE answered. */
+ * records this thread's CODE_TAKE answered. CODE_CALL answers the address
+ * stitched code reaches what its stencils name by the `bytes` at `code`
+ * (native/corec/stencilcalls.h), or 0 when this runtime runs none. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif

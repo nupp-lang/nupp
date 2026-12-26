@@ -553,7 +553,10 @@ local function step(declared: {Family}, all: {Opcode}): string
     for _, family in ipairs(declared) do
         for _, helper in ipairs(family.helpers) do
             -- A binding time is the generator's to check; the step holds the type.
-            out[#out + 1] = (inlined(helper, inline):gsub("declare%.Static<([^<>]*)>", "%1"))
+            local text = inlined(helper, inline):gsub("declare%.Static<([^<>]*)>", "%1")
+            -- A stencil calls a helper from outside the step's own C.
+            text = text:gsub("^local function", "export function", 1):gsub("\nlocal function", "\nexport function", 1)
+            out[#out + 1] = text
             out[#out + 1] = ""
         end
     end
