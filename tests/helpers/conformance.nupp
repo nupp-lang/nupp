@@ -195,13 +195,13 @@ end
 -- never run: `runCode` writes over it. A program reaches it as an `any`, since
 -- a typed call needs the typed entry `runCode` writes over.
 const CARRIER = (function(): string
-    local lines: {string} = {"local function body(a: int64): int64", "    local t: int64 = a"}
+    local lines: {string} = {"local function typed(a: int64): int64", "    local t: int64 = a"}
     for _ = 1, 160 do
         lines[#lines + 1] = "    t = t + a"
     end
     lines[#lines + 1] = "    return t"
     lines[#lines + 1] = "end"
-    lines[#lines + 1] = "local body: any = body"
+    lines[#lines + 1] = "local body: any = typed"
 
     return table.concat(lines, "\n") .. "\n"
 end)()
