@@ -75,6 +75,8 @@ const BUILTINS = "__nupp_builtins"
 const ENVIRONMENT_OPENING = "local __nupp_env, __nupp_builtins = require(\"nupp.runtime.\" .. \"luaload\").environment() "
 const STRICT_ENVIRONMENT_OPENING = "local __nupp_env, __nupp_builtins = (require(\"nupp.runtime.\" .. \"luaload\") as any).environment() "
 const OPENING = ENVIRONMENT_OPENING .. "return function(...) "
+-- A `comptime` body names nothing global, so its environment stays empty.
+const CLOSED_OPENING = "local __nupp_env, __nupp_builtins = {}, {} return function(...) "
 -- A Nupp module's chunk is the module itself, its environment declared on
 -- its module line: its value is the module's, made afresh each time the
 -- chunk starts (a module instance), and its requires go through its
@@ -136,7 +138,8 @@ local projectEnvironment = false
 local held: {
     lua: any?,
     source: any?,
-    session: any?
+    session: any?,
+    closed: any?
 } = {}
 -- Directories checked against beside the checkout (checkingRoot).
 local extraRoots: {string} = {}
@@ -182,6 +185,23 @@ local function checkingEnvironment(moduleInstance: boolean?): any
     end
 
     return found
+end
+
+-- The environment a chunk that names nothing global is checked in. It has no
+-- prelude: one is checked with type functions, whose bodies are such chunks.
+local function closedEnvironment(): any
+    if held.closed == nil then
+        held.closed = environment.new(".", {
+            memoryOnly = true,
+            cache = false,
+            prelude = false,
+            nativeCompilerServices = false,
+            compilerServices = {},
+            config = {include = {}}
+        })
+    end
+
+    return held.closed
 end
 
 -- Whether the next module instance check is of a module the cache may keep,
@@ -416,7 +436,14 @@ local lastCheck: {
 local compilingText: string? = nil
 
 -- What checking a chunk's tree as module `name` finds.
-local function checked(tree: any, path: string, name: string, moduleInstance: boolean?, strict: boolean?): {any}
+local function checked(
+    tree: any,
+    path: string,
+    name: string,
+    moduleInstance: boolean?,
+    strict: boolean?,
+    closed: boolean?
+): {any}
     local options = {moduleName = name, strict = strict == true, lints = {["unused-binding"] = "off"}}
     local session: any = nil
     if moduleInstance and recording then
@@ -439,7 +466,7 @@ local function checked(tree: any, path: string, name: string, moduleInstance: bo
     -- Made only here: a check through the recording session needs no second
     -- environment, whose prelude and index cost over a gigabyte.
 
-    return checker.check(tree, path, checkingEnvironment(moduleInstance), options)
+    return checker.check(tree, path, closed and closedEnvironment() or checkingEnvironment(moduleInstance), options)
 end
 
 -- The program catalog of Lua source `text` as a chunk, or nil and a message
@@ -449,14 +476,21 @@ end
 -- `source`, the name the loader was given, or "=" and `display`. A chunk
 -- `load` was given an environment for is `sandboxed`: each of its globals is
 -- that table's, the standard libraries' included.
-export function describe(text: string, display: string, source: string?, sandboxed: boolean?): (any, string?)
+-- `closed` text names nothing global.
+export function describe(
+    text: string,
+    display: string,
+    source: string?,
+    sandboxed: boolean?,
+    closed: boolean?
+): (any, string?)
     local path = display .. LUA_SUFFIX
-    local tree, problem = parsed(OPENING .. text .. CLOSING, path, display)
+    local tree, problem = parsed((closed and CLOSED_OPENING or OPENING) .. text .. CLOSING, path, display)
     if tree == nil then
         return nil, problem
     end
     eachArguments(tree.root, positional)
-    local diagnostics = checked(tree, path, MODULE)
+    local diagnostics = checked(tree, path, MODULE, nil, nil, closed)
     tree.moduleName = tree.moduleName or MODULE
     eachArguments(tree.root, untyped)
     local catalog = program.describe(
@@ -792,13 +826,20 @@ export function compile(text: string, display: string, source: string?, sandboxe
     return compiled(describe, text, display, source)
 end
 
---- Compile `text`, as `compile` does, for a compiler that may be checking or
---- compiling a chunk already: a `comptime` body runs while the source around
---- it is checked, and what the outer compile has recorded stays its own.
-export function compileWithin(text: string, display: string): (string?, string?)
+--- Compile `text`, which names nothing global, for a compiler that may be
+--- checking or compiling a chunk already: a `comptime` body runs while the
+--- source around it is checked, the prelude's included, and what the outer
+--- compile has recorded stays its own.
+export function compileClosed(text: string, display: string): (string?, string?)
     local heldCheck, heldText, heldRecording, heldFactory = lastCheck, compilingText, recording, factoryRead
     recording = false
-    local bytes, problem = compile(text, display)
+    local bytes, problem = compiled(
+        function(chunkText: string, chunkDisplay: string, chunkSource: string?): (any, string?)
+            return describe(chunkText, chunkDisplay, chunkSource, nil, true)
+        end,
+        text,
+        display
+    )
     lastCheck, compilingText, recording, factoryRead = heldCheck, heldText, heldRecording, heldFactory
 
     return bytes, problem

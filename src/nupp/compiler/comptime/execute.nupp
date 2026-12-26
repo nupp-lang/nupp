@@ -133,8 +133,8 @@ local function compiled(node: any, params: {any}, body: any): Compiled
     -- evaluates, so it is loaded when a body first runs.
     local chunks = require(
         "nupp.compiler.vm.corechunk"
-    ) as {compileWithin: function(string, string): (string?, string?)}
-    local bytes, problem = chunks.compileWithin(rendered.text, CHUNK)
+    ) as {compileClosed: function(string, string): (string?, string?)}
+    local bytes, problem = chunks.compileClosed(rendered.text, CHUNK)
     if bytes == nil then
         fail("NUPP2412", node, "a comptime body does not compile: " .. tostring(problem))
     end
