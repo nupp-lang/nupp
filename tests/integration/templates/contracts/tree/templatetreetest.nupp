@@ -1,0 +1,84 @@
+-- How a template's directory tree is walked: repository stores are pruned,
+-- links are reported rather than followed, a manifest is required, and no path
+-- may leave the destination.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.templatefixture")
+local template: any = fixture.template
+local M = {}
+
+-- base-passes: moved from `templatetreetest.lua`, with this suite's helpers.
+function M.gitDirectoriesArePrunedAtEveryDepth(): nil
+    local dir: string = fixture.templateDirectory({
+        ["template.lua"] = "return {}",
+        ["keep.txt"] = "kept",
+        [".git/config"] = "[core]",
+        ["vendor/.git/config"] = "[core]",
+        [".gitignore"] = "/build/",
+    })
+    local into: string = fixture.tempDirectory()
+    local plan: any = assert(template.plan({kind = "directory", path = dir}, into))
+    local seen: {[string]: boolean} = {}
+    for _, file in ipairs(plan.files) do
+        seen[file.output] = true
+    end
+    test.truthy(seen["keep.txt"], "an ordinary file is carried")
+    test.truthy(seen[".gitignore"], "a .gitignore is carried, being a project file")
+    test.falsy(seen[".git/config"], "the root repository store is pruned")
+    test.falsy(seen["vendor/.git/config"], "and so is a nested one")
+    fixture.remove(dir)
+end
+
+local function holdsLink(dir: string): boolean
+    for name, kind in assert(loader("io.internal.files").list(dir)) do
+        if name == "link.txt" and kind == "symlink" then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- base-passes: moved from `templatetreetest.lua`, with this suite's helpers.
+function M.aSymlinkIsReportedRatherThanFollowed(): nil
+    local dir: string = fixture.templateDirectory({["template.lua"] = "return {}", ["real.txt"] = "x"})
+    os.execute("ln -s /etc/passwd '" .. dir .. "/link.txt'")
+
+    -- Windows has no unprivileged symbolic link, and `ln -s` there copies the
+    -- target rather than failing. That leaves an ordinary file, which the walk
+    -- is right to carry -- so the case this names cannot be built there, and
+    -- asserting on it would be asserting on the copy.
+    if not holdsLink(dir) then
+        fixture.remove(dir)
+        test.suite.skip("this platform has no unprivileged symbolic link")
+    end
+
+    local into: string = fixture.tempDirectory()
+    local plan, err = template.plan({kind = "directory", path = dir}, into)
+    test.eq(plan, nil, "a tree holding a link produces no plan")
+    test.contains(err, "symbolic link")
+    test.falsy(fixture.exists(into), "and nothing was written")
+    fixture.remove(dir)
+end
+
+-- base-passes: moved from `templatetreetest.lua`, with this suite's helpers.
+function M.aDirectoryWithoutATemplateManifestIsNotATemplate(): nil
+    local dir: string = fixture.templateDirectory({["some.txt"] = "x"})
+    local plan, err = template.plan({kind = "directory", path = dir}, fixture.tempDirectory())
+    test.eq(plan, nil, "no manifest, no plan")
+    test.contains(err, "template.lua")
+    fixture.remove(dir)
+end
+
+function M.aPathLeavingTheDestinationIsRefused(): nil
+    -- A bare `..` carries no separator, so it gets past the value check and is
+    -- caught by the path check. Both refusals are wanted; this is the one that
+    -- only the assembled path can see.
+    fixture.planRefuses(
+        {["template.lua"] = [[return {variables = {up = {default = ".."}}}]], ["${up}/escaped.txt"] = "x"},
+        "an escaping path produces no plan",
+        "leaves the destination"
+    )
+end
+
+return M

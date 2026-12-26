@@ -1,0 +1,33 @@
+--[[
+Task scopes driven from a suite: `scoped` does what leaving a block's
+`local scope = coroutine.scope(...)` does, and `raises` answers a body's
+failure.
+]]
+module tests.helpers.taskscopes
+
+local loader: any = require
+loader("nupp.runtime.standardcoroutine")
+local testAssert: any = loader("assert")
+local tasks: any = require("coroutine")
+
+--- The failure `body` raises, failing when it returns.
+export function raises(body: any): any
+    local ok: any, problem: any = (pcall as any)(body)
+    testAssert.eq(ok, false, "expected a failure")
+
+    return problem
+end
+
+--- Runs `body` with a scope opened from `options` and settles the scope on
+--- every exit, the body's failure first.
+export function scoped(options: any, body: any): nil
+    local scope: any = tasks.scope(options and options.limit, options and options.deadline, options and options.inspect)
+    local ok: any, problem: any = (pcall as any)(body, scope)
+    local settled: any, settleProblem: any = (pcall as any)(scope.close, scope)
+    if not ok then
+        error(problem, 0)
+    end
+    if not settled then
+        error(settleProblem, 0)
+    end
+end

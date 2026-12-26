@@ -63,6 +63,8 @@ const PROFILE: uint64 = 8ULL
 const FIRST_ROOM: uint64 = 64ULL
 const FUNCTION_LIMIT: uint64 = 1048576ULL
 const WORD: uint64 = 8ULL
+-- A function's identity row: guestcatalog.IDENTITY_WORDS words.
+const IDENTITY_BYTES: uint64 = 16ULL
 -- The least a region of chunk artifacts maps, and where each artifact in it
 -- starts a multiple of.
 const REGION_BYTES: uint64 = 1048576ULL
@@ -150,7 +152,10 @@ local function functionRoom(c: voidptr, need: uint64): uint64
     local plans = map(room * native.sizeOf<frames.WindowPlan>())
     local targets = moved(native.load64(c, native.fieldOffset<catalog.Catalog>("targets")), count, WORD, room)
     local bases = map(room * WORD)
-    if records == 0ULL or infos == 0ULL or plans == 0ULL or targets == 0ULL or bases == 0ULL then
+    -- Identity rows, zero for the functions of a program that carries none.
+    local named = catalog.identities(c)
+    local identities = moved(named, native.chooseWord(named == 0ULL, 0ULL, count), IDENTITY_BYTES, room)
+    if records == 0ULL or infos == 0ULL or plans == 0ULL or targets == 0ULL or bases == 0ULL or identities == 0ULL then
         return 0ULL
     end
     -- A plan names its info, so the copies are planned again over the
@@ -181,6 +186,7 @@ local function functionRoom(c: voidptr, need: uint64): uint64
     native.store64(c, native.fieldOffset<catalog.Catalog>("plans"), plans)
     native.store64(c, native.fieldOffset<catalog.Catalog>("targets"), targets)
     native.store64(c, native.fieldOffset<catalog.Catalog>("bases"), bases)
+    native.store64(c, native.fieldOffset<catalog.Catalog>("identities"), identities)
     native.store64(c, native.fieldOffset<catalog.Catalog>("capacity"), room)
 
     return 1ULL
@@ -241,11 +247,7 @@ end
 
 -- The address of the chunk's call diagnostics, or 0 when it carries none.
 local function chunkDiagnostics(d: voidptr): uint64
-    if native.load64(d, native.fieldOffset<catalog.Descriptor>("records")) ~= native.sizeOf<catalog.DescriptorV3>() then
-        return 0ULL
-    end
-
-    return native.address(d) + native.load64(d, native.fieldOffset<catalog.DescriptorV3>("diagnostics"))
+    return catalog.descriptorDiagnostics(d)
 end
 
 -- Shifts the chunk's row ids and offsets by the amounts the program adds
@@ -384,6 +386,15 @@ local function join(ctx: voidptr, c: voidptr, d: voidptr, functions: uint64): ui
         else
             zero(at, nc * native.sizeOf<catalog.CallDiagnostic>())
         end
+    end
+    -- A chunk's identity words name strings in its own bytes, as its
+    -- constants do, so they move unchanged: `base` reads both.
+    local identities = native.load64(c, native.fieldOffset<catalog.Catalog>("identities")) + functions * IDENTITY_BYTES
+    local named = catalog.descriptorIdentities(d)
+    if named ~= 0ULL then
+        copy(identities, named, owners * IDENTITY_BYTES)
+    else
+        zero(identities, owners * IDENTITY_BYTES)
     end
     local program = native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
     local i: uint64 = 0ULL

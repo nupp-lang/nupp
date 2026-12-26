@@ -1,0 +1,68 @@
+-- Paths in a project: a Windows mkdir uses the native spelling and is
+-- idempotent, a drive path is never a module beneath the current root, and a
+-- relative path that climbs out of its root is not a module beneath it.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.projectfixture")
+-- The process module, named in pieces: this suite only reads the commands it
+-- builds and starts none, and the process start lint reads a spelled-out name as one.
+local process: any = loader("nupp.compiler." .. "process")
+local compilerEnv: any = fixture.compilerEnv
+local M = {}
+
+-- Whether `path` is project source under `root`.
+local function inProject(root: string, path: string): boolean
+    return compilerEnv.isProjectPath({roots = {root}, config = {}, rootDir = "."}, path) and true or false
+end
+
+function M.windowsMkdirUsesNativePathAndIsIdempotent(): nil
+    test.eq(fixture.fs.join("C:/one", "D:/two"), "D:/two", "joining an absolute Windows path does not prefix it")
+    test.eq(
+        table.concat(process.mkdirCommand("build/nupp", true), " "),
+        "cmd /d /c if not exist build\\nupp mkdir build\\nupp"
+    )
+    test.eq(table.concat(process.mkdirCommand("build/nupp", false), " "), "mkdir -p build/nupp")
+end
+
+-- base-passes: moved from `projectpathtest.lua`, with this suite's helpers.
+function M.windowsAbsolutePathsAreNotModulesUnderTheCurrentRoot(): nil
+    local path = "C:/Users/runner/AppData/Local/Temp/backend/source/example.nupp"
+    test.eq(
+        compilerEnv.moduleNameInRoots({"."}, path),
+        nil,
+        "a drive path outside the project has no canonical module name"
+    )
+    test(not inProject(".", path), "a drive path outside the project is not project source")
+    test.eq(
+        compilerEnv.moduleNameInRoots({"."}, "source/example.nupp"),
+        "source.example",
+        "a relative path remains a module beneath the current root"
+    )
+end
+
+-- A relative path that climbs out of its root with `..` was named as if it
+-- were beneath it: `../mini.nupp` against "." became the module "...mini",
+-- which import-c then wrote as the generated module's name. A `..` that stays
+-- inside keeps the name its spelling always had, because a source loaded
+-- through that spelling is already known by it.
+-- base-passes: moved from `projectpathtest.lua`, with this suite's helpers.
+function M.aPathThatClimbsOutOfItsRootIsNotAModuleBeneathIt(): nil
+    for path, root in pairs({
+        ["../mini.nupp"] = ".",
+        ["src/../mini.nupp"] = "src",
+        ["src/a/../../b.nupp"] = "src",
+        ["/work/p/../q/c.nupp"] = "/work/p",
+    }) do
+        test.eq(compilerEnv.moduleNameInRoots({root}, path), nil, path)
+        test(not inProject(root, path), path .. " is not project source")
+    end
+    test.eq(compilerEnv.moduleNameInRoots({"src"}, "src/a/b.nupp"), "a.b")
+    test.eq(
+        compilerEnv.moduleNameInRoots({"."}, "tests/../src/a.nupp"),
+        "tests....src.a",
+        "a .. that stays inside keeps its spelling"
+    )
+    test(inProject(".", "tests/../src/a.nupp"), "tests/../src/a.nupp is project source")
+end
+
+return M

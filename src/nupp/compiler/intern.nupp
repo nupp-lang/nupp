@@ -1,0 +1,265 @@
+--[[
+Interning for the compiler's flat data
+(specs/todo/compiler/incremental-core.md, "Flat data").
+
+Strings, symbols, paths and effect paths each intern into a pool of their own,
+and two interned values of a kind are equal exactly when their IDs are, so the
+compiler compares them as integers. A pool is split into shards chosen by a
+hash of the content: a value always lands in the same shard, and a shard is the
+unit a worker hands back.
+
+A worker lane shares no heap with the task that started it, so it cannot write
+into the session's pools. It interns into pools of its own and returns their
+shards as plain lists of strings (`exported`). The session takes them in
+(`absorb`) one shard at a time, in the order the workers were started, and gets
+back the map from each worker ID to the session's ID. No step takes a lock that
+covers the whole pool: a lane touches only its own pools, and merging shard `s`
+touches only the session's shard `s`.
+
+An ID is dense within its shard: the shard in its low bits, the position in the
+shard above them, plus one. IDs are local to one session and depend on the
+order things were interned in, so they are never written out. Anything that
+reaches a cache, an image or a diagnostic is keyed by the content the ID stands
+for, which `text` returns.
+
+`session` is the process's pools, the ones the compiler's passes share.
+`reseed` starts them again with every ID moved, which is how
+`tests/nupp/compiler/intern/interntest.nupp` holds the cache and image writers to
+that rule: what they write must not change when every ID does.
+]]
+module nupp.compiler.intern
+
+local byte = string.byte
+
+--- The kinds of interned value, one pool each, in the order `absorb` takes them.
+export const KINDS: {string} = {"string", "symbol", "path", "effectpath"}
+
+--- How many low bits of an ID name its shard.
+export const SHARD_BITS: integer = 4
+
+--- Shards in every pool.
+export const SHARDS: integer = 16
+
+-- An ID is a 32-bit integer; the largest one a pool will hand out.
+const MAX_ID = 4294967295
+
+--- One shard: the position of each value it holds, and the values by position.
+export type Shard = {
+    index: {[string]: integer},
+    texts: {string}
+}
+
+--- The pool of one kind.
+export type Pool = {
+    kind: string,
+    shards: {Shard},
+
+    --- Positions taken in every shard before the first value: see `reseed`.
+    shift: integer
+}
+
+--- A session's pools, one per kind.
+export type Pools = {[string]: Pool}
+
+--- What a worker returns: for each kind, each shard's values in the order the
+--- worker interned them. Plain lists of strings, so it crosses a lane as a copy.
+export type Exported = {[string]: {{string}}}
+
+--- For each kind, the session ID of each ID a worker handed out.
+export type Remap = {[string]: {[integer]: integer}}
+
+--- The shard `text` lands in, from 0 below `SHARDS`.
+---
+--- Content alone decides it, so every worker and the session agree. It hashes
+--- the length, up to eight bytes spread over the value and its last eight, so a
+--- long path costs no more than a short one, then takes the top bits of a
+--- multiplicative mix, which every byte read reaches.
+export function shardOf(text: string): integer
+    local n = #text
+    local h: integer = n
+    local step = n // 8 + 1
+    for at = 1, n, step do
+        h = (h * 31 + byte(text, at)) % 2147483648
+    end
+    for at = math.max(1, n - 7), n do
+        h = (h * 31 + byte(text, at)) % 2147483648
+    end
+
+    return (h * 2654435761 % 4294967296) // (4294967296 // SHARDS)
+end
+
+-- A shard whose first `shift` positions are taken by values no source can hold,
+-- so every ID it hands out is `shift * SHARDS` more than it would be.
+local function newShard(shift: integer): Shard
+    local shard: Shard = {index = {}, texts = {}}
+    for position = 1, shift do
+        shard.texts[position] = "\0intern-shift\0" .. position
+    end
+
+    return shard
+end
+
+--- An empty pool of `kind`, its IDs moved up by `shift` positions in every shard
+--- (none by default).
+export function pool(kind: string, shift: integer?): Pool
+    local shards: {Shard} = {}
+    for s = 1, SHARDS do
+        shards[s] = newShard(shift or 0)
+    end
+
+    return {kind = kind, shards = shards, shift = shift or 0}
+end
+
+--- An empty pool of every kind, its IDs moved up by `shift` positions.
+export function new(shift: integer?): Pools
+    local pools: Pools = {}
+    for _, kind in ipairs(KINDS) do
+        pools[kind] = pool(kind, shift)
+    end
+
+    return pools
+end
+
+local current: Pools? = nil
+
+--- The process's pools, made on first use.
+export function session(): Pools
+    local pools = current
+    if pools == nil then
+        pools = new()
+        current = pools
+    end
+
+    return pools
+end
+
+--- Starts the process's pools again, empty, with every ID they hand out moved
+--- up by `shift` positions, and returns them. IDs from before mean nothing after.
+export function reseed(shift: integer?): Pools
+    local pools = new(shift)
+    current = pools
+
+    return pools
+end
+
+local function idOf(shard: integer, position: integer): integer
+    local id = (position - 1) * SHARDS + shard + 1
+    if id > MAX_ID then
+        error("intern: more values than a 32-bit ID can name", 2)
+    end
+
+    return id
+end
+
+--- The ID of `text` in `into`, interning it if it is new.
+export function intern(into: Pool, text: string): integer
+    local s = shardOf(text)
+    local shard = into.shards[s + 1]
+    local position = shard.index[text]
+    if position == nil then
+        position = #shard.texts + 1
+        shard.texts[position] = text
+        shard.index[text] = position
+    end
+
+    return idOf(s, position)
+end
+
+--- The ID `text` already has in `from`, or nil.
+export function find(from: Pool, text: string): integer?
+    local s = shardOf(text)
+    local position = from.shards[s + 1].index[text]
+    if position == nil then
+        return nil
+    end
+
+    return idOf(s, position)
+end
+
+--- The value `id` stands for in `from`, or nil for an ID it never handed out.
+export function text(from: Pool, id: integer): string?
+    if id < 1 then
+        return nil
+    end
+    local shard = from.shards[(id - 1) % SHARDS + 1]
+
+    return shard.texts[(id - 1) // SHARDS + 1]
+end
+
+--- How many values `from` holds.
+export function count(from: Pool): integer
+    local total: integer = -from.shift * SHARDS
+    for _, shard in ipairs(from.shards) do
+        total = total + #shard.texts
+    end
+
+    return total
+end
+
+--- Every pool's shards as plain lists, which is what a worker returns.
+export function exported(pools: Pools): Exported
+    local out: Exported = {}
+    for _, kind in ipairs(KINDS) do
+        local shards: {{string}} = {}
+        for s, shard in ipairs((pools[kind] as Pool).shards) do
+            local texts: {string} = {}
+            for position, value in ipairs(shard.texts) do
+                texts[position] = value
+            end
+            shards[s] = texts
+        end
+        out[kind] = shards
+    end
+
+    return out
+end
+
+--- Takes a worker's shards into `pools`, kind by kind and shard by shard, and
+--- returns the session ID of each ID the worker handed out.
+---
+--- Workers are absorbed in the order they were started, so the session's IDs
+--- depend on the work and not on which lane finished first.
+export function absorb(pools: Pools, from: Exported): Remap
+    local remap: Remap = {}
+    for _, kind in ipairs(KINDS) do
+        local into = pools[kind] as Pool
+        local map: {[integer]: integer} = {}
+        local shards = from[kind] or {}
+        for s = 1, SHARDS do
+            local texts = shards[s] or {}
+            local shard = into.shards[s]
+            for position, value in ipairs(texts) do
+                local at = shard.index[value]
+                if at == nil then
+                    at = #shard.texts + 1
+                    shard.texts[at] = value
+                    shard.index[value] = at
+                end
+                map[idOf(s - 1, position)] = idOf(s - 1, at)
+            end
+        end
+        remap[kind] = map
+    end
+
+    return remap
+end
+
+--- A worker's job: intern `texts[i]` as `kinds[i]` into fresh pools, and return
+--- the IDs it handed out beside the shards that explain them.
+---
+--- Takes and returns plain data, so a lane can run it.
+export function job(work: {
+    kinds: {string},
+    texts: {string}
+}): {
+    ids: {integer},
+    shards: Exported
+}
+    local pools = new()
+    local ids: {integer} = {}
+    for i, value in ipairs(work.texts) do
+        ids[i] = intern(pools[work.kinds[i]] as Pool, value)
+    end
+
+    return {ids = ids, shards = exported(pools)}
+end

@@ -21,150 +21,8 @@ local function slurp(path)
     return text
 end
 
--- A JSON reader for the subset this repository's own data files use: objects,
--- arrays, strings, numbers, and the three literals. Deliberately strict, so a
--- malformed map is a parse error rather than a silently truncated document.
-local function decode(text)
-    local position = 1
-
-    local function fail(what)
-        error(("%s at byte %d"):format(what, position), 0)
-    end
-
-    local function skip()
-        local _, stop = text:find("^[ \t\r\n]*", position)
-        position = stop + 1
-    end
-
-    local value
-
-    local function string_()
-        position = position + 1
-        local parts = {}
-        while true do
-            local character = text:sub(position, position)
-            if character == "" then
-                fail("unterminated string")
-            elseif character == '"' then
-                position = position + 1
-
-                return table.concat(parts)
-            elseif character == "\\" then
-                local escape = text:sub(position + 1, position + 1)
-                local simple = {
-                    ['"'] = '"',
-                    ["\\"] = "\\",
-                    ["/"] = "/",
-                    b = "\b",
-                    f = "\f",
-                    n = "\n",
-                    r = "\r",
-                    t = "\t",
-                }
-                if simple[escape] then
-                    parts[#parts + 1] = simple[escape]
-                    position = position + 2
-                elseif escape == "u" then
-                    -- No file here needs one, and accepting it without
-                    -- implementing it would be the kind of quiet wrong answer
-                    -- this whole check exists to prevent.
-                    fail("\\u escapes are not supported")
-                else
-                    fail("unknown escape")
-                end
-            else
-                parts[#parts + 1] = character
-                position = position + 1
-            end
-        end
-    end
-
-    function value()
-        skip()
-        local character = text:sub(position, position)
-        if character == "{" then
-            position = position + 1
-            local object = {}
-            skip()
-            if text:sub(position, position) == "}" then
-                position = position + 1
-
-                return object
-            end
-            while true do
-                skip()
-                if text:sub(position, position) ~= '"' then
-                    fail("expected a key")
-                end
-                local key = string_()
-                skip()
-                if text:sub(position, position) ~= ":" then
-                    fail("expected ':'")
-                end
-                position = position + 1
-                object[key] = value()
-                skip()
-                local separator = text:sub(position, position)
-                position = position + 1
-                if separator == "}" then
-                    return object
-                elseif separator ~= "," then
-                    fail("expected ',' or '}'")
-                end
-            end
-        elseif character == "[" then
-            position = position + 1
-            local array = {}
-            skip()
-            if text:sub(position, position) == "]" then
-                position = position + 1
-
-                return array
-            end
-            while true do
-                array[#array + 1] = value()
-                skip()
-                local separator = text:sub(position, position)
-                position = position + 1
-                if separator == "]" then
-                    return array
-                elseif separator ~= "," then
-                    fail("expected ',' or ']'")
-                end
-            end
-        elseif character == '"' then
-            return string_()
-        elseif text:find("^true", position) then
-            position = position + 4
-
-            return true
-        elseif text:find("^false", position) then
-            position = position + 5
-
-            return false
-        elseif text:find("^null", position) then
-            position = position + 4
-
-            return nil
-        end
-
-        local number = text:match("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", position)
-        if number and number ~= "" then
-            position = position + #number
-
-            return tonumber(number)
-        end
-        fail("unexpected character " .. ("%q"):format(character))
-    end
-
-    local decoded = value()
-    skip()
-    if position <= #text then
-        fail("trailing content")
-    end
-
-    return decoded
-end
+-- The classifier holds the JSON reader both scripts use.
+local decode = dofile(root .. "/.github/scripts/classify-changes.lua").decodeJson
 
 --- The job ids and step names a workflow document defines.
 ---
@@ -230,14 +88,16 @@ function validator.boundaryProblems(boundaries, classifier, jobs)
         local selected = classifier.classify({boundary.path or ""}).jobs
         for _, job in ipairs(required) do
             if not selected[job] then
-                problems[#problems + 1] = (
+                problems[
+                    #problems + 1
+                ] = (
                     "boundary %q requires %q, which the classifier does not select for %s"
                 ):format(name, job, tostring(boundary.path))
             end
             if not jobs[job] then
-                problems[#problems + 1] = (
-                    "boundary %q requires %q, which no job in ci-coverage.json provides"
-                ):format(name, job)
+                problems[
+                    #problems + 1
+                ] = ("boundary %q requires %q, which no job in ci-coverage.json provides"):format(name, job)
             end
         end
     end

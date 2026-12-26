@@ -1,0 +1,178 @@
+module nupp.compiler.syntax.productions.expressions
+
+local declare = require("nupp.compiler.syntax.productions.declare")
+
+local production, node, nodes, token, tokens = declare.production, declare.node, declare.nodes, declare.token, declare.tokens
+
+--- Expressions: literals, names, indexing, calls, tables, operators and the switch and
+--- do forms.
+export const productions: {declare.Production} = {
+    production("NameExpr", "name", "A reference to a name.", {
+        token("token", "The identifier."),
+    }),
+    production("NumberLit", "number", "A numeric literal.", {
+        token("token", "The literal, suffixes and radix included."),
+    }),
+    production("StringLit", "string", "A string literal.", {token("token", "The literal, quoting included."),}),
+    production(
+        "DedentString",
+        "dedentString",
+        "A long string with its closing delimiter's indentation removed from content lines.",
+        {
+            token("keyword", "The contextual `dedent` introducer."),
+            token("token", "The following Lua long-string token."),
+        }
+    ),
+    production("NilExpr", "nilExpr", "`nil`.", {token("token", "The keyword."),}),
+    production("TrueExpr", "trueExpr", "`true`.", {token("token", "The keyword."),}),
+    production("FalseExpr", "falseExpr", "`false`.", {token("token", "The keyword."),}),
+    production("Vararg", "vararg", "`...` in expression position.", {token("token", "The `...`."),}),
+    production("Paren", "paren", "A parenthesized expression, which also truncates a multi-value one.", {
+        node("expr", "What is inside."),
+    }),
+    production(
+        "ComptimeExpr",
+        "comptimeExpr",
+        "`comptime do ... end`: an expression whose value is computed while compiling.  The block is an ordinary block and keeps every one of its tokens, so the formatter and `cst.textOf` reproduce what was written. What evaluation produced is hung off `comptimeValue` rather than spliced into the children, which is what lets syntax tools keep seeing the source while `gen` emits the result.",
+        {node("body", "The block between `do` and `end`."),}
+    ),
+    production("ErrorExpr", "errorExpr", "An expression the parser could not make sense of.", {
+        node("obj", "The subject it had already parsed, when there was one."),
+    }),
+    production("DotIndex", "dotIndex", "`obj.name`.", {
+        node("obj", "What is being indexed."),
+        token("name", "The member's name."),
+        node("ffiTypeArg", "The type argument of an ffi intrinsic written `ffi.new<T>`."),
+        node("ownershipTypeArg", "The owner type of `own.adopt<T>`."),
+    }),
+    production("BracketIndex", "bracketIndex", "`obj[e]`.", {
+        node("obj", "What is being indexed."),
+        node("expr", "The key."),
+    }),
+    production("MethodCall", "methodCall", "`obj:name(...)`, and its two safe-navigation spellings.", {
+        node("obj", "The receiver."),
+        token("name", "The method's name."),
+        token("safeObj", "The `?.` of `obj?.:name(...)`, which checks the receiver."),
+        token("safeMethod", "The `?.` of `obj:name?.(...)`, which checks the method."),
+        node("args", "The argument list."),
+        nodes("typeArgs", "Explicit type arguments written after the method name."),
+    }),
+    production("SafeIndex", "safeIndex", "`obj?.name`, which yields nil rather than raising on a nil receiver.", {
+        node("obj", "What is being indexed."),
+        token("name", "The member's name."),
+    }),
+    production("SafeBracket", "safeBracket", "`obj?.[e]`.", {
+        node("obj", "What is being indexed."),
+        node("expr", "The key."),
+    }),
+    production("SafeCall", "safeCall", "`obj?.(...)`.", {
+        node("obj", "The callee."),
+        node("args", "The argument list."),
+    }),
+    production("Call", "call", "`f(...)`, `f\"...\"` and `f{...}`.", {
+        node("obj", "The callee."),
+        node("args", "The argument list."),
+        nodes("typeArgs", "Type arguments written at the call, when it supplied them."),
+    }),
+    production("Args", "args", "A call's arguments, however they were written.", {
+        nodes("exprs", "The parenthesized argument list."),
+        node("typeArg", "The first argument when a compiler intrinsic parses it in a type position."),
+        node("ordinaryTypeArg"),
+        node("table", "The table of `f{...}`."),
+        token("str", "The string of `f\"...\"`."),
+    }),
+    production("NamedArg", "namedArg", "`name = value` in a parenthesized call argument list.", {
+        token("name"),
+        node("value"),
+    }),
+    production(
+        "PluckArg",
+        "pluckArg",
+        "`{x} = value`, or `{x, y} = value`, in a parenthesized call argument list. Each name is filled from the field of `value` that the name itself selects.",
+        {
+            tokens("names", "The parameters filled, in source order. A group names more than one."),
+            node("value", "The path the fields are read from."),
+        }
+    ),
+    production("TableExpr", "tableExpr", "A table constructor.", {nodes("fields", "Its entries, in source order."),}),
+    production("FieldBracket", "fieldBracket", "`[k] = v` in a table constructor.", {
+        node("key", "The key."),
+        node("value", "The value."),
+    }),
+    production("FieldNamed", "fieldNamed", "`name = v` in a table constructor.", {
+        token("name", "The key."),
+        node("value", "The value."),
+    }),
+    production("FieldItem", "fieldItem", "A positional entry of a table constructor.", {node("value", "The value."),}),
+    production("Shortfn", "shortfn", "A short function, `|a, b| -> e` or `x -> do ... end`.", {
+        nodes("params", "Its parameters."),
+        node("varargParam", "The named vararg parameter, when it has one."),
+        node("body", "The block, for the `-> do ... end` form."),
+        node("expr", "The result expression, for the `-> e` form."),
+    }),
+    production("Istring", "istring", "An interpolated string.", {
+        nodes("parts", "The interpolated expressions, in order."),
+    }),
+    production("FuncExpr", "funcExpr", "`function(...) ... end` in expression position.", {
+        node("body", "The parameters, returns and block."),
+    }),
+    production("Unop", "unop", "A unary operator applied to one operand.", {
+        token("op", "The operator."),
+        node("operand", "What it applies to."),
+    }),
+    production("Binop", "binop", "A binary operator and its two sides.", {
+        node("lhs", "The left side."),
+        token("op", "The operator."),
+        node("rhs", "The right side."),
+    }),
+    production("CastExpr", "castExpr", "`e as T`, which asserts a type rather than checking one.", {
+        node("expr", "The value."),
+        node("type", "The asserted type."),
+    }),
+    production("IsExpr", "isExpr", "`e is T`, which tests a type and narrows on the result.", {
+        node("expr", "The value."),
+        node("type", "The tested type."),
+    }),
+    production(
+        "OrExitExpr",
+        "orExitExpr",
+        "`e or return`, `e or break`, `e or continue`: a contextual suffix at the `or` tier. Ordinary operands test and yield result one. Direct protected calls test the status and yield the protected function's first result.",
+        {
+            node("operand", "The expression evaluated once before selecting success or the exit."),
+            token("orToken", "The `or`, whichever of the two spellings was written."),
+            token("exitToken", "The exit word."),
+        }
+    ),
+    production("SwitchField", "switchField", "A directly destructured field in a switch type pattern.", {
+        token("name"),
+        token("alias"),
+    }),
+    production("SwitchCase", "switchCase", "A `case` in a switch expression.", {
+        nodes("values"),
+        node("type"),
+        token("binding"),
+        nodes("fields"),
+        node("guard", "The `where` predicate narrowing this arm, when one was written."),
+        node("expr"),
+        node("body"),
+    }),
+    production("SwitchElse", "switchElse", "The fallback arm of a switch expression.", {node("expr"), node("body"),}),
+    production("SwitchExpr", "switchExpr", "`switch selector do case ... else ... end`.", {
+        token("switchTok"),
+        node("selector"),
+        token("doTok"),
+        nodes("cases"),
+        node("elseCase"),
+        token("endTok"),
+    }),
+    production("DoExpr", "doExpr", "A lexical block that produces one value through `yield`.", {
+        token("doTok"),
+        node("body"),
+        token("endTok"),
+    }),
+    production("Ternary", "ternary", "`cond ? a : b`.", {
+        node("cond", "The condition."),
+        node("ifTrue", "The value when it holds."),
+        node("ifFalse", "The value when it does not."),
+    }),
+}

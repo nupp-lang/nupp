@@ -16,6 +16,7 @@ local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local equalities = require("nupp.compiler.types.equalities")
+local flatTypes = require("nupp.compiler.types.flat")
 
 local rigidBinders: {[T.Type]: boolean} = setmetatable({}, {__mode = "k"}) as {[T.Type]: boolean}
 
@@ -213,9 +214,14 @@ export function disjoint(a: Type, b: Type): string?
     return nil
 end
 
---- Results already computed, keyed on the identity of both types. Weak keys, so
---- an interned type that goes away takes its results with it.
-local cache: {[Type]: {[Type]: boolean | string}} = setmetatable({}, {__mode = "k"})
+--- Results already computed, keyed on the pair of both types' flat IDs
+--- (`nupp.compiler.types.flat`), so two tables for one interned type share them
+--- and two types that only carry the same `id` do not.
+local cache: {[integer]: boolean | string} = {}
+
+-- The process's flat types, whose IDs key the answers.
+local flatSession = flatTypes.session()
+local flatIds = flatSession.byTable
 
 ----------------------------------------------------------------------------
 -- The answer cache
@@ -233,14 +239,14 @@ local cachedAt = 0
 
 local type EqualityScope = {
     groups: equalities.Groups?,
-    cache: {[Type]: {[Type]: boolean | string}},
+    cache: {[integer]: boolean | string},
     generation: number
 }
 
 --- Answers derived under a clause belong to that body, never the outer cache.
 export function assume(groups: equalities.Groups): EqualityScope
     const scope: EqualityScope = {groups = equalities.setCurrent(groups), cache = cache, generation = cachedAt}
-    cache = setmetatable({}, {__mode = "k"})
+    cache = {}
     cachedAt = generation
 
     return scope
@@ -2171,7 +2177,7 @@ end
 --- reason a diagnostic can print.
 ---
 --- Because structural types are interned, identity settles reflexivity and the answer
---- caches on the identity pair.
+--- caches on the pair of flat type IDs.
 ---
 --- @param a the type a value has
 --- @param b the type the position wants
@@ -2182,12 +2188,21 @@ isAssignable = function(a: Type, b: Type): boolean, string?
         return true
     end
     if cachedAt ~= generation then
-        cache = setmetatable({}, {__mode = "k"})
+        cache = {}
         cachedAt = generation
     end
-    local perA = cache[a] or {}
-    cache[a] = perA
-    local hit = perA[b]
+    -- Keyed by the pair of flat type IDs, which two tables for one interned type
+    -- share. A type the factory has not published yet has no ID and is not cached.
+    local cacheKey: integer? = nil
+    if a.id ~= "" and b.id ~= "" then
+        local ia = flatIds[a] or flatTypes.id(flatSession, a)
+        local ib = flatIds[b] or flatTypes.id(flatSession, b)
+        cacheKey = ia * 4294967296 + ib
+    end
+    local hit: (boolean | string)? = nil
+    if cacheKey then
+        hit = cache[cacheKey]
+    end
     if hit ~= nil then
         if hit == true then
             return true
@@ -2231,8 +2246,8 @@ isAssignable = function(a: Type, b: Type): boolean, string?
     assumptionDepth = outer
     pending[b] = nil
     local leaned = leanedOn
-    if leaned > outer then
-        perA[b] = ok or why or false
+    if leaned > outer and cacheKey then
+        cache[cacheKey] = ok or why or false
         leanedOn = above
     else
         leanedOn = above < leaned and above or leaned

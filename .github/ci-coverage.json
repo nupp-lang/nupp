@@ -24,7 +24,7 @@
       "runs the Windows legs marked `pr` in compose-integration-matrix.lua, and",
       "`required-ci` waits on them because the selection names `windows-integration`."
     ],
-    "selections": ["docs-site", "fast-checks", "linux-integration", "linux-x64", "gpu-linux", "proofs"]
+    "selections": ["docs-site", "fast-checks", "compiler-checks", "linux-integration", "linux-x64", "gpu-linux", "proofs"]
   },
   "boundaries": {
     "comment": [
@@ -121,6 +121,18 @@
           "name": "Run the differential",
           "guarantees": [
             "chunks and module instances answer what is recorded for them, and generated programs the same through the graph stage and the interpreter, with every skip listed"
+          ]
+        }
+      ]
+    },
+    "compiler-checks": {
+      "platforms": ["linux"],
+      "selectedBy": "compiler-checks",
+      "steps": [
+        {
+          "name": "Run the compiler check within 60 seconds",
+          "guarantees": [
+            "each check under tests/compiler/checks/ that the change selects runs in a leg of its own, is killed at 60 s and fails below its floor of cases, listing the cases it did not reach"
           ]
         }
       ]

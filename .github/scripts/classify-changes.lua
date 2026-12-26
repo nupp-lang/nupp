@@ -6,10 +6,155 @@
 --
 -- Plain Lua 5.1 with no dependencies, because this runs in the cheap gate before any
 -- toolchain is provisioned, and because
--- `tests/tools/repository/cichangeclassifiertest.lua` has to be able to require it and
+-- `tests/tools/repository/cichangeclassifiertest.nupp` has to be able to require it and
 -- assert on representative files.
 
 local classifier = {}
+
+-- A JSON reader for the subset this repository's own data files use: objects,
+-- arrays, strings, numbers, and the three literals. Deliberately strict, so a
+-- malformed map is a parse error rather than a silently truncated document.
+function classifier.decodeJson(text)
+    local position = 1
+
+    local function fail(what)
+        error(("%s at byte %d"):format(what, position), 0)
+    end
+
+    local function skip()
+        local _, stop = text:find("^[ \t\r\n]*", position)
+        position = stop + 1
+    end
+
+    local value
+
+    local function string_()
+        position = position + 1
+        local parts = {}
+        while true do
+            local character = text:sub(position, position)
+            if character == "" then
+                fail("unterminated string")
+            elseif character == '"' then
+                position = position + 1
+
+                return table.concat(parts)
+            elseif character == "\\" then
+                local escape = text:sub(position + 1, position + 1)
+                local simple = {
+                    ['"'] = '"',
+                    ["\\"] = "\\",
+                    ["/"] = "/",
+                    b = "\b",
+                    f = "\f",
+                    n = "\n",
+                    r = "\r",
+                    t = "\t",
+                }
+                if simple[escape] then
+                    parts[#parts + 1] = simple[escape]
+                    position = position + 2
+                elseif escape == "u" then
+                    -- No file here needs one, and accepting it without
+                    -- implementing it would be the kind of quiet wrong answer
+                    -- this whole check exists to prevent.
+                    fail("\\u escapes are not supported")
+                else
+                    fail("unknown escape")
+                end
+            else
+                parts[#parts + 1] = character
+                position = position + 1
+            end
+        end
+    end
+
+    function value()
+        skip()
+        local character = text:sub(position, position)
+        if character == "{" then
+            position = position + 1
+            local object = {}
+            skip()
+            if text:sub(position, position) == "}" then
+                position = position + 1
+
+                return object
+            end
+            while true do
+                skip()
+                if text:sub(position, position) ~= '"' then
+                    fail("expected a key")
+                end
+                local key = string_()
+                skip()
+                if text:sub(position, position) ~= ":" then
+                    fail("expected ':'")
+                end
+                position = position + 1
+                object[key] = value()
+                skip()
+                local separator = text:sub(position, position)
+                position = position + 1
+                if separator == "}" then
+                    return object
+                elseif separator ~= "," then
+                    fail("expected ',' or '}'")
+                end
+            end
+        elseif character == "[" then
+            position = position + 1
+            local array = {}
+            skip()
+            if text:sub(position, position) == "]" then
+                position = position + 1
+
+                return array
+            end
+            while true do
+                array[#array + 1] = value()
+                skip()
+                local separator = text:sub(position, position)
+                position = position + 1
+                if separator == "]" then
+                    return array
+                elseif separator ~= "," then
+                    fail("expected ',' or ']'")
+                end
+            end
+        elseif character == '"' then
+            return string_()
+        elseif text:find("^true", position) then
+            position = position + 4
+
+            return true
+        elseif text:find("^false", position) then
+            position = position + 5
+
+            return false
+        elseif text:find("^null", position) then
+            position = position + 4
+
+            return nil
+        end
+
+        local number = text:match("^%-?%d+%.?%d*[eE]?[%+%-]?%d*", position)
+        if number and number ~= "" then
+            position = position + #number
+
+            return tonumber(number)
+        end
+        fail("unexpected character " .. ("%q"):format(character))
+    end
+
+    local decoded = value()
+    skip()
+    if position <= #text then
+        fail("trailing content")
+    end
+
+    return decoded
+end
 
 -- Repository-relative C inputs keyed by the names accepted by nupp task proofs.
 -- The shared proofintrinsics.h header applies to every harness.
@@ -214,7 +359,7 @@ local rules = {
     {"^src/nupp/compiler/process%.nupp$", {"windows-pr"}},
     {"^src/nupp/compiler/bundled", {"windows-pr"}},
     {"^tests/stdlib/io/process/", {"windows-pr"}},
-    {"^tests/processargumenttest%.lua$", {"windows-pr"}},
+    {"^tests/processargumenttest%.nupp$", {"windows-pr"}},
     {"^tests/compiler/project/contracts/process/", {"windows-pr"}},
     {"^tests/helpers/bundlefixture%.lua$", {"windows-pr"}},
     {"^tests/tools/packaging/bundle/", {"windows-pr"}},
@@ -260,7 +405,7 @@ local rules = {
     {"^tests/compiler/pe/tierup/", {"tier-up"}},
     {"^tests/compiler/pe/corpus/scalar%.nupp$", {"tier-up"}},
     {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"tier-up"}},
-    {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.lua$", {"tests", "aot"}},
+    {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.nupp$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},
     {"^tests/tools/packaging/pages%-current%.test%.mjs$", {"docs"}},
@@ -269,7 +414,9 @@ local rules = {
         {"tests"},
         {
             ["tests/tools/packaging/pages-current.test.mjs"] = true,
-            ["tests/stdlib/io/gpu/gpudevicetest.lua"] = true,
+            ["tests/stdlib/io/gpu/gpudevicetest.nupp"] = true,
+            ["tests/stdlib/io/gpu/gpuspirvtest.nupp"] = true,
+            ["tests/stdlib/io/gpu/gpusupport.nupp"] = true,
             ["tests/tools/toolchain/wgpunativepintest.mjs"] = true,
             ["tests/fixtures/wgpu/abi.c"] = true,
             ["tests/fixtures/naga-panic.spv"] = true
@@ -346,11 +493,12 @@ local rules = {
 
 -- Every job `required-ci` can wait on. Adding one here without adding it to the
 -- workflow, or the other way round, is what
--- `tests/tools/repository/cichangeclassifiertest.lua` and `.github/ci-coverage.json`
+-- `tests/tools/repository/cichangeclassifiertest.nupp` and `.github/ci-coverage.json`
 -- exist to catch.
 classifier.jobs = {
     "docs-site",
     "fast-checks",
+    "compiler-checks",
     "linux-integration",
     "linux-x64",
     "macos-integration",
@@ -361,6 +509,122 @@ classifier.jobs = {
     "fixpoint",
     "proofs",
 }
+
+-- The files every compiler check runs through. A change to one selects every
+-- check, as a change to a check's own file selects that check.
+classifier.compilerCheckSupport = {"tests/compiler/checks/budget.nupp", ".github/scripts/run-compiler-check.lua",}
+
+--- One check file, `tests/compiler/checks/NAME.json`, read and held to its
+--- shape: what it checks, the command that runs it, the floor of cases it
+--- must complete and the path prefixes whose change selects it.
+function classifier.compilerCheck(name, text)
+    local check = classifier.decodeJson(text)
+
+    local function require_(condition, what)
+        if not condition then
+            error(("compiler check %s %s"):format(name, what), 0)
+        end
+    end
+
+    require_(type(check) == "table", "is not an object")
+    require_(type(check.about) == "string" and check.about ~= "", "does not say what it checks")
+    require_(type(check.command) == "table" and #check.command > 0, "has no command")
+    for _, word in ipairs(check.command) do
+        require_(type(word) == "string", "has a command word that is not a string")
+    end
+    require_(type(check.floor) == "number" and check.floor >= 1 and check.floor % 1 == 0, "has no floor of cases")
+    require_(type(check.paths) == "table" and #check.paths > 0, "names no path that selects it")
+    for _, prefix in ipairs(check.paths) do
+        require_(type(prefix) == "string" and prefix ~= "", "has an empty path")
+    end
+    check.name = name
+
+    return check
+end
+
+local function readFile(path)
+    local handle = assert(io.open(path, "rb"))
+    local text = handle:read("*a")
+    handle:close()
+
+    return text
+end
+
+-- The check files in the checkout, listed once per process: the suites that
+-- load this file load it many times over. Outside a Git checkout there are
+-- none, which leaves the job unselected rather than failing the run.
+local function checkFiles()
+    local listed = rawget(_G, "__NUPP_COMPILER_CHECK_FILES")
+    if listed then
+        return listed
+    end
+    listed = {}
+    local pipe = io.popen(
+        'git ls-files --cached --others --exclude-standard -- "tests/compiler/checks/*.json" 2>' .. (
+            package.config:sub(1, 1) == "\\" and "NUL" or "/dev/null"
+        )
+    )
+    if pipe then
+        for path in pipe:lines() do
+            listed[#listed + 1] = (path:gsub("\r$", ""))
+        end
+        pipe:close()
+    end
+    rawset(_G, "__NUPP_COMPILER_CHECK_FILES", listed)
+
+    return listed
+end
+
+--- Every check file under `tests/compiler/checks/`, sorted by name. `files`
+--- and `read` stand in for the checkout's listing and contents.
+function classifier.compilerChecks(files, read)
+    read = read or readFile
+    local checks = {}
+    for _, path in ipairs(files or checkFiles()) do
+        local name = path:match("^tests/compiler/checks/([%a][%w%-]*)%.json$")
+        if name then
+            checks[#checks + 1] = classifier.compilerCheck(name, read(path))
+        end
+    end
+    table.sort(checks, function(left, right)
+        return left.name < right.name
+    end)
+
+    return checks
+end
+
+local function underAny(path, prefixes)
+    for _, prefix in ipairs(prefixes) do
+        if path:sub(1, #prefix) == prefix then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The names of the checks a change selects: every check on a full run,
+--- otherwise each whose paths, own file or shared support a path reaches.
+function classifier.selectedChecks(checks, paths, full)
+    local names = {}
+    for _, check in ipairs(checks) do
+        local wanted = full
+        local own = {"tests/compiler/checks/" .. check.name .. ".json"}
+        for _, path in ipairs(paths) do
+            if wanted then
+                break
+            end
+            wanted = underAny(path, check.paths)
+                or underAny(path, own)
+                or underAny(path, classifier.compilerCheckSupport)
+        end
+        if wanted then
+            names[#names + 1] = check.name
+        end
+    end
+
+    return names
+end
 
 --- Which surfaces a path belongs to, and `unclassified` when no rule claims it.
 function classifier.surfacesOf(path)
@@ -461,8 +725,10 @@ end
 --- `jobs` is a set of job names, `surfaces` the union of the surfaces the paths
 --- reached, and `reasons` says which surface selected each job, so a run can
 --- print why it is doing what it is doing. `proofs` lists the selected CBMC
---- task arguments in a stable order.
-function classifier.classify(paths, suites)
+--- task arguments in a stable order, and `checks` the names of the compiler
+--- checks the change selects, from `checks` when given and otherwise from the
+--- check files in the checkout.
+function classifier.classify(paths, suites, checks)
     local surfaces, jobs, reasons = {}, {}, {}
     local changedC = {}
     for _, path in ipairs(paths) do
@@ -567,7 +833,17 @@ function classifier.classify(paths, suites)
         select(jobs, "gpu-windows", why, reasons)
     end
 
-    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs}
+    -- A compiler check names its own paths, so it runs exactly when one of them
+    -- changed, and every check runs when the reach of a change is unknown. With
+    -- none selected the job has no legs to run.
+    local full = surfaces.everything or surfaces.unclassified
+    local selectedChecks = classifier.selectedChecks(checks or classifier.compilerChecks(), paths, full)
+    jobs["compiler-checks"], reasons["compiler-checks"] = nil, nil
+    if #selectedChecks > 0 then
+        select(jobs, "compiler-checks", "a compiler check's paths changed", reasons)
+    end
+
+    return {surfaces = surfaces, jobs = jobs, reasons = reasons, proofs = proofs, checks = selectedChecks}
 end
 
 -- The jobs that provision a macOS or Windows runner.
@@ -622,7 +898,15 @@ end
 -- that catch most mistakes within the first hour. The merge queue runs the
 -- whole selection on the commit it would land, so nothing dropped here goes
 -- unrun before the trunk has it.
-classifier.pullRequestJobs = {"docs-site", "fast-checks", "linux-integration", "linux-x64", "gpu-linux", "proofs"}
+classifier.pullRequestJobs = {
+    "docs-site",
+    "fast-checks",
+    "compiler-checks",
+    "linux-integration",
+    "linux-x64",
+    "gpu-linux",
+    "proofs",
+}
 
 --- Narrow a selection to the pull request profile, in place.
 ---
@@ -665,7 +949,7 @@ end
 -- The jobs that need each platform's compiler build, which a trunk push still
 -- runs when the queue covered it: the build saves the trunk's caches.
 classifier.buildsFor = {
-    linux = {"docs-site", "fast-checks", "linux-integration", "gpu-linux", "proofs", "fixpoint"},
+    linux = {"docs-site", "fast-checks", "compiler-checks", "linux-integration", "gpu-linux", "proofs", "fixpoint"},
     windows = {"windows-integration", "gpu-windows"},
 }
 
@@ -771,6 +1055,11 @@ if invokedDirectly then
             handle:write(("%s=%s\n"):format(name, selection.jobs[name] and "true" or "false"))
         end
         handle:write("proof-names=", table.concat(selection.proofs, " "), "\n")
+        local legs = {}
+        for index, name in ipairs(selection.jobs["compiler-checks"] and selection.checks or {}) do
+            legs[index] = ('"%s"'):format(name)
+        end
+        handle:write("compiler-check-legs=[", table.concat(legs, ","), "]\n")
         handle:write("queue-builds=", table.concat(selection.builds or {}, " "), "\n")
         handle:write("selection=", classifier.encode(selection), "\n")
         handle:close()

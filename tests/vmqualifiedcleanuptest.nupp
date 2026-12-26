@@ -1,0 +1,102 @@
+-- Cleanup through a qualified export's terminal, and a checked module loaded
+-- without its source.
+local test = require("assert")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local M = {}
+
+local function checked(source: string, name: string): any
+    local path = name .. ".nupp"
+    local result: any = parser.parse(source, path)
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax")
+    local env: any = envMod.new(".", {cache = false})
+    local diagnostics: any = check.check(result, path, env, {moduleName = name})
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "check")
+
+    return result
+end
+
+local function run(name: string, body: string): integer
+    local source = [[
+module ]]
+        .. name
+        .. [[
+
+local resources = {closed = 0}
+local interface Token end
+local record Value<T> is Token
+    id: integer
+end
+function resources.release<T is Token>(takes value: T): nil
+    resources.closed += 1
+    @nosuspend do
+        local _raw = @unsafe own.release(value)
+    end
+end
+type resources.Owned<T> = affine(Value<T>, resources.release)
+local record Factory<T>
+    value: T
+    function acquire(self: Factory<T>): resources.Owned<T>
+        return Value<T>(id = 1)
+    end
+    function use(self: Factory<T>): nil
+]]
+        .. body
+        .. [[
+    end
+end
+function resources.run(): nil
+    Factory(value = 7):use()
+end
+export = resources
+]]
+    local resources: any = program.run(checked(source, name), name, name .. ".nupp")
+    resources.run()
+
+    return resources.closed
+end
+
+-- The explicit drop and the rearmed binding's scope exit both reach the
+-- terminal; either one missing it leaves a single close.
+function M.genericMethodRearmsAQualifiedExportTerminal(): nil
+    test.eq(
+        run(
+            "qualifiedcleanuprearm",
+            [[
+        local value = self:acquire()
+        own.drop(value)
+        value = self:acquire()
+]]
+        ),
+        2
+    )
+end
+
+function M.loadedCheckedModuleDoesNotNeedItsSource(): nil
+    local name = "checkedfixture"
+    local result = checked(
+        [[
+module checkedfixture
+
+local calls: integer = 0
+export function next(): integer
+    calls += 1
+
+    return calls
+end
+]],
+        name
+    )
+    result.source = nil
+
+    local load: any = assert(program.load(result, name, name .. ".nupp"))
+    local first, second = load(), load()
+    test.eq(first.next(), 1)
+    test.eq(first.next(), 2)
+    test.eq(second.next(), 1)
+end
+
+return M

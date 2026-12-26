@@ -2,7 +2,6 @@ local testAssert = require("assert")
 local project = require("nupp.tools.build.project")
 local deps = require("nupp.tools.build.deps")
 local hash = require("nupp.compiler.hash")
-local process = require("nupp.compiler.process")
 local store = require("nupp.compiler.project.store")
 
 local buildPlatform = require("nupp.tools.build.platform")
@@ -72,34 +71,6 @@ end
 
 local function executableName(name)
     return name .. (hostSystem == "windows" and ".exe" or "")
-end
-
--- Loads an output tree in a fresh interpreter and reports what its entry module
--- answered. The tree is named absolutely and the working directory is somewhere
--- else, so no part of the answer can come from where the process was started.
-local function answerFrom(dir)
-    local manifest = read(dir .. "/nupp.lua")
-    local program, replaced = manifest:gsub(
-        'entries%s*=%s*{%s*"main"%s*}',
-        'kind = "binary", stub = "nupp", entries = {"answer"}',
-        1
-    )
-    assert(replaced == 1, "the manifest builds main: " .. manifest)
-    write(dir .. "/nupp.lua", program)
-    write(dir .. "/src/answer.nupp", "print(\"VALUE \" .. tostring(require(\"main\")))\n")
-    local diagnostics = {}
-    local built = project.build(dir, {diagnostics = diagnostics})
-    write(dir .. "/nupp.lua", manifest)
-    os.remove(dir .. "/src/answer.nupp")
-    if built ~= 0 then
-        return "the program did not build: " .. tostring(diagnostics[1] and diagnostics[1].msg)
-    end
-    local code, out = process.capture({dir .. "/out/" .. executableName("binary")}, {cwd = dir})
-    if code ~= 0 then
-        return out or ""
-    end
-
-    return out:match("VALUE ([^\r\n]+)") or out
 end
 
 -- Sets or clears a variable of this process's own environment, which the
@@ -200,7 +171,6 @@ return {
     project = project,
     deps = deps,
     hash = hash,
-    process = process,
     store = store,
     buildPlatform = buildPlatform,
     fs = fs,
@@ -217,7 +187,6 @@ return {
     libraryName = libraryName,
     staticLibraryName = staticLibraryName,
     executableName = executableName,
-    answerFrom = answerFrom,
     setEnvironment = setEnvironment,
     aotScopeFixture = aotScopeFixture,
     cheaderProject = cheaderProject,

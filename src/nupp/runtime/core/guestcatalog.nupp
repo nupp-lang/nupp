@@ -87,6 +87,41 @@ export struct DescriptorV3
     diagnosticCount: uint64
 end
 
+-- The identity envelope adds, by function id, its module's interface digest
+-- and its symbol (IDENTITY_DIGEST and IDENTITY_SYMBOL words of each row),
+-- the canonical suspended frame's name for it
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#canonical-suspended-frame).
+-- Each is 0 for the empty string or a pooled string. Its diagnostics are
+-- optional: a zero `format` carries none. It preserves every DescriptorV3
+-- field.
+export struct DescriptorV4
+    version: uint64
+    bytes: uint64
+    ownerCount: uint64
+    entry: uint64
+    records: uint64
+    signatures: uint64
+    signatureCount: uint64
+    contracts: uint64
+    contractCount: uint64
+    targets: uint64
+    instanceBound: uint64
+    frameDepth: uint64
+    dispatch: uint64
+    handlerCount: uint64
+    moduleCount: uint64
+    modules: uint64
+    format: uint64
+    diagnostics: uint64
+    diagnosticCount: uint64
+    identities: uint64
+end
+
+-- The words of a function's identity row, and its two words' places.
+export const IDENTITY_WORDS: uint64 = 2ULL
+export const IDENTITY_DIGEST: uint64 = 0ULL
+export const IDENTITY_SYMBOL: uint64 = 1ULL
+
 export struct CallDiagnostic
     -- Format 3 stores a boolean; format 4 also carries CALL_TAIL.
     method: uint64
@@ -180,6 +215,9 @@ export struct Catalog
     bases: uint64
     -- The call diagnostics by call site id, or zero while they are data's.
     rows: uint64
+    -- The identity rows by function id, or zero while they are data's or
+    -- the program carries none.
+    identities: uint64
     -- Where the next loaded chunk's artifact goes in the region its
     -- predecessors share, and where that region ends; zero before any.
     region: uint64
@@ -308,22 +346,29 @@ local function valid(data: voidptr, bytes: uint64): uint64
     if bytes < headerBytes or native.load64(data, native.fieldOffset<DescriptorV1>("bytes")) ~= bytes then
         return 0ULL
     end
-    -- Canonical record offsets discriminate the two profile-8 envelopes.
+    -- Canonical record offsets discriminate the three profile-8 envelopes.
     local diagnosticOffset: uint64 = 0ULL
     local diagnosticFormat: uint64 = 0ULL
+    local identified = false
+    local recordsAt = native.load64(data, native.fieldOffset<Descriptor>("records"))
     if version == 8ULL
-        and native.load64(data, native.fieldOffset<Descriptor>("records")) == native.sizeOf<DescriptorV3>()
+        and (recordsAt == native.sizeOf<DescriptorV3>() or recordsAt == native.sizeOf<DescriptorV4>())
     then
-        if bytes < native.sizeOf<DescriptorV3>() then
+        identified = recordsAt == native.sizeOf<DescriptorV4>()
+        if bytes < recordsAt then
             return 0ULL
         end
         diagnosticFormat = native.load64(data, native.fieldOffset<DescriptorV3>("format"))
-        if diagnosticFormat ~= DIAGNOSTIC_FORMAT and diagnosticFormat ~= LEGACY_DIAGNOSTIC_FORMAT then
+        if diagnosticFormat ~= DIAGNOSTIC_FORMAT
+            and diagnosticFormat ~= LEGACY_DIAGNOSTIC_FORMAT
+            and not (identified and diagnosticFormat == 0ULL)
+        then
             return 0ULL
         end
-        headerBytes = native.sizeOf<DescriptorV3>()
+        headerBytes = recordsAt
         diagnosticOffset = native.load64(data, native.fieldOffset<DescriptorV3>("diagnostics"))
     end
+    local diagnosed = diagnosticFormat ~= 0ULL
     local count = native.load64(data, native.fieldOffset<Descriptor>("ownerCount"))
     local entry = native.load64(data, native.fieldOffset<Descriptor>("entry"))
     local ns = native.load64(data, native.fieldOffset<Descriptor>("signatureCount"))
@@ -365,7 +410,7 @@ local function valid(data: voidptr, bytes: uint64): uint64
         return 0ULL
     end
     cursor = cursor + nc * native.sizeOf<Callsite>()
-    if headerBytes == native.sizeOf<DescriptorV3>() then
+    if diagnosed then
         if diagnosticOffset ~= cursor
             or native.load64(data, native.fieldOffset<DescriptorV3>("diagnosticCount")) ~= nc
             or contains(bytes, cursor, nc, native.sizeOf<CallDiagnostic>()) == 0ULL
@@ -373,6 +418,20 @@ local function valid(data: voidptr, bytes: uint64): uint64
             return 0ULL
         end
         cursor = cursor + nc * native.sizeOf<CallDiagnostic>()
+    elseif identified
+        and (
+            diagnosticOffset ~= 0ULL or native.load64(data, native.fieldOffset<DescriptorV3>("diagnosticCount")) ~= 0ULL
+        )
+    then
+        return 0ULL
+    end
+    local identities: uint64 = 0ULL
+    if identified then
+        identities = native.load64(data, native.fieldOffset<DescriptorV4>("identities"))
+        if identities ~= cursor or contains(bytes, cursor, count, IDENTITY_WORDS * 8ULL) == 0ULL then
+            return 0ULL
+        end
+        cursor = cursor + count * IDENTITY_WORDS * 8ULL
     end
     local targets = native.load64(data, native.fieldOffset<Descriptor>("targets"))
     if targets ~= cursor or contains(bytes, cursor, count, 8ULL) == 0ULL then
@@ -629,7 +688,16 @@ local function valid(data: voidptr, bytes: uint64): uint64
         return 0ULL
     end
 
-    if headerBytes == native.sizeOf<DescriptorV3>() then
+    -- Each identity word is 0 or a string pooled past the dispatch table.
+    local word: uint64 = 0ULL
+    while word < count * IDENTITY_WORDS and identified do
+        local named = native.load64(data, native.index(identities + word * 8ULL))
+        if not pooled(data, bytes, named) or named ~= 0ULL and named & values.PAYLOAD < cursor + handlers * 8ULL then
+            return 0ULL
+        end
+        word = word + 1ULL
+    end
+    if diagnosed then
         local index: uint64 = 0ULL
         local payload = cursor + handlers * 8ULL
         while index < nc do
@@ -693,6 +761,20 @@ export function callsite(c: voidptr, fn: voidptr, index: uint64): uint64
     return 0ULL
 end
 
+-- The diagnostic rows of the validated artifact at `d`, or zero when it
+-- carries none.
+export function descriptorDiagnostics(d: voidptr): uint64
+    local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
+        or records ~= native.sizeOf<DescriptorV3>() and records ~= native.sizeOf<DescriptorV4>()
+        or native.load64(d, native.fieldOffset<DescriptorV3>("format")) == 0ULL
+    then
+        return 0ULL
+    end
+
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV3>("diagnostics"))
+end
+
 -- The envelope's validated diagnostic rows, or zero for a legacy catalog.
 export function diagnostics(c: voidptr): uint64
     local rows = native.load64(c, native.fieldOffset<Catalog>("rows"))
@@ -700,13 +782,42 @@ export function diagnostics(c: voidptr): uint64
         return rows
     end
     local data = native.loadPointer(c, native.fieldOffset<Catalog>("data"))
-    if native.load64(data, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or native.load64(data, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV3>()
+
+    return descriptorDiagnostics(data)
+end
+
+-- The identity rows of the validated artifact at `d`, or zero when it
+-- carries none.
+export function descriptorIdentities(d: voidptr): uint64
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
+        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV4>()
     then
         return 0ULL
     end
 
-    return native.address(data) + native.load64(data, native.fieldOffset<DescriptorV3>("diagnostics"))
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV4>("identities"))
+end
+
+-- The program's identity rows by function id, or zero when it carries none.
+export function identities(c: voidptr): uint64
+    local rows = native.load64(c, native.fieldOffset<Catalog>("identities"))
+    if rows ~= 0ULL then
+        return rows
+    end
+
+    return descriptorIdentities(native.loadPointer(c, native.fieldOffset<Catalog>("data")))
+end
+
+-- Word `part` (IDENTITY_DIGEST or IDENTITY_SYMBOL) of function `id`'s
+-- identity: 0 for the empty string, or a pooled string over an offset from
+-- `base(c, id)`. 0 too when the program carries no identities.
+export function identityWord(c: voidptr, id: uint64, part: uint64): uint64
+    local rows = identities(c)
+    if rows == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(rows), native.index((id * IDENTITY_WORDS + part) * 8ULL))
 end
 
 -- The address function `id`'s tagged constant words name offsets from.
@@ -746,8 +857,8 @@ export function describe(
         native.fieldOffset<frames.FunctionInfo>("valueCount"),
         native.load64(fn, native.fieldOffset<Function>("valueCount"))
     )
-    -- A typed function's first instruction holds its integer and float slot
-    -- counts (chunkadmission checks its registers against them).
+    -- A typed function's first instruction holds its integer, float and
+    -- vector slot counts (chunkadmission checks its registers against them).
     if native.load64(fn, native.fieldOffset<Function>("instructionCount")) > 0ULL
         and native.word(native.load8(native.pointer(code), 0)) == opcodes.TYPED_ENTER
     then
@@ -760,6 +871,11 @@ export function describe(
             info,
             native.fieldOffset<frames.FunctionInfo>("floatCount"),
             native.word(native.load8(native.pointer(code), 2))
+        )
+        native.store64(
+            info,
+            native.fieldOffset<frames.FunctionInfo>("vectorCount"),
+            native.word(native.load8(native.pointer(code), 3))
         )
     end
 

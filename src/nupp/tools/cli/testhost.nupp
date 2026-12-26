@@ -28,6 +28,7 @@ cdef function _close(descriptor: int32): int32
 cdef function _write(descriptor: int32, text: string, count: uint32): int32
 cdef function _isatty(descriptor: int32): int32
 cdef function _putenv_s(name: string, value: string): int32
+cdef function _chdir(path: string): int32
 cdef function nupp_core_open_file(path: string, flags: int64, mode: int64): int32
 
 -- The core streams write directly to descriptors. Flush any C streams.
@@ -58,6 +59,11 @@ local function windowsCalls(): {[string]: any}
         end,
         _putenv_s = function(name: string, value: string): integer
             return _putenv_s(name, value)
+        end,
+        -- For a suite that runs a command in this process from another
+        -- directory, as `chdir` below does on POSIX.
+        _chdir = function(path: string): integer
+            return _chdir(path)
         end,
         Sleep = function(milliseconds: integer): nil
             tasks.sleep(milliseconds)

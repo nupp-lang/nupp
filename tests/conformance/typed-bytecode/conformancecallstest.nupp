@@ -1,0 +1,196 @@
+-- The typed bytecode contract's call, failure and dynamic-edge opcodes
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes): a case
+-- for each declaration of the call, failure and dynamic families
+-- (src/nupp/runtime/typed/handlers), each a program the lowering writes that
+-- opcode for and the answer it gives. They are pending until the lowering
+-- writes typed calls (`interp-conformance-run`).
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local INTERPRETER = {pending = "core-interpreter"}
+
+-- Raises unless `source` answers `expected` and its lowering holds `op`.
+local function lowersTo(op: string, source: string, expected: any): nil
+    test.eq(conformance.run(source), expected)
+    test((conformance.opcodes(source)[op] or 0) > 0, source .. " lowers to " .. op)
+end
+
+-- Raises unless `source` traps with `needle` and its lowering holds `op`.
+local function trapsIn(op: string, source: string, needle: string): nil
+    conformance.traps(source, needle)
+    test((conformance.opcodes(source)[op] or 0) > 0, source .. " lowers to " .. op)
+end
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "CALL a function of the module is called by its id",
+    function(): nil
+        lowersTo("CALL", [[
+local function add(a: int64, b: int64): int64
+    return a + b
+end
+return add(2, 3)
+]], 5)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "CALLIMPORT a function another module exports is called as an import",
+    function(): nil
+        lowersTo(
+            "CALLIMPORT",
+            [[
+local utf8 = require("utf8")
+local function count(text: string): integer
+    return utf8.len(text)
+end
+return count("añb")
+]],
+            3
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "CALLF a function value is called through its type",
+    function(): nil
+        lowersTo(
+            "CALLF",
+            [[
+local function apply(f: function(n: int64): int64, x: int64): int64
+    return f(x)
+end
+return apply(function(n: int64): int64
+    return n * 2
+end, 21)
+]],
+            42
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "CALLI an interface's method is called through its method table",
+    function(): nil
+        lowersTo(
+            "CALLI",
+            [[
+local interface Greeter
+    name: string
+
+    function greet(self): string
+        return "hello, " .. self.name
+    end
+end
+
+local record Person is Greeter
+    name: string
+end
+
+local function greet(g: Greeter): string
+    return g:greet()
+end
+return greet(Person(name = "ada"))
+]],
+            "hello, ada"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "CALLC a C function is called through its signature",
+    function(): nil
+        lowersTo(
+            "CALLC",
+            [[
+cdef function labs(n: int64): int64
+local function magnitude(n: int64): int64
+    return labs(n)
+end
+return magnitude(-5)
+]],
+            5
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "PANIC a broken invariant unwinds with its message",
+    function(): nil
+        trapsIn(
+            "PANIC",
+            [[
+local function checked(n: int64): int64
+    if n < 0 then
+        error("negative")
+    end
+    return n
+end
+return checked(-1)
+]],
+            "negative"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "ANYCAST.I64 an any narrows to an integer",
+    function(): nil
+        lowersTo(
+            "ANYCAST.I64",
+            [[
+local function narrow(v: any): int64
+    if v is int64 then
+        return v + 1
+    end
+    return 0
+end
+return narrow(41)
+]],
+            42
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "ANYCAST.F64 an any narrows to a float, and a string does not",
+    function(): nil
+        lowersTo(
+            "ANYCAST.F64",
+            [[
+local function narrow(v: any): float64
+    return (v as float64) * 2.0
+end
+return narrow(1.25)
+]],
+            2.5
+        )
+        trapsIn(
+            "ANYCAST.F64",
+            [[
+local function narrow(v: any): float64
+    return (v as float64) * 2.0
+end
+return narrow("1.25")
+]],
+            "attempt to narrow a string value"
+        )
+    end,
+    INTERPRETER
+)
+
+return conformance.suite()

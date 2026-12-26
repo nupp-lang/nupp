@@ -7,9 +7,15 @@ half-written member access does not parse into one.
 module nupp.tools.lsp.complete
 
 local T = require("nupp.compiler.types")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local tree = require("nupp.tools.lsp.tree")
 local wire = require("nupp.tools.lsp.wire")
 local semantic = require("nupp.tools.lsp.semantic")
+
+local Call = syntaxtree.Call
+local MethodCall = syntaxtree.MethodCall
+local NameExpr = syntaxtree.NameExpr
+local SafeCall = syntaxtree.SafeCall
 
 local COMPTIME_GLOBALS = {
     assert = true,
@@ -260,31 +266,65 @@ export function membersOf(t: T.Type?, fromModule: string?): {[string]: Member}
     return members
 end
 
-export function signatureAt(result: tree.Parse, offset: integer): CallSite?
-    local best, bestSize
-    tree.walkNodes(result.root, function(node)
-        local call = node as CallSite
-        if (node.kind == "call" or node.kind == "safeCall" or node.kind == "methodCall")
+--- The innermost call the checker resolved whose arguments hold `offset`, with the
+--- name its signature is labelled by and how many arguments come before the offset.
+---
+--- The call is the record, since what the checker resolved is written there.
+export function signatureAt(result: tree.Parse, offset: integer): (CallSite?, string, integer)
+    local flat = tree.flatOf(result)
+    local syntax = flat.tree
+    local best, bestArgs, bestSize = nil, nil, nil
+    for node = 1, syntax.count do
+        local kind = syntax.kinds[node]
+        local args = kind == Call.KIND and Call.args(syntax, node)
+            or kind == SafeCall.KIND and SafeCall.args(syntax, node)
+            or kind == MethodCall.KIND and MethodCall.args(syntax, node)
+            or nil
+        local call = args and flat.records[node] as CallSite
+        if args
+            and call
             and (
                 (call.signatureType and call.signatureType.tag == "func")
                 or call.overloadCandidates
                 or (call as any).construction == true
             )
-            and call.args
         then
-            local first, last = tree.nodeBounds(call.args)
-            if first and offset >= first and offset <= last then
+            local first, last = tree.spanOf(flat, args)
+            if first and offset >= first and offset <= (last as integer) then
                 -- Bounds are found together, so the first one testing non-nil settles
                 -- the second.
                 local size = (last as integer) - first
                 if not bestSize or size < bestSize then
-                    best, bestSize = call, size
+                    best, bestArgs, bestSize = node, args, size
                 end
             end
         end
-    end)
+    end
+    if not best then
+        return nil, "call", 0
+    end
 
-    return best as CallSite?
+    local name = "call"
+    local kind = syntax.kinds[best]
+    local method = kind == MethodCall.KIND and tree.tokenOf(flat, MethodCall.name(syntax, best))
+    local obj = kind == Call.KIND and Call.obj(syntax, best)
+        or kind == SafeCall.KIND and SafeCall.obj(syntax, best)
+        or kind == MethodCall.KIND and MethodCall.obj(syntax, best)
+        or nil
+    if method then
+        name = method.text
+    elseif obj and syntax.kinds[obj] == NameExpr.KIND then
+        local callee = tree.tokenOf(flat, NameExpr.token(syntax, obj))
+        name = callee and callee.text or name
+    end
+    local activeParameter: integer = 0
+    for _, child in ipairs(tree.ownTokens(flat, bestArgs as integer)) do
+        if child.kind == "," and child.offset < offset then
+            activeParameter = activeParameter + 1
+        end
+    end
+
+    return flat.records[best] as CallSite, name, activeParameter
 end
 
 export const completionKinds = {
@@ -372,7 +412,6 @@ end
 --- @param s the session's state
 export function install(s: Session, nav: Navigation): Api
     local documentationFor, resolveReceiver = nav.documentationFor, nav.resolveReceiver
-    local functionSignature = tree.functionSignature
     local moduleMemberDeclarations = tree.moduleMemberDeclarations
     local TYPE_WORDS = semantic.TYPE_WORDS
 
@@ -401,7 +440,7 @@ export function install(s: Session, nav: Navigation): Api
                     token = member.token,
                     name = member.name,
                     kind = "function",
-                    signature = functionSignature(member.stat),
+                    signature = member.signature,
                 }
             add(member.name, "function", nil, definition, 1)
         end

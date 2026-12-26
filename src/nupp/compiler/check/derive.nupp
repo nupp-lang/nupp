@@ -7,7 +7,8 @@ const assert2 = require("assert")
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
-local cst = require("nupp.compiler.syntax.cst")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
 local hash = require("nupp.compiler.hash")
@@ -42,19 +43,21 @@ end
 -- Reading a declaration
 ----------------------------------------------------------------------------
 
-local function fieldNodes(stat)
+local function fieldNodes(view, stat)
     local out, documentationNodes = {}, {}
-    for _, entry in ipairs(stat.entries or {}) do
-        if entry.kind == "fieldDecl" and entry.name then
-            out[entry.name.text] = entry
-            documentationNodes[entry.name.text] = entry.annotations and entry.annotations[1] or entry
+    for _, entry in ipairs(syntaxview.field(view, stat, "entries") or {}) do
+        local name = F.FieldDecl.is(view, entry) and F.FieldDecl.name(view, entry) or nil
+        if name then
+            local annotations = F.FieldDecl.annotations(view, entry)
+            out[name.text] = entry
+            documentationNodes[name.text] = annotations and annotations[1] or entry
         end
     end
 
     return out, documentationNodes
 end
 
-local function providerFilePaths(program)
+local function providerFilePaths(view, program)
     local paths, seen = {}, {}
 
     local function stringLiteral(token)
@@ -71,14 +74,16 @@ local function providerFilePaths(program)
     end
 
     local function dotted(node)
-        if not node or cst.isToken(node) then
+        if not node or syntaxview.isToken(node) then
             return nil
         end
-        if node.kind == "name" then
-            return node.token and node.token.text or nil
-        elseif node.kind == "dotIndex" then
-            local left = dotted(node.obj)
-            return left and node.name and (left .. "." .. node.name.text) or nil
+        if F.NameExpr.is(view, node) then
+            local token = F.NameExpr.token(view, node)
+            return token and token.text or nil
+        elseif F.DotIndex.is(view, node) then
+            local left = dotted(F.DotIndex.obj(view, node))
+            local member = F.DotIndex.name(view, node)
+            return left and member and (left .. "." .. member.text) or nil
         end
 
         return nil
@@ -87,13 +92,16 @@ local function providerFilePaths(program)
     local dynamic
 
     local function visit(node)
-        if type(node) ~= "table" or cst.isToken(node) then
+        if type(node) ~= "table" or syntaxview.isToken(node) then
             return
         end
-        if node.kind == "call" and apiidentity.canonical(dotted(node.obj) or "") == "types.derive.file" then
-            local args = node.args and node.args.exprs or {}
+        if F.Call.is(view, node)
+            and apiidentity.canonical(dotted(F.Call.obj(view, node)) or "") == "types.derive.file"
+        then
+            local callArgs = F.Call.args(view, node)
+            local args = callArgs and F.Args.exprs(view, callArgs) or {}
             local first = args[1]
-            local token = first and first.kind == "string" and first.token or nil
+            local token = first and F.StringLit.is(view, first) and F.StringLit.token(view, first) or nil
             local path = stringLiteral(token)
             if path and path ~= "" and #args == 1 then
                 if not seen[path] then
@@ -104,7 +112,7 @@ local function providerFilePaths(program)
                 dynamic = node
             end
         end
-        for _, child in ipairs(node) do
+        for _, child in ipairs(syntaxview.items(view, node)) do
             visit(child)
         end
     end
@@ -130,6 +138,19 @@ end
 
 --- Installs a run's derive merger and finalizer.
 export function install(c: state.Checker): Ops
+    local view = c.view
+    local syntaxField = syntaxview.field
+
+    -- The provider expression an `@derive` argument names.
+    local function argExpr(arg)
+        return arg and syntaxField(view, arg, "expr") or nil
+    end
+
+    -- Where a diagnostic about the `@derive` argument `arg` goes.
+    local function argAt(arg)
+        return argExpr(arg) or arg
+    end
+
     c.result.cancelled = nil
     c.result.deriveAborted = nil
     c.result.deriveObservations = nil
@@ -157,12 +178,14 @@ export function install(c: state.Checker): Ops
         if not expr then
             return nil
         end
-        if expr.kind == "name" then
-            return expr.token and expr.token.text or nil
+        if F.NameExpr.is(view, expr) then
+            local token = F.NameExpr.token(view, expr)
+            return token and token.text or nil
         end
-        if expr.kind == "dotIndex" then
-            local base = expressionPath(expr.obj)
-            local member = expr.name and expr.name.text or nil
+        if F.DotIndex.is(view, expr) then
+            local base = expressionPath(F.DotIndex.obj(view, expr))
+            local name = F.DotIndex.name(view, expr)
+            local member = name and name.text or nil
             return base and member and (base .. "." .. member) or nil
         end
 
@@ -170,8 +193,8 @@ export function install(c: state.Checker): Ops
     end
 
     local function resolveProvider(arg)
-        local spelling = expressionPath(arg and arg.expr)
-        local path = apiidentity.sourceExpression(c, arg and arg.expr) or spelling
+        local spelling = expressionPath(argExpr(arg))
+        local path = apiidentity.sourceExpression(c, argExpr(arg)) or spelling
         if not path or not path:find(".", 1, true) then
             return nil
         end
@@ -203,7 +226,9 @@ export function install(c: state.Checker): Ops
             if not standardSurface.reachable(c, moduleName) then
                 if not arg.deriveProviderUnreachable then
                     arg.deriveProviderUnreachable = true
-                    local at = arg.expr and (arg.expr.token or cst.firstToken(arg.expr) or arg.expr) or arg
+                    local expr = argExpr(arg)
+                    local at = expr and (syntaxField(view, expr, "token") or syntaxview.firstToken(view, expr) or expr)
+                        or arg
                     standardSurface.requireModule(c, moduleName, at)
                 end
 
@@ -215,7 +240,8 @@ export function install(c: state.Checker): Ops
         arg.deriveProviderModule, arg.deriveProviderMember = moduleName, member
         local provider = exports and exports.comptimeFunctions and exports.comptimeFunctions[member] or nil
         if provider and provider.deriveProvider then
-            local token = arg.expr.kind == "dotIndex" and arg.expr.name or arg.expr.token
+            local expr = argExpr(arg)
+            local token = F.DotIndex.is(view, expr) and F.DotIndex.name(view, expr) or syntaxField(view, expr, "token")
             if token then
                 c.markToken(token, provider.definition, provider.signature, "function")
             end
@@ -245,8 +271,8 @@ export function install(c: state.Checker): Ops
             return
         end
         n.deriveClaimedContracts = {}
-        for _, application in ipairs(stat.deriveApplications or {}) do
-            for _, arg in ipairs(application.annotationArgs or {}) do
+        for _, application in ipairs(syntaxField(view, stat, "deriveApplications") or {}) do
+            for _, arg in ipairs(syntaxField(view, application, "annotationArgs") or {}) do
                 local provider, moduleName, spelling = resolveProvider(arg)
                 if c.opts.legacySerializationMigration
                     and moduleName == "nupp.derive"
@@ -262,7 +288,7 @@ export function install(c: state.Checker): Ops
                     if not arg.deriveProviderUnreachable then
                         c.diag(
                             "NUPP2809",
-                            arg.expr or arg,
+                            argAt(arg),
                             ("%s is not an exported comptime derive provider"):format(spelling or "this expression")
                         )
                     end
@@ -496,7 +522,7 @@ export function install(c: state.Checker): Ops
         end
 
         collectAnnotationTypes(n.annotations, input.annotations)
-        local filePaths, dynamicFile = providerFilePaths(provider.sealedProgram)
+        local filePaths, dynamicFile = providerFilePaths(view, provider.sealedProgram)
         if dynamicFile then
             c.diag("NUPP2810", dynamicFile, "derive.file needs one project-relative path written as a string literal")
             return
@@ -515,11 +541,7 @@ export function install(c: state.Checker): Ops
         }} = {}
         local fs = c.env and c.env.compilerServices and c.env.compilerServices.fs or nil
         if #filePaths > 0 and not fs then
-            c.diag(
-                "NUPP2810",
-                provider.site.arg.expr or provider.site.arg,
-                "derive.file is unavailable in the in-memory compiler"
-            )
+            c.diag("NUPP2810", argAt(provider.site.arg), "derive.file is unavailable in the in-memory compiler")
             return
         end
         local root = fs and fs.canonical(fs.absolute(c.env and c.env.rootDir or ".")) or "."
@@ -529,7 +551,7 @@ export function install(c: state.Checker): Ops
             if absolute ~= root and absolute:sub(1, #rootPrefix) ~= rootPrefix then
                 c.diag(
                     "NUPP2810",
-                    provider.site.arg.expr or provider.site.arg,
+                    argAt(provider.site.arg),
                     "derive.file path escapes the project root: " .. authoredPath
                 )
                 return
@@ -543,7 +565,7 @@ export function install(c: state.Checker): Ops
                 bytes = fs.readFile and fs.readFile(absolute) or nil
             end
             if bytes == nil then
-                c.diag("NUPP2810", provider.site.arg.expr or provider.site.arg, "derive.file cannot read " .. absolute)
+                c.diag("NUPP2810", argAt(provider.site.arg), "derive.file cannot read " .. absolute)
                 return
             end
             local fingerprint = hash.sha256(table.concat({"provider-file-v1", authoredPath, bytes}, "\0"))
@@ -621,7 +643,7 @@ export function install(c: state.Checker): Ops
         if semanticNodes > maxRecipeNodes then
             c.diag(
                 "NUPP2808",
-                provider.site.arg.expr or provider.site.arg,
+                argAt(provider.site.arg),
                 ("derive input exceeds %d semantic nodes"):format(maxRecipeNodes)
             )
             return
@@ -740,7 +762,7 @@ export function install(c: state.Checker): Ops
         if not envelope then
             c.diag(
                 evaluationFailure and evaluationFailure.code or "NUPP2810",
-                provider.site.arg.expr or provider.site.arg,
+                argAt(provider.site.arg),
                 evaluationFailure and evaluationFailure.message or "derive provider evaluation failed",
                 nil,
                 {help = evaluationFailure and evaluationFailure.help or nil}
@@ -753,11 +775,7 @@ export function install(c: state.Checker): Ops
                 or envelope.payload.providerIdentity ~= provider.identity
                 or envelope.payload.ownerIdentity ~= n.deriveKey
             then
-                c.diag(
-                    "NUPP2810",
-                    provider.site.arg.expr or provider.site.arg,
-                    "derive provider returned a stale result"
-                )
+                c.diag("NUPP2810", argAt(provider.site.arg), "derive provider returned a stale result")
                 return
             end
             local reference = envelope.payload and envelope.payload.reference
@@ -766,11 +784,7 @@ export function install(c: state.Checker): Ops
             if fieldIndex then
                 at = nodes[(n.fieldOrder or {})[fieldIndex]]
             end
-            c.diag(
-                envelope.payload.code or "NUPP2810",
-                at or provider.site.arg.expr or provider.site.arg,
-                envelope.payload.message
-            )
+            c.diag(envelope.payload.code or "NUPP2810", at or argAt(provider.site.arg), envelope.payload.message)
             return
         end
         if envelope.family ~= "Result"
@@ -781,11 +795,7 @@ export function install(c: state.Checker): Ops
             or envelope.payload.providerIdentity ~= provider.identity
             or envelope.payload.ownerIdentity ~= n.deriveKey
         then
-            c.diag(
-                "NUPP2810",
-                provider.site.arg.expr or provider.site.arg,
-                "derive provider returned a malformed recipe"
-            )
+            c.diag("NUPP2810", argAt(provider.site.arg), "derive provider returned a malformed recipe")
             return
         end
         for _, observed in ipairs(providerInputs) do
@@ -815,7 +825,7 @@ export function install(c: state.Checker): Ops
         if existingMembers + requestedMembers > MAX_GENERATED_MEMBERS then
             c.diag(
                 "NUPP2808",
-                provider.site.arg.expr or provider.site.arg,
+                argAt(provider.site.arg),
                 (
                     "derive would generate %d members; the limit is %d"
                 ):format(existingMembers + requestedMembers, MAX_GENERATED_MEMBERS)
@@ -849,11 +859,7 @@ export function install(c: state.Checker): Ops
             local function argumentType(argument, parameterTypes): any, boolean
                 if argument.kind == "receiver" then
                     if isStatic then
-                        c.diag(
-                            "NUPP2812",
-                            provider.site.arg.expr or provider.site.arg,
-                            "a static recipe has no receiver"
-                        )
+                        c.diag("NUPP2812", argAt(provider.site.arg), "a static recipe has no receiver")
 
                         return T.unknown, false
                     end
@@ -864,7 +870,7 @@ export function install(c: state.Checker): Ops
                     if not found then
                         c.diag(
                             "NUPP2812",
-                            provider.site.arg.expr or provider.site.arg,
+                            argAt(provider.site.arg),
                             "unknown method argument " .. tostring(argument.name)
                         )
                     end
@@ -893,7 +899,7 @@ export function install(c: state.Checker): Ops
                     then
                         c.diag(
                             "NUPP2812",
-                            provider.site.arg.expr or provider.site.arg,
+                            argAt(provider.site.arg),
                             "derive.witness needs a named record or struct type" .. (
                                 why and ": " .. tostring(why.message) or ""
                             )
@@ -915,7 +921,7 @@ export function install(c: state.Checker): Ops
                     if type(runtimePath) ~= "string" or runtimePath == "" then
                         c.diag(
                             "NUPP2812",
-                            provider.site.arg.expr or provider.site.arg,
+                            argAt(provider.site.arg),
                             "derive.witness cannot name this declaration at runtime"
                         )
 
@@ -966,7 +972,7 @@ export function install(c: state.Checker): Ops
                     if not callable or callable.tag ~= "func" then
                         c.diag(
                             "NUPP2811",
-                            provider.site.arg.expr or provider.site.arg,
+                            argAt(provider.site.arg),
                             "derive member " .. methodName .. " has an invalid function signature: " .. tostring(
                                 signatureFailure and signatureFailure.message or "expected a function type"
                             )
@@ -974,14 +980,14 @@ export function install(c: state.Checker): Ops
                     elseif #(recipe.parameters or {}) ~= #callable.params - (isStatic and 0 or 1) then
                         c.diag(
                             "NUPP2811",
-                            provider.site.arg.expr or provider.site.arg,
+                            argAt(provider.site.arg),
                             "derive member parameter names do not match its function signature"
                         )
                         callable = nil
                     elseif not isStatic and not relations.isA(n, callable.params[1]) then
                         c.diag(
                             "NUPP2811",
-                            provider.site.arg.expr or provider.site.arg,
+                            argAt(provider.site.arg),
                             "an instance derive member must take the derived record as its first parameter"
                         )
                         callable = nil
@@ -992,32 +998,24 @@ export function install(c: state.Checker): Ops
                 elseif not declared and (not requirement or requirement.tag ~= "func") then
                     c.diag(
                         "NUPP2811",
-                        provider.site.arg.expr or provider.site.arg,
+                        argAt(provider.site.arg),
                         (
                             "%s is not a bodyless callable %s requirement of %s"
                         ):format(methodName, namespace, contract and contract.name or "this provider")
                     )
                 elseif not declared and not isStatic and contract.defaults and contract.defaults[methodName] then
-                    c.diag(
-                        "NUPP2811",
-                        provider.site.arg.expr or provider.site.arg,
-                        "a derive cannot replace an interface default"
-                    )
+                    c.diag("NUPP2811", argAt(provider.site.arg), "a derive cannot replace an interface default")
                 elseif not declared
                     and (
                         (not isStatic and contract.overloadedMethods and contract.overloadedMethods[methodName])
                         or requirement.tag == "intersection"
                     )
                 then
-                    c.diag(
-                        "NUPP2811",
-                        provider.site.arg.expr or provider.site.arg,
-                        "forward.v1 cannot select an overloaded requirement"
-                    )
+                    c.diag("NUPP2811", argAt(provider.site.arg), "forward.v1 cannot select an overloaded requirement")
                 elseif generated and generated[methodName] then
                     c.diag(
                         "NUPP2802",
-                        provider.site.arg.expr or provider.site.arg,
+                        argAt(provider.site.arg),
                         (
                             "derive providers %s and %s both generate %s"
                         ):format(tostring(generated[methodName].generatedBy), provider.label, methodName)
@@ -1058,7 +1056,7 @@ export function install(c: state.Checker): Ops
                     if not helperType or helperType.tag ~= "func" then
                         c.diag(
                             "NUPP2813",
-                            provider.site.arg.expr or provider.site.arg,
+                            argAt(provider.site.arg),
                             (
                                 "derive helper %s.%s is missing or is not an exported function"
                             ):format(
@@ -1071,7 +1069,7 @@ export function install(c: state.Checker): Ops
                         if #helperType.params ~= #argumentTypes then
                             c.diag(
                                 "NUPP2813",
-                                provider.site.arg.expr or provider.site.arg,
+                                argAt(provider.site.arg),
                                 "derive helper parameter count does not match the forwarding recipe"
                             )
                             valid = false
@@ -1081,7 +1079,7 @@ export function install(c: state.Checker): Ops
                                 if not fits then
                                     c.diag(
                                         "NUPP2813",
-                                        provider.site.arg.expr or provider.site.arg,
+                                        argAt(provider.site.arg),
                                         (
                                             "forwarded argument %d does not fit helper parameter %s%s"
                                         ):format(
@@ -1098,7 +1096,7 @@ export function install(c: state.Checker): Ops
                         if not returnsFit then
                             c.diag(
                                 "NUPP2813",
-                                provider.site.arg.expr or provider.site.arg,
+                                argAt(provider.site.arg),
                                 "derive helper result does not satisfy the interface requirement" .. (
                                     why and (": " .. why) or ""
                                 )
@@ -1108,7 +1106,7 @@ export function install(c: state.Checker): Ops
                         if callable.noYield and not helperType.noYield then
                             c.diag(
                                 "NUPP2813",
-                                provider.site.arg.expr or provider.site.arg,
+                                argAt(provider.site.arg),
                                 "a suspending helper cannot implement a non-suspending requirement"
                             )
                             valid = false
@@ -1120,7 +1118,7 @@ export function install(c: state.Checker): Ops
                             n,
                             methodName,
                             callable,
-                            provider.site.arg.expr or provider.site.arg,
+                            argAt(provider.site.arg),
                             isStatic and "function" or "method",
                             providerName,
                             isStatic,
@@ -1212,7 +1210,7 @@ export function install(c: state.Checker): Ops
             if plan.data[name] ~= nil then
                 c.diag(
                     "NUPP2802",
-                    provider.site.arg.expr or provider.site.arg,
+                    argAt(provider.site.arg),
                     ("derive providers both define runtime data %q"):format(name)
                 )
                 return
@@ -1238,7 +1236,7 @@ export function install(c: state.Checker): Ops
         -- the instance kept anywhere the next lease would find it.
         if envelope.payload.initializer then
             local entries = n.constructorEntries or {}
-            local site = provider.site.arg.expr or provider.site.arg
+            local site = argAt(provider.site.arg)
             local refusal: string? = nil
             if n.typeParams and #n.typeParams > 0 then
                 refusal = ("%s is generic, so every specialization shares one runtime identity"):format(n.name)
@@ -1277,19 +1275,19 @@ export function install(c: state.Checker): Ops
     ---------------------------------------------------------------------
 
     local function origin(item, provider)
-        return item.origins[provider] or item.stat.name
+        return item.origins[provider] or syntaxField(view, item.stat, "name")
     end
 
     removeProviderFix = function(application, arg, provider, duplicate)
         local function token(node): any
-            return cst.firstToken(node)
+            return syntaxview.firstToken(view, node)
         end
 
         local function lastToken(node): any
-            return cst.lastToken(node)
+            return syntaxview.lastToken(view, node)
         end
 
-        local args = application and application.annotationArgs or {}
+        local args = application and syntaxField(view, application, "annotationArgs") or {}
         local title = duplicate and "remove duplicate @derive(" .. provider .. ")"
             or "remove @derive(" .. provider .. ")"
         local first, last
@@ -1348,7 +1346,7 @@ export function install(c: state.Checker): Ops
         reads[name], writes[name] = signature, signature
         local namespace = isStatic and "static" or "instance"
         local identity = table.concat({n.deriveKey, namespace, name}, "\0")
-        local originToken = cst.firstToken(tok) or tok
+        local originToken = syntaxview.firstToken(view, tok) or tok
         local definition = c.generatedDefinition(originToken, name, kind, identity) as state.Definition
         definition.type = signature
         definition.generatedBy = provider
@@ -1449,11 +1447,12 @@ export function install(c: state.Checker): Ops
             return
         end
         local applications: {any} = {}
-        for _, application in ipairs(stat.deriveApplications or {}) do
+        for _, application in ipairs(syntaxField(view, stat, "deriveApplications") or {}) do
             applications[#applications + 1] = application
         end
         for _, application in ipairs(stat.annotations or {}) do
-            if application.name and application.name.text == "derive" then
+            local name = syntaxField(view, application, "name")
+            if name and name.text == "derive" then
                 applications[#applications + 1] = application
             end
         end
@@ -1464,8 +1463,10 @@ export function install(c: state.Checker): Ops
         local origins, order, providerSites = {}, {}, {}
         local providers, providerIdentities = {}, {}
         for _, application in ipairs(applications) do
-            for _, arg in ipairs(application.annotationArgs or {}) do
-                local at = arg.expr and (arg.expr.token or cst.firstToken(arg.expr) or arg.expr) or arg
+            for _, arg in ipairs(syntaxField(view, application, "annotationArgs") or {}) do
+                local expr = argExpr(arg)
+                local at = expr and (syntaxField(view, expr, "token") or syntaxview.firstToken(view, expr) or expr)
+                    or arg
                 local provider = arg.deriveProvider
                 if not provider then
                     local resolved, _, spelling = resolveProvider(arg)
@@ -1523,7 +1524,7 @@ export function install(c: state.Checker): Ops
         end)
         item.ownerDescriptor = reflection.describe(n, nil, true)
         item.ownerDescriptor.sources = nil
-        local nodes, fieldDocumentationNodes = fieldNodes(stat)
+        local nodes, fieldDocumentationNodes = fieldNodes(view, stat)
         item.fieldNodes = nodes
         local plan = {
             key = n.deriveKey,
@@ -1546,7 +1547,7 @@ export function install(c: state.Checker): Ops
             )
         else
             for _, provider in ipairs(item.providers or {}) do
-                if not probe(provider.site.arg.expr or provider.site.arg) then
+                if not probe(argAt(provider.site.arg)) then
                     abortAll()
                     return
                 end

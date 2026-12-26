@@ -1,0 +1,641 @@
+-- The io surface's types: URIs, paths, native features, process views and
+-- popen, and the public resources that hide their machinery.
+local loader: any = require
+local byteapi: any = loader("bytes")
+local testAssert = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local native: any = loader("nupp.compiler.native")
+local HERE: any = loader("helpers.paths").tests
+local stdlibcheck = require("tests.helpers.stdlibcheck")
+local sharedEnv = stdlibcheck.env
+local diagsOf = stdlibcheck.diagsOf
+local assertClean = stdlibcheck.assertClean
+
+local M = {}
+
+function M.uriAndSubjectTypesResolveThroughIoAndImportedAliases(): nil
+    local function effectsOf(source: any)
+        sharedEnv.loaded = {}
+        local parsed = parser.parse(source, "uri-effects.nupp")
+        testAssert.eq(#parsed.errors, 0)
+        local diagnostics = check.check(parsed, "uri-effects.nupp", sharedEnv)
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "")
+
+        return parsed.effects or {}
+    end
+
+    assertClean(
+        [=[
+const {type URI, type Error, type Process} = require("io")
+local components: URI.Components = io.URI.Components(scheme = "https", host = "example.com", path = "/status")
+local address: io.URI = assert(io.URI.of(components))
+local valid, reason = io.validateuri("http://[")
+local kind: Error.Kind = "timeout"
+local mode: Error.Mode = "stdout"
+local options: Process.Options = {stderr = mode}
+local communication: Process.CommunicateOptions = {maxoutputbytes = 10}
+local stream: Process.StreamMode = "pipe"
+local function child(value: io.Process, result: Process.Result, exit: Process.Exit, provider: Process.Provider): nil
+    print(value.pid, result.output, exit.exitcode, provider.poll)
+end
+local function streams(borrows input: Process.Reader, borrows output: Process.Writer, interest: Process.Interest): nil
+    print(input:isended(), output:isreleased(), #interest.read)
+end
+print(address:host(), address is io.URI, valid, reason, kind, options.stderr, communication.maxoutputbytes, stream)
+]=]
+    )
+    for _, name in ipairs(
+        {
+            "ErrorKind",
+            "ErrorMode",
+            "ProcessOptions",
+            "ProcessResult",
+            "ProcessExit",
+            "CommunicateOptions",
+            "StreamMode",
+            "ProcessProvider"
+        } as any
+    ) do
+        assert(diagsOf("local value: io." .. name .. " = nil as any") ~= "", "retired io type remains: " .. name)
+    end
+    local methods = effectsOf(
+        "local function resolve(value: io.URI): io.URI local result = assert(value:resolve(\"/next\")); return result end"
+    )
+    assert(methods["runtime.uri"], "URI method use carries its lazy factory even without a local parse")
+    local getters = effectsOf("local function host(value: io.URI): string? return value:host() end")
+    assert(not getters["runtime.uri"], "reading a URI needs no parser")
+    local other = effectsOf(
+        [[local record Other
+        function resolve(self): string return "local" end
+    end
+    local value = Other()
+    print(value:resolve())]]
+    )
+    assert(not other["runtime.uri"], "an unrelated method does not select URI parsing")
+    local pure = effectsOf(
+        [[
+local parts = io.URI.Components(scheme = "https")
+local function host(value: unknown): string?
+    if value is io.URI then
+        return value:host()
+    end
+    return nil
+end
+print(host(parts))
+]]
+    )
+    assert(
+        not pure["runtime.uri"] and not pure["runtime.uri_provider"],
+        "component construction and identity tests select no parser"
+    )
+end
+
+function M.pathsAreRootIoTypesAndFilenameInputs(): nil
+    assertClean(
+        [=[
+local function files(path: io.Path): nil
+    local file = assert(io.open(path, "rb"))
+    print(file:read(1))
+    for line in io.lines(path) do print(line) end
+    local input: io.File = io.input(path)
+    io.input(input)
+    local output: io.File = io.output(path)
+    io.output(output)
+end
+local path: io.Path = io.Path.of("src", "main.nupp")
+print(path:filename(), io.sep())
+]=]
+    )
+    assertClean(
+        "const {type Path} = require(\"io\")\nconst {Path} = require(\"io\")\nlocal path: Path = Path.of(\"src\")\nprint(path)"
+    )
+    assert(
+        #check.check(parser.parse("io.open({})", "bad-path.nupp"), "bad-path.nupp", envMod.new(HERE .. "/..")) > 0,
+        "an unrelated table is not a path"
+    )
+end
+
+function M.nativeFeaturesAreResolvedEffects(): nil
+    local function effectsOf(source: any)
+        local result = parser.parse(source, "native-effects")
+        testAssert.eq(#result.errors, 0, "native-effects source parses")
+        check.check(result, "native-effects", sharedEnv)
+        return result.effects or {}
+    end
+
+    testAssert.eq(
+        (diagsOf("local location: NuppPath")),
+        "NUPP2101:1",
+        "qualified nominals do not leak into the ambient type namespace"
+    )
+
+    local json = effectsOf("local json = require(\"serde.json\")")
+    assert(json["native.json"], "require(\"serde.json\") records its JSON effect")
+
+    local test = effectsOf("local test = require(\"assert\")")
+    assert(test["runtime.test"], "require(\"assert\") carries the assertion module")
+
+    local process = effectsOf("local process = require(\"io\")\nlocal child = process.popen({\"true\"})")
+    assert(process["runtime.process"], "structured popen records its process dependency")
+    assert(not process["native.process"], "provider choice follows target catalog resolution")
+    local workers = effectsOf(
+        "module main\nlocal scope = coroutine.scope()\nscope:work(function(): integer return 42 end)"
+    )
+    assert(workers["runtime.workers"], "worker submission records its runtime dependency")
+    local http = effectsOf("local http = require(\"io.http\")")
+    assert(http["runtime.http"], "the HTTP module records its facade dependency")
+
+    assert(native.feature("runtime.int64").runtimeModule == nil, "wide integers have no runtime module")
+
+    local shadowed = effectsOf(
+        table.concat({"local bytes = {digest = {hexDigest = function() end}}", "bytes.digest.hexDigest()",}, "\n")
+    )
+    assert(not shadowed["native.sha256"], "a local bytes table is not the global facility")
+
+    local shadowedIOSource = "local io = {sep = function(): string return \"/\" end}\nio.sep()"
+    assertClean(shadowedIOSource)
+    local shadowedIO = effectsOf(shadowedIOSource)
+    assert(not shadowedIO["runtime.path"] and not shadowedIO["native.path"], "a local io is not the global facility")
+
+    local shadowedRequire = effectsOf(
+        table.concat({"local require = function(_) return {} end", "require(\"serde.json\")",}, "\n")
+    )
+    assert(not shadowedRequire["native.json"], "a local require is not the native module loader")
+
+    local expected: any = {
+        ["serde.json.encodevalue({answer = 42})"] = "native.json",
+        ["serde.json.pull(\"{}\", {answer = true})"] = "native.json",
+        ["utf8.len(\"hello\")"] = "runtime.data_utf8",
+        ["bytes.Buffer.create(\"hello\")"] = "runtime.io_internal_bytes",
+        ["coroutine.sleep(0)"] = "runtime.time",
+        [
+            "coroutine.suspend(\"ready\", function(resume: function(integer)): function()? resume(42) return nil end)"
+        ] = "runtime.suspension",
+        [
+            "local co = coroutine; co.suspend(\"ready\", function(resume: function(integer)): function()? resume(42) return nil end)"
+        ] = "runtime.suspension",
+        ["coroutine.sleepuntil(0)"] = "runtime.time",
+        ["coroutine.wakeat(0,function(ok: boolean): nil end)"] = "runtime.time",
+        ["math.lerp(10, 20, 0.25)"] = "stdlib.math",
+        ["math.vec2.len(3, 4)"] = "stdlib.math",
+        ["math.quat.len(0, 0, 0, 1)"] = "stdlib.math",
+        ["io.sep()"] = "runtime.path",
+        ["io.URI.of(\"https://example.com\")"] = "runtime.uri",
+        ["os.uuid(7)"] = "runtime.uuid",
+        ["os.info()"] = "runtime.system",
+        ["os.host.attached()"] = "runtime.host",
+    }
+    for source, effect in pairs(expected) do
+        local found = effectsOf(source)
+        assert(found[effect], source .. " records " .. effect)
+        local count = 0
+        for _ in pairs(found) do
+            count += 1
+        end
+        testAssert.eq(count, 1, source .. " records only its own facility")
+    end
+
+    assertClean(
+        table.concat(
+            {
+                "const {type Path} = require(\"io\")",
+                "local source: io.Path = io.Path.of(\"src\", \"main.nupp\")",
+                "local components: io.URI.Components = nil as any",
+                "local URIOf: function(",
+                "    value: string | io.URI.Components",
+                "): (io.URI?, string?) = io.URI.of",
+                "local address: io.URI? = URIOf(components)",
+                "print(source, address)",
+            },
+            "\n"
+        )
+    )
+
+    local aliased = effectsOf(table.concat({"const system = os.info", "system()",}, "\n"))
+    assert(aliased["runtime.system"], "requiring a facility records its feature")
+    assert(not aliased["runtime.uuid"], "separate facilities do not share effects")
+
+    local namespaceOnly = effectsOf("local store = types.Store.create")
+    assert(next(namespaceOnly) == nil, "reaching a namespace alone has no effect")
+
+    -- A require read only for its types is erased, so it selects no feature. It used
+    -- to record the module's, and every program reaching a module that named `Path`
+    -- this way needed the native file host.
+    local typeOnly = effectsOf(
+        table.concat(
+            {
+                "const {type Path} = require(\"io\")",
+                "local function describe(p: Path?): string return p == nil and \"none\" or \"some\" end",
+                "print(describe(nil))",
+            },
+            "\n"
+        )
+    )
+    assert(next(typeOnly) == nil, "a type-only import selects no feature")
+    local mixed = effectsOf("const {type Path, sep as separator} = require(\"io\")\nprint(separator)")
+    assert(mixed["runtime.path"], "a pattern that also selects a value still uses the module")
+end
+
+function M.processViewsSatisfyTheSharedContracts(): nil
+    assertClean(
+        table.concat(
+            {
+                "local process = require(\"io\")",
+                "local child = assert(process.popen({\"true\"}))",
+                "local running = child",
+                "print(running.pid)",
+            },
+            "\n"
+        )
+    )
+    assertClean(
+        table.concat(
+            {
+                "local process = require(\"io\")",
+                "local function useStreams(borrows child: process.Process): nil",
+                "    local input = own.borrow(child.stdin)",
+                "    local output = own.borrow(child.stdout)",
+                "    assert(input ~= nil and output ~= nil)",
+                "    local function useReader(borrows value: io.Reader) value:read(1) end",
+                "    local function useWriter(borrows value: io.Writer) value:write(\"x\") end",
+                "    local reader = output:asreader()",
+                "    local writer = input:aswriter()",
+                "    useReader(reader)",
+                "    useWriter(writer)",
+                "end",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(
+        (
+            diagsOf(
+                table.concat(
+                    {
+                        "local process = require(\"io\")",
+                        "local function leak(borrows child: process.Process): nil",
+                        "    local output = own.borrow(child.stdout)",
+                        "    assert(output ~= nil)",
+                        "    local leaked: io.Reader? = nil",
+                        "    leaked = output:asreader()",
+                        "end",
+                    },
+                    "\n"
+                )
+            )
+        ),
+        "NUPP2001:6 NUPP2608:6",
+        "a view cannot escape its borrowed process stream"
+    )
+    testAssert.eq(
+        (
+            diagsOf(
+                table.concat(
+                    {"local process = require(\"io\")", "local impossible: process.ReaderView = nil as any",},
+                    "\n"
+                )
+            )
+        ),
+        "NUPP2101:2",
+        "the view constructor is not part of the public surface"
+    )
+end
+
+function M.popenKeepsOneAcquisitionContractAndPublicProcessTypes(): nil
+    assertClean(
+        [[
+const io = require("io")
+local function providerTypes(provider: io.Process.Provider, options: io.Process.Options,
+    result: io.Process.Result, exit: io.Process.Exit, communication: io.Process.CommunicateOptions,
+    input: io.Process.StreamMode, errors: io.Error.Mode): nil
+    local settled: io.Process.Exit = {exitcode = 0, killed = false, timedout = false}
+end
+local function inspect(borrows child: io.Process): nil
+    local id: integer = child.pid
+end
+local pipe, pipeReason, pipeCode = io.popen("true", "r")
+local pipeMessage: string? = pipeReason
+local pipeStatus: integer? = pipeCode
+if pipe ~= nil then inspect(pipe) pipe:close() end
+local child, childReason, childCode = io.popen({"true"}, {stderr = "pipe"})
+local childMessage: string? = childReason
+local childStatus: integer? = childCode
+if child ~= nil then inspect(child) child:close() end
+local shell = io.popen("true", {stderr = "pipe"})
+if shell ~= nil then inspect(shell) shell:close() end
+]]
+    )
+    local diagnostics = diagsOf("local child = io.process")
+    assert(diagnostics:find("NUPP2004", 1, true), "io exposes no process namespace: " .. diagnostics)
+end
+
+function M.popenProcessesSatisfyLuaFileContracts(): nil
+    assertClean(
+        [[
+local function useFile(borrows file: io.File): nil
+    file:read("*l")
+    file:lines("*l")
+    file:write("line", 42)
+    file:flush()
+    file:seek("cur", 0)
+    file:setvbuf("no")
+end
+local function fileView(borrows child: io.Process): io.File borrows (child)
+    return child
+end
+local function useProcess(borrows child: io.Process): nil
+    useFile(child)
+    useFile(fileView(child))
+    child:read("*l")
+    child:lines("*l")
+    child:write("line", 42)
+    child:flush()
+    child:seek("cur", 0)
+    child:setvbuf("no")
+end
+-- Default-stream APIs accept unowned File handles. They retain their existing
+-- restriction against letting a lexical owner's borrow escape through globals.
+local function defaults(file: io.File): nil
+    io.input(file)
+    io.output(file)
+    io.close(file)
+end
+local pipe = io.popen("true", "r")
+if pipe ~= nil then useProcess(pipe) pipe:close() end
+local child = io.popen({"true"})
+if child ~= nil then useProcess(child) child:close() end
+]]
+    )
+end
+
+function M.publicResourceAliasesKeepConstructionAndPrivacy(): nil
+    assertClean(
+        [[
+const http = require("io.http")
+const uri = io
+local request = http.Request(url = assert(uri.URI.of("https://example.com/")))
+request:close()
+]]
+    )
+    local diagnostics = diagsOf(
+        [[const gpu = require("io.gpu")
+local function expose(borrows context: gpu.Context): nil
+    local hook = context.compilegenerated
+end
+]]
+    )
+    assert(
+        diagnostics:find("NUPP2004", 1, true),
+        "generated GPU hooks must be inaccessible to application source: " .. diagnostics
+    )
+    diagnostics = diagsOf(
+        [[const process = require("io")
+local function expose(borrows child: process.Process): nil
+    local state = child.state
+end
+]]
+    )
+    assert(diagnostics:find("NUPP2209", 1, true), "process handles must be inaccessible to application source")
+end
+
+function M.applicationProcessStreamsHideTransportMachinery(): nil
+    for _, example in ipairs(
+        {{"stdout", "release", "NUPP2004"}, {"stdout", "takeNow", "NUPP2209"}, {"stdin", "release", "NUPP2004"},} as any
+    ) do
+        local diagnostics = diagsOf(
+            (
+                [[
+const io = require("io")
+local function expose(borrows child: io.Process): nil
+    if child.%s ~= nil then
+        local hidden = child.%s.%s
+    end
+end
+]]
+            ):format(example[1], example[1], example[2])
+        )
+        assert(diagnostics:find(example[3], 1, true), "process stream hooks stay private or absent: " .. diagnostics)
+    end
+end
+
+function M.applicationResourcesHideLifecycleAndTransportMachinery(): nil
+    for _, example in ipairs(
+        {
+            {"io", "Process", "teardown"},
+            {"io", "Process", "destroy"},
+            {"io", "Reader", "release"},
+            {"io", "Reader", "_transfer"},
+            {"io.http", "Response", "_packed"},
+            {"io.http", "Client", "_native"},
+            {"io.http", "Client", "_retainSource"},
+            {"io.gpu", "Buffer<uint32>", "_handle"},
+            {"io.gpu", "Shared<uint32>", "_values"},
+            {"io.gpu", "Phases", "_size"},
+        } as any
+    ) do
+        local diagnostics = diagsOf(
+            (
+                "const api = require(%q)\nlocal function expose(borrows value: api.%s): nil\nlocal hidden = value.%s\nend\n"
+            ):format(example[1], example[2], example[3])
+        )
+        assert(
+            diagnostics:find("NUPP2209", 1, true)
+            or diagnostics:find("NUPP2004", 1, true)
+            or diagnostics:find("NUPP2006", 1, true),
+            table.concat(example, ".") .. " must be inaccessible: " .. diagnostics
+        )
+    end
+    assertClean("local function expose<F is coroutine.Worker>(body: F): F\nreturn body\nend")
+end
+
+-- What a suspension provider keeps on the shared records is its own, so it carries the
+-- `_` prefix private state does elsewhere and no application reads it by the old name.
+function M.suspensionRecordsHideProviderState(): nil
+    -- Whatever an implementation keeps beside the declared members is its own, so
+    -- neither spelling resolves: not the field, and not the underscored name a
+    -- provider happens to store it under.
+    for _, example in ipairs(
+        {
+            {"coroutine", "Source", "sequence"},
+            {"coroutine", "Source", "poller"},
+            {"coroutine", "Source", "waiter"},
+            {"coroutine", "Source", "released"},
+            {"coroutine", "Context", "handler"},
+            {"coroutine", "Context", "associated"},
+            {"coroutine.host", "Waiting", "state"},
+            {"coroutine.host", "Waiting", "context"},
+            {"coroutine.host", "Installed", "co"},
+            {"coroutine.host", "Installed", "previous"},
+            {"coroutine.host", "Installed", "restored"},
+            {"coroutine.host", "Installed", "released"},
+            {"coroutine.host", "Installed", "parks"},
+            {"coroutine.host", "Installed", "transparent"},
+        } as any
+    ) do
+        local module, record, field = example[1], example[2], example[3]
+        for _, spelling in ipairs({field, "_" .. field}) do
+            local diagnostics = diagsOf(
+                (
+                    "const suspension = require(\"%s\")\nlocal function peek(borrows value: suspension.%s): nil\nlocal hidden = value.%s\nend\n"
+                ):format(module, record, spelling)
+            )
+            assert(
+                diagnostics:find("NUPP2004", 1, true) or diagnostics:find("NUPP2006", 1, true),
+                module .. "." .. record .. "." .. spelling .. " must not be reachable: " .. diagnostics
+            )
+        end
+    end
+end
+
+function M.tensorLayoutAlgebraDoesNotSelectAGpu(): nil
+    assertClean("local rows = io.gpu.Layout({2, 2}, {2, 1}):transpose({2, 1})\nprint(rows.count)", {host = "browser"})
+    testAssert.eq(native.forModule("nupp.gpu.layout"), "runtime.gpu_layout", "layout algebra is a portable module")
+    local selected = native.expand({["runtime.gpu_layout"] = true})
+    assert(not selected["native.gpu"], "layout algebra must not select a device provider")
+end
+
+function M.ioFacadeKeepsRichContractsAndPrivateState(): nil
+    assertClean(
+        [[
+const io = require("io")
+local function copy(borrows source: io.Reader, exclusive target: bytes.Buffer): nil
+    source:readinto(target, 0, 16)
+end
+local function write(exclusive target: io.Writer, borrows source: bytes.span.Span<uint8>): nil
+    target:writespan(source)
+end
+]]
+    )
+    for _, example in ipairs({{"ScalarReader", "_pending"}, {"ScalarWriter", "_buffer"}} as any) do
+        local diagnostics = diagsOf(
+            (
+                "const io = require(\"io\")\nlocal function leak(borrows value: io.%s): nil\nlocal state = value.%s\nend"
+            ):format(example[1], example[2])
+        )
+        assert(
+            diagnostics:find("NUPP2004", 1, true),
+            "scalar state must not belong to its public contract: " .. diagnostics
+        )
+    end
+    for _, name in ipairs(
+        {
+            "nupp.io.internal.bytes",
+            "nupp.io.internal.scalars",
+            "nupp.io.http.internal.transport",
+            "io.internal.files.messages"
+        } as any
+    ) do
+        local diagnostics = diagsOf(("local hidden = require(%q)"):format(name))
+        assert(diagnostics:find("NUPP2144", 1, true), name .. " must reject application imports: " .. diagnostics)
+    end
+end
+
+function M.filesystemTypesArePublicOnlyThroughOs(): nil
+    assertClean("local function expose(value: os.FsCaps): os.FsCaps\nreturn value\nend")
+    local diagnostics = diagsOf("local function expose(value: io.internal.files.messages.FsCaps): nil\nend")
+    assert(
+        diagnostics:find("NUPP2144", 1, true),
+        "filesystem declarations reject qualified application access: " .. diagnostics
+    )
+end
+
+function M.ioCanonicalStorageMembersHaveNoPrecedingRuntimeAliases(): nil
+    local storage = byteapi.Buffer.create("abcd")
+    for _, names in ipairs(
+        {
+            {"getString", "tostring"},
+            {"setString", "writestring"},
+            {"newReader", "reader"},
+            {"newreader", "reader"},
+            {"newWriter", "writer"},
+            {"newwriter", "writer"},
+            {"reserveWrite", "reserve"},
+            {"readSpan", "span"},
+            {"isReleased", "isreleased"},
+            {"ensureCapacity", "ensure"},
+            {"ensurecapacity", "ensure"},
+        } as any
+    ) do
+        testAssert.eq(type(storage[names[2]]), "function", names[2])
+        testAssert.eq(storage[names[1]], nil, "the preceding IO storage member is absent")
+    end
+    for _, removed in ipairs({"getstring", "setstring", "reservewrite", "readspan", "view", "clear"}) do
+        testAssert.eq(storage[removed], nil, removed .. " was retired")
+    end
+    storage:ensure(64)
+    testAssert.eq(storage:len(), 4)
+    assert(storage:capacity() >= 64)
+    testAssert.eq(storage:tostring(), "abcd")
+    storage:close()
+    local scalar = io.Reader.of(string.char(1, 0, 0, 0)):scalar()
+    testAssert.eq(type(scalar.readuint32), "function")
+    testAssert.eq((scalar as any).readUint32, nil)
+    testAssert.eq(scalar:readuint32(), 1)
+    scalar:close()
+    local files, path = loader("nupp.runtime.standardos"), loader("io.internal.path")
+    testAssert.eq(type(files.mkdir), "function")
+    testAssert.eq(type(files.mktemp), "function")
+    testAssert.eq(files.createdirectory, nil)
+    testAssert.eq(files.createtemporaryfile, nil)
+    testAssert.eq(type(path.cwd), "function")
+    testAssert.eq(path.currentdirectory, nil)
+end
+
+function M.lineAdaptersTakeTheirReaderAndRetireTheFactories(): nil
+    local got = diagsOf([[local source = io.Reader.of("one\ntwo")
+local lines = source:lines()
+print(source:read(1))]])
+    assert(got:find("NUPP26%d%d:3"), "lines takes its source: " .. got)
+    for _, source in ipairs(
+        {
+            "local removed = io.newlines",
+            "local removed = io.processexit",
+            "local function removed(exit: io.Process.Exit): nil\nprint(exit.succeeded)\nend",
+        } as any
+    ) do
+        local diagnostics = diagsOf(source)
+        assert(diagnostics:find("NUPP2004", 1, true), diagnostics)
+    end
+end
+
+function M.scalarDuplexUsesOneCursorAndClosesOnce(): nil
+    local adapters = loader("nupp.io.internal.scalars")
+    local bytes, cursor, closes = string.char(1, 0, 0, 0), 1, 0
+    local source: any = {
+        read = function(_: any, count: any)
+            local result = bytes:sub(cursor, cursor + count - 1)
+            cursor = cursor + #result
+            return result
+        end,
+        write = function(_: any, value: any)
+            bytes = bytes:sub(1, cursor - 1) .. value .. bytes:sub(cursor + #value)
+            cursor = cursor + #value
+            return true
+        end,
+        flush = function()
+            return true
+        end,
+        close = function()
+            closes += 1
+        end,
+    }
+    local scalar = adapters.duplex(source)
+    testAssert.eq(scalar:readuint32(), 1)
+    testAssert.eq(cursor, 5)
+    testAssert.eq(scalar:writeuint8(9), scalar)
+    testAssert.eq(bytes, string.char(1, 0, 0, 0, 9))
+    testAssert.eq(scalar:flush(), true)
+    scalar:close()
+    scalar:close()
+    testAssert.eq(closes, 1)
+    testAssert.eq(
+        pcall(function()
+            scalar:readuint8()
+        end),
+        false
+    )
+end
+
+return M

@@ -17,6 +17,7 @@ module nupp.compiler.check.privateexport
 
 local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
 export type Ops = {
     declared: function(stat: any, t: T.Type, visibility: string),
@@ -53,9 +54,11 @@ export function install(c: state.Checker): Ops
     }} = {}
 
     function ops.declared(stat: any, t: T.Type, visibility: string)
-        if t.tag == "nominal" and stat.kind == "recordDecl" then
+        if t.tag == "nominal" and F.RecordDecl.is(c.view, stat) then
             local origin = nominalOrigin(t)
-            localNominals[origin] = {token = stat.name, kind = t.declKind, private = visibility == "local",}
+            localNominals[
+                origin
+            ] = {token = F.RecordDecl.name(c.view, stat), kind = t.declKind, private = visibility == "local",}
         end
         if visibility == "module" then
             local public = aliasedNominalOrigin(t)

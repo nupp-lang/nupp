@@ -847,6 +847,12 @@ return {
             argv = {"sh", "bin/nupp", "run", "native/proofs/proofs.nupp"},
         },
         [
+            "syntax-tree"
+        ] = {
+            description = "Write the syntax tree accessors from the production files",
+            argv = {"sh", "bin/nupp", "run", "scripts/syntax-tree.lua"},
+        },
+        [
             "docs-serve"
         ] = {
             description = "Build the docs site and serve it until stopped",

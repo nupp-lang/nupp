@@ -17,6 +17,10 @@ module nupp.compiler.check.editiontables
 
 local T = require("nupp.compiler.types")
 local editiontypes = require("nupp.compiler.check.editiontypes")
+local S = require("nupp.compiler.check.syntaxreads")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+
+local type View = syntaxview.View
 
 --- The annotation offered when no use implies one.
 local FALLBACK: string = "{any}"
@@ -34,16 +38,16 @@ export record Pending
 end
 
 --- Whether `node` reads the local `name` declares.
-local function names(node: any, name: any): boolean
-    if not node or node.kind ~= "name" or not node.token then
+local function names(view: View, node: any, name: any): boolean
+    if not node or S.kind(view, node) ~= "name" or not S.field(view, node, "token") then
         return false
     end
     local definition = name.definition
     if definition ~= nil then
-        return node.token.definition == definition
+        return S.field(view, node, "token").definition == definition
     end
 
-    return node.token.text == name.text
+    return S.field(view, node, "token").text == name.text
 end
 
 --- An edition 2 spelling of a value's type, widened from the literal it may be.
@@ -64,42 +68,46 @@ end
 
 --- Whether `key` is `#t`, edition 2's append idiom: positions count from 0, so
 --- the first free one is the length.
-local function appends(key: any, name: any): boolean
-    return key ~= nil and key.kind == "unop" and key.op ~= nil and key.op.kind == "#" and names(key.operand, name)
+local function appends(view: View, key: any, name: any): boolean
+    return key ~= nil
+        and S.kind(view, key) == "unop"
+        and S.field(view, key, "op") ~= nil
+        and S.kind(view, S.field(view, key, "op")) == "#"
+        and names(view, S.field(view, key, "operand"), name)
 end
 
 --- The annotation one statement implies for the local, or nil when it says none.
-local function implied(stat: any, name: any): string?
-    if stat.kind == "assignStmt" then
-        local target = stat.targets[1]
-        local value = stat.exprs[1]
+local function implied(view: View, stat: any, name: any): string?
+    if S.kind(view, stat) == "assignStmt" then
+        local target = S.field(view, stat, "targets")[1]
+        local value = S.field(view, stat, "exprs")[1]
         if not target or not value then
             return nil
         end
-        if target.kind == "bracketIndex" and names(target.obj, name) then
-            if appends(target.expr, name) then
+        if S.kind(view, target) == "bracketIndex" and names(view, S.field(view, target, "obj"), name) then
+            if appends(view, S.field(view, target, "expr"), name) then
                 return "{" .. typeName(value.inferredType) .. "}"
             end
-            local key = target.expr and target.expr.inferredType
+            local key = S.field(view, target, "expr") and S.field(view, target, "expr").inferredType
             return "{[" .. typeName(key) .. "]: " .. typeName(value.inferredType) .. "}"
-        elseif target.kind == "dotIndex" and names(target.obj, name) then
+        elseif S.kind(view, target) == "dotIndex" and names(view, S.field(view, target, "obj"), name) then
             return "{[string]: " .. typeName(value.inferredType) .. "}"
         end
-    elseif stat.kind == "callStmt" then
-        local call = stat.expr
-        local callee = call and call.kind == "call" and call.obj
-        local args = call and call.args and call.args.exprs
+    elseif S.kind(view, stat) == "callStmt" then
+        local call = S.field(view, stat, "expr")
+        local callee = call and S.kind(view, call) == "call" and S.field(view, call, "obj")
+        local args = call and S.field(view, call, "args") and S.field(view, S.field(view, call, "args"), "exprs")
         if callee
-            and callee.kind == "dotIndex"
-            and callee.name ~= nil
-            and callee.name.text == "insert"
-            and callee.obj ~= nil
-            and callee.obj.kind == "name"
-            and callee.obj.token ~= nil
-            and callee.obj.token.text == "table"
+            and S.kind(view, callee) == "dotIndex"
+            and S.field(view, callee, "name") ~= nil
+            and S.field(view, callee, "name").text == "insert"
+            and S.field(view, callee, "obj") ~= nil
+            and S.kind(view, S.field(view, callee, "obj")) == "name"
+            and S.field(view, S.field(view, callee, "obj"), "token") ~= nil
+            and S.field(view, S.field(view, callee, "obj"), "token").text == "table"
             and args ~= nil
             and #args >= 2
-            and names(args[1], name)
+            and names(view, args[1], name)
         then
             return "{" .. typeName(args[#args].inferredType) .. "}"
         end
@@ -109,16 +117,16 @@ local function implied(stat: any, name: any): string?
 end
 
 --- The annotation the first use after `pending.stat` implies, or `{any}`.
-export function annotation(pending: Pending): string
-    local stats = pending.block and pending.block.stats or {}
+export function annotation(view: View, pending: Pending): string
+    local stats = pending.block and S.field(view, pending.block, "stats") or {}
     local after = false
-    for _, stat in ipairs(stats) do
+    for _, stat in ipairs(S.items(view, stats)) do
         if after then
-            local found = implied(stat, pending.name)
+            local found = implied(view, stat, S.field(view, pending, "name"))
             if found then
                 return found
             end
-        elseif stat == pending.stat then
+        elseif stat == S.field(view, pending, "stat") then
             after = true
         end
     end
