@@ -1,15 +1,13 @@
+-- Generated from package.nupp by scripts/manifests.lua. Edit that file instead.
 return {
-   include = {"src"},
-   build = {
-      default = "worker-benchmark",
-      targets = {
-         ["worker-benchmark"] = {
-            kind = "binary",
-            stub = "nupp",
-            entries = {"main"},
-            outDir = "build",
-            output = "worker-benchmark",
-         },
-      },
-   },
+    -- No edition: the pinned compiler does not know the key.
+    include = {"src"},
+    build = {
+        default = "worker-benchmark",
+        targets = {
+            [
+                "worker-benchmark"
+            ] = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build", output = "worker-benchmark",},
+        },
+    }
 }

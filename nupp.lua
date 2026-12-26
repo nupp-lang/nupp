@@ -1,34 +1,4 @@
--- The built-in project templates `nupp init` scaffolds from.
---
--- They live outside `src` on purpose. A template's filenames carry the
--- substitutions that make it a template -- `src/${moduleName}.nupp` -- and a
--- tree under an include root is a tree the compiler tries to compile, so the
--- one place these cannot go is beside the modules that read them.
---
--- Staged under the compiler's own modules so `nupp.compiler.bundled` finds them
--- by one relative path whether it is reading a directory or a stamped binary's
--- payload. That is also why each is named rather than globbed: a string
--- resource derives its output from the include roots, which for a path outside
--- them means staging beside the build rather than under the modules, and a
--- resource landing there is dropped from a bundle as unreachable.
---
--- `tests/integration/templates/templatetest.lua` holds this list to the directory, so a
--- template file added without a line here fails the suite rather than going quietly
--- missing from every released binary.
-local TEMPLATE_FILES = {
-    "app/.gitignore",
-    "app/README.md",
-    "app/package.nupp",
-    "app/src/greeting.nupp",
-    "app/src/main.nupp",
-    "app/template.lua",
-    "app/tests/greetingtest.nupp",
-    "lib/package.nupp",
-    "lib/src/${moduleName}.nupp",
-    "lib/template.lua",
-    "lib/tests/greettest.nupp",
-}
-
+-- Generated from package.nupp by scripts/manifests.lua. Edit that file instead.
 -- What the compiler carries, which both the module build and the stamped binary
 -- want in full. One list because they have never differed and a second copy is
 -- how they would start to.
@@ -536,150 +506,269 @@ local RESOURCES = {
     {source = "src/io/net/internal/contracts.nupp", output = "nupp/compiler/io/net/internal/contracts.nupp"},
     {source = "src/nupp/runtime/rawcoroutine.nupp", output = "nupp/compiler/nupp/runtime/rawcoroutine.nupp"},
     {source = "src/nupp/runtime/standardcoroutine.nupp", output = "nupp/compiler/nupp/runtime/standardcoroutine.nupp"},
+    {source = "src/nupp/io/net/internal.nupp", output = "nupp/compiler/nupp/io/net/internal.nupp"},
+    {source = "src/nupp/io/net/types.nupp", output = "nupp/compiler/nupp/io/net/types.nupp"},
+    {source = "src/io/internal/process/types.nupp", output = "nupp/compiler/io/internal/process/types.nupp"},
+    {source = "src/io/net/internal/tlstypes.nupp", output = "nupp/compiler/io/net/internal/tlstypes.nupp"},
+    {source = "src/nupp/io/http/messages.nupp", output = "nupp/compiler/nupp/io/http/messages.nupp"},
+    {source = "src/nupp/io/internal/bounds.nupp", output = "nupp/compiler/nupp/io/internal/bounds.nupp"},
+    {source = "src/nupp/io/internal/bytes.nupp", output = "nupp/compiler/nupp/io/internal/bytes.nupp"},
+    {source = "src/nupp/io/internal/bufferstate.nupp", output = "nupp/compiler/nupp/io/internal/bufferstate.nupp"},
+    {
+        source = "src/nupp/io/internal/portablebuffer.nupp",
+        output = "nupp/compiler/nupp/io/internal/portablebuffer.nupp"
+    },
+    {
+        source = "src/bytes/internal/allocatorstorage.nupp",
+        output = "nupp/compiler/bytes/internal/allocatorstorage.nupp"
+    },
+    {source = "src/nupp/io/internal/ownedreader.nupp", output = "nupp/compiler/nupp/io/internal/ownedreader.nupp"},
+    {source = "src/nupp/io/internal/scalars.nupp", output = "nupp/compiler/nupp/io/internal/scalars.nupp"},
+    {
+        source = "src/nupp/io/http/internal/readiness.nupp",
+        output = "nupp/compiler/nupp/io/http/internal/readiness.nupp"
+    },
+    {
+        source = "src/nupp/io/http/internal/transport.nupp",
+        output = "nupp/compiler/nupp/io/http/internal/transport.nupp"
+    },
+    {source = "src/nupp/gpu/internal.nupp", output = "nupp/compiler/nupp/gpu/internal.nupp"},
+    {source = "src/nupp/gpu/layoutfacts.nupp", output = "nupp/compiler/nupp/gpu/layoutfacts.nupp"},
+    {source = "src/nupp/runtime/provider/gpucosts.nupp", output = "nupp/compiler/nupp/runtime/provider/gpucosts.nupp"},
+    {
+        source = "src/nupp/runtime/provider/gpudevice.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/gpudevice.nupp"
+    },
+    {source = "src/nupp/runtime/provider/wgpu.nupp", output = "nupp/compiler/nupp/runtime/provider/wgpu.nupp"},
+    {
+        source = "src/nupp/runtime/provider/wgpumemory.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/wgpumemory.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/wgpurender.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/wgpurender.nupp"
+    },
+    {
+        source = "src/nupp/runtime/browser/webgpu/internal.nupp",
+        output = "nupp/compiler/nupp/runtime/browser/webgpu/internal.nupp"
+    },
+    {source = "src/nupp/runtime/browser/uri.nupp", output = "nupp/compiler/nupp/runtime/browser/uri.nupp"},
+    {source = "src/nupp/io/uri/whatwg.nupp", output = "nupp/compiler/nupp/io/uri/whatwg.nupp"},
+    {source = "src/nupp/io/uri/provider.nupp", output = "nupp/compiler/nupp/io/uri/provider.nupp"},
+    {source = "src/nupp/runtime/browser/init.nupp", output = "nupp/compiler/nupp/runtime/browser/init.nupp"},
+    {source = "src/nupp/compiler/init.nupp", output = "nupp/compiler/nupp/compiler/init.nupp"},
+    {source = "src/nupp/compiler/hostpid.nupp", output = "nupp/compiler/nupp/compiler/hostpid.nupp"},
+    {source = "src/nupp/compiler/nativehash.nupp", output = "nupp/compiler/nupp/compiler/nativehash.nupp"},
+    {
+        source = "src/nupp/compiler/runtime/extensions.nupp",
+        output = "nupp/compiler/nupp/compiler/runtime/extensions.nupp"
+    },
+    {source = "src/nupp/compiler/runtime/math.nupp", output = "nupp/compiler/nupp/compiler/runtime/math.nupp"},
+    {source = "src/nupp/compiler/runtime/reflect.nupp", output = "nupp/compiler/nupp/compiler/runtime/reflect.nupp"},
+    {
+        source = "src/nupp/compiler/runtime/typewitness.nupp",
+        output = "nupp/compiler/nupp/compiler/runtime/typewitness.nupp"
+    },
+    {source = "src/nupp/digest/internal/sha256.nupp", output = "nupp/compiler/nupp/digest/internal/sha256.nupp"},
+    {source = "src/nupp/vm/cryptobinding.nupp", output = "nupp/compiler/nupp/vm/cryptobinding.nupp"},
+    {source = "src/nupp/vm/storagebinding.nupp", output = "nupp/compiler/nupp/vm/storagebinding.nupp"},
+    {source = "src/nupp/vm/systembinding.nupp", output = "nupp/compiler/nupp/vm/systembinding.nupp"},
+    {source = "src/nupp/runtime/browser/effects.nupp", output = "nupp/compiler/nupp/runtime/browser/effects.nupp"},
+    {source = "src/nupp/host/internal/ffi.nupp", output = "nupp/compiler/nupp/host/internal/ffi.nupp"},
+    {source = "src/nupp/host/internal/values.nupp", output = "nupp/compiler/nupp/host/internal/values.nupp"},
+    {source = "src/nupp/runtime/browser/host.nupp", output = "nupp/compiler/nupp/runtime/browser/host.nupp"},
+    {source = "src/nupp/runtime/browser/hostwire.nupp", output = "nupp/compiler/nupp/runtime/browser/hostwire.nupp"},
+    {source = "src/nupp/runtime/browser/response.nupp", output = "nupp/compiler/nupp/runtime/browser/response.nupp"},
+    {source = "src/nupp/runtime/browser/crypto.nupp", output = "nupp/compiler/nupp/runtime/browser/crypto.nupp"},
+    {source = "src/nupp/runtime/browser/http.nupp", output = "nupp/compiler/nupp/runtime/browser/http.nupp"},
+    {source = "src/nupp/runtime/browser/files.nupp", output = "nupp/compiler/nupp/runtime/browser/files.nupp"},
+    {source = "src/nupp/runtime/browser/path.nupp", output = "nupp/compiler/nupp/runtime/browser/path.nupp"},
+    {
+        source = "src/nupp/runtime/browser/suspension.nupp",
+        output = "nupp/compiler/nupp/runtime/browser/suspension.nupp"
+    },
+    {source = "src/nupp/runtime/browser/time.nupp", output = "nupp/compiler/nupp/runtime/browser/time.nupp"},
+    {source = "src/nupp/runtime/browser/workers.nupp", output = "nupp/compiler/nupp/runtime/browser/workers.nupp"},
+    {source = "src/nupp/runtime/provider/lunajson.nupp", output = "nupp/compiler/nupp/runtime/provider/lunajson.nupp"},
+    {source = "src/nupp/runtime/filesystemerror.nupp", output = "nupp/compiler/nupp/runtime/filesystemerror.nupp"},
+    {source = "src/nupp/runtime/filesystemfd.nupp", output = "nupp/compiler/nupp/runtime/filesystemfd.nupp"},
+    {source = "src/nupp/runtime/filesystem.nupp", output = "nupp/compiler/nupp/runtime/filesystem.nupp"},
+    {source = "src/nupp/runtime/filetransfers.nupp", output = "nupp/compiler/nupp/runtime/filetransfers.nupp"},
+    {source = "src/nupp/runtime/fileglob.nupp", output = "nupp/compiler/nupp/runtime/fileglob.nupp"},
+    {source = "src/nupp/runtime/filepaths.nupp", output = "nupp/compiler/nupp/runtime/filepaths.nupp"},
+    {source = "src/nupp/runtime/temporaryhooks.nupp", output = "nupp/compiler/nupp/runtime/temporaryhooks.nupp"},
+    {source = "src/nupp/compiler/corecdecl.nupp", output = "nupp/compiler/nupp/compiler/corecdecl.nupp"},
+    {source = "src/nupp/compiler/nativecdecl.nupp", output = "nupp/compiler/nupp/compiler/nativecdecl.nupp"},
+    {source = "src/nupp/generator.nupp", output = "nupp/compiler/nupp/generator.nupp"},
+    {source = "src/nupp/runtime/files.nupp", output = "nupp/compiler/nupp/runtime/files.nupp"},
+    {source = "src/nupp/runtime/processes.nupp", output = "nupp/compiler/nupp/runtime/processes.nupp"},
+    {
+        source = "src/nupp/runtime/provider/coreclock.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coreclock.nupp"
+    },
+    {source = "src/nupp/runtime/provider/corehttp.nupp", output = "nupp/compiler/nupp/runtime/provider/corehttp.nupp"},
+    {
+        source = "src/nupp/runtime/provider/corenethost.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corenethost.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/coreprocesshost.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coreprocesshost.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/coresystem.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coresystem.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/heapstorage.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/heapstorage.nupp"
+    },
+    {source = "src/nupp/runtime/reactor.nupp", output = "nupp/compiler/nupp/runtime/reactor.nupp"},
+    {source = "src/nupp/vm/clock.nupp", output = "nupp/compiler/nupp/vm/clock.nupp"},
+    {source = "src/nupp/vm/files.nupp", output = "nupp/compiler/nupp/vm/files.nupp"},
+    {source = "src/nupp/vm/http.nupp", output = "nupp/compiler/nupp/vm/http.nupp"},
+    {source = "src/nupp/vm/net.nupp", output = "nupp/compiler/nupp/vm/net.nupp"},
+    {source = "src/nupp/vm/process.nupp", output = "nupp/compiler/nupp/vm/process.nupp"},
+    {source = "src/nupp/runtime/provider/coreuri.nupp", output = "nupp/compiler/nupp/runtime/provider/coreuri.nupp"},
+    {source = "src/nupp/vm/uri.nupp", output = "nupp/compiler/nupp/vm/uri.nupp"},
+    {
+        source = "src/nupp/runtime/provider/corechannels.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corechannels.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/corewakes.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corewakes.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/coreworkers.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coreworkers.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/coreworkersnative.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coreworkersnative.nupp"
+    },
+    {source = "src/nupp/runtime/scheduler.nupp", output = "nupp/compiler/nupp/runtime/scheduler.nupp"},
+    {source = "src/nupp/runtime/taskownership.nupp", output = "nupp/compiler/nupp/runtime/taskownership.nupp"},
+    {
+        source = "src/nupp/suspension/internal/coroutines.nupp",
+        output = "nupp/compiler/nupp/suspension/internal/coroutines.nupp"
+    },
+    {
+        source = "src/nupp/suspension/internal/provider.nupp",
+        output = "nupp/compiler/nupp/suspension/internal/provider.nupp"
+    },
+    {source = "src/nupp/compiler/floatparts.nupp", output = "nupp/compiler/nupp/compiler/floatparts.nupp"},
+    {
+        source = "src/nupp/compiler/project/plaincodec.nupp",
+        output = "nupp/compiler/nupp/compiler/project/plaincodec.nupp"
+    },
+    {source = "src/nupp/compiler/vm/imagebytes.nupp", output = "nupp/compiler/nupp/compiler/vm/imagebytes.nupp"},
+    {source = "src/nupp/runtime/coderecipe.nupp", output = "nupp/compiler/nupp/runtime/coderecipe.nupp"},
+    {
+        source = "src/nupp/runtime/coroutineconstructors.nupp",
+        output = "nupp/compiler/nupp/runtime/coroutineconstructors.nupp"
+    },
+    {source = "src/nupp/runtime/libraryvalues.nupp", output = "nupp/compiler/nupp/runtime/libraryvalues.nupp"},
+    {source = "src/nupp/runtime/luaargs.nupp", output = "nupp/compiler/nupp/runtime/luaargs.nupp"},
+    {source = "src/nupp/runtime/luaio.nupp", output = "nupp/compiler/nupp/runtime/luaio.nupp"},
+    {source = "src/nupp/runtime/luaprocess.nupp", output = "nupp/compiler/nupp/runtime/luaprocess.nupp"},
+    {source = "src/nupp/runtime/luastreams.nupp", output = "nupp/compiler/nupp/runtime/luastreams.nupp"},
+    {
+        source = "src/nupp/runtime/provider/corereflection.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corereflection.nupp"
+    },
+    {source = "src/nupp/vm.nupp", output = "nupp/compiler/nupp/vm.nupp"},
+    {source = "src/nupp/vm/snapshot.nupp", output = "nupp/compiler/nupp/vm/snapshot.nupp"},
+    {source = "src/nupp/runtime/buffercalls.nupp", output = "nupp/compiler/nupp/runtime/buffercalls.nupp"},
+    {source = "src/nupp/runtime/clockcalls.nupp", output = "nupp/compiler/nupp/runtime/clockcalls.nupp"},
+    {source = "src/nupp/runtime/debugcalls.nupp", output = "nupp/compiler/nupp/runtime/debugcalls.nupp"},
+    {source = "src/nupp/runtime/filecalls.nupp", output = "nupp/compiler/nupp/runtime/filecalls.nupp"},
+    {source = "src/nupp/runtime/filesystemcalls.nupp", output = "nupp/compiler/nupp/runtime/filesystemcalls.nupp"},
+    {source = "src/nupp/runtime/foreigncalls.nupp", output = "nupp/compiler/nupp/runtime/foreigncalls.nupp"},
+    {source = "src/nupp/runtime/gccalls.nupp", output = "nupp/compiler/nupp/runtime/gccalls.nupp"},
+    {source = "src/nupp/runtime/hashcalls.nupp", output = "nupp/compiler/nupp/runtime/hashcalls.nupp"},
+    {source = "src/nupp/runtime/hostcalls.nupp", output = "nupp/compiler/nupp/runtime/hostcalls.nupp"},
+    {source = "src/nupp/runtime/httpcalls.nupp", output = "nupp/compiler/nupp/runtime/httpcalls.nupp"},
+    {source = "src/nupp/runtime/netcalls.nupp", output = "nupp/compiler/nupp/runtime/netcalls.nupp"},
+    {source = "src/nupp/runtime/pollcalls.nupp", output = "nupp/compiler/nupp/runtime/pollcalls.nupp"},
+    {source = "src/nupp/runtime/poolcalls.nupp", output = "nupp/compiler/nupp/runtime/poolcalls.nupp"},
+    {source = "src/nupp/runtime/processcalls.nupp", output = "nupp/compiler/nupp/runtime/processcalls.nupp"},
+    {source = "src/nupp/runtime/scalarcalls.nupp", output = "nupp/compiler/nupp/runtime/scalarcalls.nupp"},
+    {source = "src/nupp/runtime/storagecalls.nupp", output = "nupp/compiler/nupp/runtime/storagecalls.nupp"},
+    {source = "src/nupp/runtime/taskcalls.nupp", output = "nupp/compiler/nupp/runtime/taskcalls.nupp"},
+    {source = "src/nupp/runtime/timecalls.nupp", output = "nupp/compiler/nupp/runtime/timecalls.nupp"},
+    {source = "src/nupp/runtime/uricalls.nupp", output = "nupp/compiler/nupp/runtime/uricalls.nupp"},
+    {
+        source = "src/nupp/runtime/provider/corefiles.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/corefiles.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/coresnapshot.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coresnapshot.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/checkpointencoder.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/checkpointencoder.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/coregames.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coregames.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/coretemporary.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coretemporary.nupp"
+    },
+    {
+        source = "src/nupp/runtime/provider/coretaskownership.nupp",
+        output = "nupp/compiler/nupp/runtime/provider/coretaskownership.nupp"
+    },
+    {source = "src/nupp/runtime/hashset.nupp", output = "nupp/compiler/nupp/runtime/hashset.nupp"},
+    {source = "src/nupp/runtime/setoperations.nupp", output = "nupp/compiler/nupp/runtime/setoperations.nupp"},
+    {source = "src/nupp/runtime/setoperators.nupp", output = "nupp/compiler/nupp/runtime/setoperators.nupp"},
+    {source = "src/nupp/runtime/protocol.nupp", output = "nupp/compiler/nupp/runtime/protocol.nupp"},
+    {source = "src/nupp/protocol.nupp", output = "nupp/compiler/nupp/protocol.nupp"},
+    {source = "src/nupp/runtime/snapshotobjects.nupp", output = "nupp/compiler/nupp/runtime/snapshotobjects.nupp"},
+    {source = "src/nupp/runtime/tableprotocol.nupp", output = "nupp/compiler/nupp/runtime/tableprotocol.nupp"},
+    {source = "src/nupp/runtime/storage.nupp", output = "nupp/compiler/nupp/runtime/storage.nupp"},
+    {source = "src/nupp/runtime/managed.nupp", output = "nupp/compiler/nupp/runtime/managed.nupp"},
+    {
+        source = "src/nupp/runtime/vendor/lunajson/decoder.lua",
+        output = "nupp/compiler/nupp/runtime/vendor/lunajson/decoder.lua"
+    },
+    {
+        source = "src/nupp/runtime/vendor/lunajson/encoder.lua",
+        output = "nupp/compiler/nupp/runtime/vendor/lunajson/encoder.lua"
+    },
+    -- The built-in project templates `nupp init` scaffolds from.
+    --
+    -- They live outside `src` on purpose. A template's filenames carry the
+    -- substitutions that make it a template -- `src/${moduleName}.nupp` -- and a
+    -- tree under an include root is a tree the compiler tries to compile, so the
+    -- one place these cannot go is beside the modules that read them.
+    --
+    -- Staged under the compiler's own modules so `nupp.compiler.bundled` finds them
+    -- by one relative path whether it is reading a directory or a stamped binary's
+    -- payload. That is also why each is named rather than globbed: a string
+    -- resource derives its output from the include roots, which for a path outside
+    -- them means staging beside the build rather than under the modules, and a
+    -- resource landing there is dropped from a bundle as unreachable.
+    --
+    -- `tests/integration/templates/templatetest.lua` holds this list to the directory,
+    -- so a template file added without a line here fails the suite rather than going
+    -- quietly missing from every released binary.
+    {source = "templates/app/.gitignore", output = "nupp/compiler/templates/app/.gitignore"},
+    {source = "templates/app/README.md", output = "nupp/compiler/templates/app/README.md"},
+    {source = "templates/app/package.nupp", output = "nupp/compiler/templates/app/package.nupp"},
+    {source = "templates/app/src/greeting.nupp", output = "nupp/compiler/templates/app/src/greeting.nupp"},
+    {source = "templates/app/src/main.nupp", output = "nupp/compiler/templates/app/src/main.nupp"},
+    {source = "templates/app/template.lua", output = "nupp/compiler/templates/app/template.lua"},
+    {source = "templates/app/tests/greetingtest.nupp", output = "nupp/compiler/templates/app/tests/greetingtest.nupp"},
+    {source = "templates/lib/package.nupp", output = "nupp/compiler/templates/lib/package.nupp"},
+    {source = "templates/lib/src/${moduleName}.nupp", output = "nupp/compiler/templates/lib/src/${moduleName}.nupp"},
+    {source = "templates/lib/template.lua", output = "nupp/compiler/templates/lib/template.lua"},
+    {source = "templates/lib/tests/greettest.nupp", output = "nupp/compiler/templates/lib/tests/greettest.nupp"},
 }
 
-for _, resource in ipairs({
-    "src/nupp/io/net/internal.nupp",
-    "src/nupp/io/net/types.nupp",
-    "src/io/internal/process/types.nupp",
-    "src/io/net/internal/tlstypes.nupp",
-    "src/nupp/io/http/messages.nupp",
-    "src/nupp/io/internal/bounds.nupp",
-    "src/nupp/io/internal/bytes.nupp",
-    "src/nupp/io/internal/bufferstate.nupp",
-    "src/nupp/io/internal/portablebuffer.nupp",
-    "src/bytes/internal/allocatorstorage.nupp",
-    "src/nupp/io/internal/ownedreader.nupp",
-    "src/nupp/io/internal/scalars.nupp",
-    "src/nupp/io/http/internal/readiness.nupp",
-    "src/nupp/io/http/internal/transport.nupp",
-
-    "src/nupp/gpu/internal.nupp",
-    "src/nupp/gpu/layoutfacts.nupp",
-    "src/nupp/runtime/provider/gpucosts.nupp",
-    "src/nupp/runtime/provider/gpudevice.nupp",
-    "src/nupp/runtime/provider/wgpu.nupp",
-    "src/nupp/runtime/provider/wgpumemory.nupp",
-    "src/nupp/runtime/provider/wgpurender.nupp",
-    "src/nupp/runtime/browser/webgpu/internal.nupp",
-    "src/nupp/runtime/browser/uri.nupp",
-    "src/nupp/io/uri/whatwg.nupp",
-    "src/nupp/io/uri/provider.nupp",
-    "src/nupp/runtime/browser/init.nupp",
-    "src/nupp/compiler/init.nupp",
-    "src/nupp/compiler/hostpid.nupp",
-    "src/nupp/compiler/nativehash.nupp",
-    "src/nupp/compiler/runtime/extensions.nupp",
-    "src/nupp/compiler/runtime/math.nupp",
-    "src/nupp/compiler/runtime/reflect.nupp",
-    "src/nupp/compiler/runtime/typewitness.nupp",
-    "src/nupp/digest/internal/sha256.nupp",
-    "src/nupp/vm/cryptobinding.nupp",
-    "src/nupp/vm/storagebinding.nupp",
-    "src/nupp/vm/systembinding.nupp",
-    "src/nupp/runtime/browser/effects.nupp",
-    "src/nupp/host/internal/ffi.nupp",
-    "src/nupp/host/internal/values.nupp",
-    "src/nupp/runtime/browser/host.nupp",
-    "src/nupp/runtime/browser/hostwire.nupp",
-    "src/nupp/runtime/browser/response.nupp",
-    "src/nupp/runtime/browser/crypto.nupp",
-    "src/nupp/runtime/browser/http.nupp",
-    "src/nupp/runtime/browser/files.nupp",
-    "src/nupp/runtime/browser/path.nupp",
-    "src/nupp/runtime/browser/suspension.nupp",
-    "src/nupp/runtime/browser/time.nupp",
-    "src/nupp/runtime/browser/workers.nupp",
-    "src/nupp/runtime/provider/lunajson.nupp",
-    "src/nupp/runtime/filesystemerror.nupp",
-    "src/nupp/runtime/filesystemfd.nupp",
-    "src/nupp/runtime/filesystem.nupp",
-    "src/nupp/runtime/filetransfers.nupp",
-    "src/nupp/runtime/fileglob.nupp",
-    "src/nupp/runtime/filepaths.nupp",
-    "src/nupp/runtime/temporaryhooks.nupp",
-    "src/nupp/compiler/corecdecl.nupp",
-    "src/nupp/compiler/nativecdecl.nupp",
-    "src/nupp/generator.nupp",
-    "src/nupp/runtime/files.nupp",
-    "src/nupp/runtime/processes.nupp",
-    "src/nupp/runtime/provider/coreclock.nupp",
-    "src/nupp/runtime/provider/corehttp.nupp",
-    "src/nupp/runtime/provider/corenethost.nupp",
-    "src/nupp/runtime/provider/coreprocesshost.nupp",
-    "src/nupp/runtime/provider/coresystem.nupp",
-    "src/nupp/runtime/provider/heapstorage.nupp",
-    "src/nupp/runtime/reactor.nupp",
-    "src/nupp/vm/clock.nupp",
-    "src/nupp/vm/files.nupp",
-    "src/nupp/vm/http.nupp",
-    "src/nupp/vm/net.nupp",
-    "src/nupp/vm/process.nupp",
-    "src/nupp/runtime/provider/coreuri.nupp",
-    "src/nupp/vm/uri.nupp",
-    "src/nupp/runtime/provider/corechannels.nupp",
-    "src/nupp/runtime/provider/corewakes.nupp",
-    "src/nupp/runtime/provider/coreworkers.nupp",
-    "src/nupp/runtime/provider/coreworkersnative.nupp",
-    "src/nupp/runtime/scheduler.nupp",
-    "src/nupp/runtime/taskownership.nupp",
-    "src/nupp/suspension/internal/coroutines.nupp",
-    "src/nupp/suspension/internal/provider.nupp",
-    "src/nupp/compiler/floatparts.nupp",
-    "src/nupp/compiler/project/plaincodec.nupp",
-    "src/nupp/compiler/vm/imagebytes.nupp",
-    "src/nupp/runtime/coderecipe.nupp",
-    "src/nupp/runtime/coroutineconstructors.nupp",
-    "src/nupp/runtime/libraryvalues.nupp",
-    "src/nupp/runtime/luaargs.nupp",
-    "src/nupp/runtime/luaio.nupp",
-    "src/nupp/runtime/luaprocess.nupp",
-    "src/nupp/runtime/luastreams.nupp",
-    "src/nupp/runtime/provider/corereflection.nupp",
-    "src/nupp/vm.nupp",
-    "src/nupp/vm/snapshot.nupp",
-    "src/nupp/runtime/buffercalls.nupp",
-    "src/nupp/runtime/clockcalls.nupp",
-    "src/nupp/runtime/debugcalls.nupp",
-    "src/nupp/runtime/filecalls.nupp",
-    "src/nupp/runtime/filesystemcalls.nupp",
-    "src/nupp/runtime/foreigncalls.nupp",
-    "src/nupp/runtime/gccalls.nupp",
-    "src/nupp/runtime/hashcalls.nupp",
-    "src/nupp/runtime/hostcalls.nupp",
-    "src/nupp/runtime/httpcalls.nupp",
-    "src/nupp/runtime/netcalls.nupp",
-    "src/nupp/runtime/pollcalls.nupp",
-    "src/nupp/runtime/poolcalls.nupp",
-    "src/nupp/runtime/processcalls.nupp",
-    "src/nupp/runtime/scalarcalls.nupp",
-    "src/nupp/runtime/storagecalls.nupp",
-    "src/nupp/runtime/taskcalls.nupp",
-    "src/nupp/runtime/timecalls.nupp",
-    "src/nupp/runtime/uricalls.nupp",
-    "src/nupp/runtime/provider/corefiles.nupp",
-    "src/nupp/runtime/provider/coresnapshot.nupp",
-    "src/nupp/runtime/provider/checkpointencoder.nupp",
-    "src/nupp/runtime/provider/coregames.nupp",
-    "src/nupp/runtime/provider/coretemporary.nupp",
-    "src/nupp/runtime/provider/coretaskownership.nupp",
-    "src/nupp/runtime/hashset.nupp",
-    "src/nupp/runtime/setoperations.nupp",
-    "src/nupp/runtime/setoperators.nupp",
-    "src/nupp/runtime/protocol.nupp",
-    "src/nupp/protocol.nupp",
-    "src/nupp/runtime/snapshotobjects.nupp",
-    "src/nupp/runtime/tableprotocol.nupp",
-    "src/nupp/runtime/storage.nupp",
-    "src/nupp/runtime/managed.nupp",
-    "src/nupp/runtime/vendor/lunajson/decoder.lua",
-    "src/nupp/runtime/vendor/lunajson/encoder.lua",
-}) do
-    RESOURCES[#RESOURCES + 1] = {source = resource, output = resource:gsub("^src/", "nupp/compiler/"),}
-end
-for _, relative in ipairs(TEMPLATE_FILES) do
-    RESOURCES[#RESOURCES + 1] = {source = "templates/" .. relative, output = "nupp/compiler/templates/" .. relative,}
-end
 -- The test runner's source set: all of src but the native core. The core's
 -- runtime (src/nupp/runtime/core) is compiled for the core, not for the VM
 -- the runner is, but for the C codecs both runtimes bind, and no suite loads
@@ -695,49 +784,46 @@ local TEST_RUNNER_SOURCES = {
     "src/nupp/runtime/core/compressioncodec.nupp",
     "src/nupp/runtime/core/crccodec.nupp",
     "src/nupp/runtime/core/yamlcodec.nupp",
+    "src/bytes/**.nupp",
+    "src/coroutine/**.nupp",
+    "src/debug/**.nupp",
+    "src/io/**.nupp",
+    "src/math/**.nupp",
+    "src/os/**.nupp",
+    "src/serde/**.nupp",
+    "src/sqlite/**.nupp",
+    "src/types/**.nupp",
+    "src/nupp/array/**.nupp",
+    "src/nupp/bench/**.nupp",
+    "src/nupp/build/**.nupp",
+    "src/nupp/checksum/**.nupp",
+    "src/nupp/cli/**.nupp",
+    "src/nupp/codec/**.nupp",
+    "src/nupp/compiler/**.nupp",
+    "src/nupp/compression/**.nupp",
+    "src/nupp/digest/**.nupp",
+    "src/nupp/gamepad/**.nupp",
+    "src/nupp/gpu/**.nupp",
+    "src/nupp/host/**.nupp",
+    "src/nupp/internal/**.nupp",
+    "src/nupp/io/**.nupp",
+    "src/nupp/mem/**.nupp",
+    "src/nupp/serde/**.nupp",
+    "src/nupp/suspension/**.nupp",
+    "src/nupp/time/**.nupp",
+    "src/nupp/tools/**.nupp",
+    "src/nupp/util/**.nupp",
+    "src/nupp/vm/**.nupp",
+    "src/nupp/window/**.nupp",
+    "src/nupp/workers/**.nupp",
+    "src/nupp/runtime/bindings/**.nupp",
+    "src/nupp/runtime/browser/**.nupp",
+    "src/nupp/runtime/provider/**.nupp",
+    "src/nupp/runtime/vm/**.nupp",
 }
-for _, tree in ipairs({
-    "src/bytes",
-    "src/coroutine",
-    "src/debug",
-    "src/io",
-    "src/math",
-    "src/os",
-    "src/serde",
-    "src/sqlite",
-    "src/types",
-    "src/nupp/array",
-    "src/nupp/bench",
-    "src/nupp/build",
-    "src/nupp/checksum",
-    "src/nupp/cli",
-    "src/nupp/codec",
-    "src/nupp/compiler",
-    "src/nupp/compression",
-    "src/nupp/digest",
-    "src/nupp/gamepad",
-    "src/nupp/gpu",
-    "src/nupp/host",
-    "src/nupp/internal",
-    "src/nupp/io",
-    "src/nupp/mem",
-    "src/nupp/serde",
-    "src/nupp/suspension",
-    "src/nupp/time",
-    "src/nupp/tools",
-    "src/nupp/util",
-    "src/nupp/vm",
-    "src/nupp/window",
-    "src/nupp/workers",
-    "src/nupp/runtime/bindings",
-    "src/nupp/runtime/browser",
-    "src/nupp/runtime/provider",
-    "src/nupp/runtime/vm",
-}) do
-    TEST_RUNNER_SOURCES[#TEST_RUNNER_SOURCES + 1] = tree .. "/**.nupp"
-end
 
 return {
+    -- No edition: the pinned compiler does not know the key.
     include = {"src", "tests/tools/test/runner", "evals/lib"},
 
     build = {
@@ -891,5 +977,5 @@ return {
         -- than in the command keeps the compiler from knowing anything about how
         -- this particular project chose to package itself.
         binary = "dist",
-    },
+    }
 }

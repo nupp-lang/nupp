@@ -80,7 +80,12 @@ end
 
 function M.catalogKernelKeyIncludesTheCheckedPreludeAndProviderModules(): nil
     local inputs = assert(compilerWorkflow():match("env: &catalog%-key%-inputs(.-)run: &catalog%-key%-script"))
-    for _, path in ipairs({"vm/prelude/**", "src/nupp/runtime/vm/**", "tests/core/units/nupp.lua"}) do
+    for _, path in ipairs({
+        "vm/prelude/**",
+        "src/nupp/runtime/vm/**",
+        "tests/core/units/nupp.lua",
+        "tests/core/units/package.nupp"
+    }) do
         test(inputs:find("'" .. path .. "'", 1, true), "catalog kernel cache misses " .. path)
     end
 end
@@ -221,7 +226,7 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler(): nil
     local restore = assert(job:match("Restore the content%-validated compiler cache(.-)\n      %- name:"))
     local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
     test(key:find("'.nupp/core-cli/current'", 1, true), "a new compiler can refresh stale entries on trunk")
-    for _, input in ipairs({"src/**", "tests/tools/test/runner/**", "evals/lib/**", "nupp.lua"}) do
+    for _, input in ipairs({"src/**", "tests/tools/test/runner/**", "evals/lib/**", "nupp.lua", "package.nupp"}) do
         test(key:find("'" .. input .. "'", 1, true), "fast checks cover " .. input)
     end
     local id = assert(restore:match("id: ([%w%-]+)"))
@@ -236,13 +241,12 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler(): nil
 end
 
 function M.windowsChecksAreKeyedByEverythingTheyRead(): nil
-    local gate = assert(
-        compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform")
-    )
+    local gate = assert(compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
     local key = assert(gate:match("key: &windows%-check%-key (.-)\n          restore%-keys:"))
     for _, input in ipairs({
         ".nupp/core-cli/current",
         "nupp.lua",
+        "package.nupp",
         "src/**",
         "tests/tools/test/runner/**",
         "evals/lib/**"
@@ -731,7 +735,8 @@ function M.toolchainAndWorkflowChangesSelectEverything(): nil
         "scripts/toolchain",
         "scripts/toolchain.pins",
         ".github/workflows/compiler.yml",
-        "nupp.lua"
+        "nupp.lua",
+        "package.nupp"
     }) do
         selects(path, broadJobs())
     end

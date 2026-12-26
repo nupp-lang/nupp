@@ -1,3 +1,4 @@
+-- Generated from package.nupp by scripts/manifests.lua. Edit that file instead.
 -- The guest proof project: core sources beside the compiler's, whose
 -- nupp.compiler.backend carries the owned backend. Run with
 -- ../../../bin/nupp run run.lua from this directory.

@@ -123,7 +123,7 @@ seed_compiler() (
     view="$output/.seed-layout"
     mkdir "$view"
     trap 'rm -rf "$view"' EXIT
-    cp -R "$ROOT/src" "$ROOT/vm" "$ROOT/nupp.lua" "$view/"
+    cp -R "$ROOT/src" "$ROOT/vm" "$ROOT/nupp.lua" "$ROOT/package.nupp" "$view/"
     mkdir -p "$view/out" "$view/src/nupp/compiler/decls" "$view/tests" "$view/scripts"
     if [ -d "$ROOT/tests/core" ]; then
         cp -R "$ROOT/tests/core" "$view/tests/"

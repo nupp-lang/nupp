@@ -33,6 +33,7 @@ local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editiontypes = require("nupp.compiler.check.editiontypes")
+local editiongroups = require("nupp.tools.editiongroups")
 local migrate = require("nupp.tools.migrate")
 
 --- The code every flagged site is reported under.
@@ -67,6 +68,9 @@ export record PackagePlan
     edition: integer
     files: {FilePlan}
     flagged: {any}
+
+    --- The test groups to rename, when nothing is in the way.
+    groups: editiongroups.Plan?
 end
 
 --- Which arguments of each library function are positions, by the 1-based
@@ -1161,8 +1165,24 @@ export function manifestWithEdition(text: string): string?
     return nil
 end
 
+--- The first thing edition 2 reads differently in `source`, by rule and
+--- position, or nil when it reads as it did.
+local function firstDifference(source: string, path: string, env: any): (string?, integer?, integer?)
+    local plan, why, diagnostic = planSource(source, path, env)
+    if not plan then
+        return tostring(why), diagnostic and diagnostic.line, diagnostic and diagnostic.col
+    end
+    local at: any = plan.rewrites[1] or plan.flagged[1]
+    if at then
+        return at.rule, at.line, at.col
+    end
+
+    return nil, nil, nil
+end
+
 --- Plan the migration of the package rooted at `root`: every module under its
---- include roots, and its manifest.
+--- include roots, its test groups, and its manifest. Only the test groups are left
+--- to move in a package that is edition 2 already.
 export function planPackage(root: string): (PackagePlan?, string?, any)
     local envMod = require("nupp.compiler.project.env")
     local fs = require("nupp.compiler.fs")
@@ -1176,13 +1196,21 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     local env: any = envMod.new(root, {cache = false})
     local current = edition.of(env.config)
     local flags: {any} = {}
+    local groups = editiongroups.plan(root, env, function(source: string, path: string): (string?, integer?, integer?)
+        return firstDifference(source, path, env)
+    end)
+    if groups and #groups.problems > 0 then
+        flags = editiongroups.flags(groups as editiongroups.Plan, FLAGGED)
+        groups = nil
+    end
     if current == TARGET then
         return PackagePlan(
             root = root,
             manifestPath = manifestPath,
             edition = current,
             files = {},
-            flagged = flags
+            flagged = flags,
+            groups = groups
         ), nil
     end
     local files: {FilePlan} = {}
@@ -1224,11 +1252,13 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
         manifestText = manifestText,
         edition = current,
         files = files,
-        flagged = flags
+        flagged = flags,
+        groups = groups
     ), nil
 end
 
---- Write a package plan: each changed file, then the manifest.
+--- Write a package plan: each changed file, the test groups' new name, then the
+--- manifest.
 ---
 --- @return nil, or the path that could not be written and why
 export function write(plan: PackagePlan): (string?, string?)
@@ -1239,6 +1269,12 @@ export function write(plan: PackagePlan): (string?, string?)
             if not wrote then
                 return file.path, tostring(err)
             end
+        end
+    end
+    if plan.groups then
+        local path, problem = editiongroups.move(plan.groups as editiongroups.Plan)
+        if path then
+            return path, problem
         end
     end
     if plan.manifestText then

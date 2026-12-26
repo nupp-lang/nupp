@@ -159,7 +159,7 @@ rewrites, from the checked types:
 - `t[#t + 1] = v` to the append `t[#t] = v`;
 - a constant position, `#t` and `k + n` or `k - n` used as a position, as an
   index or as an argument to a library position function, one less;
-- `number` to the type its initializer implies, the long sized names to the
+- `number` to the type of the values that reach it, the long sized names to the
   short ones, and an empty `{}` to the annotation its use implies, as edition
   2's fixes for `NUPP2152`, `NUPP2153` and `NUPP2154` write them;
 - a local made with `string.char` or `string.rep(string.char(b), n)` whose every
@@ -171,12 +171,18 @@ The positions `string.find`, `utf8.decodeat` and `utf8.decodebefore` report
 are left alone where every use of them is a library position or a test of
 whether there was one, since both sides move together. Every other site that
 edition 2 reads differently is reported as a `NUPP2157` warning with its rule
-(`loop`, `position`, `bytes`, `sized`, `constant` or `manifest`) and its reason, and is
+(`loop`, `position`, `bytes`, `sized`, `constant`, `groups` or `manifest`) and its reason, and is
 left as it was: a position held in a name the tool cannot follow, a numeric key
 into a table with no declared type, a string made from bytes, a file read or C
 that is used as more than bytes, a long sized name the package declares as a
 type of its own, which edition 1 read as the builtin, and a constant no edition
-2 type holds. The manifest takes `edition = 2`, so
+2 type holds.
+
+`tests/groups.lua` is renamed `tests/groups.nupp` when it checks as Nupp and
+reads the same in both editions. Otherwise it stays, and the `groups` warnings
+say what is in the way.
+
+The manifest takes `edition = 2`, so
 the tool run on its own output finds an edition 2 package and changes nothing.
 `--dry-run` reports the same plan without writing.
 

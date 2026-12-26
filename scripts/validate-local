@@ -430,7 +430,7 @@ cold_fixpoint() {
     for path in .nupp/core-cli/{current,stamp,builder}; do
         [[ ! -e $path && ! -L $path ]] || return 1
     done
-    git diff --quiet "$base" "$candidate" -- nupp.lua scripts/core-cli scripts/core-self-build \
+    git diff --quiet "$base" "$candidate" -- nupp.lua package.nupp scripts/core-cli scripts/core-self-build \
         scripts/toolchain scripts/toolchain.pins scripts/local-bootstrap-fixpoint \
         src/nupp/tools/{cli,vm}/fixpoint.nupp || return 1
     git show "$base:scripts/local-bootstrap-fixpoint" > "$tmp/bootstrap" || return 1

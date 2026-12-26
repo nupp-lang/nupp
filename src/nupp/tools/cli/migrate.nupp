@@ -116,6 +116,21 @@ local function runEdition(options: any): integer
             }
         end
     end
+    local groups: any = plan and plan.groups
+    if groups then
+        migrations[
+            #migrations + 1
+        ] = {
+            source = groups.source,
+            destination = groups.destination,
+            dialect = "edition",
+            text = asJson and groups.text or nil,
+            edits = {},
+            warnings = {},
+            rewrites = {},
+            written = written,
+        }
+    end
     if asJson then
         local diagnostics = report.diagnosticValues(failures)
         for _, value in ipairs(flagged) do
@@ -129,10 +144,16 @@ local function runEdition(options: any): integer
             diagnostics = diagnostics,
         })
     elseif plan then
-        if plan.edition == editionmigrate.TARGET then
+        if groups then
+            io.write(("%s: renamed %s%s\n"):format(groups.source, groups.destination, asking and " (planned)" or ""))
+        end
+        if plan.edition == editionmigrate.TARGET and not groups and #plan.flagged == 0 then
             io.write(("%s is edition %d already; nothing to migrate\n"):format(plan.manifestPath, plan.edition))
         else
             for _, migration in ipairs(migrations) do
+                if migration.source ~= migration.destination then
+                    continue
+                end
                 local file = plan.files[1]
                 for _, candidate in ipairs(plan.files) do
                     if candidate.path == migration.source then

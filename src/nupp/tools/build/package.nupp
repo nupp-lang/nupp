@@ -640,7 +640,9 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
                 libraries[join("sources", join(relative, name))] = source
             end
         end
-        libraries["sources/nupp.lua"] = join(root, "nupp.lua")
+        for _, name in ipairs({"nupp.lua", "package.nupp"}) do
+            libraries["sources/" .. name] = join(root, name)
+        end
         if windows then
             -- Children run this copy with the explicit bundle arguments. The
             -- top-level .exe takes its bundle from the package selector.

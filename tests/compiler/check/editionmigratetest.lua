@@ -346,6 +346,53 @@ function M.thePackageMigratedAgainChangesNothing()
     remove(dir)
 end
 
+-- A package whose `tests/groups.lua` is `groups`, planned and written.
+local function groupsMigrated(groups, manifest)
+    local dir = tempProject({
+        ["nupp.lua"] = manifest or "return {\n    include = {\"src\"},\n}\n",
+        ["src/main.nupp"] = "return 1\n",
+        ["tests/groups.lua"] = groups,
+    })
+    local plan, why = migrate.planPackage(dir)
+    testAssert.eq(why, nil, "the package plans")
+    testAssert.eq(migrate.write(plan), nil, "it is written")
+    local moved, kept = fs.readFile(dir .. "/tests/groups.nupp"), fs.readFile(dir .. "/tests/groups.lua")
+    remove(dir)
+
+    return plan, moved, kept
+end
+
+function M.testGroupsThatCheckAsNuppAreRenamed()
+    local groups = "-- What runs together.\nlocal groups = {fast = {\"onetest\", \"two*test\"}}\nreturn groups\n"
+    local plan, moved, kept = groupsMigrated(groups)
+    testAssert.eq(moved, groups, "the text is the same under the new name")
+    testAssert.eq(kept, nil, "and the old name is gone")
+    testAssert.eq(rules(plan.flagged), "", "nothing is flagged")
+    local _, late = groupsMigrated(groups, "return {\n    edition = 2,\n    include = {\"src\"},\n}\n")
+    testAssert.eq(late, groups, "in a package that is edition 2 already too")
+end
+
+function M.testGroupsThatAreNotNuppStayAndAreFlagged()
+    local groups = "local groups = {}\ngroups.fast = names()\nreturn groups\n"
+    local plan, moved, kept = groupsMigrated(groups)
+    testAssert.eq(moved, nil, "the file is not renamed")
+    testAssert.eq(kept, groups, "and is left as it was")
+    testAssert.eq(plan.flagged[1].rule, "groups", "what is in the way is flagged")
+    testAssert.eq(plan.flagged[1].line, 2, "where the unknown name is")
+    contains(plan.flagged[1].filename, "groups.lua", "in the file that is there")
+    local notes = ""
+    for _, flag in ipairs(plan.flagged) do
+        notes = notes .. table.concat(flag.notes, "\n") .. "\n"
+    end
+    contains(notes, "reported as NUPP2105", "with the check's code")
+    local broken = groupsMigrated("return {fast = {\"onetest\"\n")
+    testAssert.eq(#flaggedOnly(broken, "groups") > 0, true, "and so is a file that does not parse")
+    local counted = "local names: {string} = {\"onetest\"}\nreturn {fast = {names[1]}}\n"
+    local plan2, other = groupsMigrated(counted)
+    testAssert.eq(other, nil, "groups edition 2 would read differently stay")
+    testAssert.eq(rules(plan2.flagged), "groups@2", "with the position that changes")
+end
+
 function M.theManifestTakesTheEditionKeyWhereverItCan()
     testAssert.eq(
         migrate.manifestWithEdition("return { edition = 1 }\n"),

@@ -354,7 +354,7 @@ graph TD
     - A `package.nupp` without `edition` is edition 2, and a `nupp.lua` without
       it is edition 1.
     - `nupp init` writes `package.nupp`.
-  - [ ] `edition-manifest-generated` Generate `nupp.lua` for the pinned seed
+  - [x] `edition-manifest-generated` Generate `nupp.lua` for the pinned seed
     - Every package in the repository has a `package.nupp`, and its `nupp.lua`
       is generated from it.
     - A CI check fails when a generated `nupp.lua` differs from what its
