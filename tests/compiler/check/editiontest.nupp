@@ -141,6 +141,7 @@ function M.aConstantIsHeldToTheTypeItMeetsExactly(): nil
         "local mask: u32 = 0xFFFFFFFF",
         "local ratio: f32 = 0.5",
         "local count = 9223372036854775807",
+        "local wide = 0xffffffffffffffffULL",
     }
     for _, line in ipairs(fits) do
         testAssert.eq(#withCode(line .. "\nreturn 0\n", 2, "NUPP2155"), 0, line)
@@ -151,6 +152,7 @@ function M.aConstantIsHeldToTheTypeItMeetsExactly(): nil
         {"local positive: u32 = -1", "the constant -1 does not fit u32"},
         {"local wide: u64 = 18446744073709551616", "the constant 18446744073709551616 does not fit u64"},
         {"local count = 9223372036854775808", "the constant 9223372036854775808 does not fit i64"},
+        {"local wide = 0x10000000000000000ULL", "the constant 0x10000000000000000ULL does not fit u64"},
         {"local mask: u32 = 0x100000000", "the constant 0x100000000 does not fit u32"},
         {"local huge = 1e400", "the constant 1e400 does not fit f64"},
     }

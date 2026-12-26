@@ -13,6 +13,7 @@ everywhere and rejected afterwards.
 ]]
 module nupp.tools.cli.lsp
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local json = require("serde.json")
 local fs = require("nupp.compiler.fs")
 local cliModule = require("io.cli")
@@ -1125,8 +1126,8 @@ local function typedOperation(name: string, self: any, positional: {string}): in
     -- The operations answer about the project, so a manifest that exists and cannot be
     -- used stops them the way it stops a check, rather than answering as though the
     -- project had none.
-    local manifestPath = fs.join(opts.root, "nupp.lua")
-    if fs.exists(manifestPath) then
+    local manifestPath = packagemanifest.located(opts.root)
+    if manifestPath ~= nil then
         local loaded, loadErr = require("nupp.tools.build.manifest").load(opts.root)
         if not loaded then
             return fail(

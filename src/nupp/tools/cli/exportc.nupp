@@ -5,6 +5,7 @@ module nupp.tools.cli.exportc
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local usageError = require("nupp.tools.cli.error").forCommand("export-c")
 local cliModule = require("io.cli")
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local report = require("nupp.tools.cli.report")
 
 local REPORT_SCHEMA = {
@@ -62,9 +63,11 @@ local function run(options: any): integer
     -- reader was promised, with the reason coded, and otherwise as a line of text.
     local function refuse(code: string, message: string): integer
         if options.format == "json" then
-            return report.failure(REPORT_SCHEMA, {report.runDiagnostic(code, message, nil, "nupp.lua")}, {
-                declarations = selections
-            })
+            return report.failure(
+                REPORT_SCHEMA,
+                {report.runDiagnostic(code, message, nil, packagemanifest.named("."))},
+                {declarations = selections}
+            )
         end
         io.stderr:write(require("nupp.tools.cli.error").message(message) .. "\n")
 

@@ -1278,4 +1278,50 @@ function M.roundTripsGenericFunctionEqualities(): nil
     assert(interfacehash.typeText(changed) ~= interfacehash.typeText(original))
 end
 
+-- `types.func` reads an empty part and a missing one as one type. The image says
+-- which it was given, so whichever a process made first must not show: a compiler
+-- built by four workers and one built by seven would name its modules differently.
+function M.anEmptyFunctionPartIsNoPart(): nil
+    local parts = {
+        "typeParams",
+        "typeBounds",
+        "borrowsParams",
+        "packParams",
+        "constParams",
+        "paramKinds",
+        "preservesResults",
+        "explicitPreserves",
+        "partitionResults",
+        "equalities",
+    }
+    for index, part in ipairs(parts) do
+        -- A parameter name of its own, so no other test made the type first.
+        local plain = T.func(
+            {T.string},
+            {T.string},
+            false,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            nil,
+            {"empty" .. index}
+        )
+        local fresh = T.funcWith(plain, {paramNames = {"part" .. index}, [part] = {}})
+        testAssert.eq(fresh[part], nil, part)
+        testAssert.eq(T.funcWith(fresh, {[part] = false}), fresh, part .. " cleared")
+    end
+end
+
 return M

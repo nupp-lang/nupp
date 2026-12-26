@@ -407,6 +407,10 @@ encoding that [`snapshot-typed-encoding`](../runtime/snapshot-policies.md#tasks)
 uses for saves. Whichever of the two lands first builds the encoder and
 decoder, and the other uses them. The encoding keeps identity, so a table
 reached by two paths stays one object and a cycle is written once.
+`src/nupp/core/bytecode/frozen.nupp` is the encoder and decoder: a graph of
+scalars, tables and sets as bytes, read back frozen. `interp-frozen-encoding`
+still has to write a program's comptime results with it into its image, and
+records join it with their type ids.
 
 ### Comptime
 
