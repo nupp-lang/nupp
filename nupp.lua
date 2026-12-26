@@ -712,6 +712,7 @@ local RESOURCES = {
     {source = "src/nupp/runtime/poolcalls.nupp", output = "nupp/compiler/nupp/runtime/poolcalls.nupp"},
     {source = "src/nupp/runtime/processcalls.nupp", output = "nupp/compiler/nupp/runtime/processcalls.nupp"},
     {source = "src/nupp/runtime/scalarcalls.nupp", output = "nupp/compiler/nupp/runtime/scalarcalls.nupp"},
+    {source = "src/nupp/runtime/stitchcalls.nupp", output = "nupp/compiler/nupp/runtime/stitchcalls.nupp"},
     {source = "src/nupp/runtime/storagecalls.nupp", output = "nupp/compiler/nupp/runtime/storagecalls.nupp"},
     {source = "src/nupp/runtime/taskcalls.nupp", output = "nupp/compiler/nupp/runtime/taskcalls.nupp"},
     {source = "src/nupp/runtime/timecalls.nupp", output = "nupp/compiler/nupp/runtime/timecalls.nupp"},
