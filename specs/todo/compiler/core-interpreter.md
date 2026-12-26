@@ -267,8 +267,9 @@ and raw slots past them hold nothing a function may read.
 **The callee.** A function's `FunctionInfo` is row `id` of the catalog's
 `infos`, with no lookup by name. A row's address may be kept as a constant: a
 load that outgrows the array copies it and leaves the earlier mapping in
-place. A reload answers calls of a function by another through the catalog's
-`targets`, so a caller that keeps an address checks its function's target too.
+place. A reload gives a function a new body under another id
+(`guestreload.body`), so a call reads the body's id first, and a caller that
+keeps an address drops it when the program reloads.
 
 **Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names,
 `RET.0` returns nothing, and `RET.N` returns several: `a`, `b`, `c` and the low
