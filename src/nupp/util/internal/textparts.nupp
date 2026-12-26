@@ -1,0 +1,221 @@
+--[[
+Cuts names and paths at a one-byte separator, and asks the two questions about
+a whole word that come up most. These run once per name or token, where a
+compiled pattern costs several times what a byte loop does.
+]]
+module nupp.util.internal.textparts
+
+const UNDERSCORE = 0x5f
+
+local function isdigit(byte: integer): boolean
+    return byte >= 0x30 and byte <= 0x39
+end
+
+local function isletter(byte: integer): boolean
+    local lower = byte | 0x20
+
+    return lower >= 0x61 and lower <= 0x7a or byte == UNDERSCORE
+end
+
+--- Finds the last separator in a text, or nil.
+local function lastat(text: string, separator: string): integer?
+    local wanted = separator:byte()
+    for at = #text, 1, -1 do
+        if text:byte(at) == wanted then
+            return at
+        end
+    end
+
+    return nil
+end
+
+--- Answers the text before the first separator, or all of it when there is none.
+---
+--- @param text the text to cut
+--- @param separator one byte
+--- @return the piece, or nil when the text is empty or starts with the separator
+--- @export
+export function first(text: string, separator: string): string?
+    local at = text:index(separator)
+    if at == 1 or text == "" then
+        return nil
+    end
+
+    return at and text:sub(1, at - 1) or text
+end
+
+--- Answers the text after the last separator, or all of it when there is none.
+---
+--- @param text the text to cut
+--- @param separator one byte
+--- @return the piece, or nil when the text is empty or ends with the separator
+--- @export
+export function last(text: string, separator: string): string?
+    local at = lastat(text, separator) or 0
+    if at == #text then
+        return nil
+    end
+
+    return at == 0 and text or text:sub(at + 1)
+end
+
+--- Answers the text before the last separator.
+---
+--- @param text the text to cut
+--- @param separator one byte
+--- @return the text, which may be empty, or nil when no text follows a separator
+--- @export
+export function parent(text: string, separator: string): string?
+    local at = lastat(text, separator)
+    if not at or at == #text then
+        return nil
+    end
+
+    return text:sub(1, at - 1)
+end
+
+--- Splits a text at a separator and leaves out the empty pieces.
+---
+--- @param text the text to split
+--- @param separator one byte
+--- @return the pieces, in order
+--- @export
+export function pieces(text: string, separator: string): {string}
+    local wanted = separator:byte()
+    local found: {string} = {}
+    local start = 1
+    for at = 1, #text + 1 do
+        if at > #text or text:byte(at) == wanted then
+            if at > start then
+                found[#found + 1] = text:sub(start, at - 1)
+            end
+            start = at + 1
+        end
+    end
+
+    return found
+end
+
+--- Reports whether a text is written as a name: letters, digits and
+--- underscores, starting with no digit. Keywords count as names here.
+---
+--- @param text the text to look at
+--- @return whether it is a name
+--- @export
+export function isname(text: string): boolean
+    if text == "" or isdigit(text:byte() as integer) then
+        return false
+    end
+    for at = 1, #text do
+        local byte = text:byte(at) as integer
+        if not isletter(byte) and not isdigit(byte) then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- Reports whether a text is one or more decimal digits and nothing else.
+---
+--- @param text the text to look at
+--- @return whether it is all digits
+--- @export
+export function isdigits(text: string): boolean
+    for at = 1, #text do
+        if not isdigit(text:byte(at) as integer) then
+            return false
+        end
+    end
+
+    return text ~= ""
+end
+
+--- Answers the name a dotted path adds to its owner: `log` for `debug.log`
+--- under `debug`.
+---
+--- @param path the dotted path
+--- @param owner what must come before the last dot
+--- @return the name, or nil when the path is not one name below the owner
+--- @export
+export function memberof(path: string, owner: string): string?
+    if #path <= #owner + 1 or path:byte(#owner + 1) ~= 0x2e or not path:startswith(owner) then
+        return nil
+    end
+    for at = #owner + 2, #path do
+        local byte = path:byte(at) as integer
+        if not isletter(byte) and not isdigit(byte) then
+            return nil
+        end
+    end
+
+    return path:sub(#owner + 2)
+end
+
+--- Answers the name a text starts with.
+---
+--- @param text the text to read
+--- @return the name, or "" when the text starts with none
+--- @export
+export function leadingname(text: string): string
+    local stop = 0
+    while stop < #text do
+        local byte = text:byte(stop + 1) as integer
+        if not isletter(byte) and (stop == 0 or not isdigit(byte)) then
+            break
+        end
+        stop += 1
+    end
+
+    return text:sub(1, stop)
+end
+
+--- Drops the zeros a text starts with.
+---
+--- @param text the text to trim
+--- @return the text after its leading zeros
+--- @export
+export function trimzeros(text: string): string
+    local start = 1
+    while text:byte(start) == 0x30 do
+        start += 1
+    end
+
+    return start == 1 and text or text:sub(start)
+end
+
+--- Reports whether a path starts with a Windows drive and a slash, as `C:/`.
+---
+--- @param path the path to look at
+--- @return whether it does
+--- @export
+export function hasdrive(path: string): boolean
+    if path:byte(2) ~= 0x3a or path:byte(3) ~= 0x2f then
+        return false
+    end
+    local letter = path:byte() as integer
+
+    return letter ~= UNDERSCORE and isletter(letter)
+end
+
+--- Writes a path with single forward slashes and no `.` steps between them. A
+--- slash at the end stays.
+---
+--- @param path the path to rewrite
+--- @return the path
+--- @export
+export function slashes(path: string): string
+    local found = path
+    if found:has("\\") then
+        found = (found:replace("\\", "/"))
+    end
+    while found:has("//") do
+        found = (found:replace("//", "/"))
+    end
+    found = (found:cutprefix("./"))
+    if found:has("/./") then
+        found = (found:replace("/./", "/"))
+    end
+
+    return found
+end
