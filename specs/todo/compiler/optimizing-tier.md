@@ -320,6 +320,24 @@ background worker compiles each request, and the bridge publishes the code.
 A loop past its threshold enters tier 2 at its header by on-stack
 replacement, reading the canonical frame it was running in.
 
+Tier 2 code is published where tier 1's is, so nothing else has to learn of it. A
+function's word in the stitcher's table (`runtime/core/stitching.nupp`) names the
+newest code it has, and each piece's `older` names the one before.
+
+- **Entries.** The code's header gives an offset for each instruction it can be
+  entered at: the first one, each loop header, and each instruction that waits on a
+  call or a poll. The dispatch handlers that find tier 1 code find this the same
+  way, so entering at a loop header needs no path of its own.
+- **Falling back.** Where the newest code has no entry at an instruction, the
+  runtime takes the entry of the code before it, and interprets when none has one.
+- **A failed guard.** Its exit says so. The runtime then passes over the code it
+  left for that one instruction, since entering it there would fail the same guard
+  again.
+- **Leaving.** Code fills the exit record its caller passed, as stitched code does.
+  A record at a fixed address would be shared by every thread.
+- **Replacing.** Recompiled code goes in front, and the code it replaces stays
+  mapped for the frames in it, as a function stitched again does today.
+
 ### Ahead-of-time code
 
 A release build runs tier 2 with types as the only facts, so its code has no
