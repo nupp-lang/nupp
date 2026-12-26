@@ -127,6 +127,18 @@ function M.modulesShareAVersion(): nil
     test.eq(callsOf(code, found["sums:total[T=int64]"]), 2, "and both call it")
 end
 
+function M.aGenericExportedAgainKeepsItsVersion(): nil
+    local code = derived({"sums", "facade", "app"}, {
+        sums = "module sums\nexport function double<T is number>(value: T): T\n    return value + value\nend\n",
+        facade = "module facade\nconst sums = require(\"sums\")\nexport const twice = sums.double\n",
+        app = "module app\nconst facade = require(\"facade\")\nconst sums = require(\"sums\")\n"
+        .. "for index = 1, 2 do\n    print(facade.twice(index), sums.double(index))\nend\n",
+    })
+    local found, count = versionsOf(code)
+    test.eq(count, 1, "either name asks for the one version")
+    test.eq(callsOf(code, found["sums:double[T=int64]"]), 2)
+end
+
 function M.callsThatGainNothingRunTheOrdinaryBody(): nil
     local _, moving = versionsOf(
         derived({"app"}, {

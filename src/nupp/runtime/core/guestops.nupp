@@ -682,23 +682,10 @@ export function prepare(
     return child
 end
 
--- Whether function `target` is a version of the generic that `resolved` is one more
--- than.
-local function versionOf(c: voidptr, target: uint64, resolved: uint64): boolean
-    local fn = native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records")),
-        native.index(target * native.sizeOf<catalog.Function>())
-    )
-
-    return native.load64(fn, native.fieldOffset<catalog.Function>("kind")) == catalog.VERSION
-        and native.load64(fn, native.fieldOffset<catalog.Function>("parentPlusOne")) == resolved
-end
-
--- The unpublished child of the typed call at `pc`, whose callee, `callee`, is
--- a closure of function `target`, of a reload of it, or of the generic function it is a
--- version of. Admission has held the
--- call to the function's typed signature, and a reload keeps it
--- (guestreload.sameConvention), so no argument is checked here. Answers 0 on
+-- The unpublished child of the typed call at `pc`, whose callee, `callee`, is a closure
+-- of function `target`, of a reload of it, or of the generic function it is a version
+-- of. Admission has held the call to the function's typed signature, and a reload keeps
+-- it (guestreload.sameConvention), so no argument is checked here. Answers 0 on
 -- refusal: any other callee, or no room for the frame.
 export function prepareTyped(ctx: voidptr, frame: voidptr, pc: voidptr, callee: uint64, target: uint64): uint64
     local c = native.loadPointer(ctx, context.CATALOG)
@@ -707,7 +694,7 @@ export function prepareTyped(ctx: voidptr, frame: voidptr, pc: voidptr, callee: 
         or target >= native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
         or resolved ~= target + 1ULL
         and reload.identity(c, resolved - 1ULL) ~= reload.identity(c, target)
-        and not versionOf(c, target, resolved)
+        and not catalog.versionOf(c, target, resolved)
     then
         return 0ULL
     end

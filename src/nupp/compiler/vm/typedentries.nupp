@@ -132,13 +132,7 @@ export function called(
     versions: {[integer]: genericversions.Version}?
 ): (Entry?, integer?)
     local contract = catalog.contracts[term.contract + 1]
-    if term.spread
-        or term.open
-        or term.results and #term.results ~= 1
-        or contract.protected
-        or contract.handled
-        or contract.target == catalog.schema.absent
-    then
+    if term.spread or term.open or term.results and #term.results ~= 1 or contract.protected or contract.handled then
         return nil, nil
     end
     local version = versions ~= nil and versions[term.contract] or nil
@@ -147,6 +141,9 @@ export function called(
         if entry ~= nil then
             return entry, version.id
         end
+    end
+    if contract.target == catalog.schema.absent then
+        return nil, nil
     end
     local entry = fitting(entries[contract.target as integer], class, term)
 

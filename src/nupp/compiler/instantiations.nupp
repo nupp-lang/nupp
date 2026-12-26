@@ -423,12 +423,100 @@ local function positionIn(list: {any}?, node: any): integer
     return 0
 end
 
+-- `stat` without the annotations written before it.
+local function annotated(stat: any): any
+    while stat ~= nil and (stat.kind == "pragmaStmt" or stat.kind == "annotationApply") do
+        stat = stat.stat
+    end
+
+    return stat
+end
+
+-- What a checked name or path reads of another module: the module and the member.
+local type Selected = {
+    @readonly module: string,
+    @readonly member: string
+}
+
+--- The functions a build's modules export: by module name and member, the function's
+--- declaration, or what the member is another name for.
+export record Exports
+    functions: {[string]: {[string]: any}}
+    forwarded: {[string]: {[string]: Selected}}
+end
+
+-- What `node`, a name or a path, reads of another module, or nil.
+local function selected(node: any): Selected?
+    while node ~= nil and node.kind == "paren" do
+        node = node.expr
+    end
+    if node == nil then
+        return nil
+    end
+    local definition = node.token ~= nil and node.token.definition or nil
+
+    return node.exactCallExport or definition ~= nil and definition.exactCallExport or nil
+end
+
+--- An empty table of exports, which `addExports` fills a module at a time.
+export function newExports(): Exports
+    return Exports(functions = {}, forwarded = {})
+end
+
+--- Adds what module `name`, whose checked tree is `root`, exports to `held`. Only an
+--- `export` counts: a function stored in a table the module returns can be replaced.
+export function addExports(held: Exports, name: string, root: any): nil
+    local functions: {[string]: any} = {}
+    local forwarded: {[string]: Selected} = {}
+    held.functions[name], held.forwarded[name] = functions, forwarded
+    for _, block in ipairs(root.blocks or {}) do
+        for _, item in ipairs(block.stats or {}) do
+            local exported = annotated(item)
+            local stat = exported ~= nil and exported.kind == "exportStmt" and annotated(exported.stat) or nil
+            if stat ~= nil and stat.kind == "localFuncStmt" then
+                functions[cst.functionName(stat) or "?"] = stat
+            elseif stat ~= nil and stat.kind == "localStmt" and stat.isConst then
+                for index, token in ipairs(stat.names) do
+                    local source = selected((stat.exprs or {})[index])
+                    if source ~= nil then
+                        forwarded[token.text] = source
+                    end
+                end
+            end
+        end
+    end
+end
+
+--- The declaration of the function another module exports that `call` calls, through
+--- any names other modules export it again under, or nil when the call's callee is not
+--- one.
+export function exportedCallee(held: Exports, call: any): any
+    if call.kind ~= "call" or call.unstableCall then
+        return nil
+    end
+    local at = selected(call.obj)
+    local seen: {[string]: boolean} = {}
+    while at ~= nil do
+        local module, member = at.module, at.member
+        local functions = held.functions[module]
+        local key = module .. "\0" .. member
+        if functions == nil or seen[key] then
+            return nil
+        elseif functions[member] ~= nil then
+            return functions[member]
+        end
+        seen[key] = true
+        at = (held.forwarded[module] or {})[member]
+    end
+
+    return nil
+end
+
 -- The questions the plan asks while it decides, kept for the build.
 local record State
     generics: {[any]: Generic}
 
-    --- The generics modules export, by module name and then member.
-    exports: {[string]: {[string]: Generic}}
+    exports: Exports
 
     deciding: {[Generic]: boolean}
     queries: {[Generic]: any}
@@ -446,15 +534,9 @@ local function calleeOf(state: State, call: any, queries: any): Generic?
     if own ~= nil then
         return own
     end
-    local callee = call.kind == "call" and call.obj or nil
-    if callee == nil or call.unstableCall then
-        return nil
-    end
-    local definition = callee.token ~= nil and callee.token.definition or nil
-    local exact = callee.exactCallExport or definition ~= nil and definition.exactCallExport or nil
-    local members = exact ~= nil and state.exports[exact.module] or nil
+    local node = exportedCallee(state.exports, call)
 
-    return members ~= nil and members[exact.member] or nil
+    return node ~= nil and state.generics[node] or nil
 end
 
 local depend: function(State, Generic): nil
@@ -728,45 +810,6 @@ local function openCalls(state: State, generic: Generic): {any}
     return found
 end
 
--- `stat` without the annotations written before it.
-local function annotated(stat: any): any
-    while stat ~= nil and (stat.kind == "pragmaStmt" or stat.kind == "annotationApply") do
-        stat = stat.stat
-    end
-
-    return stat
-end
-
--- The functions module tree `root` exports, by node, and the member each is.
-local function exportedFunctions(root: any): {[any]: string}
-    local found: {[any]: string} = {}
-    local module = cst.exportedLocal(root)
-    for _, block in ipairs(root.blocks or {}) do
-        for _, item in ipairs(block.stats or {}) do
-            local stat = annotated(item)
-            local exported = stat ~= nil and stat.kind == "exportStmt"
-            if exported then
-                stat = annotated(stat.stat)
-            end
-            if stat ~= nil and (stat.kind == "localFuncStmt" or stat.kind == "funcStmt") then
-                local name = stat.name
-                -- `function m.f`, where the module returns `m`.
-                local attached = stat.kind == "funcStmt"
-                    and module ~= nil
-                    and name.method == nil
-                    and #name == 3
-                    and name.base ~= nil
-                    and name.base.text == module
-                if exported or attached then
-                    found[stat] = cst.functionName(stat) or "?"
-                end
-            end
-        end
-    end
-
-    return found
-end
-
 -- Every generic in module `module` the build has a body for, recorded in
 -- `state`, in the order the module holds them.
 local function collect(state: State, module: Module): nil
@@ -785,9 +828,7 @@ local function collect(state: State, module: Module): nil
     end
 
     walk(module.root)
-    local exported = exportedFunctions(module.root)
-    local members: {[string]: Generic} = {}
-    state.exports[module.name] = members
+    addExports(state.exports, module.name, module.root)
     local ordinal: {[string]: integer} = {}
     for _, node in ipairs(functions) do
         local record = node.effectInfo
@@ -808,10 +849,6 @@ local function collect(state: State, module: Module): nil
             )
             state.generics[node] = generic
             state.queries[generic] = module.queries
-            local member = exported[node]
-            if member ~= nil then
-                members[member] = generic
-            end
         end
     end
 end
@@ -940,7 +977,7 @@ end
 --- runs, and which functions the build lowers, within code budget `budget`
 --- (`BUDGET` when nil).
 export function plan(modules: {Module}, budget: integer?): Plan
-    local state = State(generics = {}, exports = {}, deciding = {}, queries = {}, cold = {})
+    local state = State(generics = {}, exports = newExports(), deciding = {}, queries = {}, cold = {})
     for _, module in ipairs(modules) do
         collect(state, module)
     end

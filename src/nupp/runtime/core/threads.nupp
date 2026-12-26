@@ -1248,7 +1248,8 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         local wanted = wordAt(image, SAVED_RESULT_COUNT)
         local info = native.pointer(checkpointInfo(c, id))
         local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
-        if target(closure) ~= id + 1ULL
+        local held = target(closure)
+        if held ~= id + 1ULL and not catalog.versionOf(c, id, held)
             or not savedIdentity(c, image, id)
             or (index == 1ULL and closure ~= body)
             or (pc == 0ULL and (index ~= depth or not paused))

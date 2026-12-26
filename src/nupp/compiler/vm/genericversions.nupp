@@ -96,6 +96,9 @@ local record Search
     normalized: any
     keys: {[any]: string}
 
+    --- What the program's modules export.
+    exports: instantiations.Exports
+
     --- By checked owner, whether it can have versions.
     allowed: {[any]: boolean}
 
@@ -220,11 +223,22 @@ end
 -- own type parameters are the kinds `bound` names, asked for as it is found.
 local function wanted(search: Search, caller: any, block: any, bound: {[string]: string}): Version?
     local contract = search.normalized.contracts[block.term.contract + 1]
-    if contract.target == search.normalized.schema.absent or contract.protected or contract.handled then
+    if contract.protected or contract.handled then
         return nil
     end
     local call = search.sources[(caller.id as integer) + 1].blocks[block.id].term.contract.call
-    local owner = search.catalog.owners[(contract.target as integer) + 1]
+    local owner: any = nil
+    if contract.target ~= search.normalized.schema.absent then
+        owner = search.catalog.owners[(contract.target as integer) + 1]
+    else
+        -- A call of another module's function calls the value it exports, which the
+        -- checker knows and nothing can replace.
+        local node = instantiations.exportedCallee(search.exports, call)
+        owner = node ~= nil and search.catalog.byBody[node.body] or nil
+        if owner == nil then
+            return nil
+        end
+    end
     if search.cold[call] or not allows(search, owner) then
         return nil
     end
@@ -293,11 +307,15 @@ end
 --- `calls` gives it, or its checked owner. A protected or handled call answers a status
 --- before the callee's results, and any other target is not known here.
 export function calleeOf(normalized: any, owners: {any}, calls: {[integer]: Version}, contract: any): any
-    if contract.protected or contract.handled or contract.target == normalized.schema.absent then
+    if contract.protected or contract.handled then
         return nil
     end
+    local version = calls[contract.id as integer]
+    if version ~= nil or contract.target == normalized.schema.absent then
+        return version
+    end
 
-    return calls[contract.id as integer] or owners[(contract.target as integer) + 1]
+    return owners[(contract.target as integer) + 1]
 end
 
 -- Whether `version`'s body does more with unboxed values than the ordinary one: it has
@@ -335,6 +353,7 @@ export function of(compiled: any, normalized: any): Versions
         sources = compiled.graphs,
         normalized = normalized,
         keys = definitionkeys.of(catalog),
+        exports = instantiations.newExports(),
         allowed = {},
         cold = {},
         known = {},
@@ -342,7 +361,9 @@ export function of(compiled: any, normalized: any): Versions
         frequent = {}
     )
     for _, module in ipairs(catalog.modules) do
-        for call in pairs(instantiations.coldCalls(catalog.owners[(module.chunk as integer) + 1].node)) do
+        local root = catalog.owners[(module.chunk as integer) + 1].node
+        instantiations.addExports(search.exports, module.name, root)
+        for call in pairs(instantiations.coldCalls(root)) do
             search.cold[call] = true
         end
     end

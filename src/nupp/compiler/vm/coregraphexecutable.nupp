@@ -1358,14 +1358,17 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     else
                         at = emit({"CallK", contract.target, callBase, callBase, #term.args, encoded}, position)
                     end
-                    calls[
-                        #calls + 1
-                    ] = {
+                    calls[#calls + 1] = {
                         pc = at - 1,
                         resumePC = at,
                         contract = term.contract,
                         target = typedTarget or contract.target,
-                        signature = contract.signature,
+                        -- A call through a value says how it calls it, and a typed call
+                        -- what its function takes.
+                        signature = typedTarget ~= nil
+                        and versions[term.contract] ~= nil
+                        and catalog.catalog[(versions[term.contract] as genericversions.Version).generic + 1].signature
+                        or contract.signature,
                         argumentBase = callBase,
                         argumentCount = nargs,
                         resultSlot = callBase + 1,
