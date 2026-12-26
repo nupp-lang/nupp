@@ -304,6 +304,9 @@ The last phase deletes:
   walks for tables and metatables;
 - the 256th-back-edge poll counter.
 
+This phase waits on [regions](regions.md#tasks), which delete
+`bytes.allocator`. Its arenas still free their pages from a finalizer.
+
 ### Rejected alternatives
 
 - **A copying nursery.** It breaks the slot-address identity of 4.15 and the
@@ -367,6 +370,7 @@ graph TD
     collector_delete_legacy["collector-delete-legacy Delete finalizers, __mode and the remembered list (R13)"]
   end
   spec_snapshot_cards[["spec snapshot-cards"]]
+  spec_regions[["spec regions"]]
   collector_untraced_space --> collector_card_tables
   collector_card_tables --> collector_card_minor
   collector_card_minor --> collector_insertion_grey
@@ -390,6 +394,7 @@ graph TD
   collector_barrier_every_tier --> collector_allocation_fast_path
   collector_allocation_fast_path --> collector_delete_legacy
   spec_snapshot_cards --> collector_untraced_space
+  spec_regions --> collector_delete_legacy
 ```
 <!-- /task-graph -->
 
@@ -462,6 +467,7 @@ graph TD
     - Stencil and optimized code allocate from the size class's free list inline, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
 - [ ] `collector-deletions` Delete the table, metatable and finalizer collector paths (**PHASE**)
   - [ ] `collector-delete-legacy` Delete finalizers, `__mode` and the remembered list (R13)
+    - Depends on spec: `regions`
     - Every path in [Deleted](#deleted) is gone, and the corpus passes under the stress and interleaved modes.
     - Runtime contracts 4.4, 4.8a, 4.9 and 4.10 and the snapshot design's dirty tracking item 1 say what [changes to existing records](../../design/planning/rewrite-core/placement-and-collector.md#changes-to-existing-records) gives them.
     - `nupp fixpoint --runtime core` passes.

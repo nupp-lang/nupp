@@ -164,7 +164,9 @@ These are the waits between specs beyond each member spec's own:
   its game phase on snapshot-policies.
 - snapshot-policies' `snapshot-dirty-tracking` and `snapshot-delta-capture`
   wait on snapshot-cards, which marks what each store changes.
-- collector-and-barrier starts on snapshot-cards.
+- collector-and-barrier starts on snapshot-cards, and deletes the old collector
+  paths only once regions lands, because `bytes.allocator` still uses a
+  finalizer until then.
 - write-tracking, effect-bounds, error-handling and imports wait on
   core-interpreter, and on no performance gate.
 - performance-tuning waits on the tier each of its phases measures, and nothing
