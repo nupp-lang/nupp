@@ -3409,6 +3409,65 @@ export function check(
         return signature
     end
 
+    -- The name token and body of an exported function whose signature is all written,
+    -- so that nothing its body does is needed to know what a caller sees.
+    local function writtenExport(stat: any): (any, any)
+        local decl, exported = stat, false
+        while decl and (S.kind(view, decl) == "pragmaStmt" or S.kind(view, decl) == "exportStmt") do
+            exported = exported or S.kind(view, decl) == "exportStmt"
+            decl = S.field(view, decl, "stat")
+        end
+        local kind = decl and S.kind(view, decl)
+        if not exported or kind ~= "funcStmt" and kind ~= "localFuncStmt" or S.field(view, decl, "comptimeTok") then
+            return nil, nil
+        end
+        local name: any, body = S.field(view, decl, "name"), S.field(view, decl, "body")
+        if kind == "funcStmt" then
+            if not name or #name ~= 1 or S.field(view, name, "method") then
+                return nil, nil
+            end
+            name = S.field(view, name, "base")
+        end
+        if not name or not body or not S.field(view, body, "returnPack") or c.moduleFieldValues[name.text] ~= body then
+            return nil, nil
+        end
+        for _, parameter in ipairs(S.field(view, body, "params") or {}) do
+            if not S.field(view, parameter, "type") and not S.field(view, parameter, "constDomainTok") then
+                return nil, nil
+            end
+        end
+
+        return name, body
+    end
+
+    --- Checks a statement set aside until the ones after it were checked. It sees the
+    --- names bound where it is written, and none that a later statement bound.
+    ---
+    --- @param visible the root scope's bindings where the statement is written
+    --- @param check checks the statement
+    local function checkAsWritten(visible: {[string]: state.Binding}, check: function(): nil): nil
+        local vars = c.scope.vars
+        local later: {[string]: state.Binding} = {}
+        for name, bound in pairs(vars) do
+            local was = visible[name]
+            if was == nil or was.definition ~= bound.definition then
+                later[name] = bound
+            end
+        end
+        for name in pairs(later) do
+            local was = visible[name]
+            if was then
+                vars[name] = was
+            else
+                vars[name] = nil
+            end
+        end
+        check()
+        for name, bound in pairs(later) do
+            vars[name] = bound
+        end
+    end
+
     --- Checks every statement of a block, hoisting the declarations in it first so they
     --- may name one another whatever the order.
     ---
@@ -3459,6 +3518,10 @@ export function check(
             runDeclarations, runBodies = {}, {}
         end
 
+        -- An exported function's body is checked after the module's own statements,
+        -- against the signature it writes, which every caller already has.
+        local bodies: {function(): nil} = {}
+
         for i, stat in ipairs(S.items(view, stats)) do
             c.nextStat = stats[i + 1]
             local decl = stat
@@ -3476,7 +3539,33 @@ export function check(
                 end
             else
                 settleRun()
-                checkStat(stat)
+                local name, body = nil, nil
+                if c.scope == c.rootScope and not c.opts.declarationFile then
+                    name, body = writtenExport(stat)
+                end
+                if name and body then
+                    local signature = c.moduleFields[name.text] or T.any
+                    local bound = c.bindVar(name.text, signature, true, name, "function")
+                    bound.constant = true
+                    local visible: {[string]: state.Binding} = {}
+                    for each, binding in pairs(c.scope.vars) do
+                        visible[each] = binding
+                    end
+                    local following = stats[i + 1]
+                    bodies[#bodies + 1] = function(): nil
+                        checkAsWritten(visible, function(): nil
+                            c.nextStat = following
+                            -- The statement declares the name itself.
+                            local declared = c.scope.vars[name.text]
+                            if declared then
+                                declared.constant = false
+                            end
+                            checkStat(stat)
+                        end)
+                    end
+                else
+                    checkStat(stat)
+                end
             end
             if c.callMayMutate then
                 c.facts.invalidateForCall()
@@ -3484,6 +3573,13 @@ export function check(
             end
         end
         settleRun()
+        for _, checkBody in ipairs(bodies) do
+            checkBody()
+            if c.callMayMutate then
+                c.facts.invalidateForCall()
+                c.callMayMutate = false
+            end
+        end
         c.nextStat = wasNext
         if block and S.kind(view, block) == "block" and #(c.scope.automaticOwners or {}) > 0 then
             block.automaticOwners = c.scope.automaticOwners
