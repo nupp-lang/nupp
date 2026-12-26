@@ -82,7 +82,9 @@ local function loops(search: Search, id: integer, block: integer): boolean
     local known = search.looped[id] or {}
     search.looped[id] = known
     if known[block] == nil then
-        known[block] = cycles(assert(search.candidates[id]).read.g, block)
+        local read = assert(search.candidates[id]).read
+        local within = typedrecords.callAt(read, block)
+        known[block] = cycles(read.g, within)
     end
 
     return known[block] == true
@@ -161,7 +163,8 @@ local function proposeFrom(search: Search, id: integer, again: function(id: inte
     for block, callee in pairs(each.calls) do
         local target = assert(search.candidates[callee])
         local given = signatureOf(search, callee)
-        for index, value in ipairs(target.entered and each.read.g.blocks[block].term.args or {}) do
+        local _, args = typedrecords.callAt(each.read, block)
+        for index, value in ipairs(target.entered and args or {}) do
             local passed = layouts[value]
             if passed ~= nil and target.values[index] ~= nil and given.params[index] == nil then
                 given.params[index], search.signatures[callee] = passed, given

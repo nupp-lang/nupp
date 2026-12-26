@@ -331,6 +331,103 @@ return tostring(failed > 0) .. " " .. tostring(opened > 0) .. " " .. tostring(op
     )
 end
 
+-- `source` answers `expected`, and its typed functions make no record on the heap: the
+-- cleanup takes each where it is.
+local function releases(source: string, expected: string): nil
+    same(source, expected)
+    if runtimeRunsTyped() then
+        test(counted(source, "NEW.FRAME") + counted(source, "NEW.REGION") > 0, "no record is a typed object")
+        test.eq(counted(source, "NEW.GC"), 0, "a record goes on the heap")
+    end
+end
+
+function M.aCleanupTakesItsRecord(): nil
+    releases(
+        owning(
+            [[
+local function work(n: integer): integer
+    local file = File(n)
+    local other = File(n + 1)
+    if n > 4 then
+        error("late", 0)
+    end
+    return file.id * 10 + other.id
+end
+
+return tried(work, 1, 5)
+]]
+        ),
+        "true 12 [21] false late [65] "
+    )
+end
+
+function M.aLoopReleasesARecordEachPass(): nil
+    releases(
+        owning(
+            [[
+local function work(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local file = File(i % 7)
+        total = total + file.id
+        if total > 9 then
+            error("ten", 0)
+        end
+    end
+    return total
+end
+
+return tried(work, 3, 6)
+]]
+        ),
+        "true 6 [123] false ten [1234] "
+    )
+end
+
+-- The first failure is the one raised, and every owner is still destroyed.
+function M.aCleanupThatFailsLeavesTheOthersRun(): nil
+    same(
+        [[
+local log = ""
+
+local record Bad
+    id: integer
+
+    constructor(self, id: integer): affine(Bad, Bad.close)
+        self.id = id
+    end
+
+    function close(takes self): nil
+        log = log .. tostring(self.id)
+        if self.id > 1 then
+            error("close " .. tostring(self.id), 0)
+        end
+    end
+end
+
+local function work(n: integer): integer
+    local one = Bad(1)
+    local two = Bad(n)
+    local three = Bad(1)
+    if n > 2 then
+        error("work", 0)
+    end
+    return one.id + two.id + three.id
+end
+
+local out = ""
+for n = 1, 3 do
+    local ok, answer = pcall(work, n)
+    local first = tostring(answer):match("^[^\n]*")
+    out = out .. tostring(ok) .. " " .. tostring(first) .. " [" .. log .. "] "
+    log = ""
+end
+return out
+]],
+        "true 3 [111] false close 2 [121] false work [131] "
+    )
+end
+
 function M.aFunctionWithAnOwnerIsTyped(): nil
     if not runtimeRunsTyped() then
         return

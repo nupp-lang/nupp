@@ -60,10 +60,10 @@ export record Object
 end
 
 --- What one operation of a graph becomes: `new` allocates the object,
---- `store` and `load` write and read field `offset` as a `word`, and `skip`
---- emits nothing.
+--- `store` and `load` write and read field `offset` as a `word`, `release` passes it
+--- to its cleanup by a typed call, and `skip` emits nothing.
 export record Access
-    kind: "new" | "store" | "load" | "skip"
+    kind: "new" | "store" | "load" | "release" | "skip"
     object: Object
     offset: integer
     word: string
@@ -147,8 +147,8 @@ export function collect(plan: Plan): nil
 end
 
 -- The placement classes the lowering builds typed objects for. An owned one leaves its
--- body only by being returned, so it goes where its function's caller asks, and one
--- whose cleanup runs keeps its table, since that call sees it.
+-- body only by being returned, so it goes where its function's caller asks. One whose
+-- cleanup runs goes there too when that call takes it.
 const LOWERED: {[string]: boolean} = {frame = true, region = true, gc = true, owned = true}
 
 -- What a typed caller knows of the record declared as `type`: its run-time key, then
@@ -261,15 +261,75 @@ end
 
 --- What tracing an object through graph `g` reads of it: each value's block and
 --- operation, the string each string constant's value holds, the library id of
---- `setmetatable`, `immediates`, how many leading operands of each operation are not
---- values, and whether the graph lands errors.
+--- `setmetatable`, the cleanups it calls (`releasesOf`), `immediates`, how many leading
+--- operands of each operation are not values, and whether the graph lands errors.
 export record Reader
     g: any
     where: {[integer]: {integer}}
     names: {[integer]: string}
     setmetatable: integer
+    releases: {Release}
     immediates: {[string]: integer}
     lands: boolean
+end
+
+--- A `Destroy` of a graph whose cleanup is known: the block and operation index it is
+--- at, the program owner id of the function it calls and the value it gives it. A plan
+--- knows it as a call, by the ids after the blocks', which are the calls that end them.
+export record Release
+    block: integer
+    at: integer
+    cleaner: integer
+    value: integer
+end
+
+-- The releases of graph `g`, in order.
+local function releasesOf(g: any): {Release}
+    local out: {Release} = {}
+    local cleaners = constructionsites.cleanupsOf(g)
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local cleaner = op == "Destroy" and cleaners[block.args[at][1]] or nil
+            if cleaner ~= nil then
+                out[
+                    #out + 1
+                ] = Release(block = block.id, at = at, cleaner = cleaner as integer, value = block.args[at][2])
+            end
+        end
+    end
+
+    return out
+end
+
+--- The block call `call` is in and the values it passes.
+export function callAt(read: Reader, call: integer): (integer, {integer})
+    local release = read.releases[call - #read.g.blocks]
+    if release ~= nil then
+        return release.block, {release.value}
+    end
+
+    return call, read.g.blocks[call].term.args
+end
+
+--- The function the release at operation `at` of block `block` calls.
+export function cleanerAt(read: Reader, block: integer, at: integer): integer
+    for _, release in ipairs(read.releases) do
+        if release.block == block and release.at == at then
+            return release.cleaner
+        end
+    end
+    error("no release there", 0)
+end
+
+-- The call the operation at `at` of block `block` is a release by, if it is one.
+local function releaseAt(read: Reader, block: integer, at: integer): integer?
+    for index, release in ipairs(read.releases) do
+        if release.block == block and release.at == at then
+            return #read.g.blocks + index
+        end
+    end
+
+    return nil
 end
 
 --- Reads graph `g` for tracing.
@@ -296,6 +356,7 @@ export function reader(g: any, immediates: {[string]: integer}, lands: boolean):
         where = where,
         names = names,
         setmetatable = corelibrary.id("SETMETATABLE"),
+        releases = releasesOf(g),
         immediates = immediates,
         lands = lands
     )
@@ -419,6 +480,12 @@ local function trace(read: Reader, object: Object, held: {[integer]: boolean}, b
                     end
                     access = Access(kind = "skip", object = object, offset = 0, word = "")
                     skipped[each.dst[index] or 0] = true
+                elseif op == "Destroy" and not held[args[1]] then
+                    local call = releaseAt(read, each.id, index)
+                    if call ~= nil and uses.lends(call as integer, 1, object) then
+                        access = Access(kind = "release", object = object, offset = 0, word = "")
+                        traced.lent = true
+                    end
                 end
                 if access == nil then
                     return nil
@@ -492,6 +559,8 @@ local function finishes(
             elseif op == "SetIdx" and held[args[1]] then
                 done = done | (bits[read.names[args[2]] or ""] or 0)
             elseif op == "GetIdx" and held[args[1]] and done & (bits[read.names[args[2]] or ""] or 0) == 0 then
+                return false
+            elseif op == "Destroy" and held[args[2]] and done ~= all then
                 return false
             end
         end
@@ -585,8 +654,11 @@ end
 
 --- The value that holds the one result of the call that ends block `block` of `g`,
 --- and the edge it lands on; nil for a block that ends otherwise or whose call
---- answers another count.
+--- answers another count, and for a release.
 export function answerOf(g: any, block: integer): (integer?, any?)
+    if block > #g.blocks then
+        return nil, nil
+    end
     local term = g.blocks[block].term
     local count: integer = term.results and #term.results or term.result ~= nil and 1 or 0
     if term.kind ~= "invoke" or term.open or term.spread or count ~= 1 then
@@ -706,7 +778,7 @@ end
 local function offered(read: Reader, block: integer, callee: Signature, objects: Objects): (Offer, boolean)
     local offer = Offer(result = objects.answers[block] ~= nil, params = {})
     local all = callee.result == nil or offer.result
-    local args = read.g.blocks[block].term.args
+    local _, args = callAt(read, block)
     for index in pairs(callee.params) do
         offer.params[index] = objects.held[args[index]] ~= nil
         all = all and offer.params[index] == true

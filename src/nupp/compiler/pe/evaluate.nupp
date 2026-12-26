@@ -4661,7 +4661,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
-    ev.constructions, ev.words = {}, {}
+    ev.constructions, ev.words, ev.cleaners = {}, {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(_: any): string
@@ -4791,6 +4791,24 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     local constructions = ev.constructions
     constructionsites.record(g, function(): {[integer]: constructionsites.Construction}
         return madeBy(p, constructions, finalIds)
+    end)
+    local cleaners = ev.cleaners
+    constructionsites.recordCleanups(g, function(): {[integer]: integer}
+        local found: {[integer]: integer} = {}
+        local disputed: {[integer]: boolean} = {}
+        for value, cleaner in pairs(cleaners as {[integer]: integer}) do
+            for _, id in ipairs(finalIds(value)) do
+                disputed[id] = disputed[id] or found[id] ~= nil and found[id] ~= cleaner
+                found[id] = cleaner
+            end
+        end
+        for id, differs in pairs(disputed) do
+            if differs then
+                found[id] = nil
+            end
+        end
+
+        return found
     end)
 
     return g

@@ -176,6 +176,51 @@ return read(5)
     )
 end
 
+-- A result built from a record the call was lent is a second object above it: writing
+-- either leaves the other, and a variable may take the result of a call it was lent to.
+function M.aResultBuiltFromALentRecordIsItsOwn(): nil
+    answers(
+        [[
+local function moved(pair: Pair, by: integer): Pair
+    return Pair(left = pair.left + by, right = pair.right)
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    local next = moved(pair, 3)
+    pair.left = 0
+    return sum(next) * 1000 + sum(pair)
+end
+
+return read(5)
+]],
+        "1 1 1",
+        82002
+    )
+    same(
+        lending(
+            [[
+local function moved(pair: Pair, by: integer): Pair
+    return Pair(left = pair.right + by, right = pair.left)
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    pair = moved(pair, 1)
+    pair = moved(pair, 1)
+    for i = 1, 100 do
+        pair = moved(pair, 0)
+    end
+    return sum(pair)
+end
+
+return read(5)
+]]
+        ),
+        63
+    )
+end
+
 function M.aRecordLentInALoopNeedsOnePassOfStorage(): nil
     answers(
         [[

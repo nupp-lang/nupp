@@ -1232,6 +1232,35 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
+    -- Passes the object `args` ends with to its cleanup, function `cleaner`, by a typed
+    -- call in place of the `Destroy` that would pass a table. An error in it lands
+    -- after it, as one in a `Destroy` does.
+    local function releaseObject(cleaner: integer, args: {integer}, position: integer, looped: boolean?): nil
+        emit({"Move", callBase, physical(args[1])}, position)
+        emit({"Move", callBase + 1, physical(args[2])}, position)
+        local at = emit(
+            {"CALLT", callBase, intRoom > 0 and intCall or 0, floatRoom > 0 and floatCall or 0, 0, cleaner},
+            position
+        )
+        calls[
+            #calls + 1
+        ] = {
+            pc = at - 1,
+            resumePC = at,
+            contract = extents.RELEASE,
+            target = cleaner,
+            signature = catalog.catalog[cleaner + 1].signature,
+            argumentBase = callBase,
+            argumentCount = 1,
+            resultSlot = callBase + 1,
+            wanted = 1,
+            spread = false,
+            discarded = true,
+            inLoop = looped == true
+        }
+        emit({"Nil", callBase + 1}, position)
+    end
+
     -- Emits the graph's blocks as `typedPlan` has them. `returning` when it is the
     -- body typed calls enter with objects.
     local function emitBody(returning: boolean): nil
@@ -1252,7 +1281,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 end
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
                 local access = typedObjects and typedObjects[at] or nil
-                if access ~= nil then
+                if access ~= nil and access.kind == "release" then
+                    releaseObject(typedrecords.cleanerAt(typing.read, block.id, at), args, position, inLoop[block.id])
+                    continue
+                elseif access ~= nil then
                     objectAccess(access, args, dst, position)
                     continue
                 end

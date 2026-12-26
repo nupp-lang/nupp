@@ -159,6 +159,12 @@ export function place(normalized: any, typings: {any}, entries: {[integer]: Entr
                     calls[block.id] = normalized.contracts[block.term.contract + 1].target
                 end
             end
+            for index, release in ipairs((typing.read as typedrecords.Reader).releases) do
+                local cleanup = entries[release.cleaner]
+                if cleanup ~= nil and #cleanup.params == 1 and cleanup.params[1] == "v" and cleanup.result == "v" then
+                    calls[#g.blocks + index] = release.cleaner
+                end
+            end
         end
         local entry = entries[g.programOwner as integer]
         candidates[
