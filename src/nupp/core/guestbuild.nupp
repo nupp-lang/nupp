@@ -3195,7 +3195,7 @@ export function projectGuest(
     }
 end
 
--- A guest build in the shape guestshim takes: the program executable, the
+-- A guest build in the shape a guest entry takes: the program executable, the
 -- runtime's selected code by qualified name, and the scopes whose layouts
 -- the shim and artifact writer read.
 export function guest(

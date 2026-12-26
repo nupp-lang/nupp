@@ -11,7 +11,7 @@
 local fs = require("nupp.compiler.fs")
 local sharedcache = require("nupp.core.sharedcache")
 local guestbuild = require("nupp.core.guestbuild")
-local shim = require("nupp.core.guestshim")
+local shim = require("nupp.compiler.backend.arm64.guestentry")
 local writer = require("nupp.core.guestartifact")
 local transport = require("nupp.core.transportbundle")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -185,7 +185,7 @@ local function derived()
 end
 
 -- How far below the context's arena base `code` and what it calls spill, as
--- the link measures a call chain (nupp.core.link), or nil for a chain that
+-- the link measures a call chain (nupp.compiler.backend.arm64.runtimelink), or nil for a chain that
 -- calls a function the link does not hold.
 local function height(code, functions, seen)
     if seen[code] ~= nil then
