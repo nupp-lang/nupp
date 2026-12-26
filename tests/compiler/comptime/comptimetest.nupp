@@ -1460,7 +1460,7 @@ const value = comptime do
     local shared = {1}
     return {shared, shared, {1}}
 end
-return rawequal(value[1], value[2]), rawequal(value[1], value[3]), value[2][1]
+return value[1] == value[2], value[1] == value[3], value[2][1]
 ]]
     )
     testAssert.eq(same, true, "one table by two paths")
@@ -1477,7 +1477,7 @@ const value: any = comptime do
     left.next, right.next, left.itself = right, left, left
     return left
 end
-return rawequal(value.itself, value), rawequal(value.next.next, value) and value.next.name
+return value.itself == value, value.next.next == value and value.next.name
 ]]
     )
     testAssert.eq(itself, true, "a table that holds itself")
@@ -1495,7 +1495,7 @@ local value = made()
 local stored = pcall(function(): nil
     value.list[1] = 5
 end)
-return rawequal(value, made()), table.isfrozen(value) and table.isfrozen(value.list), stored
+return value == made(), table.isfrozen(value) and table.isfrozen(value.list), stored
 ]]
     )
     testAssert.eq(once, true, "each evaluation answers the same table")
