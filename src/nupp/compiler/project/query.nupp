@@ -310,6 +310,24 @@ function Q:get(name: string, key: any): any
     return value
 end
 
+--- The value of a query, read without the running computation depending on it.
+---
+--- For a computation that records something narrower in its place, once it knows
+--- what it used. Whatever it reads this way and does not stand in for is a stale
+--- answer waiting to happen.
+---
+--- @raises any whatever the definition raised
+function Q:unrecorded(name: string, key: any): any
+    self.stack[#self.stack + 1] = Frame(deps = nil)
+    local ok, value = pcall(self.get, self, name, key)
+    self.stack[#self.stack] = nil
+    if not ok then
+        error(value, 0)
+    end
+
+    return value
+end
+
 --- Runs `fn` as a computation of its own and answers the queries it read, then what
 --- it returned. Nothing is memoized: this is for a caller that keeps what `fn`
 --- worked out somewhere else and needs to know what it depended on.

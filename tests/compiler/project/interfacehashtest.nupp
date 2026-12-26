@@ -1,0 +1,152 @@
+--[[
+What a module's digests say moved: the whole interface's, which a later process
+compares, and each declaration's, which tell a reader of one from a reader of
+another.
+]]
+local loader: any = require
+local testAssert = require("assert")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local interfacehash: any = loader("nupp.compiler.project.interfacehash")
+local T: any = loader("nupp.compiler.types")
+
+local M = {}
+
+-- Nothing is on disk here, so the session has only the text it is given.
+const ROOT = "tests/compiler/project/interfacehash.project"
+
+const POINT = "export record P\n    x: integer\n    y: string\nend\n\n"
+    .. "export function g(p: P): integer\n    return p.x\nend\n\n"
+const RAISES = "export function f(x: string): nil\n    error(x)\nend\n"
+const RETURNS = "export function f(x: string): nil\n    if x == \"\" then\n        error(x)\n    end\nend\n"
+
+local function checked(source: string): any
+    local session = incremental.new(ROOT, {memoryOnly = true, cache = false})
+    session.openDocument("m.nupp", "module m\n\n" .. source)
+    local result = session.checkFile("m.nupp")
+    testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].msg or nil)
+
+    return result
+end
+
+local function interfaceOf(source: string): string
+    local result = checked(source)
+
+    return interfacehash.moduleInterface(result.moduleType, result.exports, nil, nil, "m").hash
+end
+
+-- What moved between two spellings of one module, as "kind name part" lines.
+local function moved(before: string, after: string): string
+    local one, two = checked(before), checked(after)
+    local left = interfacehash.declarations(one.moduleType, one.exports, "m")
+    local right = interfacehash.declarations(two.moduleType, two.exports, "m")
+    local said: {string} = {}
+    for _, kind in ipairs({"values", "types", "nominals"}) do
+        for name, declaration in pairs(left[kind]) do
+            local other = right[kind][name]
+            assert(other, kind .. " " .. name .. " is gone")
+            for _, part in ipairs({"signature", "facts"}) do
+                if declaration[part] ~= other[part] then
+                    said[#said + 1] = kind .. " " .. name .. " " .. part
+                end
+            end
+        end
+    end
+    table.sort(said)
+
+    return table.concat(said, "; ")
+end
+
+function M.anInterfaceDigestSeesWhatABodyProves(): nil
+    assert(interfaceOf(RAISES) ~= interfaceOf(RETURNS), "a function that may now return is another interface")
+end
+
+function M.anInterfaceDigestSeesAPredicate(): nil
+    local body = "\n    return type(x) == \"string\"\nend\n"
+    local tests = interfaceOf("export function f(x: any): x is string" .. body)
+    local answers = interfaceOf("export function f(x: any): boolean" .. body)
+    assert(tests ~= answers, "a predicate narrows its caller and a boolean does not")
+end
+
+function M.aPrivateBodyEditMovesNothing(): nil
+    testAssert.eq(moved(POINT .. RAISES, (POINT:gsub("return p.x", "return p.x + 1")) .. RAISES), "")
+end
+
+function M.aBodyMovesItsFactsAndNoSignature(): nil
+    testAssert.eq(moved(POINT .. RAISES, POINT .. RETURNS), "values f facts")
+end
+
+function M.aLayoutEditMovesOnlyItsRecord(): nil
+    local swapped = POINT:gsub("x: integer\n    y: string", "y: string\n    x: integer")
+    testAssert.eq(moved(POINT .. RAISES, swapped .. RAISES), "nominals record:P signature")
+end
+
+function M.aParameterMovesOnlyItsFunction(): nil
+    local integers = "export function f(x: integer): nil\n    error(tostring(x))\nend\n"
+    testAssert.eq(moved(POINT .. RAISES, POINT .. integers), "values f signature")
+end
+
+-- The files checked again after `m` becomes `edited`, of a project whose modules
+-- each use one part of it.
+local function rechecked(before: string, edited: string): string
+    local session = incremental.new(ROOT, {memoryOnly = true, cache = false})
+    local texts: {
+        [string]: string
+    } = {
+        m = "module m\n\n" .. before,
+        callsf = "module callsf\n\nlocal m = require(\"m\")\n\nexport function a(): nil\n    m.f(\"x\")\nend\n",
+        readsp = "module readsp\n\nlocal m = require(\"m\")\n\n"
+        .. "export function b(p: m.P): integer\n    return m.g(p)\nend\n",
+        beyond = "module beyond\n\nlocal r = require(\"readsp\")\n\nexport const c = r.b\n",
+        whole = "module whole\n\nlocal m = require(\"m\")\n\nexport const all = m\n",
+    }
+    local names = {"m", "callsf", "readsp", "beyond", "whole"}
+    local first: {[string]: any} = {}
+    for _, name in ipairs(names) do
+        session.openDocument(ROOT .. "/" .. name .. ".nupp", texts[name])
+    end
+    for _, name in ipairs(names) do
+        first[name] = session.checkFile(ROOT .. "/" .. name .. ".nupp")
+        testAssert.eq(#first[name].diags, 0, name)
+    end
+    session.changeDocument(ROOT .. "/m.nupp", "module m\n\n" .. edited)
+    local again: {string} = {}
+    for _, name in ipairs(names) do
+        if session.checkFile(ROOT .. "/" .. name .. ".nupp") ~= first[name] then
+            again[#again + 1] = name
+        end
+    end
+
+    return table.concat(again, " ")
+end
+
+function M.anEditRechecksOnlyTheReadersOfWhatItMoved(): nil
+    const module = POINT .. (RAISES:gsub("error%(x%)", "error(x .. \"!\")"))
+    const layout = module:gsub("x: integer\n    y: string", "y: string\n    x: integer")
+    const added = module .. "\nexport function h(): nil\nend\n"
+    const widened = module:gsub("f%(x: string%)", "f(x: string, _n: integer?)")
+    const private_ = module:gsub("!", "?")
+    testAssert.eq(rechecked(module, private_), "m", "a private body")
+    testAssert.eq(rechecked(module, layout), "m readsp beyond whole", "a layout")
+    testAssert.eq(rechecked(module, added), "m whole", "an export nobody names")
+    testAssert.eq(rechecked(module, widened), "m callsf whole", "a signature")
+end
+
+function M.anInlineBodyIsPartOfItsSignature(): nil
+    const inlined = "@inline\nexport function f(x: integer): integer\n    return x + 1\nend\n"
+    testAssert.eq(moved(inlined, (inlined:gsub("x %+ 1", "x + 2"))), "values f signature")
+end
+
+function M.theFirstResultIsTheOneBorrowedIntoWhenNoneIsWritten(): nil
+    -- Two parameter names, so that interning does not answer one with the other.
+    local function spelled(name: string, result: integer?): string
+        local plain = T.func({T.string}, {T.number})
+        local t = T.funcWith(plain, {paramNames = {name}, borrowsResult = result})
+
+        return (interfacehash.typeText(t):gsub(name, "p"))
+    end
+
+    testAssert.eq(spelled("firstwritten", 1), spelled("firstunwritten", nil))
+    assert(spelled("secondwritten", 2) ~= spelled("secondunwritten", nil), "another result is another type")
+end
+
+return M

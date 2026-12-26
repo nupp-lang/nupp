@@ -2989,11 +2989,12 @@ export function check(
     -- something names it.
     local function hoistDeclarations(block)
         local hoistedNominals: {any} = {}
-        -- The locals each declaration's `is` clause will see once its statement is
-        -- reached, by name: a `local alias = require("m")` as the module it loads, any
-        -- other local as a name that is not one. Without them `alias.T` was read as a
-        -- module named `alias`, which a project file of that name answered, and the
-        -- standard library's `structure.Construction` loaded a user's `structure.nupp`.
+        -- The locals each declaration's `is` clause and each alias's value will see
+        -- once its statement is reached, by name: a `local alias = require("m")` as the
+        -- module it loads, any other local as a name that is not one. Without them
+        -- `alias.T` was read as a module named `alias`, which a project file of that
+        -- name answered, and the standard library's `structure.Construction` loaded a
+        -- user's `structure.nupp`.
         local bound: {[string]: string | false} = {}
         for _, stat in ipairs(S.field(view, block, "stats") or {}) do
             local decl = stat
@@ -3095,7 +3096,16 @@ export function check(
                 c.bindType(key, n, nil)
                 n.awaitingBody = true
             elseif k == "typeAlias" and S.field(view, decl, "name") and S.field(view, decl, "value") then
-                local waiting = {node = S.field(view, decl, "value"), tok = S.field(view, decl, "name"), decl = decl}
+                local before: {[string]: string | false} = {}
+                for name, module in pairs(bound) do
+                    before[name] = module
+                end
+                local waiting = {
+                    node = S.field(view, decl, "value"),
+                    tok = S.field(view, decl, "name"),
+                    decl = decl,
+                    bound = before
+                }
                 decl.hoistedAlias = waiting
                 local key = c.declKey(decl)
                 c.scope.pending[key] = waiting
@@ -3235,13 +3245,20 @@ export function check(
 
         for _, stat in ipairs(S.field(view, block, "stats") or {}) do
             local decl = stat
-            while decl and S.kind(view, decl) == "pragmaStmt" do
+            -- What a function's annotations promise its callers is part of the
+            -- signature published here, before the annotations themselves are checked.
+            local declaredUnsafe, declaredNoSuspend = false, false
+            while decl and (S.kind(view, decl) == "pragmaStmt" or S.kind(view, decl) == "exportStmt") do
+                local annotation = S.kind(view, decl) == "pragmaStmt" and S.field(view, decl, "name") or nil
+                declaredUnsafe = declaredUnsafe or annotation ~= nil and annotation.text == "unsafe"
+                declaredNoSuspend = declaredNoSuspend or annotation ~= nil and annotation.text == "nosuspend"
                 decl = S.field(view, decl, "stat")
             end
-            if decl and S.kind(view, decl) == "exportStmt" then
-                decl = S.field(view, decl, "stat")
-                while decl and S.kind(view, decl) == "pragmaStmt" do
-                    decl = S.field(view, decl, "stat")
+            if decl and (S.kind(view, decl) == "localFuncStmt" or S.kind(view, decl) == "funcStmt") then
+                local body = S.field(view, decl, "body")
+                if body then
+                    body.declaredUnsafe = declaredUnsafe or nil
+                    body.declaredNoSuspend = declaredNoSuspend or nil
                 end
             end
             if decl
@@ -3617,209 +3634,255 @@ export function check(
         end
     end
 
-    local optimizationDependencies = {}
-    local optimizationRoot: any = result.root
-    optimizationRoot.optimizationDependencies = optimizationDependencies
-    optimizationRoot.resolveCallableFact = function(exact, family)
-        local key = table.concat({exact.module, exact.member, family}, "\0")
-        optimizationDependencies[key] = true
-        return c.env
-            and c.env.resolveCallableFact
-            and c.env.resolveCallableFact(c.env, exact.module, exact.member, family)
-            or nil
+    -- What the file's functions do is worked out from their bodies and from what the
+    -- functions they call in other modules do, which can change while every type this
+    -- walk read stands. So it is a step of its own, run again on the same tree when
+    -- only such a fact changed: it starts each time from what the walk left.
+    local walkedDiags: {any} = {}
+    for index, diagnostic in ipairs(c.diags) do
+        walkedDiags[index] = diagnostic
     end
+    local walkedType = c.moduleType
 
-    -- Resolve only actual call edges. Each family is independently backdated by the
-    -- query graph, including an absent answer which may become available later.
-    local function importEffects(node)
-        if not node or cst.isToken(node) then
-            return
+    local function finish(): ({any}, Type?, any)
+        for index = #c.diags, 1, -1 do
+            c.diags[index] = nil
         end
-        if S.kind(view, node) == "call" then
-            local callee = S.field(view, node, "obj")
-            local exact = callee
-                and (
-                    callee.exactCallExport
-                    or S.kind(view, callee) == "name"
-                    and S.field(view, callee, "token")
-                    and S.field(view, callee, "token").definition
-                    and S.field(view, callee, "token").definition.exactCallExport
-                )
-            if exact and c.env and c.env.resolveCallableFact then
-                node.importedEffects = c.env.resolveCallableFact(c.env, exact.module, exact.member, "callableEffects")
-                node.importedRelations = c.env.resolveCallableFact(
-                    c.env,
-                    exact.module,
-                    exact.member,
-                    "callableRelations"
-                )
-            end
+        for index, diagnostic in ipairs(walkedDiags) do
+            c.diags[index] = diagnostic
         end
-        for _, child in ipairs(S.items(view, node)) do
-            importEffects(child)
-        end
-    end
-
-    importEffects(result.root)
-
-    local analysisFacts = analysis.run(result as Target, c)
-    -- The narrow direct case needs no protected call: the acquisition is the
-    -- block's final statement, there is no live-interval body to raise, and every
-    -- cleanup body is visible and proven non-raising by the same effect summaries
-    -- used elsewhere. Everything less certain keeps the shared protected lowering.
-    local effectQueries = analysis.queries(analysisFacts)
-    -- An editor offers per-function inspection, so it asks for the functions the
-    -- analysis found, each with the name it is shown under.
-    if opts and opts.functionInspection then
-        local inspected: {any} = analysisFacts.functions or {}
-        for _, info in ipairs(S.items(view, inspected)) do
-            info.inspectName = cst.functionName(info.node) or "<function>"
-        end
-        local target: any = result
-        target.inspectedFunctions = inspected
-    end
-
-    local function cleanupNonRaising(cleanup): boolean
-        if S.kind(view, cleanup) == "field" then
-            return cleanupNonRaising(cleanup.cleanup)
-        end
-        if S.kind(view, cleanup) ~= "function" then
-            return false
-        end
-        local queries = effectQueries
-        local known = queries and queries.known(S.field(view, cleanup, "token")) or nil
-        if known then
-            local visible = queries and queries.visible(known.summary)
-            local free = visible and queries and queries.free(known.summary, {"raises"}) or false
-
-            return free == true
-        end
-        -- An imported affine contract retains the terminal's stable
-        -- `module#qualified.name` key. Exact exports transport the same positive
-        -- noRaise fact used by authored `@noraise` regions, so a dependant can prove a
-        -- terminal harmless without importing its complete effect summary.
-        local module, qualified
-        if S.field(view, cleanup, "key") then
-            module, qualified = S.field(view, cleanup, "key"):match("^(.*)#(.*)$")
-        end
-        local member = qualified and qualified:match("([^.]+)$") or nil
-        local guarantee = module
-            and member
-            and c.env
-            and c.env.resolveCallGuarantees
-            and c.env.resolveCallGuarantees(c.env, module, member)
-            or nil
-
-        return guarantee and guarantee.noRaise == true or false
-    end
-
-    for _, block in ipairs(analysisFacts.bodies or {}) do
-        local owners = block.automaticOwners or {}
-        if #owners == 1 then
-            local owner = owners[1]
-            local last = S.field(view, block, "stats") and S.field(view, block, "stats")[#S.field(view, block, "stats")]
+        c.moduleType = walkedType
+        local optimizationDependencies = {}
+        local optimizationRoot: any = result.root
+        optimizationRoot.optimizationDependencies = optimizationDependencies
+        optimizationRoot.resolveCallableFact = function(exact, family)
+            local key = table.concat({exact.module, exact.member, family}, "\0")
+            optimizationDependencies[key] = true
+            return c.env
+                and c.env.resolveCallableFact
+                and c.env.resolveCallableFact(c.env, exact.module, exact.member, family)
                 or nil
-            local direct = owner.lowerable
-                and S.field(view, owner, "stat") == last
-                and not owner.optional
-                and not owner.moved
-                and owner.movedFields == nil
-            for _, cleanup in ipairs(owner.cleanups or {}) do
-                direct = direct and cleanupNonRaising(cleanup)
+        end
+
+        -- Resolve only actual call edges. Each family is independently backdated by the
+        -- query graph, including an absent answer which may become available later.
+        local function importEffects(node)
+            if not node or cst.isToken(node) then
+                return
             end
-            if direct then
-                block.automaticDirect = owner
+            if S.kind(view, node) == "call" then
+                local callee = S.field(view, node, "obj")
+                local exact = callee
+                    and (
+                        callee.exactCallExport
+                        or S.kind(view, callee) == "name"
+                        and S.field(view, callee, "token")
+                        and S.field(view, callee, "token").definition
+                        and S.field(view, callee, "token").definition.exactCallExport
+                    )
+                if exact and c.env and c.env.resolveCallableFact then
+                    node.importedEffects = c.env.resolveCallableFact(
+                        c.env,
+                        exact.module,
+                        exact.member,
+                        "callableEffects"
+                    )
+                    node.importedRelations = c.env.resolveCallableFact(
+                        c.env,
+                        exact.module,
+                        exact.member,
+                        "callableRelations"
+                    )
+                end
+            end
+            for _, child in ipairs(S.items(view, node)) do
+                importEffects(child)
             end
         end
-    end
-    finalizeNominalEffects(c)
-    declare.checkEffectConformance(c)
-    relations.invalidate()
-    -- Structural bounds on generic terminals can depend on the inferred
-    -- `@nosuspend` guarantee of an inline method. Nominal callable slots receive that
-    -- guarantee only after effect analysis, so close deferred terminal bounds here.
-    own.finalizeCleanupBounds()
-    finalizeCallGuarantees(c, effectQueries, constantCallables)
-    finalizeBoundary(c)
-    c.privateExport.sweep()
-    c.snapshotPolicy.sweep(effectQueries)
-    c.snapshotCapture.sweep(result.root)
-    c.nativeOnly.sweep(result.root)
-    inlinepath.sweep(c)
-    c.falseDefault.sweep(result.root)
-    c.inlining.sweep(result.root)
-    -- These needed the whole file before they could answer, so they answer here and
-    -- their diagnostics are put back in source order with everything else. A `@raises`
-    -- type is among them: one may name a declaration written below the function that
-    -- raises it.
-    -- Ahead of `unused`, because resolving a raise's type is a use of the name it
-    -- qualifies: a module required only so a `@raises` can name what it exports is
-    -- required for a reason.
-    c.raises.sweep()
-    c.unused.sweep()
-    c.discard.sweep(effectQueries)
-    c.nosuspend.sweep(effectQueries)
-    c.effectRegions.sweep(effectQueries)
-    -- An affine type's identity is its cleanup function, so the binding named has to
-    -- be that function wherever the owner is discharged. One assigned anywhere else
-    -- in the file is not, however it read where the type was written.
-    for _, named in ipairs(c.cleanupBindings) do
-        local definition = named.definition
-        if definition and definition.reassigned then
-            c.diag(
-                "NUPP2131",
-                named.at,
-                (
-                    "cleanup %q is reassigned, so it is not the const function affine needs"
-                ):format(S.field(view, named, "name")),
-                nil,
-                {help = "declare the terminal once and never assign to its name, or name a const function"}
-            )
+
+        importEffects(result.root)
+
+        local analysisFacts = analysis.run(result as Target, c)
+        -- The narrow direct case needs no protected call: the acquisition is the
+        -- block's final statement, there is no live-interval body to raise, and every
+        -- cleanup body is visible and proven non-raising by the same effect summaries
+        -- used elsewhere. Everything less certain keeps the shared protected lowering.
+        local effectQueries = analysis.queries(analysisFacts)
+        -- An editor offers per-function inspection, so it asks for the functions the
+        -- analysis found, each with the name it is shown under.
+        if opts and opts.functionInspection then
+            local inspected: {any} = analysisFacts.functions or {}
+            for _, info in ipairs(S.items(view, inspected)) do
+                info.inspectName = cst.functionName(info.node) or "<function>"
+            end
+            local target: any = result
+            target.inspectedFunctions = inspected
         end
-    end
-    for _, literal in ipairs(result.sendableLiterals or {}) do
-        for _, capture in ipairs(literal.sendableCaptures or {}) do
-            local definition = capture.definition
+
+        local function cleanupNonRaising(cleanup): boolean
+            if S.kind(view, cleanup) == "field" then
+                return cleanupNonRaising(cleanup.cleanup)
+            end
+            if S.kind(view, cleanup) ~= "function" then
+                return false
+            end
+            local queries = effectQueries
+            local known = queries and queries.known(S.field(view, cleanup, "token")) or nil
+            if known then
+                local visible = queries and queries.visible(known.summary)
+                local free = visible and queries and queries.free(known.summary, {"raises"}) or false
+
+                return free == true
+            end
+            -- An imported affine contract retains the terminal's stable
+            -- `module#qualified.name` key. Exact exports transport the same positive
+            -- noRaise fact used by authored `@noraise` regions, so a dependant can
+            -- prove a terminal harmless without importing its complete effect summary.
+            local module, qualified
+            if S.field(view, cleanup, "key") then
+                module, qualified = S.field(view, cleanup, "key"):match("^(.*)#(.*)$")
+            end
+            local member = qualified and qualified:match("([^.]+)$") or nil
+            local guarantee = module
+                and member
+                and c.env
+                and c.env.resolveCallGuarantees
+                and c.env.resolveCallGuarantees(c.env, module, member)
+                or nil
+
+            return guarantee and guarantee.noRaise == true or false
+        end
+
+        for _, block in ipairs(analysisFacts.bodies or {}) do
+            local owners = block.automaticOwners or {}
+            if #owners == 1 then
+                local owner = owners[1]
+                local last = S.field(view, block, "stats")
+                    and S.field(view, block, "stats")[#S.field(view, block, "stats")]
+                    or nil
+                local direct = owner.lowerable
+                    and S.field(view, owner, "stat") == last
+                    and not owner.optional
+                    and not owner.moved
+                    and owner.movedFields == nil
+                for _, cleanup in ipairs(owner.cleanups or {}) do
+                    direct = direct and cleanupNonRaising(cleanup)
+                end
+                block.automaticDirect = direct and owner or nil
+            end
+        end
+        finalizeNominalEffects(c)
+        declare.checkEffectConformance(c)
+        relations.invalidate()
+        -- Structural bounds on generic terminals can depend on the inferred
+        -- `@nosuspend` guarantee of an inline method. Nominal callable slots receive
+        -- that guarantee only after effect analysis, so close deferred terminal bounds
+        -- here.
+        own.finalizeCleanupBounds()
+        finalizeCallGuarantees(c, effectQueries, constantCallables)
+        finalizeBoundary(c)
+        c.privateExport.sweep()
+        c.snapshotPolicy.sweep(effectQueries)
+        c.snapshotCapture.sweep(result.root)
+        c.nativeOnly.sweep(result.root)
+        inlinepath.sweep(c)
+        c.falseDefault.sweep(result.root)
+        c.inlining.sweep(result.root)
+        -- These needed the whole file before they could answer, so they answer here and
+        -- their diagnostics are put back in source order with everything else. A
+        -- `@raises` type is among them: one may name a declaration written below the
+        -- function that raises it. Ahead of `unused`, because resolving a raise's type
+        -- is a use of the name it qualifies: a module required only so a `@raises` can
+        -- name what it exports is required for a reason.
+        c.raises.sweep()
+        c.unused.sweep()
+        c.discard.sweep(effectQueries)
+        c.nosuspend.sweep(effectQueries)
+        c.effectRegions.sweep(effectQueries)
+        -- An affine type's identity is its cleanup function, so the binding named has
+        -- to be that function wherever the owner is discharged. One assigned anywhere
+        -- else in the file is not, however it read where the type was written.
+        for _, named in ipairs(c.cleanupBindings) do
+            local definition = named.definition
             if definition and definition.reassigned then
                 c.diag(
-                    "NUPP2006",
-                    S.field(view, capture, "token") or literal,
-                    ("sendable function capture %q is reassigned"):format(S.field(view, capture, "name")),
+                    "NUPP2131",
+                    named.at,
+                    (
+                        "cleanup %q is reassigned, so it is not the const function affine needs"
+                    ):format(S.field(view, named, "name")),
                     nil,
-                    {help = "capture only a final or effectively final binding"}
+                    {help = "declare the terminal once and never assign to its name, or name a const function"}
                 )
             end
         end
-    end
-    local comptimeNames: {string} = {}
-    local comptimeIdentities = {}
-    for name in pairs(c.moduleExports.comptimeFunctions or {}) do
-        comptimeNames[#comptimeNames + 1] = name
-    end
-    table.sort(comptimeNames)
-    for _, name in ipairs(S.items(view, comptimeNames)) do
-        comptimeIdentities[
-            #comptimeIdentities + 1
-        ] = name .. "=" .. tostring(c.moduleExports.comptimeFunctions[name].identity)
-    end
-    c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
-    editions.report(c)
-    protocolrefusals.report(c)
-    -- By position, and at one position in the order they were reported: a sort
-    -- that is not stable answered differently on LuaJIT and the VM.
-    local reported: {[any]: integer} = {}
-    for index, diagnostic in ipairs(c.diags) do
-        reported[diagnostic] = index
-    end
-    table.sort(c.diags, function(a, b)
-        if a.offset ~= b.offset then
-            return a.offset < b.offset
+        for _, literal in ipairs(result.sendableLiterals or {}) do
+            for _, capture in ipairs(literal.sendableCaptures or {}) do
+                local definition = capture.definition
+                if definition and definition.reassigned then
+                    c.diag(
+                        "NUPP2006",
+                        S.field(view, capture, "token") or literal,
+                        ("sendable function capture %q is reassigned"):format(S.field(view, capture, "name")),
+                        nil,
+                        {help = "capture only a final or effectively final binding"}
+                    )
+                end
+            end
         end
-        return reported[a] < reported[b]
-    end)
-    result.moduleExports = c.moduleExports
-    result.cNamespaceType = c.cNamespaceType()
-    reflection.bindRuntimeDeclarations(result.root, result.moduleName or result.declaredModuleName or "<chunk>")
+        local comptimeNames: {string} = {}
+        local comptimeIdentities = {}
+        for name in pairs(c.moduleExports.comptimeFunctions or {}) do
+            comptimeNames[#comptimeNames + 1] = name
+        end
+        table.sort(comptimeNames)
+        for _, name in ipairs(S.items(view, comptimeNames)) do
+            comptimeIdentities[
+                #comptimeIdentities + 1
+            ] = name .. "=" .. tostring(c.moduleExports.comptimeFunctions[name].identity)
+        end
+        c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
+        editions.report(c)
+        protocolrefusals.report(c)
+        -- By position, and at one position in the order they were reported: a sort
+        -- that is not stable answered differently on LuaJIT and the VM.
+        local reported: {[any]: integer} = {}
+        for index, diagnostic in ipairs(c.diags) do
+            reported[diagnostic] = index
+        end
+        table.sort(c.diags, function(a, b)
+            if a.offset ~= b.offset then
+                return a.offset < b.offset
+            end
+            return reported[a] < reported[b]
+        end)
+        result.moduleExports = c.moduleExports
+        result.cNamespaceType = c.cNamespaceType()
+        reflection.bindRuntimeDeclarations(result.root, result.moduleName or result.declaredModuleName or "<chunk>")
 
-    return c.diags, c.moduleType, c.moduleExports
+        -- Copies, so an answer kept from an earlier run is not rewritten by this one
+        -- and can be compared with it.
+        local diags: {any} = {}
+        for index, diagnostic in ipairs(c.diags) do
+            diags[index] = diagnostic
+        end
+        local exports: any = {}
+        for field, value in pairs(c.moduleExports as any) do
+            exports[field] = value
+        end
+        exports.values = {}
+        for name, value in pairs(c.moduleExports.values or {}) do
+            exports.values[name] = value
+        end
+
+        return diags, c.moduleType, exports
+    end
+
+    if opts and opts.walked then
+        opts.walked(finish)
+
+        return c.diags, c.moduleType, c.moduleExports
+    end
+
+    return finish()
 end
