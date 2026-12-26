@@ -9,11 +9,15 @@ module nupp.tools.vm.coreroot
 const root = require("nupp.tools.vm.root")
 
 -- A project's nupp.lua is a text chunk, which the core compiles with the
--- compiler the program carries.
+-- compiler the program carries. Tier 2's graph and passes are carried ahead of
+-- the compile that will run them, for the check on random graphs
+-- (tests/compiler/checks/passes.nupp).
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
 @requires-dynamically nupp.runtime.provider.corehttp
+@requires-dynamically nupp.compiler.vm.graphflatverify
+@requires-dynamically nupp.core.optimize.passes
 ]]
 
 local arguments: any = rawget(_G, "arg")
