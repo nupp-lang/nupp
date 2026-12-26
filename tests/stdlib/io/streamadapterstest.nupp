@@ -334,7 +334,7 @@ function M.rejectsInvalidRangesAndQueueAdapters(): nil
             return "x"
         end
     }
-    local open: any = rawget(io2.Reader as table, "of")
+    local open: any = (io2.Reader as table)["of"]
     local ok, reason = pcall(function(): nil
         local reader = open(queue)
         reader:close()

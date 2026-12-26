@@ -3053,7 +3053,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 node = node,
                 definition = method,
                 method = true,
-                metatable = true
+                metatable = true,
+                standsIn = class and recordcallables.standsIn(class, node.name.text) or nil
             }
             p.calls[#p.calls + 1], p.callByNode[node] = item, item
         elseif base then
@@ -3078,6 +3079,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 definition = method,
                 method = true,
                 classToken = classToken,
+                standsIn = class and recordcallables.standsIn(class, node.name.text) or nil,
                 forwardClass = forward or nil
             }
             p.calls[#p.calls + 1], p.callByNode[node] = item, item

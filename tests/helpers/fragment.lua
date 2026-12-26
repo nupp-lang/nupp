@@ -16,6 +16,10 @@
 -- table -- `opts.lints` replaces this wholesale, the same as it replaces a
 -- project's. Everything else about `nupp.compiler.check` is passed straight
 -- through.
+--
+-- `fragment.library(name)` is the options of a fragment checked as one of the
+-- standard library's own modules, which may still use the metatables a program is
+-- refused. Use it for what the runtime does with a metatable.
 
 local check = require("nupp.compiler.check")
 
@@ -60,6 +64,10 @@ function fragment.check(result, filename, env, opts)
     end
 
     return diagnostics, moduleType, exports
+end
+
+function fragment.library(name)
+    return {moduleName = "nupp.fixtures." .. name}
 end
 
 return fragment

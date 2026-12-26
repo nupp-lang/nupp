@@ -6,6 +6,9 @@ module nupp.compiler.check.luaformat
 export record Analysis
     format: string
     debugArguments: {boolean}
+
+    --- Each argument's conversion letter, in order.
+    conversions: {string}
 end
 
 local FLAGS = "-+ #0"
@@ -17,7 +20,7 @@ local function contains(haystack: string, byte: string): boolean
 end
 
 export function analyze(format: string): (Analysis?, string?)
-    local debugArguments, pieces = {}, {}
+    local debugArguments, pieces, conversions = {}, {}, {}
     local copiedFrom, index = 1, 1
     while index <= #format do
         if format:sub(index, index) ~= "%" then
@@ -58,6 +61,7 @@ export function analyze(format: string): (Analysis?, string?)
             end
             local debug = conversion == "?"
             debugArguments[#debugArguments + 1] = debug
+            conversions[#conversions + 1] = conversion
             if debug then
                 pieces[#pieces + 1] = format:sub(copiedFrom, index - 1)
                 pieces[#pieces + 1] = "s"
@@ -68,5 +72,5 @@ export function analyze(format: string): (Analysis?, string?)
     end
     pieces[#pieces + 1] = format:sub(copiedFrom)
 
-    return Analysis(format = table.concat(pieces), debugArguments = debugArguments), nil
+    return Analysis(format = table.concat(pieces), debugArguments = debugArguments, conversions = conversions), nil
 end

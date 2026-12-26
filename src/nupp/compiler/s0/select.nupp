@@ -4,6 +4,7 @@ local ir = require("nupp.compiler.s0.ir")
 local allocate = require("nupp.compiler.s0.allocate")
 local arm = require("nupp.compiler.s0.arm64")
 local arm64Target = require("nupp.compiler.s0.arm64target")
+local metatable = require("nupp.internal.metatable")
 
 const BORROW_ICMP: 20 = ir.OP_ICMP as 20
 const BORROW_FCMP: 21 = ir.OP_FCMP as 21
@@ -922,7 +923,7 @@ local abiRegisters: {integer} = {}
 -- staged call restores.
 local abiOffsets: {integer}, abiSizes: {integer}, stagedRegisters: {integer} = {}, {}, {}
 -- The fast path's argument kinds, past its function, by signature.
-local registerParams: {[any]: {integer}} = setmetatable({}, {__mode = "k"})
+local registerParams: {[any]: {integer}} = metatable.weak("k")
 
 export function run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean?): Code
     local code = Code(

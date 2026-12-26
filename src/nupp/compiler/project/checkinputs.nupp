@@ -6,6 +6,17 @@ local interfaceimage = require("nupp.compiler.project.interfaceimage")
 local contentDigest = fingerprint.contentDigest(true)
 local tracing = os.getenv("NUPP_GUEST_PIECE_TRACE") == "1"
 
+-- What a program names a module by, from the digest `readers` gives its
+-- interface: that digest, or the empty string for one that does not encode,
+-- whose digest is another in every session.
+export function named(digest: any): string
+    if type(digest) ~= "string" or (digest as string):sub(1, 12) == "unencodable:" then
+        return ""
+    end
+
+    return digest as string
+end
+
 -- What the modules checked in `project` read of each other: by path, the
 -- interfaces of every module in the closure of what checking it read, as
 -- one text; and by module name, the digest of its interface. `known` holds

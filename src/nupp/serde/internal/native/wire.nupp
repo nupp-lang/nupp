@@ -4,6 +4,7 @@ module nupp.serde.internal.native.wire
 local bytes = require("nupp.io.internal.bytes")
 local storage = require("nupp.runtime.storage")
 local system = require("nupp.runtime.system")
+local metatable = require("nupp.internal.metatable")
 
 -- Version 1 of serde.native uses the string.buffer wire tags for its
 -- dense arrays and primitive leaves. Dictionary and foreign value tags
@@ -218,7 +219,7 @@ writePlain = function(exclusive buffer: bytes.Buffer, value: unknown, depth: int
     elseif type(value) == "boolean" then
         buffer:put(string.char(value and 2 or 1))
     elseif type(value) == "table" then
-        assert(getmetatable(value) == nil, "cannot serialize a table with a metatable")
+        assert(metatable.get(value) == nil, "cannot serialize a table with a metatable")
         assert(depth < PLAIN_DEPTH, "too deep to serialize")
         local array = value as {unknown}
         local length = #array

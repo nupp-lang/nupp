@@ -49,6 +49,7 @@ const analysis = require("nupp.compiler.analysis")
 const cst = require("nupp.compiler.syntax.cst")
 const types = require("nupp.compiler.types")
 const generics = require("nupp.compiler.types.generics")
+local metatable = require("nupp.internal.metatable")
 
 --- How many open calls deep an instantiation may be reached before it takes
 --- the dictionary variant.
@@ -976,7 +977,7 @@ end
 
 -- By checked program, its plan. Weak in the program, so a plan lives exactly
 -- as long as the build it describes.
-const planned: {[any]: Plan} = setmetatable({}, {__mode = "k"})
+const planned: {[any]: Plan} = metatable.weak("k")
 
 --- The plan of checked program `p`, worked out once however often it is
 --- asked. A module the analysis did not run over has no sites.

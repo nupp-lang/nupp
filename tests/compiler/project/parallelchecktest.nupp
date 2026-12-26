@@ -531,6 +531,16 @@ local function keyedSession(sources: any): any
     return session
 end
 
+-- A worker's build and a serial one name a module by the same digest, so one that
+-- does not encode, which is another in every session, names nothing in either.
+-- tests/core/guests/incremental.lua holds the whole bundles to each other.
+function M.aModuleIsNamedByAnInterfaceThatEncodes(): nil
+    local checkinputs = loader("nupp.compiler.project.checkinputs")
+    testAssert.eq(checkinputs.named("0123abcd"), "0123abcd")
+    testAssert.eq(checkinputs.named("unencodable:table: 0x1"), "")
+    testAssert.eq(checkinputs.named(nil), "")
+end
+
 -- What the coordinator keys cold pieces by is the same whether it checks
 -- what the workers' checks read itself or takes the workers' facts for it,
 -- and it then checks none of it.

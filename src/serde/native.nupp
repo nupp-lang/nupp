@@ -59,6 +59,7 @@ local json = require("nupp.serde.internal.json.values")
 local contexts = require("nupp.serde.internal.context")
 local memos = require("nupp.serde.internal.memo")
 const {type Buffer} = require("nupp.io.internal.bytes")
+local metatable = require("nupp.internal.metatable")
 
 --- Identifies this codec in a [](serde.Context) it attaches.
 export const identity: table = {}
@@ -187,7 +188,7 @@ local function integer(value: unknown): integer
 end
 
 local function nodeHeader(value: unknown): ({unknown}, integer, string)
-    assert(type(value) == "table" and getmetatable(value) == nil, "expected native node")
+    assert(type(value) == "table" and metatable.get(value) == nil, "expected native node")
     local node = value as {unknown}
     local size = #node
     for key in pairs(value as {[unknown]: unknown}) do

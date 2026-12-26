@@ -287,7 +287,7 @@ export function reader(input: string): Reader
 end
 
 export function identity(value: core.WireField): Field
-    if getmetatable(value) ~= Field then
+    if not (value is Field) then
         error("not an XML field identity", 2)
     end
     return value as Field

@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
 
 local state: any = loader("helpers.providerstate")
@@ -52,7 +53,7 @@ function M.factoriesRemainCallableThroughStoredReferences(): nil
     local path = io.Path.of
     local value = path("src", "main.nupp")
     assert(value == path("src", "main.nupp"), "the path factory retains interning")
-    assert(getmetatable(value) == io.Path, "the facade exports the actual Path declaration")
+    assert(legacy.get(value) == io.Path, "the facade exports the actual Path declaration")
     assert(value:filename() == "main.nupp")
 end
 

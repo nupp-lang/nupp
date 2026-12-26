@@ -32,6 +32,7 @@ module nupp.compiler.vm.inlineexpansion
 local cst = require("nupp.compiler.syntax.cst")
 local tokenarena = require("nupp.compiler.syntax.tokenarena")
 local namedarguments = require("nupp.compiler.vm.namedarguments")
+local metatable = require("nupp.internal.metatable")
 
 -- How far an annotation is followed to find whether it names what is copied.
 const REACH = 3
@@ -137,7 +138,7 @@ local function copied(body: any, declared: any): any
             made[copy(key)] = copy(part)
         end
 
-        return setmetatable(made, getmetatable(value))
+        return metatable.set(made, metatable.get(value))
     end
 
     return copy(body)
@@ -169,7 +170,7 @@ local function expand(call: any, declared: any, width: integer): nil
     anchor.definition = nil
     local body = copied(declared.body, declared.stat)
     -- It is a call record no more, whose fields are typed.
-    setmetatable(call, nil)
+    metatable.set(call, nil)
     for key in pairs(call) do
         if not KEPT[key as string] then
             call[key] = nil
@@ -219,7 +220,7 @@ local function relocate(node: any, call: any, path: string): nil
     end
     local literal = node.kind == "name" and node.inlineLiteral or nil
     if literal ~= nil then
-        setmetatable(node, nil)
+        metatable.set(node, nil)
         node.kind, node.token, node.inlineLiteral = literal.kind, nil, nil
         for key, value in pairs(literal as {[any]: any}) do
             node[key] = value

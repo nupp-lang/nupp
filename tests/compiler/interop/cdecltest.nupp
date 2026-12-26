@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local cdecl: any = loader("nupp.compiler.cinterop.cdecl")
 
@@ -7,7 +8,7 @@ local M = {}
 -- base-passes: protects the shared C declaration model.
 function M.declarationFunctionsExtendTheModelTableInPlace(): nil
     local model = loader("nupp.compiler.cinterop.model")
-    assert(rawequal(model, cdecl))
+    assert(legacy.rawequal(model, cdecl))
     assert(type(model.inspect) == "function")
 end
 

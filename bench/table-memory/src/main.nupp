@@ -70,7 +70,7 @@ local function workload(): function(): any
             for _ = 1, rounds do
                 table.move(entries, 1, size, 1, target)
             end
-            assert(rawget(target, hole) == nil)
+            assert(target[hole] == nil)
 
             return target[size]
         end

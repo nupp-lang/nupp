@@ -31,7 +31,7 @@ end
 
 local function run(source: any): ...any
     local result = parsed(source)
-    local checked = check.check(result, "test.nupp", env)
+    local checked = check.check(result, "test.nupp", env, check.library("argumentplucktest"))
     testAssert.eq(#checked, 0, checked[1] and checked[1].msg or "unexpected check diagnostic")
 
     return program.run(result, "argument_pluck_test")
@@ -559,11 +559,11 @@ function M.callableObjectsReuseTheOrdinaryPlan(): nil
                 "   position: Vec3",
                 "end",
                 "local record Adder",
-                "   metamethod __call: function(self, x: number, y: number): number",
+                "   function __call(self, x: number, y: number): number",
+                "      return x + y",
+                "   end",
                 "end",
-                "local adder = setmetatable({}, {__call = function(_, x: number, y: number): number",
-                "   return x + y",
-                "end}) as Adder",
+                "local adder = Adder()",
                 "local position = Vec3(x = 4, y = 5, z = 6)",
                 "local entity = Entity(position = position)",
                 "return adder({x, y} = entity.position)",

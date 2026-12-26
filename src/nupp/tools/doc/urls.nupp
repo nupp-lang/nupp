@@ -11,6 +11,7 @@ const {type Module} = require("nupp.tools.doc.internal.extract")
 
 local filesMod = require("nupp.tools.doc.files")
 local syntax = require("nupp.compiler.syntax.docsyntax")
+local metatable = require("nupp.internal.metatable")
 
 local normalize, join, dirname = filesMod.normalize, filesMod.join, filesMod.dirname
 
@@ -264,7 +265,7 @@ export function symbolLinks(index: Links, module: Module?, prefix: string): Link
         end
     end
 
-    return setmetatable(links, {
+    return metatable.set(links, {
         __index = function(_, name)
             local url = index[name]
             return url and prefix .. url or nil

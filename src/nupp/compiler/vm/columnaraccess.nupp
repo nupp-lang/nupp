@@ -20,6 +20,7 @@ never made.
 
 local cst = require("nupp.compiler.syntax.cst")
 local types = require("nupp.compiler.types")
+local metatable = require("nupp.internal.metatable")
 local need = require("nupp.compiler.vm.taggedvalues").need
 local refuseUnless = require("nupp.compiler.vm.taggedvalues").refuseUnless
 
@@ -86,7 +87,7 @@ export function witness(node: any, declarations: {[any]: any}): any
     return nil
 end
 
-local calls: {[any]: any} = setmetatable({}, {__mode = "k"})
+local calls: {[any]: any} = metatable.weak("k")
 
 --- The callsite of the provider call `node` is, made once, or nil: an
 --- `ffi.typeof` witness (`described`, from `witness`) or a columnar
@@ -159,7 +160,7 @@ local function method(node: any, view: any, name: string, exprs: {any}, result: 
     }
 end
 
-local accesses: {[any]: any} = setmetatable({}, {__mode = "k"})
+local accesses: {[any]: any} = metatable.weak("k")
 
 --- The columnar access node `node` is, made once, or nil: `kind` is `row`
 --- (`rows[i]`), `field` (`rows[i].x`) or `projection` (`rows.x`); `view` and
