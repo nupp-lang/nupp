@@ -676,6 +676,20 @@ local function loadModules(root, config, settings, requested)
         return item
     end
 
+    local original: function(any, any): any
+
+    -- Whether following `target` ends at a constant bound to a value no parse can type,
+    -- such as a selected provider's function, cast or not. The alias's own annotation
+    -- says more than that does.
+    local function untyped(target: any): boolean
+        local source = original(target, {})
+        local value, casts = (source.aliasSource or ""):gsub("%s+as%s+.*$", "")
+
+        return source.kind == "variable"
+            and (casts > 0 or source.signature:match("^const%s+[%w_]+%s*$") ~= nil)
+            and value:match("^[%a_][%w_.]*$") ~= nil
+    end
+
     local function aliasTarget(item: any, module: any): any
         local aliasText = item.aliasSource and "= " .. item.aliasSource or item.signature
         local required, selected = aliasText:match("=%s*require%s*%(%s*['\"]([^'\"]+)['\"]%s*%)%.([%w_%.]+)%s*$")
@@ -683,8 +697,10 @@ local function loadModules(root, config, settings, requested)
             return byPath[required .. "." .. selected]
         end
         local path = aliasText:match("=%s*([%w_%.]+)%s*$") or aliasText:match("=%s*([%w_%.]+)%b<>%s*$")
+        local contracted = item.aliasSource
+            and (item.signature:match("^const%s+[%w_]+%s*:") or item.signature:match("^local%s+[%w_]+%s*:"))
         local direct = path and reference(path, module)
-        if direct then
+        if direct and not (contracted and untyped(direct)) then
             return direct
         end
         local alias, member = aliasText:match("=%s*([%w_]+)%.([%w_]+)%s*$")
@@ -698,14 +714,12 @@ local function loadModules(root, config, settings, requested)
         end
         local origin = alias and module.imports and byName[module.imports[alias]] or nil
         local target = origin and byPath[origin.name .. "." .. member]
-        if target then
+        if target and not (contracted and untyped(target)) then
             return target
         end
         -- Only a value declaration with an explicit type supplies this contract;
         -- a function's qualified return type is not a value alias annotation.
-        if not item.aliasSource
-            or not (item.signature:match("^const%s+[%w_]+%s*:") or item.signature:match("^local%s+[%w_]+%s*:"))
-        then
+        if not contracted then
             return nil
         end
         -- A real indexed-type annotation names the declaration that validates a
@@ -764,7 +778,7 @@ local function loadModules(root, config, settings, requested)
         return nil
     end
 
-    local function original(item: any, seen: any): any
+    original = function(item: any, seen: any): any
         if seen[item] then
             return item
         end
