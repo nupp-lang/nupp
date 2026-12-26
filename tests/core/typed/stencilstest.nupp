@@ -90,6 +90,7 @@ function M.theShippedTablesHaveEveryVariant(): nil
             wanted[#wanted + 1] = op.name .. " " .. one.name
         end
     end
+    wanted[#wanted + 1] = "LEAVE generic"
     for _, machine in ipairs(stencils.MACHINES) do
         local contents = stencils.shipped(machine)
         test.eq(contents.machine, machine)

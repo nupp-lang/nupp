@@ -1,0 +1,477 @@
+@!internal
+
+--[[
+The regex parser: pattern text to the [](regex.internal.syntax) arena.
+
+The dialect is Rust's `regex` crate: literals and escapes, `.`, Perl classes,
+Unicode properties, bracket classes with nesting and set operators, anchors
+and word boundaries, numbered and named groups, greedy and lazy repetition and
+the inline flags `imsxuUR`. Backreferences, look-around and possessive or
+atomic forms are refused with an error naming the bytes of the pattern they
+occupy, as is any escape, flag, property or bound the parser does not know.
+
+Flags never reach the IR. Each atom is resolved while it is parsed: case
+folding closes its set over simple case-fold orbits, `.` and the Perl classes
+pick their Unicode or ASCII meaning, and `^` and `$` pick their line or text
+meaning. Limits on pattern size, nesting, repetition, compiled size and the
+number of distinct sets are checked as the arena grows, so an oversized
+pattern is refused before anything is compiled from it.
+]]
+module regex.internal.parser
+
+const sets = require("regex.internal.sets")
+const text = require("regex.internal.text")
+const syntax = require("regex.internal.syntax")
+const {type Ranges} = require("regex.internal.sets")
+const {type Node, type Ast, type Error} = require("regex.internal.syntax")
+const scanner = require("regex.internal.scanner")
+const {type Parser, type Flags, type Limits} = require("regex.internal.scanner")
+const {
+    fail,
+    copyflags,
+    restoreflags,
+    peek,
+    peekat,
+    addnode,
+    addset,
+    addlook,
+    addempty,
+    folded,
+    checkascii,
+    skipspace,
+    isdigit
+} = require("regex.internal.scanner")
+const {escape, literal, dotset, bracketclass} = require("regex.internal.classes")
+const {ESCAPESET, ESCAPELOOK} = require("regex.internal.classes")
+
+-- A counted repetition `{m}`, `{m,}`, `{m,n}` or `{,n}` at `p.at`.
+local function counted(p: Parser): (integer, integer)
+    local start = p.at
+    p.at += 1
+    skipspace(p)
+
+    local function number(): integer?
+        if not isdigit(peek(p)) then
+            return nil
+        end
+        local value: integer = 0
+        while isdigit(peek(p)) do
+            value = value * 10 + ((peek(p) as integer) - 48)
+            if value > p.limits.repetition then
+                fail(p, "repetition bound exceeds its limit", start, p.at)
+            end
+            p.at += 1
+        end
+        skipspace(p)
+
+        return value
+    end
+
+    local low = number()
+    local high: integer?
+    if peek(p) == 44 then
+        p.at += 1
+        skipspace(p)
+        high = number()
+        if high == nil then
+            high = syntax.UNBOUNDED
+        end
+        if low == nil then
+            if high == syntax.UNBOUNDED then
+                fail(p, "repetition needs a bound", start, p.at)
+            end
+            low = 0
+        end
+    else
+        if low == nil then
+            if peek(p) == nil then
+                fail(p, "unclosed counted repetition", start, p.at - 1)
+            end
+            fail(p, "repetition bound must be a decimal number", start, p.at)
+        end
+        high = low
+    end
+    if peek(p) ~= 125 then
+        if peek(p) == nil then
+            fail(p, "unclosed counted repetition", start, p.at - 1)
+        end
+        fail(p, "repetition bound must be a decimal number", start, p.at)
+    end
+    p.at += 1
+    local minimum = low as integer
+    local maximum = high as integer
+    if maximum ~= syntax.UNBOUNDED and maximum < minimum then
+        fail(p, "repetition bounds are out of order", start, p.at - 1)
+    end
+
+    return minimum, maximum
+end
+
+local function repeatsize(child: integer, minimum: integer, maximum: integer): number
+    local copies = maximum == syntax.UNBOUNDED and minimum + 1 or maximum
+    if copies < 1 then
+        copies = 1
+    end
+
+    return child * copies + copies
+end
+
+-- Applies any quantifiers after an item.
+local function quantified(p: Parser, item: integer, itemstart: integer): integer
+    while true do
+        skipspace(p)
+        local byte = peek(p)
+        local minimum: integer
+        local maximum: integer
+        if byte == 42 then
+            p.at += 1
+            minimum, maximum = 0, syntax.UNBOUNDED
+        elseif byte == 43 then
+            p.at += 1
+            minimum, maximum = 1, syntax.UNBOUNDED
+        elseif byte == 63 then
+            p.at += 1
+            minimum, maximum = 0, 1
+        elseif byte == 123 then
+            minimum, maximum = counted(p)
+        else
+            return item
+        end
+        local greedy = true
+        if peek(p) == 63 then
+            p.at += 1
+            greedy = false
+        elseif peek(p) == 43 then
+            fail(p, "possessive repetition is not supported", itemstart, p.at)
+        end
+        if p.flags.swapgreed then
+            greedy = not greedy
+        end
+        local size = repeatsize(p.sizeof[item], minimum, maximum)
+        if size > p.limits.size then
+            fail(p, "pattern exceeds its compiled size limit", itemstart, p.at - 1)
+        end
+        item = addnode(
+            p,
+            syntax.Node(kind = syntax.REPEAT, child = item, min = minimum, max = maximum, greedy = greedy),
+            p.depthof[item] + 1,
+            math.floor(size) as integer,
+            itemstart
+        )
+    end
+end
+
+local parsealternation: function(p: Parser, depth: integer, groupstart: integer): integer
+
+-- The flags of `(?flags)` or `(?flags:`, applied to `target`. Answers
+-- whether the group goes on (`:`) rather than ending (`)`).
+local function parseflags(p: Parser, target: Flags, groupstart: integer): boolean
+    local negate = false
+    local seen: {[integer]: boolean} = {}
+    local any = false
+    local dangling = false
+    while true do
+        local byte = peek(p)
+        if byte == nil then
+            fail(p, "unclosed group", groupstart, #p.source)
+        end
+        if byte == 58 or byte == 41 then
+            if dangling then
+                fail(p, "flag negation without a flag", groupstart, p.at)
+            end
+            if not any and byte == 41 then
+                fail(p, "empty flag group", groupstart, p.at)
+            end
+            p.at += 1
+            return byte == 58
+        end
+        if byte == 45 then
+            if negate then
+                fail(p, "repeated flag negation", p.at, p.at)
+            end
+            negate = true
+            dangling = true
+            p.at += 1
+            continue
+        end
+        if seen[byte] then
+            fail(p, "repeated flag", p.at, p.at)
+        end
+        seen[byte] = true
+        local value = not negate
+        if byte == 105 then
+            target.ignorecase = value
+        elseif byte == 109 then
+            target.multiline = value
+        elseif byte == 115 then
+            target.dotall = value
+        elseif byte == 120 then
+            target.extended = value
+        elseif byte == 117 then
+            target.unicode = value
+        elseif byte == 85 then
+            target.swapgreed = value
+        elseif byte == 82 then
+            target.crlf = value
+        else
+            local _, length = text.decode(p.source, p.at)
+            fail(p, "unknown flag", p.at, p.at + math.max(length, 1) - 1)
+        end
+        any = true
+        dangling = false
+        p.at += 1
+    end
+end
+
+local function isnamestart(byte: integer): boolean
+    return byte == 95 or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122) or byte >= 0x80
+end
+
+local function isnamebyte(byte: integer): boolean
+    return isnamestart(byte) or (byte >= 48 and byte <= 57) or byte == 46 or byte == 91 or byte == 93
+end
+
+-- A group name up to `>`, with `p.at` on its first byte.
+local function groupname(p: Parser, groupstart: integer): string
+    local first = p.at
+    while true do
+        local byte = peek(p)
+        if byte == nil then
+            fail(p, "unclosed group name", groupstart, #p.source)
+        elseif byte == 62 then
+            break
+        end
+        if not isnamebyte(byte) or (p.at == first and not isnamestart(byte)) then
+            fail(p, "invalid character in group name", p.at, p.at)
+        end
+        if byte >= 0x80 then
+            literal(p)
+        else
+            p.at += 1
+        end
+    end
+    local name = string.sub(p.source, first, p.at - 1)
+    if name == "" then
+        fail(p, "empty group name", groupstart, p.at)
+    end
+    p.at += 1
+    if p.names[name] ~= nil then
+        fail(p, "duplicate group name " .. string.format("%q", name), first, p.at - 2)
+    end
+
+    return name
+end
+
+-- A group at `p.at`, `(`. Answers its node, or nil for a flag group that
+-- set flags for the rest of the enclosing group.
+local function group(p: Parser, depth: integer): integer?
+    local start = p.at
+    p.at += 1
+    local capture = true
+    local name: string? = nil
+    local saved = copyflags(p.flags)
+    if peek(p) == 63 then
+        p.at += 1
+        local byte = peek(p)
+        if byte == 58 then
+            p.at += 1
+            capture = false
+        elseif byte == 61 or byte == 33 then
+            fail(p, "look-around is not supported", start, p.at)
+        elseif byte == 60 and (peekat(p, 1) == 61 or peekat(p, 1) == 33) then
+            fail(p, "look-around is not supported", start, p.at + 1)
+        elseif byte == 60 then
+            p.at += 1
+            name = groupname(p, start)
+        elseif byte == 80 and peekat(p, 1) == 60 then
+            p.at += 2
+            name = groupname(p, start)
+        elseif byte == 80 and (peekat(p, 1) == 61 or peekat(p, 1) == 62) then
+            fail(p, "backreferences are not supported", start, p.at + 1)
+        elseif byte == 62 then
+            fail(p, "atomic groups are not supported", start, p.at)
+        elseif byte == 35 then
+            fail(p, "comment groups are not supported", start, p.at)
+        else
+            if not parseflags(p, p.flags, start) then
+                return nil
+            end
+            capture = false
+        end
+    end
+    local index: integer = 0
+    if capture then
+        p.groups += 1
+        index = p.groups
+        p.groupnames[index] = name ?? false
+        if name ~= nil then
+            p.names[name] = index
+        end
+    end
+    local inner = parsealternation(p, depth + 1, start)
+    if peek(p) ~= 41 then
+        fail(p, "unclosed group", start, #p.source)
+    end
+    p.at += 1
+    restoreflags(p.flags, saved)
+    if not capture then
+        return inner
+    end
+
+    return addnode(
+        p,
+        syntax.Node(kind = syntax.CAPTURE, child = inner, index = index, name = name),
+        p.depthof[inner] + 1,
+        p.sizeof[inner] + 2,
+        start
+    )
+end
+
+-- One atom at `p.at`, or nil when the atom only set flags.
+local function atom(p: Parser, depth: integer): integer?
+    local start = p.at
+    local byte = peek(p) as integer
+    if byte == 40 then
+        return group(p, depth)
+    elseif byte == 91 then
+        local ranges = checkascii(p, bracketclass(p, depth + 1), start)
+        return addset(p, ranges, start)
+    elseif byte == 46 then
+        p.at += 1
+        return addset(p, checkascii(p, dotset(p), start), start)
+    elseif byte == 94 then
+        p.at += 1
+        if not p.flags.multiline then
+            return addlook(p, syntax.LOOKSTART, start)
+        end
+        return addlook(p, p.flags.crlf and syntax.LOOKSTARTCRLF or syntax.LOOKSTARTLINE, start)
+    elseif byte == 36 then
+        p.at += 1
+        if not p.flags.multiline then
+            return addlook(p, syntax.LOOKEND, start)
+        end
+        return addlook(p, p.flags.crlf and syntax.LOOKENDCRLF or syntax.LOOKENDLINE, start)
+    elseif byte == 92 then
+        local kind, value, ranges = escape(p, false)
+        if kind == ESCAPELOOK then
+            return addlook(p, value, start)
+        elseif kind == ESCAPESET then
+            return addset(p, checkascii(p, folded(p, ranges as Ranges), start), start)
+        end
+        return addset(p, folded(p, sets.single(value)), start)
+    elseif byte == 42 or byte == 43 or byte == 63 or byte == 123 then
+        fail(p, "repetition operator has nothing to repeat", start, start)
+    end
+    local scalar = literal(p)
+
+    return addset(p, folded(p, sets.single(scalar)), start)
+end
+
+local function concatenation(p: Parser, depth: integer): integer
+    local start = p.at
+    local items: {integer} = {}
+    local maximumdepth: integer = 0
+    local size: integer = 0
+    while true do
+        skipspace(p)
+        local byte = peek(p)
+        if byte == nil or byte == 124 or byte == 41 then
+            break
+        end
+        local itemstart = p.at
+        if item = atom(p, depth) then
+            local repeated = quantified(p, item, itemstart)
+            items[#items + 1] = repeated
+            maximumdepth = math.max(maximumdepth, p.depthof[repeated]) as integer
+            size += p.sizeof[repeated]
+        else
+            -- A flag group stands for nothing, and nothing cannot repeat.
+            skipspace(p)
+            local next = peek(p)
+            if next == 42 or next == 43 or next == 63 or next == 123 then
+                fail(p, "repetition operator has nothing to repeat", p.at, p.at)
+            end
+        end
+    end
+    if #items == 0 then
+        return addempty(p, start)
+    elseif #items == 1 then
+        return items[1]
+    end
+
+    return addnode(p, syntax.Node(kind = syntax.CONCAT, children = items), maximumdepth + 1, size, start)
+end
+
+parsealternation = function(p: Parser, depth: integer, groupstart: integer): integer
+    if depth > p.limits.nesting then
+        fail(p, "pattern nests deeper than its limit", groupstart, p.at)
+    end
+    local start = p.at
+    local branches: {integer} = {concatenation(p, depth)}
+    while peek(p) == 124 do
+        p.at += 1
+        branches[#branches + 1] = concatenation(p, depth)
+    end
+    if #branches == 1 then
+        return branches[1]
+    end
+    local maximumdepth: integer = 0
+    local size: integer = 0
+    for _, branch in ipairs(branches) do
+        maximumdepth = math.max(maximumdepth, p.depthof[branch]) as integer
+        size += p.sizeof[branch] + 1
+    end
+    if size > p.limits.size then
+        fail(p, "pattern exceeds its compiled size limit", start, p.at - 1)
+    end
+
+    return addnode(p, syntax.Node(kind = syntax.ALTERNATE, children = branches), maximumdepth + 1, size, start)
+end
+
+local function run(p: Parser): Ast
+    local root = parsealternation(p, 1, 1)
+    if peek(p) == 41 then
+        fail(p, "unopened group", p.at, p.at)
+    end
+    if p.sizeof[root] > p.limits.size then
+        fail(p, "pattern exceeds its compiled size limit", 1, #p.source)
+    end
+
+    return syntax.Ast(
+        nodes = p.nodes,
+        root = root,
+        sets = p.sets,
+        groups = p.groups + 1,
+        names = p.names,
+        groupnames = p.groupnames
+    )
+end
+
+--- Parses a pattern, answering its IR or the error that stopped it.
+export function parse(source: string, flags: Flags, limits: Limits): (Ast?, Error?)
+    if #source > limits.patternbytes then
+        return nil, syntax.Error(message = "pattern exceeds its byte limit", start = 1, stop = #source)
+    end
+    local p = scanner.Parser(
+        source = source,
+        at = 1,
+        flags = copyflags(flags),
+        limits = limits,
+        nodes = {},
+        depthof = {},
+        sizeof = {},
+        sets = {},
+        setindex = {},
+        groups = 0,
+        names = {},
+        groupnames = {}
+    )
+    local ok, result = pcall(run, p)
+    if ok then
+        return result as Ast, nil
+    end
+    if result is scanner.Failure then
+        return nil, result.problem
+    end
+    error(result, 0)
+end

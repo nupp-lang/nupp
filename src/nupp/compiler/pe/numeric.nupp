@@ -186,6 +186,25 @@ export function unary(op: string, a: any): any
     return ~a
 end
 
+--- `value`, what folding the checked expression `node` over 64-bit integers
+--- answered, as the 32-bit operation it is made as when it runs: an `int32` or
+--- `uint32` result keeps its low bits and its own sign.
+export function established(node: any, value: any): any
+    local facts = node ~= nil and node.fixedWidthEstablished or nil
+    local held = node ~= nil and node.inferredType or nil
+    if facts == nil or held == nil or not facts[held.tag] or math.type(value) ~= "integer" then
+        return value
+    end
+    local low = (value as integer) & 0xffffffff
+    if held.tag == "uint32" then
+        return low
+    elseif held.tag == "int32" then
+        return low >= 0x80000000 and low - 0x100000000 or low
+    end
+
+    return value
+end
+
 --- The comparison `b op' a` that means `a op b`.
 export const flipped: {[string]: string} = {["=="] = "==", ["<"] = ">", ["<="] = ">=", [">"] = "<", [">="] = "<="}
 

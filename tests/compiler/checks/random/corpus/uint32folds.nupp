@@ -1,0 +1,26 @@
+-- > 4294967290
+-- > 94
+-- > 11
+-- > 4294967200
+-- > -2147483644
+-- > -16
+-- Arithmetic on 32-bit values the compiler knows keeps the 32 bits it keeps
+-- when it runs.
+local log: {string} = {}
+
+local function say(text: string): nil
+    log[#log + 1] = text
+end
+
+const FIVE: uint32 = 5
+const HIGH: uint32 = 4294967290
+const TOP: int32 = 2147483647
+const SMALL: int32 = 5
+say(tostring(~FIVE))
+say(tostring(HIGH + 100))
+say(tostring(FIVE - HIGH))
+say(tostring(HIGH << 4))
+say(tostring(TOP + SMALL))
+say(tostring(TOP << 4))
+
+return table.concat(log, "\n")

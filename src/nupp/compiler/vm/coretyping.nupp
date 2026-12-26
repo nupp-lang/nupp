@@ -157,14 +157,18 @@ local function computing(g: any): {[integer]: boolean}
     return read
 end
 
--- The class of constant `constant` of a graph, if it is a number.
+--- The integer operations that trap on overflow, each with its wrapping form.
+export const WRAPPING: {
+    [string]: string
+} = {["ADD.I64"] = "WADD.I64", ["SUB.I64"] = "WSUB.I64", ["MUL.I64"] = "WMUL.I64"}
 
---- The integer sums of `g` that wrap rather than trap: an `Add` whose sum
---- is compared with one of its own operands is a wrap check, as a numeric
---- loop's step is (nupp.compiler.vm.taggedstatements), so the check sees the
---- wrapped sum it asks about. An unsigned loop compares both with their sign
---- bits flipped, by `BXOR`, which the check sees through.
-export function wrapChecked(g: any): {[integer]: boolean}
+--- The integer results of `g` that wrap rather than trap: those of `words`, which the
+--- checked type says are uint64 words (nupp.compiler.vm.checkedkinds.wrapsOf), and an
+--- `Add` whose sum is compared with one of its own operands is a wrap check, as a
+--- numeric loop's step is (nupp.compiler.vm.taggedstatements), so the check sees the
+--- wrapped sum it asks about. An unsigned loop compares both with their sign bits
+--- flipped, by `BXOR`, which the check sees through.
+export function wrapChecked(g: any, words: {[integer]: boolean}?): {[integer]: boolean}
     local sums: {[integer]: {integer}} = {}
     local flipped: {[integer]: integer} = {}
     local bxor = corelibrary.id("BXOR")
@@ -187,6 +191,9 @@ export function wrapChecked(g: any): {[integer]: boolean}
     end
 
     local wrapping: {[integer]: boolean} = {}
+    for value in pairs(words or {}) do
+        wrapping[value as integer] = true
+    end
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             if op == "Lt" or op == "Le" then
@@ -205,6 +212,7 @@ export function wrapChecked(g: any): {[integer]: boolean}
     return wrapping
 end
 
+-- The class of constant `constant` of a graph, if it is a number.
 local function constantClass(constant: any): string?
     if constant == nil then
         return nil

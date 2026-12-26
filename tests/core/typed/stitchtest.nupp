@@ -7,9 +7,12 @@ local test = require("assert")
 local loader: any = require
 local stitch: any = loader("nupp.core.stitch")
 local source: any = loader("nupp.core.stitch.source")
+local program: any = loader("nupp.core.stitch.program")
 local patch: any = loader("nupp.core.stitch.patch")
 local stencils: any = loader("nupp.core.stencils")
 local words: any = loader("nupp.core.bytecode.words")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local fs: any = loader("nupp.compiler.fs")
 
 local M = {}
 
@@ -78,7 +81,7 @@ end
 local function summing(): any
     return read(
         {
-            {"ENTER", 4, 0, 0},
+            {"ENTER", 4, 0, 0, 0, 0},
             {"KINT", 0, 0},
             {"KINT", 1, 0},
             {"KINT", 2, 1},
@@ -155,7 +158,14 @@ end
 -- Doubles an integer, then runs `instruction` over the frame.
 local function reaching(instruction: {any}): any
     return read(
-        {{"ENTER", 2, 0, 0}, {"KINT", 0, 5}, {"ADD.I64", 1, 0, 0}, instruction, {"ADD.I64", 1, 1, 0}, {"JMP", -1}},
+        {
+            {"ENTER", 2, 0, 0, 0, 0},
+            {"KINT", 0, 5},
+            {"ADD.I64", 1, 0, 0},
+            instruction,
+            {"ADD.I64", 1, 1, 0},
+            {"JMP", -1}
+        },
         {"box", "box", "box", "raw", "raw"}
     )
 end
@@ -175,7 +185,7 @@ end
 
 function M.aSlotAPointerReachesIsNeverLeftInARegister(): nil
     local kinds = {"raw", "raw", "raw", "raw"}
-    local instructions = {{"ENTER", 4, 0, 0}, {"ADD.I64", 1, 1, 2}, {"ADD.I64", 0, 1, 1}, {"JMP", -1}}
+    local instructions = {{"ENTER", 4, 0, 0, 0, 0}, {"ADD.I64", 1, 1, 2}, {"ADD.I64", 0, 1, 1}, {"JMP", -1}}
     local plain = read(instructions, kinds)
     local pinned = read(instructions, kinds, {structs = {{first = 1, count = 1}}})
     test.eq(pinned.pinned.i1, true)
@@ -201,6 +211,263 @@ end
 -- The word of an arm64 instruction, or `code` itself.
 local function word(value: integer): string
     return patch.bytes(value, 4)
+end
+
+-- Calls the runtime every way a stencil does: `BOX.I` allocates, `CALL` takes
+-- the dynamic edge and `ADD.I64` can fail.
+local function calling(): any
+    return read({{"ENTER", 2, 0, 0, 0, 0}, {"BOX.I", 1, 0}, {"CALL", 0, 1, 1, 0}, {"ADD.I64", 0, 0, 1}, {"JMP", -1}}, {
+        "box",
+        "box",
+        "raw",
+        "raw"
+    })
+end
+
+-- What stands for a function outside until the code is loaded: its number in
+-- the low half.
+const PLACEHOLDER: integer = 0x5717c0de00000000
+
+local CALLS = "tests/core/stitchedcalls.h"
+
+-- `calling` stitched for each machine as the C the bridge's contracts run:
+-- its bytes, where its last two instructions are, and where the address of
+-- each function outside goes.
+local function stitchedCalls(): string
+    local out: {
+        string
+    } = {
+        "/**",
+        " * @file",
+        " * @brief A function stitched for each machine, which stitchtest writes.",
+        " */",
+        "#include <stddef.h>",
+        ""
+    }
+    for _, machine in ipairs(MACHINES) do
+        local names: {string} = {}
+        local made = stitch.stitch(stencils.shipped(machine), calling(), function(name: string): integer
+            names[#names + 1] = name
+
+            return PLACEHOLDER + #names
+        end)
+        out[#out + 1] = "#if" .. (machine == "x64" and " defined(__x86_64__)" or " defined(__aarch64__)")
+        out[#out + 1] = "static const unsigned char stitchedcode[] = {"
+        for at = 1, #made.code, 12 do
+            local line = made.code:sub(at, at + 11):gsub(".", function(byte: string): string
+                return ("0x%02x, "):format(byte:byte() as integer)
+            end)
+            out[#out + 1] = "    " .. line:sub(1, -2)
+        end
+        out[#out + 1] = "};"
+        out[#out + 1] = ""
+        out[#out + 1] = ("enum { STITCHED_AFTER_CALL = %d };"):format(made.positions[4].offset)
+        out[#out + 1] = ""
+        out[#out + 1] = "static const struct stitchedcall {"
+        out[#out + 1] = "  size_t offset;"
+        out[#out + 1] = "  const char *name;"
+        out[#out + 1] = "} stitchedcalls[] = {"
+        for number, name in ipairs(names) do
+            local at = assert(made.code:find(patch.bytes(PLACEHOLDER + number, 8), 1, true)) as integer
+            out[#out + 1] = ("    {%d, \"%s\"},"):format(at - 1, name)
+        end
+        out[#out + 1] = "};"
+        out[#out + 1] = "#endif"
+    end
+
+    return table.concat(out, "\n") .. "\n"
+end
+
+function M.theBridgesContractsRunWhatIsStitchedNow(): nil
+    local made = stitchedCalls()
+    if fs.readFile(CALLS) ~= made then
+        assert(fs.writeFile("build/stitchedcalls.h", made))
+        error(CALLS .. " is stale: copy build/stitchedcalls.h there", 0)
+    end
+end
+
+function M.theRuntimeHasEveryFunctionAStencilCalls(): nil
+    local known = assert(fs.readFile("native/corec/stencilcalls.c")) as string
+    local missing: {string} = {}
+    for _, machine in ipairs(MACHINES) do
+        for _, found in pairs(stencils.shipped(machine).byName) do
+            local pieces: {any} = {found.main}
+            for _, cold in ipairs(found.cold) do
+                pieces[#pieces + 1] = cold
+            end
+            for _, piece in ipairs(pieces) do
+                for _, hole in ipairs(piece.holes) do
+                    if hole.to:find("^nupp%.") ~= nil and known:find("\"" .. hole.to .. "\"", 1, true) == nil then
+                        missing[#missing + 1] = hole.to
+                    end
+                end
+            end
+        end
+    end
+    test.eq(table.concat(missing, " "), "")
+end
+
+-- The words of a 16-byte instruction: its opcode, `a`, `b` and `c`, `d` and `w`.
+local function wide(name: string, a: integer, b: integer, c: integer, d: integer, w: integer): {integer}
+    local number = CODES.byName[name].number as integer
+
+    return {number | a << 8 | b << 16 | c << 24 | (d & 0xffffffff) << 32, w}
+end
+
+-- `instructions`, each its two words, as a running program's function in a
+-- frame of `values` value slots and `integers` integers.
+local function running(instructions: {{integer}}, values: integer, integers: integer): any
+    return program.read(FIRST_ADDRESS, #instructions, values, integers, function(address: integer): integer
+        local offset = address - FIRST_ADDRESS
+
+        return instructions[offset // INSTRUCTION_BYTES + 1][offset % INSTRUCTION_BYTES // 8 + 1]
+    end)
+end
+
+-- No opcode of either kind has this number, so the program reader takes it for
+-- one that is not typed.
+const UNTYPED: integer = 255
+
+function M.aRunningProgramsInstructionsAreRead(): nil
+    local code = running(
+        {
+            wide("ENTER", 2, 0, 0, 0, 0),
+            wide("KI64", 1, 0, 0, 0, -7),
+            wide("KINT", 0, 0, 0, -3, 0),
+            {UNTYPED | 9 << 8, 0},
+            wide("JLT.I64", 0, 1, 0, -2, 0),
+            {UNTYPED, 0}
+        },
+        3,
+        2
+    )
+    test.eq(code.instructions[2].operands.w, -7)
+    test.eq(code.instructions[3].operands.d, -3)
+    test.eq(code.instructions[4].opcode.name, "LEAVE")
+    test.eq(code.instructions[5].target, 4)
+    test.eq(code.instructions[5].address, FIRST_ADDRESS + 4 * INSTRUCTION_BYTES)
+    test.eq(code.values, 3)
+    test.eq(code.integers, 2)
+    test.eq(code.lands, false)
+end
+
+function M.anInstructionWithoutAStencilLeaves(): nil
+    local code = running(
+        {
+            wide("ENTER", 3, 0, 0, 0, 0),
+            wide("KINT", 0, 0, 0, 5, 0),
+            wide("ADD.I64", 1, 0, 0, 0, 0),
+            {UNTYPED, 0},
+            wide("ADD.I64", 2, 1, 0, 0, 0),
+            {UNTYPED, 0}
+        },
+        1,
+        3
+    )
+    for _, machine in ipairs(MACHINES) do
+        local positions = stitched(machine, code).positions
+        test.eq(positions[4].flushed, true, machine)
+        test.eq(next(positions[5].cached), nil, machine .. " keeps nothing in a register")
+        test.eq(positions[3].entry, false, machine)
+        test.eq(positions[5].entry, true, machine .. " can be entered where the interpreter comes back")
+        -- What leaves takes the instruction's address with it.
+        assert(touches(stencil(machine, "LEAVE generic").main, "NUPP_HOLE_PC"), machine)
+    end
+end
+
+-- Today's jump `name`, testing value slot `a`.
+local function jumping(name: string, a: integer, d: integer): {integer}
+    return {(bytecode.describe(name).id as integer) | a << 8 | (d & 0xffffffff) << 32, 0}
+end
+
+-- The name and operands of what the jump `name` is read as where it follows
+-- `before`.
+local function readAs(name: string, before: {{integer}}): (string, any)
+    local instructions = {wide("ENTER", 4, 0, 0, 0, 0)}
+    for _, instruction in ipairs(before) do
+        instructions[#instructions + 1] = instruction
+    end
+    instructions[#instructions + 1] = jumping(name, 2, 1)
+    instructions[#instructions + 1] = {UNTYPED, 0}
+    instructions[#instructions + 1] = {UNTYPED, 0}
+    local code = running(instructions, 3, 4)
+    local jump = code.instructions[#before + 2]
+    if jump.target ~= nil then
+        test.eq(jump.target, #before + 4)
+    end
+
+    return jump.opcode.name, jump.operands
+end
+
+function M.aJumpOnAComparisonIsReadAsOne(): nil
+    local less = wide("LT.I64", 2, 0, 1, 0, 0)
+    local name, operands = readAs("JmpIf", {less})
+    test.eq(name, "JLT.I64")
+    test.eq(operands.a, 0)
+    test.eq(operands.b, 1)
+    -- `not (a < b)` is `b <= a`, but not of floats.
+    name, operands = readAs("JmpIfNot", {less})
+    test.eq(name, "JLE.I64")
+    test.eq(operands.a, 1)
+    test.eq(operands.b, 0)
+    test.eq((readAs("JmpIf", {wide("LT.F64", 2, 0, 1, 0, 0)})), "JLT.F64")
+    test.eq((readAs("JmpIfNot", {wide("LT.F64", 2, 0, 1, 0, 0)})), "LEAVE")
+    test.eq((readAs("JmpIfNot", {wide("EQ.F64", 2, 0, 1, 0, 0)})), "JNE.F64")
+    -- Another slot may be written between them, one it compares may not.
+    test.eq((readAs("JmpIf", {less, wide("KINT", 3, 0, 0, 5, 0)})), "JLT.I64")
+    test.eq((readAs("JmpIf", {less, wide("KINT", 1, 0, 0, 5, 0)})), "LEAVE")
+    test.eq((readAs("JmpIf", {wide("LT.I64", 1, 0, 1, 0, 0)})), "LEAVE", "another slot's answer")
+    test.eq((readAs("JmpIf", {less, {UNTYPED, 0}})), "LEAVE", "after what is not typed")
+    test.eq((readAs("JmpIf", {jumping("Jmp", 0, 1), less})), "LEAVE", "where a jump lands")
+end
+
+function M.onlyAForwardJumpIsStitched(): nil
+    test.eq((readAs("Jmp", {})), "JMP")
+    local code = running({wide("ENTER", 1, 0, 0, 0, 0), jumping("Jmp", 0, -1)}, 1, 1)
+    test.eq(code.instructions[2].opcode.name, "LEAVE")
+    test.eq(code.instructions[2].target, nil)
+end
+
+-- The interpreter goes on in stitched code at the header of a loop, where a
+-- typed call enters and after one, though no stitched jump goes there.
+function M.theRuntimeCanEnterWhereItGoesOn(): nil
+    local code = running(
+        {
+            wide("ENTER", 3, 0, 0, 2, 0),
+            wide("KINT", 0, 0, 0, 5, 0),
+            wide("KINT", 1, 0, 0, 1, 0),
+            wide("ADD.I64", 0, 0, 1, 0, 0),
+            wide("ADD.I64", 2, 0, 1, 0, 0),
+            jumping("Jmp", 0, -3),
+            wide("CALLT", 0, 0, 0, 0, 1),
+            wide("ADD.I64", 0, 0, 1, 0, 0),
+            wide("RET.I", 0, 0, 0, 0, 0),
+            {UNTYPED, 0}
+        },
+        2,
+        3
+    )
+    test.eq(code.instructions[7].opcode.name, "LEAVE", "the runtime makes a typed call")
+    local entered: {integer} = {1, 3, 4, 7, 8}
+    for _, machine in ipairs(MACHINES) do
+        local positions = stitched(machine, code).positions
+        for _, index in ipairs(entered) do
+            test.eq(positions[index].entry, true, machine .. " at " .. index)
+            test.eq(positions[index].flushed, true, machine .. " at " .. index)
+        end
+        test.eq(positions[5].entry, false, machine)
+        test.eq(positions[9].flushed, true, machine .. " returns from the frame")
+    end
+end
+
+function M.aFunctionThatGoesOnAfterFailingKeepsItsFrame(): nil
+    for _, machine in ipairs(MACHINES) do
+        local code = summing()
+        code.lands = true
+        local positions = stitched(machine, code).positions
+        test.eq(positions[ADD].flushed, true, machine)
+        test.eq(next(positions[COMPARE].cached), nil, machine .. " keeps nothing past what can fail")
+    end
 end
 
 function M.eachHoleIsFilledAsItsInstructionEncodesIt(): nil

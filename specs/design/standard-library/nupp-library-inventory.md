@@ -75,8 +75,8 @@ the migration is open, then use the generated reference for the living API.
 
 ## Coverage
 
-The inventory covers 3,118 names. Keep or change 1,877 operations and
-1,124 types, fields and values. Retire 92 operations and 25 other names.
+The inventory covers 3,154 names. Keep or change 1,887 operations and
+1,150 types, fields and values. Retire 92 operations and 25 other names.
 Count each overload set once and count renamed operations under the new
 name. Proposed additions are counted separately.
 
@@ -157,17 +157,6 @@ shipped; the rest are proposed.
 | `nupp.snapshot` | `RestoreContext`, `SizeReport` |
 | `nupp.snapshot.RestoreContext` | `mode`, `path` |
 
-The [text patterns spec](../../todo/standard-library/nupp-text-patterns.md#tasks)
-adds the following string helpers and regular expressions. Move each
-entry to the public tables when it ships.
-
-| Owner | Operations | Types, fields and values |
-| --- | --- | --- |
-| `string` | `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `fromcodes`, `has`, `index`, `lines`, `replace`, `rindex`, `split`, `startswith`, `trim` |  |
-| `regex` | `compile`, `escape`, `trycompile` | `Error`, `Match`, `Options`, `Regex` |
-| `regex.Regex` | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
-| `regex.Match` | `get`, `span` | `start`, `stop`, `text` |
-
 ## Globals and assertions
 
 | Owner | Decision | Operations | Types, fields and values |
@@ -185,6 +174,11 @@ entry to the public tables when it ships.
 
 | Owner | Decision | Operations | Types, fields and values |
 | --- | --- | --- | --- |
+| `regex` | Keep | `compile`, `escape`, `trycompile` | `Error`, `Match`, `Options`, `Regex` |
+| `regex.Error` | Keep |  | `message`, `start`, `stop` |
+| `regex.Match` | Keep | `get`, `span` | `start`, `stop`, `text` |
+| `regex.Options` | Keep |  | `cancelled`, `crlf`, `dotall`, `extended`, `ignorecase`, `lazy`, `multiline`, `nestlimit`, `patternlimit`, `repetitionlimit`, `sizelimit`, `unicode`, `worklimit` |
+| `regex.Regex` | Keep | `each`, `find`, `replace`, `split`, `test` | `groups`, `names`, `source` |
 | `string` | Keep | `byte`, `char`, `codes`, `count`, `cutprefix`, `cutsuffix`, `endswith`, `fields`, `format`, `fromcodes`, `has`, `index` |  |
 | `string` | Keep | `len`, `lines`, `lower`, `rep`, `replace`, `reverse`, `rindex`, `split`, `startswith`, `sub`, `trim`, `trimend`, `trimstart`, `upper` |  |
 | `string` | Retire | `find`, `gmatch`, `gsub`, `match` |  |
@@ -666,7 +660,7 @@ change, so a binding is the edition 1 function with its positions moved.
 | `string.index`, `string.rindex` | `init` is one more, and the position reported, through `utf8.position`, one less |
 | `string.codes` | `init` is one more, and each position yielded, through `utf8.counted`, one less |
 | `utf8.offset` | `init` is one more, and the position reported, through `utf8.position`, one less |
-| `regex` `test`, `find`, `each`, `replace`, `split` | Not in the library yet; `text-regex` declares their `init` and match span bindings when it adds them |
+| `regex` `test`, `find`, `each`, `replace`, `split` | No binding yet, so they count from 1 in both editions; `text-edition-offsets` adds their `init` and match span bindings |
 
 ## Migration of retired public names
 
