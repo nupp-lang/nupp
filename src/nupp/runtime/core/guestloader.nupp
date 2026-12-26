@@ -46,15 +46,25 @@ end
 
 -- The installed artifact keeps the original header and relocation words.
 -- A snapshot can undo the relocation into a copy using only these counts.
+-- `compileTime` counts the functions of the compile-time chunks before it, and
+-- `padding` keeps the artifact that follows on REGION_ALIGN.
 local struct Recipe
     functions: uint64
     signatures: uint64
     calls: uint64
+    compileTime: uint64
+    padding: uint64
     header: Header
 end
 
 -- "\27Nupp", a zero, the format's version and a zero, little-endian.
 export const MAGIC: uint64 = 0x0001007070754E1BULL
+-- The same with its last byte one: a chunk of compile-time code, which the
+-- compiler loads to run while it checks a program. Whether it does depends on
+-- what an earlier run left stored, so the chunk is no part of the program: the
+-- code identity leaves it out, a saved function number doesn't count its
+-- functions (`savedId`), and none of them can be saved.
+export const COMPILE_TIME_MAGIC: uint64 = 0x0101007070754E1BULL
 -- A dynamic call site's absent target, which renumbering leaves as it is.
 const ABSENT: uint64 = 0xffffffffULL
 -- The first catalog version a chunk loads into, and loads at.
@@ -501,6 +511,80 @@ local function place(c: voidptr, bytes: uint64): uint64
     return at
 end
 
+-- The recipe of the installed chunk whose artifact is at `data`.
+local function recipeOf(data: uint64): voidptr
+    return native.pointer(data - native.sizeOf<Recipe>())
+end
+
+local function functionsIn(data: uint64): uint64
+    return native.load64(native.pointer(data), native.fieldOffset<catalog.Descriptor>("ownerCount"))
+end
+
+-- Whether the installed chunk whose artifact is at `data` is compile-time code.
+local function isCompileTime(data: uint64): boolean
+    local header = native.offset(recipeOf(data), native.fieldOffset<Recipe>("header"))
+
+    return native.load64(header, native.fieldOffset<Header>("magic")) == COMPILE_TIME_MAGIC
+end
+
+-- How many compile-time functions were installed before the chunk at `data`.
+local function compileTimeBefore(data: uint64): uint64
+    return native.load64(recipeOf(data), native.fieldOffset<Recipe>("compileTime"))
+end
+
+-- How many of catalog `c`'s functions are compile-time code.
+export function compileTimeCount(c: voidptr): uint64
+    local functions = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    if functions == functionsIn(native.load64(c, native.fieldOffset<catalog.Catalog>("data"))) then
+        return 0ULL
+    end
+    local last = catalog.base(c, functions - 1ULL)
+    local count = compileTimeBefore(last)
+    if isCompileTime(last) then
+        count = count + functionsIn(last)
+    end
+
+    return count
+end
+
+-- Whether function `id` is compile-time code, which no snapshot can save.
+export function compileTime(c: voidptr, id: uint64): boolean
+    return id >= functionsIn(native.load64(c, native.fieldOffset<catalog.Catalog>("data")))
+        and isCompileTime(catalog.base(c, id))
+end
+
+-- The number a snapshot saves function `id` by: its id without the compile-time
+-- functions before it, which another run of the program may not have loaded.
+export function savedId(c: voidptr, id: uint64): uint64
+    if id < functionsIn(native.load64(c, native.fieldOffset<catalog.Catalog>("data"))) then
+        return id
+    elseif compileTime(c, id) then
+        error("snapshot: a function of compile-time code cannot be saved")
+    end
+
+    return id - compileTimeBefore(catalog.base(c, id))
+end
+
+-- The id here of the function saved as `saved`, or one past the catalog's when
+-- it has none.
+export function restoredId(c: voidptr, saved: uint64): uint64
+    local first = functionsIn(native.load64(c, native.fieldOffset<catalog.Catalog>("data")))
+    if saved < first or compileTimeCount(c) == 0ULL then
+        return saved
+    end
+    local functions = native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    while first < functions do
+        local data = catalog.base(c, first)
+        local id = saved + compileTimeBefore(data)
+        first = first + functionsIn(data)
+        if not isCompileTime(data) and id < first then
+            return id
+        end
+    end
+
+    return functions
+end
+
 -- Installs the chunk artifact of `bytes` mapped at `data`, followed by
 -- `count` relocation words. `source` is the original chunk string's bytes.
 local function admit(ctx: voidptr, data: uint64, bytes: uint64, count: uint64, source: uint64): uint64
@@ -540,7 +624,7 @@ local function admit(ctx: voidptr, data: uint64, bytes: uint64, count: uint64, s
             data - program
         )
         installed = join(ctx, c, d, functions)
-        if installed ~= 0ULL then
+        if installed ~= 0ULL and not isCompileTime(data) then
             -- The installed copy carries addresses and indices derived from this
             -- runtime's layout. The hash uses the caller's original bytes.
             local previous = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
@@ -570,7 +654,8 @@ export function install(ctx: voidptr, chunk: uint64): uint64
     local header = native.pointer(source)
     local bytes = native.load64(header, native.fieldOffset<Header>("bytes"))
     local count = native.load64(header, native.fieldOffset<Header>("relocations"))
-    if native.load64(header, native.fieldOffset<Header>("magic")) ~= MAGIC
+    local magic = native.load64(header, native.fieldOffset<Header>("magic"))
+    if (magic ~= MAGIC and magic ~= COMPILE_TIME_MAGIC)
         or bytes == 0ULL
         or bytes % WORD ~= 0ULL
         or bytes > length - headerBytes
@@ -602,6 +687,7 @@ export function install(ctx: voidptr, chunk: uint64): uint64
         native.fieldOffset<Recipe>("calls"),
         native.load64(c, native.fieldOffset<catalog.Catalog>("contractCount"))
     )
+    native.store64(recipe, native.fieldOffset<Recipe>("compileTime"), compileTimeCount(c))
     copy(start + native.word(recipeHeader), source, length)
     local data = start + recipeBytes
     local installed = admit(ctx, data, bytes, count, source)

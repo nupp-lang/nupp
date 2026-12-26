@@ -31,6 +31,7 @@ const tables = require("nupp.runtime.core.coretables")
 const ints = require("nupp.runtime.core.coreintegers")
 const stacks = require("nupp.runtime.core.stacks")
 const datasnapshot = require("nupp.runtime.core.datasnapshot")
+const loader = require("nupp.runtime.core.guestloader")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestlanding = require("nupp.runtime.core.guestlanding")
@@ -1096,6 +1097,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         error("snapshot: an inactive coroutine holds a stack")
     end
     -- Check the complete chain before creating any graph roots.
+    local c = native.loadPointer(ctx, context.CATALOG)
     local remaining = depth
     local at = activeFrame
     while remaining > 0ULL do
@@ -1115,6 +1117,8 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
         then
             error("snapshot: a coroutine frame holds object or spill storage")
         end
+        -- Refuses a frame of compile-time code.
+        local _ = loader.savedId(c, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
         at = native.load64(frame, native.fieldOffset<frames.Frame>("previous"))
         remaining = remaining - 1ULL
     end
@@ -1148,8 +1152,9 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             collector.scopePush(h, values.TAG_OBJ | image)
             put(h, pack, SAVED_RESUMER + index, values.TAG_OBJ | image)
             collector.scopeClose(h, mark)
-            putWord(h, image, SAVED_ID, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
-            saveIdentity(ctx, h, image, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
+            local id = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+            putWord(h, image, SAVED_ID, loader.savedId(c, id))
+            saveIdentity(ctx, h, image, id)
             putWord(h, image, SAVED_PC, native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")))
             put(h, image, SAVED_CLOSURE, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))
             putWord(h, image, SAVED_RESULT_SLOT, native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")))
@@ -1241,7 +1246,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
     local index: uint64 = 1ULL
     while index <= depth do
         local image = tableAt(pack, SAVED_RESUMER + index)
-        local id = wordAt(image, SAVED_ID)
+        local id = loader.restoredId(c, wordAt(image, SAVED_ID))
         local pc = wordAt(image, SAVED_PC)
         local closure = valueAt(image, SAVED_CLOSURE)
         local slot = wordAt(image, SAVED_RESULT_SLOT)
@@ -1365,7 +1370,7 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
     local index: uint64 = 1ULL
     while index <= depth do
         local image = tableAt(pack, SAVED_RESUMER + index)
-        local id = wordAt(image, SAVED_ID)
+        local id = loader.restoredId(c, wordAt(image, SAVED_ID))
         local closure = valueAt(image, SAVED_CLOSURE)
         local parent = native.pointer(frame)
         if index == 1ULL then

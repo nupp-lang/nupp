@@ -758,7 +758,8 @@ local function compiled(
     display: string,
     source: string?,
     watched: boolean?,
-    target: coretarget.Snapshot?
+    target: coretarget.Snapshot?,
+    compileTime: boolean?
 ): (any, string?)
     local snapshot = target or coretarget.capture()
     lastCheck = nil
@@ -768,7 +769,7 @@ local function compiled(
             catalog.runtimeTarget = snapshot
             local compiled = program.compile(catalog, profile(watched))
             local code = executable.fromChecked(compiled, VERSION, true)
-            local bytes = writer.chunk(code)
+            local bytes = writer.chunk(code, compileTime)
             local recorded = lastCheck
             if recorded ~= nil then
                 recorded.target = snapshot
@@ -834,7 +835,8 @@ end
 --- Compile `text`, which names nothing global, for a compiler that may be
 --- checking or compiling a chunk already: a `comptime` body runs while the
 --- source around it is checked, the prelude's included, and what the outer
---- compile has recorded stays its own.
+--- compile has recorded stays its own. The chunk is marked as compile-time code,
+--- which a snapshot of the running program leaves out and refuses to save.
 export function compileClosed(text: string, display: string): (string?, string?)
     local heldCheck, heldText, heldRecording, heldFactory = lastCheck, compilingText, recording, factoryRead
     recording = false
@@ -843,7 +845,11 @@ export function compileClosed(text: string, display: string): (string?, string?)
             return describe(chunkText, chunkDisplay, chunkSource, nil, true)
         end,
         text,
-        display
+        display,
+        nil,
+        nil,
+        nil,
+        true
     )
     lastCheck, compilingText, recording, factoryRead = heldCheck, heldText, heldRecording, heldFactory
 
