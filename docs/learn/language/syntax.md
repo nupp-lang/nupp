@@ -443,10 +443,10 @@ Besides Lua's keywords, a `.nupp` file reserves `cdef`, `continue`, `export`,
 not a variable, a parameter, a field after `.` or `:`, or a table key written
 `word = value`. Write such a key as `["struct"] = value` and read it as
 `t["struct"]`. `global` declarations were removed; a module shares a declaration
-with `export`, and another file reads it through `require`.
+with `export`, and another file reaches it with `import`.
 
 The remaining introducers stay contextual: `type`, `record`, `const`,
-`from`, `module`, `as`, `is`, `comptime`, `takes`, `borrows`,
+`from`, `import`, `as`, `is`, `comptime`, `takes`, `borrows`,
 `exclusive`, `retains`, `releases`, `out`, `case`, `where` and `yield` are
 ordinary names wherever a declaration cannot start.
 

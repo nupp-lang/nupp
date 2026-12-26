@@ -783,9 +783,9 @@ export record ModuleStmt is Hints
     names: {lexer.Token}
 end
 
---- `export` applied to a declaration, or `export = value` for an existing module
---- value. The assignment form lets an established Lua-shaped module adopt a declared
---- identity without changing its runtime identity or allocating wrappers per member.
+--- `export` applied to a declaration, or `export a.b.{x}`, which publishes
+--- declarations another module holds. `equal` and `value` are the removed
+--- `export = value`, kept so its diagnostic can write `return value`.
 export record ExportStmt is Hints
     {Node | lexer.Token}
 
