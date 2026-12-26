@@ -211,6 +211,7 @@ fmttreetest                   | keep        | -                     | the tools:
 fmttypetest                   | keep        | -                     | the tools: supertypes stay on the declaration line; several supertypes still fit on one line
 fmtwidthtest                  | keep        | -                     | the tools: internal inner annotation stays tight and at file scope; indent is four spaces
 framerootstest                | keep        | -                     | the typed frame layout table: a collection at a safepoint keeps what each live reference kind reaches, by its storage class
+frozenregiontest              | keep        | -                     | the image format: a frozen graph reads back with its sharing, cycles, numbers and sets, and a damaged region is refused
 functioncleanuptest           | keep        | -                     | the compiler: Owners released by `affine` cleanups, as a program runs: each case notes the calls it makes, so the order owners are released in is what is held
 ]==],
     -- g to p
@@ -249,6 +250,7 @@ inlinemethodtest              | keep        | -                     | the checke
 inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
+interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
@@ -314,6 +316,7 @@ ownedcallablestest            | retire-with | optimizing-tier       | checks own
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
 ownershipregiontest           | keep        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
 ownershiptest                 | keep        | -                     | the checker: a closeable bound destroys factory results on every exit; a callable bound retains the actual owning result; keeps the process starts its helpers make
+packagemanifesttest           | keep        | -                     | the project model: a package.nupp is data checked where each key is written; which file marks a package root
 packtest                      | keep        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check
 parallelcheckprotocoltest     | keep        | -                     | the project model: round trips binary payloads; rejects malformed and trailing payloads
 parallelchecktest             | keep        | -                     | the project model: recursively staged runtime sources remain compiler owned; late runtime linking updates an existing record; keeps the process starts that test exit codes and signals
@@ -413,6 +416,11 @@ redeclaretest                 | port        | -                     | the checke
 referencetest                 | keep        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples
 reflectionnamestest           | keep        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | keep        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
+regexapitest                  | keep        | -                     | the standard library: compiling, searching, groups, replacement templates, splitting and escaping
+regexcorpustest               | port        | -                     | the standard library: the Rust regex crate's own cases, run through the public API
+regexenginetest               | port        | -                     | the standard library: every search strategy finds what the plain Pike VM finds on random patterns
+regexparsertest               | port        | -                     | the standard library: the IR the regex parser builds, its character sets and the span of each refusal
+regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables, held to their counts and hashes, and case folding
 reifiablerecordtest           | keep        | -                     | the checker: its cases
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
@@ -471,6 +479,7 @@ storeeffectstest              | keep        | -                     | the compil
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
+stringhelperstest             | keep        | -                     | the standard library: the plain-text string helpers, their results and their refusals
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder

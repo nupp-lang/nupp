@@ -12,7 +12,10 @@ Because Nupp types are content-address interned, plain equality on a module
 interface is the interface-hash comparison, for free.
 
 A cycle resolves to nil for the re-entrant edge, which is how a `require` cycle
-between modules terminates.
+between modules terminates. A lookup answered over that edge is used by whoever
+asked and worked out again on the next read: kept, it would tell a reader outside
+the cycle that a module checked long since has nothing to say, or not, by which
+module the cycle was entered at.
 ]]
 module nupp.compiler.project.query
 
@@ -57,6 +60,12 @@ export record Frame
 
     -- Large computations track the first observation of each dependency.
     seen: {[string]: {[any]: boolean}}?
+
+    --- The query being computed or validated, or nil for a frame that does neither.
+    name: string?
+
+    --- Set when what this computes read the re-entrant edge of a cycle.
+    open: boolean?
 end
 
 --- How to compute one query.
@@ -70,6 +79,10 @@ export record Def
     --- Decides whether a recomputed value counts as unchanged. Optional: plain equality
     --- is right for interned types and scalars.
     eq: (function(a: any, b: any): boolean)?
+
+    --- Whether its answer is kept even when it read the re-entrant edge of a cycle.
+    --- For a computation too large to repeat, whose caller settles it afterwards.
+    keepsOpen: boolean?
 end
 
 --- A query database: definitions, inputs, and everything memoized so far.
@@ -125,6 +138,16 @@ end
 --- @param eq decides "did the value really change", for the early cutoff
 function Q:define(name: string, fn: function(q: any, key: any): any, eq: (function(a: any, b: any): boolean)?)
     self.defs[name] = Def(fn = fn, eq = eq)
+end
+
+--- Registers a query whose answer is kept even when it read the re-entrant edge of a
+--- cycle: a whole module checked, which whoever asked for it settles afterwards. Not
+--- kept, a set of modules that require one another would be checked over and over.
+---
+--- @param name what to call it
+--- @param fn computes the value for a key
+function Q:defineKept(name: string, fn: function(q: any, key: any): any)
+    self.defs[name] = Def(fn = fn, keepsOpen = true)
 end
 
 --- Sets an input, which bumps the revision and so invalidates whatever depended on it.
@@ -192,6 +215,19 @@ local function record(self: Q, name: string, key: any)
     end
 end
 
+-- Marks the lookups being computed over a cycle's re-entrant edge, up to the
+-- computation that keeps its answer whatever it read.
+local function markOpen(self: Q): nil
+    for at = #self.stack, 1, -1 do
+        local frame = self.stack[at]
+        local def = frame.name and self.defs[frame.name as string] or nil
+        if def and def.keepsOpen then
+            return
+        end
+        frame.open = true
+    end
+end
+
 -- Validating an old answer reads its dependencies without recording those
 -- reads as observations of the caller.
 local function dependenciesHeld(self: Q, entry: Memo): boolean
@@ -240,6 +276,7 @@ function Q:get(name: string, key: any): any
     if active and active[key] then
         -- cycle: the re-entrant edge observes the previous value (or nil)
         record(self, name, key)
+        markOpen(self)
         return entry and entry.value or nil
     end
 
@@ -255,7 +292,8 @@ function Q:get(name: string, key: any): any
         -- entry again, and again, until the stack runs out. With it, the re-entrant
         -- edge reports what this entry last changed at, which is the same rule the
         -- computation path resolves a cycle by.
-        self.stack[#self.stack + 1] = Frame(deps = nil)
+        local frame = Frame(deps = nil, name = name)
+        self.stack[#self.stack + 1] = frame
         active = active or {}
         self.active[name] = active
         active[key] = true
@@ -266,7 +304,10 @@ function Q:get(name: string, key: any): any
             error(clean, 0)
         end
         if clean then
-            entry.verifiedAt = self.revision
+            -- Held only as far as an open cycle could say, it is asked again.
+            if not frame.open then
+                entry.verifiedAt = self.revision
+            end
             self.hits[name] = (self.hits[name] or 0) + 1
             record(self, name, key)
             return entry.value
@@ -281,7 +322,7 @@ function Q:get(name: string, key: any): any
     active = active or {}
     self.active[name] = active
     active[key] = true
-    self.stack[#self.stack + 1] = Frame(deps = {})
+    self.stack[#self.stack + 1] = Frame(deps = {}, name = name)
     local ok, value = pcall(def.fn, self, key)
     local frame = self.stack[#self.stack]
     self.stack[#self.stack] = nil
@@ -304,7 +345,15 @@ function Q:get(name: string, key: any): any
             value = entry.value
         end
     end
-    m[key] = Memo(value = value, changedAt = changedAt, verifiedAt = self.revision, deps = assert(frame.deps))
+    -- No revision is 0, so an open answer is computed again when next read.
+    local made = Memo(
+        value = value,
+        changedAt = changedAt,
+        verifiedAt = frame.open and 0 or self.revision,
+        deps = assert(frame.deps),
+        stale = frame.open
+    )
+    m[key] = made
     record(self, name, key)
 
     return value

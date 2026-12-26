@@ -280,7 +280,8 @@ row, so a replacement body, which has a row of its own, starts at 0. An address
 kept from before the array grew names a row nothing publishes to.
 
 **Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names,
-`RET.0` returns nothing, and `RET.N` returns several: `a`, `b`, `c` and the low
+`RET.0` returns nothing (the lowering answers nil with `RET.V` instead, since a call
+takes one result), and `RET.N` returns several: `a`, `b`, `c` and the low
 byte of `d` are its first value, integer, float and vector result slots, and
 the results of a class are consecutive there. Entered by `CALLT`, the frame's
 result kind is `TYPED_DESTINATION`, and the results of each class land in the
@@ -507,6 +508,10 @@ integer slot any other opcode writes holds no start, so the generated table
 names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
 call's results are taken to fill every one from their first.
 
+A function that lands errors goes on after the instruction that failed, whose
+result slot then holds no object. So a function with typed objects may not be one,
+until the check follows both ways out of such an instruction.
+
 Owned objects and spans are refused until they have such rules. Typed code
 does not become the default before `interp-hostile-images` is done.
 
@@ -517,6 +522,10 @@ encoding that [`snapshot-typed-encoding`](../runtime/snapshot-policies.md#tasks)
 uses for saves. Whichever of the two lands first builds the encoder and
 decoder, and the other uses them. The encoding keeps identity, so a table
 reached by two paths stays one object and a cycle is written once.
+`src/nupp/core/bytecode/frozen.nupp` is the encoder and decoder: a graph of
+scalars, tables and sets as bytes, read back frozen. `interp-frozen-encoding`
+still has to write a program's comptime results with it into its image, and
+records join it with their type ids.
 
 ### Comptime
 
@@ -689,6 +698,7 @@ graph TD
     - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
+    - A function cast from `any` to a function type is safe to call with any signature: the cast compares its type id, or its calls take the untyped entry and check each argument and result against the declared type, references as well as numbers. An in-process test calls one whose signature differs. Typed code is not the default before this holds.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
     - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)

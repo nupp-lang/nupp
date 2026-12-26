@@ -15,8 +15,8 @@ The first is that scaffolding does not execute what it scaffolds.
 reachable, so a template cannot act while being read. That sandbox is worth
 something only alongside the second rule, in `nupp.tools.cli.initcommand`:
 a remote template's post-init steps are dropped down to `git`. The generated
-`nupp.lua` is ordinary unrestricted Lua -- `nupp.tools.build.manifest.load`
-reads it with `loadfile` and a `pcall` -- so a fetched template allowed to ask
+project may carry a `nupp.lua`, which is ordinary unrestricted Lua --
+`nupp.tools.build.manifest.load` runs it under a `pcall` -- so a fetched template allowed to ask
 for `check` could simply write its payload into the manifest it just wrote, and
 the sandbox around `template.lua` would be decoration. The boundary is what the
 tree came from, not what it asked for.
@@ -53,7 +53,7 @@ const BUILTIN_PREFIX = "/templates"
 ---
 --- `git` is the only one that runs no code the template supplied, which is why it
 --- is the only one a remote template keeps. The other three all load the
---- scaffolded `nupp.lua`.
+--- scaffolded manifest.
 const STEPS: {[string]: boolean} = {git = true, check = true, build = true, test = true}
 
 --- The steps that survive for a template nobody here vouched for.

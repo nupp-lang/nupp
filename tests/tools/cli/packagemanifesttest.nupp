@@ -1,0 +1,170 @@
+-- A `package.nupp`: what its one `Manifest` value may hold, where it says a
+-- mistake was written, and which file names a package root.
+local loader: any = require
+local test = require("assert")
+local fs: any = loader("nupp.compiler.fs")
+local editionmigrate: any = loader("nupp.tools.editionmigrate")
+local incli: any = loader("helpers.incli")
+local manifest: any = loader("nupp.tools.build.manifest")
+local packagemanifest: any = loader("nupp.compiler.packagemanifest")
+local projectenv: any = loader("nupp.compiler.project.env")
+local suite = {}
+
+local function read(source: string): any
+    local loaded, refused = packagemanifest.parse(source, "package.nupp")
+
+    return assert(loaded, refused and refused.message).config
+end
+
+-- A directory holding `files`, given to `body` and then removed.
+local function inDirectory(files: {[string]: string}, body: function(directory: string): nil): nil
+    local held = assert(os.mktempdir("nupp-package-manifest-"))
+    local directory = held:tostring()
+    local ok, problem = pcall(function(): nil
+        for name, content in pairs(files) do
+            assert(fs.mkdir(fs.dirname(fs.join(directory, name))))
+            assert(fs.writeFile(fs.join(directory, name), content))
+        end
+        body(directory)
+    end)
+    held:close()
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+function suite.aManifestIsDataWithNamesAndJoinedStrings(): nil
+    local config = read(
+        [[
+-- What the package says of itself.
+const OUT = "build"
+local SHARED = {"src", OUT .. "/generated"}
+return Manifest(
+    name = ("game"),
+    edition = 1,
+    include = SHARED,
+    build = {
+        outDir = OUT,
+        targets = {["my-app"] = {reload = false, entries = {"main"}}},
+    },
+    generators = {g = {using = "x", options = {depth = -2, ratio = 0.5}}}
+)
+]]
+    )
+    test.eq(config.name, "game")
+    test.eq(config.edition, 1)
+    test.eq(config.include[2], "build/generated")
+    test.eq(config.build.targets["my-app"].reload, false)
+    test.eq(config.build.targets["my-app"].entries[1], "main")
+    test.eq(config.generators.g.options.depth, -2)
+    test.eq(config.generators.g.options.ratio, 0.5)
+end
+
+function suite.aManifestWithNoEditionIsTheNewestOne(): nil
+    test.eq(read("return Manifest(name = \"game\")").edition, 2)
+    inDirectory({["nupp.lua"] = "return {}\n"}, function(directory: string): nil
+        test.eq(assert(manifest.load(directory)).edition, nil, "a Lua manifest without the key is still edition 1")
+    end)
+end
+
+function suite.whatIsNotDataIsRefusedWhereItIsWritten(): nil
+    for _, case in ipairs({
+        {
+            "return Manifest(\n    name = \"g\",\n    build = {outDir = io.open(\"x\"):read()}\n)",
+            3,
+            23,
+            "build.outDir must be written out as data"
+        },
+        {"return Manifest(include = {\"src\", os.getenv(\"HOME\")})", 1, 35, "include[2] must be written out as data"},
+        {"return Manifest(name = 1 + 2)", 1, 24, "name must be written out as data"},
+        {"return Manifest(name = other)", 1, 24, "name names \"other\""},
+        {"return Manifest(name = \"a\", name = \"b\")", 1, 29, "name is given twice"},
+        {"return Manifest(\"game\")", 1, 17, "takes its values by name"},
+        {"return {name = \"game\"}", 1, 1, "ends in `return Manifest(...)`"},
+        {"print(1)\nreturn Manifest(name = \"g\")", 1, 1, "holds only `const NAME = value` lines"},
+        {"return Manifest(name = )", 1, 24, ""},
+    }) do
+        local row: any = case
+        local loaded, refused = packagemanifest.parse(row[1], "package.nupp")
+        test.eq(loaded, nil, row[1])
+        local refusal = assert(refused)
+        test.contains(refusal.message, row[4])
+        local at = assert(refusal.at)
+        test.eq(at.line, row[2], row[1])
+        test.eq(at.col, row[3], row[1])
+    end
+end
+
+function suite.aMistakenKeyIsReportedAtItsOwnPosition(): nil
+    for _, case in ipairs({
+        {"return Manifest(\n    entires = {}\n)", 2, "package.nupp has no key \"entires\""},
+        {
+            "return Manifest(build = {targets = {\n    app = {\n        entrys = {\"main\"}}}})",
+            3,
+            "build.targets.app has no key \"entrys\"; did you mean \"entries\"?"
+        },
+        {"return Manifest(\n    include = {\n        \"src\",\n        4})", 4, "include[2] must be a string"},
+        {"return Manifest(\n    edition = 3)", 2, "edition must be 1 or 2, not 3"},
+    }) do
+        local row: any = case
+        inDirectory({["package.nupp"] = row[1]}, function(directory: string): nil
+            local config, why = manifest.load(directory)
+            test.eq(config, nil, row[1])
+            test.contains(why, ("package.nupp:%d:"):format(row[2]))
+            test.contains(why, row[3])
+        end)
+        local found = manifest.diagnose(row[1], "package.nupp")
+        test.eq(#found, 1)
+        test.eq(found[1].code, "NUPP0002")
+        test.eq(found[1].line, row[2])
+        test.contains(found[1].msg, row[3])
+    end
+    test.eq(#manifest.diagnose("return Manifest(name = \"g\")", "package.nupp"), 0)
+end
+
+function suite.theManifestMarksItsPackageRootAndIsNoModuleOfIt(): nil
+    local files = {
+        ["package.nupp"] = "return Manifest(name = \"outer\", edition = 1, include = {\".\"})\n",
+        ["nupp.lua"] = "return {name = \"stale\"}\n",
+        ["main.nupp"] = "local one = 1\n",
+        ["tools/package.nupp"] = "module tools.package\n",
+        ["nested/package.nupp"] = "return Manifest(name = \"nested\")\n",
+        ["nested/inner.nupp"] = "local two = 2\n",
+    }
+    inDirectory(files, function(directory: string): nil
+        test.eq(packagemanifest.named(directory), "package.nupp", "package.nupp is read before nupp.lua")
+        test.eq(assert(manifest.load(directory)).name, "outer")
+        test.eq(packagemanifest.located(fs.join(directory, "tools")), nil, "a module may be named package")
+        local env = projectenv.new(directory, {cache = false})
+        test.eq((env.config as any).name, "outer")
+        local listed: {[string]: boolean} = {}
+        for _, path in ipairs(projectenv.listSourceFiles(env)) do
+            listed[path:sub(#directory + 2)] = true
+        end
+        test(listed["main.nupp"] and listed["tools/package.nupp"], "the package's own modules are listed")
+        test(not listed["package.nupp"], "its manifest is not a module")
+        test(not listed["nested/inner.nupp"], "a package below it keeps its own files")
+    end)
+end
+
+function suite.checkingAPackagesOwnManifestReadsItAsOne(): nil
+    local files = {
+        ["package.nupp"] = "return Manifest(name = \"p\", include = {\"src\"})\n",
+        ["src/main.nupp"] = "local one = 1\n",
+    }
+    inDirectory(files, function(directory: string): nil
+        for _, argv in ipairs({{"check", "package.nupp"}, {"check", "package.nupp", "src/main.nupp"}}) do
+            local code, _, _, output = incli.run(argv, {cwd = directory})
+            test.eq(code, 0, output)
+        end
+    end)
+end
+
+function suite.migrationMovesTheManifestsEdition(): nil
+    test.eq(
+        editionmigrate.manifestWithEdition("return Manifest(edition = 1, name = \"g\")\n"),
+        "return Manifest(edition = 2, name = \"g\")\n"
+    )
+end
+
+return suite

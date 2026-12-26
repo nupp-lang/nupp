@@ -16,6 +16,9 @@ local M = {}
 -- Where a typed signature flags the value parameters that are objects.
 const FLAGS = 51
 
+-- The word of a function's record that says errors land in it (guestcatalog.Function).
+const LANDS = 14
+
 -- Two records and functions that take them, which `body` calls.
 local function lending(body: string): string
     return [[
@@ -127,6 +130,35 @@ return read(5)
     )
 end
 
+-- A call through a value enters the body that takes tables, whatever it is given, and
+-- that body passes a table on. So a record of another shape is read by its fields'
+-- names, never at the offsets of the one the signature names.
+function M.anotherRecordThroughAnyStaysATable(): nil
+    answers(
+        [[
+local function twice(pair: Pair): integer
+    grow(pair, 1)
+    return sum(pair) * 2
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return twice(pair) + pair.left
+end
+
+local loose: any = twice
+local wider: any = {name = "x", right = 1, other = 9, left = 3}
+local wrong: any = Named(name = "x", pair = 7)
+local fits = loose(wider)
+local failed = pcall(loose, wrong)
+
+return tostring(read(5)) .. " " .. tostring(fits) .. " " .. tostring(wider.left) .. " " .. tostring(failed)
+]],
+        "1 1 1",
+        "130 82 4 false"
+    )
+end
+
 -- What a call builds for its caller is lent on like any other record.
 function M.aResultIsLent(): nil
     answers(
@@ -193,6 +225,76 @@ return read(3)
 ]],
         "1",
         "n1?1n2?2n3?3"
+    )
+end
+
+-- A call that passes and answers no integer names no integer slots, and leaves the
+-- region of the loop around it open.
+function M.aLoopLendsToACallWithoutIntegers(): nil
+    answers(
+        [[
+local function named(one: Named): string
+    return one.name .. "!"
+end
+
+local function half(one: Named): float64
+    return one.pair * 0.5
+end
+
+local function read(n: integer): string
+    local out = ""
+    for i = 1, n do
+        local one = Named(name = "n", pair = i)
+        out = out .. named(one) .. tostring(half(one))
+    end
+    return out
+end
+
+return read(3)
+]],
+        "1 1",
+        "n!0.5n!1.0n!1.5"
+    )
+end
+
+-- What a returned call is given, before the results of an open call too, outlives this
+-- function when the callee keeps it.
+function M.aReturnedCallKeepsWhatItIsGiven(): nil
+    same(
+        lending(
+            [[
+local kept: {Pair} = {}
+
+local function many(): (integer, integer)
+    return 3, 4
+end
+
+local function keep(pair: Pair, ...: integer): integer
+    kept[#kept + 1] = pair
+    return pair.left + select("#", ...)
+end
+
+local function last(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return keep(pair)
+end
+
+local function open(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return keep(pair, many())
+end
+
+local function lendLast(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return sum(pair)
+end
+
+local total = last(5) * 100 + open(6) * 10 + lendLast(7)
+collectgarbage()
+return total + sum(kept[1]) + sum(kept[2])
+]]
+        ),
+        766
     )
 end
 
@@ -352,8 +454,11 @@ function M.alteredObjectParametersAreRefused(): nil
     local taking, lenders = 0, 0
     for _, fn in ipairs(functions) do
         local code: integer, rows: integer = fn.code, fn.typed
+        local record: integer = fn.record
+        local lands = record + LANDS * 8
         if word(chunk, code + 8) >> FLAGS == 1 then
             taking = taking + 1
+            refusedChunk(chunk, name, lands, "\1", "an object where errors land")
             local top = chunk:byte(code + 15)
             refusedChunk(chunk, name, code + 14, string.char(top & 7), "an object its signature leaves out")
             refusedChunk(chunk, name, code + 14, string.char(top | 16), "an object past its parameters")
@@ -379,6 +484,7 @@ function M.alteredObjectParametersAreRefused(): nil
             local at = code + pc * 16
             if chunk:byte(at + 1) == ids["NEW.FRAME"] then
                 lenders = lenders + 1
+                refusedChunk(chunk, name, lands, "\1", "a call whose failure leaves no object")
                 refusedChunk(chunk, name, at + 3, "\3", "a larger object than the callee takes")
             end
         end

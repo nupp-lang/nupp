@@ -187,16 +187,33 @@ local function compile(source: string, path: string, module: string?): (string?,
     return carried("nupp.compiler.vm.corechunk").compileProgram(source, path, "@" .. path, module, nil, nil, true)
 end
 
---- Compiles `source` as a program and runs it, answering what its chunk returns.
+-- `compile` with the typed lowering on when `typed` is set, and off after.
+local function lowered(source: string, path: string, module: string?, typed: boolean): (string?, string?)
+    if not typed then
+        return compile(source, path, module)
+    end
+    local executable = carried("nupp.compiler.vm.coregraphexecutable")
+    executable.useTyped(true)
+    local ok, bytes, problem = pcall(compile, source, path, module)
+    executable.useTyped(false)
+    if not ok then
+        error(bytes, 0)
+    end
+
+    return bytes as string?, problem as string?
+end
+
+--- Compiles `source` as a program and runs it, answering what its chunk returns:
+--- with the typed lowering on when `typed` is set.
 ---
 --- @raises string with the compiler's message when the program does not compile
-export function run(source: string): any
+export function run(source: string, typed: boolean?): any
     if recorded ~= nil then
         recorded.programs[#recorded.programs + 1] = source
         skipLong(source)
     end
     local path = display()
-    local bytes, problem = compile(source, path)
+    local bytes, problem = lowered(source, path, nil, typed == true)
     if bytes == nil then
         error("does not compile: " .. tostring(problem), 0)
     end
@@ -305,18 +322,12 @@ local function carrier(main: string, carrying: Carrying?): string
     if cached ~= nil then
         return cached
     end
-    local executable = carried("nupp.compiler.vm.coregraphexecutable")
-    executable.useTyped(true)
     -- A carrier is named in the `nupp` namespace, so its program may call the
     -- runtime's internal modules a case drives a task or a snapshot by, which
     -- exist only as the core's own library calls.
     local path = display()
     local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
-    local ok, bytes, problem = pcall(compile, program, path, module)
-    executable.useTyped(false)
-    if not ok then
-        error(bytes, 0)
-    end
+    local bytes, problem = lowered(program, path, module, true)
     if bytes == nil then
         error("the carrier does not compile: " .. tostring(problem), 0)
     end
@@ -440,11 +451,11 @@ export function refuses(accepted: string, refused: string): nil
 end
 
 --- Raises unless running `source` raises at run time, with a message holding
---- `needle` when one is given.
+--- `needle` when one is given: with the typed lowering on when `typed` is set.
 ---
 --- @raises string when the program does not compile or runs to its end
-export function traps(source: string, needle: string?): nil
-    local passed, failure = pcall(run, source)
+export function traps(source: string, needle: string?, typed: boolean?): nil
+    local passed, failure = pcall(run, source, typed)
     if passed then
         error("runs to its end, but the contract traps", 0)
     end
@@ -492,6 +503,27 @@ export function opcodes(source: string, typed: boolean?): {[string]: integer}
     end
 
     return counts
+end
+
+--- Raises unless the typed lowering of `source` holds opcode `op` and the
+--- program answers `expected`. The opcode is read first, so a program is never
+--- run before its lowering is the typed one.
+---
+--- @raises string naming the opcode or the answer that differs
+export function lowersTo(op: string, source: string, expected: any): nil
+    local test = require("assert")
+    test((opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
+    test.eq(run(source, true), expected)
+end
+
+--- Raises unless the typed lowering of `source` holds opcode `op` and the
+--- program traps with `needle`.
+---
+--- @raises string naming the opcode or the trap that differs
+export function trapsIn(op: string, source: string, needle: string): nil
+    local test = require("assert")
+    test((opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
+    traps(source, needle, true)
 end
 
 --- The source lines the instructions of `source`'s lowering carry.

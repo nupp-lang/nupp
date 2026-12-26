@@ -99,7 +99,8 @@ function M.generatingTwiceGivesTheSameBytes(): nil
     test.eq(first[declarations.STEP_PATH], second[declarations.STEP_PATH])
     test.eq(first[declarations.TABLE_PATH], second[declarations.TABLE_PATH])
     local step = first[declarations.STEP_PATH]
-    test(step:find("if opcode == NOP then", 1, true) ~= nil)
+    test(step:find("if opcode == 0 then -- NOP", 1, true) ~= nil)
+    test(step:find("export const OPCODES = \"NOP=0\"", 1, true) ~= nil, step)
     -- A helper that returns one expression is written in place; another is
     -- the step module's own function, ahead of the arms.
     test(step:find("native.dispatch((pc), regs", 1, true) ~= nil)

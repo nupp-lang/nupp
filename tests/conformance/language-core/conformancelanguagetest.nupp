@@ -8,6 +8,16 @@ local EDITIONS = {pending = "editions-and-migration"}
 local INTERPRETER = {pending = "core-interpreter"}
 local REGIONS = {pending = "regions"}
 
+-- Runs `body`, statements over `a` and `b`, two `uint64` parameters no fold
+-- knows, with `math.u64`'s functions reached both by name and as values.
+local function words(body: string): any
+    return conformance.run(
+        "local function answer(a: uint64, b: uint64): boolean\n"
+        .. body
+        .. "\nend\nreturn answer(0x8000000080000100ULL, 0xffffffffffffffffULL)\n"
+    )
+end
+
 conformance.case(
     "language-core#scope",
     "lua input is retired with the old edition",
@@ -96,6 +106,92 @@ conformance.case(
     end,
     EDITIONS
 )
+
+conformance.case("language-core#arithmetic-and-conversion", "a uint64 counts its set bits", function(): nil
+    test.eq(
+        words(
+            [[
+    local count = math.u64.popcount
+    assert(math.u64.popcount(a) == 3 and count(b) == 64)
+    return count(a - a) == 0 and count(b >> 1ULL) == 63
+]]
+        ),
+        true
+    )
+end)
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "a uint64 counts the zeros above its highest set bit",
+    function(): nil
+        test.eq(
+            words(
+                [[
+    local zeros = math.u64.leadingzeros
+    assert(math.u64.leadingzeros(a) == 0 and zeros(b >> 63ULL) == 63)
+    return zeros(a - a) == 64 and zeros(a << 1ULL) == 31
+]]
+            ),
+            true
+        )
+    end
+)
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "a uint64 counts the zeros below its lowest set bit",
+    function(): nil
+        test.eq(
+            words(
+                [[
+    local zeros = math.u64.trailingzeros
+    assert(math.u64.trailingzeros(a) == 8 and zeros(b) == 0)
+    return zeros(a - a) == 64 and zeros(b << 63ULL) == 63
+]]
+            ),
+            true
+        )
+    end
+)
+
+conformance.case("language-core#arithmetic-and-conversion", "a uint64 rotates left by a count modulo 64", function(): nil
+    test.eq(
+        words(
+            [[
+    local rotate = math.u64.rotateleft
+    assert(math.u64.rotateleft(a, 1) == 0x0000000100000201ULL and rotate(b, 17) == b)
+    return rotate(a, 0) == a and rotate(a, 64) == a and rotate(a, -1) == math.u64.rotateright(a, 1)
+]]
+        ),
+        true
+    )
+end)
+
+conformance.case("language-core#arithmetic-and-conversion", "a uint64 rotates right by a count modulo 64", function(): nil
+    test.eq(
+        words(
+            [[
+    local rotate = math.u64.rotateright
+    assert(math.u64.rotateright(a, 9) == 0x8040000000400000ULL)
+    return rotate(b, 17) == b and rotate(a, 64) == a and rotate(rotate(a, 23), 41) == a
+]]
+        ),
+        true
+    )
+end)
+
+conformance.case("language-core#arithmetic-and-conversion", "a uint64's prefix parity covers every bit below", function(): nil
+    test.eq(
+        words(
+            [[
+    local parity = math.u64.prefixxor
+    assert(math.u64.prefixxor(5ULL) == 3ULL and parity(1ULL) == b)
+    return parity(a - a) == 0ULL and parity(a) == 0x800000007fffff00ULL
+]]
+        ),
+        true
+    )
+end)
 
 conformance.case("language-core#floats", "NaN is unequal to itself", function(): nil
     test.eq(

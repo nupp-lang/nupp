@@ -3,6 +3,7 @@
 -- with a single change that breaks it, which `load` refuses before it runs.
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
+const typedchunks = require("tests.helpers.typedchunks")
 
 -- The compiler is internal to the `nupp` namespace, so the suite reaches it
 -- by name when it runs.
@@ -75,6 +76,33 @@ local function object(class: string): Code
         {"BOX.I", 1, 1},
         {"Ret", 1}
     }
+end
+
+-- A float field keeps every bit, whichever storage its object is in.
+function M.aFloatFieldKeepsItsBits(): nil
+    needsTypedRuntime()
+    for _, class in ipairs(objectrules.STORED) do
+        for value, bits in pairs({
+            [2.5] = 4612811918334230528,
+            [-0.375] = -4622945017495814144,
+            [1e300] = 9094988921128908188,
+            [1e-300] = 118622047889322841
+        }) do
+            accepted(
+                class .. " " .. tostring(value),
+                {
+                    ENTER,
+                    {"NEW." .. class, 2, 0, 2, 0},
+                    {"KF64", 0, bits},
+                    {"STOREF.F64." .. class, 2, 0, 1},
+                    {"LOADF.F64", 1, 2, 1},
+                    {"BOX.F", 1, 1},
+                    {"Ret", 1}
+                },
+                value
+            )
+        end
+    end
 end
 
 function M.fieldsStayInsideTheirObject(): nil
@@ -374,13 +402,127 @@ function M.aLoopClosesItsRegionEachPass(): nil
         {"Not", 3, 1},
         {"JmpIfNot", 3, 2},
         {"REGION.CLOSE", 0},
-        {"JMP", -7},
+        {"Jmp", -7},
         {"BOX.I", 1, 1},
         {"Ret", 1}
     }
     accepted("an object made each pass", code, 7)
-    refused("a store in the last pass's object", changed(code, 10, {"JMP", -6}))
+    refused("a store in the last pass's object", changed(code, 10, {"Jmp", -6}))
     refused("a start the loop writes over", changed(code, 6, {"KINT", 0, 0}))
+end
+
+-- A loop that closes a region around a typed call which answers a float, with room in
+-- its frame for one result more.
+const AROUND_A_CALL = [[
+local record Pair
+    left: integer
+    right: integer
+end
+
+local function weigh(a: float64): float64
+    return a * 2.0 + 0.5
+end
+
+local function run(count: integer): integer
+    local total: integer = 0
+    local scale: float64 = 1.5
+    for i = 1, count do
+        local pair = Pair(left = i, right = 1)
+        scale = weigh(scale)
+        for _ = 1, 2 do
+            total = total + pair.left * pair.right
+        end
+    end
+    if total < 0 then
+        print(total, count, total)
+    end
+    if scale > 1.0 then
+        total = total + 1
+    end
+    return total
+end
+
+return run
+]]
+
+-- Bytes of a typed instruction: its slots by class, and of ENTER's word the one that
+-- holds how many results there are and the classes of the first two.
+const INTEGER_BYTE = 2
+const FLOAT_BYTE = 3
+const RESULTS_BYTE = 12
+-- The words of an artifact's descriptor, of a function record and of a call-site row
+-- that find a call's row and say how many results it wants (guestcatalog).
+const SITES_WORD = 7
+const FIRST_CALL_WORD = 10
+const CALLS_WORD = 11
+const SITE_WORDS = 11
+const SITE_PC_WORD = 2
+const SITE_WANTED_WORD = 8
+
+-- AROUND_A_CALL with its callee answering the float and then a result of class
+-- `second`, 1 an integer and 2 a float, both from its first slots on; and the chunk's
+-- name. The call names integer slot 0, so an integer lands where the region's start may
+-- be.
+local function answeringTwo(second: integer): (string, string)
+    local chunk, name, functions = typedchunks.typedChunk(AROUND_A_CALL)
+    local ids: any = bytecode.typedIds()
+
+    local function put(at: integer, value: integer): nil
+        chunk = chunk:sub(1, at) .. string.char(value) .. chunk:sub(at + 2)
+    end
+
+    local calls, returns, closes = 0, 0, 0
+    for _, fn in ipairs(functions) do
+        local code: integer, count: integer, record: integer = fn.code, fn.count, fn.record
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["CALLT"] then
+                calls = calls + 1
+                put(at + INTEGER_BYTE, 0)
+                put(code + 2, chunk:byte(code + 3) + 1)
+                local sites = typedchunks.HEADER + typedchunks.word(chunk, typedchunks.HEADER + SITES_WORD * 8)
+                local first = typedchunks.word(chunk, record + FIRST_CALL_WORD * 8)
+                for index = first, first + typedchunks.word(chunk, record + CALLS_WORD * 8) - 1 do
+                    local site = sites + index * SITE_WORDS * 8
+                    if typedchunks.word(chunk, site + SITE_PC_WORD * 8) == pc then
+                        put(site + SITE_WANTED_WORD * 8, 2)
+                    end
+                end
+            elseif op == ids["REGION.CLOSE"] then
+                closes = closes + 1
+            elseif op == ids["RET.F"] then
+                returns = returns + 1
+                local slot = chunk:byte(at + 2)
+                put(at, ids["RET.N"])
+                put(at + 1, 0)
+                put(at + INTEGER_BYTE, 0)
+                put(at + FLOAT_BYTE, slot)
+                put(code + 1, chunk:byte(code + 2) + 1)
+                put(code + 2, chunk:byte(code + 3) + 1)
+                put(code + RESULTS_BYTE, 2 | 2 << 4 | second << 6)
+            end
+        end
+    end
+    test(calls == 1 and returns == 1 and closes > 0, "no typed call in a loop's region to alter")
+
+    return chunk, name
+end
+
+-- A call that answers an integer writes the caller's slot, wherever the integer is
+-- among its results, so a region's start there is known no more.
+function M.aCallsIntegerResultWritesOverARegionsStart(): nil
+    needsTypedRuntime()
+    typedchunks.same((AROUND_A_CALL:gsub("return run\n$", "return run(4)\n")), 21)
+    local kept, name = answeringTwo(2)
+    local value, problem = load(kept, "@" .. name, "b")
+    test.eq(problem, nil, "a second float")
+    test.eq((value as any)(4), 21, "a second float")
+    local lost, other = answeringTwo(1)
+    local refusal: any = nil
+    value, refusal = load(lost, "@" .. other, "b")
+    test.eq(value, nil, "an integer after a float")
+    test(tostring(refusal):find("bad binary format", 1, true) ~= nil, tostring(refusal))
 end
 
 -- A long array a loaded chunk makes is a table, not a reservation on the

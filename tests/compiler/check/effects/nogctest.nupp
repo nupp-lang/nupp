@@ -193,19 +193,23 @@ end
 
 -- What a promised callee may still do is grow a collection it is given.
 function M.aPromisedCalleeMayGrowWhatItIsGiven(): nil
-    passes(
-        [[
+    passes([[
 @nogc
 local function into(fill: @nogc function(out: {integer}): nil, out: {integer}): nil
     fill(out)
 end
+]])
+    -- Its type doesn't say that it puts what it borrows in nothing it builds.
+    says(
+        [[
 @nogc
-local function own(fill: @nogc function(out: {integer}): nil): integer
+local function own(fill: @nogc function(borrows out: {integer}): nil): integer
     local out: {integer} = {}
     fill(out)
     return #out
 end
-]]
+]],
+        "3 NUPP2712: `own` stays off the collected heap, but it builds an array and the callee puts that argument in something it builds"
     )
     says(
         [[

@@ -204,8 +204,10 @@ end
 -- Each value terminator `term` reads outside its edges.
 local function termValues(term: any): {integer}
     local out: {integer} = {}
-    for _, value in ipairs({term.value, term.spread, term.callee}) do
-        out[#out + 1] = value
+    for _, field in ipairs({"value", "spread", "callee"}) do
+        if term[field] ~= nil then
+            out[#out + 1] = term[field]
+        end
     end
     for _, list in ipairs({term.values or {}, term.args or {}}) do
         for _, value in ipairs(list) do
@@ -316,10 +318,8 @@ end
 -- Whether terminator `term` of block `block` uses `traced` only as `uses` allows.
 local function ends(traced: Traced, block: integer, term: any, uses: Uses): boolean
     local held = traced.held
-    for _, value in ipairs({term.callee, term.spread}) do
-        if held[value] then
-            return false
-        end
+    if held[term.callee or 0] or held[term.spread or 0] then
+        return false
     end
     for index, value in ipairs(term.args or {}) do
         if held[value] then
