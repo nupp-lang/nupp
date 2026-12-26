@@ -535,11 +535,9 @@ function M.preparationMayIterateSortAndShowValuesOfAnyType(): nil
 end
 
 function M.whatALoopOverAnUntypedValueCallsIsStillJudged(): nil
-    local found = prepareDiags(
-        [[
+    local found = prepareDiags([[
         for _ in os.execute("echo restored") as any do
-        end]]
-    )
+        end]])
     testAssert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
     assert(found[1].msg:find("preparing Log spawns a process", 1, true), found[1].msg)
 end

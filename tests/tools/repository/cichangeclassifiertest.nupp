@@ -236,16 +236,9 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler(): nil
 end
 
 function M.windowsChecksAreKeyedByEverythingTheyRead(): nil
-    local gate = assert(
-        compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform")
-    )
+    local gate = assert(compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
     local key = assert(gate:match("key: &windows%-check%-key (.-)\n          restore%-keys:"))
-    for _, input in ipairs({
-        ".nupp/core-cli/current",
-        "nupp.lua",
-        "src/**",
-        "evals/lib/**"
-    }) do
+    for _, input in ipairs({".nupp/core-cli/current", "nupp.lua", "src/**", "evals/lib/**"}) do
         test(key:find("'" .. input .. "'", 1, true), "Windows checks cover " .. input)
     end
     test(gate:find("key: *windows-check-key", 1, true))
