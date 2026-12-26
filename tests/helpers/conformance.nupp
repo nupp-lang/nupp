@@ -444,6 +444,11 @@ export function runCode(code: {{any}}, main: string?, lands: boolean?): any
     local path = display()
     local loaded, failure = load(patched, "@" .. path, "b")
     if failure ~= nil then
+        -- What `load` refuses never runs, so a recorder has nothing to compare.
+        if recorded ~= nil and tostring(failure):find("bad binary format", 1, true) ~= nil then
+            recorded.codes[#recorded.codes] = nil
+            recorded.mains[#recorded.mains] = nil
+        end
         error(failure, 0)
     end
 
