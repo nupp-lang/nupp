@@ -17,7 +17,7 @@ local service = require("nupp.compiler.vm.nativeservice")
 local exactKinds = {voidptr = true, int64 = true, uint64 = true, boolean = true, float32 = true, float64 = true}
 local projectedKinds = {int32 = true, uint32 = true}
 local integerKinds = {int32 = true, uint32 = true, int64 = true, uint64 = true}
-local intrinsicUnary = {
+export const intrinsicUnary = {
     asWord = {"NativeAsWord", "boolean", "uint64"},
     floor = {"NativeFloor", "float64", "float64"},
     ceil = {"NativeCeil", "float64", "float64"},
@@ -34,13 +34,13 @@ local intrinsicUnary = {
     bits = {"NativeFloatBits", "float64", "uint64"},
     fromBits = {"NativeFloatFromBits", "uint64", "float64"}
 }
-local intrinsicCalls = {
+export const intrinsicCalls = {
     both = {op = "IAnd", params = {"boolean", "boolean"}, result = "boolean"},
     either = {op = "IOr", params = {"boolean", "boolean"}, result = "boolean"},
     chooseWord = {op = "NativeSelect", params = {"boolean", "uint64", "uint64"}, result = "uint64"},
     chooseIndex = {op = "NativeSelect", params = {"boolean", "int64", "int64"}, result = "int64"}
 }
-local memoryIntrinsics = {
+export const memoryIntrinsics = {
     load8 = {kind = "int64", width = 1, signed = false, write = false},
     load16 = {kind = "int64", width = 2, signed = false, write = false},
     load32 = {kind = "int64", width = 4, signed = true, write = false},

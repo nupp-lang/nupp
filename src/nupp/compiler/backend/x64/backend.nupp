@@ -1,0 +1,90 @@
+-- The x86-64 backend's record.
+module nupp.compiler.backend.x64.backend
+
+const {type Backend, type Call, type Code, type Convention, type Options} = require("nupp.compiler.backend.backend")
+const abi = require("nupp.compiler.backend.x64.abi")
+const allocate = require("nupp.compiler.backend.allocate")
+const code = require("nupp.compiler.backend.x64.code")
+const ir = require("nupp.compiler.backend.ir")
+const select = require("nupp.compiler.backend.x64.select")
+const target = require("nupp.compiler.backend.x64.target")
+
+const NAME = "x86_64"
+const WORD_BYTES = 4
+
+local systemV: Convention = {
+    integerArguments = abi.systemVIntegers,
+    floatArguments = target.floatArguments,
+    integerPreserved = target.cPreserved,
+    floatPreserved = {}
+}
+local win64: Convention = {
+    integerArguments = abi.win64Integers,
+    floatArguments = target.win64FloatArguments,
+    integerPreserved = target.win64Preserved,
+    floatPreserved = target.win64PreservedFloats
+}
+
+local function allocatorTarget(options: Options): allocate.Target
+    return target.allocator(options.windows ~= true)
+end
+
+local function allocateRegisters(f: ir.Function, options: Options): allocate.Allocation
+    return allocate.run(f, allocatorTarget(options))
+end
+
+local function encode(f: ir.Function, allocation: allocate.Allocation, options: Options): Code
+    local selected = select.run(f, options.windows ~= true, allocation)
+
+    return {machine = NAME, bytes = selected.bytes, calls = selected.calls as {Call}, frameBytes = selected.frameBytes}
+end
+
+local function relocated(emitted: Code): code.Code
+    return {bytes = assert(emitted.bytes), calls = emitted.calls as {code.Relocation}}
+end
+
+local function place(emitted: Code, address: integer, symbols: {[string]: integer}): {integer}
+    local bytes = code.place(relocated(emitted), address, symbols)
+    bytes = bytes .. string.rep("\0", -#bytes & (WORD_BYTES - 1))
+    local words: {integer} = {}
+    for at = 1, #bytes, WORD_BYTES do
+        local a, b, c, d = string.byte(bytes, at, at + WORD_BYTES - 1)
+        words[#words + 1] = (a as integer) | (b as integer) << 8 | (c as integer) << 16 | (d as integer) << 24
+    end
+
+    return words
+end
+
+local function extent(emitted: Code, _: integer): integer
+    return (code.extent(relocated(emitted)) + WORD_BYTES - 1) & -WORD_BYTES
+end
+
+export const backend: Backend = {
+    target = {
+        name = NAME,
+        triples = {"x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "x86_64-apple-darwin"},
+        pointerBytes = 8,
+        vectorBytes = 16,
+        features = {}
+    },
+    registers = {
+        integers = target.integerRegisters,
+        floats = target.floatRegisters,
+        context = target.CONTEXT + 1,
+        frame = target.FRAME + 1,
+        dispatch = target.DISPATCH + 1,
+        -- Calls name their callees, so nothing addresses the image.
+        image = 0,
+        spill = target.ARENA + 1,
+        preserved = target.integerPreserved,
+        conventions = {
+            ["x86_64-unknown-linux-gnu"] = systemV,
+            ["x86_64-pc-windows-msvc"] = win64,
+            ["x86_64-apple-darwin"] = systemV
+        }
+    },
+    select = select.families,
+    allocate = {target = allocatorTarget, run = allocateRegisters},
+    encode = {run = encode},
+    write = {place = place, extent = extent}
+}

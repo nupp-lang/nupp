@@ -10,6 +10,7 @@ local declarations = require("nupp.build.declarations")
 local arguments: {string} = {...}
 local root = arguments[1] or "."
 
-for _, path in ipairs({declarations.STEP_PATH, declarations.TABLE_PATH}) do
-    print(declarations.write(root, path))
+local outputs = {declarations.STEP_PATH, declarations.BUILDERS_PATH, declarations.TABLE_PATH}
+for _, path in ipairs(declarations.write(root, outputs)) do
+    print(path)
 end

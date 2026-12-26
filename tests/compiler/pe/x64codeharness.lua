@@ -1,7 +1,7 @@
 -- The x86-64 entry and runtime stand-ins for codeharness.lua.
-local x64 = require("nupp.compiler.s0.x64")
-local code = require("nupp.compiler.s0.x64code")
-local entry = require("nupp.compiler.s0.x64entry")
+local x64 = require("nupp.compiler.backend.x64.encode")
+local code = require("nupp.compiler.backend.x64.code")
+local entry = require("nupp.compiler.backend.x64.entry")
 
 local RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15 = 0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
 local JUMP, JE, JNE = "\xe9", "\x0f\x84", "\x0f\x85"

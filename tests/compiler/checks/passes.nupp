@@ -1,0 +1,268 @@
+-- A compiler check: tier 2's passes and the owned backends on random graphs.
+--
+-- Each case is a graph (`passgraphs.nupp`) and a few inputs. What the graph
+-- gives and leaves in memory, by an interpreter that shares nothing with the
+-- compiler, is what it must still give and leave
+--
+--   * after each pass in `nupp.core.optimize.passes`, run alone on a graph of
+--     its own, which a pass added to that list joins with no edit here;
+--   * after all of them in order;
+--   * after each backend has lowered it, by the machine IR's oracle, with the
+--     allocation checked, once with every register and once with few;
+--   * as machine code, for the processor this runs on.
+--
+-- Two graphs in three hold only what the backends take. The third holds the
+-- operations tier 2 adds, its slots, runtime calls and exits, and is held to
+-- the passes alone.
+--
+-- `passes.json` beside this is the check. The seeds are 1 to the number of
+-- cases, so a run is the same everywhere and a failure names a seed;
+-- NUPP_PASS_SEED starts the range elsewhere and NUPP_PASS_GRAPHS sets its
+-- length.
+local loader: any = require
+local allocationcheck: any = loader("nupp.compiler.backend.allocationcheck")
+local allocate: any = loader("nupp.compiler.backend.allocate")
+local backends: any = loader("nupp.compiler.backend.list")
+local budget = require("tests.compiler.checks.budget")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local graphs = require("tests.compiler.checks.passgraphs")
+local native = require("tests.compiler.checks.passnative")
+local oracle: any = loader("nupp.compiler.backend.oracle")
+local passes: any = loader("nupp.core.optimize.passes")
+local process: any = loader("nupp.compiler.process")
+local sink: any = loader("nupp.compiler.backend.nativegraph")
+local targetlayout: any = loader("nupp.compiler.targetlayout")
+const {type Call} = require("tests.compiler.checks.passnative")
+const {type Graph, type Outcome} = require("tests.compiler.checks.passgraphs")
+
+local FIRST = tonumber(os.getenv("NUPP_PASS_SEED") or "") as integer? or 1
+local GRAPHS = tonumber(os.getenv("NUPP_PASS_GRAPHS") or "") as integer? or 600
+
+-- How many inputs each graph runs on, and how many graphs' machine code one
+-- process runs.
+const INPUTS = 3
+const BATCH = 25
+
+-- The registers left when a graph is lowered with few.
+const FEW = 2
+
+-- More than any random graph takes.
+const FUEL = 1000000
+
+const STAGE = "build/compiler-checks"
+
+local type Input = {
+    arguments: {integer},
+    memory: {integer}
+}
+
+-- One form of a graph as machine code, and what each input should give.
+local type Compiled = {
+    label: string,
+    words: {integer},
+    expected: {Outcome}
+}
+
+local host = targetlayout.hostKey() as string
+
+local function inputsOf(next_: graphs.Random): {Input}
+    local inputs: {Input} = {}
+    for index = 1, INPUTS do
+        local arguments: {integer} = {}
+        for place = 1, #graphs.PARAMETERS - 1 do
+            arguments[place] = graphs.word(next_)
+        end
+        local memory: {integer} = {}
+        for at = 1, graphs.MEMORY do
+            memory[at] = next_(256) - 1
+        end
+        inputs[index] = {arguments = arguments, memory = memory}
+    end
+
+    return inputs
+end
+
+local function requireSame(label: string, index: integer, outcome: Outcome, expected: Outcome): nil
+    if outcome.answer ~= expected.answer then
+        error(("%s, input %d: gives %016x, not %016x"):format(label, index, outcome.answer, expected.answer), 0)
+    end
+    for at, byte in ipairs(expected.memory) do
+        if outcome.memory[at] ~= byte then
+            error(
+                ("%s, input %d: leaves %d at byte %d, not %d"):format(label, index, outcome.memory[at], at - 1, byte),
+                0
+            )
+        end
+    end
+end
+
+-- The function's arguments, with its memory at address 0.
+local function withAddress(input: Input): {integer}
+    local arguments: {integer} = {0}
+    for index, value in ipairs(input.arguments) do
+        arguments[index + 1] = value
+    end
+
+    return arguments
+end
+
+local function requireMeaning(label: string, g: Graph, inputs: {Input}, expected: {Outcome}): nil
+    local ok, problem = pcall(flatverify.verify, g)
+    if not ok then
+        error(label .. ": " .. tostring(problem), 0)
+    end
+    for index, input in ipairs(inputs) do
+        requireSame(label, index, graphs.run(g, withAddress(input), input.memory), expected[index])
+    end
+end
+
+-- Lowers `g` for `triple` and holds the machine IR and its allocations to
+-- `expected`. Answers its code, from the allocation with few registers when
+-- `few`.
+local function lowered(
+    label: string,
+    g: Graph,
+    backend: any,
+    triple: string,
+    inputs: {Input},
+    expected: {Outcome},
+    few: boolean
+): Compiled
+    label = label .. " for " .. triple
+    -- The lowering names arm64 by no triple, since it is the same on each.
+    local named = backend.target.name ~= "aarch64" and triple or nil
+    local f = sink.compilerGraph(flatverify.nested(g), "random", {}, nil, nil, named).machine
+    for index, input in ipairs(inputs) do
+        local bytes: {integer} = {}
+        for at, byte in ipairs(input.memory) do
+            bytes[at] = byte
+        end
+        local memory = oracle.Memory(bytes, graphs.MEMORY)
+        local result = oracle.run(f, withAddress(input), memory, oracle.Hooks(), FUEL)
+        if result.status ~= oracle.OK then
+            error(("%s, input %d: the oracle ends with status %d"):format(label, index, result.status), 0)
+        end
+        requireSame(label, index, {answer = result.word, memory = bytes}, expected[index])
+    end
+    local options = {windows = triple:find("windows", 1, true) ~= nil}
+    local target: any = backend.allocate.target(options)
+    if few then
+        target.integerRegisters = {table.unpack(target.integerRegisters, 1, FEW)}
+        target.floatRegisters = {table.unpack(target.floatRegisters, 1, FEW)}
+    end
+    local allocation = allocate.run(f, target)
+    allocationcheck.run(f, target, allocation)
+    local code = backend.encode.run(f, allocation, options)
+
+    return {label = label, words = backend.write.place(code, 0, {}), expected = expected}
+end
+
+-- What the machine code of a batch must give, run in one process.
+local type Pending = {
+    seed: integer,
+    compiled: {Compiled},
+    inputs: {Input}
+}
+
+local function runBatch(bridge: string, batch: {Pending}): nil
+    local pieces: {{integer}} = {}
+    local calls: {Call} = {}
+    local checks: {function(Outcome): nil} = {}
+    for _, pending in ipairs(batch) do
+        for _, compiled in ipairs(pending.compiled) do
+            pieces[#pieces + 1] = compiled.words
+            for index, input in ipairs(pending.inputs) do
+                calls[#calls + 1] = {piece = #pieces, arguments = input.arguments, memory = input.memory}
+                checks[#calls] = function(outcome: Outcome): nil
+                    local label = ("seed %d, %s, run"):format(pending.seed, compiled.label)
+                    requireSame(label, index, outcome, compiled.expected[index])
+                end
+            end
+        end
+    end
+    for index, outcome in ipairs(native.run(bridge, STAGE .. "/passes", host, pieces, calls)) do
+        checks[index](outcome)
+    end
+end
+
+-- One random graph through every pass and backend. Answers its machine code
+-- for this processor.
+local function examine(seed: integer): Pending
+    local tier = seed % 3 == 0
+
+    -- A pass changes the graph it is given, so each gets the same one anew.
+    local function fresh(): (Graph, graphs.Random)
+        local next_ = graphs.random(seed)
+
+        return graphs.generate(next_, tier), next_
+    end
+
+    local first, next_ = fresh()
+    local inputs = inputsOf(next_)
+    flatverify.verify(first)
+    local expected: {Outcome} = {}
+    for index, input in ipairs(inputs) do
+        expected[index] = graphs.run(first, withAddress(input), input.memory)
+    end
+    local forms: {{
+        label: string,
+        graph: Graph
+    }} = {{label = "as built", graph = first}}
+    for _, pass in ipairs(passes.PASSES) do
+        local g = fresh()
+        pass.run(g)
+        requireMeaning("after " .. pass.name, g, inputs, expected)
+    end
+    local optimized = fresh()
+    passes.run(optimized)
+    requireMeaning("after every pass", optimized, inputs, expected)
+    forms[2] = {label = "after every pass", graph = optimized}
+    local compiled: {Compiled} = {}
+    if not tier then
+        for _, form in ipairs(forms) do
+            for _, backend in ipairs(backends.backends) do
+                for _, triple in ipairs(backend.target.triples) do
+                    local few = seed % 2 == 0
+                    local made = lowered(form.label, form.graph, backend, triple, inputs, expected, few)
+                    if triple == host then
+                        compiled[#compiled + 1] = made
+                    end
+                end
+            end
+        end
+    end
+
+    return {seed = seed, compiled = compiled, inputs = inputs}
+end
+
+local function bridgePath(): string
+    local given = os.getenv("NUPP_CORE_BRIDGE")
+    if given ~= nil then
+        return given
+    end
+    local status, output = process.captureIsolated({"sh", "scripts/core-bridge"}, {})
+    assert(status == 0, "bridge build failed: " .. output)
+
+    return assert(output:match("([^\r\n]+)\r?\n?$")) .. "/nupp-core"
+end
+
+local check = budget.open()
+local bridge = bridgePath()
+for seed = FIRST, FIRST + GRAPHS - 1 do
+    budget.plan(check, "graph " .. seed)
+end
+local batch: {Pending} = {}
+for seed = FIRST, FIRST + GRAPHS - 1 do
+    budget.run(check, "graph " .. seed, function(): nil
+        local ok, problem = pcall(function(): nil
+            batch[#batch + 1] = examine(seed)
+        end)
+        if not ok then
+            error(("seed %d: %s"):format(seed, tostring(problem)), 0)
+        end
+        if #batch == BATCH or seed == FIRST + GRAPHS - 1 then
+            runBatch(bridge, batch)
+            batch = {}
+        end
+    end)
+end

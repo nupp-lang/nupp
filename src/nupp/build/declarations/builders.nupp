@@ -1,0 +1,952 @@
+module nupp.build.declarations.builders
+
+--[[
+Compiles every handler a second time, into a builder
+(specs/design/planning/rewrite-core/handlers-and-staging.md#builder-functions):
+a function that runs what the instruction alone decides and appends a node to
+tier 2's graph for everything else. It reads the typed step module's text,
+where each handler is one arm with its helpers beside it, and writes the
+module nupp.core.optimize.builders, whose functions call
+nupp.core.optimize.builder's operations.
+
+A handler's value is a node of the graph, held in a local of the same name,
+or a variable of the graph when the handler sets it again. The address `pc`
+of the instruction is its byte offset in the function. A branch on a dynamic
+value builds both sides, one after the other.
+
+The runtime's modules are read as text for the constants and the signatures a
+handler names: they are the runtime's, which the compiler does not load.
+]]
+
+const parser = require("nupp.compiler.syntax.parser")
+const cst = require("nupp.compiler.syntax.cst")
+const bindingtimes = require("nupp.build.declarations.bindingtimes")
+const nativegraph = require("nupp.compiler.vm.nativegraph")
+const oracle = require("nupp.compiler.backend.oracle")
+const ir = require("nupp.compiler.backend.ir")
+
+--- A handler to compile: its opcode, and the constant its arm tests for.
+export type Arm = {
+    opcode: string,
+    constant: string,
+
+    --- Whether execution goes on at the next instruction, so a handler that
+    --- dispatches elsewhere, as a call does, comes back there.
+    continues: boolean
+}
+
+-- What a runtime function may do that a graph pass must know. `read` reads
+-- state no slot holds; any function not named here may do anything
+-- (nupp.core.optimize.builder.Runtime).
+const EFFECTS: {
+    [string]: string
+} = {
+    ["nupp.runtime.core.coreintegers.isInteger"] = "pure",
+    ["nupp.runtime.core.coreintegers.bitsOf"] = "pure",
+    ["nupp.runtime.core.coreintegers.integralFloat"] = "pure",
+    ["nupp.runtime.core.coreintegers.floatToBits"] = "pure",
+    ["nupp.runtime.core.guestscope.integer"] = "safepoint",
+    ["nupp.runtime.core.guestops.state"] = "read",
+    ["nupp.runtime.core.frameaccess.active"] = "read",
+    ["nupp.runtime.core.frameaccess.values"] = "read",
+    ["nupp.runtime.core.frameaccess.integers"] = "read",
+    ["nupp.runtime.core.frameaccess.floats"] = "read",
+    ["nupp.runtime.core.frameaccess.pc"] = "read"
+}
+
+const SLOTS = "nupp.runtime.vm.slots"
+const PROGRAM = "nupp.runtime.vm.program"
+const INTRINSICS = "nupp.runtime.vm.intrinsics"
+
+-- Each slot access: the builder's operation, and the kind a store takes.
+const SLOT_ACCESSES: {
+    [string]: {string}
+} = {
+    readValue = {"readValue"},
+    readInteger = {"readIntegerSlot"},
+    readIntegerBits = {"readIntegerBits"},
+    readFloat = {"readFloat"},
+    writeValue = {"writeValue", "uint64"},
+    writeInteger = {"writeIntegerSlot", "int64"},
+    writeIntegerBits = {"writeIntegerSlot", "uint64"},
+    writeFloat = {"writeFloat", "float64"}
+}
+
+-- The handler ABI's arguments after `pc`, each an operation of the builder.
+const ARGUMENTS: {[string]: boolean} = {regs = true, ints = true, floats = true, ctx = true, frame = true}
+
+-- The names the builder modules use themselves, which no handler's local takes.
+const RESERVED: {[string]: boolean} = {b = true, staged = true}
+
+local type Constant = {
+    kind: string,
+    text: string
+}
+
+local type Signature = {
+    params: {string},
+    result: string
+}
+
+-- What every function of the module is compiled with: the modules it requires
+-- by local name and their text, its constants and helpers, and the runtime
+-- functions called so far with the constant each is declared under.
+local type Module = {
+    requires: {[string]: string},
+    runtime: {[string]: string},
+    constants: {[string]: Constant},
+    helpers: {[string]: Signature},
+    declared: {[string]: string},
+    declarations: {string},
+    signatures: {[string]: Signature},
+
+    --- The runtime's constants read so far.
+    literals: {[string]: Constant}
+}
+
+-- One function being compiled.
+local type Unit = {
+    module: Module,
+    name: string,
+    isStatic: function(any): boolean,
+
+    --- The locals a branch may set again, each a variable of the graph.
+    assigned: {[string]: boolean},
+    lines: {string},
+    depth: integer,
+    count: integer,
+    continues: boolean,
+
+    --- A helper's result kind and, where it returns from more than one
+    --- place, whether its result is a variable; nil for a handler.
+    result: string?,
+    joined: boolean
+}
+
+local function fail(unit: Unit, node: any, message: string): never
+    local token = node and cst.firstToken(node)
+    error(
+        ("declarations: the builder of %s, step line %d: %s"):format(unit.name, token and token.line or 0, message),
+        0
+    )
+end
+
+local function put(unit: Unit, text: string): nil
+    unit.lines[#unit.lines + 1] = ("    "):rep(unit.depth) .. text
+end
+
+-- A new name for one of the builder's own locals.
+local function fresh(unit: Unit, stem: string): string
+    unit.count += 1
+
+    return stem .. unit.count
+end
+
+---------------------------------------------------------------------------
+-- The runtime's constants and signatures
+---------------------------------------------------------------------------
+
+-- The integer `text` spells, a `uint64` as the bits it has.
+local function integerOf(text: string): integer
+    local digits = text:gsub("[uU]?[lL][lL]$", "")
+    local hex = digits:match("^0[xX](%x+)$")
+    if hex == nil then
+        return math.tointeger(tonumber(digits)) as integer
+    end
+    local value: integer = 0
+    for digit in (hex as string):gmatch("%x") do
+        value = value << 4 | (tonumber(digit, 16) as integer)
+    end
+
+    return value
+end
+
+-- `value` as source text.
+local function integerText(value: integer): string
+    if value == math.mininteger then
+        return "math.mininteger"
+    end
+
+    return ("%d"):format(value)
+end
+
+-- The kind and the text of number literal `text`: a float as its bits.
+local function numberOf(text: string): Constant
+    if text:match("[uU][lL][lL]$") ~= nil then
+        return {kind = "uint64", text = integerText(integerOf(text))}
+    elseif text:match("^0[xX]") == nil and text:match("[%.eE]") ~= nil then
+        return {kind = "float64", text = integerText(oracle.encode(tonumber(text) as float64, ir.F64))}
+    end
+
+    return {kind = "int64", text = integerText(integerOf(text))}
+end
+
+-- The text of runtime module `name`.
+local function runtimeText(unit: Unit, node: any, name: string): string
+    local text = unit.module.runtime[name]
+    if text == nil then
+        fail(unit, node, "it names " .. name .. ", whose source the generator was not given")
+    end
+
+    return text as string
+end
+
+-- Constant `field` of runtime module `name`.
+local function runtimeConstant(unit: Unit, node: any, name: string, field: string): Constant
+    local key = name .. "." .. field
+    local known = unit.module.literals[key]
+    if known ~= nil then
+        return known as Constant
+    end
+    local text = runtimeText(unit, node, name)
+    local declared: string? = nil
+    local value: string? = nil
+    for _, form in ipairs({" = ", ": "}) do
+        local _, stop = text:find("\nexport const " .. field .. form, 1, true)
+        if stop ~= nil then
+            declared, value = text:match(
+                "^([%w_]*)%s*=?%s*([%w%.]+)\n",
+                (stop as integer) - (form == " = " and 2 or -1)
+            )
+        end
+    end
+    if value == nil then
+        fail(unit, node, key .. " is not a literal constant")
+    end
+    local constant = numberOf(value as string)
+    if declared ~= nil and declared ~= "" then
+        constant.kind = declared as string
+    end
+    unit.module.literals[key] = constant
+
+    return constant
+end
+
+-- The kinds of a parameter list's text.
+local function parameterKinds(text: string): {string}
+    local kinds: {string} = {}
+    for kind in text:gmatch("[%w_]+%s*:%s*([%w_]+)") do
+        kinds[#kinds + 1] = kind
+    end
+
+    return kinds
+end
+
+-- The signature of function `field` of runtime module `name`.
+local function runtimeSignature(unit: Unit, node: any, name: string, field: string): Signature
+    local key = name .. "." .. field
+    local known = unit.module.signatures[key]
+    if known ~= nil then
+        return known as Signature
+    end
+    local text = runtimeText(unit, node, name)
+    local _, stop = text:find("\nexport function " .. field .. "(", 1, true)
+    local params, result = text:match("^(%b())%s*:%s*([%w_]+)", stop as integer? or #text + 1)
+    if params == nil then
+        fail(unit, node, key .. " is not an exported function")
+    end
+    local signature: Signature = {params = parameterKinds(params as string), result = result as string}
+    unit.module.signatures[key] = signature
+
+    return signature
+end
+
+-- The name runtime function `name.field` is declared under in the output.
+local function declaration(unit: Unit, node: any, name: string, field: string): string
+    local module = unit.module
+    local key = name .. "." .. field
+    local known = module.declared[key]
+    if known ~= nil then
+        return known as string
+    end
+    local signature = runtimeSignature(unit, node, name, field)
+    local params: {string} = {}
+    for index, kind in ipairs(signature.params) do
+        params[index] = ("%q"):format(kind)
+    end
+    local constant = ((name:match("([%w_]+)$") as string) .. "_" .. field):upper()
+    module.declared[key] = constant
+    module.declarations[
+        #module.declarations + 1
+    ] = (
+        "const %s: Runtime = {module = %q, name = %q, params = {%s}, result = %q, effect = %q}"
+    ):format(constant, name, field, table.concat(params, ", "), signature.result, EFFECTS[key] or "opaque")
+
+    return constant
+end
+
+---------------------------------------------------------------------------
+-- Expressions
+---------------------------------------------------------------------------
+
+-- The module and member `node` names, `values.NIL` or `native.word`, when its
+-- owner is a module the step requires.
+local function memberOf(unit: Unit, node: any): (string?, string?)
+    if node.kind ~= "dotIndex" or node.obj.kind ~= "name" then
+        return nil, nil
+    end
+    local required = unit.module.requires[node.obj.token.text]
+    if required == nil then
+        return nil, nil
+    end
+
+    return required as string, node.name.text as string
+end
+
+-- The operator of a unary or binary node.
+local function operatorOf(node: any): string
+    return node.op.text as string
+end
+
+-- The kind a static expression has where nothing it meets says.
+local staticKind: function(Unit, any): string
+staticKind = function(unit: Unit, node: any): string
+    if node.kind == "number" then
+        return numberOf(node.token.text).kind
+    elseif node.kind == "trueExpr" or node.kind == "falseExpr" then
+        return "boolean"
+    elseif node.kind == "paren" then
+        return staticKind(unit, node.expr)
+    elseif node.kind == "unop" then
+        return staticKind(unit, node.operand)
+    elseif node.kind == "binop" then
+        return staticKind(unit, node.lhs)
+    elseif node.kind == "name" then
+        local constant = unit.module.constants[node.token.text]
+        if node.token.text == "pc" then
+            return "voidptr"
+        elseif constant ~= nil then
+            return constant.kind
+        end
+    elseif node.kind == "dotIndex" then
+        local name, field = memberOf(unit, node)
+        if name ~= nil then
+            return runtimeConstant(unit, node, name as string, field as string).kind
+        end
+    elseif node.kind == "call" then
+        local name, field = memberOf(unit, node.obj)
+        if name == INTRINSICS and field == "word" then
+            return "uint64"
+        elseif name == INTRINSICS and field == "offset" then
+            return "voidptr"
+        end
+        return "int64"
+    end
+
+    return fail(unit, node, "the kind of a static value is not known")
+end
+
+-- Static expression `node` as source text the builder evaluates.
+local static: function(Unit, any): string
+static = function(unit: Unit, node: any): string
+    if node.kind == "number" then
+        return numberOf(node.token.text).text
+    elseif node.kind == "trueExpr" or node.kind == "falseExpr" then
+        return node.kind == "trueExpr" and "true" or "false"
+    elseif node.kind == "paren" then
+        local inner = static(unit, node.expr)
+
+        return node.expr.kind == "binop" and "(" .. inner .. ")" or inner
+    elseif node.kind == "unop" then
+        return operatorOf(node) .. " " .. static(unit, node.operand)
+    elseif node.kind == "binop" then
+        return static(unit, node.lhs) .. " " .. operatorOf(node) .. " " .. static(unit, node.rhs)
+    elseif node.kind == "name" then
+        local constant = unit.module.constants[node.token.text]
+
+        return constant ~= nil and constant.text or node.token.text
+    elseif node.kind == "dotIndex" then
+        local name, field = memberOf(unit, node)
+        if name ~= nil then
+            return runtimeConstant(unit, node, name as string, field as string).text
+        end
+    elseif node.kind == "call" then
+        local name, field = memberOf(unit, node.obj)
+        local arguments = bindingtimes.arguments(node)
+        if name == INTRINSICS and field == "offset" then
+            return static(unit, arguments[1]) .. " + " .. static(unit, arguments[2])
+        elseif name == INTRINSICS then
+            -- `word` and `index` change what an integer's bits mean, not them.
+            return static(unit, arguments[1])
+        elseif name == PROGRAM then
+            -- A static float is its bits.
+            return (
+                "staged.%s(b, %s, %s)"
+            ):format(
+                field == "readFloat" and "readInteger" or field as string,
+                static(unit, arguments[1]),
+                static(unit, arguments[2])
+            )
+        end
+    end
+
+    return fail(unit, node, "a static value the builder cannot evaluate")
+end
+
+local dynamic: function(Unit, any): string
+
+-- `node` as a node of the graph, a static value as a constant of `kind`.
+local function lifted(unit: Unit, node: any, kind: string): string
+    if unit.isStatic(node) then
+        return ("staged.constant(b, %q, %s)"):format(kind, static(unit, node))
+    end
+
+    return dynamic(unit, node)
+end
+
+-- The layout constant `fieldOffset<T>("f")`, `sizeOf<T>()` or
+-- `alignmentOf<T>()` names, by the module that declares its type.
+local function layoutName(unit: Unit, node: any, field: string): string
+    local parts: {string} = {}
+    local token = cst.firstToken(node.typeArgs[1])
+    local last = cst.lastToken(node.typeArgs[1])
+    local owner = token and unit.module.requires[token.text]
+    if owner == nil or last == nil then
+        fail(unit, node, "a layout is of a type its module declares")
+    end
+    parts[1], parts[2] = owner as string, last.text as string
+    local named = bindingtimes.arguments(node)[1]
+    parts[3] = named ~= nil and (named.token.text:sub(2, -2) as string) or field
+
+    return table.concat(parts, ".")
+end
+
+-- A call of `native.field`.
+local function intrinsic(unit: Unit, node: any, field: string): string
+    local arguments = bindingtimes.arguments(node)
+    local conversion = (nativegraph.intrinsicUnary as {[string]: {string}})[field]
+    if conversion ~= nil then
+        return (
+            "staged.convert(b, %q, %q, %s)"
+        ):format(conversion[1], conversion[3], lifted(unit, arguments[1], conversion[2]))
+    end
+    local memory: any = (nativegraph.memoryIntrinsics as {[string]: any})[field]
+    if memory ~= nil then
+        local base = lifted(unit, arguments[1], "voidptr")
+        local offset = lifted(unit, arguments[2], "int64")
+        if memory.write then
+            return (
+                "staged.store(b, %d, %s, %s, %s)"
+            ):format(memory.width, base, offset, lifted(unit, arguments[3], memory.kind))
+        end
+        return ("staged.load(b, %q, %d, %s, %s)"):format(memory.kind, memory.width, base, offset)
+    end
+    if field == "offset" then
+        return (
+            "staged.offset(b, %s, %s)"
+        ):format(lifted(unit, arguments[1], "voidptr"), lifted(unit, arguments[2], "int64"))
+    elseif field == "fieldOffset" then
+        return ("staged.layout(b, \"int64\", %q)"):format(layoutName(unit, node, "offset"))
+    elseif field == "sizeOf" or field == "alignmentOf" then
+        return ("staged.layout(b, \"uint64\", %q)"):format(layoutName(unit, node, field))
+    end
+    local chosen: any = (nativegraph.intrinsicCalls as {[string]: any})[field]
+    if chosen == nil then
+        fail(unit, node, "native." .. field .. " has no operation of the graph")
+    end
+    local operands: {string} = {}
+    for index, argument in ipairs(arguments) do
+        operands[index] = lifted(unit, argument, chosen.params[index])
+    end
+    if chosen.op == "NativeSelect" then
+        return ("staged.select(b, %s)"):format(table.concat(operands, ", "))
+    end
+
+    return ("staged.binary(b, %q, %s)"):format(field == "both" and "and" or "or", table.concat(operands, ", "))
+end
+
+-- A call: of a slot, an intrinsic, a helper of the step or a runtime function.
+local function called(unit: Unit, node: any): string
+    local arguments = bindingtimes.arguments(node)
+    if node.obj.kind == "name" then
+        local helper = unit.module.helpers[node.obj.token.text]
+        if helper == nil then
+            fail(unit, node, node.obj.token.text .. " is no helper of the step")
+        end
+        local operands: {string} = {"b"}
+        for index, argument in ipairs(arguments) do
+            operands[index + 1] = lifted(unit, argument, (helper as Signature).params[index])
+        end
+
+        return ("%s(%s)"):format(node.obj.token.text, table.concat(operands, ", "))
+    end
+    local name, field = memberOf(unit, node.obj)
+    if name == nil then
+        fail(unit, node, "it calls what is neither a helper nor a runtime function")
+    end
+    if name == INTRINSICS then
+        return intrinsic(unit, node, field as string)
+    elseif name == SLOTS then
+        local access = SLOT_ACCESSES[field as string]
+        if access == nil then
+            fail(unit, node, "slots." .. (field as string) .. " has no operation of the graph")
+        end
+        local slot = static(unit, arguments[3])
+        if access[2] == nil then
+            return ("staged.%s(b, %s)"):format(access[1], slot)
+        end
+        return ("staged.%s(b, %s, %s)"):format(access[1], slot, lifted(unit, arguments[4], access[2]))
+    end
+    local signature = runtimeSignature(unit, node, name as string, field as string)
+    local operands: {string} = {}
+    for index, argument in ipairs(arguments) do
+        operands[index] = lifted(unit, argument, signature.params[index])
+    end
+
+    return (
+        "staged.call(b, %s, {%s})"
+    ):format(declaration(unit, node, name as string, field as string), table.concat(operands, ", "))
+end
+
+-- Dynamic expression `node` as text that appends its nodes and answers the
+-- last one's value.
+dynamic = function(unit: Unit, node: any): string
+    if node.kind == "paren" then
+        return dynamic(unit, node.expr)
+    elseif node.kind == "name" then
+        local text = node.token.text as string
+        if ARGUMENTS[text] and unit.result == nil then
+            return ("staged.%s(b)"):format(text)
+        elseif unit.assigned[text] then
+            return ("staged.read(b, %s)"):format(text)
+        end
+        return text
+    elseif node.kind == "unop" then
+        return ("staged.unary(b, %q, %s)"):format(operatorOf(node), dynamic(unit, node.operand))
+    elseif node.kind == "binop" then
+        local op = operatorOf(node)
+        if unit.isStatic(node.rhs) then
+            return (
+                "staged.binaryKnown(b, %q, %s, %s, false)"
+            ):format(op, dynamic(unit, node.lhs), static(unit, node.rhs))
+        elseif unit.isStatic(node.lhs) then
+            return (
+                "staged.binaryKnown(b, %q, %s, %s, true)"
+            ):format(op, dynamic(unit, node.rhs), static(unit, node.lhs))
+        end
+        return ("staged.binary(b, %q, %s, %s)"):format(op, dynamic(unit, node.lhs), dynamic(unit, node.rhs))
+    elseif node.kind == "call" then
+        return called(unit, node)
+    end
+
+    return fail(unit, node, "a " .. tostring(node.kind) .. " has no operation of the graph")
+end
+
+---------------------------------------------------------------------------
+-- Statements
+---------------------------------------------------------------------------
+
+-- The statements of a block.
+local function statementsOf(body: any): {any}
+    return body and body.stats or {}
+end
+
+-- The blocks inside statement `node`.
+local function bodiesOf(node: any): {any}
+    if node.kind == "doStmt" then
+        return {node.body}
+    end
+    local bodies: {any} = {}
+    for index, clause in ipairs(node.kind == "ifStmt" and node.clauses or {}) do
+        bodies[index] = clause.body
+    end
+
+    return bodies
+end
+
+local block: function(Unit, any): nil
+
+-- Whether control never runs off the end of `body`.
+local ends: function(any): boolean
+ends = function(body: any): boolean
+    local stats = statementsOf(body)
+    local last = stats[#stats]
+    if last == nil then
+        return false
+    elseif last.kind == "returnStmt" then
+        return true
+    elseif last.kind ~= "doStmt" and (last.kind ~= "ifStmt" or last.clauses[#last.clauses].kind ~= "elseClause") then
+        return false
+    end
+    for _, inner in ipairs(bodiesOf(last)) do
+        if not ends(inner) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- A handler's `return`: a dispatch to a static address goes on in the graph,
+-- any other leaves it, and `native.fail()` answers a failure.
+local function leaves(unit: Unit, node: any): nil
+    local call = node.exprs[1]
+    local name, field = memberOf(unit, call.obj)
+    if name == INTRINSICS and field == "fail" then
+        put(unit, "staged.fail(b)")
+        return
+    elseif name ~= INTRINSICS or field ~= "dispatch" then
+        fail(unit, node, "a handler ends by dispatching or failing")
+    end
+    local arguments = bindingtimes.arguments(call)
+    if unit.isStatic(arguments[1]) then
+        put(unit, ("b.goTo(%s)"):format(static(unit, arguments[1])))
+        return
+    end
+    local operands: {string} = {}
+    for index, argument in ipairs(arguments) do
+        operands[index] = lifted(unit, argument, "voidptr")
+    end
+    put(
+        unit,
+        (
+            "staged.leave(b, {%s}, {%s})"
+        ):format(table.concat(operands, ", "), unit.continues and "pc + staged.INSTRUCTION_BYTES" or "")
+    )
+end
+
+-- An `if` from clause `index` on. Both sides are built, and meet in `after`
+-- where one of them runs on.
+local function clauses(unit: Unit, node: any, index: integer, after: string?): nil
+    local clause = node.clauses[index]
+    if clause == nil then
+        return
+    elseif clause.kind == "elseClause" then
+        block(unit, clause.body)
+        return
+    elseif clause.binding ~= nil then
+        fail(unit, node, "a branch that binds a value")
+    end
+    local otherwise = fresh(unit, "otherwise")
+    put(unit, ("local %s = staged.branch(b, %s)"):format(otherwise, lifted(unit, clause.cond, "boolean")))
+    put(unit, "do")
+    unit.depth += 1
+    block(unit, clause.body)
+    unit.depth -= 1
+    put(unit, "end")
+    if not ends(clause.body) then
+        put(unit, ("staged.reach(b, %s)"):format(after as string))
+    end
+    put(unit, ("staged.enter(b, %s)"):format(otherwise))
+    clauses(unit, node, index + 1, after)
+end
+
+local function branches(unit: Unit, node: any): nil
+    local meets = false
+    for _, clause in ipairs(node.clauses) do
+        meets = meets or clause.kind ~= "elseClause" and not ends(clause.body)
+    end
+    if not meets then
+        clauses(unit, node, 1, nil)
+        return
+    end
+    local after = fresh(unit, "after")
+    put(unit, ("local %s = staged.newBlock(b)"):format(after))
+    clauses(unit, node, 1, after)
+    put(unit, ("staged.reach(b, %s)"):format(after))
+    put(unit, ("staged.settle(b, %s)"):format(after))
+end
+
+-- A `local` or an assignment of one name.
+local function sets(unit: Unit, node: any, token: any, value: any, declares: boolean, annotated: any): nil
+    local text = token.text as string
+    if RESERVED[text] then
+        fail(unit, node, "the builder uses the name " .. text .. " itself")
+    end
+    if not unit.assigned[text] then
+        put(unit, ("local %s = %s"):format(text, unit.isStatic(value) and static(unit, value) or dynamic(unit, value)))
+        return
+    end
+    local kind: string? = nil
+    if declares then
+        local first = annotated and cst.firstToken(annotated)
+        kind = first and first.text
+        if kind == nil and unit.isStatic(value) then
+            kind = staticKind(unit, value)
+        end
+    end
+    if not unit.isStatic(value) then
+        local made = dynamic(unit, value)
+        put(
+            unit,
+            declares and ("local %s = staged.variable(b, %s)"):format(text, made)
+            or ("staged.write(b, %s, %s)"):format(text, made)
+        )
+    elseif declares then
+        put(unit, ("local %s = staged.variable(b, %s)"):format(text, lifted(unit, value, kind as string)))
+    else
+        put(
+            unit,
+            (
+                "staged.write(b, %s, staged.constant(b, staged.variableKind(b, %s), %s))"
+            ):format(text, text, static(unit, value))
+        )
+    end
+end
+
+local function statement(unit: Unit, node: any): nil
+    local _ = switch node.kind do
+        case "localStmt" -> do
+            if #node.names ~= 1 or #(node.exprs or {}) ~= 1 then
+                fail(unit, node, "a handler's `local` names one value")
+            end
+            sets(unit, node, node.names[1], node.exprs[1], true, node.types and node.types[1])
+            yield nil
+        end
+        case "assignStmt" -> do
+            if #node.targets ~= 1 or #node.exprs ~= 1 or node.targets[1].kind ~= "name" then
+                fail(unit, node, "a handler assigns one local at a time")
+            end
+            sets(unit, node, node.targets[1].token, node.exprs[1], false, nil)
+            yield nil
+        end
+        case "ifStmt" -> do
+            branches(unit, node)
+            yield nil
+        end
+        case "doStmt" -> do
+            put(unit, "do")
+            unit.depth += 1
+            block(unit, node.body)
+            unit.depth -= 1
+            put(unit, "end")
+            yield nil
+        end
+        case "callStmt" -> do
+            put(unit, called(unit, node.call or node.expr))
+            yield nil
+        end
+        case "returnStmt" -> do
+            if unit.result == nil then
+                leaves(unit, node)
+            else
+                local value = lifted(unit, node.exprs[1], unit.result as string)
+                if unit.joined then
+                    put(unit, ("staged.write(b, result, %s)"):format(value))
+                    put(unit, "staged.reach(b, exit)")
+                else
+                    put(unit, "return " .. value)
+                end
+            end
+            yield nil
+        end
+        else -> do
+            fail(unit, node, "a handler has no " .. tostring(node.kind))
+        end
+    end
+end
+
+block = function(unit: Unit, body: any): nil
+    for _, node in ipairs(statementsOf(body)) do
+        statement(unit, node)
+    end
+end
+
+---------------------------------------------------------------------------
+-- The module
+---------------------------------------------------------------------------
+
+-- The names `body` assigns after they are declared.
+local function assignedIn(body: any, found: {[string]: boolean}): nil
+    for _, node in ipairs(statementsOf(body)) do
+        if node.kind == "assignStmt" then
+            for _, target in ipairs(node.targets) do
+                if target.kind == "name" then
+                    found[target.token.text] = true
+                end
+            end
+        end
+        for _, inner in ipairs(bodiesOf(node)) do
+            assignedIn(inner, found)
+        end
+    end
+end
+
+-- The calls whose result the instruction decides when it decides their
+-- arguments.
+local function pureCall(callee: string): boolean
+    return callee:match("^program%.") ~= nil
+        or callee == "native.offset"
+        or callee == "native.word"
+        or callee == "native.index"
+end
+
+-- A unit for a function named `name` whose parameters are `params` and whose
+-- statements are `body`. A handler's `pc` is static.
+local function newUnit(module: Module, name: string, params: {any}, body: any, result: string?): Unit
+    local assigned: {[string]: boolean} = {}
+    assignedIn(body, assigned)
+
+    return {
+        module = module,
+        name = name,
+        isStatic = bindingtimes.times({params = params, body = body}, {[1] = result == nil}, pureCall),
+        assigned = assigned,
+        lines = {},
+        depth = 1,
+        count = 0,
+        continues = false,
+        result = result,
+        joined = false
+    }
+end
+
+-- Whether `body` returns anywhere but at its end.
+local function returnsInside(body: any): boolean
+    for _, node in ipairs(statementsOf(body)) do
+        for _, inner in ipairs(bodiesOf(node)) do
+            if ends(inner) or returnsInside(inner) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- Helper `node` of the step module: a function over nodes of the graph.
+local function helper(module: Module, node: any, out: {string}): nil
+    local name = node.name.text as string
+    local signature = module.helpers[name] as Signature
+    local params: {string} = {"b: Builder"}
+    for index, param in ipairs(node.body.params) do
+        params[index + 1] = param.name.text .. ": integer"
+    end
+    local unit = newUnit(module, name, node.body.params, node.body.body, signature.result)
+    for index, param in ipairs(node.body.params) do
+        if unit.assigned[param.name.text] then
+            fail(unit, node, "it assigns its parameter " .. params[index + 1])
+        end
+    end
+    unit.joined = returnsInside(node.body.body)
+    out[#out + 1] = ("local function %s(%s): integer"):format(name, table.concat(params, ", "))
+    if unit.joined then
+        put(unit, "local exit = staged.newBlock(b)")
+        put(unit, ("local result = staged.temporary(b, %q)"):format(signature.result))
+    end
+    block(unit, node.body.body)
+    if unit.joined then
+        put(unit, "staged.settle(b, exit)")
+        unit.lines[#unit.lines + 1] = ""
+        put(unit, "return staged.read(b, result)")
+    end
+    out[#out + 1] = table.concat(unit.lines, "\n")
+    out[#out + 1] = "end"
+    out[#out + 1] = ""
+end
+
+-- The kind a type annotation names.
+local function annotatedKind(node: any): string
+    local token = node and cst.firstToken(node)
+
+    return token and token.text or "nil"
+end
+
+-- Reads one top-level statement of the step module: what it requires, and its
+-- constants and helpers. The step function's arms go to `arms`.
+local function readTop(module: Module, node: any, helpers: {any}, arms: {[string]: any}, params: {any}): nil
+    local inner = node.kind == "exportStmt" and node.stat or node
+    if inner.kind == "localStmt" and #(inner.exprs or {}) == 1 then
+        local name, value = inner.names[1].text as string, inner.exprs[1]
+        if value.kind == "call" and bindingtimes.calleeName(value) == "require" then
+            local argument = bindingtimes.arguments(value)[1]
+            module.requires[name] = argument.token.text:sub(2, -2)
+        elseif value.kind == "number" then
+            local constant = numberOf(value.token.text)
+            if inner.types and inner.types[1] then
+                constant.kind = annotatedKind(inner.types[1])
+            end
+            module.constants[name] = constant
+        end
+    elseif inner.kind == "localFuncStmt" then
+        local kinds: {string} = {}
+        for index, param in ipairs(inner.body.params) do
+            kinds[index] = annotatedKind(param.type)
+        end
+        module.helpers[inner.name.text] = {params = kinds, result = annotatedKind(inner.body.rets[1])}
+        helpers[#helpers + 1] = inner
+    elseif inner.kind == "funcStmt" then
+        for index, param in ipairs(inner.body.params) do
+            params[index] = param
+        end
+        for _, stat in ipairs(statementsOf(inner.body.body)) do
+            if stat.kind == "ifStmt" then
+                for _, clause in ipairs(stat.clauses) do
+                    if clause.cond ~= nil then
+                        arms[clause.cond.rhs.token.text] = clause.body
+                    end
+                end
+            end
+        end
+    end
+end
+
+--- The builder module's text for `wanted`, from the typed step module `step`
+--- and the text of each runtime module it requires, by name.
+--- @raises string when a handler does something the graph has no operation
+--- for, or names what its module does not declare
+export function generate(step: string, wanted: {Arm}, runtime: {[string]: string}): string
+    local parsed = parser.parse(step, "step.nupp")
+    if #parsed.errors > 0 then
+        error("declarations: the step module does not parse: " .. tostring(parsed.errors[1].msg), 0)
+    end
+    local module: Module = {
+        requires = {},
+        runtime = runtime,
+        constants = {},
+        helpers = {},
+        declared = {},
+        declarations = {},
+        signatures = {},
+        literals = {}
+    }
+    local helpers: {any} = {}
+    local arms: {[string]: any} = {}
+    local params: {any} = {}
+    for _, part in ipairs((parsed.root as any).blocks or {}) do
+        for _, node in ipairs(statementsOf(part)) do
+            readTop(module, node, helpers, arms, params)
+        end
+    end
+    local body: {string} = {}
+    for _, node in ipairs(helpers) do
+        helper(module, node, body)
+    end
+    for _, arm in ipairs(wanted) do
+        local source = arms[arm.constant]
+        if source == nil then
+            error("declarations: the step module has no arm for " .. arm.opcode, 0)
+        end
+        local unit = newUnit(module, arm.opcode, params, source, nil)
+        unit.continues = arm.continues
+        block(unit, source)
+        body[#body + 1] = ("BY_NAME[%q] = function(b: Builder, pc: integer): nil"):format(arm.opcode)
+        body[#body + 1] = table.concat(unit.lines, "\n")
+        body[#body + 1] = "end"
+        body[#body + 1] = ""
+    end
+    local out: {
+        string
+    } = {
+        "module nupp.core.optimize.builders",
+        "",
+        "-- Generated by nupp.build.declarations from the family files under",
+        "-- src/nupp/runtime/typed/handlers. Edit those, not this.",
+        "",
+        "const staged = require(\"nupp.core.optimize.builder\")",
+        "const {type Builder, type Runtime} = require(\"nupp.core.optimize.builder\")",
+        ""
+    }
+    for _, text in ipairs(module.declarations) do
+        out[#out + 1] = text
+    end
+    out[#out + 1] = ""
+    out[#out + 1] = "--- The builder of each opcode, by name."
+    out[#out + 1] = "export const BY_NAME: {[string]: function(Builder, integer): nil} = {}"
+    out[#out + 1] = ""
+    for _, text in ipairs(body) do
+        out[#out + 1] = text
+    end
+
+    return table.concat(out, "\n")
+end
