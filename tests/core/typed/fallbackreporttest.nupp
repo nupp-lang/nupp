@@ -40,6 +40,9 @@ export function counts(a: integer, b: integer): integer
 end
 ]]
 
+-- The line of SOURCE each function the report names starts on.
+const STARTS: {[string]: integer} = {returned = 13, items = 17, joined = 23}
+
 -- The report of SOURCE: each function's lines and reasons.
 local function reported(): {[string]: string}
     local dir = scratchdir.holding({["nupp.lua"] = "return {include = {\".\"}}\n", ["sample.nupp"] = SOURCE})
@@ -49,6 +52,7 @@ local function reported(): {[string]: string}
     assert(found, problem and problem.message)
     local out: {[string]: string} = {}
     for _, fallback in ipairs(found) do
+        test.eq(fallback.firstLine, STARTS[fallback.name], fallback.name .. " starts on its first line")
         local row = ("%d %s"):format(fallback.line, fallback.reason)
         local before = out[fallback.name]
         out[fallback.name] = before and before .. "; " .. row or row

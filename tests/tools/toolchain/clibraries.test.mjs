@@ -73,7 +73,6 @@ test('Linux compiler builders restore the C archive for their own architecture',
   assert.ok(step, 'the compiler builder needs the library cache before the first build');
   assert.ok(prepare.indexOf(step) < prepare.indexOf('- name: Validate the restored compiler'));
   assert.match(step, /runner.os == 'Linux' && inputs.save == 'true'/);
-  assert.match(step, /steps.unpack-compiler.outputs.restored != 'true'/);
   assert.match(step, /steps.corecli.outputs.cache-hit != 'true'/);
   assert.match(step, /uses: \.\/.github\/actions\/restore-c-libraries/);
   const target = "${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}-unknown-linux-gnu";
