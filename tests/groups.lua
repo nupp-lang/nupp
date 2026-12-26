@@ -190,7 +190,7 @@ stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelisting
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 randomprogramstest fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest builderstest stencilstest stitchtest typedruntest bytecodeformattest bytecodeverifytest
-framerootstest allocationsitestest fallbackreporttest placementtest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
+framerootstest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
