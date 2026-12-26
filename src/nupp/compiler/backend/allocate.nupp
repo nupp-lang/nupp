@@ -1716,13 +1716,20 @@ local function decided(f: ir.Function): nil
 
     local instructions = #f.op
     local changed = true
-    local rounds: integer = 0
-    -- One redirect a round; each passes a block by, and the blocks bound
-    -- how many there can be (a cycle of empty blocks would not end).
-    while changed and rounds < 4 * count do
-        changed, rounds = false, rounds + 1
+    local redirects: integer = 0
+    -- Each redirect passes a block by, and the blocks bound how many there
+    -- can be (a cycle of empty blocks would not end). Analyzing afresh after
+    -- each would take time in the square of the function's size, and what one
+    -- round found still holds for a block that only jumps: a redirect gives
+    -- a value a new reader only in place of one that was beyond its maker
+    -- too. Passing by a branch asks more, so it waits for a fresh round.
+    while changed and redirects < 4 * count do
+        changed = false
         analyze()
         for i = 1, instructions do
+            if redirects >= 4 * count then
+                break
+            end
             -- A branch on a literal is a jump where the literal sends it; its
             -- other edge stays in the columns, named by no instruction.
             local known = f.op[i] == BRIF and truth(f.args[f.firstArg[i]]) or nil
@@ -1732,21 +1739,19 @@ local function decided(f: ir.Function): nil
                 f.edgeFrom[at], f.edgeTarget[at] = i, f.edgeTarget[kept]
                 f.edgeFirstArg[at], f.edgeNargs[at] = f.edgeFirstArg[kept], f.edgeNargs[kept]
                 f.op[i], f.nargs[i], f.firstEdge[i], f.nedges[i] = JUMP, 0, at, 1
-                changed = true
-                break
+                changed, redirects = true, redirects + 1
             end
             for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
                 local m = f.edgeTarget[e]
-                local taken = blockOf[i] ~= m and instead(e, m) or 0
+                local fresh = not changed or f.op[f.blockEnd[m]] == JUMP
+                local taken = fresh and blockOf[i] ~= m and instead(e, m) or 0
                 if taken ~= 0 and f.edgeTarget[taken] ~= m then
                     replaceEdge(f, i, e, f.edgeTarget[taken], composed(e, m, taken))
-                    changed = true
-                    -- What the analysis says holds no longer: start again.
+                    changed, redirects = true, redirects + 1
+                    -- The instruction names new edges now, which the next
+                    -- round reads.
                     break
                 end
-            end
-            if changed then
-                break
             end
         end
     end
@@ -1760,7 +1765,8 @@ local OP_ICONST_HOIST, OP_JUMP_HOIST = ir.opcode("iconst"), ir.opcode("jump")
 -- loop, and the loop reads those. A literal an instruction takes as an
 -- immediate still folds; one a store or a move needs stays in a register
 -- across the loop. A loop is what reaches a back edge's source back from
--- its header; one with a call in it, or more than one way in, is left.
+-- its header; one with a call in it, or more than one way in, is left. A way
+-- in elsewhere than the header leads that reach back to the first block.
 local function hoist(f: ir.Function): nil
     local count = #f.blockStart
     local blockOf: {integer} = {}
@@ -1840,7 +1846,7 @@ local function hoist(f: ir.Function): nil
                 entering, ways = from, ways + 1
             end
         end
-        if not calls and ways == 1 and #literals > 0 and header ~= 1 then
+        if not calls and ways == 1 and #literals > 0 and not inside[1] then
             table.sort(literals)
             -- The block made before the loop: its literals, then a jump to
             -- the header passing what the way in passed.

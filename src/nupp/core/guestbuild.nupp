@@ -731,7 +731,8 @@ local RUNTIME = {
     "coretables",
     "guestloader",
     "chunkadmission",
-    "objectadmission"
+    "objectadmission",
+    "landingchecks"
 }
 
 -- One runtime build and selection per mode for the process: every case

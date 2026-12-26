@@ -435,6 +435,7 @@ s0readertest                  | keep        | -                     | The owned 
 s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.backend.arm64.select)
 scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
 scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
+scalarpassestest              | keep        | -                     | tier 2's scalar passes: equal values and loads merge, a store keeps both, and what a loop does not change is computed ahead of it
 scalartypeoftest              | retire-with | optimizing-tier       | checks scalar type tests in the old route's graph, which optimizing-tier deletes
 sdlbindingstest               | keep        | -                     | the standard library: The SDL3 bindings: their layouts held to the pinned headers, the 3.4.0 floor, and that loading them opens no SDL3 library
 sdlgamepadtest                | keep        | -                     | the standard library: io.gamepad on the SDL3 provider, against a live SDL3 library: the gamepad subsystem starts with no video subsystem, and SDL3's gamepad events, pushed into its queue, become slots and typed events
@@ -520,6 +521,7 @@ tlstest                       | keep        | -                     | the standa
 toollayeringtest              | keep        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
 typedargumentstest            | keep        | -                     | records typed calls take as arguments: a callee reads and writes its caller's record, a call without one passes tables, altered signatures are refused
+typedownerstest               | keep        | -                     | typed code in functions that own affine values: an error lands, its owners are destroyed, and nothing before the check raises again
 typedrecordstest              | keep        | -                     | the record constructions the typed interpreter builds as typed objects, and the field accesses each lowers to
 typedsectionstest             | keep        | -                     | the typed tables of a program artifact: its one type-id table, each function's typed pool and its frame layout
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
