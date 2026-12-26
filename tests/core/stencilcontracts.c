@@ -199,6 +199,11 @@ ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
 ABSENT(uint64_t, typedstorage_regionObject,
        (void *ctx, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(void, typedstorage_releaseOwned, (void *ctx, uint64_t object))
+ABSENT(uint64_t, typedstorage_resultObject,
+       (void *ctx, uint64_t refs, uint64_t raws, void *scope))
+ABSENT(void, typedstorage_storeReference,
+       (void *ctx, uint64_t object, uint64_t word, uint64_t value,
+        void *scope))
 ABSENT(uint64_t, step_boxedType, (uint64_t value))
 ABSENT(uint64_t, step_foreignCall,
        (void *ctx, uint64_t descriptor, uint64_t pack, void *scope))
