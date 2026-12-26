@@ -9,6 +9,7 @@ module nupp.tools.cli.lints
 
 const terminal = require("io.cli")
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local report = require("nupp.tools.cli.report")
 
 local REPORT_SCHEMA = {
@@ -69,16 +70,16 @@ local function run(options: any): integer
     end
     local fs = require("nupp.compiler.fs")
     -- The project's own configuration, so what prints is what would be enforced here
-    -- rather than what the defaults would have said. A directory with no `nupp.lua`
+    -- rather than what the defaults would have said. A directory with no manifest
     -- is a supported configuration, answered with the default levels; only a
     -- manifest that exists and cannot be loaded is an error.
     local config: any = nil
-    if fs.exists(fs.join(directory, "nupp.lua")) then
+    if packagemanifest.located(directory) ~= nil then
         local loaded, err = project.loadManifest(directory)
         if not loaded then
             if options.format == "json" then
                 return report.failure(REPORT_SCHEMA, {
-                    report.runDiagnostic(report.MANIFEST, tostring(err), nil, "nupp.lua")
+                    report.runDiagnostic(report.MANIFEST, tostring(err), nil, packagemanifest.named(directory))
                 })
             end
             io.stderr:write(tostring(err) .. "\n")

@@ -3,6 +3,7 @@ module nupp.tools.build.workspaceinterfaces
 
 const {type Header, type Inc} = require("nupp.compiler.project.incremental")
 const {type Value, openValue} = require("nupp.compiler.project.store")
+const packagemanifest = require("nupp.compiler.packagemanifest")
 const interfaceimage = require("nupp.compiler.project.interfaceimage")
 const fs = require("nupp.compiler.fs")
 const projectgraph = require("nupp.tools.build.projectgraph")
@@ -53,12 +54,16 @@ local function manifestInsertion(filename: string): (integer?, string?)
     if last == nil or last.kind ~= "returnStmt" or #last.exprs ~= 1 then
         return nil, nil
     end
-    local manifest = assert(last.exprs[1])
-    if manifest.kind ~= "tableExpr" then
-        return nil, nil
+    local manifest: any = assert(last.exprs[1])
+    local fields: {any} = {}
+    if manifest.kind == "tableExpr" then
+        fields = manifest.fields
+    elseif manifest.kind == "call" and manifest.args ~= nil then
+        fields = manifest.args.exprs or fields
     end
-    for _, field in ipairs(manifest.fields) do
-        if field.kind == "fieldNamed" and field.name and field.name.text == "dependencies" then
+    for _, field in ipairs(fields) do
+        local named = field.kind == "fieldNamed" or field.kind == "namedArg"
+        if named and field.name and field.name.text == "dependencies" then
             local value = field.value
             if value ~= nil and value.kind == "tableExpr" then
                 local open: any = value[1]
@@ -81,7 +86,7 @@ local function duplicate(
 ): projectgraph.Failure
     return {
         code = "NUPP1002",
-        filename = fs.join(root, "nupp.lua"),
+        filename = packagemanifest.located(root),
         msg = ("module %q is defined twice in %s's project closure"):format(name, label),
         notes = {left .. " (" .. leftOwner .. ")", right .. " (" .. rightOwner .. ")"},
         help = "rename one module so each module name has one source in this project closure",
@@ -129,7 +134,7 @@ export function plan(
     end
 
     local denied: {[string]: any} = {}
-    local manifest = fs.join(root, "nupp.lua")
+    local manifest = assert(packagemanifest.located(root))
     local insertion: integer?, separator: string? = nil, nil
     local searched = false
     for name, owner in pairs(owners) do

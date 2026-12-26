@@ -12,6 +12,7 @@ const {type Target} = require("nupp.tools.build.manifest")
 
 local cliModule = require("io.cli")
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local report = require("nupp.tools.cli.report")
 
 local REPORT_SCHEMA = {
@@ -57,21 +58,21 @@ local function run(options: any): integer
         return require("nupp.tools.cli.error").forCommand("doc")(tostring(rootProblem))
     end
     local fs = require("nupp.compiler.fs")
-    -- A directory with no `nupp.lua` documents with the defaults. One that has a
+    -- A directory with no manifest documents with the defaults. One that has a
     -- manifest that does not load is an error, as it is for every other command,
     -- rather than a manifest nobody wrote.
     local config: any = {}
-    if fs.exists(fs.join(directory, "nupp.lua")) then
+    if packagemanifest.located(directory) ~= nil then
         local loaded, configErr = require("nupp.tools.build.manifest").load(directory)
         if not loaded then
-            return fail(report.MANIFEST, configErr, "nupp.lua")
+            return fail(report.MANIFEST, configErr, packagemanifest.named(directory))
         end
         config = loaded
     end
     local settingsErr: any = nil
     settings, settingsErr = doc.manifestSettings(config, values.target)
     if not settings then
-        return fail(report.UNKNOWN_NAME, settingsErr, "nupp.lua")
+        return fail(report.UNKNOWN_NAME, settingsErr, packagemanifest.named(directory))
     end
     -- What the docs target depends on is installed before it renders, so a page
     -- that runs a rock's code on a fresh checkout finds it rather than reporting a

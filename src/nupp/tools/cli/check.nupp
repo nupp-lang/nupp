@@ -20,6 +20,7 @@ module nupp.tools.cli.check
 
 local usageError = require("nupp.tools.cli.error").forCommand("check")
 local cliModule = require("io.cli")
+local packagemanifest = require("nupp.compiler.packagemanifest")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -179,11 +180,11 @@ local function run(options: any): integer
     -- project, or every file when there is no project here at all. Those are parsed and
     -- checked on their own below, which is what every named file used to get.
     local remaining = readable
-    -- A directory with no `nupp.lua` is a supported configuration: every file is
+    -- A directory with no manifest is a supported configuration: every file is
     -- checked on its own. A manifest that exists and cannot be loaded is not, since a
     -- file checked without it would be checked the wrong way and say it was fine.
     local config: any = nil
-    if #readable > 0 and fs.exists(fs.join(directory, "nupp.lua")) then
+    if #readable > 0 and packagemanifest.located(directory) ~= nil then
         local loaded, loadErr, problem = require("nupp.tools.build.manifest").load(directory)
         if not loaded then
             if asJson then
@@ -192,7 +193,7 @@ local function run(options: any): integer
                         reportMod.MANIFEST,
                         tostring(loadErr),
                         "fix the manifest, or check the file from a directory without one",
-                        "nupp.lua"
+                        packagemanifest.named(directory)
                     )
                 writeJson(false)
             else
@@ -260,8 +261,17 @@ local function run(options: any): integer
     for _, path in ipairs(remaining) do
         timing.compiledModules = timing.compiledModules + 1
         local fileStarted = progress.now()
-        local result = parser.parse(sources[path] as string, path)
-        if #result.errors > 0 then
+        local source = sources[path] as string
+        local result = parser.parse(source, path)
+        if fs.basename(path) == packagemanifest.FILE and packagemanifest.isManifest(source) then
+            local found = require("nupp.tools.build.manifest").diagnose(source, path)
+            if asJson then
+                diagnostics[#diagnostics + 1] = found[1]
+            else
+                diagnosticMod.report(found)
+            end
+            failed = failed or #found > 0
+        elseif #result.errors > 0 then
             if asJson then
                 for _, diagnostic in ipairs(result.errors) do
                     diagnostics[#diagnostics + 1] = diagnostic

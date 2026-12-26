@@ -5,29 +5,42 @@ title: Build system
 
 # Project builds
 
-A Nupp project is a `nupp.lua` manifest naming where source lives, what the
+A Nupp project is a `package.nupp` manifest naming where source lives, what the
 project depends on, and which targets it produces. `nupp build` checks the
 whole source set and produces what the selected target describes.
 
-```lua
-return {
-   include = { "src" },
-   build = {
-      default = "app",
-      targets = {
-         app = {
-            kind = "binary",
-            entries = { "main" },
-            stub = "nupp"
-         }
-      }
-   }
-}
+```nupp:fragment [package.nupp]
+return Manifest(
+    include = {"src"},
+    build = {
+        default = "app",
+        targets = {
+            app = {
+                kind = "binary",
+                entries = {"main"},
+                stub = "nupp"
+            }
+        }
+    }
+)
 ```
+
+## The manifest file
+
+A `package.nupp` returns one `Manifest`, whose keys are written by name. It is
+data: strings, numbers, booleans, tables of them, strings joined with `..`, and
+names a `const` line above the `return` gives a value. It calls nothing, so
+reading it reads no other file, clock or environment, and a mistake is reported
+at the key it concerns. The directory that holds it is the package's root.
+
+A project with no `package.nupp` is read from `nupp.lua`, a Lua program that
+returns the same table: `return {include = {"src"}}`. Where both exist,
+`package.nupp` is the one read. Examples below that show a `nupp.lua` table give
+the same keys to `Manifest`.
 
 ## Source sets
 
-`nupp build` takes no source files. It loads `nupp.lua` and checks the
+`nupp build` takes no source files. It loads the manifest and checks the
 project's source set: every `.nupp` under the manifest's include roots, minus
 the build output.
 
@@ -69,15 +82,16 @@ The normalized set participates in the target cache key.
 
 ## Editions
 
-The `edition` key in `nupp.lua` selects a package's language rules.
-The default is edition 1. Set `edition = 2` to opt into the numeric and
-indexing changes below.
+The `edition` key in the manifest selects a package's language rules.
+A `package.nupp` without the key is edition 2, which has the numeric and
+indexing changes below, and `edition = 1` keeps the older rules. A `nupp.lua`
+without the key is edition 1.
 
-```lua
-return {
-   include = { "src" },
-   edition = 2,
-}
+```nupp:fragment [package.nupp]
+return Manifest(
+    edition = 1,
+    include = {"src"}
+)
 ```
 
 The edition belongs to the package, not to a file: every module under the

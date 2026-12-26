@@ -23,7 +23,7 @@ The commands, in the order `nupp help` lists them:
 - [`duplicates`](#duplicates): find repeated statements across project sources
 - [`fmt`](#fmt): format Nupp source
 - [`build`](#build): build a configured project target
-- [`clean`](#clean): remove build outputs configured in `nupp.lua`
+- [`clean`](#clean): remove build outputs configured in the manifest
 - [`bench`](#bench): run isolated benchmark programs
 - [`lints`](#lints): list the lints and the level each runs at
 - [`ownership-audit`](#ownership-audit): list foreign pointer contracts and
@@ -32,7 +32,7 @@ The commands, in the order `nupp help` lists them:
 - [`reference`](#reference): list or print a focused Nupp reference chapter
 - [`completions`](#completions): print a shell completion script
 - [`test`](#test): build and run project tests
-- [`task`](#task): list, inspect, or run project tasks from `nupp.lua`
+- [`task`](#task): list, inspect, or run project tasks from the manifest
 - [`doc`](#doc): generate API documentation from source comments
 - [`fixpoint`](#fixpoint): verify a byte-identical self-hosting rebuild
 - [`run`](#run): compile and run a program
@@ -76,7 +76,7 @@ a grammar of its own.
 ## Project directory
 
 `check`, `build`, `test`, `run`, `task`, `fmt`, `clean`, `lints`, `doc`,
-`import-c` and `export-c` use the nearest `nupp.lua` at or above the working
+`import-c` and `export-c` use the nearest manifest at or above the working
 directory. Pass `--root DIR` to select a directory explicitly. Paths passed
 as arguments are relative to the directory where you ran the command.
 
@@ -140,37 +140,33 @@ in Nupp's own repository because it needs a test suite or a compiler to build:
 
 ```text
  greeter/
- ├── nupp.lua
+ ├── package.nupp
  └── src/
      ├── greet.nupp
      └── main.nupp
 ```
 
-```lua [nupp.lua]
-return {
-   include = { "src" },
-
-   build = {
-      outDir = "build",
-      default = "app",
-      targets = {
-         app = {
-            kind = "binary",
-            description = "Build the greeter",
-            entries = { "main" },
-            stub = "nupp",
-            output = "build/greeter",
-         },
-      },
-   },
-
-   tasks = {
-      greet = {
-         description = "Print a greeting",
-         argv = { "nupp", "run", "src/main.nupp" },
-      },
-   },
-}
+```nupp:fragment [package.nupp]
+return Manifest(
+    edition = 1,
+    include = {"src"},
+    build = {
+        outDir = "build",
+        default = "app",
+        targets = {
+            app = {
+                kind = "binary",
+                description = "Build the greeter",
+                entries = {"main"},
+                stub = "nupp",
+                output = "build/greeter",
+            },
+        },
+    },
+    tasks = {
+        greet = {description = "Print a greeting", argv = {"nupp", "run", "src/main.nupp"}},
+    }
+)
 ```
 
 ```nupp [src/greet.nupp]
@@ -252,7 +248,7 @@ Next:
  greeter/
  ├── .gitignore
  ├── README.md
- ├── nupp.lua
+ ├── package.nupp
  ├── src/
  │   ├── greeting.nupp
  │   └── main.nupp
@@ -323,7 +319,7 @@ nupp init owner/repo@v1.2.0 game --yes
 ::: seealso
 - [tour.md](../getting-started/tour.md) for a walk through the scaffolded
   project
-- [build.md](../learn/projects/build.md) for the `nupp.lua` a template writes
+- [build.md](../learn/projects/build.md) for the manifest a template writes
 :::
 
 ### `ast`
@@ -533,7 +529,7 @@ and missing types on public declarations. See [File types](../learn/language/fil
 for the different rules for legacy input. `--target` names a manifest
 target and cannot be combined with explicit files.
 
-`--deny` takes what the `lints` table in `nupp.lua` takes -- a lint's name, its
+`--deny` takes what the `lints` table in the manifest takes -- a lint's name, its
 code, or a category -- and may be repeated. It raises what this run reports and
 not what the project's modules are checked under, so a denying run and an
 ordinary one reuse each other's work. See [lints.md](lints.md) for the names.
@@ -692,7 +688,7 @@ no account of itself to give.
 
 ::: seealso
 - [lints.md](lints.md#project-configuration) for moving a lint's level in
-  `nupp.lua`
+  the manifest
 - [build.md](../learn/projects/build.md#cache-and-failure-behavior) for what the build
   cache holds between runs
 :::
@@ -851,7 +847,7 @@ src/messy.nupp
 ```
 
 See [fmt.md](../learn/tooling/formatter.md) for the rules the formatter applies and for the
-`fmt` table in `nupp.lua`.
+`fmt` table in the manifest.
 
 ### `build`
 
@@ -973,7 +969,7 @@ provider, schema, fingerprint, backend, sizes, runtime features, and ABI
 versions.
 
 ::: seealso
-- [build.md](../learn/projects/build.md) for `nupp.lua`'s targets, dependencies, and
+- [build.md](../learn/projects/build.md) for the manifest's targets, dependencies, and
   cache
 - [build.md](../learn/projects/build.md#build-progress-and-timing) for reading the
   progress report
@@ -984,7 +980,7 @@ versions.
 ### `clean`
 
 ```text [nupp clean --help]
-Remove build outputs configured in nupp.lua.
+Remove build outputs configured in the manifest.
 
 With no target, cleans every configured target output. Paths outside the
 project and paths that resolve to the project root are always rejected.
@@ -1142,7 +1138,7 @@ undocumented-raise              suspicious   warning  a documented function rais
 unused-binding                  suspicious   warning  a local is declared and nothing reads it
 ```
 
-See [lints.md](lints.md#project-configuration) for moving one in `nupp.lua`,
+See [lints.md](lints.md#project-configuration) for moving one in the manifest,
 and [lints.md](lints.md#local-suppressions) for waving one away at a statement.
 
 ### `ownership-audit`
@@ -1575,7 +1571,7 @@ because a single named suite runs in one.
 
 ::: seealso
 - [testing.md](../learn/projects/testing.md#test-configuration) for the `test` table in
-  `nupp.lua`
+  the manifest
 - [testing.md](../learn/projects/testing.md#bringing-your-own-harness) for what a runner
   other than Nupp's has to write
 - [testing.md](../learn/projects/testing.md#coverage) for running the same suites
@@ -1585,10 +1581,10 @@ because a single named suite runs in one.
 ### `task`
 
 ```text [nupp task --help]
-List, inspect, or run project tasks from nupp.lua.
+List, inspect, or run project tasks from the manifest.
 
 With `--list`, lists build targets plus configured actions, or inspects NAME.
-Otherwise runs `tasks.<name>` from nupp.lua: builds `tasks.<name>.build` first when
+Otherwise runs `tasks.<name>` from the manifest: builds `tasks.<name>.build` first when
 it names one, then executes `tasks.<name>.argv` from `tasks.<name>.cwd`
 (the project root by default) with every trailing argument appended.
 
@@ -2260,7 +2256,7 @@ Commands:
                    function sections.
   fmt              Format Nupp source.
   build            Build a configured project target.
-  clean            Remove build outputs configured in nupp.lua.
+  clean            Remove build outputs configured in the manifest.
   bench            Run isolated benchmark programs.
   lints            List the lints and the level each runs at.
   ownership-audit  List foreign pointer contracts and unsafe assertion sites.
@@ -2268,7 +2264,7 @@ Commands:
   reference        List or print a focused Nupp reference chapter.
   completions      Print a shell completion script.
   test             Build and run project tests.
-  task             List, inspect, or run project tasks from nupp.lua.
+  task             List, inspect, or run project tasks from the manifest.
   doc              Generate API documentation from source comments.
   fixpoint         Verify a byte-identical self-hosting rebuild.
   run              Compile and run a Nupp or Lua program.
