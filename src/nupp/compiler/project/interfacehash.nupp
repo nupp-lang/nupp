@@ -520,9 +520,14 @@ local function nominalParts(
         "overloadedStatics",
     }) do
         for name, value in pairs(nominal[field] or {}) do
-            fact(
-                field .. "." .. name .. "=" .. (type(value) == "table" and nominalDeclaration(value) or tostring(value))
-            )
+            -- A check may write `false` for what an interface read back leaves out.
+            if value then
+                fact(
+                    field .. "." .. name .. "=" .. (
+                        type(value) == "table" and nominalDeclaration(value) or tostring(value)
+                    )
+                )
+            end
         end
     end
     for at, name in ipairs(nominal.affineFields or {}) do
