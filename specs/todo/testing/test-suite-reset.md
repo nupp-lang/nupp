@@ -284,7 +284,7 @@ graph TD
     - `suitetriagetest` fails in-process when a suite on disk is unlisted or a listed suite is missing.
   - [x] `suite-reset-budgets` Enforce a time budget for every suite
     - Every suite has a budget from [Time budgets](#time-budgets), and a suite with a declared budget gives its reason.
-    - A run reports each suite over budget, `./bin/nupp test --budgets` prints each suite's budget and last time, and a scheduled or dispatched run on the hosted Linux arm64 runner fails a suite the triage record keeps when it is more than 25% over the budget it declares, where a pull request or merge queue run only reports it.
+    - A run reports each suite over budget, `./bin/nupp test --budgets` prints each suite's budget and last time, and a scheduled or dispatched run on the hosted Linux arm64 runner fails a suite the triage record keeps when it is more than 25% over its budget, where a pull request or merge queue run only reports it.
   - [x] `suite-reset-process-lint` Report process starts in tests
     - `testprocesslinttest` reports each process start in a suite outside the CLI allowlist, and the allowlist names the boundary each entry tests.
 - [x] `suite-reset-conformance` Build the conformance suite (**PHASE**)
