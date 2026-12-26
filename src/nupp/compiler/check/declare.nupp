@@ -1161,6 +1161,26 @@ export function install(
                     end
                 end
             end
+            -- A contract the prelude gives an interface as an operator is no member
+            -- of it, so `Set`'s `__contains` and `__pairs` are compared here.
+            for name, inherited in pairs(super.metamethods or {}) do
+                local state = localMembers[name]
+                local have = state and state.method and n.byname[name]
+                local want = substType(inherited, selfMap)
+                if have
+                    and not (super.byname or {})[name]
+                    and not relations.memberIsA(have, withoutYieldGuarantee(want))
+                then
+                    conflict(
+                        name,
+                        state.at,
+                        (
+                            "%s declares %q as %s, which does not satisfy %s's %s"
+                        ):format(n.name, name, T.tostring(have), superName, T.tostring(want)),
+                        "give the member a type that fits the contract, or drop `is " .. superName .. "`"
+                    )
+                end
+            end
             for name in pairs(super.writeByname or {}) do
                 local state = localMembers[name]
                 if state and not state.method and not defaults[name] and not n.writeByname[name] then

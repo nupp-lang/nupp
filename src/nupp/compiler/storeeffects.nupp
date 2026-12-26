@@ -226,9 +226,9 @@ local function declaredKind(value: any): string?
     return raw and raw.tag == "nominal" and raw.declKind or nil
 end
 
--- Whether a call may run a body other than the one its name declares: a value called
--- through an interface may answer with its own.
-local function dispatches(call: any): boolean
+--- Whether a call may run a body other than the one its name declares: a value called
+--- through an interface may answer with its own.
+export function dispatches(call: any): boolean
     local callee = call.obj
     if call.unstableCall then
         return true
@@ -315,9 +315,9 @@ local function definition(node: any): any
     return node and node.kind == "name" and node.token.definition or nil
 end
 
--- A call's arguments with a method's receiver first, or nil where the checker binds
--- them in some other order.
-local function arguments(call: any): {any}?
+--- A call's arguments with a method's receiver first, or nil where the checker binds
+--- them in some other order.
+export function arguments(call: any): {any}?
     local out: {any} = {}
     if call.kind == "methodCall" then
         out[1] = call.obj

@@ -111,6 +111,41 @@ end
 -- Programs
 ---------------------------------------------------------------------------
 
+--- What cases ran: each program's source, and each function's typed code.
+export type Ran = {
+    programs: {string},
+    codes: {{{any}}}
+}
+
+-- Where `recording` keeps what runs, while it does.
+local recorded: Ran? = nil
+
+--- Runs `body` and answers what the cases it ran asked of the compiler, for a
+--- suite that holds the same functions to something else.
+---
+--- @raises string what `body` raises
+export function recording(body: function(): nil): Ran
+    local before = recorded
+    local ran: Ran = {programs = {}, codes = {}}
+    recorded = ran
+    local passed, failure = pcall(body)
+    recorded = before
+    if not passed then
+        error(failure, 0)
+    end
+
+    return ran
+end
+
+-- Ends a recorded case whose program requires one of the compiler's own
+-- modules: compiling that takes longer than all the other cases do, and the
+-- recorder wants only what was asked.
+local function skipLong(source: string?): nil
+    if source ~= nil and source:find("require(\"nupp.", 1, true) ~= nil then
+        error("recorded without running", 0)
+    end
+end
+
 local serial: integer = 0
 
 --- A compiler module the running core carries, by name.
@@ -139,6 +174,10 @@ end
 ---
 --- @raises string with the compiler's message when the program does not compile
 export function run(source: string): any
+    if recorded ~= nil then
+        recorded.programs[#recorded.programs + 1] = source
+        skipLong(source)
+    end
     local path = display()
     local bytes, problem = compile(source, path)
     if bytes == nil then
@@ -230,6 +269,10 @@ end
 ---
 --- @raises string when the code does not fit the carrier or what it raises
 export function runCode(code: {{any}}, main: string?): any
+    if recorded ~= nil then
+        recorded.codes[#recorded.codes + 1] = code
+        skipLong(main)
+    end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
     local chunk = carrier(main or "return body(1)\n")
     local enter = bytecode.typedIds()["ENTER"] as integer

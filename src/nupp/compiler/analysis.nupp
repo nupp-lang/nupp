@@ -25,6 +25,7 @@ module nupp.compiler.analysis
 local cst = require("nupp.compiler.syntax.cst")
 local callfacts = require("nupp.compiler.callfacts")
 local escapeeffects = require("nupp.compiler.escapeeffects")
+local heapfacts = require("nupp.compiler.heapfacts")
 local storeeffects = require("nupp.compiler.storeeffects")
 local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
@@ -1553,6 +1554,10 @@ export function run(result: Target, checker: Reporter?): Facts
         end
     end
     result.analysis = {functions = functions, byDefinition = byDefinition, bodies = bodies}
+    local asked = bindQueries(result.analysis)
+    if asked then
+        heapfacts.run(functions, byDefinition, knownCall, bodyContents, asked, result.root)
+    end
 
     return result.analysis
 end

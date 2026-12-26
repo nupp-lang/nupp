@@ -306,8 +306,8 @@ export function invoke(workspace: voidptr, fn: uint64, result: voidptr, count: i
     end
 end
 
--- Collector registrations contain only C storage, never a managed pointer.
--- The fixed libffi dispatcher uses these offsets too (s0.select). Codes,
+-- Collector registrations contain only C storage, never a managed pointer. The fixed
+-- libffi dispatcher uses these offsets too (nupp.compiler.backend.arm64). Codes,
 -- cif/type storage and userdata remain owned until the entry is quiescent.
 export const CLOSURE_BYTES: int64 = 56
 export const CLOSURE_NEXT: int64 = 0

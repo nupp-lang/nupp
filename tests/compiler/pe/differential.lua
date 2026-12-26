@@ -16,7 +16,7 @@ local M = {}
 M.AREAS = {
     chunk = {"src/nupp/compiler/pe/", "src/nupp/compiler/vm/"},
     module = {"src/nupp/compiler/pe/", "src/nupp/compiler/vm/"},
-    graphstage = {"src/nupp/compiler/pe/", "src/nupp/compiler/s0/"},
+    graphstage = {"src/nupp/compiler/pe/", "src/nupp/compiler/backend/"},
 }
 
 --- The kinds whose area one of `changed` (repository paths) is under, as a

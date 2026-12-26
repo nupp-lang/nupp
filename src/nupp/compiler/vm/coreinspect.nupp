@@ -22,6 +22,7 @@ local program = require("nupp.compiler.vm.programgraph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local route = require("nupp.compiler.pe.route")
 local bytecode = require("nupp.compiler.vm.corebytecode")
+const fallbackreport = require("nupp.compiler.vm.fallbackreport")
 local numbertext = require("nupp.compiler.numbertext")
 local envMod: any = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
@@ -404,6 +405,23 @@ local function described(env: any, root: string, path: string, source: string): 
     return catalog, problem
 end
 
+-- The code the module catalog `catalog` derives to, or nil and why the core does not
+-- lower it. Lowered as a built program is (`nupp.compiler.pe.route`), and derived as
+-- the chunk `nupp run` loads is, which keeps each function's instructions and their
+-- lines.
+local function derived(catalog: any, path: string, typed: boolean?): (any, Problem?)
+    local lowered, code = pcall(function(): any
+        local compiled = program.compile(catalog, route.profile())
+
+        return executable.fromChecked(compiled, VERSION, true, typed)
+    end)
+    if not lowered then
+        return nil, {stage = "lower", message = path .. ": " .. tostring(code)}
+    end
+
+    return code, nil
+end
+
 --- Lists what the module catalog `catalog` of one checked source, which
 --- `path` names in errors, lowers to on the core: what `inspect` lists of a
 --- file once it has checked it.
@@ -414,16 +432,9 @@ end
 --- @return the listing, or nil and why the core does not lower it
 --- @raises never
 export function list(catalog: any, path: string, typed: boolean?): (Listing?, Problem?)
-    -- Lowered as a built program is (`nupp.compiler.pe.route`), and derived as
-    -- the chunk `nupp run` loads is, which keeps each function's instructions
-    -- and their lines.
-    local lowered, code = pcall(function(): any
-        local compiled = program.compile(catalog, route.profile())
-
-        return executable.fromChecked(compiled, VERSION, true, typed)
-    end)
-    if not lowered then
-        return nil, {stage = "lower", message = path .. ": " .. tostring(code)}
+    local code, refused = derived(catalog, path, typed)
+    if code == nil then
+        return nil, refused
     end
 
     local module = catalog.modules[1].name as string
@@ -443,17 +454,9 @@ export function list(catalog: any, path: string, typed: boolean?): (Listing?, Pr
     }, nil
 end
 
---- Lists what the source file at `path` in the project at `root` compiles to
---- on the core. `text`, when given, is listed in place of the file's saved
---- contents: an editor's unsaved buffer.
----
---- @param root the project directory the file is checked in
---- @param path the source file, which names it in errors
---- @param text the source to list in place of the file's contents
---- @param typed lists the typed interpreter's form
---- @return the listing, or nil and why there is none
---- @raises never
-export function inspect(root: string, path: string, text: string?, typed: boolean?): (Listing?, Problem?)
+-- The catalog of the source file at `path` in the project at `root`, or of `text` in
+-- its place, or nil and why it does not read or check.
+local function catalogOf(root: string, path: string, text: string?): (any, Problem?)
     local source = text
     if source == nil then
         local read, unreadable = fs.readFile(path)
@@ -471,5 +474,45 @@ export function inspect(root: string, path: string, text: string?, typed: boolea
     -- next listing does not check them again.
     envMod.persist(env)
 
+    return catalog, nil
+end
+
+--- Lists what the source file at `path` in the project at `root` compiles to
+--- on the core. `text`, when given, is listed in place of the file's saved
+--- contents: an editor's unsaved buffer.
+---
+--- @param root the project directory the file is checked in
+--- @param path the source file, which names it in errors
+--- @param text the source to list in place of the file's contents
+--- @param typed lists the typed interpreter's form
+--- @return the listing, or nil and why there is none
+--- @raises never
+export function inspect(root: string, path: string, text: string?, typed: boolean?): (Listing?, Problem?)
+    local catalog, problem = catalogOf(root, path, text)
+    if catalog == nil then
+        return nil, problem
+    end
+
     return list(catalog, path, typed)
+end
+
+--- The allocations the source file at `path` in the project at `root` leaves on the
+--- collected heap, by its typed bytecode (nupp.compiler.vm.fallbackreport).
+---
+--- @param root the project directory the file is checked in
+--- @param path the source file, which names it in errors
+--- @param text the source to read in place of the file's contents
+--- @return the allocations, or nil and why there is no bytecode to read
+--- @raises never
+export function fallbacks(root: string, path: string, text: string?): ({fallbackreport.Fallback}?, Problem?)
+    local catalog, problem = catalogOf(root, path, text)
+    if catalog == nil then
+        return nil, problem
+    end
+    local code, refused = derived(catalog, path, true)
+    if code == nil then
+        return nil, refused
+    end
+
+    return fallbackreport.of(code, catalog), nil
 end
