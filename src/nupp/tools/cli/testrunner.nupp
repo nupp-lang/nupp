@@ -37,6 +37,12 @@ export function forwarded(program: string, args: {string}): {[integer]: string}
 end
 
 export function run(args: any): integer
+    -- `nupp test --debug` names a run for this process and its workers to report to.
+    local problem = require("nupp.tools.debug.session").follow()
+    if problem ~= nil then
+        io.stderr:write("nupp: " .. (problem as string) .. "\n")
+        return 1
+    end
     -- Read through the library table rather than bound as the program is
     -- built: on the core a call of `os.getenv` itself is the library's.
     local hostOs: any = os
@@ -67,9 +73,9 @@ export function run(args: any): integer
     -- as it is built, and would run the real runner in its place.
     local bundled: any = package.loaded["nupp.compiler.bundled"] or require("nupp.compiler.bundled")
     local source = assert(bundled.source("/nupp/test/runner.lua"))
-    local execute, problem = loadstring(source, "@nupp:test-runner")
+    local execute, unreadable = loadstring(source, "@nupp:test-runner")
     if execute == nil then
-        io.stderr:write("nupp: cannot load the bundled test runner: " .. tostring(problem) .. "\n")
+        io.stderr:write("nupp: cannot load the bundled test runner: " .. tostring(unreadable) .. "\n")
         return 1
     end
     local result: any = execute()

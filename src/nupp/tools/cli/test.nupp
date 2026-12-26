@@ -441,6 +441,42 @@ local function runCoverage(directory: string, options: any): integer
     return testCode
 end
 
+local function runTests(directory: string, arguments: {string}, asJson: boolean, env: {[string]: string}?): integer
+    local project = require("nupp.tools.build.project")
+    if not asJson then
+        return (project.test(directory, arguments, {env = env}))
+    end
+    local diagnostics: {any} = {}
+    local code, stopped = project.test(directory, arguments, {diagnostics = diagnostics, env = env})
+    if stopped ~= nil then
+        return preRunnerFailure(stopped as string, diagnostics)
+    end
+
+    return code
+end
+
+-- Runs the tests with their failures reported to a saved run. Only the bundled runner
+-- says which errors are its own, so a project's own command isn't covered.
+local function runDebugged(directory: string, options: any, asJson: boolean): integer
+    local config = require("nupp.tools.build.manifest").load(directory)
+    if config ~= nil and config.test ~= nil and config.test.argv ~= nil then
+        return usageError("--debug needs the bundled test runner: use `nupp debug run` on this project's own test program")
+    end
+    local named: string? = nil
+    for _, argument in ipairs(options.arguments) do
+        named = named or argument:match("^%-%-case=(.*)$")
+    end
+    local session, problem = require("nupp.tools.debug.session").begin(directory, {
+        test = named or "(every one asked for)"
+    }, true)
+    if session == nil then
+        io.stderr:write("nupp: " .. tostring(problem) .. "\n")
+        return 1
+    end
+
+    return session:finish(runTests(directory, options.arguments, asJson, session:environment()))
+end
+
 --- Build and run project tests.
 ---
 --- Coverage options belong to Nupp. Every other argument is preserved in
@@ -473,6 +509,9 @@ local record Test
     --- Run against a separately instrumented build.
     coverage: boolean = false
 
+    --- Save each failure's stack and variables for `nupp debug`.
+    debug: boolean = false
+
     --- Directory for coverage HTML, JSON, and LCOV files.
     @cli(value = "DIR")
     coverageOut: string?
@@ -497,6 +536,8 @@ local record Test
         end
         if self.coverageOut ~= nil and not self.coverage then
             return usageError("--coverage-out requires --coverage")
+        elseif self.debug and self.coverage then
+            return usageError("--debug and --coverage each need a run of their own")
         elseif self.reportJson and not self.coverage then
             return usageError("--report-json requires --coverage")
         elseif self.reportJson and #self.arguments > 0 then
@@ -517,19 +558,11 @@ local record Test
             return runCoverage(directory, self)
         end
 
-        if asJson then
-            local diagnostics: {any} = {}
-            local code, stopped = require("nupp.tools.build.project").test(directory, self.arguments, {
-                diagnostics = diagnostics
-            })
-            if stopped ~= nil then
-                return preRunnerFailure(stopped as string, diagnostics)
-            end
-
-            return code
+        if self.debug then
+            return runDebugged(directory, self, asJson)
         end
 
-        return (require("nupp.tools.build.project").test(directory, self.arguments))
+        return runTests(directory, self.arguments, asJson)
     end
 end
 

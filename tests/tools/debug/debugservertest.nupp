@@ -1,0 +1,350 @@
+-- The debugger's answers and the MCP server that gives them, in this process: a saved
+-- run is written by hand, and messages go in and out as text.
+local test = require("assert")
+local written = require("tests.helpers.failurereports")
+
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+local json: any = loader("serde.json")
+local operations: any = loader("nupp.tools.debug.operations")
+local encoding: any = loader("nupp.tools.cli.report")
+local runs: any = loader("nupp.tools.debug.runs")
+local schemas: any = loader("nupp.tools.debug.schemas")
+local scratch: any = loader("helpers.scratchdir")
+local servers: any = loader("nupp.tools.mcp.server")
+local toolset: any = loader("nupp.tools.mcp.toolset")
+
+local M = {}
+
+const MODERN = {
+    ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+    ["io.modelcontextprotocol/clientCapabilities"] = {sampling = {tools = true}}
+}
+
+-- Calls `body` with a host whose one run failed as `report` says, and its name.
+local function within(report: string, body: function(any, string): nil): nil
+    local folder = scratch.make()
+    local ok, problem = pcall(function(): nil
+        local store = runs.open(folder, fs.join(folder, "state"))
+        local run = store:create({
+            program = "score.nupp",
+            args = {"marked-argument"},
+            startedBy = "agent",
+            root = "",
+            version = 1
+        })
+        store:put(run.name, "reports/1-1.report", report)
+        store:put(run.name, "output.txt", "marked-output\n")
+        store:put(run.name, "source/1.txt", "one\ntwo\nassert(state.score >= 0)\nfour\nfive\n")
+        run.sources = {["score.nupp"] = "1.txt"}
+        run.status = "failed"
+        run.exitCode = 1
+        run.endedAt = run.startedAt + 12
+        store:save(run)
+        body({store = store, policy = {}}, run.name)
+    end)
+    scratch.remove(folder)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+-- Whether `value` is what `schema` says, as far as the schemas here go.
+local function holds(schema: any, value: any, root: any, path: string): nil
+    if schema["$ref"] ~= nil then
+        return holds(root["$defs"].value, value, root, path)
+    elseif schema.anyOf ~= nil then
+        for _, choice in ipairs(schema.anyOf) do
+            if pcall(holds, choice, value, root, path) then
+                return
+            end
+        end
+        error(path .. " is none of its choices")
+    end
+    local kind = type(value)
+    if schema.type == "array" then
+        test(json.isarray(value), path .. " is a list")
+        for index, item in ipairs(value) do
+            holds(schema.items, item, root, path .. "[" .. tostring(index) .. "]")
+        end
+    elseif schema.type == "object" then
+        test(kind == "table", path .. " is an object")
+        for key, item in pairs(value) do
+            test(schema.properties[key] ~= nil, path .. " has " .. tostring(key) .. ", which its schema doesn't")
+            holds(schema.properties[key], item, root, path .. "." .. tostring(key))
+        end
+        for _, key in ipairs(schema.required or {}) do
+            test(value[key] ~= nil, path .. " needs " .. key)
+        end
+    elseif schema.type == "integer" then
+        test(kind == "number" and value == math.floor(value), path .. " is an integer")
+    else
+        test.eq(kind, schema.type, path)
+    end
+    if schema.enum ~= nil then
+        local found = false
+        for _, choice in ipairs(schema.enum) do
+            found = found or choice == value
+        end
+        test(found, path .. " is one of its choices")
+    end
+end
+
+local function fits(schema: any, reply: any): string
+    local encoded = encoding.encode(reply)
+    test(#encoded <= operations.REPLY_BYTES, "an answer of " .. tostring(#encoded) .. " bytes")
+    holds(schema, json.decodevalue(encoded), schema, "answer")
+
+    return encoded
+end
+
+function M.answersMatchTheirSchemas(): nil
+    within(written.sample(), function(host: any, name: string): nil
+        local overview = operations.overview(host, name)
+        fits(schemas.RUN, overview)
+        test.eq(overview.failures[1].at, name .. "@1")
+        test.eq(overview.failures[1].position, "score.nupp:3")
+        test.eq(overview.output, "marked-output\n")
+        local state = operations.state(host, {at = name .. "@1"})
+        fits(schemas.STATE, state)
+        test.eq(state.frames[1].source[3].text, "assert(state.score >= 0)")
+        test.eq(state.frames[1].source[3].here, true)
+        fits(schemas.STATE, operations.state(host, {at = name .. "@1", path = "state.items", first = 5, after = 3}))
+        fits(schemas.STATE, operations.state(host, {at = name .. "@1", path = "state.nothing"}))
+        fits(schemas.RUN, operations.overview(host, "zzzz"))
+    end)
+end
+
+-- Without a frame, a path starts in the innermost one that has its variable.
+function M.aPathFindsItsFrame(): nil
+    within(written.sample(), function(host: any, name: string): nil
+        test.eq(operations.state(host, {at = name, path = "total"}).frame, 1)
+        test.eq(operations.state(host, {at = name, path = "total", frame = 0}).error.code, "no-variable")
+        test.eq(operations.state(host, {at = name, frame = 2}).error.code, "no-frame")
+        test.eq(operations.state(host, {at = name .. "@2"}).error.code, "no-failure")
+        test.eq(operations.state(host, {at = name .. "@1+3"}).error.code, "not-recorded")
+        test.eq(operations.state(host, {at = "@"}).error.code, "bad-moment")
+    end)
+end
+
+function M.structureHoldsNothingOfTheProgram(): nil
+    within(written.sample(), function(host: any, name: string): nil
+        host.policy = {asked = "structure"}
+        for _, reply in ipairs({
+            fits(schemas.RUN, operations.overview(host, name)),
+            fits(schemas.STATE, operations.state(host, {at = name})),
+            fits(schemas.STATE, operations.state(host, {at = name, path = "state"})),
+            fits(schemas.STATE, operations.state(host, {at = name, path = "state.names"}))
+        }) do
+            for _, marked in ipairs({"marked", "negative", "fixed", "high score", "-4"}) do
+                test(not reply:find(marked, 1, true), marked .. " in " .. reply)
+            end
+        end
+    end)
+end
+
+-- 200 frames of long strings, and values as deep and as long as a report keeps.
+function M.noAnswerIsTooLarge(): nil
+    local records: {string} = {}
+    local long = ("\1"):rep(4096)
+    for index = 1, 200 do
+        local variables: {any} = {}
+        for number = 1, 30 do
+            variables[number] = {name = "variable" .. tostring(number), type = ("T"):rep(300), value = written.object(1)}
+        end
+        records[index] = written.frame(("f"):rep(400), ("p"):rep(400), index, variables)
+    end
+    records[#records + 1] = written.string_(1, long, 100000)
+    for id = 2, 1000 do
+        records[#records + 1] = written.table_(id, "", {written.object(id + 1), written.object(1)}, {})
+    end
+    within(written.report(written.object(1), 200, records), function(host: any, name: string): nil
+        fits(schemas.RUN, operations.overview(host, name))
+        local state = operations.state(host, {at = name})
+        fits(schemas.STATE, state)
+        test(state.ok and state.framesLeft > 0, "it says how many frames it leaves out")
+        fits(schemas.STATE, operations.state(host, {at = name, path = "variable1"}))
+    end)
+end
+
+function M.everyReplyIsKept(): nil
+    within(written.sample(), function(host: any, name: string): nil
+        local reply = operations.state(host, {at = name, path = "total"})
+        operations.log(host, reply)
+        operations.log(host, operations.overview(host, "zzzz"))
+        local kept = fs.readFile(fs.join(host.store:folderOf(name), "replies.jsonl"))
+        test.eq(kept, encoding.encode(reply) .. "\n")
+    end)
+end
+
+-- A server for `host` whose replies are kept, decoded, in the second answer.
+local function serving(host: any): (any, {any})
+    local sent: {any} = {}
+    local server = servers.new(host, function(message: any): nil
+        local line = encoding.encode(message)
+        test(not line:find("\n", 1, true), "a message is one line")
+        sent[#sent + 1] = json.decodevalue(line)
+    end)
+
+    return server, sent
+end
+
+local function ask(server: any, id: any, method: string, params: any): nil
+    server:receive(encoding.encode({jsonrpc = "2.0", id = id, method = method, params = params}))
+end
+
+function M.aClientOfTodaysProtocolIsServed(): nil
+    within(written.sample(), function(host: any, name: string): nil
+        local server, sent = serving(host)
+        ask(server, 1, "server/discover", {_meta = MODERN})
+        test.eq(sent[1].result.supportedVersions[1], "2026-07-28")
+        test.eq(sent[1].result.resultType, "complete")
+        test(sent[1].result.capabilities.tools ~= nil)
+        ask(server, "two", "tools/list", {_meta = MODERN})
+        test.eq(sent[2].id, "two")
+        test.eq(sent[2].result.tools[1].name, "run")
+        test.eq(sent[2].result.cacheScope, "public")
+        ask(server, 3, "tools/call", {
+            _meta = MODERN,
+            name = "state",
+            arguments = {at = name .. "@1", path = "state.score"}
+        })
+        test.eq(sent[3].result.isError, false)
+        test.eq(sent[3].result.structuredContent.value.value, "-4")
+        test.eq(sent[3].result.content[1].text, "state.score: integer = -4")
+        ask(server, 4, "tools/list", {
+            _meta = {
+                ["io.modelcontextprotocol/protocolVersion"] = "1900-01-01",
+                ["io.modelcontextprotocol/clientCapabilities"] = {roots = {listChanged = false}}
+            }
+        })
+        test.eq(sent[4].error.code, -32022)
+        test.eq(sent[4].error.data.requested, "1900-01-01")
+        ask(server, 5, "tools/list", {})
+        test.eq(sent[5].error.code, -32602, "a request says its version")
+    end)
+end
+
+function M.aClientThatShakesHandsIsServed(): nil
+    within(written.sample(), function(host: any, name: string): nil
+        local server, sent = serving(host)
+        ask(server, 1, "initialize", {protocolVersion = "2025-11-25", clientInfo = {name = "test", version = "1"}})
+        test.eq(sent[1].result.protocolVersion, "2025-11-25")
+        test.eq(sent[1].result.serverInfo.name, "nupp")
+        server:receive("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+        test.eq(#sent, 1, "a notification has no answer")
+        ask(server, 2, "tools/call", {name = "overview", arguments = {run = name}})
+        test.eq(sent[2].result.structuredContent.status, "failed")
+        test.eq(sent[2].result.resultType, nil)
+        ask(server, 3, "ping", nil)
+        test(sent[3].result ~= nil)
+    end)
+end
+
+function M.whatIsNotARequestIsAnsweredAsTheProtocolSays(): nil
+    within(written.sample(), function(host: any, _: string): nil
+        local server, sent = serving(host)
+        server:receive("{")
+        server:receive("[]")
+        ask(server, 1, "tools/none", {_meta = MODERN})
+        ask(server, 2, "tools/call", {_meta = MODERN, name = "none"})
+        ask(server, 3, "tools/call", {_meta = MODERN, name = "state", arguments = {at = "aaaa", disclose = "values"}})
+        ask(server, 4, "tools/call", {_meta = MODERN, name = "state", arguments = {frame = 0}})
+        ask(server, 5, "tools/call", {_meta = MODERN, name = "overview", arguments = {run = 7}})
+        local codes: {any} = {}
+        for index = 1, 4 do
+            codes[index] = sent[index].error.code
+        end
+        test.eq(table.concat(codes, " "), "-32700 -32600 -32601 -32602")
+        test.contains(sent[5].result.content[1].text, "takes no disclose")
+        test.contains(sent[6].result.content[1].text, "needs `at`")
+        test.eq(sent[7].result.isError, true)
+    end)
+end
+
+-- A program that ends when it is told to, in place of a real one.
+local function pretend(host: any, name: string): any
+    local job: any = {run = {name = name}, done = false, stopped = nil}
+    function job.poll(self: any, _: integer): boolean
+        return self.done or self.stopped ~= nil
+    end
+
+    function job.stop(self: any, why: string): nil
+        self.stopped = why
+    end
+
+    return job
+end
+
+function M.oneCallHoldsUpNoOther(): nil
+    within(written.sample(), function(host: any, name: string): nil
+        local server, sent = serving(host)
+        local first, second = pretend(host, name), pretend(host, name)
+        server.calls = {{id = 1, modern = true, job = first}, {id = 2, modern = true, job = second}}
+        server:step()
+        ask(server, 3, "tools/call", {_meta = MODERN, name = "overview", arguments = {run = name}})
+        test.eq(sent[1].id, 3)
+        server:receive("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}")
+        server:step()
+        test.eq(second.stopped, "cancelled")
+        test.eq(#sent, 1, "a call that is called off has no answer")
+        test.eq(#server.calls, 1)
+        first.done = true
+        server:step()
+        test.eq(sent[2].id, 1)
+        test.eq(#server.calls, 0)
+    end)
+end
+
+function M.closingStopsWhatItStarted(): nil
+    within(written.sample(), function(host: any, name: string): nil
+        local server, sent = serving(host)
+        local job = pretend(host, name)
+        server.calls = {{id = 1, modern = true, job = job}}
+        server:close()
+        test.eq(job.stopped, "cancelled")
+        test.eq(#sent, 0)
+    end)
+end
+
+function M.eachToolIsReadOffItsCommand(): nil
+    local names: {string} = {}
+    for index, tool in ipairs(toolset.all()) do
+        names[index] = tool.name
+        test.eq(tool.input.type, "object")
+        test.eq(tool.output.type, "object")
+        test(#tool.description > 20, tool.name .. " says what it does")
+        for _, hidden in ipairs({"disclose", "root", "format", "schema", "output"}) do
+            test(tool.input.properties[hidden] == nil, tool.name .. " takes no " .. hidden)
+        end
+    end
+    test.eq(
+        table.concat(names, " "),
+        "run overview state check explain reference inspect definition references symbols"
+    )
+end
+
+function M.aCompilersToolBecomesItsCommandLine(): nil
+    local tools: {[string]: any} = {}
+    for _, tool in ipairs(toolset.all()) do
+        tools[tool.name] = tool
+    end
+    local function line(name: string, input: any): string
+        local request, problem = toolset.request(tools[name], input)
+        test(request ~= nil, problem)
+
+        return table.concat(toolset.commandLine(tools[name], request), " ")
+    end
+
+    test.eq(line("check", {files = {"a.nupp", "-b.nupp"}}), "check --json -- a.nupp -b.nupp")
+    test.eq(line("explain", {code = "NUPP2004"}), "explain --json -- NUPP2004")
+    test.eq(line("reference", {forCode = "NUPP2004"}), "reference --json --for=NUPP2004")
+    test.eq(line("inspect", {file = "a.nupp", line = 12, column = 8}), "lsp inspect --json -- a.nupp 12 8")
+    test.eq(
+        line("references", {file = "a.nupp", line = 1, column = 2, includeDeclaration = true}),
+        "lsp references --json --include-declaration -- a.nupp 1 2"
+    )
+    test.eq(toolset.request(tools.reference, {output = "x"}), nil)
+end
+
+return M

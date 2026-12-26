@@ -1,0 +1,160 @@
+-- Debug rows leave a program's code as it is, and only a program that asked for them
+-- has any (nupp.compiler.vm.variablerows, debugsections; nupp.runtime.core.debugrows).
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+local typedchunks = require("tests.helpers.typedchunks")
+
+-- The compiler is internal to the `nupp` namespace, so it is reached by name.
+local loader: any = require
+local variablerows: any = loader("nupp.compiler.vm.variablerows")
+
+local M = {}
+
+const word = typedchunks.word
+const HEADER = typedchunks.HEADER
+-- An artifact's descriptor names where its function records are in its fifth word,
+-- which is also the descriptor's size, and how many there are in its third.
+const RECORDS = 4
+const OWNERS = 2
+const DEBUG = 21
+const DEBUG_DESCRIPTOR_BYTES = 176
+const RECORD_WORDS = 15
+-- A function record's words that say where its code is, and how long.
+const CODE = 5
+const COUNT = 6
+const VALUES = 7
+const INSTRUCTION_BYTES = 16
+
+const PROGRAM = [==[
+local record Point
+    x: number
+    y: number
+    @debug(redact = true)
+    key: string
+end
+
+local function sum(points: {Point}, scale: number): number
+    local total = 0.0
+    for index = 1, #points do
+        local point = points[index]
+        total = total + point.x * scale + point.y
+    end
+
+    return total
+end
+
+local count: integer = 0
+local function next_(): integer
+    count = count + 1
+
+    return count
+end
+
+export = sum({Point(x = 1.0, y = 2.0, key = "k")}, 2.0) + next_()
+]==]
+
+-- `source` compiled under one name, with rows or without, or nil where it doesn't
+-- compile, as some conformance programs mustn't.
+local function chunkOf(source: string, typed: boolean, rows: boolean): string?
+    return variablerows.during(rows, function(): any
+        local ok, bytes = pcall(function(): any
+            local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+            executable.useTyped(typed)
+
+            return (loader("nupp.compiler.vm.corechunk").compileProgram(source, "rows.nupp", "@rows.nupp", "main"))
+        end)
+        loader("nupp.compiler.vm.coregraphexecutable").useTyped(false)
+
+        return ok and bytes or nil
+    end)
+end
+
+-- Each function's code and frame, which rows must not change.
+local function codeOf(chunk: string): {string}
+    local functions: {string} = {}
+    for owner = 0, word(chunk, HEADER + OWNERS * 8) - 1 do
+        local record = HEADER + word(chunk, HEADER + RECORDS * 8) + owner * RECORD_WORDS * 8
+        local code = HEADER + word(chunk, record + CODE * 8)
+        local count = word(chunk, record + COUNT * 8)
+        functions[owner + 1] = tostring(word(chunk, record + VALUES * 8)) .. ":" .. chunk:sub(
+            code + 1,
+            code + count * INSTRUCTION_BYTES
+        )
+    end
+
+    return functions
+end
+
+local function sameCode(source: string, typed: boolean): boolean
+    local plain, rowed = chunkOf(source, typed, false), chunkOf(source, typed, true)
+    test.eq(plain == nil, rowed == nil, "rows decide nothing about what compiles")
+    if plain == nil then
+        return false
+    end
+    test(word(plain as string, HEADER + RECORDS * 8) < DEBUG_DESCRIPTOR_BYTES, "no rows unless asked")
+    local before, after = codeOf(plain as string), codeOf(rowed as string)
+    test.eq(#before, #after)
+    for index, code in ipairs(before) do
+        test(code == after[index], "function " .. tostring(index) .. " of:\n" .. source)
+    end
+
+    return true
+end
+
+function M.onlyAProgramThatAsksHasRows(): nil
+    local plain, rowed = chunkOf(PROGRAM, false, false) as string, chunkOf(PROGRAM, false, true) as string
+    test.eq(word(rowed, HEADER + RECORDS * 8), DEBUG_DESCRIPTOR_BYTES)
+    test(#rowed > #plain)
+    test(not plain:find("points", 1, true), "an ordinary program doesn't name its variables")
+    test(rowed:find("points", 1, true) ~= nil)
+    -- Having built one with rows leaves nothing behind.
+    test(chunkOf(PROGRAM, false, false) == plain, "the same bytes as before")
+end
+
+function M.rowsLeaveCodeAlone(): nil
+    test(sameCode(PROGRAM, false))
+    test(sameCode(PROGRAM, true))
+end
+
+function M.rowsLeaveConformanceCodeAlone(): nil
+    local ran = conformance.recording(function(): nil
+        for _, path in ipairs(os.glob("tests/conformance/language-core/*test.nupp") or {}) do
+            local suite: any = loader((tostring(path):gsub("%.nupp$", ""):gsub("/", ".")))
+            for _, body in pairs(suite) do
+                -- Its own suite answers for a case that fails.
+                pcall(body)
+            end
+        end
+    end)
+    local compared = 0
+    for _, source in ipairs(ran.programs) do
+        for _, typed in ipairs({false, true}) do
+            compared = compared + (sameCode(source, typed) and 1 or 0)
+        end
+    end
+    test(compared > 0, "the suites run programs")
+end
+
+function M.aProgramWithRowsRunsAsItDid(): nil
+    local bytes = chunkOf(PROGRAM, false, true)
+    local value, failure = load(bytes as string, "@rows.nupp", "b")
+    test.eq(failure, nil)
+    test.eq(value, 5)
+end
+
+-- A program can change the chunks it loads, so rows that don't hold are refused.
+function M.rowsThatDoNotHoldAreRefused(): nil
+    local bytes = chunkOf(PROGRAM, false, true) as string
+    local block = HEADER + word(bytes, HEADER + DEBUG * 8)
+    local function changed(at: integer, value: string): any
+        return (load(bytes:sub(1, at) .. value .. bytes:sub(at + #value + 1), "@rows.nupp", "b"))
+    end
+
+    -- The header: its format, size, counts and where the tables are.
+    for index = 0, 5 do
+        test.eq(changed(block + index * 8, ("\255"):rep(8)), nil, "header word " .. tostring(index))
+    end
+    test.eq(changed(HEADER + DEBUG * 8, ("\0"):rep(8)), nil, "no block where the descriptor says")
+end
+
+return M

@@ -1,0 +1,430 @@
+--[[
+`nupp debug`: run a program and look at why it failed.
+
+`run`, `overview` and `state` are also the tools `nupp mcp` serves. Each is declared
+once, here: its record is the command's grammar, and the tool's input schema is read
+from the same record (`nupp.tools.mcp.toolset`). `list`, `keep` and `delete` manage the
+saved runs, which is for a person alone.
+]]
+module nupp.tools.cli.debug
+
+local cliError = require("nupp.tools.cli.error")
+local cliModule = require("io.cli")
+local report = require("nupp.tools.cli.report")
+local schemas = require("nupp.tools.debug.schemas")
+
+const TIMEOUT_SECONDS = 60
+const MILLISECONDS = 1000.0
+-- How long one look at a running program waits for its output.
+const POLL_MS: integer = 50
+
+--- An operation an agent can ask for. `answer` takes the request the record describes;
+--- `run` has `start` in its place, whose job the caller watches.
+export type Operation = {
+    name: string,
+    command: any,
+    output: any,
+    answer: (function(host: any, request: any): any)?,
+    start: (function(host: any, request: any, executable: string?): (any, any))?
+}
+
+--- The project's runs and the level its answers are held to, or a printed refusal.
+export function hostFor(values: any, name: string): (any, integer)
+    local usageError = cliError.forCommand(name)
+    local directory, problem = require("nupp.tools.cli.projectroot").choose(values.root, true)
+    if directory == nil then
+        return nil, usageError(tostring(problem))
+    end
+    local store, storeProblem = require("nupp.tools.debug.runs").user(directory)
+    if store == nil then
+        return nil, usageError(tostring(storeProblem))
+    end
+    local policy, policyProblem = require("nupp.tools.debug.disclosure").policy(directory, values.disclose)
+    if policy == nil then
+        return nil, usageError(tostring(policyProblem))
+    end
+
+    return {store = store, policy = policy}, 0
+end
+
+-- Prints an answer as it was asked for. The status says only whether there is one.
+local function give(host: any, values: any, reply: any): integer
+    if values.format == "json" then
+        report.write(reply)
+    elseif reply.ok then
+        io.write(require("nupp.tools.debug.text").render(reply), "\n")
+    else
+        io.stderr:write(cliError.message(reply.error.message), "\n")
+    end
+    require("nupp.tools.debug.operations").log(host, reply)
+
+    return reply.ok and 0 or 1
+end
+
+local function startRun(host: any, request: any, executable: string?): (any, any)
+    local operations = require("nupp.tools.debug.operations")
+    local timeout = request.timeout or TIMEOUT_SECONDS
+    if timeout <= 0 then
+        return nil, operations.refuse("bad-timeout", "a timeout is a number of seconds above 0")
+    end
+    local job, problem = require("nupp.tools.debug.launch").start(
+        host.store,
+        {program = request.program, args = request.args, test = request.test},
+        timeout * MILLISECONDS,
+        executable
+    )
+    if job == nil then
+        return nil, operations.refuse("cannot-start", problem as string)
+    end
+
+    return job, nil
+end
+
+--- Run a program or a test, and say how it ended and where it failed.
+---
+--- It runs in a process of its own until it ends or its time is up, with a report
+--- saved of each error nothing took. `state` shows the stack and variables of one.
+--- The exit status is 0 when the run was made, however the program did.
+---
+--- Examples:
+---
+---     nupp debug run src/main.nupp first second
+---     nupp debug run --test=scoretest/combos
+@cli(name = "run", stopatfirstargument = true)
+@derive(cliModule.command)
+local record DebugRun
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
+    --- A test to run in place of a program, as SUITE/CASE.
+    @cli(value = "SUITE/CASE")
+    test: string?
+
+    --- How many seconds it may run, 60 by default.
+    @cli(value = "SECONDS")
+    timeout: number?
+
+    --- Show values or structure alone, whoever started the run.
+    @cli(value = "LEVEL")
+    disclose: string?
+
+    --- Select the report representation.
+    @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
+    format: "text" | "json" = "text"
+
+    --- Print the JSON Schema of JSON output and exit.
+    schema: boolean = false
+
+    --- Program to run, a file in the project.
+    @cli(positional = "FILE")
+    program: string?
+
+    --- Arguments passed to the program.
+    @cli(remainder = true, value = "ARG")
+    args: {string} = {}
+
+    function run(self): integer
+        local host, refused = hostFor(self, "debug run")
+        if host == nil then
+            return refused
+        end
+        local job, refusal = startRun(host, self)
+        if job == nil then
+            return give(host, self, refusal)
+        end
+        while not job:poll(POLL_MS) do
+        end
+
+        return give(host, self, require("nupp.tools.debug.operations").overview(host, job.run.name))
+    end
+end
+
+--- Say what a saved run did and where it failed.
+---
+--- Each failure has a name such as k7f2@1, which `state` takes.
+---
+--- Examples:
+---
+---     nupp debug overview k7f2
+---     nupp debug overview k7f2 --json
+@cli("overview")
+@derive(cliModule.command)
+local record Overview
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
+    --- Show values or structure alone, whoever started the run.
+    @cli(value = "LEVEL")
+    disclose: string?
+
+    --- Select the report representation.
+    @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
+    format: "text" | "json" = "text"
+
+    --- Print the JSON Schema of JSON output and exit.
+    schema: boolean = false
+
+    --- The run's name, as `run` gave it.
+    @cli(positional = "RUN")
+    run_: string
+
+    function run(self): integer
+        local host, refused = hostFor(self, "debug overview")
+        if host == nil then
+            return refused
+        end
+
+        return give(host, self, require("nupp.tools.debug.operations").overview(host, self.run_))
+    end
+end
+
+--- Show the stack, variables and objects of a failure.
+---
+--- With no path, it shows each frame's position, source and variables. A path names a
+--- variable and what it holds, as source does, and is read in the innermost frame that
+--- has the variable unless --frame says another.
+---
+--- Examples:
+---
+---     nupp debug state k7f2@1
+---     nupp debug state k7f2@1 state.players[3].name
+---     nupp debug state k7f2@1 items --after=64
+@cli("state")
+@derive(cliModule.command)
+local record State
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
+    --- The one frame to show or read the path in, 0 for the innermost.
+    @cli(value = "N")
+    frame: integer?
+
+    --- How many of a collection's entries to show.
+    @cli(value = "N")
+    first: integer?
+
+    --- How many of its entries to pass over first.
+    @cli(value = "N")
+    after: integer?
+
+    --- Show values or structure alone, whoever started the run.
+    @cli(value = "LEVEL")
+    disclose: string?
+
+    --- Select the report representation.
+    @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
+    format: "text" | "json" = "text"
+
+    --- Print the JSON Schema of JSON output and exit.
+    schema: boolean = false
+
+    --- The moment to look at, such as k7f2@1 for a run's first failure.
+    @cli(positional = "MOMENT")
+    at: string
+
+    --- What to show: a variable, then its fields, indexes and keys.
+    @cli(positional = "PATH")
+    path: string?
+
+    function run(self): integer
+        local host, refused = hostFor(self, "debug state")
+        if host == nil then
+            return refused
+        end
+
+        return give(host, self, require("nupp.tools.debug.operations").state(host, self as any))
+    end
+end
+
+--- List the project's saved runs, newest first.
+---
+--- A run goes after 7 days, or when the project's runs pass 2 GiB, unless `keep`
+--- marks it.
+---
+--- Example:
+---
+---     nupp debug list
+@cli("list")
+@derive(cliModule.command)
+local record List
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
+    --- Select the report representation.
+    @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
+    format: "text" | "json" = "text"
+
+    --- Print the JSON Schema of JSON output and exit.
+    schema: boolean = false
+
+    function run(self): integer
+        local host, refused = hostFor(self, "debug list")
+        if host == nil then
+            return refused
+        end
+        local store = host.store
+        local rows: {any} = {}
+        for index, item in ipairs(store:list()) do
+            rows[index] = {
+                run = item.name,
+                what = item.test ~= nil and "test " .. item.test or tostring(item.program),
+                status = store:status(item),
+                startedBy = item.startedBy,
+                startedAt = require("nupp.tools.debug.operations").startedAt(item),
+                failures = #store:reports(item.name),
+                keep = item.keep == true
+            }
+        end
+        if self.format == "json" then
+            report.write({ok = true, runs = rows})
+        else
+            for _, row in ipairs(rows) do
+                io.write(
+                    ("%s  %s  %-11s  %d failures  %s%s\n"):format(
+                        row.run,
+                        row.startedAt,
+                        row.status,
+                        row.failures,
+                        row.what,
+                        row.keep and "  (kept)" or ""
+                    )
+                )
+            end
+        end
+
+        return 0
+    end
+end
+
+-- What a change to a saved run came to.
+local function changed(name: string, done: boolean, problem: string?): integer
+    if done then
+        return 0
+    end
+    local why = problem == "unknown" and "no run is named " .. name
+        or problem == "expired" and "run " .. name .. " is already deleted"
+        or problem == "running" and "run " .. name .. " is still going"
+        or tostring(problem)
+    io.stderr:write(cliError.message(why), "\n")
+
+    return 1
+end
+
+--- Keep a saved run past the 7 days, or stop keeping it.
+---
+--- Examples:
+---
+---     nupp debug keep k7f2
+---     nupp debug keep k7f2 --off
+@cli("keep")
+@derive(cliModule.command)
+local record Keep
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
+    --- Let the run go when its time comes.
+    off: boolean = false
+
+    --- The run's name.
+    @cli(positional = "RUN")
+    name: string
+
+    function run(self): integer
+        local host, refused = hostFor(self, "debug keep")
+        if host == nil then
+            return refused
+        end
+        local done, problem = host.store:keep(self.name, not self.off)
+
+        return changed(self.name, done, problem)
+    end
+end
+
+--- Delete a saved run, with its reports and output.
+---
+--- Example:
+---
+---     nupp debug delete k7f2
+@cli("delete")
+@derive(cliModule.command)
+local record Delete
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
+    --- The run's name.
+    @cli(positional = "RUN")
+    name: string
+
+    function run(self): integer
+        local host, refused = hostFor(self, "debug delete")
+        if host == nil then
+            return refused
+        end
+        local done, problem = host.store:delete(self.name)
+
+        return changed(self.name, done, problem)
+    end
+end
+
+function DebugRun.reportSchema(): any
+    return schemas.RUN
+end
+
+function Overview.reportSchema(): any
+    return schemas.RUN
+end
+
+function State.reportSchema(): any
+    return schemas.STATE
+end
+
+function List.reportSchema(): any
+    return schemas.LIST
+end
+
+--- The operations an agent can ask for, in the order they are listed.
+@allow("private-export-type")
+export const OPERATIONS: {Operation} = {
+    {name = "run", command = DebugRun, output = schemas.RUN, start = startRun},
+    {
+        name = "overview",
+        command = Overview,
+        output = schemas.RUN,
+        answer = function(host: any, request: any): any
+            return require("nupp.tools.debug.operations").overview(host, request.run_)
+        end
+    },
+    {
+        name = "state",
+        command = State,
+        output = schemas.STATE,
+        answer = function(host: any, request: any): any
+            return require("nupp.tools.debug.operations").state(host, request)
+        end
+    }
+}
+
+--- Run a program and look at why it failed.
+---
+--- Examples:
+---
+---     nupp debug run src/main.nupp
+---     nupp debug overview k7f2
+---     nupp debug state k7f2@1 state.score
+@cli(name = "debug", group = true)
+@derive(cliModule.command)
+local record Debug
+end
+
+function Debug.subcommands(): {cliModule.CommandType}
+    return {DebugRun, Overview, State, List, Keep, Delete,}
+end
+
+@allow("private-export-type")
+export const commandType = Debug

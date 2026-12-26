@@ -1,0 +1,302 @@
+--[[
+The tools `nupp mcp` serves, read off the commands they are.
+
+A command's record already names its inputs, their types and what each is for, and says
+what JSON it prints. So a tool is that record, the fields of it an agent may set, and
+how a call is carried out: in this process for the debugger's operations, and by the
+command itself for the compiler's, whose answers are then the ones it prints.
+]]
+module nupp.tools.mcp.toolset
+
+local cliModule = require("io.cli")
+local debugCommands = require("nupp.tools.cli.debug")
+
+--- One tool.
+export type Tool = {
+    name: string,
+    description: string,
+    input: any,
+    output: any,
+
+    --- Its input fields, by the name a call gives each.
+    fields: {[string]: any},
+
+    --- The debugger's operation it is, or nil.
+    operation: debugCommands.Operation?,
+
+    --- The command it runs, for the compiler's own tools.
+    command: {string}?
+}
+
+-- What a person sets when the server starts, and how an answer is printed: no tool
+-- has these.
+const NOT_INPUT: {[string]: boolean} = {root = true, format = true, schema = true, disclose = true}
+
+-- A command that is a tool: how it is asked for, and the fields an agent may set.
+local type Source = {
+    command: any,
+    path: {string},
+    fields: {string}
+}
+
+-- The compiler's commands that are tools.
+local function sources(): {Source}
+    local lsp = require("nupp.tools.cli.lsp").commandType
+
+    return {
+        {
+            command = require("nupp.tools.cli.check").commandType,
+            path = {"check"},
+            fields = {"target", "deny", "files"}
+        },
+        {command = require("nupp.tools.cli.explain").commandType, path = {"explain"}, fields = {"list", "code"}},
+        {
+            command = require("nupp.tools.cli.reference").commandType,
+            path = {"reference"},
+            fields = {"section", "forCode", "chapter"}
+        },
+        {command = lsp, path = {"lsp", "inspect"}, fields = {"file", "line", "column"}},
+        {command = lsp, path = {"lsp", "definition"}, fields = {"file", "line", "column"}},
+        {command = lsp, path = {"lsp", "references"}, fields = {"includeDeclaration", "file", "line", "column"}},
+        {command = lsp, path = {"lsp", "symbols"}, fields = {"file", "pattern"}}
+    }
+end
+
+-- The JSON type of what a field holds, by its conversion.
+const TYPES: {[string]: string} = {
+    boolean = "boolean",
+    integer = "integer",
+    number = "number",
+    string = "string",
+    choice = "string"
+}
+
+-- Positions are text to the command line, which refuses what isn't a number itself.
+const NUMBERED: {[string]: boolean} = {line = true, column = true}
+
+-- The name a call gives `field`. A record's field can't have its method's name, so
+-- one that wants it has an underscore more.
+local function inputName(field: any): string
+    return (field.field:gsub("_$", ""))
+end
+
+local function fieldSchema(field: any): any
+    local item: {[string]: any} = {type = NUMBERED[field.field] and "integer" or TYPES[field.conversion] or "string"}
+    if field.choices ~= nil and #field.choices > 0 then
+        item.enum = field.choices
+    end
+    local schema: {[string]: any} = field.repeated and {type = "array", items = item} or item
+    schema.description = field.documentation:gsub("%s*\n%s*", " ")
+
+    return schema
+end
+
+local function inputSchema(fields: {any}): any
+    local properties: {[string]: any} = {}
+    local required: {string} = {}
+    for _, field in ipairs(fields) do
+        properties[inputName(field)] = fieldSchema(field)
+        if field.required and not field.repeated then
+            required[#required + 1] = inputName(field)
+        end
+    end
+
+    return {
+        type = "object",
+        properties = properties,
+        required = #required > 0 and required or nil,
+        additionalProperties = false
+    }
+end
+
+-- `schema` with nothing an encoder could take for a list: `{}` allows anything, which
+-- JSON Schema also writes `true`.
+local function plain(schema: any): any
+    if type(schema) ~= "table" then
+        return schema
+    end
+    local copy: {[any]: any} = {}
+    for key, value in pairs(schema) do
+        if type(value) == "table" and next(value) == nil then
+            copy[key] = key ~= "properties" and key ~= "required" and key ~= "definitions" and true or nil
+        else
+            copy[key] = plain(value)
+        end
+    end
+
+    return copy
+end
+
+local function outputSchema(schema: any): any
+    local copy = plain(schema)
+    -- A tool's answer is an object, which a schema of alternatives leaves unsaid.
+    copy.type = copy.type or "object"
+
+    return copy
+end
+
+local function tool(name: string, subject: any, taken: function(string): boolean): Tool
+    local grammar: any = cliModule.schema(subject)
+    local fields: {any} = {}
+    local named: {[string]: any} = {}
+    for _, field in ipairs(grammar.fields) do
+        if taken(field.field) then
+            fields[#fields + 1] = field
+            named[inputName(field)] = field
+        end
+    end
+    -- What follows an `Examples:` line is for a shell.
+    local description = (grammar.command.documentation .. "\n"):gsub("\n%s*Examples?:.*$", ""):gsub("%s+$", "")
+
+    return {
+        name = name,
+        description = description,
+        input = inputSchema(fields),
+        output = outputSchema(subject.reportSchema()),
+        fields = named
+    }
+end
+
+local function subcommand(commandType: any, path: {string}): any
+    if path[2] == nil then
+        return commandType
+    end
+    for _, subject in ipairs(commandType.subcommands()) do
+        if (subject as any).cliname() == path[2] then
+            return subject
+        end
+    end
+
+    error("no command is named " .. table.concat(path, " "), 0)
+end
+
+--- Every tool, in the order they are listed, which is always the same.
+export function all(): {Tool}
+    local tools: {Tool} = {}
+    for _, operation in ipairs(debugCommands.OPERATIONS) do
+        local made = tool(operation.name, operation.command, function(field: string): boolean
+            return not NOT_INPUT[field]
+        end)
+        made.operation = operation
+        tools[#tools + 1] = made
+    end
+    for _, source in ipairs(sources()) do
+        local subject = subcommand(source.command, source.path)
+        local made = tool(source.path[#source.path], subject, function(field: string): boolean
+            for _, name in ipairs(source.fields) do
+                if name == field then
+                    return true
+                end
+            end
+
+            return false
+        end)
+        made.command = source.path
+        tools[#tools + 1] = made
+    end
+
+    return tools
+end
+
+-- Whether `value` is what `field` takes, one of them where it takes several.
+local function accepts(field: any, value: any): boolean
+    if NUMBERED[field.field] or field.conversion == "integer" then
+        return type(value) == "number" and value == math.floor(value)
+    elseif field.conversion == "boolean" or field.conversion == "number" then
+        return type(value) == field.conversion
+    elseif type(value) ~= "string" then
+        return false
+    end
+    if field.choices ~= nil and #field.choices > 0 then
+        for _, choice in ipairs(field.choices) do
+            if choice == value then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    return true
+end
+
+--- The request `input` makes of `tool`, by its record's field names, or nil and what an
+--- agent should change.
+export function request(tool: Tool, input: any): ({[string]: any}?, string?)
+    local made: {[string]: any} = {}
+    if input ~= nil and type(input) ~= "table" then
+        return nil, "the arguments of " .. tool.name .. " are an object"
+    end
+    for name, value in pairs((input or {}) as {[any]: any}) do
+        local field = tool.fields[tostring(name)]
+        if field == nil then
+            return nil, tool.name .. " takes no " .. tostring(name)
+        end
+        local ok = true
+        if field.repeated then
+            ok = type(value) == "table"
+            for _, item in ipairs(ok and value or {}) do
+                ok = ok and accepts(field, item)
+            end
+        else
+            ok = accepts(field, value)
+        end
+        if not ok then
+            return nil, "`" .. tostring(name) .. "` isn't what " .. tool.name .. " takes: " .. field.documentation
+        end
+        made[field.field] = value
+    end
+    for name, field in pairs(tool.fields) do
+        if field.required and not field.repeated and made[field.field] == nil then
+            return nil, tool.name .. " needs `" .. name .. "`"
+        end
+    end
+
+    return made, nil
+end
+
+-- One argument's text: a whole number without a fraction.
+local function text(value: any): string
+    if type(value) == "number" and value == math.floor(value) then
+        return ("%d"):format(value)
+    end
+
+    return tostring(value)
+end
+
+--- The command line that makes `asked` of a compiler's tool.
+export function commandLine(tool: Tool, asked: {[string]: any}): {string}
+    local line: {string} = {}
+    for _, word in ipairs(tool.command as {string}) do
+        line[#line + 1] = word
+    end
+    line[#line + 1] = "--json"
+    local positional: {any} = {}
+    for _, field in pairs(tool.fields) do
+        local value = asked[field.field]
+        if value ~= nil and field.role ~= "option" then
+            positional[#positional + 1] = {index = field.index, value = value}
+        elseif value ~= nil and field.conversion == "boolean" then
+            if value then
+                line[#line + 1] = "--" .. field.names[1]
+            end
+        elseif value ~= nil then
+            for _, item in ipairs(field.repeated and value or {value}) do
+                line[#line + 1] = "--" .. field.names[1] .. "=" .. text(item)
+            end
+        end
+    end
+    table.sort(positional, function(a: any, b: any): boolean
+        return a.index < b.index
+    end)
+    if #positional > 0 then
+        line[#line + 1] = "--"
+    end
+    for _, entry in ipairs(positional) do
+        for _, item in ipairs(type(entry.value) == "table" and entry.value or {entry.value}) do
+            line[#line + 1] = text(item)
+        end
+    end
+
+    return line
+end

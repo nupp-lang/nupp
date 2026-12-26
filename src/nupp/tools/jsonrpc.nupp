@@ -1,0 +1,72 @@
+--[[
+The part of JSON-RPC 2.0 that the servers here share: telling a message from what isn't
+one, its answers, and which requests have been called off. How messages are cut out of a
+stream is each protocol's own: the language server counts bytes, and MCP ends lines.
+]]
+module nupp.tools.jsonrpc
+
+const json = require("serde.json")
+
+--- The body isn't JSON.
+export const PARSE_ERROR: integer = -32700
+
+--- It is JSON, and not a request or notification.
+export const INVALID_REQUEST: integer = -32600
+export const METHOD_NOT_FOUND: integer = -32601
+export const INVALID_PARAMS: integer = -32602
+export const INTERNAL_ERROR: integer = -32603
+
+--- A message that could not be taken as one, and the protocol error that answers it.
+export type Malformed = {
+    malformed: boolean,
+    code: integer,
+    message: string
+}
+
+--- What stands in the queue for a message that can't be read.
+export function malformed(code: integer, message: string): Malformed
+    return {malformed = true, code = code, message = message}
+end
+
+--- The message `body` holds, or a `Malformed` that says what is wrong with the `what` it
+--- came as. Everything from a client is untrusted, so only its outline is held to here.
+export function decode(body: string, what: string): any
+    local message, invalid = json.decodevalue(body, json.NULL)
+    if invalid ~= nil then
+        return malformed(PARSE_ERROR, what .. " is not JSON")
+    elseif type(message) ~= "table" or (message.method == nil and message.id == nil) then
+        return malformed(INVALID_REQUEST, what .. " is not a request or notification")
+    end
+
+    return message
+end
+
+--- The answer to request `id`.
+export function result(id: any, value: any): any
+    return {jsonrpc = "2.0", id = id, result = value}
+end
+
+--- The answer that request `id` failed.
+export function failure(id: any, code: integer, message: string, data: any?): any
+    return {jsonrpc = "2.0", id = id, error = {code = code, message = message, data = data}}
+end
+
+--- The requests a client has called off.
+export record Cancellations
+    ids: {[any]: boolean} = {}
+
+    --- Notes that request `id` is called off. An id that names none is ignored.
+    function cancel(self, id: any): nil
+        if id ~= nil and id ~= json.NULL then
+            self.ids[id] = true
+        end
+    end
+
+    function isCancelled(self, id: any): boolean
+        return self.ids[id] == true
+    end
+
+    function clear(self, id: any): nil
+        self.ids[id] = nil
+    end
+end

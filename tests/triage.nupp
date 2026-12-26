@@ -147,6 +147,11 @@ coretaskownershiptest         | retire-with | optimizing-tier       | checks tas
 corewarnlogtest               | retire-with | collector-and-barrier | routes the current core's `__gc` finalizer warnings, which collector-and-barrier deletes
 coveragereporttest            | keep        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves
 coveragetest                  | keep        | -                     | the tools: The report is deliberately static: exercise it as a user does, through the public command, and inspect the artifacts rather than reaching into its implementation; keeps the process starts that test exit codes
+debugprogramtest              | keep        | -                     | nupp debug: programs that fail, exit, hang and overflow, each run as an agent runs it, and what is saved of them
+debugreporttest               | keep        | -                     | the reader of failure reports: frames, values, paths and pages from written ones, and a refusal of damaged ones
+debugrowstest                 | keep        | -                     | debug rows: the same code with and without them, none unless asked for, and a refusal of rows that don't hold
+debugrunstest                 | keep        | -                     | saved runs: names, expiry, sizes, permissions, hidden secrets and the disclosure level
+debugservertest               | keep        | -                     | the debugger's answers and the MCP server, in process: schemas, size limits, both protocols and cancellation
 declarationstest              | keep        | -                     | the typed core's generator: numbering, refusals, binding times and the checked-in opcode table
 declarationwitnessestest      | keep        | -                     | the checker: interface witnesses preserve nominal capabilities; annotation sources normalize equivalent paths
 declaredborrowtest            | keep        | -                     | the checker: a definition keeps its declared self borrow; a definition borrows its renamed explicit argument

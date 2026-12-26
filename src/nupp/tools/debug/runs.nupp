@@ -1,0 +1,410 @@
+--[[
+Keeps what programs left behind, by name, so a question about a run needs no process
+that saw it.
+
+A run is a folder in the user's state folder, never in the project:
+
+    <state>/nupp/debug/<project>/<run>/run.json     what ran, and how it ended
+                                       reports/     a file for each failure
+                                       output.txt   what it printed
+                                       source/      its reported files' text
+                                       replies.jsonl  each answer an agent was sent
+
+The folders are their owner's alone. A deleted run's name goes in the project's `names`
+file first, so asking for it answers that it expired and it is never given out again.
+]]
+module nupp.tools.debug.runs
+
+const json = require("serde.json")
+local calls = require("nupp.runtime.filesystemcalls")
+local entropy = require("nupp.runtime.entropy")
+local files = require("nupp.runtime.filesystem")
+local fs = require("nupp.compiler.fs")
+local hash = require("nupp.compiler.hash")
+local processcalls = require("nupp.runtime.processcalls")
+local report = require("nupp.tools.cli.report")
+local reporting = require("nupp.tools.debug.reporting")
+
+--- How a run stands. `passed` and `exited` say what its exit status was with no
+--- failure to report; `interrupted` is one whose starter never said how it ended, and
+--- `ended` the same of a run a person started, which nobody was watching.
+export type Status = "running" | "passed" | "failed" | "exited" | "crashed" | "timedout" | "cancelled" | "interrupted" | "ended"
+
+--- What `run.json` holds. Times are milliseconds since 1970.
+export type Run = {
+    version: integer,
+    name: string,
+    program: string?,
+    args: {string}?,
+    test: string?,
+    startedBy: "agent" | "person",
+    startedAt: number,
+    endedAt: number?,
+    status: Status?,
+    exitCode: integer?,
+    signal: integer?,
+
+    --- The process that ran it, once it is known.
+    process: integer?,
+    keep: boolean?,
+
+    --- The project, where its relative paths start.
+    root: string,
+
+    --- Which file in `source/` holds each reported file's text.
+    sources: {[string]: string}?,
+
+    --- How many bytes of output were left out of `output.txt`.
+    outputLeft: integer?
+}
+
+--- When runs go. Tests pass their own.
+export type Limits = {
+    age: number,
+    bytes: number
+}
+
+const VERSION = 1
+const DAY = 24 * 60 * 60 * 1000.0
+
+export const LIMITS: Limits = {age = 7 * DAY, bytes = 2.0 * 1024 * 1024 * 1024}
+
+export const OUTPUT = "output.txt"
+export const SOURCE = "source"
+export const REPLIES = "replies.jsonl"
+const RECORD = "run.json"
+const NAMES = "names"
+
+-- A folder and a file their owner alone can read.
+const PRIVATE_FOLDER = 448
+const PRIVATE_FILE = 384
+
+-- What a name is drawn from: no letter that looks like a digit, or like another.
+const NAME_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
+const NAME_LENGTH = 4
+const NAME_TRIES = 200
+const EXISTS_TRIES = 3
+
+--- The folder every project's runs are in, for a platform and its environment, or nil
+--- when the environment names no place for it.
+export function stateFolder(platform: string, getenv: function(string): string?): string?
+    local function named(name: string): string?
+        local value = getenv(name)
+
+        return value ~= nil and value ~= "" and value or nil
+    end
+
+    if platform == "windows" then
+        local data = named("LOCALAPPDATA")
+
+        return data ~= nil and fs.join(fs.normalize(data as string), "nupp/debug") or nil
+    end
+    local home = named("HOME")
+    if platform == "macos" then
+        return home ~= nil and fs.join(home as string, "Library/Application Support/nupp/debug") or nil
+    end
+    local state = named("XDG_STATE_HOME")
+    if state ~= nil then
+        return fs.join(state as string, "nupp/debug")
+    end
+
+    return home ~= nil and fs.join(home as string, ".local/state/nupp/debug") or nil
+end
+
+-- Makes `path` and what it is in, each its owner's alone where this makes it.
+local function private(path: string): boolean
+    if fs.exists(path) then
+        return true
+    end
+    local parent = fs.dirname(path)
+    if parent ~= path and not private(parent) then
+        return false
+    end
+
+    return calls.mkdir(path, PRIVATE_FOLDER) == 0 or fs.exists(path)
+end
+
+local function folderSize(folder: string): number
+    local total = 0.0
+    for _, path in ipairs(fs.listFiles(folder)) do
+        local info = files.info(path, false)
+        if info ~= nil then
+            total = total + info.size
+        end
+    end
+
+    return total
+end
+
+--- Whether `name` could be a run's: no folder is looked for by any other.
+export function isName(name: string): boolean
+    return #name == NAME_LENGTH and name:find("^[a-z0-9]+$") ~= nil
+end
+
+local function drawName(): string
+    local letters: {string} = {}
+    for index = 1, NAME_LENGTH do
+        local at = entropy.randombytes(1):byte(1) % #NAME_LETTERS + 1
+        letters[index] = NAME_LETTERS:sub(at, at)
+    end
+
+    return table.concat(letters)
+end
+
+--- One project's runs.
+export record Store
+    --- The project, and the folder its runs are in.
+    root: string
+    folder: string
+    limits: Limits
+    now: function(): number
+    alive: function(integer): boolean
+
+    --- Where the run `name` keeps its files.
+    function folderOf(self, name: string): string
+        return fs.join(self.folder, name)
+    end
+
+    -- The names of runs that were deleted.
+    function spent(self): {[string]: boolean}
+        local names: {[string]: boolean} = {}
+        for name in (fs.readFile(fs.join(self.folder, NAMES)) or ""):gmatch("%S+") do
+            names[name] = true
+        end
+
+        return names
+    end
+
+    --- Writes what is known of `run`.
+    function save(self, run: Run): (boolean, string?)
+        local path = fs.join(self:folderOf(run.name), RECORD)
+        local wrote, problem = fs.writeFile(path, report.encodePretty(run) .. "\n")
+        if wrote then
+            files.chmod(path, PRIVATE_FILE)
+        end
+
+        return wrote == true, problem
+    end
+
+    --- Writes `text` to the run's file at `path`.
+    function put(self, name: string, path: string, text: string): boolean
+        local full = fs.join(self:folderOf(name), path)
+        if not private(fs.dirname(full)) or not fs.writeFile(full, text) then
+            return false
+        end
+        files.chmod(full, PRIVATE_FILE)
+
+        return true
+    end
+
+    --- Starts a run: names it, makes its folders and saves it. Old runs go first.
+    function create(self, run: Run): (Run?, string?)
+        if not private(self.folder) then
+            return nil, "cannot create " .. self.folder
+        end
+        self:sweep()
+        local spent = self:spent()
+        for _ = 1, NAME_TRIES do
+            local name = drawName()
+            if not spent[name] and calls.mkdir(self:folderOf(name), PRIVATE_FOLDER) == 0 then
+                run.name = name
+                run.version = VERSION
+                run.root = self.root
+                run.startedAt = self.now()
+                if not private(fs.join(self:folderOf(name), reporting.REPORTS)) then
+                    return nil, "cannot create " .. self:folderOf(name)
+                end
+                local saved, problem = self:save(run)
+
+                return saved and run or nil, problem
+            end
+        end
+
+        return nil, "cannot create a run in " .. self.folder
+    end
+
+    --- The run `name`, or nil and whether it is `expired` or was never there.
+    function find(self, name: string): (Run?, string?)
+        if not isName(name) then
+            return nil, "unknown"
+        end
+        local path = fs.join(self:folderOf(name), RECORD)
+        -- Windows can refuse the file for the moment a new one takes its place.
+        local text: string? = nil
+        for _ = 1, EXISTS_TRIES do
+            text = fs.readFile(path)
+            if text ~= nil or not fs.exists(path) then
+                break
+            end
+        end
+        local value: any = text ~= nil and json.decodevalue(text as string) or nil
+        if type(value) ~= "table" or value.name ~= name or type(value.startedAt) ~= "number" then
+            return nil, self:spent()[name] and "expired" or "unknown"
+        end
+
+        return value as Run, nil
+    end
+
+    --- How `run` stands now.
+    function status(self, run: Run): Status
+        if run.status ~= nil then
+            return run.status as Status
+        elseif run.process ~= nil and self.alive(run.process as integer) then
+            return "running"
+        end
+
+        return run.startedBy == "person" and "ended" or "interrupted"
+    end
+
+    --- Every run, newest first.
+    function list(self): {Run}
+        local found: {Run} = {}
+        for name, kind in fs.children(self.folder) do
+            if kind == "directory" and isName(name as string) then
+                local run = self:find(name as string)
+                if run ~= nil then
+                    found[#found + 1] = run
+                end
+            end
+        end
+        table.sort(found, function(a: Run, b: Run): boolean
+            if a.startedAt ~= b.startedAt then
+                return a.startedAt > b.startedAt
+            end
+
+            return a.name < b.name
+        end)
+
+        return found
+    end
+
+    --- Marks the run `name` to stay past its time, or not.
+    function keep(self, name: string, on: boolean): (boolean, string?)
+        local run, problem = self:find(name)
+        if run == nil then
+            return false, problem
+        end
+        run.keep = on or nil
+
+        return self:save(run)
+    end
+
+    --- Deletes the run `name`, whose name answers `expired` from then on.
+    function delete(self, name: string): (boolean, string?)
+        local run, problem = self:find(name)
+        if run == nil then
+            return false, problem
+        elseif self:status(run) == "running" then
+            return false, "running"
+        end
+        local path = fs.join(self.folder, NAMES)
+        local names, openProblem = io.open(path, "ab")
+        if names == nil then
+            return false, openProblem
+        end
+        names:write(name, "\n")
+        names:close()
+        files.chmod(path, PRIVATE_FILE)
+        local removed, removeProblem = require("nupp.runtime.standardos").remove(self:folderOf(name), true)
+
+        return removed == true, removeProblem
+    end
+
+    --- Deletes what is past its age, then the oldest runs while the rest are past
+    --- their size. A run that is marked to keep, or still going, stays.
+    function sweep(self): nil
+        local total = 0.0
+        local sizes: {[string]: number} = {}
+        local list = self:list()
+        for _, run in ipairs(list) do
+            sizes[run.name] = folderSize(self:folderOf(run.name))
+            total = total + (sizes[run.name] or 0.0)
+        end
+        for index = #list, 1, -1 do
+            local run = list[index]
+            local old = self.now() - run.startedAt > self.limits.age
+            if not run.keep and (old or total > self.limits.bytes) and self:status(run) ~= "running" then
+                if self:delete(run.name) then
+                    total = total - (sizes[run.name] or 0.0)
+                end
+            end
+        end
+    end
+
+    --- The run's reports in the order they were written, by path. A failure's number
+    --- in a moment is its place here, which no later report changes.
+    function reports(self, name: string): {string}
+        local folder = fs.join(self:folderOf(name), reporting.REPORTS)
+        local found: {{path: string, at: number, number: integer}} = {}
+        for child, kind in fs.children(folder) do
+            local number = tostring(child):match("^%d+%-(%d+)%.report$")
+            if kind == "file" and number ~= nil then
+                local path = fs.join(folder, child as string)
+                local info = files.info(path, false)
+                found[#found + 1] = {
+                    path = path,
+                    at = info ~= nil and info.modified or 0.0,
+                    number = tonumber(number) as integer
+                }
+            end
+        end
+        table.sort(found, function(
+            a: {path: string, at: number, number: integer},
+            b: {path: string, at: number, number: integer}
+        ): boolean
+            if a.at ~= b.at then
+                return a.at < b.at
+            elseif a.number ~= b.number then
+                return a.number < b.number
+            end
+
+            return a.path < b.path
+        end)
+        local paths: {string} = {}
+        for index, entry in ipairs(found) do
+            paths[index] = entry.path
+        end
+
+        return paths
+    end
+
+    --- Adds an answer to what has been sent about the run `name`.
+    function sent(self, name: string, reply: string): nil
+        local path = fs.join(self:folderOf(name), REPLIES)
+        local log = io.open(path, "ab")
+        if log ~= nil then
+            log:write(reply, "\n")
+            log:close()
+            files.chmod(path, PRIVATE_FILE)
+        end
+    end
+end
+
+--- The runs of the project at `root`, in `state`, which every project's are in.
+export function open(root: string, state: string, limits: Limits?, now: (function(): number)?): Store
+    local full = fs.canonical(fs.absolute(root))
+
+    return Store(
+        root = full,
+        folder = fs.join(state, hash.sha256(full):sub(1, 16)),
+        limits = limits or LIMITS,
+        now = now or os.walltime,
+        alive = function(process: integer): boolean
+            -- Signal 0 is only a question.
+            return processcalls.signal(process, 0) == 0
+        end
+    )
+end
+
+--- The runs of the project at `root` in this user's state folder.
+export function user(root: string): (Store?, string?)
+    local platform = require("nupp.runtime.systeminfo").get().platform
+    local state = stateFolder(platform, function(name: string): string?
+        return os.getenv(name)
+    end)
+    if state == nil then
+        return nil, "no folder to keep runs in: " .. (platform == "windows" and "LOCALAPPDATA" or "HOME") .. " is not set"
+    end
+
+    return open(root, state as string), nil
+end

@@ -1,0 +1,192 @@
+-- Saved runs, the secrets that never reach one, and the level answers are held to
+-- (nupp.tools.debug.runs, reporting and disclosure).
+local test = require("assert")
+
+local loader: any = require
+local disclosure: any = loader("nupp.tools.debug.disclosure")
+local files: any = loader("nupp.runtime.filesystem")
+local fs: any = loader("nupp.compiler.fs")
+local reporting: any = loader("nupp.tools.debug.reporting")
+local runs: any = loader("nupp.tools.debug.runs")
+local scratch: any = loader("helpers.scratchdir")
+
+local M = {}
+
+const DAY = 24 * 60 * 60 * 1000
+
+-- Calls `body` with a store in a folder of its own, whose clock is `clock.now`.
+local function within(limits: any, body: function(any, any): nil): nil
+    local folder = scratch.make()
+    local clock = {now = 1000000000000.0}
+    local store = runs.open(folder, fs.join(folder, "state"), limits, function(): number
+        return clock.now
+    end)
+    local ok, problem = pcall(body, store, clock)
+    scratch.remove(folder)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+local function ended(store: any, by: string?): any
+    local run, problem = store:create({program = "main.nupp", startedBy = by or "agent", root = "", version = 1})
+    test(run ~= nil, problem)
+    run.status = "failed"
+    store:save(run)
+
+    return run
+end
+
+function M.aRunIsReadBackByName(): nil
+    within(nil, function(store: any): nil
+        local run = ended(store)
+        test(runs.isName(run.name))
+        local again = runs.open(store.root, fs.dirname(store.folder))
+        local found = again:find(run.name)
+        test.eq(found.program, "main.nupp")
+        test.eq(again:status(found), "failed")
+        test.eq(select(2, again:find("zzzz")), "unknown")
+        test.eq(select(2, again:find("../x")), "unknown")
+    end)
+end
+
+function M.onlyItsOwnerCanReadARun(): nil
+    if loader("nupp.runtime.systeminfo").get().platform == "windows" then
+        test.suite.skip("%LOCALAPPDATA% is its owner's alone, and its folders take that on")
+    end
+    within(nil, function(store: any): nil
+        local run = ended(store)
+        store:put(run.name, "source/1.txt", "text")
+        store:sent(run.name, "{}")
+        local folder = store:folderOf(run.name)
+        for _, path in ipairs({store.folder, folder, folder .. "/reports", folder .. "/source"}) do
+            test.eq(files.info(path, false).mode, 448, path)
+        end
+        for _, path in ipairs(fs.listFiles(folder)) do
+            test.eq(files.info(path, false).mode, 384, path)
+        end
+    end)
+end
+
+function M.oldRunsGoAndTheirNamesStay(): nil
+    within({age = 7 * DAY, bytes = 1e9}, function(store: any, clock: any): nil
+        local old, kept = ended(store), ended(store)
+        store:keep(kept.name, true)
+        clock.now = clock.now + 7 * DAY + 1
+        local new = ended(store)
+        test.eq(select(2, store:find(old.name)), "expired")
+        test(store:find(kept.name) ~= nil, "a kept run stays")
+        test(store:find(new.name) ~= nil)
+        test(store:spent()[old.name], "its name isn't given out again")
+    end)
+end
+
+function M.theOldestGoWhenTheRestAreTooLarge(): nil
+    within({age = 7 * DAY, bytes = 5000}, function(store: any, clock: any): nil
+        local names: {string} = {}
+        for index = 1, 4 do
+            clock.now = clock.now + 1
+            local run = ended(store)
+            store:put(run.name, "output.txt", ("x"):rep(2000))
+            names[index] = run.name
+        end
+        store:sweep()
+        test.eq(select(2, store:find(names[1])), "expired")
+        test.eq(select(2, store:find(names[2])), "expired")
+        test(store:find(names[3]) ~= nil and store:find(names[4]) ~= nil, "the newest stay")
+    end)
+end
+
+function M.aRunNobodyEndedIsTold(): nil
+    within(nil, function(store: any): nil
+        local living = true
+        store.alive = function(_: integer): boolean
+            return living
+        end
+        for by, status in pairs({agent = "interrupted", person = "ended"}) do
+            living = true
+            local run = store:create({program = "main.nupp", startedBy = by, process = 7, root = "", version = 1})
+            test.eq(store:status(run), "running")
+            test.eq(select(2, store:delete(run.name)), "running")
+            living = false
+            test.eq(store:status(run), status)
+        end
+    end)
+end
+
+function M.eachPlatformHasItsFolder(): nil
+    local function folder(platform: string, variables: {[string]: string}): any
+        return runs.stateFolder(platform, function(name: string): string?
+            return variables[name]
+        end)
+    end
+
+    test.eq(folder("linux", {HOME = "/h"}), "/h/.local/state/nupp/debug")
+    test.eq(folder("linux", {HOME = "/h", XDG_STATE_HOME = "/s"}), "/s/nupp/debug")
+    test.eq(folder("macos", {HOME = "/h"}), "/h/Library/Application Support/nupp/debug")
+    test.eq(folder("windows", {LOCALAPPDATA = "C:\\a"}), "C:/a/nupp/debug")
+    test.eq(folder("linux", {}), nil)
+end
+
+function M.theEnvironmentsValuesAreSecret(): nil
+    local values = reporting.secrets({
+        API_KEY = "k-12345678",
+        LONGER = "k-12345678-more",
+        SHORT = "1234567",
+        PATH = "/usr/bin:/bin",
+        HOME = "/home/someone",
+        LC_ALL = "en_US.UTF-8",
+        AGAIN = "k-12345678"
+    })
+    test.eq(table.concat(values, " "), "k-12345678-more k-12345678")
+    test.eq(reporting.environment().PATH, os.getenv("PATH"))
+end
+
+-- The library's fields that hold a secret, read from its source, are withheld by name.
+function M.everySecretOfTheLibraryIsWithheld(): nil
+    local withheld: {[string]: boolean} = {}
+    for _, name in ipairs(reporting.CREDENTIALS) do
+        withheld[name] = true
+    end
+    local found = 0
+    for _, folder in ipairs({"src/io", "src/nupp/io"}) do
+        for _, path in ipairs(fs.listFiles(folder)) do
+            for name in ((fs.readFile(path) or "") as string):gmatch("\n%s+@?[%w ]-([%w_]+)%??: string") do
+                local lower = name:lower()
+                if lower:find("password") or lower:find("privatekey") or lower:find("credentials") then
+                    found = found + 1
+                    test(withheld[lower], path .. " has `" .. name .. "`")
+                end
+            end
+        end
+    end
+    test(found >= 5, "the library has such fields")
+end
+
+-- However the text is cut up, no secret is in what comes out, and the rest is as it was.
+function M.aSecretCutInTwoIsHidden(): nil
+    local values = {"k-12345678-more", "k-12345678"}
+    local text = "a k-12345678 b k-12345678-more k-1234567 end k-12345678"
+    for size = 1, #text do
+        local hider = reporting.hiding(values)
+        local out: {string} = {}
+        for at = 1, #text, size do
+            out[#out + 1] = hider:feed(text:sub(at, at + size - 1), false)
+        end
+        out[#out + 1] = hider:feed("", true)
+        test.eq(table.concat(out), "a [withheld] b [withheld] k-1234567 end [withheld]", "in pieces of " .. tostring(size))
+    end
+end
+
+function M.noRequestRaisesTheLevel(): nil
+    local agent, person = {startedBy = "agent"}, {startedBy = "person"}
+    test.eq(disclosure.level(agent, {}), "values")
+    test.eq(disclosure.level(person, {}), "structure")
+    test.eq(disclosure.level(person, {asked = "values"}), "values")
+    test.eq(disclosure.level(agent, {asked = "structure"}), "structure")
+    test.eq(disclosure.level(agent, {asked = "values", manifest = "structure"}), "structure")
+    test.eq(disclosure.level(person, {manifest = "values"}), "structure", "a manifest only lowers it")
+    test.eq(disclosure.policy(".", "everything"), nil)
+end
+
+return M

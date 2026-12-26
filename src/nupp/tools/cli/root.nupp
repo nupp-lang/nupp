@@ -57,6 +57,8 @@ function Root.subcommands(): {cliModule.CommandType}
         require("nupp.tools.cli.doc").commandType,
         require("nupp.tools.cli.fixpoint").commandType,
         require("nupp.tools.cli.run").commandType,
+        require("nupp.tools.cli.debug").commandType,
+        require("nupp.tools.cli.mcp").commandType,
         require("nupp.tools.cli.importc").commandType,
         require("nupp.tools.cli.migrate").commandType,
         require("nupp.tools.cli.exportc").commandType,

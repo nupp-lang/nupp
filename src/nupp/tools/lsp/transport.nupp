@@ -15,21 +15,12 @@ the one thing that does end it, because the only way to skip one is to read it.
 ]]
 module nupp.tools.lsp.transport
 
-local json = require("serde.json")
+local jsonrpc = require("nupp.tools.jsonrpc")
 
 --- The largest body a frame may declare, in bytes. A document the editor opens
 --- travels in a frame, so this is also the largest file the server will take,
 --- and it is far above any source file while still something a process can hold.
 export const MAX_FRAME = 64 * 1024 * 1024
-
---- A frame that could not be taken as a message, and the protocol error that
---- answers it: -32700 for a body that is not JSON, -32600 for JSON that is not a
---- request or notification.
-export type Malformed = {
-    malformed: boolean,
-    code: integer,
-    message: string
-}
 
 --- A direction of the framing, and what it has learned from what it read.
 export type Transport = {
@@ -55,12 +46,8 @@ export type Transport = {
 export function new(): Transport
     local buffered = ""
     local queued: {any} = {}
-    local cancelled: {[any]: boolean} = {}
+    local cancelled = jsonrpc.Cancellations()
     local versions: {[string]: integer} = {}
-
-    local function malformed(code: integer, message: string): Malformed
-        return {malformed = true, code = code, message = message}
-    end
 
     -- One frame off the front of the buffer: nil while none is complete, the decoded
     -- message, or a Malformed standing in for a frame that was consumed without being
@@ -76,7 +63,7 @@ export function new(): Transport
         local bodyAt = headerEnd + 4
         if not digits then
             buffered = buffered:sub(bodyAt)
-            return malformed(-32700, "frame has no Content-Length")
+            return jsonrpc.malformed(jsonrpc.PARSE_ERROR, "frame has no Content-Length")
         end
         local length = tonumber(digits)
         if #digits > 12 or not length or length > MAX_FRAME then
@@ -87,15 +74,8 @@ export function new(): Transport
         end
         local body = buffered:sub(bodyAt, bodyAt + length - 1)
         buffered = buffered:sub(bodyAt + length)
-        local message, invalid = json.decodevalue(body, json.NULL)
-        if invalid ~= nil then
-            return malformed(-32700, "frame body is not JSON")
-        end
-        if type(message) ~= "table" or (message.method == nil and message.id == nil) then
-            return malformed(-32600, "frame body is not a request or notification")
-        end
 
-        return message
+        return jsonrpc.decode(body, "frame body")
     end
 
     -- The bookkeeping that has to happen as a message is read. Each field is checked
@@ -104,8 +84,8 @@ export function new(): Transport
     local function note(message: any): nil
         local params = message.params
         if message.method == "$/cancelRequest" then
-            if type(params) == "table" and params.id ~= nil and params.id ~= json.NULL then
-                cancelled[params.id] = true
+            if type(params) == "table" then
+                cancelled:cancel(params.id)
             end
             return
         end
@@ -145,13 +125,13 @@ export function new(): Transport
             return #queued > 0
         end,
         cancel = function(id: any): nil
-            cancelled[id] = true
+            cancelled:cancel(id)
         end,
         isCancelled = function(id: any): boolean
-            return cancelled[id] == true
+            return cancelled:isCancelled(id)
         end,
         clearCancelled = function(id: any): nil
-            cancelled[id] = nil
+            cancelled:clear(id)
         end,
         documentVersion = function(uri: string): integer?
             return versions[uri]

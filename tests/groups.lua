@@ -191,7 +191,7 @@ docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest
 cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest builderstest scalarpassestest stencilstest stitchtest firstcalltest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
-framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
+framerootstest frozenregiontest objectadmissiontest allocationsitestest fallbackreporttest placementtest typedargumentstest typedownerstest typedrecordstest typedsectionstest unwindtest debugrowstest debugreporttest debugrunstest debugservertest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -223,7 +223,7 @@ serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
 clitest duplicateclitest coveragereporttest coveragetest clidoctest
 diagnosticgoldentest doctest examplestest explaintest
 referencetest fmtclitest fmtcorpustest inlinepathtest fmttreetest
-associatedtoolingtest lspclitest lsptest sharedservertest sharedstatetest repositoryscriptstest
+debugprogramtest associatedtoolingtest lspclitest lsptest sharedservertest sharedstatetest repositoryscriptstest
 runnertest testtimingstest buildprogresstest buildtest
 ]]
 ):gmatch("%S+") do

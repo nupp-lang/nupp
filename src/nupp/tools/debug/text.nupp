@@ -1,0 +1,85 @@
+--[[Lays an answer out for a reader rather than a program.]]
+module nupp.tools.debug.text
+
+local view = require("nupp.tools.debug.view")
+
+local function failure(item: any, into: {string}): nil
+    if item.problem ~= nil then
+        into[#into + 1] = "  " .. item.at .. ": " .. item.problem
+        return
+    end
+    into[#into + 1] = "  " .. item.at .. ": " .. view.line(item.error)
+    for _, frame in ipairs(item.frames) do
+        into[#into + 1] = "    #" .. tostring(frame.frame) .. " " .. frame["function"] .. (
+            frame.at ~= nil and " at " .. frame.at or ""
+        )
+    end
+    if item.framesLeft ~= nil then
+        into[#into + 1] = "    ... " .. tostring(item.framesLeft) .. " more"
+    end
+end
+
+local function runLines(reply: any, into: {string}): nil
+    local what = reply.test ~= nil and "test " .. reply.test or tostring(reply.program)
+    local ended = reply.exitCode ~= nil and reply.status ~= "passed" and " (exit status " .. tostring(
+        reply.exitCode
+    ) .. ")" or ""
+    local lasted = reply.durationMs ~= nil and " in " .. tostring(reply.durationMs) .. " ms" or ""
+    into[#into + 1] = reply.run .. ": " .. what .. " " .. reply.status .. ended .. lasted
+    for _, item in ipairs(reply.failures) do
+        failure(item, into)
+    end
+    if reply.output ~= nil and reply.output ~= "" then
+        into[#into + 1] = "output, from " .. reply.outputFile .. ":"
+        for line in (reply.output:gsub("\n$", "") .. "\n"):gmatch("([^\n]*)\n") do
+            into[#into + 1] = "  " .. line
+        end
+    end
+end
+
+local function stackLines(reply: any, into: {string}): nil
+    into[#into + 1] = reply.at .. ": " .. view.line(reply.error)
+    for _, frame in ipairs(reply.frames) do
+        into[#into + 1] = "#" .. tostring(frame.frame) .. " " .. frame["function"] .. (
+            frame.at ~= nil and " at " .. frame.at or ""
+        )
+        for _, source in ipairs(frame.source or {}) do
+            into[#into + 1] = (source.here and "  > " or "    ") .. tostring(source.line) .. "  " .. source.text
+        end
+        if frame.note ~= nil then
+            into[#into + 1] = "    " .. frame.note
+        end
+        for _, variable in ipairs(frame.variables) do
+            view.lines(variable.name, variable.value, "    ", into)
+        end
+        if frame.variablesLeft ~= nil then
+            into[#into + 1] = "    ... " .. tostring(frame.variablesLeft) .. " more variables"
+        end
+        if frame.framesSkipped ~= nil then
+            into[#into + 1] = "... " .. tostring(frame.framesSkipped) .. " frames the report left out"
+        end
+    end
+    if reply.framesLeft ~= nil then
+        into[#into + 1] = "... " .. tostring(reply.framesLeft) .. " more frames"
+    end
+end
+
+--- `reply` as text. A refusal is its message.
+export function render(reply: any): string
+    if not reply.ok then
+        return reply.error.message
+    end
+    local lines: {string} = {}
+    if reply.failures ~= nil then
+        runLines(reply, lines)
+    elseif reply.frames ~= nil then
+        stackLines(reply, lines)
+    else
+        view.lines(reply.path, reply.value, "", lines)
+    end
+    if reply.disclosure == "structure" then
+        lines[#lines + 1] = "(values aren't shown at the structure level)"
+    end
+
+    return table.concat(lines, "\n")
+end

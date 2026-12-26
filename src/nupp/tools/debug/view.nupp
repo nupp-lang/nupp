@@ -1,0 +1,327 @@
+--[[
+Turns a failure's report into what an answer shows: values with their types, one or two
+levels of what they hold, and how much more there is.
+
+At the `structure` level this is where a program's values stop: a value is its type and
+its size, and the only names from the program are ones its source has.
+]]
+module nupp.tools.debug.view
+
+local paths = require("nupp.tools.debug.paths")
+local reports = require("nupp.tools.debug.report")
+
+--- How much an answer may show of a program.
+export type Level = "structure" | "values"
+
+--- A value in an answer. `value` is a number, boolean or nil as source writes it, and
+--- `text` is a string: both come from the program.
+export interface Shown
+    type: string
+    value: string?
+    text: string?
+
+    --- How long a string, a table or storage is.
+    size: integer?
+
+    --- Where a function is.
+    at: string?
+    items: {Item}?
+
+    --- How many of its entries aren't shown, and why.
+    more: More?
+
+    --- `withheld`, `unavailable` or `left out`, for a value that isn't shown.
+    missing: string?
+end
+
+--- A field, an element or a key of a table, with its value.
+export interface Item
+    key: string?
+    keyValue: Shown?
+    value: Shown
+end
+
+export interface More
+    left: integer
+
+    --- What `after` asks for the next ones, where the report has them.
+    after: integer?
+
+    --- How many the report itself left out.
+    lost: integer?
+end
+
+--- How much of a value to show.
+export type Limits = {
+    depth: integer,
+    entries: integer,
+    text: integer
+}
+
+const NAME_KEPT = 200
+
+-- `text` up to `kept` bytes, ending where a UTF-8 character does.
+local function cut(text: string, kept: integer): string
+    if #text <= kept then
+        return text
+    end
+    local last = kept
+    while last > 0 and last > kept - 4 and text:byte(last + 1) & 0xc0 == 0x80 do
+        last = last - 1
+    end
+
+    return text:sub(1, last)
+end
+
+--- `text`, a name a program chose, short enough for any answer.
+export function name(text: string): string
+    return cut(text, NAME_KEPT)
+end
+
+-- A number as source writes it, exactly.
+local function number(value: any): string
+    for digits = 14, 17 do
+        local text = ("%." .. tostring(digits) .. "g"):format(value)
+        if tonumber(text) == value then
+            return text
+        end
+    end
+
+    return tostring(value)
+end
+
+local function typeOf(value: reports.Value, object: reports.Object?): string
+    if value.kind ~= "object" then
+        return value.kind == "text" and "string" or value.kind
+    elseif object == nil then
+        return "object"
+    end
+    local kind = object.kind
+    if kind == "table" and object.name ~= nil then
+        return name(object.name as string)
+    elseif kind == "thread" then
+        return "coroutine"
+    end
+
+    return kind
+end
+
+-- The string `value` is, and how long it was, or nil when it isn't one.
+local function stringOf(report: reports.Report, value: reports.Value): (string?, integer)
+    local held, object = reports.resolve(report, value)
+    if held.kind == "text" then
+        return held.value as string, #(held.value as string)
+    elseif object ~= nil and object.kind == "string" then
+        return object.text, object.length as integer
+    end
+
+    return nil, 0
+end
+
+--- The place in source `path` and `line` name.
+export function place(path: string, line: integer): string
+    return name((path:gsub("^@", ""))) .. ":" .. tostring(line)
+end
+
+local function entryCount(object: reports.Object): integer
+    return ((object.elementCount or 0) + (object.entryCount or 0)) as integer
+end
+
+--- What `value` is, as far as `limits` go. `after` skips that many of its own entries.
+export function show(
+    report: reports.Report,
+    value: reports.Value,
+    level: Level,
+    limits: Limits,
+    after: integer?
+): Shown
+    local held, object = reports.resolve(report, value)
+    if held.kind == "withheld" or object ~= nil and object.kind == "withheld" then
+        return {type = "unknown", missing = "withheld"}
+    elseif held.kind == "unavailable" then
+        return {type = "unknown", missing = "unavailable"}
+    elseif held.kind == "object" and object == nil then
+        return {type = "unknown", missing = "left out"}
+    end
+    local shown: Shown = {type = typeOf(held, object)}
+    local values = level == "values"
+    local text, size = stringOf(report, held)
+    if text ~= nil then
+        if values then
+            shown.text = cut(text as string, limits.text)
+        end
+        if not values or #(shown.text as string) < size then
+            shown.size = size
+        end
+
+        return shown
+    elseif object == nil then
+        if values then
+            shown.value = held.kind == "number" and number(held.value) or tostring(held.value)
+        end
+
+        return shown
+    elseif object.kind == "function" then
+        shown.at = place(object.path as string, object.line as integer)
+        if object.name ~= "" then
+            shown.type = "function " .. name(object.name as string)
+        end
+
+        return shown
+    elseif object.kind == "storage" then
+        shown.size = object.length
+
+        return shown
+    elseif object.kind ~= "table" then
+        return shown
+    end
+    shown.size = entryCount(object)
+    if limits.depth <= 0 then
+        return shown
+    end
+    -- Below here a table's entries count from 0, its elements first.
+    local elements, entries = object.elements as {reports.Value}, object.entries as {reports.Entry}
+    local skipped = after or 0
+    local kept: integer = #elements + #entries
+    local last: integer = math.min(kept, skipped + limits.entries)
+    local inner: Limits = {depth = limits.depth - 1, entries = limits.entries, text = limits.text}
+    local items: {Item} = {}
+    for index = skipped + 1, last do
+        if index <= #elements then
+            items[#items + 1] = {
+                key = values and "[" .. tostring(index) .. "]" or nil,
+                value = show(report, elements[index], level, inner)
+            }
+        else
+            local entry = entries[index - #elements]
+            local item: Item = {value = show(report, entry.value, level, inner)}
+            local key, keySize = stringOf(report, entry.key)
+            -- A field's name is in the source; a map's key is data.
+            if key ~= nil and #(key as string) == keySize and (values or object.name ~= nil) then
+                item.key = name(key as string)
+            elseif values then
+                item.keyValue = show(report, entry.key, level, {depth = 0, entries = 0, text = limits.text})
+            end
+            items[#items + 1] = item
+        end
+    end
+    -- At `structure` an unnamed table's entries would say only how its keys fall.
+    if #items > 0 and (values or object.name ~= nil) then
+        shown.items = items
+    end
+    local left = shown.size - last
+    if left > 0 then
+        shown.more = {left = left, after = last < kept and last or nil, lost = shown.size > kept and shown.size - kept or nil}
+    end
+
+    return shown
+end
+
+local function sameKey(report: reports.Report, key: reports.Value, step: paths.Step): boolean
+    if step.key ~= nil then
+        local text, size = stringOf(report, key)
+
+        return text == step.key and size == #(step.key as string)
+    end
+    local held = reports.resolve(report, key)
+
+    return (held.kind == "integer" or held.kind == "number") and held.value == step.index
+end
+
+-- The value one step from `value`, or nil and why there is none.
+local function follow(report: reports.Report, value: reports.Value, step: paths.Step): (reports.Value?, string?)
+    local held, object = reports.resolve(report, value)
+    if held.kind == "withheld" or object ~= nil and object.kind == "withheld" then
+        return nil, "is withheld"
+    elseif held.kind == "unavailable" then
+        return nil, "isn't available here"
+    elseif held.kind == "object" and object == nil then
+        return nil, "was left out of the report"
+    elseif object == nil or object.kind ~= "table" then
+        return nil, "is a " .. typeOf(held, object) .. " and holds nothing"
+    end
+    local elements, entries = object.elements as {reports.Value}, object.entries as {reports.Entry}
+    if step.index ~= nil and elements[step.index as integer] ~= nil then
+        return elements[step.index as integer], nil
+    end
+    for _, entry in ipairs(entries) do
+        if sameKey(report, entry.key, step) then
+            return entry.value, nil
+        end
+    end
+    if #elements + #entries < entryCount(object) then
+        return nil, "has no such key among the " .. tostring(#elements + #entries) .. " of its " .. tostring(
+            entryCount(object)
+        ) .. " entries the report kept"
+    end
+
+    return nil, "has no such key"
+end
+
+--- The variable `wanted` in `frame`: the last one declared by that name that holds
+--- something, which is the one the frame's position sees.
+export function variable(frame: reports.Frame, wanted: string): reports.Variable?
+    local found: reports.Variable? = nil
+    for _, candidate in ipairs(frame.variables) do
+        if candidate.name == wanted and (found == nil or candidate.value.kind ~= "unavailable") then
+            found = candidate
+        end
+    end
+
+    return found
+end
+
+--- What `steps` lead to from `start`, or nil and what stops them, naming the first part
+--- of the path that isn't there.
+export function reach(
+    report: reports.Report,
+    start: reports.Value,
+    named: string,
+    steps: {paths.Step}
+): (reports.Value?, string?)
+    local value, path = start, named
+    for _, step in ipairs(steps) do
+        local nextPath = step.key ~= nil and paths.field(path, step.key as string)
+            or paths.element(path, number(step.index))
+        local found, problem = follow(report, value, step)
+        if found == nil then
+            return nil, "no " .. name(nextPath) .. ": " .. name(path) .. " " .. (problem as string)
+        end
+        value = found as reports.Value
+        path = nextPath
+    end
+
+    return value, nil
+end
+
+--- One line that says what `shown` is, for a reader who isn't a program.
+export function line(shown: Shown): string
+    if shown.missing ~= nil then
+        return "<" .. (shown.missing as string) .. ">"
+    elseif shown.value ~= nil then
+        return shown.type .. " = " .. (shown.value as string)
+    elseif shown.text ~= nil then
+        local rest = shown.size ~= nil and " (" .. tostring(shown.size) .. " bytes in all)" or ""
+
+        return shown.type .. " = " .. ("%q"):format(shown.text):gsub("\\\n", "\\n") .. rest
+    elseif shown.at ~= nil then
+        return shown.type .. " at " .. (shown.at as string)
+    end
+
+    return shown.type .. (shown.size ~= nil and " of " .. tostring(shown.size) or "")
+end
+
+--- `shown` under the name `label`, a line for each thing in it.
+export function lines(label: string, shown: Shown, indent: string, into: {string}): nil
+    into[#into + 1] = indent .. label .. ": " .. line(shown)
+    for _, item in ipairs(shown.items or {}) do
+        local key = item.key or item.keyValue ~= nil and "[" .. line(item.keyValue as Shown) .. "]" or "-"
+        lines(key as string, item.value, indent .. "  ", into)
+    end
+    if shown.more ~= nil then
+        local more = shown.more as More
+        into[#into + 1] = indent .. "  ... " .. tostring(more.left) .. " more" .. (
+            more.after ~= nil and " (--after " .. tostring(more.after) .. ")" or ", which the report left out"
+        )
+    end
+end

@@ -1,0 +1,168 @@
+-- Reading a failure's report and showing what is in it (nupp.tools.debug.report, view
+-- and paths), over reports written by hand.
+local test = require("assert")
+local written = require("tests.helpers.failurereports")
+
+local loader: any = require
+local paths: any = loader("nupp.tools.debug.paths")
+local reports: any = loader("nupp.tools.debug.report")
+local view: any = loader("nupp.tools.debug.view")
+
+local M = {}
+
+const LIMITS = {depth = 2, entries = 64, text = 4096}
+
+local function read(): any
+    local report, problem = reports.decode(written.sample())
+    test(report ~= nil, problem)
+
+    return report
+end
+
+-- What `path` shows in the innermost frame, or nil and what is wrong.
+local function at(report: any, path: string, limits: any?, after: integer?, level: string?): (any, any)
+    local name, steps, problem = paths.parse(path)
+    if name == nil then
+        return nil, problem
+    end
+    local variable = view.variable(report.frames[1], name)
+    local value, stopped = view.reach(report, variable.value, name, steps)
+    if value == nil then
+        return nil, stopped
+    end
+
+    return view.show(report, value, level or "values", limits or LIMITS, after), nil
+end
+
+function M.readsFramesVariablesAndObjects(): nil
+    local report = read()
+    test.eq(#report.frames, 2)
+    test.eq(report.frames[1].name, "score")
+    test.eq(report.frames[1].path, "score.nupp")
+    test.eq(report.frames[1].line, 3)
+    test.eq(report.frames[2].variables[1].value.value, -4)
+    test.eq(view.show(report, report.error, "values", LIMITS).text, "score is negative")
+end
+
+function M.everyNumberComesBackAsItWas(): nil
+    local cases: {{number, integer}} = {
+        {1.5, 0x3ff8000000000000},
+        {-0.1, 0xbfb999999999999a},
+        {5e-324, 1},
+        {1e308, 0x7fe1ccf385ebc8a0}
+    }
+    for _, case in ipairs(cases) do
+        local report = reports.decode(written.report({state = 5, word = case[2]}, 0, {}))
+        test.eq(report.error.value, case[1])
+        test.eq(tonumber(view.show(report, report.error, "values", LIMITS).value), case[1])
+    end
+    for _, value in ipairs({0, 1, -1, 140737488355327, -140737488355328}) do
+        local report = reports.decode(written.report(written.integer_(value as integer), 0, {}))
+        test.eq(report.error.value, value)
+    end
+end
+
+function M.aPathGoesThroughFieldsIndexesAndKeys(): nil
+    local report = read()
+    test.eq(at(report, "state.score").value, "-4")
+    test.eq(at(report, "state.items[3]").value, "30")
+    test.eq(at(report, "state.names[\"high score\"]").text, "score is negative")
+    test.eq(at(report, "state.names['high score']").text, "score is negative")
+    test.eq(at(report, "state.names[-7]").value, "nil")
+    test.eq(at(report, "label").text, "fixed")
+end
+
+function M.aPathSaysTheFirstPartThatIsNotThere(): nil
+    local report = read()
+    local _, missing = at(report, "state.scores.left")
+    test.eq(missing, "no state.scores: state has no such key")
+    local _, scalar = at(report, "state.score.left")
+    test.eq(scalar, "no state.score.left: state.score is a integer and holds nothing")
+    local _, cut = at(report, "state.items[65]")
+    test.contains(cut, "among the 64 of its 1000000 entries the report kept")
+    local _, secret = at(report, "state.password.length")
+    test.contains(secret, "state.password is withheld")
+    for _, bad in ipairs({"", "1", "state.", "state[", "state[x]", "state[\"a]", "state score"}) do
+        test(paths.parse(bad) == nil, "`" .. bad .. "` is no path")
+    end
+end
+
+function M.whatIsMissingSaysWhy(): nil
+    local report = read()
+    test.eq(at(report, "gone").missing, "unavailable")
+    test.eq(at(report, "state.password").missing, "withheld")
+    test.eq(at(report, "state.lost").missing, "left out")
+end
+
+function M.aCollectionIsShownAPageAtATime(): nil
+    local report = read()
+    local page = {depth = 1, entries = 4, text = 64}
+    local first = at(report, "state.items", page)
+    test.eq(#first.items, 4)
+    test.eq(first.items[4].key, "[4]")
+    test.eq(first.more.after, 4)
+    test.eq(first.more.left, 999996)
+    local last = at(report, "state.items", page, 60)
+    test.eq(last.items[1].key, "[61]")
+    test.eq(last.more.after, nil, "the report has no more to ask for")
+    test.eq(last.more.lost, 999936)
+end
+
+-- An object that holds itself is shown as deep as was asked, and no deeper.
+function M.aCycleEnds(): nil
+    local shown = at(read(), "state.names", {depth = 3, entries = 8, text = 64})
+    for _ = 1, 3 do
+        shown = shown.items[3].value
+    end
+    test.eq(shown.items, nil)
+    test.eq(shown.size, 3)
+end
+
+function M.structureShowsNoValue(): nil
+    local report = read()
+    local shown = at(report, "state", LIMITS, nil, "structure")
+    test.eq(shown.type, "State")
+    test.eq(shown.items[1].key, "score", "a class's fields are in its source")
+    test.eq(shown.items[1].value.type, "integer")
+    test.eq(shown.items[1].value.value, nil)
+    test.eq(shown.items[3].value.items, nil, "a map's keys are data")
+    local encoded = loader("nupp.tools.cli.report").encode(shown)
+    test(not encoded:find("high score", 1, true) and not encoded:find("-4", 1, true), encoded)
+end
+
+function M.aDamagedReportIsRefused(): nil
+    local whole = written.sample()
+    for size = 0, #whole - 1, 8 do
+        local report, problem = reports.decode(whole:sub(1, size))
+        test(report == nil and type(problem) == "string", "a report cut to " .. tostring(size))
+    end
+    -- A small generator, so a failure repeats.
+    local seed: integer = 20261226
+    local function pick(limit: integer): integer
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff
+
+        return (seed >> 8) % limit
+    end
+
+    for _ = 1, 1000 do
+        local bytes = whole
+        for _ = 0, pick(4) do
+            local place = pick(#bytes)
+            bytes = bytes:sub(1, place) .. string.char(pick(256)) .. bytes:sub(place + 2)
+        end
+        local ok, report, problem = pcall(reports.decode, bytes)
+        test(ok, report)
+        test(report ~= nil or type(problem) == "string")
+        -- One that reads is shown without an error too, whatever it says.
+        if report ~= nil then
+            view.show(report, report.error, "values", LIMITS)
+            for _, frame in ipairs(report.frames) do
+                for _, variable in ipairs(frame.variables) do
+                    view.show(report, variable.value, "values", LIMITS)
+                end
+            end
+        end
+    end
+end
+
+return M

@@ -46,4 +46,11 @@ void *nuppreportbegin (uint64_t value, uint64_t digest);
 /** Writes the buffer's first `size` bytes as a report, or none for 0. */
 int64_t nuppreportend (uint64_t size);
 
+/**
+ * The environment variable at `index`, from 0, as "NAME=value", or NULL past
+ * the last: what a report must not show the value of. Valid until the next
+ * call, which only the thread that starts a program makes.
+ */
+const char *nuppreportvariable (uint64_t index);
+
 #endif

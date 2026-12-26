@@ -1,0 +1,107 @@
+--[[
+Has a command's own process report its failures: `nupp run --debug`, and the processes
+`nupp test --debug` runs the tests in.
+
+A launcher that already made a run names it in the environment, and the process reports
+there. Otherwise a person typed the command, and the run is made and ended here.
+]]
+module nupp.tools.debug.session
+
+local fs = require("nupp.compiler.fs")
+local launch = require("nupp.tools.debug.launch")
+local reporting = require("nupp.tools.debug.reporting")
+local runs = require("nupp.tools.debug.runs")
+
+-- The run the environment names.
+local function given(): string?
+    local folder = os.getenv(reporting.RUN_VARIABLE)
+
+    return folder ~= nil and folder ~= "" and folder or nil
+end
+
+--- One command's reporting.
+export record Session
+    folder: string
+
+    --- The run this made, or nil when a launcher made it and ends it.
+    store: runs.Store?
+    run: runs.Run?
+
+    --- What tells a process this command starts to report here.
+    function environment(self): {[string]: string}
+        return {[reporting.RUN_VARIABLE] = self.folder}
+    end
+
+    --- Saves that the command ended with status `code`, says how to look at what it
+    --- saved, and answers `code`.
+    function finish(self, code: integer): integer
+        if self.run == nil then
+            return code
+        end
+        local run, store = self.run as runs.Run, self.store as runs.Store
+        run.exitCode = code
+        run.endedAt = store.now()
+        launch.conclude(store, run)
+        local count = #store:reports(run.name)
+        if count > 0 then
+            io.stderr:write(
+                ("nupp: saved %d failure%s as %s. See the first with: nupp debug state %s@1 --disclose=values\n"):format(
+                    count,
+                    count == 1 and "" or "s",
+                    run.name,
+                    run.name
+                )
+            )
+        end
+
+        return code
+    end
+end
+
+--- Starts reporting what this command runs, or only makes the run when `elsewhere` says
+--- other processes do the running.
+export function begin(root: string, subject: launch.Subject, elsewhere: boolean?): (Session?, string?)
+    local folder = given()
+    local session: Session? = nil
+    if folder ~= nil then
+        session = Session(folder = folder as string)
+    else
+        local store, problem = runs.user(root)
+        if store == nil then
+            return nil, problem
+        end
+        local run, createProblem = store:create({
+            version = 1,
+            name = "",
+            program = subject.program,
+            args = subject.args,
+            test = subject.test,
+            startedBy = "person",
+            startedAt = 0.0,
+            process = fs.processId() as integer?,
+            root = store.root
+        })
+        if run == nil then
+            return nil, createProblem
+        end
+        session = Session(folder = store:folderOf(run.name), store = store, run = run)
+    end
+    if not elsewhere then
+        local problem = reporting.start(fs.join((session as Session).folder, reporting.REPORTS))
+        if problem ~= nil then
+            return nil, problem
+        end
+    end
+
+    return session, nil
+end
+
+--- Starts reporting to the run a launcher named, if one did. Answers what is wrong.
+export function follow(): string?
+    local folder = given()
+    if folder == nil then
+        return nil
+    end
+
+    return reporting.start(fs.join(folder as string, reporting.REPORTS))
+end

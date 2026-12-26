@@ -192,6 +192,10 @@ export type Config = {
     include: {string}?,
     fmt: {methodParens: boolean?}?,
     lints: {[string]: string}?,
+
+    --- `disclose = "structure"` keeps a program's values out of every answer
+    --- `nupp debug` and `nupp mcp` give about it.
+    debug: {disclose: ("structure" | "values")?}?,
     dependencies: {[string]: Dependency}?,
     libraries: {[string]: Library}?,
     generators: {[string]: Generator}?,
@@ -398,6 +402,7 @@ local CONFIG_KEYS = {
     "include",
     "fmt",
     "lints",
+    "debug",
     "dependencies",
     "libraries",
     "generators",
@@ -448,6 +453,7 @@ for _, key in ipairs(TARGET_KEYS) do
 end
 
 local TEST_KEYS = {"argv", "build", "env"}
+local DEBUG_KEYS = {"disclose"}
 local SELF_HOST_KEYS = {"target", "bootstrap", "binary"}
 
 -- A dependency's keys are its provider's, and the providers have almost nothing in
@@ -1074,6 +1080,20 @@ local function validateManifest(config: Config, filename: string): boolean?, str
             if not check.lintFor(key) and not check.lintCategories[key] then
                 return nil, ("lints.%s names no lint or category; " .. "see `nupp lints`"):format(key)
             end
+        end
+    end
+
+    if config.debug ~= nil then
+        if type(config.debug) ~= "table" then
+            return nil, "debug must be a table"
+        end
+        valid, err = validateKeys(config.debug, DEBUG_KEYS, "debug")
+        if not valid then
+            return nil, err
+        end
+        local disclose = config.debug.disclose
+        if disclose ~= nil and disclose ~= "structure" and disclose ~= "values" then
+            return nil, "debug.disclose must be structure or values"
         end
     end
 

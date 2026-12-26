@@ -1,0 +1,91 @@
+--[[
+Names a value the way source does: a variable, then its fields, indexes and keys, as in
+`state.players[3]["high score"]`.
+]]
+module nupp.tools.debug.paths
+
+--- One step of a path: a field or string key, or a number's key.
+export type Step = {
+    key: string?,
+    index: number?
+}
+
+const ESCAPES: {[string]: string} = {
+    n = "\n",
+    t = "\t",
+    r = "\r",
+    ["0"] = "\0",
+    ["\\"] = "\\",
+    ["\""] = "\"",
+    ["'"] = "'"
+}
+
+-- The string in quotes at `at`, and where what follows it starts.
+local function quoted(text: string, at: integer): (string?, integer)
+    local quote = text:sub(at, at)
+    local parts: {string} = {}
+    local index = at + 1
+    while index <= #text do
+        local letter = text:sub(index, index)
+        if letter == quote then
+            return table.concat(parts), index + 1
+        elseif letter == "\\" then
+            local escaped = text:sub(index + 1, index + 1)
+            parts[#parts + 1] = ESCAPES[escaped] or escaped
+            index = index + 2
+        else
+            parts[#parts + 1] = letter
+            index = index + 1
+        end
+    end
+
+    return nil, at
+end
+
+--- The variable `text` starts at and the steps from it, or nil and what is wrong.
+export function parse(text: string): (string?, {Step}, string?)
+    local steps: {Step} = {}
+    local name = text:match("^[%a_][%w_]*")
+    if name == nil then
+        return nil, steps, "a path starts with a variable's name"
+    end
+    local at: integer = #name + 1
+    while at <= #text do
+        local field = text:match("^%.([%a_][%w_]*)", at)
+        local number = text:match("^%[(%-?[%d.]+)%]", at)
+        local quote = text:match("^%[([\"'])", at)
+        if field ~= nil then
+            steps[#steps + 1] = {key = field}
+            at = at + #field + 1
+        elseif number ~= nil and tonumber(number) ~= nil then
+            steps[#steps + 1] = {index = tonumber(number)}
+            at = at + #number + 2
+        elseif quote ~= nil then
+            local key, after = quoted(text, at + 1)
+            if key == nil or text:sub(after, after) ~= "]" then
+                return nil, steps, "the key at byte " .. tostring(at) .. " isn't closed"
+            end
+            steps[#steps + 1] = {key = key}
+            at = after + 1
+        else
+            return nil, steps, "expected .field or [key] at byte " .. tostring(at)
+        end
+    end
+
+    return name, steps, nil
+end
+
+--- `path` with the field or string key `key` after it.
+export function field(path: string, key: string): string
+    if key:find("^[%a_][%w_]*$") then
+        return path .. "." .. key
+    end
+    local safe = key:gsub("[\\\"]", "\\%0"):gsub("\n", "\\n"):gsub("\r", "\\r"):gsub("%z", "\\0")
+
+    return path .. "[\"" .. safe .. "\"]"
+end
+
+--- `path` with the number's key `index` after it.
+export function element(path: string, index: string): string
+    return path .. "[" .. index .. "]"
+end

@@ -1,0 +1,358 @@
+--[[
+Reads a failure's report from its file alone.
+
+`nupp.runtime.core.failurereport` writes one as records of words, which this takes
+apart into the frames of the failing thread, their variables, and the objects those
+reach. The file may be cut short or altered, so every length is checked against what
+is left, and a report that doesn't hold is refused with what is wrong.
+]]
+module nupp.tools.debug.report
+
+--- What a variable, a field or an element has. `object` names something in the
+--- report's `objects` by its number, and `text` is a constant string.
+export type Value = {
+    kind: "nil" | "boolean" | "integer" | "number" | "object" | "text" | "withheld" | "unavailable",
+    value: any,
+    object: integer?
+}
+
+export type Entry = {
+    key: Value,
+    value: Value
+}
+
+--- Something a value names. `lost` is one the report had no room for.
+export type Object = {
+    kind: "string" | "table" | "function" | "cell" | "integer" | "storage" | "thread" | "other" | "withheld",
+    --- A string's bytes as far as they are kept, and how many there were.
+    text: string?,
+    length: integer?,
+
+    --- A table's class, its first elements and other entries, and how many of each
+    --- there were.
+    name: string?,
+    elements: {Value}?,
+    elementCount: integer?,
+    entries: {Entry}?,
+    entryCount: integer?,
+
+    --- Where a function is declared, beside its name.
+    path: string?,
+    line: integer?,
+
+    --- What a cell or a wide integer holds.
+    value: Value?,
+
+    --- Native storage's element kind, by nupp.runtime.core.corestorage's number.
+    element: integer?
+}
+
+export type Variable = {
+    name: string,
+    type: string,
+    kind: "local" | "parameter" | "capture",
+    value: Value
+}
+
+export type Frame = {
+    name: string,
+    path: string,
+    line: integer,
+    column: integer,
+
+    --- The coroutine it runs on, counted from the failing one, 0.
+    thread: integer,
+
+    --- Whether nothing says where the frame was, whether it runs an `xpcall`'s
+    --- message handler, and whether its code names no variables.
+    unplaced: boolean,
+    handler: boolean,
+    bare: boolean,
+    variables: {Variable},
+
+    --- How many frames are left out just past this one.
+    gap: integer
+}
+
+export type Report = {
+    error: Value,
+    frames: {Frame},
+
+    --- How many frames the thread had, and how many objects were left out.
+    frameCount: integer,
+    objectsLeft: integer,
+    objects: {[integer]: Object}
+}
+
+const WORD: integer = 8
+const MAGIC = "NUPPFAIL"
+const FORMAT: integer = 1
+const FRAME: integer = 1
+const VARIABLE: integer = 2
+const GAP: integer = 3
+const OBJECT: integer = 4
+const STATE_VALUE: integer = 1
+const STATE_WITHHELD: integer = 2
+const STATE_UNAVAILABLE: integer = 3
+const STATE_INTEGER: integer = 4
+const STATE_FLOAT: integer = 5
+const STATE_TEXT: integer = 6
+const UNPLACED: integer = 1
+const HANDLER: integer = 2
+const BARE: integer = 4
+const LINE_MASK: integer = 0xffffffff
+const COLUMN_SHIFT: integer = 32
+const COLUMN_MASK: integer = 0xffffff
+-- The high sixteen bits of a value word, by what it is (nupp.runtime.vm.values), and
+-- the low ones it carries.
+const TAG_SHIFT: integer = 48
+const TAG_MASK: integer = 0xffff
+const NIL = 0x7ff9
+const FALSE = 0x7ffa
+const TRUE = 0x7ffb
+const FUNCTION = 0x7ffc
+const REFERENCE = 0x7ffd
+const IMMEDIATE = 0x7fff
+const PAYLOAD: integer = 0xffffffffffff
+const PAYLOAD_SIGN: integer = 0x800000000000
+const VARIABLE_KINDS: {[integer]: "local" | "parameter" | "capture"} = {
+    [1] = "local",
+    [2] = "parameter",
+    [3] = "capture"
+}
+
+-- The number binary64 `bits` stand for.
+local function floatOf(bits: integer): number
+    local exponent = bits >> 52 & 0x7ff
+    local mantissa = bits & 0xfffffffffffff
+    local sign = bits >> 63 & 1 == 1 and -1.0 or 1.0
+    if exponent == 0x7ff then
+        return mantissa == 0 and sign / 0.0 or 0.0 / 0.0
+    elseif exponent == 0 then
+        return sign * mantissa * 2.0 ^ -1074
+    end
+
+    return sign * (1.0 + mantissa / 4503599627370496.0) * 2.0 ^ (exponent - 1023)
+end
+
+-- A place in the report's bytes and where it ends.
+local record Cursor
+    bytes: string
+    at: integer
+    last: integer
+
+    function word(self): integer
+        if self.at + WORD - 1 > self.last then
+            error("it ends inside a record", 0)
+        end
+        local value: integer = 0
+        for index = WORD - 1, 0, -1 do
+            value = value << 8 | self.bytes:byte(self.at + index)
+        end
+        self.at = (self.at + WORD) as integer
+
+        return value
+    end
+
+    -- A count of things of at least `bytes` each.
+    function count(self, bytes: integer): integer
+        local value = self:word()
+        if value < 0 or value > (self.last - self.at + 1) // bytes then
+            error("it names more than it holds", 0)
+        end
+
+        return value
+    end
+
+    function text(self): string
+        local size = self:count(1)
+        local text = self.bytes:sub(self.at, self.at + size - 1)
+        local padded = (size + WORD - 1) // WORD * WORD
+        if self.at + padded - 1 > self.last then
+            error("a string runs past its record", 0)
+        end
+        self.at = (self.at + padded) as integer
+
+        return text
+    end
+
+    function value(self): Value
+        local state = self:word()
+        if state == STATE_TEXT then
+            return {kind = "text", value = self:text()}
+        end
+        local word = self:word()
+        if state == STATE_WITHHELD then
+            return {kind = "withheld"}
+        elseif state == STATE_UNAVAILABLE then
+            return {kind = "unavailable"}
+        elseif state == STATE_INTEGER then
+            return {kind = "integer", value = word}
+        elseif state == STATE_FLOAT then
+            return {kind = "number", value = floatOf(word)}
+        elseif state ~= STATE_VALUE then
+            error("a value has no kind this reader knows", 0)
+        end
+        local answer: Value = switch word >> TAG_SHIFT & TAG_MASK do
+            case NIL -> {kind = "nil"}
+            case FALSE -> {kind = "boolean", value = false}
+            case TRUE -> {kind = "boolean", value = true}
+            case FUNCTION, REFERENCE -> {kind = "object", object = word}
+            -- Its payload is signed.
+            case IMMEDIATE -> {kind = "integer", value = ((word & PAYLOAD) ~ PAYLOAD_SIGN) - PAYLOAD_SIGN}
+            else -> {kind = "number", value = floatOf(word)}
+        end
+
+        return answer
+    end
+end
+
+local function frame(c: Cursor): Frame
+    local thread, flags, position = c:word(), c:word(), c:word()
+
+    return {
+        thread = thread,
+        line = position & LINE_MASK,
+        column = position >> COLUMN_SHIFT & COLUMN_MASK,
+        unplaced = flags & UNPLACED ~= 0,
+        handler = flags & HANDLER ~= 0,
+        bare = flags & BARE ~= 0,
+        name = c:text(),
+        path = c:text(),
+        variables = {},
+        gap = 0
+    }
+end
+
+local function variable(c: Cursor): Variable
+    local kind = VARIABLE_KINDS[c:word()]
+    if kind == nil then
+        error("a variable has no kind this reader knows", 0)
+    end
+    local name, declared = c:text(), c:text()
+
+    return {kind = kind as "local" | "parameter" | "capture", name = name, type = declared, value = c:value()}
+end
+
+local function tableObject(c: Cursor): Object
+    local name = c:text()
+    local elementCount, entryCount = c:word(), c:word()
+    local elements: {Value}, entries: {Entry} = {}, {}
+    local kept, others = c:count(2 * WORD), c:word()
+    for index = 1, kept do
+        elements[index] = c:value()
+    end
+    for index = 1, others do
+        local key = c:value()
+        entries[index] = {key = key, value = c:value()}
+    end
+
+    return {
+        kind = "table",
+        name = name ~= "" and name or nil,
+        elements = elements,
+        elementCount = elementCount,
+        entries = entries,
+        entryCount = entryCount
+    }
+end
+
+local function stringObject(c: Cursor): Object
+    local length = c:word()
+
+    return {kind = "string", length = length, text = c:text()}
+end
+
+local function functionObject(c: Cursor): Object
+    local line, name = c:word(), c:text()
+
+    return {kind = "function", line = line, name = name, path = c:text()}
+end
+
+local function storageObject(c: Cursor): Object
+    local element, length = c:word(), c:word()
+
+    return {kind = "storage", element = element, length = length, text = c:text()}
+end
+
+-- An object's record past its word, by the kinds failurereport's OBJECT_ words name.
+local function object(c: Cursor): Object
+    local answer: Object = switch c:word() do
+        case 1 -> stringObject(c)
+        case 2 -> tableObject(c)
+        case 3 -> functionObject(c)
+        case 4 -> {kind = "cell", value = c:value()}
+        case 5 -> {kind = "integer", value = {kind = "integer", value = c:word()}}
+        case 6 -> storageObject(c)
+        case 7 -> {kind = "thread"}
+        case 9 -> {kind = "withheld"}
+        else -> {kind = "other"}
+    end
+
+    return answer
+end
+
+local function read(bytes: string): Report
+    if bytes:sub(1, #MAGIC) ~= MAGIC then
+        error("it doesn't start as a report does", 0)
+    end
+    local whole = Cursor(bytes = bytes, at = WORD + 1, last = #bytes)
+    if whole:word() ~= FORMAT then
+        error("a different version of Nupp wrote it", 0)
+    elseif whole:word() ~= #bytes then
+        error("it isn't as long as it says", 0)
+    end
+    local _ = whole:word()
+    local frameCount, objectsLeft = whole:word(), whole:word()
+    local report: Report = {
+        frameCount = frameCount,
+        objectsLeft = objectsLeft,
+        error = whole:value(),
+        frames = {},
+        objects = {}
+    }
+    while whole.at <= #bytes do
+        local start = whole.at
+        local tag, size = whole:word(), whole:word()
+        if size < 2 * WORD or size % WORD ~= 0 or size > #bytes - start + 1 then
+            error("a record runs past its end", 0)
+        end
+        local c = Cursor(bytes = bytes, at = whole.at, last = (start + size - 1) as integer)
+        local last = report.frames[#report.frames]
+        if tag == FRAME then
+            report.frames[#report.frames + 1] = frame(c)
+        elseif tag == VARIABLE and last ~= nil then
+            last.variables[#last.variables + 1] = variable(c)
+        elseif tag == GAP and last ~= nil then
+            last.gap = c:word()
+        elseif tag == OBJECT then
+            local id = c:word()
+            report.objects[id] = object(c)
+        end
+        whole.at = (start + size) as integer
+    end
+
+    return report
+end
+
+--- The report `bytes` hold, or nil and what is wrong with them.
+export function decode(bytes: string): (Report?, string?)
+    local ok, answer = pcall(read, bytes)
+    if not ok then
+        return nil, "the failure's report can't be read: " .. tostring(answer)
+    end
+
+    return answer as Report, nil
+end
+
+--- What `value` stands for: its object in `report`, or itself. A cell is seen
+--- through, and an object that isn't in the report is nil.
+export function resolve(report: Report, value: Value): (Value, Object?)
+    local found = value.object ~= nil and report.objects[value.object as integer] or nil
+    if found == nil or found.value == nil or found.kind ~= "integer" and found.kind ~= "cell" then
+        return value, found
+    end
+    local held = found.value as Value
+
+    return held, held.object ~= nil and report.objects[held.object as integer] or nil
+end

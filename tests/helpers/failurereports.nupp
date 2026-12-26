@@ -1,0 +1,137 @@
+--[[
+Failure reports written by hand, in the format `nupp.runtime.core.failurereport` writes,
+for the suites that read them without running a program.
+
+The states and kinds are the numbers the format has, so a reader and a writer that agree
+with each other and not with it are both caught (`debugprogramtest` runs the real one).
+]]
+module tests.helpers.failurereports
+
+const NIL = 0x7ff9 << 48
+const OBJECT = 0x7ffd << 48
+const IMMEDIATE = 0x7fff << 48
+const PAYLOAD = 0xffffffffffff
+
+--- The state and word a value is written as.
+export type Encoded = {state: integer, word: integer?, text: string?}
+
+export function word(value: integer): string
+    local bytes: {string} = {}
+    for index = 0, 7 do
+        bytes[index + 1] = string.char(value >> index * 8 & 255)
+    end
+
+    return table.concat(bytes)
+end
+
+export function text(value: string): string
+    return word(#value) .. value .. ("\0"):rep(-#value % 8)
+end
+
+export function integer_(value: integer): Encoded
+    return {state = 1, word = IMMEDIATE | value & PAYLOAD}
+end
+
+export function object(id: integer): Encoded
+    return {state = 1, word = OBJECT | id}
+end
+
+export const nothing: Encoded = {state = 1, word = NIL}
+export const withheld: Encoded = {state = 2, word = 0}
+export const unavailable: Encoded = {state = 3, word = 0}
+
+export function constant(value: string): Encoded
+    return {state = 6, text = value}
+end
+
+export function encoded(value: Encoded): string
+    return word(value.state) .. (value.text ~= nil and text(value.text as string) or word(value.word as integer))
+end
+
+local function record_(tag: integer, body: string): string
+    return word(tag) .. word(#body + 16) .. body
+end
+
+--- A frame at `path`:`line`, and its variables' records after it.
+export function frame(name: string, path: string, line: integer, variables: {{name: string, type: string, value: Encoded}}): string
+    local parts = {record_(1, word(0) .. word(0) .. word(line | 1 << 32) .. text(name) .. text(path))}
+    for _, variable in ipairs(variables) do
+        parts[#parts + 1] = record_(2, word(1) .. text(variable.name) .. text(variable.type) .. encoded(variable.value))
+    end
+
+    return table.concat(parts)
+end
+
+--- The string `value`, object `id`, of `length` bytes before it was cut.
+export function string_(id: integer, value: string, length: integer?): string
+    return record_(4, word(OBJECT | id) .. word(1) .. word(length or #value) .. text(value))
+end
+
+--- A table, object `id`: its class or "", its elements, and its other entries as keys
+--- and values by turns. `counts` says how many of each there were, when some are cut.
+export function table_(
+    id: integer,
+    class: string,
+    elements: {Encoded},
+    entries: {Encoded},
+    counts: {elements: integer, entries: integer}?
+): string
+    local parts = {
+        word(OBJECT | id),
+        word(2),
+        text(class),
+        word(counts ~= nil and counts.elements or #elements),
+        word(counts ~= nil and counts.entries or #entries // 2),
+        word(#elements),
+        word(#entries // 2)
+    }
+    for _, value in ipairs(elements) do
+        parts[#parts + 1] = encoded(value)
+    end
+    for _, value in ipairs(entries) do
+        parts[#parts + 1] = encoded(value)
+    end
+
+    return record_(4, table.concat(parts))
+end
+
+--- A whole report of `error_`, with `records` as the functions above write them.
+export function report(error_: Encoded, frames: integer, records: {string}): string
+    local body = table.concat(records)
+    -- The header has room for one value, so a constant's text is not one here.
+    local bytes = 8 * 8 + #body
+
+    return "NUPPFAIL" .. word(1) .. word(bytes) .. word(0) .. word(frames) .. word(0) .. encoded(error_) .. body
+end
+
+--- A failure in `score.nupp` with a record, an array, a map and a secret.
+export function sample(): string
+    local elements: {Encoded} = {}
+    for index = 1, 64 do
+        elements[index] = integer_(index * 10)
+    end
+
+    return report(object(1), 2, {
+        frame("score", "score.nupp", 3, {
+            {name = "state", type = "State", value = object(2)},
+            {name = "gone", type = "integer", value = unavailable},
+            {name = "label", type = "string", value = constant("fixed")}
+        }),
+        frame("main", "score.nupp", 9, {{name = "total", type = "integer", value = integer_(-4)}}),
+        string_(1, "score is negative"),
+        table_(2, "State", {}, {
+            constant("score"),
+            integer_(-4),
+            constant("items"),
+            object(3),
+            constant("names"),
+            object(4),
+            constant("password"),
+            withheld,
+            constant("lost"),
+            object(9)
+        }),
+        table_(3, "", elements, {}, {elements = 1000000, entries = 0}),
+        table_(4, "", {}, {constant("high score"), object(1), integer_(-7), nothing, constant("own"), object(4)})
+    })
+end

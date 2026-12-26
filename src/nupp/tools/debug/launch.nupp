@@ -1,0 +1,263 @@
+--[[
+Starts a program or a test for an agent, and watches it until it ends.
+
+The program runs as `nupp run --debug` or `nupp test --debug` in a process of its own,
+told by its environment which run to report to. This reads what it prints as it comes,
+so a caller with other work to do, as the MCP server has, looks in on it with `poll`.
+]]
+module nupp.tools.debug.launch
+
+local fs = require("nupp.compiler.fs")
+local process = require("nupp.compiler.process")
+local reporting = require("nupp.tools.debug.reporting")
+local reports = require("nupp.tools.debug.report")
+local runs = require("nupp.tools.debug.runs")
+
+--- What to run: a program and its arguments, or one test.
+export type Subject = {
+    program: string?,
+    args: {string}?,
+    test: string?
+}
+
+-- How much of a program's output is saved.
+const OUTPUT_KEPT = 64 * 1024 * 1024
+-- One read of it.
+const READ_BYTES = 65536
+-- How long output is waited for once the program has ended: something it left running
+-- can hold its output open for good.
+const LINGER = 500.0
+-- Where Windows' statuses for a process that was brought down start.
+const WINDOWS_FAULT = 0x40000000
+
+--- The command that starts this compiler again.
+export function compiler(): string?
+    local root = os.getenv("NUPP_COMPILER_ROOT")
+    if root ~= nil and root ~= "" then
+        return root .. "/bin/nupp"
+    end
+    local arguments: any = rawget(_G, "arg")
+    local started = type(arguments) == "table" and arguments[0] or nil
+
+    return type(started) == "string" and started or nil
+end
+
+--- The arguments that run `subject`, or nil and why it can't be run.
+export function command(subject: Subject): ({string}?, string?)
+    if (subject.program == nil) == (subject.test == nil) then
+        return nil, "name a program or a test, and not both"
+    elseif subject.test ~= nil then
+        if not (subject.test as string):find("^[^/]+/.") then
+            return nil, "a test is named SUITE/CASE"
+        end
+
+        return {"test", "--debug", "--fresh", "--jobs=1", "--case=" .. (subject.test as string)}, nil
+    end
+    local arguments = {"run", "--debug", "--", subject.program as string}
+    for _, argument in ipairs(subject.args or {}) do
+        arguments[#arguments + 1] = argument
+    end
+
+    return arguments, nil
+end
+
+--- Keeps the text of every file on the run's stacks, so an answer shows a program as it
+--- was when it ran.
+export function keepSources(store: runs.Store, run: runs.Run): nil
+    local kept: {[string]: string} = {}
+    local count = 0
+    for _, path in ipairs(store:reports(run.name)) do
+        local report = reports.decode(fs.readFile(path) or "")
+        for _, frame in ipairs(report ~= nil and report.frames or {}) do
+            local named = frame.path:gsub("^@", "")
+            if kept[named] == nil and not reporting.isBoundary(named) then
+                local full = named
+                if not named:find("^/") and not named:find("^%a:[/\\]") then
+                    full = fs.join(store.root, named)
+                end
+                local text = fs.readFile(full)
+                if text ~= nil then
+                    count = count + 1
+                    local file = tostring(count) .. ".txt"
+                    if store:put(run.name, fs.join(runs.SOURCE, file), text) then
+                        kept[named] = file
+                    end
+                end
+            end
+        end
+    end
+    run.sources = kept
+end
+
+--- Saves how `run` ended, from its exit status where nothing has set its status.
+export function conclude(store: runs.Store, run: runs.Run): nil
+    local code = run.exitCode or 0
+    if run.status == nil then
+        if run.signal ~= nil or code < 0 or code >= WINDOWS_FAULT then
+            run.status = "crashed"
+        elseif code == 0 then
+            run.status = "passed"
+            -- What it reported, the test runner took: a skipped case raises too.
+            for _, path in ipairs(store:reports(run.name)) do
+                os.remove(path)
+            end
+        else
+            run.status = #store:reports(run.name) > 0 and "failed" or "exited"
+        end
+    end
+    keepSources(store, run)
+    store:save(run)
+end
+
+--- A program that was started for an agent.
+export record Job
+    store: runs.Store
+    run: runs.Run
+    child: any
+    output: any
+    hider: reporting.Hider
+
+    --- When the program is stopped, in `os.monotonic` milliseconds.
+    deadline: number
+    @private written: number = 0.0
+    @private stopped: runs.Status?
+    @private endedAt: number?
+    @private finished: boolean = false
+
+    -- Saves output the secrets are out of.
+    function write(self, text: string): nil
+        local room = OUTPUT_KEPT - self.written
+        if #text > room then
+            self.run.outputLeft = ((self.run.outputLeft or 0) + #text - math.max(0, room)) as integer
+            text = text:sub(1, math.max(0, room) as integer)
+        end
+        if #text > 0 then
+            self.output:write(text)
+            self.written = self.written + #text
+        end
+    end
+
+    --- Whether the program has ended and its run is saved.
+    function ended(self): boolean
+        return self.finished
+    end
+
+    --- Stops the program and what it started. Its run is saved by the next `poll`s.
+    function stop(self, why: runs.Status): nil
+        if self.stopped == nil and not self.finished then
+            self.stopped = why
+            self.child:kill(true)
+        end
+    end
+
+    --- Takes what the program has printed, waiting up to `wait` milliseconds for some,
+    --- and answers whether it has ended.
+    function poll(self, wait: integer): boolean
+        if self.finished then
+            return true
+        end
+        local reader = self.child.stdout
+        local chunk = reader:poll(READ_BYTES, wait)
+        while chunk ~= nil and chunk ~= "" do
+            self:write(self.hider:feed(chunk as string, false))
+            chunk = reader:poll(READ_BYTES, 0)
+        end
+        local now = os.monotonic()
+        if now >= self.deadline then
+            self:stop("timedout")
+        end
+        if self.child:isrunning() then
+            return false
+        end
+        self.endedAt = self.endedAt or now
+        if not reader:isended() and now - (self.endedAt as number) < LINGER then
+            return false
+        end
+        self:finish()
+
+        return true
+    end
+
+    -- Saves how the run ended.
+    function finish(self): nil
+        self:write(self.hider:feed("", true))
+        self.output:close()
+        local exit: any = self.child:wait()
+        self.child:close()
+        self.finished = true
+        local run, store = self.run, self.store
+        run.endedAt = store.now()
+        run.exitCode = exit.exitcode
+        run.signal = exit.signal
+        run.status = self.stopped
+        conclude(store, run)
+    end
+end
+
+--- Starts `subject` with `timeout` milliseconds to run, or answers why it can't.
+export function start(store: runs.Store, subject: Subject, timeout: number, executable: string?): (Job?, string?)
+    local arguments, problem = command(subject)
+    if arguments == nil then
+        return nil, problem
+    end
+    executable = executable or compiler()
+    if executable == nil then
+        return nil, "cannot tell which nupp to start"
+    end
+    local run, createProblem = store:create({
+        version = 1,
+        name = "",
+        program = subject.program,
+        args = subject.program ~= nil and subject.args or nil,
+        test = subject.test,
+        startedBy = "agent",
+        startedAt = 0.0,
+        root = store.root
+    })
+    if run == nil then
+        return nil, createProblem
+    end
+    local folder = store:folderOf(run.name)
+    store:put(run.name, runs.OUTPUT, "")
+    local output, openProblem = io.open(fs.join(folder, runs.OUTPUT), "wb")
+    if output == nil then
+        return nil, openProblem
+    end
+    local argv: {string} = {executable as string}
+    for _, argument in ipairs(arguments) do
+        argv[#argv + 1] = argument
+    end
+    local spawned, child, spawnProblem = pcall(function(): (any, string?)
+        local started, reason = require("io.internal.process").spawn(process.isolatedArguments(argv), {
+            cwd = store.root,
+            env = {[reporting.RUN_VARIABLE] = folder},
+            stdin = "null",
+            stdout = "pipe",
+            stderr = "stdout"
+        })
+        if started == nil then
+            return nil, reason
+        end
+
+        return @unsafe own.release(started), nil
+    end)
+    if not spawned or child == nil then
+        output:close()
+        run.status = "exited"
+        run.endedAt = store.now()
+        store:save(run)
+
+        return nil, "cannot start " .. (executable as string) .. ": " .. tostring(spawned and spawnProblem or child)
+    end
+    run.process = (child as any).pid
+    store:save(run)
+
+    return Job(
+        store = store,
+        run = run,
+        child = child,
+        output = @unsafe own.release(output),
+        hider = reporting.hiding(reporting.secrets(reporting.environment())),
+        deadline = os.monotonic() + timeout
+    ), nil
+end

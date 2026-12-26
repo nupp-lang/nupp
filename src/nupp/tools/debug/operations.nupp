@@ -1,0 +1,483 @@
+--[[
+Answers the questions an agent asks of a run: what it did and where it failed
+(`overview`), and what the stack and its variables were (`state`).
+
+An answer is a table every caller gives as it is: `nupp debug --json` prints it, and an
+MCP tool returns it. It says what it leaves out, and is cut to fit `REPLY_BYTES` by
+showing less of each value before it shows fewer frames.
+]]
+module nupp.tools.debug.operations
+
+local disclosure = require("nupp.tools.debug.disclosure")
+local encoding = require("nupp.tools.cli.report")
+local fs = require("nupp.compiler.fs")
+local paths = require("nupp.tools.debug.paths")
+local reporting = require("nupp.tools.debug.reporting")
+local reports = require("nupp.tools.debug.report")
+local runs = require("nupp.tools.debug.runs")
+local view = require("nupp.tools.debug.view")
+
+--- What an operation answers from: a project's runs, and what may be shown of them.
+export type Host = {
+    store: runs.Store,
+    policy: disclosure.Policy
+}
+
+--- What `state` is asked.
+export type StateRequest = {
+    at: string,
+    path: string?,
+    frame: integer?,
+    first: integer?,
+    after: integer?
+}
+
+--- The largest answer, encoded.
+export const REPLY_BYTES = 16 * 1024
+
+-- How much one answer shows. Each row shows less than the one before, and the first
+-- whose answer fits is used.
+local type Fit = {
+    frames: integer,
+    variables: integer,
+    around: integer,
+    limits: view.Limits
+}
+
+local function fit(
+    frames: integer,
+    variables: integer,
+    around: integer,
+    depth: integer,
+    entries: integer,
+    text: integer
+): Fit
+    return {
+        frames = frames,
+        variables = variables,
+        around = around,
+        limits = {depth = depth, entries = entries, text = text}
+    }
+end
+
+const STACK_FITS: {Fit} = {
+    fit(32, 64, 2, 1, 16, 512),
+    fit(24, 48, 2, 1, 8, 256),
+    fit(16, 32, 1, 1, 8, 128),
+    fit(12, 32, 1, 1, 4, 64),
+    fit(8, 24, 1, 0, 0, 64),
+    fit(6, 16, 0, 0, 0, 48),
+    fit(4, 8, 0, 0, 0, 32),
+    fit(2, 6, 0, 0, 0, 32),
+    fit(1, 4, 0, 0, 0, 32)
+}
+
+const VALUE_FITS: {view.Limits} = {
+    {depth = 2, entries = 64, text = 4096},
+    {depth = 2, entries = 32, text = 1024},
+    {depth = 1, entries = 64, text = 256},
+    {depth = 1, entries = 32, text = 256},
+    {depth = 1, entries = 32, text = 64},
+    {depth = 1, entries = 16, text = 64},
+    {depth = 1, entries = 8, text = 32},
+    {depth = 0, entries = 0, text = 1024}
+}
+
+-- What an overview shows of each failure, by the same rule.
+const OVERVIEW_FITS: {{failures: integer, frames: integer, text: integer, output: integer}} = {
+    {failures = 16, frames = 6, text = 1024, output = 4096},
+    {failures = 16, frames = 4, text = 256, output = 2048},
+    {failures = 16, frames = 2, text = 128, output = 1024},
+    {failures = 8, frames = 1, text = 64, output = 512},
+    {failures = 2, frames = 1, text = 32, output = 256}
+}
+const OUTPUT_LINES = 40
+const LINE_KEPT = 200
+
+--- An answer that says why there is none.
+export function refuse(code: string, message: string): any
+    return {ok = false, error = {code = code, message = message}}
+end
+
+--- When `run` began, as an answer writes it.
+export function startedAt(run: runs.Run): string
+    return os.date("!%Y-%m-%dT%H:%M:%SZ", math.floor(run.startedAt / 1000)) as string
+end
+
+-- The run `name`, or the answer that says there is none.
+local function find(store: runs.Store, name: string): (runs.Run?, any)
+    local run, problem = store:find(name)
+    if run ~= nil then
+        return run, nil
+    elseif problem == "expired" then
+        return nil, refuse("expired", "run " .. view.name(name) .. " was deleted: run the program again")
+    end
+
+    return nil, refuse("unknown", "no run is named " .. view.name(name))
+end
+
+-- Whether an answer can be sent.
+local function fits(reply: any): boolean
+    return #encoding.encode(reply) <= REPLY_BYTES
+end
+
+-- The frames that are the program's own: those past the tool that ran it are not.
+local function programFrames(report: reports.Report): integer
+    for index, frame in ipairs(report.frames) do
+        if reporting.isBoundary(frame.path) then
+            return index - 1
+        end
+    end
+
+    return #report.frames
+end
+
+local function functionName(frame: reports.Frame): string
+    return frame.name ~= "" and view.name(frame.name) or "(main chunk)"
+end
+
+local function frameAt(frame: reports.Frame): string?
+    return not frame.unplaced and view.place(frame.path, frame.line) or nil
+end
+
+-- The lines around `frame`'s position, as they were when the program ran.
+local function sourceLines(store: runs.Store, run: runs.Run, frame: reports.Frame, around: integer): {any}?
+    local file = (run.sources or {} as {[string]: string})[(frame.path:gsub("^@", ""))]
+    if file == nil or frame.unplaced then
+        return nil
+    end
+    local text = fs.readFile(fs.join(store:folderOf(run.name), fs.join(runs.SOURCE, file as string)))
+    local lines: {any} = {}
+    local number = 0
+    for content in ((text or "") .. "\n"):gmatch("([^\n]*)\n") do
+        number = number + 1
+        if number > frame.line + around then
+            break
+        elseif number >= frame.line - around then
+            lines[#lines + 1] = {
+                line = number,
+                text = content:sub(1, LINE_KEPT),
+                here = number == frame.line and true or nil
+            }
+        end
+    end
+
+    return #lines > 0 and lines or nil
+end
+
+local function readReport(path: string): (reports.Report?, string?)
+    local bytes = fs.readFile(path)
+    if bytes == nil then
+        return nil, "the failure's report is gone"
+    end
+
+    return reports.decode(bytes as string)
+end
+
+-- What `overview` says of the failure `number`.
+local function failure(name: string, number: integer, path: string, level: view.Level, frames: integer, text: integer): any
+    local at = name .. "@" .. tostring(number)
+    local report, problem = readReport(path)
+    if report == nil then
+        return {at = at, problem = problem}
+    end
+    local count = programFrames(report)
+    local shown: {any} = {}
+    for index = 1, math.min(count, frames) do
+        local frame = report.frames[index]
+        shown[index] = {frame = index - 1, ["function"] = functionName(frame), at = frameAt(frame)}
+    end
+
+    return {
+        at = at,
+        error = view.show(report, report.error, level, {depth = 1, entries = 8, text = text}),
+        position = count > 0 and frameAt(report.frames[1]) or nil,
+        frames = shown,
+        framesLeft = count > frames and count - frames or nil
+    }
+end
+
+-- The last lines of the run's output, at most `kept` bytes of them.
+local function outputTail(path: string, kept: integer): string?
+    local file = io.open(path, "rb")
+    if file == nil then
+        return nil
+    end
+    local size = file:seek("end") or 0
+    file:seek("set", math.max(0, size - kept))
+    local text = file:read("*a") or ""
+    file:close()
+    if size > kept then
+        text = text:match("^[^\n]*\n(.*)$") or text
+    end
+    local count = 0
+    local at = #text
+    while at > 0 do
+        if text:sub(at, at) == "\n" and at < #text then
+            count = count + 1
+            if count == OUTPUT_LINES then
+                return text:sub(at + 1)
+            end
+        end
+        at = at - 1
+    end
+
+    return text
+end
+
+local function overviewOf(
+    host: Host,
+    run: runs.Run,
+    shown: {failures: integer, frames: integer, text: integer, output: integer}
+): any
+    local store = host.store
+    local level = disclosure.level(run, host.policy)
+    local values = level == "values"
+    local written = store:reports(run.name)
+    local failures: {any} = {}
+    for index = 1, math.min(#written, shown.failures) do
+        failures[index] = failure(run.name, index, written[index], level, shown.frames, shown.text)
+    end
+    local output = fs.join(store:folderOf(run.name), runs.OUTPUT)
+    local saved = run.startedBy == "agent"
+    local args: {string}? = nil
+    if values and run.args ~= nil then
+        args = {}
+        for index, argument in ipairs(run.args as {string}) do
+            args[index] = index <= 16 and argument:sub(1, shown.text) or nil
+        end
+    end
+
+    return {
+        ok = true,
+        run = run.name,
+        disclosure = level,
+        program = run.program,
+        args = args,
+        test = run.test,
+        status = store:status(run),
+        exitCode = run.exitCode,
+        signal = run.signal,
+        startedBy = run.startedBy,
+        startedAt = startedAt(run),
+        durationMs = run.endedAt ~= nil and math.floor((run.endedAt as number) - run.startedAt) or nil,
+        failures = failures,
+        failuresLeft = #written > #failures and #written - #failures or nil,
+        output = values and saved and outputTail(output, shown.output) or nil,
+        outputFile = values and saved and output or nil,
+        outputLeft = run.outputLeft
+    }
+end
+
+--- What a run did and where it failed.
+export function overview(host: Host, name: string): any
+    local run, refusal = find(host.store, name)
+    if run == nil then
+        return refusal
+    end
+    local reply: any = nil
+    for _, shown in ipairs(OVERVIEW_FITS) do
+        reply = overviewOf(host, run, shown)
+        if fits(reply) then
+            return reply
+        end
+    end
+    -- Only arguments and names of its own can still be long.
+    reply.args = nil
+    reply.output = nil
+
+    return reply
+end
+
+-- The failure a moment names, by its run and its number.
+local function moment(at: string): (string?, integer, any)
+    local name, event, offset = at:match("^(%w+)@(%d+)(.*)$")
+    if name == nil then
+        return at:match("^%w+$"), 1, refuse("bad-moment", "a moment is written RUN@FAILURE, as in k7f2@1")
+    elseif offset ~= "" then
+        return nil, 0, refuse("not-recorded", "only the failure itself was saved, so ask for " .. name .. "@" .. event)
+    end
+
+    return name, tonumber(event) as integer, nil
+end
+
+local function frameReply(
+    host: Host,
+    run: runs.Run,
+    report: reports.Report,
+    index: integer,
+    level: view.Level,
+    shown: Fit
+): any
+    local frame = report.frames[index]
+    local variables: {any} = {}
+    for position = 1, math.min(#frame.variables, shown.variables) do
+        local variable = frame.variables[position]
+        variables[position] = {
+            name = view.name(variable.name),
+            kind = variable.kind,
+            declared = view.name(variable.type),
+            value = view.show(report, variable.value, level, shown.limits)
+        }
+    end
+
+    return {
+        frame = index - 1,
+        ["function"] = functionName(frame),
+        at = frameAt(frame),
+        column = not frame.unplaced and frame.column > 0 and frame.column or nil,
+        coroutine = frame.thread > 0 and frame.thread or nil,
+        source = sourceLines(host.store, run, frame, shown.around),
+        variables = variables,
+        variablesLeft = #frame.variables > #variables and #frame.variables - #variables or nil,
+        note = frame.bare and "compiled without its variables' names" or nil,
+        framesSkipped = frame.gap > 0 and frame.gap or nil
+    }
+end
+
+local function stackReply(
+    host: Host,
+    run: runs.Run,
+    report: reports.Report,
+    at: string,
+    only: integer?,
+    count: integer,
+    shown: Fit
+): any
+    local level = disclosure.level(run, host.policy)
+    local frames: {any} = {}
+    local first = only ~= nil and (only as integer) + 1 or 1
+    local last: integer = only ~= nil and first or math.min(count, shown.frames)
+    for index = first, last do
+        frames[#frames + 1] = frameReply(host, run, report, index, level, shown)
+    end
+
+    return {
+        ok = true,
+        at = at,
+        disclosure = level,
+        error = view.show(report, report.error, level, shown.limits),
+        frames = frames,
+        framesTotal = count,
+        framesLeft = only == nil and count > last and count - last or nil,
+        objectsLeft = report.objectsLeft > 0 and report.objectsLeft or nil
+    }
+end
+
+-- The frame a path starts in: the one asked for, or the innermost with its variable.
+local function frameOf(report: reports.Report, wanted: string, only: integer?, count: integer): integer?
+    if only ~= nil then
+        return view.variable(report.frames[(only as integer) + 1], wanted) ~= nil and (only as integer) + 1 or nil
+    end
+    for index = 1, count do
+        if view.variable(report.frames[index], wanted) ~= nil then
+            return index
+        end
+    end
+
+    return nil
+end
+
+local function valueReply(
+    host: Host,
+    run: runs.Run,
+    report: reports.Report,
+    at: string,
+    request: StateRequest,
+    count: integer
+): any
+    local path = request.path as string
+    local wanted, steps, problem = paths.parse(path)
+    if wanted == nil then
+        return refuse("bad-path", problem as string)
+    end
+    local index = frameOf(report, wanted as string, request.frame, count)
+    if index == nil then
+        local where = request.frame ~= nil and "frame " .. tostring(request.frame) or "any frame"
+
+        return refuse("no-variable", "no variable named " .. view.name(wanted as string) .. " in " .. where)
+    end
+    local variable = view.variable(report.frames[index as integer], wanted as string) as reports.Variable
+    local value, stopped = view.reach(report, variable.value, wanted as string, steps)
+    if value == nil then
+        return refuse("no-value", stopped as string)
+    end
+    local level = disclosure.level(run, host.policy)
+    local reply: any = nil
+    for _, limits in ipairs(VALUE_FITS) do
+        local entries: integer = math.min(limits.entries, request.first or limits.entries)
+        reply = {
+            ok = true,
+            at = at,
+            disclosure = level,
+            frame = (index as integer) - 1,
+            path = path,
+            declared = #steps == 0 and view.name(variable.type) or nil,
+            value = view.show(
+                report,
+                value as reports.Value,
+                level,
+                {depth = limits.depth, entries = entries, text = limits.text},
+                request.after
+            )
+        }
+        if fits(reply) then
+            return reply
+        end
+    end
+
+    return refuse("too-large", "even the shortest answer about " .. view.name(path) .. " is too large")
+end
+
+--- The stack at a moment with each frame's variables, or the value at a path.
+export function state(host: Host, request: StateRequest): any
+    local name, event, badMoment = moment(request.at)
+    if name == nil then
+        return badMoment
+    end
+    local run, refusal = find(host.store, name as string)
+    if run == nil then
+        return refusal
+    end
+    local written = host.store:reports(run.name)
+    local at = run.name .. "@" .. tostring(event)
+    if written[event] == nil then
+        if #written == 0 then
+            return refuse("no-failure", "run " .. run.name .. " saved no failure: it " .. host.store:status(run))
+        end
+
+        return refuse("no-failure", "run " .. run.name .. " saved " .. tostring(#written) .. " failures")
+    end
+    local report, problem = readReport(written[event])
+    if report == nil then
+        return refuse("bad-report", problem as string)
+    end
+    local count = programFrames(report)
+    if request.frame ~= nil and ((request.frame as integer) < 0 or (request.frame as integer) >= count) then
+        return refuse("no-frame", "frames go from 0 to " .. tostring(count - 1))
+    elseif (request.first or 1) < 1 or (request.after or 0) < 0 then
+        return refuse("bad-page", "`first` is at least 1 and `after` at least 0")
+    elseif request.path ~= nil and request.path ~= "" then
+        return valueReply(host, run, report, at, request, count)
+    end
+    local reply: any = nil
+    for _, shown in ipairs(STACK_FITS) do
+        reply = stackReply(host, run, report, at, request.frame, count, shown)
+        if fits(reply) then
+            return reply
+        end
+    end
+
+    return refuse("too-large", "even the shortest answer about " .. at .. " is too large")
+end
+
+--- Saves `reply` beside the run it is about, as it is sent.
+export function log(host: Host, reply: any): nil
+    if type(reply) ~= "table" or reply.ok ~= true then
+        return
+    end
+    local name = reply.run or tostring(reply.at):match("^%w+")
+    if name ~= nil and runs.isName(name as string) then
+        host.store:sent(name as string, encoding.encode(reply))
+    end
+end

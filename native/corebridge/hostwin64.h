@@ -452,6 +452,7 @@ static void *find_symbol (void *library, const char *name) {
         {"nuppreportmarks", (void (*)(void))nuppreportmarks},
         {"nuppreportmarksize", (void (*)(void))nuppreportmarksize},
         {"nuppreportstart", (void (*)(void))nuppreportstart},
+        {"nuppreportvariable", (void (*)(void))nuppreportvariable},
         {"nuppsnprintf2", (void (*)(void))nuppsnprintf2},
         {"nuppnetdetach", (void (*)(void))nuppnetdetach},
 #ifdef NUPP_WIN64_PROCESS

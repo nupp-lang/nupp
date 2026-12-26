@@ -19,7 +19,7 @@
 /* A file only its owner reads. */
 #define PRIVATEMODE 0600
 /* Room for a report's name after its folder's. */
-#define NAMEROOM 32
+#define NAMEROOM 64
 
 typedef struct Reported {
   uint64_t value, digest;
@@ -177,10 +177,12 @@ int64_t nuppreportend (uint64_t size) {
     status = -ENOMEM;
 
     if (partial && path) {
-      long number = (long)written + 1;
+      /* A test run's processes share a folder. */
+      long process = (long)uv_os_getpid(), number = (long)written + 1;
 
-      (void)snprintf(partial, room, "%s/%ld.partial", folder, number);
-      (void)snprintf(path, room, "%s/%ld.report", folder, number);
+      (void)snprintf(partial, room, "%s/%ld-%ld.partial", folder, process,
+                     number);
+      (void)snprintf(path, room, "%s/%ld-%ld.report", folder, process, number);
       status = save(partial, size);
 
       if (status >= 0) {
@@ -203,4 +205,32 @@ int64_t nuppreportend (uint64_t size) {
   uv_mutex_unlock(&lock);
 
   return status;
+}
+
+const char *nuppreportvariable (uint64_t index) {
+  static char *text; /* The one the last call answered. */
+  uv_env_item_t *items;
+  int count;
+
+  free(text);
+  text = NULL;
+
+  if (uv_os_environ(&items, &count) < 0) {
+    return NULL;
+  }
+
+  if (index < (uint64_t)count) {
+    size_t room = strlen(items[index].name) + strlen(items[index].value) + 2;
+
+    text = malloc(room);
+
+    if (text) {
+      (void)snprintf(text, room, "%s=%s", items[index].name,
+                     items[index].value);
+    }
+  }
+
+  uv_os_free_environ(items, count);
+
+  return text;
 }

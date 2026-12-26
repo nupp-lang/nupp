@@ -56,7 +56,8 @@ A debug image adds:
   variable: its name, its type as source writes it, and the instruction ranges
   it lives in, each with the slot class and slots that hold it there. The
   lowering can move a variable between slots, so a row has several ranges. A
-  position in none of them reads as `unavailable`.
+  position in none of them reads as `unavailable`, and a constant is in the
+  row. A function that was inlined into its caller has no rows of its own yet.
 - **Fields:** per record class and struct, each field's name and type, and
   whether `@debug(redact = true)` marks it.
 
@@ -75,10 +76,13 @@ writes the typed ones, and `runtime/core/guestcatalog.nupp` admits them.
 
 A protected call in the program that takes an error is ordinary control flow,
 and reports nothing. The tools' own protected calls are not the program's:
-the test runner's around a case, the scheduler's at a task's base and a
-worker's at its entry. Each marks its frame as a **boundary**. An error is a
-failure when the first protected frame above it, following resumers out of a
-coroutine, is a boundary or missing.
+`nupp run`'s, the test runner's around a case, the scheduler's at a task's
+base and a worker's at its entry. The modules those calls are in are
+**boundaries**, which a program is started with the paths of, so no frame
+carries a mark. An error is a failure when the function that made the first
+protected call above it, following resumers out of a coroutine, is in a
+boundary or missing. An error that leaves a task is reported there, even if
+the program that waits for the task then takes it.
 
 ### Taking a report
 
@@ -99,9 +103,9 @@ no metamethod, so a report can be taken with the heap exhausted or the stack
 overflowed. An error raised again by a cleanup, or carried across a task
 scope, is still the one failure.
 
-A report holds rows, not text: function ids, instruction positions, slot
-words, objects and the debug rows and class layouts they need, so it reads
-without the image. Limits keep it small, and are constants beside the writer:
+A report holds what the debug rows say of the frames it has, beside their slot
+words and the objects those reach, so it reads without the image. Limits keep
+it small, and are constants beside the writer:
 
 | | Limit |
 | --- | --- |
@@ -119,18 +123,22 @@ The writer leaves these out of the report, so they are never on disk:
 
 - a field marked `@debug(redact = true)`. The mark already exists for
   [derived debug text](../../../docs/reference/derives.md#field-visibility),
-  and here it holds with or without the derive;
+  and here it holds with or without the derive. The runtime keeps no link from
+  an object to its class's fields, so the field's name is withheld in every
+  object of the program;
 - the value under a header name that carries credentials: `authorization`,
   `proxy-authorization`, `cookie` and `set-cookie`, in any case;
+- the value under a name the library itself gives a secret: `password`,
+  `privatekey` and `proxycredentials`, in any case and any object. Several of
+  those are fields of plain table types, which have no class to mark;
 - a string that holds the value of an environment variable, when that value is
   8 bytes or longer and the variable isn't on a short list of harmless names
   such as `PATH`, `HOME` and `LANG`.
 
-The library's own records mark their keys, passwords and tokens. Program
-output gets the environment rule too, applied as `run` reads it.
+Program output gets the environment rule too, applied as `run` reads it.
 
-A secret copied elsewhere still shows: only the marked field is withheld, not
-every reference to its value.
+The object a withheld field holds is left out wherever else it is reached. A
+secret copied into another string still shows.
 
 ### Runs on disk
 
@@ -156,9 +164,9 @@ stays in a list, so asking for it answers `expired` and not `unknown`.
 
 ### Operations
 
-`tools/debug/operations.nupp` declares each operation as a record of its name,
-its doc text, its input and its output. The MCP tool list, both JSON schemas
-and the `nupp debug` commands are read from it.
+Each operation is declared once, as the record of its `nupp debug` command in
+`tools/cli/debug.nupp`. The MCP tool's name, text and input schema are read
+from that record, and its output schema is the one `--schema` prints.
 
 | Operation | Input | Output |
 | --- | --- | --- |
@@ -182,8 +190,9 @@ from the tool's words, because a program's data can be written to read like
 instructions.
 
 `nupp debug run`, `overview` and `state` take the same input and print the
-same output, as text or `--json`. `nupp debug list`, `keep` and `delete`
-manage saved runs, for a person alone.
+same output, as text or `--json`. They take `--disclose` too, which no MCP
+tool does. `nupp debug list`, `keep` and `delete` manage saved runs, for a
+person alone.
 
 ### The disclosure level
 
@@ -215,7 +224,9 @@ process reads as `interrupted`, with whatever reports it had written.
 
 The same server offers what the compiler already answers: `check`, `explain`,
 `reference` and the `lsp` queries that take a position, at the schemas their
-`--json` has today.
+`--json` has today. Each call runs the command, so a call can be cancelled and
+holds up no other, and the build folder's cache is what one check leaves for
+the next.
 
 The JSON-RPC parts that `tools/lsp/transport.nupp` and this server share,
 which are decoding a message, its errors and cancellation, are one module. The
@@ -315,7 +326,7 @@ graph TD
     - A cyclic object graph is written once per object.
   - [ ] `debug-report-withheld` Keep secrets out of the report (R5)
     - For a redacted field, each credential header and an environment variable's value, inside another string too, a test searches the report's bytes for the secret and finds none, and the reader answers `withheld` with the type.
-    - The library records that hold keys, passwords or tokens mark those fields, and a test lists every one.
+    - The library's fields that hold keys and passwords are withheld by name, and a test lists every one.
   - [ ] `debug-report-read` Read a report without its image (R4)
     - `tools/debug/report.nupp` reads frames, variables and objects from the file alone, and a truncated or altered file is refused with what is wrong and never raises, over 1,000 random edits.
 - [ ] `debug-answers` Answer an agent's questions (**PHASE**)

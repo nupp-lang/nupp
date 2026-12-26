@@ -1,0 +1,41 @@
+--[[`nupp mcp`: serve the debugger and the compiler to an agent.]]
+module nupp.tools.cli.mcp
+
+local cliModule = require("io.cli")
+
+--- Serve this project's debugger and compiler to an agent, over MCP.
+---
+--- A client starts this and talks to it on standard input and output. Its tools run a
+--- program or test and show where it failed (run, overview, state), and give what
+--- `nupp check`, `explain`, `reference` and `lsp` print.
+---
+--- What a program an agent starts held is shown to it, and only the structure of what
+--- a person ran. `--disclose=structure` shows no program's values.
+---
+--- Examples:
+---
+---     nupp mcp
+---     nupp mcp --disclose=structure
+@cli("mcp")
+@derive(cliModule.command)
+local record Mcp
+    --- Project directory, overriding manifest discovery.
+    @cli(value = "DIR")
+    root: string?
+
+    --- Show `values` or `structure` alone, whoever started a run.
+    @cli(value = "LEVEL")
+    disclose: string?
+
+    function run(self): integer
+        local host, refused = require("nupp.tools.cli.debug").hostFor(self, "mcp")
+        if host == nil then
+            return refused
+        end
+
+        return require("nupp.tools.mcp.server").serve(host)
+    end
+end
+
+@allow("private-export-type")
+export const commandType = Mcp

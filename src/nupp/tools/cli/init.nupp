@@ -157,6 +157,10 @@ export function main(argv: {string}): integer
         local server = require("nupp.tools.lsp") as {readerMain: function(): integer}
 
         return server.readerMain()
+    elseif name == "__mcp-reader" then
+        local server = require("nupp.tools.mcp.server") as {readerMain: function(): integer}
+
+        return server.readerMain()
     elseif name == "__core-compiler" then
         -- The compiler emitting itself as a core bundle (scripts/core-self-build).
         local rest: {string} = {}

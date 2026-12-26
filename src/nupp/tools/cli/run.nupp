@@ -71,7 +71,7 @@ local function coreProgram(path: string, compiler: any): (any, string?)
     end, nil
 end
 
-local function run(options: any): integer
+local function runProgram(options: any, directory: string): integer
     local positional: {string} = {options.file}
     for _, value in ipairs(options.arguments) do
         positional[#positional + 1] = value
@@ -103,10 +103,6 @@ local function run(options: any): integer
     end
 
     local compile = require("nupp.tools.cli.compile")
-    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, false)
-    if directory == nil then
-        return usageError(tostring(rootProblem))
-    end
     local projectEnv = require("nupp.compiler.project.env").new(directory)
     local nativeCompiler = coreCompiler(projectEnv)
     local chunk, err
@@ -261,12 +257,36 @@ local function run(options: any): integer
     return gpuCostsError ~= nil and 1 or 0
 end
 
+local function run(options: any): integer
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(options.root, false)
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
+    if not options.debug or options.file == nil then
+        return runProgram(options, directory)
+    end
+    -- Before anything is compiled, so all of it names its variables.
+    local session, problem = require("nupp.tools.debug.session").begin(directory, {
+        program = options.file,
+        args = options.arguments
+    })
+    if session == nil then
+        io.stderr:write(errors.message(problem) .. "\n")
+        return 1
+    end
+
+    return session:finish(runProgram(options, directory))
+end
+
 --- Compile and run a Nupp or Lua program.
 ---
 --- The program path divides compiler options from arguments passed to the
 --- loaded chunk. Use `--` before a program path beginning with a dash.
 --- `--watch` is development-only and applies valid changed-body patches at
 --- cooperative poll boundaries.
+---
+--- With `--debug`, an error nothing takes is saved with its stack, variables and
+--- objects, for `nupp debug` to show.
 ---
 --- Examples:
 ---
@@ -281,6 +301,9 @@ local record Run
 
     --- Keep named function identities patchable at poll points.
     watch: boolean = false
+
+    --- Save each failure's stack and variables for `nupp debug`.
+    debug: boolean = false
 
     --- Write GPU operation costs and device timestamps to this JSONL file.
     @cli(value = "PATH")

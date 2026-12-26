@@ -1,0 +1,87 @@
+--[[
+Runs one of the compiler's commands for a tool call, a piece at a time, so the server
+has other calls to look at while it works.
+]]
+module nupp.tools.mcp.command
+
+const json = require("serde.json")
+local launch = require("nupp.tools.debug.launch")
+local process = require("nupp.compiler.process")
+
+const READ_BYTES = 65536
+-- What is kept of what a command says is wrong.
+const PROBLEM_KEPT = 4096
+
+--- A command that is running.
+export record Command
+    child: any
+    output: {string} = {}
+    problem: string = ""
+
+    --- What it printed, decoded, once `poll` says it has ended, or nil and why not.
+    answer: any = nil
+    failed: string?
+
+    --- Takes what it has printed and answers whether it has ended.
+    function poll(self): boolean
+        local running = self.child:isrunning()
+        local chunk = self.child.stdout:poll(READ_BYTES, 0)
+        while chunk ~= nil and chunk ~= "" do
+            self.output[#self.output + 1] = chunk as string
+            chunk = self.child.stdout:poll(READ_BYTES, 0)
+        end
+        local said = self.child.stderr:poll(READ_BYTES, 0)
+        while said ~= nil and said ~= "" do
+            self.problem = (self.problem .. (said as string)):sub(1, PROBLEM_KEPT)
+            said = self.child.stderr:poll(READ_BYTES, 0)
+        end
+        if running or not self.child.stdout:isended() then
+            return false
+        end
+        self.child:wait()
+        self.child:close()
+        local value, invalid = json.decodevalue(table.concat(self.output))
+        if invalid ~= nil or type(value) ~= "table" then
+            self.failed = self.problem ~= "" and self.problem or "the command printed no answer"
+        else
+            self.answer = value
+        end
+
+        return true
+    end
+
+    --- Stops it.
+    function stop(self): nil
+        self.child:kill(true)
+    end
+end
+
+--- Starts `nupp` with `arguments` in `root`, or answers why it can't.
+export function start(root: string, arguments: {string}, executable: string?): (Command?, string?)
+    executable = executable or launch.compiler()
+    if executable == nil then
+        return nil, "cannot tell which nupp to start"
+    end
+    local argv: {string} = {executable as string}
+    for _, argument in ipairs(arguments) do
+        argv[#argv + 1] = argument
+    end
+    local ok, child, problem = pcall(function(): (any, string?)
+        local started, reason = require("io.internal.process").spawn(process.isolatedArguments(argv), {
+            cwd = root,
+            stdin = "null",
+            stdout = "pipe",
+            stderr = "pipe"
+        })
+        if started == nil then
+            return nil, reason
+        end
+
+        return @unsafe own.release(started), nil
+    end)
+    if not ok or child == nil then
+        return nil, "cannot start " .. (executable as string) .. ": " .. tostring(ok and problem or child)
+    end
+
+    return Command(child = child), nil
+end

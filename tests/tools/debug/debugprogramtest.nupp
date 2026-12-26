@@ -1,0 +1,228 @@
+-- Programs that fail, run as an agent runs them: each starts a process, because what
+-- is tested is what one that dies leaves behind, and how it is started and stopped.
+local test = require("assert")
+
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+local launch: any = loader("nupp.tools.debug.launch")
+local nupp: any = loader("helpers.nuppcommand")
+local operations: any = loader("nupp.tools.debug.operations")
+local processcalls: any = loader("nupp.runtime.processcalls")
+local runs: any = loader("nupp.tools.debug.runs")
+local scratch: any = loader("helpers.scratchdir")
+
+local M = {}
+
+const TIMEOUT = 120000
+
+-- Runs `source` for at most `timeout` milliseconds, then calls `body` with the host,
+-- what `run` answers, and its job.
+local function run(source: string, body: function(any, any, any): nil, timeout: number?, args: {string}?): nil
+    local folder = scratch.make()
+    local ok, problem = pcall(function(): nil
+        fs.writeFile(fs.join(folder, "main.nupp"), source)
+        local store = runs.open(folder, fs.join(folder, "state"))
+        local job, refused = launch.start(store, {program = "main.nupp", args = args}, timeout or TIMEOUT, nupp.path)
+        test(job ~= nil, refused)
+        while not job:poll(50) do
+        end
+        local host = {store = store, policy = {}}
+        body(host, operations.overview(host, job.run.name), job)
+    end)
+    scratch.remove(folder)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+const FAILING = [==[
+local record State
+    score: integer
+    names: {string}
+    counts: {[string]: number}
+    parent: State?
+    @debug(redact = true)
+    password: string
+end
+
+local record Held is own.Affine<self.close>
+    name: string
+
+    function close(takes self): nil
+        print("closed " .. self.name)
+    end
+end
+
+local function check(state: State, limit: integer): integer
+    local difference = state.score - limit
+    local half = difference / 2.0
+    if half < 0 then
+        error("score " .. tostring(state.score) .. " is below " .. tostring(limit))
+    end
+
+    return difference
+end
+
+local function play(state: State): integer
+    local held = Held(name = "first")
+    local answer = check(state, 10)
+    print(held.name)
+
+    return answer
+end
+
+local state = State(
+    score = 6,
+    names = {"a", "b", "c"},
+    counts = {["high score"] = 1.5},
+    parent = nil,
+    password = "only in the field"
+)
+local caught = pcall(function(): nil
+    error("caught")
+end)
+print("caught " .. tostring(caught))
+print(play(state))
+]==]
+
+function M.aFailureIsReadAsItWasRaised(): nil
+    run(FAILING, function(host: any, reply: any): nil
+        test.eq(reply.status, "failed", reply.output)
+        test.eq(#reply.failures, 1, "the caught error is no failure")
+        test.contains(reply.failures[1].error.text, "score 6 is below 10")
+        test.contains(reply.output, "caught false\nclosed first\n")
+        local at = reply.failures[1].at
+        local function value(path: string): any
+            local answer = operations.state(host, {at = at, path = path})
+            test(answer.ok, answer.error and answer.error.message)
+
+            return answer.value
+        end
+
+        test.eq(value("difference").value, "-4")
+        test.eq(value("half").value, "-2")
+        test.eq(value("limit").value, "10")
+        test.eq(value("state").type, "State")
+        test.eq(value("state.score").value, "6")
+        test.eq(value("state.names[2]").text, "b")
+        test.eq(value("state.counts[\"high score\"]").value, "1.5")
+        test.eq(value("state.password").missing, "withheld")
+        test.eq(value("held.name").text, "first", "no cleanup had run")
+        local stack = operations.state(host, {at = at})
+        local names: {string} = {}
+        for index, frame in ipairs(stack.frames) do
+            names[index] = frame["function"]
+        end
+        test.contains(table.concat(names, " "), "check")
+        test.contains(table.concat(names, " "), "play")
+    end)
+end
+
+function M.noSecretIsSaved(): nil
+    run(FAILING, function(host: any, reply: any): nil
+        for _, path in ipairs(fs.listFiles(fs.join(host.store:folderOf(reply.run), "reports"))) do
+            test(not (fs.readFile(path) as string):find("only in the field", 1, true), path)
+        end
+    end)
+end
+
+function M.anEditLeavesARunsSourceAlone(): nil
+    run(FAILING, function(host: any, reply: any): nil
+        fs.writeFile(fs.join(host.store.root, "main.nupp"), "-- another program\n")
+        local here = ""
+        for _, frame in ipairs(operations.state(host, {at = reply.failures[1].at}).frames) do
+            for _, line in ipairs(frame.source or {}) do
+                here = here .. (line.here and line.text or "")
+            end
+        end
+        test.contains(here, "is below")
+    end)
+end
+
+function M.eachEndingHasItsStatus(): nil
+    run("print(\"fine\")\n", function(_: any, reply: any): nil
+        test.eq(reply.status, "passed", reply.output)
+        test.eq(reply.output, "fine\n")
+    end)
+    run("os.exit(3)\n", function(_: any, reply: any): nil
+        test.eq(reply.status, "exited")
+        test.eq(reply.exitCode, 3)
+        test.eq(#reply.failures, 0)
+    end)
+    run("local first, second = ...\nprint(first)\nerror(second)\n", function(_: any, reply: any): nil
+        test.eq(reply.status, "failed", reply.output)
+        test.contains(reply.output, "one")
+    end, nil, {"one", "two"})
+end
+
+function M.aProgramOutOfTimeIsStopped(): nil
+    run("while true do\nend\n", function(_: any, reply: any, job: any): nil
+        test.eq(reply.status, "timedout")
+        test(processcalls.signal(job.run.process, 0) ~= 0, "its process is gone")
+    end, 5000)
+end
+
+-- Where nothing in the program takes an error, however it travels, it is one failure.
+function M.anErrorThroughACoroutineIsOneFailure(): nil
+    run([==[
+local function inner(depth: integer): nil
+    if depth == 0 then
+        error("deep")
+    end
+    inner(depth - 1)
+end
+
+local taken = coroutine.create(function(): nil
+    error("taken")
+end)
+coroutine.resume(taken)
+local step = coroutine.wrap(function(): nil
+    inner(2)
+end)
+step()
+]==], function(host: any, reply: any): nil
+        test.eq(reply.status, "failed", reply.output)
+        test.eq(#reply.failures, 1)
+        test.contains(reply.failures[1].error.text, "deep")
+        local stack = operations.state(host, {at = reply.failures[1].at})
+        test.eq(stack.frames[1].variables[1].value.value, "0")
+        test(stack.framesTotal >= 5, "the frames that resumed it are there")
+    end)
+end
+
+function M.aStackThatOverflowedIsCutInTheMiddle(): nil
+    run([==[
+local function deeper(depth: integer): integer
+    return deeper(depth + 1) + 1
+end
+print(deeper(0))
+]==], function(host: any, reply: any): nil
+        test.eq(reply.status, "failed", reply.output)
+        local skipped = false
+        for index = 0, 255 do
+            local answer = operations.state(host, {at = reply.failures[1].at, frame = index})
+            if answer.ok and answer.frames[1].framesSkipped ~= nil then
+                skipped = true
+            end
+        end
+        test(skipped, "the report says how many frames it left out")
+    end)
+end
+
+-- What an error object does when it is printed is the program's, and no part of this.
+function M.aReportRunsNothingOfTheErrors(): nil
+    run([==[
+local metatable = setmetatable
+error(metatable({code = 7}, {__tostring = function(): string
+    error("raised by __tostring")
+end}))
+]==], function(host: any, reply: any): nil
+        test(#reply.failures >= 1, reply.output)
+        local shown = reply.failures[1].error
+        test.eq(shown.items[1].key, "code")
+        test.eq(shown.items[1].value.value, "7")
+        test(host ~= nil)
+    end)
+end
+
+return M

@@ -1,0 +1,235 @@
+--[[
+Turns on the failure reports of a program about to run in this process.
+
+The runtime writes a report itself, at the failure, so everything it needs to know of
+the program goes to it first: which modules take a program's errors for a tool, which
+field names hold what no report may show, and the values of the environment's
+variables, which are where a program's secrets usually come from.
+]]
+module nupp.tools.debug.reporting
+
+local calls = require("nupp.runtime.reportcalls")
+local fs = require("nupp.compiler.fs")
+local variablerows = require("nupp.compiler.vm.variablerows")
+
+--- The variable that names the run a launcher has made for a program, so the program
+--- reports there and doesn't make a run of its own.
+export const RUN_VARIABLE = "NUPP_DEBUG_RUN"
+
+--- The folder of a run its reports are in.
+export const REPORTS = "reports"
+
+cdef function nuppreportvariable(index: uint64): cstring?
+
+-- The files, from the source root, whose protected calls take a program's errors for
+-- a tool: an error they take is the program's failure. The test runner's is the name
+-- it is loaded by.
+const BOUNDARIES: {
+    string
+} = {
+    "nupp:test-runner",
+    "nupp/tools/cli/run.nupp",
+    "nupp/runtime/scheduler.nupp",
+    "nupp/runtime/workerentry.nupp",
+    "nupp/runtime/workerlanes.nupp"
+}
+
+--- The names whose values are withheld in any case, wherever they are a field or a key:
+--- the headers that carry credentials, then the library's own fields that do.
+export const CREDENTIALS: {
+    string
+} = {
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "password",
+    "_password",
+    "privatekey",
+    "proxycredentials"
+}
+
+-- A shorter value is too likely to be part of something else.
+const SECRET_BYTES = 8
+
+-- Variables whose values are paths, names and settings a program prints anyway.
+const HARMLESS: {[string]: boolean} = {
+    APPDATA = true,
+    COLORTERM = true,
+    COMPUTERNAME = true,
+    COMSPEC = true,
+    EDITOR = true,
+    HOME = true,
+    HOMEPATH = true,
+    HOSTNAME = true,
+    LANG = true,
+    LANGUAGE = true,
+    LOCALAPPDATA = true,
+    LOGNAME = true,
+    OLDPWD = true,
+    OS = true,
+    PATH = true,
+    PATHEXT = true,
+    PROGRAMDATA = true,
+    PROGRAMFILES = true,
+    PWD = true,
+    SHELL = true,
+    SYSTEMROOT = true,
+    TEMP = true,
+    TERM = true,
+    TERM_PROGRAM = true,
+    TMP = true,
+    TMPDIR = true,
+    USER = true,
+    USERNAME = true,
+    USERPROFILE = true,
+    WINDIR = true
+}
+
+--- Whether no report hides the value of the environment variable `name`.
+export function harmless(name: string): boolean
+    local upper = name:upper()
+
+    return HARMLESS[upper] == true or upper:find("^LC_") ~= nil or upper:find("^XDG_") ~= nil or upper:find("^NUPP_") ~= nil
+end
+
+--- The environment's variables, by name.
+export function environment(): {[string]: string}
+    local found: {[string]: string} = {}
+    local index: integer = 0
+    while true do
+        local text = nuppreportvariable(index as uint64)
+        if text == nil then
+            return found
+        end
+        -- Windows keeps names that start with `=`.
+        local name, value = tostring(text):match("^(=?[^=]*)=(.*)$")
+        if name ~= nil then
+            found[name as string] = value as string
+        end
+        index = (index + 1) as integer
+    end
+end
+
+--- The values in `variables` that no report or saved output may hold, longest first,
+--- so that hiding one never leaves the end of another.
+export function secrets(variables: {[string]: string}): {string}
+    local values: {string} = {}
+    local seen: {[string]: boolean} = {}
+    for name, value in pairs(variables) do
+        if #value >= SECRET_BYTES and not harmless(name) and not seen[value] then
+            seen[value] = true
+            values[#values + 1] = value
+        end
+    end
+    table.sort(values, function(a: string, b: string): boolean
+        if #a ~= #b then
+            return #a > #b
+        end
+
+        return a < b
+    end)
+
+    return values
+end
+
+--- Whether `path` is a file of the tools that run a program, rather than its own.
+export function isBoundary(path: string): boolean
+    path = path:gsub("\\", "/")
+    for _, file in ipairs(BOUNDARIES) do
+        if path == file or path == "@" .. file or path:sub(-#file - 1) == "/" .. file then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- What stands in saved output for a secret.
+export const HIDDEN = "[withheld]"
+
+--- Hides secrets in text that comes a piece at a time, so one that is cut in two is
+--- found all the same: it holds back as much as could start a secret.
+export record Hider
+    --- As `secrets` answers them, longest first.
+    values: {string}
+    waiting: string = ""
+
+    --- What can be shown now that `chunk` has come. `last` says nothing more will.
+    function feed(self, chunk: string, last: boolean): string
+        local text = self.waiting .. chunk
+        local longest = self.values[1] ~= nil and #self.values[1] or 0
+        -- A secret that starts here or before is all in `text`.
+        local limit = last and #text or #text - longest + 1
+        local shown: {string} = {}
+        local at = 1
+        while at <= limit do
+            local first, size = 0, 0
+            for _, value in ipairs(self.values) do
+                local found = text:find(value, at, true)
+                if found ~= nil and found <= limit and (first == 0 or found < first) then
+                    first = found
+                    size = #value
+                end
+            end
+            if first == 0 then
+                break
+            end
+            shown[#shown + 1] = text:sub(at, first - 1)
+            shown[#shown + 1] = HIDDEN
+            at = first + size
+        end
+        if at <= limit then
+            shown[#shown + 1] = text:sub(at, limit)
+            at = limit + 1
+        end
+        self.waiting = text:sub(at)
+
+        return table.concat(shown)
+    end
+end
+
+--- What hides `values`, as `secrets` answers them.
+export function hiding(values: {string}): Hider
+    return Hider(values = values)
+end
+
+local function word(value: integer): string
+    local bytes: {string} = {}
+    for index = 0, 7 do
+        bytes[index + 1] = string.char(value >> index * 8 & 255)
+    end
+
+    return table.concat(bytes)
+end
+
+--- What the runtime is told of a program: how many boundary files, withheld names and
+--- secrets there are, a word each, then those strings, each its length and its bytes
+--- padded to a word.
+export function marks(boundaries: {string}, names: {string}, values: {string}): string
+    local parts: {string} = {word(#boundaries), word(#names), word(#values)}
+    for _, list in ipairs({boundaries, names, values}) do
+        for _, text in ipairs(list) do
+            parts[#parts + 1] = word(#text)
+            parts[#parts + 1] = text
+            parts[#parts + 1] = ("\0"):rep(-#text % 8)
+        end
+    end
+
+    return table.concat(parts)
+end
+
+--- Reports this process's failures to `folder` from now on, and has everything it
+--- compiles name its variables. Answers what is wrong, or nil.
+export function start(folder: string): string?
+    if not fs.mkdir(folder) then
+        return "cannot create " .. folder
+    end
+    variablerows.useDebug(true)
+    local status = calls.start(
+        fs.absolute(folder),
+        marks(BOUNDARIES, CREDENTIALS, secrets(environment()))
+    )
+
+    return status ~= 0 and "cannot report failures to " .. folder .. " (error " .. tostring(-status) .. ")" or nil
+end
