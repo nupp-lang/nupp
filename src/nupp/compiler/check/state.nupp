@@ -516,6 +516,10 @@ export record Checker
     --- Allocation- and raising-free region checks, judged after effect inference.
     effectRegions: any
 
+    --- The functions that promise to stay off the collected heap, held until
+    --- inference settles.
+    nogc: any
+
     falseDefault: any
     inlining: any
 

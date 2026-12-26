@@ -1,0 +1,143 @@
+module nupp.core.bytecode.objectrules
+
+--[[
+What each opcode may do with a typed object, a record `NEW.<CLASS>` places
+(specs/todo/compiler/core-interpreter.md#checking-objects). The runtime follows
+which value slots hold one through every loaded chunk's functions
+(nupp.runtime.core.objectadmission) and refuses a chunk that breaks a rule
+here, since `LOADF` and `STOREF` trust the object they are given.
+
+Every opcode with a value operand needs a row, and the build stops on one
+without: an opcode nobody has thought about would otherwise reach a loaded
+chunk unchecked. To let an opcode take an object, change its row, give the
+runtime a rule that says what the opcode leaves in its slots, and add an
+accepted and a refused case to `tests/core/typed/objectadmissiontest.nupp`.
+
+| Rule | What it says |
+| --- | --- |
+| `plain` | reads no object from its value operands, and defines plain values |
+| `staged` | `plain`, and it may call a metamethod through the frame's last slots, so those hold no object |
+| `window` | `plain`, and it reads and writes from the slot byte `base` names to the frame's end, so those hold no object |
+| `array` | `plain`, and it reads the slots byte `base` starts and the next byte counts |
+| `copy` | defines what the slot it reads holds |
+| `start` | the integer slot it defines holds the region start the one it reads does, if any |
+| `new` | defines an object of `class` with byte 2's references and byte 3's raw words |
+| `load` | reads a field inside the object its operand holds, a reference where `raw` is false |
+| `store` | writes one the same way, into an object of `class`, a plain value |
+| `open` | defines an integer slot as the start of a region around what `new` makes next |
+| `close` | reads an integer slot that holds a region's start, and frees the region objects made since that region opened |
+| `refused` | never in a loaded chunk: nothing here can show it safe |
+]]
+
+--- What one opcode may do with an object.
+export record Rule
+    kind: "plain"
+        | "staged"
+        | "window"
+        | "array"
+        | "copy"
+        | "start"
+        | "new"
+        | "load"
+        | "store"
+        | "open"
+        | "close"
+        | "refused"
+    base: integer
+    class: string
+    raw: boolean
+end
+
+--- The storage classes a rule names, by their codes from one. A `RESULT` object is
+--- where the caller asked for it.
+export const CLASSES: {string} = {"FRAME", "REGION", "GC", "RESULT"}
+
+--- The classes a store names. A `RESULT` object takes a `GC` one's.
+export const STORED: {string} = {"FRAME", "REGION", "GC"}
+
+local function rule(
+    kind: "plain"
+    | "staged"
+    | "window"
+    | "array"
+    | "copy"
+    | "start"
+    | "new"
+    | "load"
+    | "store"
+    | "open"
+    | "close"
+    | "refused",
+    base: integer?,
+    class: string?,
+    raw: boolean?
+): Rule
+    return Rule(kind = kind, base = base or 0, class = class or "", raw = raw == true)
+end
+
+const RULES: {[string]: Rule} = {}
+
+local function each(names: string, made: Rule): nil
+    for name in names:gmatch("%S+") do
+        assert(RULES[name] == nil, "two object rules for " .. name)
+        RULES[name] = made
+    end
+end
+
+each("K Nil Not NewCell GetCell SetCell GetUpval NewTable MathFloor Require", rule("plain"))
+each("DataNew DataPut DataGet Ret JmpIf JmpIfNot", rule("plain"))
+each("BOX.I BOX.F UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64 RET.V YIELD.V AWAIT.V", rule("plain"))
+each("LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", rule("plain"))
+each("Add Sub Mul Mod Lt Le Eq GetIdx SetIdx Len Destroy", rule("staged"))
+each("CallK CallV PCall RetN RetV XPHandle", rule("window", 1))
+each("NewClosure LibCall", rule("window", 2))
+-- `RET.V` and `CALLT` answer an object where the function's typed signature says
+-- so, which the runtime reads.
+each("CALLT RET.N", rule("window", 1))
+each("FrameGet", rule("array", 3))
+each("Move MOV.V", rule("copy"))
+each("MOV.I", rule("start"))
+each("REGION.OPEN", rule("open"))
+each("REGION.CLOSE", rule("close"))
+for _, class in ipairs(CLASSES) do
+    each("NEW." .. class, rule("new", 0, class))
+end
+for _, class in ipairs(STORED) do
+    each("STOREF.V." .. class, rule("store", 0, class))
+    each("STOREF.I64." .. class .. " STOREF.F64." .. class, rule("store", 0, class, true))
+end
+each("LOADF.V", rule("load"))
+each("LOADF.I64 LOADF.F64", rule("load", 0, "", true))
+-- Owned objects are freed by a `DROP` the check does not follow, and nothing
+-- makes a span yet.
+each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP SPANLEN", rule("refused"))
+for _, width in ipairs({"I64", "F64", "V"}) do
+    each(("SPANGET.%s.BOUNDS SPANGET.%s.CITED"):format(width, width), rule("refused"))
+    each(("SPANSET.%s.BOUNDS SPANSET.%s.CITED"):format(width, width), rule("refused"))
+end
+-- The callees these name are not checked, and the compiler emits none.
+each("CALL CALLIMPORT CALLF CALLI CALLC PANIC", rule("refused"))
+
+--- Every rule a row states, by opcode name.
+export function rows(): {[string]: Rule}
+    local result: {[string]: Rule} = {}
+    for name, made in pairs(RULES) do
+        result[name] = made
+    end
+
+    return result
+end
+
+--- The rule of opcode `name`, whose encoded operands are `fields`. One that
+--- names no value slot needs none.
+export function of(name: string, fields: {any}): Rule
+    local found = RULES[name]
+    if found ~= nil then
+        return found
+    end
+    for _, field in ipairs(fields) do
+        assert(field.class ~= "v", "no object rule for " .. name .. " (nupp.core.bytecode.objectrules)")
+    end
+
+    return rule("plain")
+end

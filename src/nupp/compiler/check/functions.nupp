@@ -2334,13 +2334,17 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     -- A function annotated `@nosuspend` promises it through its type as well, so it
-    -- fits a `@nosuspend function(...)` slot wherever it is passed. One annotated
+    -- fits a `@nosuspend function(...)` slot wherever it is passed, and one annotated
+    -- `@nogc` a `@nogc` slot. One annotated
     -- `@unsafe` carries that too, so every call to it needs `@unsafe`.
     -- The signature published ahead of the body says the same, so a call written above
     -- the declaration is held to it too.
     local function promised(body: any, ft: Type): Type
         if body and (body as any).declaredNoSuspend then
             ft = T.withYields(ft, false)
+        end
+        if body and (body as any).declaredNoGc and ft.tag == "func" then
+            ft = T.funcWith(ft as T.Func, {noGc = true})
         end
         if body and (body as any).declaredUnsafe and ft.tag == "func" then
             ft = T.funcWith(ft as T.Func, {unsafeCall = true})
@@ -2569,6 +2573,9 @@ export function install(c: state.Checker): state.StatHandlers
         if noSuspendContract then
             c.nosuspend.region({body = (body as cst.Funcbody).body})
             c.noSuspendDepth = c.noSuspendDepth + 1
+        end
+        if importedContract and (declared as T.Func).noGc == true then
+            c.nogc.hold(body, syntaxview.firstToken(view, fname), "the declaration of this function says it")
         end
         body.publishedBy = owner or stat.exported == true or ownerKey == c.moduleLocal
         local ft = c.checkFuncbody(body, selfType)
