@@ -44,6 +44,7 @@ module nupp.serde.internal.valuebuilder
 const utf8 = require("utf8")
 const {type Span} = require("bytes.span")
 local metatable = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 ----------------------------------------------------------------------------
 -- Reading encoded values
@@ -120,7 +121,7 @@ local function decodeString(borrows source: any, first: integer, length: integer
                 -- from sub past the end; the code must be exactly four hex
                 -- digits.
                 local hex = bytes:sub(position + 1, position + 4)
-                if #hex < 4 or hex:find("%X") ~= nil then
+                if #hex < 4 or not textscan.all(hex, textscan.ishex) then
                     error("invalid value stream Unicode escape", 0)
                 end
                 local codepoint = tonumber(hex, 16)
@@ -133,7 +134,7 @@ local function decodeString(borrows source: any, first: integer, length: integer
                         error("unmatched value stream high surrogate", 0)
                     end
                     local lowHex = bytes:sub(position + 2, position + 5)
-                    if #lowHex < 4 or lowHex:find("%X") ~= nil then
+                    if #lowHex < 4 or not textscan.all(lowHex, textscan.ishex) then
                         error("invalid value stream low surrogate", 0)
                     end
                     local low = tonumber(lowHex, 16)
@@ -883,7 +884,7 @@ end
 --- @raises string when the value would be a second root, or an object value with no key
 export function integerSlice(builder: any, borrows source: any, start: uint32, len: uint32): nil
     local bytes = sourceSlice(source, start, len, "integer")
-    if bytes:match("^%-?%d+$") == nil then
+    if not textscan.isinteger(bytes) then
         error("value stream integer is invalid", 2)
     end
     local value = tonumber(bytes)

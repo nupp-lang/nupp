@@ -154,6 +154,7 @@ local suspensionContract = require("nupp.suspension.contracts")
 -- A plain thread rather than the VM's owned one: the pump keeps its parked
 -- task in a field across calls, which an affine thread cannot be stored in.
 local coroutines = require("nupp.suspension.internal.coroutines")
+local textscan = require("nupp.util.internal.textscan")
 
 --- Called with the results of a call whose caller stopped waiting.
 export type Late = contracts.Late
@@ -192,6 +193,10 @@ end
 
 const MAX_KIND_BYTES = 128
 
+local function iskindbyte(byte: integer): boolean
+    return textscan.isalnum(byte) or byte == 0x5f or byte == 0x2d or byte == 0x2e
+end
+
 local function checkedKind(kind: string): string
     if type(kind) ~= "string" then
         error("nupp: a host kind must be a string, not " .. type(kind), 3)
@@ -199,7 +204,12 @@ local function checkedKind(kind: string): string
     if #kind > MAX_KIND_BYTES then
         error("nupp: host kind " .. kind:sub(1, 32) .. "... is longer than 128 bytes", 3)
     end
-    if not kind:match("^[%w_%-]+%.[%w_%-%.]*[%w_%-]$") or kind:has("..") then
+    if not textscan.all(kind, iskindbyte)
+        or not kind:has(".")
+        or kind:startswith(".")
+        or kind:endswith(".")
+        or kind:has("..")
+    then
         error("nupp: host kind " .. string.format("%q", kind) .. " must be dot-separated names", 3)
     end
     if kind:sub(1, 5) == "nupp." then

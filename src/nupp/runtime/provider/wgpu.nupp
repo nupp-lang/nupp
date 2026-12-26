@@ -18,6 +18,7 @@ settled the request has returned.
 
 local memory = require("nupp.runtime.provider.wgpumemory")
 local storage = require("nupp.vm.storagebinding")
+local textscan = require("nupp.util.internal.textscan")
 
 const WINDOWS = package.config:sub(1, 1) == "\\"
 
@@ -174,6 +175,10 @@ export function backendname(value: integer): string
     return BACKEND_NAMES[value] or "empty"
 end
 
+local function isnamebyte(byte: integer): boolean
+    return byte ~= 0x2c and not textscan.isspace(byte)
+end
+
 --- The instance backends WGPU_BACKEND asks for, or zero for every one.
 --- @raises string when a name in the variable is not a backend
 export function requestedbackends(): integer
@@ -182,7 +187,7 @@ export function requestedbackends(): integer
         return 0
     end
     local bits = 0
-    for name in wanted:lower():gmatch("[^,%s]+") do
+    for _, name in ipairs(textscan.runs(wanted:lower(), isnamebyte)) do
         local bit = BACKENDS[name]
         if bit == nil then
             error(("WGPU_BACKEND names unknown backend %q"):format(name), 0)

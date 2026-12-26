@@ -29,6 +29,7 @@ const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
 local metatable = require("nupp.internal.metatable")
 const textparts = require("nupp.util.internal.textparts")
+local textscan = require("nupp.util.internal.textscan")
 
 -- Messages cross as counted bytes, so they carry any byte, NUL included: a
 -- string goes as a span over its own bytes, and what comes back is copied
@@ -225,7 +226,7 @@ local function rendered(problem: any): string
     lines[#lines + 1] = "stack traceback:\n\t[nupp-worker]"
     local trace = debug.traceback("", 2) as string
     for _, line in ipairs(textparts.pieces(trace, "\n")) do
-        local trimmed = line:match("^%s*(.-)$") as string
+        local trimmed = line:sub(textscan.run(line, textscan.isspace))
         if trimmed ~= "" and trimmed ~= "stack traceback:" then
             lines[#lines + 1] = "\t" .. trimmed
         end

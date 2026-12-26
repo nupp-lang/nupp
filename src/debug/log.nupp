@@ -270,6 +270,7 @@ local NAMES = {"error", "warn", "info", "debug",}
 local INDEX = {off = 0, error = 1, warn = 2, info = 3, debug = 4,}
 
 const clock = require("debug.internal.clock")
+local textscan = require("nupp.util.internal.textscan")
 
 -- Exported functions are bound across the whole file, so state that shares a name
 -- with one (`formatter`, the warning switch) is named apart from it here, and the
@@ -464,14 +465,14 @@ local function render(message: string, ...: any): string
                     finish = finish + 1
                     current = message:sub(finish, finish)
                 end
-                while current:find("[0-9]") do
+                while textscan.all(current, textscan.isdigit) do
                     finish = finish + 1
                     current = message:sub(finish, finish)
                 end
                 if current == "." then
                     finish = finish + 1
                     current = message:sub(finish, finish)
-                    while current:find("[0-9]") do
+                    while textscan.all(current, textscan.isdigit) do
                         finish = finish + 1
                         current = message:sub(finish, finish)
                     end

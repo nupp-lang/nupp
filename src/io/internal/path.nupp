@@ -11,6 +11,8 @@ export const Path = pathTypes.Path
 const environment = require("nupp.io.path.provider")
 const pathtext = require("nupp.io.path.pathtext")
 const utf8 = require("utf8")
+local textscan = require("nupp.util.internal.textscan")
+local textparts = require("nupp.util.internal.textparts")
 
 local descriptors: {[any]: any} = metatable.weak("k")
 
@@ -26,16 +28,20 @@ local function validText(value: any, what: string, level: integer): string
 end
 
 local function reservedDevice(value: string): boolean
-    local base = (value:match("^([^.]*)") or value):upper()
+    local base = (textparts.first(value, ".") ?? ""):upper()
     return base == "CON"
         or base == "PRN"
         or base == "AUX"
         or base == "NUL"
-        or base:match("^COM[1-9]$") ~= nil
-        or base:match("^LPT[1-9]$") ~= nil
+        or #base == 4 and (base:startswith("COM") or base:startswith("LPT")) and ("123456789"):has(base:sub(4))
         -- Windows treats the ISO-8859-1 superscript digits as device-number
         -- suffixes too, despite their multibyte UTF-8 representation.
         or base == "COM¹" or base == "COM²" or base == "COM³" or base == "LPT¹" or base == "LPT²" or base == "LPT³"
+end
+
+-- The Windows drive `text` starts with, colon included, or nil.
+local function driveof(text: string): string?
+    return text:byte(2) == 0x3a and textscan.isletter(text:byte() as integer) and text:sub(1, 2) or nil
 end
 
 local function hex(byte: integer): string
@@ -78,7 +84,7 @@ local function component(value: any, level: integer): string
     if text:sub(-1) == "." or text:sub(-1) == " " then
         error("nupp: os application path component must not end in a dot or space", level)
     end
-    if text:find("[/\\]", 1) or text:find("[<>:\"|?*]") or reservedDevice(text) then
+    if textscan.hasany(text, "/\\<>:\"|?*") or reservedDevice(text) then
         error("nupp: os application path component is not portable", level)
     end
     for index = 1, #text do
@@ -148,9 +154,9 @@ export function absolute(self: Path): (Path?, string?)
         if current == nil then
             return nil, reason
         end
-        local drive = WINDOWS and text:match("^([A-Za-z]:)") or nil
+        local drive = WINDOWS and driveof(text) or nil
         if drive ~= nil then
-            local currentDrive = (current as string):match("^([A-Za-z]:)")
+            local currentDrive = driveof(current as string)
             if currentDrive == nil or currentDrive:lower() ~= drive:lower() then
                 return nil, "cannot resolve a drive-relative path from another drive"
             end

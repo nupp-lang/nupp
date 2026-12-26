@@ -1,6 +1,8 @@
 module nupp.serde.internal.timestamps
 
 local core = require("nupp.serde.internal.value")
+local textscan = require("nupp.util.internal.textscan")
+local textparts = require("nupp.util.internal.textparts")
 
 local function leap(year: integer): boolean
     return year % 4 == 0 and (year % 100 ~= 0 or year % 400 == 0)
@@ -13,13 +15,30 @@ end
 
 local months: {integer} = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 
+-- Whether `text` starts as `shape` does, where a 0 stands for any digit.
+local function follows(text: string, shape: string): boolean
+    for at = 1, #shape do
+        local wanted, byte = shape:byte(at) as integer, text:byte(at) ?? 0
+        if wanted == 0x30 and not textscan.isdigit(byte) or wanted ~= 0x30 and byte ~= wanted then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The number `text` holds between two bytes.
+local function part(text: string, first: integer, last: integer): integer
+    return tonumber(text:sub(first, last)) as integer
+end
+
 export function parseDateTime(text: string): core.Timestamp
-    local y, m, d, h, minute, second, fraction = text:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)(.*)Z$")
-    if y == nil then
+    if not text:endswith("Z") or not follows(text, "0000-00-00T00:00:00") then
         error("expected a UTC date-time", 2)
     end
-    local year, month, day = tonumber(y) as integer, tonumber(m) as integer, tonumber(d) as integer
-    local hour, min, sec = tonumber(h) as integer, tonumber(minute) as integer, tonumber(second) as integer
+    local year, month, day = part(text, 1, 4), part(text, 6, 7), part(text, 9, 10)
+    local hour, min, sec = part(text, 12, 13), part(text, 15, 16), part(text, 18, 19)
+    local fraction = text:sub(20, -2)
     if year < 1 or month < 1 or month > 12 then
         error("invalid date", 2)
     end
@@ -29,8 +48,8 @@ export function parseDateTime(text: string): core.Timestamp
     end
     local nanos: integer = 0
     if fraction ~= "" then
-        local digits = fraction:match("^%.(%d+)$")
-        if digits == nil or #digits > 9 then
+        local digits, pointed = fraction:cutprefix(".")
+        if not pointed or #digits > 9 or not textscan.all(digits, textscan.isdigit) then
             error("invalid nanosecond fraction", 2)
         end
         nanos = tonumber(digits .. string.rep("0", 9 - #digits)) as integer
@@ -77,7 +96,7 @@ export function dateTime(borrows value: core.Timestamp): string
         month += 1
     end
     local time = seconds - days * 86400
-    local fraction = value.nanos == 0 and "" or "." .. ("%09d"):format(value.nanos):gsub("0+$", "")
+    local fraction = value.nanos == 0 and "" or "." .. ("%09d"):format(value.nanos):trimend("0")
 
     return (
         "%04d-%02d-%02dT%02d:%02d:%02d%sZ"
@@ -103,13 +122,13 @@ local function step(digits: string, increase: boolean): string
     if carry == 1 then
         text = "1" .. text
     end
-    text = text:gsub("^0+", "")
+    text = textparts.trimzeros(text)
 
     return text == "" and "0" or text
 end
 
 local function seconds(text: string): nil
-    if not text:match("^%-?%d+$") then
+    if not textscan.isinteger(text) then
         error("invalid epoch seconds", 2)
     end
     local digits = text:sub(1, 1) == "-" and text:sub(2) or text
@@ -133,12 +152,13 @@ export function epoch(borrows value: core.Timestamp): string
         whole = "0"
     end
 
-    return whole .. "." .. ("%09d"):format(nanos):gsub("0+$", "")
+    return whole .. "." .. ("%09d"):format(nanos):trimend("0")
 end
 
 export function parseEpoch(text: string): core.Timestamp
-    local whole, fraction = text:match("^(%-?%d+)%.(%d+)$")
-    if whole == nil then
+    local point = text:index(".") or 0
+    local whole, fraction = text:sub(1, point - 1), text:sub(point + 1)
+    if point == 0 or not textscan.isinteger(whole) or not textscan.all(fraction, textscan.isdigit) then
         seconds(text)
         return core.Timestamp(seconds = text == "-0" and "0" or text, nanos = 0)
     end

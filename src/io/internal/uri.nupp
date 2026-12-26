@@ -6,6 +6,7 @@ local provider = require("nupp.io.uri.provider")
 
 local bounded = require("io.internal.boundedcache")
 local metatable = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 export type URI = uriTypes.URI
 export const URI = uriTypes.URI
@@ -15,7 +16,7 @@ local function fromComponents(components: any): (string?, string?)
         return nil, "nupp: io.URI.of needs absolute text or URI components"
     end
     local scheme = components.scheme
-    if type(scheme) ~= "string" or not (scheme as string):match("^[A-Za-z][A-Za-z0-9+.-]*$") then
+    if type(scheme) ~= "string" or not textscan.isscheme(scheme as string) then
         return nil, "nupp: URI components need a non-empty scheme"
     end
     for _, name in ipairs({"userinfo", "host", "path", "query", "fragment",}) do
@@ -31,16 +32,19 @@ local function fromComponents(components: any): (string?, string?)
     -- A delimiter that would end the component early. `#` always starts the
     -- fragment, `?` starts the query anywhere before one, and inside the
     -- authority `/`, `?` and `#` end it while `@` moves the host boundary.
-    for name, delimiters in pairs({userinfo = "[/?#]", host = "[/?#@]", path = "[?#]", query = "#",}) do
+    for name, delimiters in pairs({userinfo = "/?#", host = "/?#@", path = "?#", query = "#",}) do
         local value = components[name]
-        if value ~= nil and (value as string):find(delimiters) ~= nil then
+        if value ~= nil and textscan.hasany(value as string, delimiters) then
             return nil, "nupp: URI component " .. name .. " cannot contain a component delimiter"
         end
     end
     -- A colon in a host ends it and starts the port, unless it is inside an
     -- IPv6 literal's brackets.
     local host = components.host
-    if host ~= nil and (host as string):has(":") and not (host as string):match("^%[[^%]]*%]$") then
+    local literal = host ~= nil
+        and (host as string):startswith("[")
+        and (host as string):index("]") == #(host as string)
+    if host ~= nil and (host as string):has(":") and not literal then
         return nil, "nupp: URI component host cannot contain a component delimiter"
     end
     -- RFC 3986 section 3.3: beside an authority a path is empty or rooted, and

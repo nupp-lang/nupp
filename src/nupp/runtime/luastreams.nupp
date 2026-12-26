@@ -22,6 +22,7 @@ const luaargs = require("nupp.runtime.luaargs")
 const hostcalls = require("nupp.runtime.hostcalls")
 const transfers = require("nupp.runtime.filetransfers")
 local metatable = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 -- The bytes a read asks the file for at a time, as stdio's buffer holds.
 const BUFFER = 4096
@@ -719,5 +720,9 @@ meta.__tostring = function(self: any): string
         return "file (closed)"
     end
 
-    return "file (" .. (string.match(tostring(s), "0x%x+") or "?") .. ")"
+    local name = tostring(s)
+    local at = name:index("0x")
+    local stop = at and textscan.run(name, textscan.ishex, at + 2) or 0
+
+    return "file (" .. (at and stop > at + 2 and name:sub(at, stop - 1) or "?") .. ")"
 end

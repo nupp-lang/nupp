@@ -7,6 +7,9 @@ export type Kernel = api.Kernel
 export type Binding = api.Binding
 export type ArtifactSet = api.ArtifactSet
 export const ArtifactSet = api.ArtifactSet
+-- The lanes of each vector uniform.
+const VECTOR_LANES: {[string]: integer} = {float32x2 = 2, float32x3 = 3, float32x4 = 4}
+
 export function compileGenerated(
     borrows context: api.Context,
     artifacts: api.ArtifactSet,
@@ -43,7 +46,7 @@ local function pack(uniforms: {any}, count: integer, arguments: any): {uint32}
         elseif slot.kind == "int32" or slot.kind == "uint32" then
             words[word] = math.u32.wrap(value as integer)
         else
-            local width = assert(math.tointeger(tonumber(slot.kind:match("^float32x([234])$"))), "GPU uniform kind")
+            local width = assert(VECTOR_LANES[slot.kind], "GPU uniform kind")
             for lane = 1, width do
                 words[word + lane - 1] = floatWord(value[lane])
             end

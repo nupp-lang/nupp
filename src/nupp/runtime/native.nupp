@@ -7,6 +7,7 @@ module nupp.runtime.native
 
 export const ffi = require("ffi")
 local metatable = require("nupp.internal.metatable")
+local textparts = require("nupp.util.internal.textparts")
 
 ffi.cdef(
     [[
@@ -42,7 +43,9 @@ local function open(): any
         return ffi.load(wanted)
     end
     local source = debug.getinfo(1, "S").source
-    local root = source:match("^@(.+)/[^/]+$") or "."
+    local file, named = source:cutprefix("@")
+    local parent = named and textparts.parent(file, "/") or ""
+    local root = parent ~= "" and parent or "."
     local library = ffi.os == "Windows" and "/lib/nupp_native.dll" or "/lib/nupp_native"
     for _, base in ipairs({root, root .. "/..", root .. "/../.."}) do
         local found, value = pcall(ffi.load, base .. library)

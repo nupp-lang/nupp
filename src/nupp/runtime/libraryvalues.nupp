@@ -18,6 +18,7 @@ local debugcalls = require("nupp.runtime.debugcalls")
 local tableprotocol = require("nupp.runtime.tableprotocol")
 local setoperators = require("nupp.runtime.setoperators")
 local metatables = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 -- The ambient `package` table: its `loaded` and `preload` as Lua's, and
 -- fields a program sets on it. `loaded` holds the standard libraries, as
@@ -656,10 +657,11 @@ local libraries: {
     [string]: {[string]: any}
 } = {math = mathmembers, string = stringmembers, table = {}, coroutine = {}, debug = {}}
 for name, value in pairs(functions) do
-    local library, field = string.match(name, "^(%a+)%.(%a+)$")
-    local members = library and libraries[library]
-    if members ~= nil then
-        members[field as string] = value
+    local dot = stringhelpers.index(name, ".") or 0
+    local members = libraries[string.sub(name, 1, dot - 1)]
+    local field = string.sub(name, dot + 1)
+    if members ~= nil and textscan.all(field, textscan.isletter) then
+        members[field] = value
     end
 end
 -- The plain-text helpers, which no call of the core answers.

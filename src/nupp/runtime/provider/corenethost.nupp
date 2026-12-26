@@ -6,6 +6,7 @@ const pollcalls = require("nupp.runtime.pollcalls")
 const span = require("bytes.span")
 const byteio = require("nupp.io.internal.bytes")
 const storage = require("nupp.runtime.provider.heapstorage")
+local textscan = require("nupp.util.internal.textscan")
 
 const LISTEN = 1
 const CONNECT = 2
@@ -179,9 +180,14 @@ export function address(stream: integer, peer: boolean): (string?, integer?)
     if type(result) ~= "string" then
         return nil, nil
     end
-    local port, host = string.match(result as string, "^(%d+)\n(.+)$")
+    local text = result as string
+    local line = text:index("\n") or 0
+    local port, host = text:sub(1, line - 1), text:sub(line + 1)
+    if line == 0 or host == "" or not textscan.all(port, textscan.isdigit) then
+        return nil, nil
+    end
 
-    return host, port and math.tointeger(tonumber(port)) or nil
+    return host, math.tointeger(tonumber(port))
 end
 
 export function listenerPort(listener: integer): integer
@@ -253,12 +259,17 @@ export function receive(socket: integer, maximum: integer): (string?, string?, i
         return nil, nil, nil, nil, reason(result as integer)
     end
     const wire = result as string
-    local port, truncated, host, start = string.match(wire, "^(%d+)\n([01])\n([^\n]+)\n()")
-    if start == nil then
+    -- `PORT\nTRUNCATED\nHOST\n`, then the datagram.
+    local line = textscan.run(wire, textscan.isdigit)
+    local truncated = wire:sub(line, line + 2)
+    local start = wire:index("\n", line + 3) or 0
+    if line == 1 or truncated ~= "\n0\n" and truncated ~= "\n1\n" or start <= line + 3 then
         return nil, nil, nil, nil, "invalid datagram address from the reactor"
     end
 
-    return wire:sub(start), host, math.tointeger(tonumber(port)), truncated == "1"
+    local port = math.tointeger(tonumber(wire:sub(1, line - 1)))
+
+    return wire:sub(start + 1), wire:sub(line + 3, start - 1), port, truncated == "\n1\n"
 end
 
 export function sendTo(socket: integer, host: string, port: integer, bytes: string): (boolean, string?)

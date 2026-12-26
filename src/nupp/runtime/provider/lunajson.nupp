@@ -35,6 +35,7 @@ local newDecoder = require(
 ) as function(): function(string, integer?, any?, boolean?): any
 local newEncoder = require("nupp.runtime.vendor.lunajson.encoder") as function(): function(any, any?): string
 local contracts = require("serde.json.internal.contracts")
+local textscan = require("nupp.util.internal.textscan")
 local core = {decode = newDecoder(), encode = newEncoder(),}
 local json = {}
 
@@ -142,15 +143,18 @@ end
 -- form the native decoder uses, rather than where in the vendored code it was
 -- noticed.
 local function vendorProblem(problem: any): string
-    local text = tostring(problem)
-    text = text:gsub("^%a:[^\n:]-:%d+: ", "", 1)
-    text = text:gsub("^[^\n:]-:%d+: ", "", 1)
-    local at, reason = text:match("^parse error at (%d+): (.*)$")
-    if at ~= nil then
-        return "invalid JSON at byte " .. at .. ": " .. reason
+    local text = textscan.withoutplace(tostring(problem))
+    local place, found = text:cutprefix("parse error at ")
+    local stop = textscan.run(place, textscan.isdigit)
+    if found and stop > 1 and place:sub(stop, stop + 1) == ": " then
+        return "invalid JSON at byte " .. place
     end
 
     return text
+end
+
+local function needsescape(byte: integer): boolean
+    return byte < 0x20 or byte == 0x22 or byte == 0x5c
 end
 
 -- A string as a JSON string token. Plain ASCII with nothing to escape, which
@@ -162,7 +166,7 @@ local function quote(text: string): string
     if not utf8.isvalid(text) then
         error("cannot encode invalid UTF-8 as JSON", 0)
     end
-    if string.find(text, "[%z\1-\31\"\\]") then
+    if textscan.any(text, needsescape) then
         return core.encode(text)
     end
 

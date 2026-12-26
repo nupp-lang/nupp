@@ -6,6 +6,7 @@ local core = require("nupp.serde.internal.value")
 local plans = require("nupp.serde.internal.json.plan")
 local json = require("nupp.serde.internal.json.values")
 local timestamps = require("nupp.serde.internal.timestamps")
+local textscan = require("nupp.util.internal.textscan")
 
 -- The member a document reads and writes at; JSON's default policy owns it.
 export record Member is core.Member
@@ -484,10 +485,7 @@ export function float(value: core.Float): Document
 end
 
 export function bigInteger(value: string): Document
-    assert2(
-        value:match("^-?[0-9]+$") and (value == "0" or value == "-0" or value:match("^-?[1-9][0-9]*$")),
-        "invalid big integer"
-    )
+    assert2(textscan.isplaininteger(value), "invalid big integer")
 
     return Document(kind = "biginteger", text = value, elements = {}, fields = {})
 end

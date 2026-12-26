@@ -558,6 +558,7 @@ export type RenderPassDepthStencilAttachment = WGPURenderPassDepthStencilAttachm
 export type RenderPassDescriptor = WGPURenderPassDescriptor
 
 local storage = require("nupp.vm.storagebinding")
+local textscan = require("nupp.util.internal.textscan")
 
 cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
 cdef function strlen(borrows text: voidptr): uint64
@@ -674,8 +675,10 @@ export function new(name: string, initializer: any): any
     if name == "uint64_t" then
         return initializer as uint64
     end
-    local element, size = name:match("^(.-)%[(%d+)%]$")
-    if element ~= nil then
+    local bracket = name:rindex("[") or 0
+    local size = name:sub(bracket + 1, -2)
+    if bracket > 0 and name:endswith("]") and textscan.all(size, textscan.isdigit) then
+        local element = name:sub(1, bracket - 1)
         local count = tonumber(size) as integer
         local value = array(element, count)
         if initializer ~= nil then
@@ -689,8 +692,8 @@ export function new(name: string, initializer: any): any
         end
         return value
     end
-    local unsized = name:match("^(.-)%[%?%]$")
-    if unsized ~= nil then
+    local unsized, counted = name:cutsuffix("[?]")
+    if counted then
         return array(unsized, initializer as integer)
     end
 

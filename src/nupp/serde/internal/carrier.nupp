@@ -1,6 +1,8 @@
 @!internal
 module nupp.serde.internal.carrier
 
+local textscan = require("nupp.util.internal.textscan")
+
 --[[The exact carriers of 64-bit integers and native structs, as the VM holds them.
 
 A 64-bit integer is a number while a double holds it exactly and a boxed integer
@@ -71,9 +73,9 @@ export function format(borrows value: unknown, signed: boolean): string
     -- A boxed integer prints its digits; a double that holds one exactly may
     -- print in exponent form, and every digit `%.0f` writes for it is exact.
     local text = tostring(value as int64)
-    if text:find("[eE.]") then
+    if textscan.hasany(text, "eE.") then
         return ("%.0f"):format((value as number) + 0)
     end
 
-    return (text:gsub("[Uu]?[Ll][Ll]$", ""))
+    return text:trimend("ULul")
 end

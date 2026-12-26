@@ -32,6 +32,7 @@ local pullDecoder = require("nupp.codec.json.internal.decode")
 local serdeDecoder = require("nupp.codec.json.internal.decoder.serde")
 local newBuffer = require("nupp.io.internal.bytes").newBuffer
 local contracts = require("serde.json.internal.contracts")
+local textscan = require("nupp.util.internal.textscan")
 
 local json = {}
 local ARRAY_MARKER, OBJECT_MARKER, ARRAY_SHAPE = {}, {}, {}
@@ -70,18 +71,18 @@ json.EMPTY_OBJECT = metatable.set({}, OBJECT_MARKER)
 -- Lua code that called the decoder. What reaches the caller describes its
 -- text, as a decode failure does, so the position is dropped.
 local function withoutPosition(problem: any): string
-    local text = tostring(problem)
-    text = text:gsub("^%a:[^\n:]-:%d+: ", "", 1)
-    text = text:gsub("^[^\n:]-:%d+: ", "", 1)
+    return textscan.withoutplace(tostring(problem))
+end
 
-    return text
+local function isnumberbyte(byte: integer): boolean
+    return textscan.isdigit(byte) or byte == 0x2b or byte == 0x2d or byte == 0x2e or byte | 0x20 == 0x65
 end
 
 -- The decoder stops at a number token's first byte when its value is not
 -- finite. Only the failure path asks which syntax error that was.
 local function outOfRange(text: string, position: number): boolean
-    local token = text:match("^%-?%d+%.?%d*[eE]?[-+]?%d*", position)
-    local value = token ~= nil and tonumber(token) or nil
+    local first = position as integer
+    local value = tonumber(text:sub(first, textscan.run(text, isnumberbyte, first) - 1))
 
     return value == math.huge or value == -math.huge
 end

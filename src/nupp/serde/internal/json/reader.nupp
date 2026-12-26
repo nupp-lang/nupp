@@ -9,6 +9,8 @@ local documents = require("nupp.serde.internal.json.document")
 local numbers = require("nupp.serde.internal.numbers")
 local encoding = require("nupp.util.internal.encoding")
 local json = require("nupp.serde.internal.json.values")
+local textscan = require("nupp.util.internal.textscan")
+local textparts = require("nupp.util.internal.textparts")
 
 export record Input<M is core.Member> is core.Reader<M>
     @private @readonly cursor: syntax.Cursor
@@ -98,7 +100,7 @@ export record Input<M is core.Member> is core.Reader<M>
     function readbiginteger(exclusive self, member: M): string
         self:live()
         local value = self.cursor:readNumber()
-        if not value:match("^%-?%d+$") then
+        if not textscan.isinteger(value) then
             error("expected big integer", 2)
         end
 
@@ -108,11 +110,14 @@ export record Input<M is core.Member> is core.Reader<M>
     function readdecimal(exclusive self, member: M): core.Decimal
         self:live()
         local token = self.cursor:readNumber()
-        local mantissa, exponent = token:match("^(.-)[eE]([+-]?%d+)$")
-        if mantissa == nil then
-            mantissa, exponent = token, "0"
-        end
-        local whole, fraction = mantissa:match("^(.-)%.(%d+)$")
+        -- The cursor answers only a well-formed number, so what follows its mark
+        -- and its point is digits.
+        local mark = token:lower():index("e")
+        local mantissa = mark and token:sub(1, mark - 1) or token
+        local exponent = mark and token:sub(mark + 1) or "0"
+        local point = mantissa:index(".")
+        local whole = point and mantissa:sub(1, point - 1) or nil
+        local fraction = point and mantissa:sub(point + 1) or ""
         local parsed = tonumber(exponent)
         if parsed == nil or parsed < -2147483648 or parsed > 2147483647 then
             error("decimal exponent is out of range", 2)
@@ -125,7 +130,7 @@ export record Input<M is core.Member> is core.Reader<M>
             local coefficient = whole .. fraction
             local negative = coefficient:sub(1, 1) == "-"
             local digits = negative and coefficient:sub(2) or coefficient
-            digits = digits:gsub("^0+", "")
+            digits = textparts.trimzeros(digits)
             if digits == "" then
                 digits = "0"
             end

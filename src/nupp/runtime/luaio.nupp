@@ -78,7 +78,9 @@ end
 local function open(filename: any, mode: any): (any, string?, integer?)
     local name = stringarg(filename, nil, 1, "io.open", 2)
     local how = stringarg(mode, "r", 2, "io.open", 2)
-    if string.match(how, "^[rwa]%+?b*$") == nil then
+    local first = how:sub(1, 1)
+    local rest = (how:sub(2):cutprefix("+"))
+    if first ~= "r" and first ~= "w" and first ~= "a" or rest:trimstart("b") ~= "" then
         argerror(2, "io.open", "invalid mode", 2)
     end
 

@@ -4,6 +4,7 @@ const assert2 = require("assert")
 
 local core = require("nupp.serde.internal.value")
 local metatable = require("nupp.internal.metatable")
+local textscan = require("nupp.util.internal.textscan")
 
 local record Description<M is core.Member> is core.Description<M>
     @readonly member: M
@@ -135,7 +136,7 @@ local record BigInteger<M is core.Member> is core.Adapter<string, M>
     end
 
     function write(self, borrows value: string, exclusive writer: core.Writer<M>): nil
-        assert2(value:match("^%-?%d+$"), "invalid big integer")
+        assert2(textscan.isinteger(value), "invalid big integer")
         writer:writebiginteger(self.description.member, value:sub(1))
     end
 

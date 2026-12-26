@@ -224,7 +224,7 @@ local function parameter(borrows statement: contracts.Statement, at: any, level:
     end
     local name = at as string
     local index = statement:parameterindex(name)
-    if index == 0 and not name:match("^[:@$?]") then
+    if index == 0 and (name == "" or not (":@$?"):has(name:sub(1, 1))) then
         for _, prefix in ipairs({":", "@", "$"}) do
             index = statement:parameterindex(prefix .. name)
             if index ~= 0 then

@@ -11,6 +11,9 @@ without the C library.
 ]]
 module serde.yaml.internal.resolve
 
+local textscan = require("nupp.util.internal.textscan")
+local textparts = require("nupp.util.internal.textparts")
+
 --- The core schema's tags, as libyaml reports them once it has expanded `!!`.
 export const STRING = "tag:yaml.org,2002:str"
 
@@ -49,17 +52,28 @@ local function within(digits: string, limit: string): boolean
     return digits <= limit
 end
 
+-- `text` without the sign it starts with.
+local function unsigned(text: string): string
+    local first = text:sub(1, 1)
+
+    return (first == "-" or first == "+") and text:sub(2) or text
+end
+
+local function ismantissabyte(byte: integer): boolean
+    return textscan.isdigit(byte) or byte == 0x2e
+end
+
 -- The integer a decimal integer lexeme names, or nil and why not.
 local function decimal(text: string): (integer?, string?)
-    local sign, digits = text:match("^([-+]?)(%d+)$")
-    if digits == nil then
+    local digits = unsigned(text)
+    if not textscan.all(digits, textscan.isdigit) then
         return nil, nil
     end
-    digits = digits:gsub("^0+", "")
+    digits = textparts.trimzeros(digits)
     if digits == "" then
         return 0, nil
     end
-    local negative = sign == "-"
+    local negative = text:startswith("-")
     if not within(digits, negative and INT64_MIN_DIGITS or INT64_DIGITS) then
         return nil, "integer " .. text .. " is out of the 64-bit range"
     end
@@ -74,12 +88,14 @@ end
 -- The integer an `0o` or `0x` lexeme names, or nil and why not.
 local function radix(text: string): (integer?, string?)
     local base: integer = 8
-    local digits = text:match("^0o([0-7]+)$")
-    if digits == nil then
-        base = 16
-        digits = text:match("^0x(%x+)$")
+    local class = textscan.isoctal
+    if text:startswith("0x") then
+        base, class = 16, textscan.ishex
+    elseif not text:startswith("0o") then
+        return nil, nil
     end
-    if digits == nil then
+    local digits = text:sub(3)
+    if not textscan.all(digits, class) then
         return nil, nil
     end
     local limit: integer = math.maxinteger // base
@@ -110,19 +126,22 @@ end
 
 --- The float a core-schema float lexeme names, or nil.
 export function float(text: string): number?
-    if INFINITIES[text] or INFINITIES[text:sub(2)] and text:match("^[-+]") then
+    if INFINITIES[unsigned(text)] then
         return text:sub(1, 1) == "-" and -math.huge or math.huge
     end
     if NANS[text] then
         return 0.0 / 0.0
     end
-    local mantissa = text:match("^[-+]?(%.?%d[%d%.]*)[eE][-+]?%d+$") or text:match("^[-+]?(%.?%d[%d%.]*)$")
-    if mantissa == nil then
+    -- Digits with one point at most, and a digit before it or after it.
+    local digits = unsigned(text)
+    local stop = textscan.run(digits, ismantissabyte)
+    local mantissa = digits:sub(1, stop - 1)
+    local leading = (mantissa:cutprefix("."))
+    if not textscan.isdigit(leading:byte() ?? 0) or mantissa:count(".") > 1 then
         return nil
     end
-    -- One point at most, and a digit before it or after it.
-    local _, points = mantissa:replace(".", "")
-    if points > 1 or not (mantissa:match("^%d") or mantissa:match("^%.%d")) then
+    local mark = digits:sub(stop, stop):lower()
+    if stop <= #digits and (mark ~= "e" or not textscan.all(unsigned(digits:sub(stop + 1)), textscan.isdigit)) then
         return nil
     end
     local value = tonumber(text)

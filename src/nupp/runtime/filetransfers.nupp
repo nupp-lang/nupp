@@ -73,8 +73,14 @@ local function systemPath(path: string): string
     if canonical ~= nil then
         return canonical
     end
-    local pattern = package.config:sub(1, 1) == "\\" and "^(.*[/\\])([^/\\]+)$" or "^(.*/)([^/]+)$"
-    local parent, name = path:match(pattern)
+    local slash = path:rindex("/") or 0
+    if package.config:sub(1, 1) == "\\" then
+        slash = math.max(slash, path:rindex("\\") or 0) as integer
+    end
+    -- A path that ends in a separator names no file below its directory.
+    local cut = slash > 0 and slash < #path
+    local parent = cut and path:sub(1, slash) or nil
+    local name = cut and path:sub(slash + 1) or nil
     local base = filesystem.canonicalize(parent or ".")
     if base ~= nil then
         return filesystem.join(base, name or path)
@@ -686,7 +692,8 @@ export function writeatomic(path: string, bytes: string): (boolean, string?)
     if path:has("\0") then
         return false, errors.reason(INVALID)
     end
-    local parent = path:match("^(.*)/[^/]*$")
+    local slash = path:rindex("/")
+    local parent = slash and path:sub(1, slash - 1) or nil
     if parent == nil or parent == "" then
         parent = path:sub(1, 1) == "/" and "/" or "."
     end

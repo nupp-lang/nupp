@@ -21,6 +21,7 @@ module nupp.runtime.browser.crypto
 local byteapi = require("bytes")
 local contracts = require("nupp.runtime.contracts")
 local response = require("nupp.runtime.browser.response")
+local textscan = require("nupp.util.internal.textscan")
 
 local function invalid(kind: string): never
     error("nupp: browser crypto returned invalid " .. kind, 3)
@@ -65,7 +66,7 @@ end
 
 export function sha256(value: string): string
     local digest = response.await("sha256", {bytesBase64 = byteapi.base64encode(value),})
-    if type(digest) ~= "string" or #digest ~= 64 or digest:find("[^0-9a-f]") ~= nil then
+    if type(digest) ~= "string" or #digest ~= 64 or not textscan.all(digest, textscan.islowerhex) then
         invalid("SHA-256 digest")
     end
 
@@ -82,10 +83,7 @@ export function digest(key: string, message: string): string
 end
 
 local function digestHex(key: string, message: string): string
-    local bytes = digest(key, message)
-    return (bytes:gsub(".", function(byte: string): string
-        return ("%02x"):format(byte:byte())
-    end))
+    return byteapi.hexencode(digest(key, message))
 end
 
 local function canonical(bytes: {integer}): string
