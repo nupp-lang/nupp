@@ -87,12 +87,16 @@ local function donor(f: any, n: int64, s: any): any
         total = total + 1
         return s
     end
+    -- A function of tagged values alone keeps today's instructions.
+    local untyped = function(): any
+        return {s, "kept"}
+    end
     nothing(n)
     local ok, problem = pcall(f, n)
     local all = {many(f(n))}
     f(many(n))
     local text = string.format("%d", total)
-    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled)
+    return f(held, ok, problem, all, text, name(n), part, first, second, uncalled, untyped)
 end
 
 return donor as any
@@ -217,9 +221,7 @@ const MOST_WORDS: integer = (bytecode.REGISTER_CAPACITY as integer) - 1
 
 -- The operands whose bound is not a register window's, by opcode: those at the
 -- bound, by place, and the changes one past it.
-local special: {
-    [string]: Written
-} = {
+local special: {[string]: Written} = {
     ["REGION.CLOSE"] = {prepare = {{"REGION.OPEN", SLOTS - 1}}, operands = {}, past = {}},
     K = {prepare = {}, operands = {lastValue, body.constants - 1}, past = {{2, body.constants}}},
     RetN = {prepare = {}, operands = {body.values - 2, 2}, past = {{2, 3}, {1, body.values - 1}}},
@@ -233,12 +235,22 @@ local special: {
     },
     GetCell = {prepare = {{"NewCell", lastValue, 1}}, operands = {}, past = {}},
     SetCell = {prepare = {{"NewCell", lastValue, 1}}, operands = {}, past = {}},
-    XPHandle = {prepare = {}, operands = {body.values - 2, lastValue, 0}, past = {{1, lastValue}}}
+    XPHandle = {prepare = {}, operands = {body.values - 2, lastValue, 0}, past = {{1, lastValue}}},
+    ["GETCELL.V"] = {prepare = {{"NewCell", lastValue, 1}}, operands = {}, past = {}},
+    ["SETCELL.V"] = {prepare = {{"NewCell", lastValue, 1}}, operands = {}, past = {}},
+    -- The body captures its table's cell and its record's type.
+    ["GETUPVAL.V"] = {prepare = {}, operands = {lastValue, 1}, past = {{2, 2}, {2, -1}}},
+    KV = {prepare = {}, operands = {lastValue, 2}, past = {{2, 3}, {2, -1}}},
+    -- The typed pool's last entry is a string, and its first a type.
+    KSTR = {prepare = {}, operands = {lastValue, body.pool - 1}, past = {{2, body.pool}, {2, 0}}}
 }
+for _, name in ipairs({"GETKEY.V", "SETKEY.V"}) do
+    special[name] = {prepare = {}, operands = {lastValue, lastValue, body.pool - 1}, past = {{3, body.pool}, {3, 0}}}
+end
 for _, class in ipairs(objectrules.CLASSES as {string}) do
     special[
         "NEW." .. class
-    ] = {prepare = {}, operands = {lastValue, MOST_WORDS, MOST_WORDS, 0}, past = {{4, body.pool}}}
+    ] = {prepare = {}, operands = {lastValue, MOST_WORDS, MOST_WORDS, 0}, past = {{4, body.pool}, {4, body.pool - 1}}}
     for _, width in ipairs({"I64", "F64", "V"}) do
         local slot = width == "V" and 1 or SLOTS - 1
         special[

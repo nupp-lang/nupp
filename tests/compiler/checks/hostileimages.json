@@ -1,6 +1,6 @@
 {
   "about": "Chunks altered by hand: every opcode a loaded chunk may hold runs at each of its bounds, and is refused one past it before it runs",
   "command": ["sh", "bin/nupp", "run", "tests/compiler/checks/hostileimages.nupp"],
-  "floor": 175,
+  "floor": 190,
   "paths": ["src/nupp/runtime/core/", "src/nupp/runtime/typed/", "src/nupp/core/bytecode/", "src/nupp/core/chunkopcodesgen.nupp", "src/nupp/compiler/vm/corebytecode.nupp", "tests/compiler/checks/hostileimages.nupp", "tests/helpers/conformance.nupp"]
 }

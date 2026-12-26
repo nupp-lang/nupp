@@ -830,15 +830,25 @@ export function buildersFor(sources: Sources, only: {[string]: boolean}?): strin
 end
 
 --- Generates every output from `sources`: each output's path from the
---- repository root, and its text.
+--- repository root, and its text. With `only`, just the outputs at those paths.
 --- @raises string when the declarations, the list and the handlers disagree
-export function generate(sources: Sources): {[string]: string}
+export function generate(sources: Sources, only: {string}?): {[string]: string}
+    local function wanted(path: string): boolean
+        return only == nil or table.concat(only as {string}, "\n"):find(path, 1, true) ~= nil
+    end
+
     local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
     local declared, all = declaredBy(sources, list)
     local stepText = step(declared, all)
-    local outputs: {[string]: string} = {[STEP_PATH] = stepText, [TABLE_PATH] = compilerTable(list, all)}
+    local outputs: {[string]: string} = {}
+    if wanted(STEP_PATH) then
+        outputs[STEP_PATH] = stepText
+    end
+    if wanted(TABLE_PATH) then
+        outputs[TABLE_PATH] = compilerTable(list, all)
+    end
     local builderText: string? = nil
-    if sources.runtime ~= nil then
+    if sources.runtime ~= nil and wanted(BUILDERS_PATH) then
         builderText = builderModule(stepText, all, sources.runtime as {[string]: string}, nil)
     end
     -- Formatted as `nupp fmt` writes them, so a checked-in output is one the
@@ -912,17 +922,20 @@ end
 -- What the last `write` generated, and from what: a build writes the outputs
 -- before it reads its sources, and again for the runtime it links.
 local lastSources: Sources? = nil
+local lastPaths: string = ""
 local lastOutputs: {[string]: string} = {}
 
-local function outputsOf(sources: Sources): {[string]: string}
+local function outputsOf(sources: Sources, paths: {string}): {[string]: string}
     local last = lastSources
+    local named = table.concat(paths, "\n")
     if last == nil
+        or lastPaths ~= named
         or last.list ~= sources.list
         or not sameTexts(last.families, sources.families)
         or not sameTexts(last.runtime or {}, sources.runtime or {})
     then
-        lastOutputs = generate(sources)
-        lastSources = sources
+        lastOutputs = generate(sources, paths)
+        lastSources, lastPaths = sources, named
     end
 
     return lastOutputs
@@ -933,7 +946,7 @@ end
 --- @raises string when the sources cannot be read or generated, or an output
 --- cannot be written
 export function write(root: string, paths: {string}): {string}
-    local outputs = outputsOf(sourcesAt(root))
+    local outputs = outputsOf(sourcesAt(root), paths)
     local targets: {string} = {}
     for index, path in ipairs(paths) do
         local text = outputs[path]

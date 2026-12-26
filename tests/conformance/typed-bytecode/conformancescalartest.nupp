@@ -55,27 +55,22 @@ return halves(4)
     )
 end)
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "MOV.V a value is copied between value slots",
-    function(): nil
-        conformance.lowersTo(
-            "MOV.V",
-            [[
-local function pick(a: string, b: string, second: boolean): string
+conformance.case("typed-bytecode#typed-opcodes", "MOV.V a value is copied between value slots", function(): nil
+    conformance.lowersTo(
+        "MOV.V",
+        [[
+local function pick(a: string, b: string, which: integer): string
     local chosen = a
-    if second then
+    if which > 1 then
         chosen = b
     end
     return chosen
 end
-return pick("x", "y", true)
+return pick("x", "y", 2)
 ]],
-            "y"
-        )
-    end,
-    INTERPRETER
-)
+        "y"
+    )
+end)
 
 conformance.case("typed-bytecode#typed-opcodes", "KINT a small integer constant is one instruction", function(): nil
     conformance.lowersTo("KINT", [[
@@ -112,13 +107,10 @@ return scaled(2.0)
     )
 end)
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "JMP an unconditional jump goes past the other branch",
-    function(): nil
-        conformance.lowersTo(
-            "JMP",
-            [[
+conformance.case("typed-bytecode#typed-opcodes", "JMP an unconditional jump goes past the other branch", function(): nil
+    conformance.lowersTo(
+        "JMP",
+        [[
 local function pick(n: int64): int64
     local seen: int64 = 0
     if n < 3 then
@@ -130,11 +122,9 @@ local function pick(n: int64): int64
 end
 return pick(3)
 ]],
-            10
-        )
-    end,
-    INTERPRETER
-)
+        10
+    )
+end)
 
 conformance.case("typed-bytecode#typed-opcodes", "ADD.I64 integer addition traps on overflow", function(): nil
     conformance.lowersTo(

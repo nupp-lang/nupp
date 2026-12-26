@@ -234,28 +234,37 @@ export function run(source: string, typed: boolean?): any
     return chunk
 end
 
+--- The string a case's code may name: entry 0 of its function's typed pool, or
+--- entry 1 after the record in the `objects` carrier (`runCode`).
+export const NAME: string = "kept"
+
 --- Which function `runCode` writes its code over.
 export type Carrying = "plain" | "objects"
 
--- Each is a typed function, `body`, long enough to hold any case's code. Its
--- body is never run: `runCode` writes over it. It holds tables, so its window has
--- value slots free below its last four, where a metamethod's call is staged. A
--- program reaches it as an `any`, since a typed call needs the typed entry
--- `runCode` writes over.
+-- Each is a typed function, `body`, long enough to hold any case's code. Its body is
+-- never run: `runCode` writes over it. It holds tables, so its window has value slots
+-- free below its last four, where a metamethod's call is staged, and writes field
+-- `NAME` of a table it captures, so its typed pool holds that string and a case may
+-- read one capture, the cell the table is in. It takes and returns any value, since a
+-- call from outside checks the types it declares. A program reaches it as an `any`,
+-- since a typed call needs the typed entry `runCode` writes over.
 --
 -- `objects` also makes a record only its fields see, read in a loop, which keeps
 -- it from the partial evaluator, so its typed pool's first entry is a type a
 -- `NEW` may name. That reaches the environment the chunk was loaded with and the
--- streams there, which no snapshot of the program's coroutines can save, so only
--- a case that needs a type uses it.
+-- streams there, which no snapshot of the program's coroutines can save, so code
+-- with a program of its own uses it only where it needs a type.
 const CARRIERS: {[string]: string} = (function(): {[string]: string}
     local function carrying(before: string, made: string): string
         local lines: {
             string
         } = {
-            before .. "local function typed(a: int64): int64",
+            before .. "local captured: any = {}",
+            "local function typed(given: unknown): unknown",
+            "    local a: int64 = 1",
             "    local t: int64 = a",
-            made .. "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
+            made .. ("    captured.%s = given"):format(NAME),
+            "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
             "    first[a], second[a], third[a] = a, a, a",
             "    t = t + #first + #second + #third"
         }
@@ -324,8 +333,8 @@ end
 -- on, once.
 local carriers: {[string]: string} = {}
 
-local function carrier(main: string, carrying: Carrying?): string
-    local program = assert(CARRIERS[carrying ?? "plain"]) .. main
+local function carrier(main: string, carrying: Carrying): string
+    local program = assert(CARRIERS[carrying]) .. main
     local cached = carriers[program]
     if cached ~= nil then
         return cached
@@ -414,11 +423,6 @@ local function bodyOf(chunk: string): Body
     }
 end
 
---- The function `runCode` writes its code over, before the program `main`.
-export function bodyShape(main: string?, carrying: Carrying?): Body
-    return bodyOf(carrier(main or CALL_BODY, carrying))
-end
-
 local function makesObject(code: {{any}}): boolean
     for _, instruction in ipairs(code) do
         if (instruction[1] as string):sub(1, 4) == "NEW." then
@@ -429,15 +433,27 @@ local function makesObject(code: {{any}}): boolean
     return false
 end
 
+-- What carries `code` before the program `main`, where the case doesn't say.
+local function carryingOf(code: {{any}}, main: string): Carrying
+    return (main == CALL_BODY or makesObject(code)) and "objects" or "plain"
+end
+
+--- The function `runCode` writes its code over, before the program `main`.
+export function bodyShape(main: string?, carrying: Carrying?): Body
+    local program = main or CALL_BODY
+
+    return bodyOf(carrier(program, carrying or carryingOf({}, program)))
+end
+
 --- Runs `code` as the body of a typed function, `body`, and answers what the
 --- program `main` after it returns, by default what `body(1)` does: how a
 --- case reaches an opcode no source lowers to yet. Each instruction is one
 --- nupp.compiler.vm.corebytecode encodes, such as `{"ADD.I32X4", 2, 0, 1}`;
 --- the first is `ENTER` and the last returns. Value slot 1 holds the
 --- function's one argument, after the function in slot 0, which `BOX.I 0`
---- and `Ret 0` may answer through once it is written. `carrying` is `objects` by
---- default for code that makes an object, which needs a type to name. With `lands`,
---- errors land in the function as in one that owns affine values.
+--- and `Ret 0` may answer through once it is written. `carrying` is by default
+--- `objects` with no `main` or for code that makes an object, which needs a type to
+--- name. With `lands`, errors land in the function as in one that owns affine values.
 ---
 --- @raises string when the code does not fit the carrier or what it raises
 export function runCode(code: {{any}}, main: string?, carrying: Carrying?, lands: boolean?): any
@@ -447,7 +463,8 @@ export function runCode(code: {{any}}, main: string?, carrying: Carrying?, lands
         skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
-    local chunk = carrier(main or CALL_BODY, carrying or makesObject(code) and "objects" or "plain")
+    local program = main or CALL_BODY
+    local chunk = carrier(program, carrying or carryingOf(code, program))
     local shape = bodyOf(chunk)
     local start, count = shape.start, shape.instructions
     if #code > count then
@@ -470,6 +487,11 @@ export function runCode(code: {{any}}, main: string?, carrying: Carrying?, lands
     local path = display()
     local loaded, failure = load(patched, "@" .. path, "b")
     if failure ~= nil then
+        -- What `load` refuses never runs, so a recorder has nothing to compare.
+        if recorded ~= nil and tostring(failure):find("bad binary format", 1, true) ~= nil then
+            recorded.codes[#recorded.codes] = nil
+            recorded.mains[#recorded.mains] = nil
+        end
         error(failure, 0)
     end
 
