@@ -54,9 +54,9 @@ local function refused(s: State, instruction: Instruction, built: boolean): stri
     return coverage.left(s.backend, s.lower(construct.build(instructions, only, {flowOf = s.flowOf}), instructions))
 end
 
---- Whether the backend's code runs `instruction` by handler call.
---- @raises string when the backend leaves a family a handler call is made of
-export function isLeft(s: State, instruction: Instruction): boolean
+-- Whether the backend's code runs `instruction` by handler call.
+-- Raises a string when the backend leaves a family a handler call is made of
+local function isLeft(s: State, instruction: Instruction): boolean
     local name = instruction[1] as string
     local known = s.left[name]
     if known ~= nil then
