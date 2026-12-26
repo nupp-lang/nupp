@@ -211,6 +211,25 @@ local function copyElements(borrows destination: any, borrows source: any, count
     copy(destination, source, count)
 end
 
+-- `pointer` moved on by `offset` elements. Storage knows how big its elements
+-- are; an address C gave does not, so a span over one keeps the size it was
+-- made with, and stops where it has none rather than name the wrong memory.
+local function stepped(borrows pointer: any, offset: integer, elementBytes: integer?): any borrows (pointer)
+    if offset == 0 then
+        return pointer
+    elseif type(pointer) ~= "number" then
+        return pointer + offset
+    elseif elementBytes == nil then
+        error(
+            "nupp: this span is over memory C gave and its element size isn't known; "
+            .. "make it with span.fromcarray or span.writecarray from a pointer of a known type",
+            3
+        )
+    end
+
+    return pointer + offset * elementBytes
+end
+
 --- The consuming operation shared by every writable span representation.
 sealed interface span.WriteToken
     drop: @nosuspend function(takes self: WriteToken): nil
@@ -265,6 +284,7 @@ local record SpanImpl<T> is span.Span<T>
     @private @readonly pointer: const T[?] borrows (anchor)
     @private @readonly offset: integer
     @readonly count: integer
+    @private @readonly elementBytes: integer?
 
     --- Returns an element after checking the one-based index.
     --- @raises string when index is not an integer from 1 through count
@@ -288,6 +308,7 @@ local record SpanImpl<T> is span.Span<T>
         return SpanImpl(
             anchor = self,
             pointer = self.pointer as any,
+            elementBytes = self.elementBytes,
             offset = self.offset + first - 1,
             count = finish - first + 1
         ) as span.Span<T>
@@ -299,8 +320,7 @@ local record SpanImpl<T> is span.Span<T>
             if self.offset == 0 then
                 return self.pointer as const T[?], self.count as integer
             end
-            local pointer = (self.pointer as const T*) + self.offset
-            return borrowFrom(pointer as const T[?], self), self.count
+            return stepped(self.pointer, self.offset, self.elementBytes) as const T[?], self.count
         end
     end
 end
@@ -319,6 +339,7 @@ local record FixedSpanImpl<T, const N: integer> is span.FixedSpan<T, N>
     @private @readonly pointer: const T[?] borrows (anchor)
     @private @readonly offset: integer
     @readonly count: N
+    @private @readonly elementBytes: integer?
 
     function get(self: FixedSpanImpl<T, N>, index: integer): T
         if index % 1 ~= 0 or index < 1 or index > (self.count as integer) then
@@ -338,6 +359,7 @@ local record FixedSpanImpl<T, const N: integer> is span.FixedSpan<T, N>
         return SpanImpl(
             anchor = self,
             pointer = self.pointer as any,
+            elementBytes = self.elementBytes,
             offset = self.offset + first - 1,
             count = finish - first + 1
         ) as span.Span<T>
@@ -348,8 +370,7 @@ local record FixedSpanImpl<T, const N: integer> is span.FixedSpan<T, N>
             if self.offset == 0 then
                 return self.pointer as const T[?], self.count as integer
             end
-            local pointer = (self.pointer as const T*) + self.offset
-            return borrowFrom(pointer as const T[?], self), self.count as integer
+            return stepped(self.pointer, self.offset, self.elementBytes) as const T[?], self.count as integer
         end
     end
 end
@@ -451,6 +472,7 @@ local record WriteSpanImpl<T> is span.WriteSpan<T>
     @private @readonly pointer: T[?] borrows (anchor)
     @private @readonly offset: integer
     @readonly count: integer
+    @private @readonly elementBytes: integer?
 
     --- Ends this affine write range. It is also the automatic scope-exit drop.
     drop: @nosuspend function(takes self: WriteSpanImpl<T>): nil
@@ -463,8 +485,7 @@ local record WriteSpanImpl<T> is span.WriteSpan<T>
         end
         @unsafe do
             local elementOffset = self.offset + index - 1
-            local pointer = (self.pointer as T*) + elementOffset
-            return borrowFrom(pointer, self)
+            return stepped(self.pointer, elementOffset, self.elementBytes) as T*
         end
     end
 
@@ -494,8 +515,7 @@ local record WriteSpanImpl<T> is span.WriteSpan<T>
             if self.offset == 0 then
                 return self.pointer as T[?], self.count as integer
             end
-            local pointer = (self.pointer as T*) + self.offset
-            return borrowFrom(pointer as T[?], self), self.count
+            return stepped(self.pointer, self.offset, self.elementBytes) as T[?], self.count
         end
     end
 
@@ -534,6 +554,7 @@ local record WriteSpanImpl<T> is span.WriteSpan<T>
         return SpanImpl(
             anchor = self,
             pointer = self.pointer as any,
+            elementBytes = self.elementBytes,
             offset = self.offset,
             count = self.count
         ) as span.Span<T>
@@ -550,6 +571,7 @@ local record WriteSpanImpl<T> is span.WriteSpan<T>
         return WriteSpanImpl(
             anchor = self,
             pointer = self.pointer as any,
+            elementBytes = self.elementBytes,
             offset = self.offset + first - 1,
             count = finish - first + 1
         ) as span.WriteSpan<T>
@@ -567,12 +589,14 @@ local record WriteSpanImpl<T> is span.WriteSpan<T>
                 WriteSpanImpl(
                     anchor = self,
                     pointer = self.pointer as any,
+                    elementBytes = self.elementBytes,
                     offset = self.offset,
                     count = mid
                 ) as span.WriteSpan<T>,
                 WriteSpanImpl(
                     anchor = self,
                     pointer = self.pointer as any,
+                    elementBytes = self.elementBytes,
                     offset = self.offset + mid,
                     count = self.count - mid
                 ) as span.WriteSpan<T>
@@ -590,6 +614,7 @@ local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N
     @private @readonly pointer: T[?] borrows (anchor)
     @private @readonly offset: integer
     @readonly count: N
+    @private @readonly elementBytes: integer?
 
     drop: @nosuspend function(takes self: FixedWriteSpanImpl<T, N>): nil
 
@@ -599,8 +624,7 @@ local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N
         end
         @unsafe do
             local elementOffset = self.offset + index - 1
-            local pointer = (self.pointer as T*) + elementOffset
-            return borrowFrom(pointer, self)
+            return stepped(self.pointer, elementOffset, self.elementBytes) as T*
         end
     end
 
@@ -629,8 +653,7 @@ local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N
             if self.offset == 0 then
                 return self.pointer as T[?], self.count as integer
             end
-            local pointer = (self.pointer as T*) + self.offset
-            return borrowFrom(pointer as T[?], self), self.count as integer
+            return stepped(self.pointer, self.offset, self.elementBytes) as T[?], self.count as integer
         end
     end
 
@@ -667,6 +690,7 @@ local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N
         return FixedSpanImpl(
             anchor = self,
             pointer = self.pointer as any,
+            elementBytes = self.elementBytes,
             offset = self.offset,
             count = self.count
         ) as span.FixedSpan<T, N>
@@ -685,6 +709,7 @@ local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N
         return WriteSpanImpl(
             anchor = self,
             pointer = self.pointer as any,
+            elementBytes = self.elementBytes,
             offset = self.offset + first - 1,
             count = finish - first + 1
         ) as span.WriteSpan<T>
@@ -700,12 +725,14 @@ local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N
                 WriteSpanImpl(
                     anchor = self,
                     pointer = self.pointer as any,
+                    elementBytes = self.elementBytes,
                     offset = self.offset,
                     count = mid
                 ) as span.WriteSpan<T>,
                 WriteSpanImpl(
                     anchor = self,
                     pointer = self.pointer as any,
+                    elementBytes = self.elementBytes,
                     offset = self.offset + mid,
                     count = (self.count as integer) - mid
                 ) as span.WriteSpan<T>
@@ -786,7 +813,15 @@ local function foreignSpan<T>(
 ): span.Span<T> borrows (anchor)
     @unsafe do
         local typed = physical.castElements(element, pointer)
-        return (SpanImpl(anchor = anchor, pointer = typed as any, offset = offset, count = count)) as span.Span<T>
+        return (
+            SpanImpl(
+                anchor = anchor,
+                pointer = typed as any,
+                offset = offset,
+                count = count,
+                elementBytes = physical.sizeOf(element) as integer
+            )
+        ) as span.Span<T>
     end
 end
 
@@ -808,15 +843,23 @@ rawset(span as table, "__foreignSpan", foreignSpan)
 ---
 --- @param source the array the view reads, rooted for the view's lifetime
 --- @param count how many elements the array holds
+--- @param elementBytes the bytes one element takes, which the compiler gives where
+---   it knows the source's element type; a slice of memory C gave needs it
 --- @return the view, borrowed from the array
 --- @export
 --- @raises string when count is negative
-function span.fromCarray<T>(borrows source: T[?], count: integer): span.Span<T> borrows (source)
+function span.fromCarray<T>(borrows source: T[?], count: integer, elementBytes: integer?): span.Span<T> borrows (source)
     if count % 1 ~= 0 or count < 0 then
         error("nupp: span count cannot be negative", 2)
     end
     return (
-        SpanImpl(anchor = source, pointer = source as any, offset = 0, count = physical.boundedCount(source, count))
+        SpanImpl(
+            anchor = source,
+            pointer = source as any,
+            offset = 0,
+            count = physical.boundedCount(source, count),
+            elementBytes = elementBytes
+        )
     ) as span.Span<T>
 end
 
@@ -827,13 +870,18 @@ end
 ---
 --- @param source the array the view reads, rooted for the view's lifetime
 --- @param count the literal count, which must be the source's `N`
+--- @param elementBytes the bytes one element takes, which the compiler gives where
+---   it knows the source's element type; a slice of memory C gave needs it
 --- @return the view, borrowed from the array
 --- @export
 function span.fromFixedCarray<T, const N: integer>(
     borrows source: T[N],
-    count: N
+    count: N,
+    elementBytes: integer?
 ): span.FixedSpan<T, N> borrows (source)
-    return (FixedSpanImpl(anchor = source, pointer = source as any, offset = 0, count = count)) as span.FixedSpan<T, N>
+    return (
+        FixedSpanImpl(anchor = source, pointer = source as any, offset = 0, count = count, elementBytes = elementBytes)
+    ) as span.FixedSpan<T, N>
 end
 
 --- Creates an affine write span over a C array and an explicit logical count.
@@ -858,10 +906,16 @@ end
 ---
 --- @param source the array the view writes, held exclusively for its lifetime
 --- @param count how many elements the array holds
+--- @param elementBytes the bytes one element takes, which the compiler gives where
+---   it knows the source's element type; a slice of memory C gave needs it
 --- @return the affine writer, borrowed from the array
 --- @export
 --- @raises string when count is negative
-function span.writeCarray<T>(exclusive source: T[?], count: integer): span.Writable<T> borrows (source)
+function span.writeCarray<T>(
+    exclusive source: T[?],
+    count: integer,
+    elementBytes: integer?
+): span.Writable<T> borrows (source)
     if count % 1 ~= 0 or count < 0 then
         error("nupp: write span count cannot be negative", 2)
     end
@@ -870,7 +924,8 @@ function span.writeCarray<T>(exclusive source: T[?], count: integer): span.Writa
             anchor = source,
             pointer = source as any,
             offset = 0,
-            count = physical.boundedCount(source, count)
+            count = physical.boundedCount(source, count),
+            elementBytes = elementBytes
         )
     ) as span.WriteSpan<T>
 end
@@ -882,14 +937,23 @@ end
 ---
 --- @param source the array the view writes, held exclusively for its lifetime
 --- @param count the literal count, which must be the source's `N`
+--- @param elementBytes the bytes one element takes, which the compiler gives where
+---   it knows the source's element type; a slice of memory C gave needs it
 --- @return the affine writer, borrowed from the array
 --- @export
 function span.writeFixedCarray<T, const N: integer>(
     exclusive source: T[N],
-    count: N
+    count: N,
+    elementBytes: integer?
 ): span.FixedWritable<T, N> borrows (source)
     return (
-        FixedWriteSpanImpl(anchor = source, pointer = source as any, offset = 0, count = count)
+        FixedWriteSpanImpl(
+            anchor = source,
+            pointer = source as any,
+            offset = 0,
+            count = count,
+            elementBytes = elementBytes
+        )
     ) as span.FixedWriteSpan<T, N>
 end
 
