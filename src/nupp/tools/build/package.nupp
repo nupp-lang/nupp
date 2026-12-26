@@ -14,6 +14,7 @@ local hash = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
 local bundled = require("nupp.compiler.bundled")
+local builtins = require("nupp.compiler.project.builtins")
 local deps = require("nupp.tools.build.deps")
 local modulesMod = require("nupp.tools.build.modules")
 local coreSchema = require("nupp.compiler.vm.coregraphschema")
@@ -356,7 +357,6 @@ end
 -- its package.
 local function bindingOwnedFiles(): {[string]: boolean}
     local libraries: any = require("nupp.compiler.project.libraries")
-    local builtins = require("nupp.compiler.project.builtins")
     local owned: {[string]: boolean} = {}
 
     local function excludeLibrary(name: string): nil
@@ -389,7 +389,6 @@ local function builtinReport(
     staged: {[string]: string},
     contentByPath: {[string]: string}
 ): {any}
-    local builtins = require("nupp.compiler.project.builtins")
     local all = builtins.entries()
     local report: {any} = {}
     for _, carrying in ipairs(carried) do
@@ -516,7 +515,8 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     -- A program that compiles source as it runs needs the declarations sources are
     -- checked against. Finding that out for certain takes the program's closure
     -- (`inspect`), so a source that names the module saves finding it twice.
-    local declared = not compiler and namesCompiler(root, options and options.modules)
+    local omitted = builtins.omitsCompiler(options and options.without)
+    local declared = not compiler and not omitted and namesCompiler(root, options and options.modules)
     if declared then
         addDeclarations(carried)
     end

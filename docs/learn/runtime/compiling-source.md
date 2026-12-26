@@ -76,7 +76,12 @@ packaged without the compiler (`NUPP6005`).
 
 A binary whose code uses this module carries the compiler and the standard
 library's sources, and needs no Nupp installation to compile with. A binary that
-does not use it carries neither.
+does not use it carries neither. The build fails, naming the module, if part of the
+compiler can't be carried.
+
+To leave the compiler out of a program that uses this module, build it with
+`--without compiler`, or put `without = {"compiler"}` in its target. Every source
+then fails with `NUPP6005`.
 
 Call the functions by name. Each reads its types where the call is written, so
 one called through another value raises an error.

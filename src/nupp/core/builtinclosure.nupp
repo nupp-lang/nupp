@@ -249,6 +249,8 @@ end
 --- nearest name it does, as messages.
 export function unknown(names: {string}): {string}
     local known = builtins.names()
+    known[#known + 1] = builtins.COMPILER
+    table.sort(known)
     local present: {[string]: boolean} = {}
     for _, name in ipairs(known) do
         present[name] = true

@@ -2794,7 +2794,7 @@ ENTRIES[
 ] = {
     code = "NUPP6005",
     summary = "The program was packaged without the compiler",
-    rule = "`compiler.compile` and `compiler.load` need the compiler in the running program. A program packaged without it still runs its own code and gets this error for every source.",
+    rule = "`compiler.compile` and `compiler.load` need the compiler in the running program. A program built with `--without compiler`, or with `without = {\"compiler\"}` in its target, still runs its own code and gets this error for every source.",
     related = {},
     docs = "docs/learn/runtime/compiling-source.md#errors",
 }
