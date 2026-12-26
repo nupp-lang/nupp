@@ -156,8 +156,9 @@ it starts from, and a failure there would drop the queue for that noise. A suite
 or retire is reported but does not fail: it is rewritten or deleted
 rather than held to a budget it was not written for, and it meets its
 budget when the port phase rewrites it. Splitting a suite into shards does not raise its
-budget; the budget is the sum. The target for the whole suite is a fresh
-`--jobs=6` run under 600 s on the M5 Pro, from 2,163 s today.
+budget; the budget is the sum. The eventual target for the whole suite is a
+fresh `--jobs=6` run under 600 s, from 2,163 s on the M5 Pro, and no phase
+waits on it.
 
 ### Process starts
 
@@ -316,4 +317,4 @@ graph TD
     - `scripts/worktree` seeds the new timing record, and `cichangeclassifiertest` and `testcachetest` pass against `.github/ci-coverage.json`.
   - [ ] `suite-reset-lua-remaining` Limit Lua suites to the scheduled deletions
     - Every `.lua` file under `tests/` belongs to a suite marked `retire-with`, and the runner refuses a `.lua` suite the triage record does not mark so.
-    - A fresh `./bin/nupp test --jobs=6` run on the M5 Pro takes under 600 s.
+    - The phase PR records the time of a fresh `./bin/nupp test --jobs=6` run beside the eventual target of 600 s.
