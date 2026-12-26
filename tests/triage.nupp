@@ -167,6 +167,7 @@ derivepublicprovidertest      | keep        | -                     | comptime a
 derivetecstest                | keep        | -                     | comptime and derive: runs the external tecs mcp request corpus
 derivetest                    | keep        | -                     | comptime and derive: constructs fresh mutable defaults; supports nested and bounded generic debug records
 diagnosticgoldentest          | keep        | -                     | the tools: Curated diagnostic messages are reviewed as one artifact
+diagnosticrecordtest          | keep        | -                     | the checker: a diagnostic holds byte offsets and its line comes from the text; a kept diagnostic does not move when another declaration is edited
 digestboundarytest            | keep        | -                     | independent boundary vectors
 digestprovidertest            | keep        | -                     | the standard library: bytes root does not initialize storage or algorithm families; bytes context names use canonical keys only
 digesttest                    | keep        | -                     | the standard library: Behavioral tests for the compiler's private one-shot SHA-256 implementation
