@@ -234,7 +234,7 @@ flags() {
                 pkg-config --cflags icu-uc
             fi
             ;;
-        native/corebridge/uv.c | native/corebridge/process.c | native/corebridge/worker.c | native/corebridge/channel.c | tests/core/uvcontracts.c)
+        native/corebridge/uv.c | native/corebridge/process.c | native/corebridge/worker.c | native/corebridge/channel.c | native/corebridge/reports.c | tests/core/uvcontracts.c)
             echo "-pthread -DNUPP_CORE_NET -isystem $(libuv)/include"
             ;;
         native/corebridge/netbridge.*)

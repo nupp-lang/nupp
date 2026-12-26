@@ -18,6 +18,7 @@
 #include "winpipe.h"
 #endif
 #include "channel.h"
+#include "reports.h"
 #include "netbridge.h"
 #include "winposix.h"
 #include "worker.h"
@@ -445,6 +446,12 @@ static void *find_symbol (void *library, const char *name) {
         {"nuppnetcall", (void (*)(void))nuppnetcall},
         {"nuppsnprintf1", (void (*)(void))nuppsnprintf1},
         {"nupptemporarytemplate", (void (*)(void))nupptemporarytemplate},
+        {"nuppreportbegin", (void (*)(void))nuppreportbegin},
+        {"nuppreportcount", (void (*)(void))nuppreportcount},
+        {"nuppreportend", (void (*)(void))nuppreportend},
+        {"nuppreportmarks", (void (*)(void))nuppreportmarks},
+        {"nuppreportmarksize", (void (*)(void))nuppreportmarksize},
+        {"nuppreportstart", (void (*)(void))nuppreportstart},
         {"nuppsnprintf2", (void (*)(void))nuppsnprintf2},
         {"nuppnetdetach", (void (*)(void))nuppnetdetach},
 #ifdef NUPP_WIN64_PROCESS
