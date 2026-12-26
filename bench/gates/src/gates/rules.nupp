@@ -99,6 +99,11 @@ export const GATES: {
         description = "Are We Fast Yet against the faster managed runtime per benchmark, geometric mean at or below 1.0"
     ),
     Gate(
+        name = "stencil-speedup",
+        fixtures = {"awfy"},
+        description = "Are We Fast Yet interpreted against stitched code, geometric mean at or above 2.0"
+    ),
+    Gate(
         name = "native-throughput",
         fixtures = {"benchmarks-game"},
         description = "Benchmarks Game subset against the native reference, geometric mean at or below 1.2"
@@ -206,16 +211,22 @@ local function steadyTimes(processes: {steady.Classification}): {number}
     return times
 end
 
---- A throughput gate over `fixture`, Nupp against the fastest of `references`
---- on each benchmark.
-local function throughput(gate: Gate, result: any, references: {string}, bar: number): Verdict
+--- Each benchmark of `result`, `side` against the fastest of `references`, and
+--- the geometric mean of their ratios as `conclude` judges it.
+local function compared(
+    gate: Gate,
+    result: any,
+    side: string,
+    references: {string},
+    conclude: function(bootstrap.Estimate, {Benchmark}): Verdict
+): Verdict
     local pairs: {bootstrap.Pair} = {}
     local benchmarks: {Benchmark} = {}
     for _, entry in ipairs(result.benchmarks or {}) do
         local name: string = entry.name
-        local candidate = classified(entry.runs and entry.runs.nupp)
+        local candidate = classified(entry.runs and entry.runs[side])
         if candidate == nil then
-            return verdict(gate, "unavailable", name .. " has no Nupp result", {}, {})
+            return verdict(gate, "unavailable", name .. " has no " .. side .. " result", {}, {})
         end
 
         local chosen: string = ""
@@ -264,7 +275,48 @@ local function throughput(gate: Gate, result: any, references: {string}, bar: nu
         return verdict(gate, "unavailable", gate.fixtures[1] .. " has no benchmark", {}, {})
     end
 
-    return decided(gate, {measure("geometric mean", bootstrap.geometricMean(pairs), bar)}, benchmarks)
+    return conclude(bootstrap.geometricMean(pairs), benchmarks)
+end
+
+--- A throughput gate: Nupp's time over the fastest reference's.
+local function throughput(gate: Gate, result: any, references: {string}, bar: number): Verdict
+    return compared(gate, result, "nupp", references, function(
+        mean: bootstrap.Estimate,
+        benchmarks: {Benchmark}
+    ): Verdict
+        return decided(gate, {measure("geometric mean", mean, bar)}, benchmarks)
+    end)
+end
+
+--- The interpreter's time over stitched code's, which is to be `bar` or more.
+local function speedup(gate: Gate, result: any, bar: number): Verdict
+    return compared(
+        gate,
+        result,
+        "nupp-interpreted",
+        {
+            "nupp-stitched"
+        },
+        function(mean: bootstrap.Estimate, benchmarks: {Benchmark}): Verdict
+            local passed = atOrBelow(bar, mean.point)
+            local found = Measure(
+                name = "geometric mean",
+                point = mean.point,
+                low = mean.low,
+                upper = mean.upper,
+                bar = bar,
+                passed = passed
+            )
+
+            return verdict(
+                gate,
+                passed and "passed" or "failed",
+                passed and "" or "geometric mean is below its bar",
+                {found},
+                benchmarks
+            )
+        end
+    )
 end
 
 --- One run's histogram from its `[value, count]` rows.
@@ -428,6 +480,7 @@ export function evaluate(gate: Gate, results: {[string]: any}, budgets: any): Ve
 
     return switch gate.name do
         case "throughput-checkpoint" -> throughput(gate, results.awfy, {"hotspot-c1"}, 1.0)
+        case "stencil-speedup" -> speedup(gate, results.awfy, 2.0)
         case "throughput" -> throughput(gate, results.awfy, {"hotspot", "graalvm"}, 1.0)
         case "native-throughput" -> throughput(gate, results["benchmarks-game"], {"rust"}, 1.2)
         case "tail-latency" -> latency(gate, results, 1.1)

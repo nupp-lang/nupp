@@ -438,7 +438,7 @@ graph TD
     - Door: one-way: `NUPP_CORE_PERF` is a new environment variable with the values `map` and `jitdump`.
     - An in-process test sets a breakpoint at every position of a fixture function and stops at each in order, and on Linux reads every published function from the perf map and from the jitdump file.
 - [ ] `stencil-gate` Measure stitched code against the interpreter (**PHASE**)
-  - [ ] `stencil-speedup-gate` Add the stencil speedup gate (R9)
+  - [x] `stencil-speedup-gate` Add the stencil speedup gate (R9)
     - Door: one-way: `stencil-speedup` is a new `bench/gates/run` gate name and a new value in its report schema.
     - `bench/gates/run --gate stencil-speedup` reports the interpreter-to-stencil ratio per AWFY benchmark and by geometric mean with 95% confidence intervals, and `bench/gates/run --schema` names it.
   - [ ] `stencil-variants` Choose the variant set from measured operand locations (R3, R9)

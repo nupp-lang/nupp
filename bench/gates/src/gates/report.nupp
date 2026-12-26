@@ -173,7 +173,7 @@ export const SCHEMA = [[
   "properties": {
     "version": {"const": 1},
     "gate": {
-      "enum": ["throughput-checkpoint", "throughput", "native-throughput", "tail-latency", "collector-fallbacks", "rebuild"]
+      "enum": ["throughput-checkpoint", "throughput", "stencil-speedup", "native-throughput", "tail-latency", "collector-fallbacks", "rebuild"]
     },
     "status": {"enum": ["passed", "failed", "unavailable"]},
     "reason": {"type": "string", "description": "Why the gate failed or is unavailable; empty when it passed"},
@@ -191,7 +191,7 @@ export const SCHEMA = [[
           "low": {"type": ["number", "null"], "description": "Lower end of the 95% interval"},
           "upper": {"type": ["number", "null"], "description": "Upper end of the 95% interval"},
           "bar": {"type": "number"},
-          "passed": {"type": "boolean", "description": "Whether the point is at or below the bar"}
+          "passed": {"type": "boolean", "description": "Whether the point is at or below the bar, or at or above it for stencil-speedup"}
         }
       }
     },

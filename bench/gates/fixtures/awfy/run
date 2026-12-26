@@ -16,7 +16,10 @@
 #                         sets one benchmark's, as AWFY_ITERATIONS_Havlak
 #   AWFY_SIZE             default, smallest or quick: the sizes column timed
 #   AWFY_BENCHMARKS       the benchmarks to run, by default all fourteen
-#   AWFY_IMPLEMENTATIONS  nupp hotspot-c1 hotspot graalvm rust, or a subset
+#   AWFY_IMPLEMENTATIONS  nupp hotspot-c1 hotspot graalvm rust, or a subset;
+#                         and, for the stencil-speedup gate, nupp-interpreted
+#                         and nupp-stitched, `nupp run --core typed` with
+#                         NUPP_CORE_JIT unset and set
 #   AWFY_HEAP             the JVMs' fixed heap (2g)
 #   AWFY_NUPP             a Nupp harness to run in place of the one built here
 #   AWFY_QUICK=1          a smoke run: one process of four iterations at the
@@ -102,11 +105,18 @@ build_rust() {
     rust_harness="$BUILD/rust/release/awfy"
 }
 
+# Runs the Nupp harness on the typed interpreter, compiled as it starts.
+typed_harness() {
+    (cd "$AWFY" && "$ROOT/bin/nupp" run --core typed nupp/awfy/harness.nupp "$@")
+}
+
 # Runs implementation $1's harness on benchmark $2 for $3 iterations of
 # inner size $4, printing its output.
 harness() {
     case "$1" in
         nupp) "$nupp_harness" "$2" "$3" "$4" ;;
+        nupp-interpreted) (unset NUPP_CORE_JIT; typed_harness "$2" "$3" "$4") ;;
+        nupp-stitched) (NUPP_CORE_JIT=1; export NUPP_CORE_JIT; typed_harness "$2" "$3" "$4") ;;
         hotspot-c1) "$java_home/bin/java" -XX:TieredStopAtLevel=1 "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
         hotspot) "$java_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
         graalvm) "$graalvm_home/bin/java" "-Xms$heap" "-Xmx$heap" -cp "$classes" Harness "$2" "$3" "$4" ;;
@@ -133,6 +143,7 @@ for implementation in $implementations; do
     case "$implementation" in
         nupp | hotspot | graalvm | rust) "build_$implementation" ;;
         hotspot-c1) build_hotspot ;;
+        nupp-interpreted | nupp-stitched) ;;
         *) die "no implementation named $implementation" ;;
     esac
 done

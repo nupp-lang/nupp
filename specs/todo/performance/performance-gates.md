@@ -47,14 +47,15 @@ compiler emits one, is unavailable, and an unavailable gate is not a pass.
 | --- | --- | --- |
 | `throughput-checkpoint` | Are We Fast Yet, with HotSpot limited to its C1 baseline compiler | Geometric mean of Nupp's time over the reference's at or below 1.0 |
 | `throughput` | Are We Fast Yet, with the managed-runtime references | Geometric mean at or below 1.0 against the faster reference on each benchmark |
+| `stencil-speedup` | Are We Fast Yet, interpreted and in [stitched code](../compiler/stencil-tier.md#the-gate-and-the-drop-rule) | Geometric mean of the interpreter's time over stitched code's at or above 2.0 |
 | `native-throughput` | Benchmarks Game subset, with the native reference | Geometric mean at or below 1.2 |
 | `tail-latency` | Frame and server fixtures, with the native reference | p99 and p999 each at or below 1.1 times the reference's |
 | `collector-fallbacks` | Fallback report of the idiomatic fixtures | No fallback on a hot path |
 | `rebuild` | Compile fixtures | The budgets the owner fixes in `gates-bars-approval` |
 
-Every ratio is Nupp over the reference, so lower is better, and the report
-gives each ratio's 95% confidence interval beside the point estimate. The
-bars are the plan's; this spec only measures against them.
+Every ratio but `stencil-speedup`'s is Nupp over the reference, so lower is
+better, and the report gives each ratio's 95% confidence interval beside the
+point estimate. The bars are the plan's; this spec only measures against them.
 
 ### Fixture results
 
