@@ -45,6 +45,11 @@ local record scalarcalls
     u64andbits: @nosuspend function(a: uint64, b: uint64): uint64
     u64sub: @nosuspend function(a: uint64, b: uint64): uint64
     u64trailingzeros: @nosuspend function(a: uint64): uint32
+    u64popcount: @nosuspend function(a: uint64): uint32
+    u64leadingzeros: @nosuspend function(a: uint64): uint32
+    u64rotateleft: @nosuspend function(a: uint64, count: integer): uint64
+    u64rotateright: @nosuspend function(a: uint64, count: integer): uint64
+    u64prefixxor: @nosuspend function(a: uint64): uint64
 end
 
 export = scalarcalls
