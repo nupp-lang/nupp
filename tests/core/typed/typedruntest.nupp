@@ -716,10 +716,11 @@ local function destinations(source: any): (string, integer)
     local chunk, _, functions = typedChunk(source)
     local ids: any = bytecode.typedIds()
     local codes: {string} = {}
-    local built = 0
+    local built: integer = 0
     for _, fn in ipairs(functions) do
-        for pc = 1, fn.count - 1 do
-            local at = fn.code + pc * 16
+        local code: integer, count: integer = fn.code, fn.count
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
             local op = chunk:byte(at + 1)
             if op == ids["CALLT"] then
                 local callee = word(chunk, at + 8)
