@@ -172,11 +172,16 @@ allocation of its operation, so resuming repeats nothing. These are the
 Each guard counts its failures. At the third, the function is recompiled
 without that assumption and the site is marked so it is not assumed again.
 
-A safepoint in tier 2 code lists the spill slots of its live references. The
-collector does not move objects, so it reads these slots as roots and never
-updates them. Spill slots are frame slots in the arena frame, so a reference
-held only by a scalar-replaced object is still found. Scalars stay where the
-allocator put them, and an exit reads them there.
+The collector does not move objects and reads the frame, never a register or a
+spill slot. The builders write the slots changed since the last safepoint ahead of
+the next, so today every live reference is in a slot of the frame's value window.
+A pass may keep a value longer than its slot does, so
+`core/optimize/safepoints.nupp` finds the slot of each live reference again from
+the finished graph, and refuses a graph that has one in none. Scalar replacement
+makes references no slot has held. From `opt-escape` on, a safepoint lists the
+spill slots of those. They are frame slots in the arena frame, which the collector
+reads as roots and never updates. Scalars stay where the allocator put them, and
+an exit reads them there.
 
 ### Leaving compiled code
 
@@ -271,7 +276,8 @@ may refuse correct code, and it never accepts a fact it cannot re-derive.
 
 | Checks | Starts from | Adds |
 | --- | --- | --- |
-| Register allocation | `backend/allocationcheck.nupp`, which replays an allocation and proves that each use and edge reads the value it names | Exit maps and safepoint maps: each location a frame state names holds that value, and every live reference is listed. Save slots, which it trusts today |
+| Register allocation | `backend/allocationcheck.nupp`, which replays an allocation and proves that each use and edge reads the value it names | Save slots: each holds the value a use after a call reads from it. An exit writes its slots in a block of its own, so each value a frame state names is a use the replay proves |
+| Safepoints | `core/optimize/safepoints.nupp`, which follows each value slot through the final graph | Every reference live across a call that may collect is in a slot of the frame there |
 | Removed bounds checks | The bytecode verifier's re-derivation of fact citations, [runtime contracts 3.4](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier) | The facts range-check elimination uses, checked on the final graph |
 
 An access with no bounds check cites the fact that proves it: the bytecode's
@@ -287,9 +293,7 @@ the interpreter and is not requested again until its code changes. In a
 release build it stays bytecode. Both count refusals and name the function and
 the rule, so a refusal is not mistaken for slow code.
 
-Each part takes one pass over the function with bit sets for liveness.
-Today's allocation check scans every value at every edge, which is too slow to
-run on each compile. If checking stays above its 10% bar, code compiled at run
+Each part takes one pass over the function. If checking stays above its 10% bar, code compiled at run
 time skips it by default, and tests and release builds keep it.
 
 It does not check selection, encoding or value numbering. Per-operation tests,
@@ -477,6 +481,7 @@ graph TD
   end
   subgraph phase_opt_deletions["opt-deletions Delete the core-form route and generated C"]
     opt_runtime_owned["opt-runtime-owned Build the runtime with the owned backends alone (R10)"]
+    opt_scalar_differential["opt-scalar-differential Run the f32, sized and fma cases through tier 2 (R1, R4)"]
     opt_delete_route["opt-delete-route Delete the core-form route (R10)"]
     opt_delete_cemit["opt-delete-cemit Delete generated C (R10)"]
   end
@@ -518,7 +523,8 @@ graph TD
   opt_jit_free --> opt_static_parameters
   opt_static_parameters --> opt_regex_constant
   opt_regex_constant --> opt_runtime_owned
-  opt_runtime_owned --> opt_delete_route
+  opt_runtime_owned --> opt_scalar_differential
+  opt_scalar_differential --> opt_delete_route
   opt_delete_route --> opt_delete_cemit
   spec_owned_backend_arm64 --> opt_guards
 ```
@@ -535,7 +541,7 @@ graph TD
     - The generator writes a builder for every handler into `build/generated/`, and an in-process test builds the graph of every conformance function with one builder call per instruction per fact set.
     - A position reached with a fifth fact set takes the generic path, and a loop over dynamic data is never unrolled, each shown by an in-process test.
   - [ ] `opt-graph-differential` Run tier 2 graphs against the interpreter (R1, R4)
-    - Every conformance case compiled through tier 2 with no passes gives the interpreter's result, including the f32, sized integer and `fma` rounding cases.
+    - Every conformance case compiled through tier 2 with no passes gives the interpreter's result.
     - The collected-heap fallback report (`nupp bc --fallbacks`) is the same with tier 2 on and off, by an in-process test.
 - [ ] `opt-speculation` Speculate with guards and recover at exits (**PHASE**)
   - [ ] `opt-profiles` Record profiles at every `assume` site (R2)
@@ -549,10 +555,10 @@ graph TD
     - An in-process test makes every check of the conformance functions raise in turn, and each run repeats no store or call, runs each cleanup once and gives the interpreter's error.
     - The conformance functions' spills, code size and run time are recorded with and without guards, and with dead slots kept and dropped.
   - [ ] `opt-safepoint-maps` Root tier 2's live references at safepoints
-    - Each tier 2 safepoint lists the spill slots of its live references, and a test that collects at every allocation during tier 2 code holding frame, region, owned and collected references gives the interpreter's result.
+    - Every reference live across a tier 2 safepoint is found in a value slot of the frame from the final graph, a graph with one in none is refused, and a test that collects at every allocation during tier 2 code holding frame, region, owned and collected references gives the interpreter's result.
   - [ ] `opt-allocation-check` Check every allocation before publishing it (R12)
-    - The allocation checker covers save slots, exit maps and safepoint maps, runs on every tier 2 compile in one pass over the function, and accepts every conformance function on both backends.
-    - In-process tests alter one location, save slot, exit map entry and safepoint entry of a valid allocation in turn, and the checker refuses each. A refused function runs in tier 1 or the interpreter to the interpreter's result, is not requested again, and is counted with its name and rule.
+    - The allocation checker covers save slots and the values an exit writes, runs on every tier 2 compile in one pass over the function, and accepts every conformance function on both backends.
+    - In-process tests alter one location, save slot and edge move of a valid allocation in turn, and the checker refuses each. A refused function runs in tier 1 or the interpreter to the interpreter's result, is not requested again, and is counted with its name and rule.
 - [ ] `opt-calls` Devirtualize and inline (**PHASE**)
   - [ ] `opt-type-analysis` Resolve interface calls by rapid type analysis (R3)
     - In a closed program a structural interface call with one constructed receiver type compiles to a direct call and one with up to four to a type switch, with no guard, each read from the graph by an in-process test.
@@ -593,6 +599,7 @@ graph TD
     - Checking is a pass of its own in the compile latency report. Over the Are We Fast Yet functions it takes at most 10% of tier 2's compile time on both machines, or code compiled at run time skips it by default and the PR body says so with the numbers. No function in the fixtures is refused.
 - [ ] `opt-escape-and-vectors` Remove allocations and vectorize (**PHASE**) (**PARALLEL**)
   - [ ] `opt-escape` Analyze escape partially and replace scalars (R4)
+    - A safepoint lists the spill slot of each live reference no frame slot holds, the collector reads those as roots, and the checker refuses one that is missing or altered.
     - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that collects at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
     - The fallback report for the Are We Fast Yet fixture lists fewer collected-heap sites with tier 2 than with the bytecode's placement alone.
   - [ ] `opt-slp` Vectorize straight-line code by superwords (R4)
@@ -620,6 +627,8 @@ graph TD
 - [ ] `opt-deletions` Delete the core-form route and generated C (**PHASE**)
   - [ ] `opt-runtime-owned` Build the runtime with the owned backends alone (R10)
     - With generated C absent, the runtime and every bundle build through release code on the owned backends for Linux x64, Linux arm64, macOS arm64, Windows x64 and Windows arm64, and `nupp fixpoint --runtime core` passes.
+  - [ ] `opt-scalar-differential` Run the f32, sized and fma cases through tier 2 (R1, R4)
+    - Once typed bytecode has f32, sized integer and `fma` operations, the conformance cases of each, `fma` rounding included, give the interpreter's result through tier 2.
   - [ ] `opt-delete-route` Delete the core-form route (R10)
     - The per-construct rules of `pe/evaluate.nupp`, `pe/coreform.nupp`, `pe/coreformtypes.nupp`, `pe/policy.nupp` and `pe/route.nupp` are gone, and the conformance suite passes.
   - [ ] `opt-delete-cemit` Delete generated C (R10)
