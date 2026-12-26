@@ -87,9 +87,11 @@ local function donor(f: any, n: int64, s: any): any
         total = total + 1
         return s
     end
-    -- A function of tagged values alone keeps today's instructions.
+    -- A function that holds no number, not even a list's index, keeps today's
+    -- instructions. Its constant is the one `requiring` changes, since a string in a
+    -- typed function is a KSTR.
     local untyped = function(): any
-        return {s, "kept"}
+        return s == "kept"
     end
     nothing(n)
     local ok, problem = pcall(f, n)
