@@ -617,9 +617,13 @@ uint64_t nupp_core_release_pages (void *region, size_t bytes) {
   return munmap(region, bytes) ? (uint64_t)errno : 0;
 }
 
-/** Makes whole mapped pages inaccessible, returning the host error code. */
+/** Makes whole mapped pages inaccessible and gives their memory back, as a
+ * fresh mapping over them does. Returns the host error code. */
 uint64_t nupp_core_guard_pages (void *region, size_t bytes) {
-  return mprotect(region, bytes, PROT_NONE) ? (uint64_t)errno : 0;
+  void *guarded = mmap(region, bytes, PROT_NONE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+
+  return guarded == MAP_FAILED ? (uint64_t)errno : 0;
 }
 
 /** Makes guarded pages readable and writable again; the host commits each
