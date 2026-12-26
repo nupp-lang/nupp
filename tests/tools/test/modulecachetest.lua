@@ -164,8 +164,10 @@ function M.aCompilerIsNamedByTheDirectoryItIsKeptIn()
             test.eq(identity(), "core\0" .. generation)
         end)
     end
-    withVariables({NUPP_CORE_COMPILER = "/opt/nupp/nupp.core/" .. generation .. "/nupp.bundle"}, function()
-        test.eq(identity(), "core\0" .. generation, "a packaged compiler")
+    -- As the packager names one.
+    local package = require("nupp.compiler.hash").digest("a package")
+    withVariables({NUPP_CORE_COMPILER = "/opt/nupp/nupp.core/" .. package .. "/nupp.bundle"}, function()
+        test.eq(identity(), "core\0" .. package, "a packaged compiler")
     end)
     withVariables({NUPP_CORE_COMPILER = "/opt/nupp/build/nupp.bundle"}, function()
         test.eq(identity(), nil, "a bundle no digest names")
