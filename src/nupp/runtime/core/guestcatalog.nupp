@@ -122,6 +122,90 @@ export const IDENTITY_WORDS: uint64 = 2ULL
 export const IDENTITY_DIGEST: uint64 = 0ULL
 export const IDENTITY_SYMBOL: uint64 = 1ULL
 
+--- The typed envelope adds one offset to the typed block, the typed image's
+--- tables beside today's
+--- (specs/todo/compiler/core-interpreter.md#typed-sections-in-todays-catalog).
+--- It preserves every DescriptorV4 field.
+export struct DescriptorV5
+    version: uint64
+    bytes: uint64
+    ownerCount: uint64
+    entry: uint64
+    records: uint64
+    signatures: uint64
+    signatureCount: uint64
+    contracts: uint64
+    contractCount: uint64
+    targets: uint64
+    instanceBound: uint64
+    frameDepth: uint64
+    dispatch: uint64
+    handlerCount: uint64
+    moduleCount: uint64
+    modules: uint64
+    format: uint64
+    diagnostics: uint64
+    diagnosticCount: uint64
+    identities: uint64
+    typed: uint64
+end
+
+-- The typed block, in words from its offset: its header (its bytes, the C
+-- signature count and the type count), the C signature rows, the type rows,
+-- a row per function, then what the rows name, each an offset from the
+-- artifact's start. A C signature row is its descriptor (a pooled string),
+-- its parameter and result counts and the offset of their classes, a word
+-- each. A type row is its kind and, for a record or a struct, its identity
+-- (digest and symbol words, as an identity row's). A function's row is the
+-- offset and entry count of its typed pool, two words an entry (kind and
+-- value), and the offset of its frame layout table, a word for each of
+-- nupp.core.bytecode.layout's; a zero offset for none.
+export const TYPED_HEADER_WORDS: uint64 = 3ULL
+export const TYPED_BYTES: uint64 = 0ULL
+export const TYPED_CSIGS: uint64 = 1ULL
+export const TYPED_TYPES: uint64 = 2ULL
+export const CSIG_WORDS: uint64 = 4ULL
+export const CSIG_DESCRIPTOR: uint64 = 0ULL
+export const CSIG_PARAMETERS: uint64 = 1ULL
+export const CSIG_RESULTS: uint64 = 2ULL
+export const CSIG_CLASSES: uint64 = 3ULL
+export const TYPE_WORDS: uint64 = 3ULL
+export const TYPE_KIND: uint64 = 0ULL
+export const TYPE_DIGEST: uint64 = 1ULL
+export const TYPE_SYMBOL: uint64 = 2ULL
+export const TYPED_ROW_WORDS: uint64 = 3ULL
+export const TYPED_POOL: uint64 = 0ULL
+export const TYPED_POOL_COUNT: uint64 = 1ULL
+export const TYPED_LAYOUT: uint64 = 2ULL
+export const POOL_ENTRY_WORDS: uint64 = 2ULL
+
+-- A register class's code in a C signature's classes: `v`, `i`, `f`, `x`.
+export const CLASS_LAST: uint64 = 4ULL
+-- A pool entry's kind (nupp.core.bytecode.pool.KINDS): i64, f64, string,
+-- type, function, csig.
+export const POOL_I64: uint64 = 1ULL
+export const POOL_F64: uint64 = 2ULL
+export const POOL_STRING: uint64 = 3ULL
+export const POOL_TYPE: uint64 = 4ULL
+export const POOL_FUNCTION: uint64 = 5ULL
+export const POOL_CSIG: uint64 = 6ULL
+-- A type row's kind: today's heap kinds for the builtin references, then
+-- record and struct.
+export const TYPE_STRING: uint64 = 1ULL
+export const TYPE_TABLE: uint64 = 2ULL
+export const TYPE_FUNCTION: uint64 = 3ULL
+export const TYPE_THREAD: uint64 = 4ULL
+export const TYPE_STORAGE: uint64 = 5ULL
+export const TYPE_RECORD: uint64 = 6ULL
+export const TYPE_STRUCT: uint64 = 7ULL
+-- A layout's slot kinds (nupp.core.bytecode.layout.KINDS) and cleanup kinds
+-- (CLEANUPS), by code; the kinds pack four to a word, a byte each.
+export const LAYOUT_KIND_LAST: uint64 = 7ULL
+export const LAYOUT_KINDS_PER_WORD: uint64 = 4ULL
+export const LAYOUT_BITS_PER_WORD: uint64 = 32ULL
+export const CLEANUP_DEFER: uint64 = 1ULL
+export const CLEANUP_AFFINE: uint64 = 2ULL
+
 export struct CallDiagnostic
     -- Format 3 stores a boolean; format 4 also carries CALL_TAIL.
     method: uint64
@@ -218,6 +302,10 @@ export struct Catalog
     -- The identity rows by function id, or zero while they are data's or
     -- the program carries none.
     identities: uint64
+    -- The typed rows by function id, TYPED_ROW_WORDS words each, or zero
+    -- while they are data's or the program carries none. Their offsets are
+    -- from the function's `base`.
+    typed: uint64
     -- Where the next loaded chunk's artifact goes in the region its
     -- predecessors share, and where that region ends; zero before any.
     region: uint64
@@ -330,6 +418,264 @@ export function storageBytes(count: uint64): uint64
     )
 end
 
+-- The most type rows and frame layout slots a typed block may hold.
+const TYPE_BOUND: uint64 = 65536ULL
+const LAYOUT_SLOT_BOUND: uint64 = 65536ULL
+-- A C signature's most parameters or results.
+const CSIG_ARITY_BOUND: uint64 = 63ULL
+
+-- The bytes of the frame layout table at offset `start` of `data`, which
+-- must end by `limit`, or 0 where it does not decode
+-- (nupp.core.bytecode.layout): every slot has a kind, every struct range and
+-- cleanup lies in the frame, and its flags are suspension's alone.
+local function layoutBytes(data: voidptr, start: uint64, limit: uint64): uint64
+    if start % 8ULL ~= 0ULL or start + 8ULL > limit then
+        return 0ULL
+    end
+    local count = native.load64(data, native.index(start))
+    if count > LAYOUT_SLOT_BOUND then
+        return 0ULL
+    end
+    local cursor = start + 8ULL
+    local kindWords = (count + LAYOUT_KINDS_PER_WORD - 1ULL) // LAYOUT_KINDS_PER_WORD
+    if cursor + kindWords * 8ULL > limit then
+        return 0ULL
+    end
+    local slot: uint64 = 0ULL
+    while slot < count do
+        local packed = native.load64(data, native.index(cursor + (slot // LAYOUT_KINDS_PER_WORD) * 8ULL))
+        local kind = (packed >> ((slot % LAYOUT_KINDS_PER_WORD) * 8ULL)) & 0xffULL
+        if kind == 0ULL or kind > LAYOUT_KIND_LAST then
+            return 0ULL
+        end
+        slot = slot + 1ULL
+    end
+    cursor = cursor + kindWords * 8ULL
+    if cursor + 8ULL > limit then
+        return 0ULL
+    end
+    local structs = native.load64(data, native.index(cursor))
+    cursor = cursor + 8ULL
+    if structs > count or cursor + structs * 24ULL > limit then
+        return 0ULL
+    end
+    local index: uint64 = 0ULL
+    while index < structs do
+        local first = native.load64(data, native.index(cursor + index * 24ULL))
+        local width = native.load64(data, native.index(cursor + index * 24ULL + 8ULL))
+        if width == 0ULL or first >= count or width > count - first then
+            return 0ULL
+        end
+        index = index + 1ULL
+    end
+    cursor = cursor + structs * 24ULL
+    if cursor + 8ULL > limit then
+        return 0ULL
+    end
+    local points = native.load64(data, native.index(cursor))
+    cursor = cursor + 8ULL
+    local pointWords = 1ULL + (count + LAYOUT_BITS_PER_WORD - 1ULL) // LAYOUT_BITS_PER_WORD
+    if points > instructionbound or points * pointWords > (limit - cursor) // 8ULL then
+        return 0ULL
+    end
+    cursor = cursor + points * pointWords * 8ULL
+    if cursor + 8ULL > limit then
+        return 0ULL
+    end
+    local cleanups = native.load64(data, native.index(cursor))
+    cursor = cursor + 8ULL
+    if cleanups > count or cursor + cleanups * 16ULL > limit then
+        return 0ULL
+    end
+    index = 0ULL
+    while index < cleanups do
+        local kind = native.load64(data, native.index(cursor + index * 16ULL + 8ULL))
+        if native.load64(data, native.index(cursor + index * 16ULL)) >= count
+            or kind ~= CLEANUP_DEFER and kind ~= CLEANUP_AFFINE
+        then
+            return 0ULL
+        end
+        index = index + 1ULL
+    end
+    cursor = cursor + cleanups * 16ULL
+    if cursor + 8ULL > limit or native.load64(data, native.index(cursor)) > 1ULL then
+        return 0ULL
+    end
+
+    return cursor + 8ULL - start
+end
+
+-- Whether the `count` words at offset `at` of `data` lie within
+-- [`first`, `limit`), aligned.
+local function within(at: uint64, count: uint64, first: uint64, limit: uint64): boolean
+    return at % 8ULL == 0ULL and at >= first and at <= limit and count <= (limit - at) // 8ULL
+end
+
+-- Whether the C signature rows of the typed block at `at` hold, their
+-- classes within [`first`, `limit`).
+local function csigsValid(data: voidptr, at: uint64, csigs: uint64, first: uint64, limit: uint64): boolean
+    local index: uint64 = 0ULL
+    while index < csigs do
+        local row = at + (TYPED_HEADER_WORDS + index * CSIG_WORDS) * 8ULL
+        local parameters = native.load64(data, native.index(row + CSIG_PARAMETERS * 8ULL))
+        local results = native.load64(data, native.index(row + CSIG_RESULTS * 8ULL))
+        local classes = native.load64(data, native.index(row + CSIG_CLASSES * 8ULL))
+        if native.load64(data, native.index(row + CSIG_DESCRIPTOR * 8ULL)) == 0ULL
+            or parameters > CSIG_ARITY_BOUND
+            or results > CSIG_ARITY_BOUND
+        then
+            return false
+        end
+        if parameters + results == 0ULL then
+            if classes ~= 0ULL then
+                return false
+            end
+        elseif not within(classes, parameters + results, first, limit) then
+            return false
+        else
+            local k: uint64 = 0ULL
+            while k < parameters + results do
+                local class = native.load64(data, native.index(classes + k * 8ULL))
+                if class == 0ULL or class > CLASS_LAST then
+                    return false
+                end
+                k = k + 1ULL
+            end
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+-- Whether the type rows of the typed block at `at` hold: a builtin kind
+-- names no identity, and a record or a struct names its symbol.
+local function typesValid(data: voidptr, at: uint64, csigs: uint64, types: uint64): boolean
+    local index: uint64 = 0ULL
+    while index < types do
+        local row = at + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + index * TYPE_WORDS) * 8ULL
+        local kind = native.load64(data, native.index(row + TYPE_KIND * 8ULL))
+        local digest = native.load64(data, native.index(row + TYPE_DIGEST * 8ULL))
+        local symbol = native.load64(data, native.index(row + TYPE_SYMBOL * 8ULL))
+        if kind == 0ULL or kind > TYPE_STRUCT then
+            return false
+        end
+        if kind < TYPE_RECORD and (digest ~= 0ULL or symbol ~= 0ULL) or kind >= TYPE_RECORD and symbol == 0ULL then
+            return false
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+-- Whether the typed pool of `count` entries at `pool` holds: each entry's
+-- kind is one, and an id names a row of the block's tables.
+local function poolValid(data: voidptr, pool: uint64, count: uint64, csigs: uint64, types: uint64): boolean
+    local index: uint64 = 0ULL
+    while index < count do
+        local kind = native.load64(data, native.index(pool + index * POOL_ENTRY_WORDS * 8ULL))
+        local value = native.load64(data, native.index(pool + (index * POOL_ENTRY_WORDS + 1ULL) * 8ULL))
+        if kind == 0ULL
+            or kind > POOL_CSIG
+            or kind == POOL_CSIG and value >= csigs
+            or kind == POOL_TYPE and value >= types
+            or kind == POOL_FUNCTION and value > 0xffffffffULL
+        then
+            return false
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+-- The bytes of the typed block at offset `at` of the `bytes` at `data`, for
+-- `owners` functions, or 0 where it does not hold. Its strings are checked
+-- once the payload's start is known (typedStrings).
+local function typedValid(data: voidptr, bytes: uint64, at: uint64, owners: uint64): uint64
+    if contains(bytes, at, TYPED_HEADER_WORDS, 8ULL) == 0ULL then
+        return 0ULL
+    end
+    local blockBytes = native.load64(data, native.index(at + TYPED_BYTES * 8ULL))
+    local csigs = native.load64(data, native.index(at + TYPED_CSIGS * 8ULL))
+    local types = native.load64(data, native.index(at + TYPED_TYPES * 8ULL))
+    if blockBytes % 8ULL ~= 0ULL or blockBytes > bytes - at or csigs > signaturebound or types > TYPE_BOUND then
+        return 0ULL
+    end
+    local limit = at + blockBytes
+    local rowWords = TYPED_HEADER_WORDS + csigs * CSIG_WORDS + types * TYPE_WORDS + owners * TYPED_ROW_WORDS
+    if rowWords > blockBytes // 8ULL then
+        return 0ULL
+    end
+    local first = at + rowWords * 8ULL
+    if not csigsValid(data, at, csigs, first, limit) or not typesValid(data, at, csigs, types) then
+        return 0ULL
+    end
+    local rows = at + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + types * TYPE_WORDS) * 8ULL
+    local owner: uint64 = 0ULL
+    while owner < owners do
+        local row = rows + owner * TYPED_ROW_WORDS * 8ULL
+        local pool = native.load64(data, native.index(row + TYPED_POOL * 8ULL))
+        local count = native.load64(data, native.index(row + TYPED_POOL_COUNT * 8ULL))
+        local layout = native.load64(data, native.index(row + TYPED_LAYOUT * 8ULL))
+        if pool == 0ULL and count ~= 0ULL
+            or pool ~= 0ULL
+            and (
+                count > instructionbound
+                or not within(pool, count * POOL_ENTRY_WORDS, first, limit)
+                or not poolValid(data, pool, count, csigs, types)
+            )
+            or layout ~= 0ULL and (layout < first or layoutBytes(data, layout, limit) == 0ULL)
+        then
+            return 0ULL
+        end
+        owner = owner + 1ULL
+    end
+
+    return blockBytes
+end
+
+-- Whether every string the typed block at `at` names is pooled past
+-- `payload`: its C signatures' descriptors, its types' identities and its
+-- pools' string entries.
+local function typedStrings(data: voidptr, bytes: uint64, at: uint64, owners: uint64, payload: uint64): boolean
+    local csigs = native.load64(data, native.index(at + TYPED_CSIGS * 8ULL))
+    local types = native.load64(data, native.index(at + TYPED_TYPES * 8ULL))
+    local words = csigs * CSIG_WORDS + types * TYPE_WORDS
+    local index: uint64 = 0ULL
+    while index < words do
+        local named = native.load64(data, native.index(at + (TYPED_HEADER_WORDS + index) * 8ULL))
+        local string = index < csigs * CSIG_WORDS and index % CSIG_WORDS == CSIG_DESCRIPTOR
+            or index >= csigs * CSIG_WORDS and (index - csigs * CSIG_WORDS) % TYPE_WORDS ~= TYPE_KIND
+        if string and (not pooled(data, bytes, named) or named ~= 0ULL and named & values.PAYLOAD < payload) then
+            return false
+        end
+        index = index + 1ULL
+    end
+    local rows = at + (TYPED_HEADER_WORDS + words) * 8ULL
+    local owner: uint64 = 0ULL
+    while owner < owners do
+        local row = rows + owner * TYPED_ROW_WORDS * 8ULL
+        local pool = native.load64(data, native.index(row + TYPED_POOL * 8ULL))
+        local count = native.load64(data, native.index(row + TYPED_POOL_COUNT * 8ULL))
+        local entry: uint64 = 0ULL
+        while entry < count do
+            local kind = native.load64(data, native.index(pool + entry * POOL_ENTRY_WORDS * 8ULL))
+            local named = native.load64(data, native.index(pool + (entry * POOL_ENTRY_WORDS + 1ULL) * 8ULL))
+            if kind == POOL_STRING
+                and (named == 0ULL or not pooled(data, bytes, named) or named & values.PAYLOAD < payload)
+            then
+                return false
+            end
+            entry = entry + 1ULL
+        end
+        owner = owner + 1ULL
+    end
+
+    return true
+end
+
 -- All embedded addresses below are formed only inside the actual borrowed data
 -- range. Canonical packed ordering also proves metadata/payload disjointness.
 local function valid(data: voidptr, bytes: uint64): uint64
@@ -350,11 +696,17 @@ local function valid(data: voidptr, bytes: uint64): uint64
     local diagnosticOffset: uint64 = 0ULL
     local diagnosticFormat: uint64 = 0ULL
     local identified = false
+    local typed = false
     local recordsAt = native.load64(data, native.fieldOffset<Descriptor>("records"))
     if version == 8ULL
-        and (recordsAt == native.sizeOf<DescriptorV3>() or recordsAt == native.sizeOf<DescriptorV4>())
+        and (
+            recordsAt == native.sizeOf<DescriptorV3>()
+            or recordsAt == native.sizeOf<DescriptorV4>()
+            or recordsAt == native.sizeOf<DescriptorV5>()
+        )
     then
-        identified = recordsAt == native.sizeOf<DescriptorV4>()
+        typed = recordsAt == native.sizeOf<DescriptorV5>()
+        identified = recordsAt == native.sizeOf<DescriptorV4>() or typed
         if bytes < recordsAt then
             return 0ULL
         end
@@ -432,6 +784,18 @@ local function valid(data: voidptr, bytes: uint64): uint64
             return 0ULL
         end
         cursor = cursor + count * IDENTITY_WORDS * 8ULL
+    end
+    local typedAt: uint64 = 0ULL
+    if typed then
+        typedAt = native.load64(data, native.fieldOffset<DescriptorV5>("typed"))
+        if typedAt ~= cursor then
+            return 0ULL
+        end
+        local blockBytes = typedValid(data, bytes, typedAt, count)
+        if blockBytes == 0ULL then
+            return 0ULL
+        end
+        cursor = cursor + blockBytes
     end
     local targets = native.load64(data, native.fieldOffset<Descriptor>("targets"))
     if targets ~= cursor or contains(bytes, cursor, count, 8ULL) == 0ULL then
@@ -697,6 +1061,9 @@ local function valid(data: voidptr, bytes: uint64): uint64
         end
         word = word + 1ULL
     end
+    if typed and not typedStrings(data, bytes, typedAt, count, cursor + handlers * 8ULL) then
+        return 0ULL
+    end
     if diagnosed then
         local index: uint64 = 0ULL
         local payload = cursor + handlers * 8ULL
@@ -766,7 +1133,9 @@ end
 export function descriptorDiagnostics(d: voidptr): uint64
     local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
     if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or records ~= native.sizeOf<DescriptorV3>() and records ~= native.sizeOf<DescriptorV4>()
+        or records ~= native.sizeOf<DescriptorV3>()
+        and records ~= native.sizeOf<DescriptorV4>()
+        and records ~= native.sizeOf<DescriptorV5>()
         or native.load64(d, native.fieldOffset<DescriptorV3>("format")) == 0ULL
     then
         return 0ULL
@@ -789,8 +1158,9 @@ end
 -- The identity rows of the validated artifact at `d`, or zero when it
 -- carries none.
 export function descriptorIdentities(d: voidptr): uint64
+    local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
     if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV4>()
+        or records ~= native.sizeOf<DescriptorV4>() and records ~= native.sizeOf<DescriptorV5>()
     then
         return 0ULL
     end
@@ -828,6 +1198,91 @@ export function base(c: voidptr, id: uint64): uint64
     end
 
     return native.load64(native.pointer(bases), native.index(id * 8ULL))
+end
+
+-- The typed block of the validated artifact at `d`, or zero when it carries
+-- none.
+export function descriptorTyped(d: voidptr): uint64
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
+        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV5>()
+    then
+        return 0ULL
+    end
+
+    return native.address(d) + native.load64(d, native.fieldOffset<DescriptorV5>("typed"))
+end
+
+-- The typed rows by function id of the validated artifact at `d`, or zero
+-- when it carries none.
+export function descriptorTypedRows(d: voidptr): uint64
+    local block = descriptorTyped(d)
+    if block == 0ULL then
+        return 0ULL
+    end
+    local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))
+    local types = native.load64(native.pointer(block), native.index(TYPED_TYPES * 8ULL))
+
+    return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + types * TYPE_WORDS) * 8ULL
+end
+
+-- The program's typed rows by function id, or zero when it carries none.
+export function typedRows(c: voidptr): uint64
+    local rows = native.load64(c, native.fieldOffset<Catalog>("typed"))
+    if rows ~= 0ULL then
+        return rows
+    end
+
+    return descriptorTypedRows(native.loadPointer(c, native.fieldOffset<Catalog>("data")))
+end
+
+-- Word `part` (TYPED_POOL, TYPED_POOL_COUNT or TYPED_LAYOUT) of function
+-- `id`'s typed row, its offsets from `base(c, id)`. 0 when the program
+-- carries no typed rows.
+export function typedWord(c: voidptr, id: uint64, part: uint64): uint64
+    local rows = typedRows(c)
+    if rows == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(rows), native.index((id * TYPED_ROW_WORDS + part) * 8ULL))
+end
+
+-- The address of entry `index` of function `id`'s typed pool, whose words
+-- are its kind and its value, or zero past the pool's end.
+export function poolEntry(c: voidptr, id: uint64, index: uint64): uint64
+    if index >= typedWord(c, id, TYPED_POOL_COUNT) then
+        return 0ULL
+    end
+
+    return base(c, id) + typedWord(c, id, TYPED_POOL) + index * POOL_ENTRY_WORDS * 8ULL
+end
+
+-- The address of the C signature row a typed pool entry of function `id`
+-- names by `csig`. Its table is the one of the artifact that holds the
+-- function, so a loaded chunk's ids are its own.
+export function csigRow(c: voidptr, id: uint64, csig: uint64): uint64
+    local block = descriptorTyped(native.pointer(base(c, id)))
+
+    return block + (TYPED_HEADER_WORDS + csig * CSIG_WORDS) * 8ULL
+end
+
+-- The address of the type row a typed pool entry of function `id` names by
+-- `typeId`, in the same artifact's table.
+export function typeRow(c: voidptr, id: uint64, typeId: uint64): uint64
+    local block = descriptorTyped(native.pointer(base(c, id)))
+    local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))
+
+    return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + typeId * TYPE_WORDS) * 8ULL
+end
+
+-- The instruction index of the typed entry of the function whose code is at
+-- `code`, which its ENTER names, or 0 for a function without one.
+export function typedEntry(code: voidptr): uint64
+    if native.word(native.load8(code, 0)) ~= opcodes.TYPED_ENTER then
+        return 0ULL
+    end
+
+    return native.word(native.load32(code, 4)) & 0xffffffffULL
 end
 
 -- Fills fresh `info` and `plan` for function `id` from its record at
@@ -877,6 +1332,13 @@ export function describe(
             native.fieldOffset<frames.FunctionInfo>("vectorCount"),
             native.word(native.load8(native.pointer(code), 3))
         )
+        -- One with a typed entry says what typed calls pass it and what it
+        -- answers them.
+        local signature = native.load64(native.pointer(code), 8)
+        if typedEntry(native.pointer(code)) ~= 0ULL then
+            native.store64(info, native.fieldOffset<frames.FunctionInfo>("parameterClass"), signature & 0xffffffffULL)
+            native.store64(info, native.fieldOffset<frames.FunctionInfo>("resultClass"), signature >> 32ULL)
+        end
     end
 
     return frames.planFixed(info, plan)

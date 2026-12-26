@@ -1,0 +1,218 @@
+--[[
+64-bit words for the random program check's expected results.
+
+A word is four 16-bit limbs, the lowest first, and every operation works on
+small integers a limb at a time, so what a program should answer for a value
+above the largest int64 never comes from the unsigned arithmetic the check
+tests. `tests/compiler/checks/randomprogramstest.nupp` holds each operation to
+integer fixtures.
+]]
+module tests.compiler.checks.random.words
+
+export type Word = {integer}
+
+const LIMBS = 4
+const BITS = 16
+const BASE = 65536
+
+--- The word of limbs `a` (lowest) to `d` (highest).
+export function of(a: integer, b: integer, c: integer, d: integer): Word
+    return {a, b, c, d}
+end
+
+--- The two's complement bits of `n`, whose magnitude is below 2^48.
+export function from(n: integer): Word
+    local out: Word = {}
+    local rest = n
+    for limb = 1, LIMBS do
+        local low = rest % BASE
+        out[limb] = low
+        rest = (rest - low) // BASE
+    end
+
+    return out
+end
+
+--- -1, 0 or 1 as `a` is below, equal to or above `b`, both unsigned.
+export function compare(a: Word, b: Word): integer
+    for limb = LIMBS, 1, -1 do
+        if a[limb] ~= b[limb] then
+            return a[limb] < b[limb] and -1 or 1
+        end
+    end
+
+    return 0
+end
+
+--- `a + b` and whether it left 64 bits.
+export function add(a: Word, b: Word): Word, boolean
+    local out: Word = {}
+    local carry: integer = 0
+    for limb = 1, LIMBS do
+        local sum = a[limb] + b[limb] + carry
+        out[limb] = sum % BASE
+        carry = sum // BASE
+    end
+
+    return out, carry ~= 0
+end
+
+--- `a - b` and whether it went below zero.
+export function sub(a: Word, b: Word): Word, boolean
+    local out: Word = {}
+    local borrow: integer = 0
+    for limb = 1, LIMBS do
+        local difference = a[limb] - b[limb] - borrow
+        borrow = difference < 0 and 1 or 0
+        out[limb] = difference + borrow * BASE
+    end
+
+    return out, borrow ~= 0
+end
+
+--- `a * b` and whether it left 64 bits.
+export function mul(a: Word, b: Word): Word, boolean
+    local wide: {integer} = {}
+    for limb = 1, 2 * LIMBS do
+        wide[limb] = 0
+    end
+    for i = 1, LIMBS do
+        local carry: integer = 0
+        for j = 1, LIMBS do
+            local at = i + j - 1
+            local sum = wide[at] + a[i] * b[j] + carry
+            wide[at] = sum % BASE
+            carry = sum // BASE
+        end
+        wide[i + LIMBS] = wide[i + LIMBS] + carry
+    end
+    local left = false
+    for limb = LIMBS + 1, 2 * LIMBS do
+        left = left or wide[limb] ~= 0
+    end
+
+    return {wide[1], wide[2], wide[3], wide[4]}, left
+end
+
+--- `a << count`, for a count from 0 to 63.
+export function shl(a: Word, count: integer): Word
+    local out: Word = {}
+    local limbs, bits = count // BITS, count % BITS
+    local scale = 1 << bits
+    for limb = 1, LIMBS do
+        local high = limb - limbs >= 1 and a[limb - limbs] or 0
+        local low = limb - limbs - 1 >= 1 and a[limb - limbs - 1] or 0
+        out[limb] = (high * scale + low * scale // BASE) % BASE
+    end
+
+    return out
+end
+
+--- `a >> count`, zeros filling the high bits, for a count from 0 to 63.
+export function shr(a: Word, count: integer): Word
+    local out: Word = {}
+    local limbs, bits = count // BITS, count % BITS
+    local scale = 1 << bits
+    for limb = 1, LIMBS do
+        local low = limb + limbs <= LIMBS and a[limb + limbs] or 0
+        local high = limb + limbs + 1 <= LIMBS and a[limb + limbs + 1] or 0
+        out[limb] = low // scale + high % scale * (BASE // scale)
+    end
+
+    return out
+end
+
+--- `a // b` and `a % b`, unsigned, for a `b` other than zero: long division,
+--- a bit at a time.
+export function divide(a: Word, b: Word): Word, Word
+    local quotient, rest = from(0), from(0)
+    for bit = 63, 0, -1 do
+        local over = rest[LIMBS] >= BASE // 2
+        rest = shl(rest, 1)
+        rest[1] = rest[1] + shr(a, bit)[1] % 2
+        if over or compare(rest, b) >= 0 then
+            rest = sub(rest, b)
+            quotient[bit // BITS + 1] = quotient[bit // BITS + 1] + (1 << bit % BITS)
+        end
+    end
+
+    return quotient, rest
+end
+
+--- `a` and `b` combined bit by bit: 1 where `keep` says so of their two bits.
+local function bitwise(a: Word, b: Word, keep: function(integer, integer): boolean): Word
+    local out: Word = {}
+    for limb = 1, LIMBS do
+        local x: integer, y: integer = a[limb], b[limb]
+        local value: integer, place: integer = 0, 1
+        for _ = 1, BITS do
+            if keep(x % 2, y % 2) then
+                value = value + place
+            end
+            x, y, place = x // 2, y // 2, place * 2
+        end
+        out[limb] = value
+    end
+
+    return out
+end
+
+export function band(a: Word, b: Word): Word
+    return bitwise(a, b, |x, y| -> x + y == 2)
+end
+
+export function bor(a: Word, b: Word): Word
+    return bitwise(a, b, |x, y| -> x + y >= 1)
+end
+
+export function bxor(a: Word, b: Word): Word
+    return bitwise(a, b, |x, y| -> x + y == 1)
+end
+
+--- Whether the top bit is set: a negative int64.
+export function negative(a: Word): boolean
+    return a[LIMBS] >= BASE // 2
+end
+
+--- `a` as a field of `bits` bits (8, 16, 32 or 64) holds and loads it: its low
+--- bits, the sign bit copied up when the field is signed.
+export function narrow(a: Word, bits: integer, signed: boolean): Word
+    local up = 64 - bits
+    local low = shr(shl(a, up), up)
+    if not signed or shr(low, bits - 1)[1] == 0 then
+        return low
+    end
+
+    return bor(low, bits == 64 and from(0) or shl(from(-1), bits))
+end
+
+--- The decimal text of `a`, unsigned.
+export function text(a: Word): string
+    local digits: {string} = {}
+    local rest: Word = {a[1], a[2], a[3], a[4]}
+    repeat
+        local carry: integer = 0
+        for limb = LIMBS, 1, -1 do
+            local value = carry * BASE + rest[limb]
+            rest[limb] = value // 10
+            carry = value % 10
+        end
+        table.insert(digits, 1, string.char(48 + carry))
+    until rest[1] + rest[2] + rest[3] + rest[4] == 0
+
+    return table.concat(digits)
+end
+
+--- The decimal text of `a` as a signed int64.
+export function signedText(a: Word): string
+    if not negative(a) then
+        return text(a)
+    end
+
+    return "-" .. text((sub(from(0), a)))
+end
+
+--- The hexadecimal text of `a`, `0x` first.
+export function hex(a: Word): string
+    return ("0x%04x%04x%04x%04x"):format(a[4], a[3], a[2], a[1])
+end

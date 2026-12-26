@@ -22,6 +22,10 @@ export const TYPED: uint64 = 16384ULL
 export const INTEGER_REGISTERS: uint64 = 16ULL
 export const FLOAT_REGISTERS: uint64 = 24ULL
 export const VECTOR_REGISTERS: uint64 = 32ULL
+-- The kind of typed pool entry a typed opcode's signed word names, by its
+-- code from this bit; 0 for none.
+export const POOL_SHIFT: uint64 = 40ULL
+export const POOL_MASK: uint64 = 7ULL
 
 -- The encoded capacities a raw chunk is admitted against: the slots a
 -- register operand may name, the arguments a call stages after its
@@ -61,6 +65,13 @@ export const GET_CELL: uint64 = 102ULL
 export const SET_CELL: uint64 = 103ULL
 export const GET_UPVAL: uint64 = 104ULL
 export const TYPED_YIELD_V: uint64 = 182ULL
+export const TYPED_CALLT: uint64 = 186ULL
+export const TYPED_RET_I: uint64 = 187ULL
+export const TYPED_RET_F: uint64 = 188ULL
+export const TYPED_RET_V: uint64 = 189ULL
+export const TYPED_RET_X: uint64 = 190ULL
+export const TYPED_RET_0: uint64 = 191ULL
+export const TYPED_RET_N: uint64 = 192ULL
 export const DATA_GET: uint64 = 244ULL
 export const DATA_PUT: uint64 = 245ULL
 export const DATA_NEW: uint64 = 246ULL
@@ -199,21 +210,21 @@ export function shape(op: uint64): uint64
     elseif op == SET_IDX then
         return 0x300EULL
     elseif op == 61ULL then -- TYPED_CALL
-        return 0x7202ULL
+        return 0x50000007002ULL
     elseif op == 62ULL then -- TYPED_CALLIMPORT
-        return 0x7202ULL
+        return 0x50000007002ULL
     elseif op == 63ULL then -- TYPED_CALLF
         return 0x7002ULL
     elseif op == 64ULL then -- TYPED_CALLI
         return 0x7002ULL
     elseif op == 65ULL then -- TYPED_CALLC
-        return 0x7202ULL
+        return 0x60000007002ULL
     elseif op == 66ULL then -- TYPED_PANIC
         return 0x6002ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
-        return 0x27204ULL
+        return 0x40000027004ULL
     elseif op == 68ULL then -- TYPED_ANYCAST_F64
-        return 0x2007204ULL
+        return 0x40002007004ULL
     elseif op == 69ULL then -- TYPED_LOADF_I64
         return 0x27004ULL
     elseif op == 70ULL then -- TYPED_LOADF_F64
@@ -273,9 +284,9 @@ export function shape(op: uint64): uint64
     elseif op == 97ULL then -- TYPED_SPANSET_V_CITED
         return 0x4700AULL
     elseif op == 98ULL then -- TYPED_NEW_FRAME
-        return 0x7202ULL
+        return 0x40000007002ULL
     elseif op == 99ULL then -- TYPED_NEW_REGION
-        return 0x7202ULL
+        return 0x40000007002ULL
     elseif op == NEW_CLOSURE then
         return 0x3106ULL
     elseif op == NEW_CELL then
@@ -287,9 +298,9 @@ export function shape(op: uint64): uint64
     elseif op == GET_UPVAL then
         return 0x3002ULL
     elseif op == 105ULL then -- TYPED_NEW_OWNED
-        return 0x7202ULL
+        return 0x40000007002ULL
     elseif op == 106ULL then -- TYPED_NEW_GC
-        return 0x7202ULL
+        return 0x40000007002ULL
     elseif op == 107ULL then -- TYPED_REGION_OPEN
         return 0x27000ULL
     elseif op == 108ULL then -- TYPED_REGION_CLOSE
@@ -444,6 +455,24 @@ export function shape(op: uint64): uint64
         return 0x7006ULL
     elseif op == 183ULL then -- TYPED_AWAIT_V
         return 0x7002ULL
+    elseif op == 184ULL then -- TYPED_WSUB_I64
+        return 0xE7000ULL
+    elseif op == 185ULL then -- TYPED_WMUL_I64
+        return 0xE7000ULL
+    elseif op == TYPED_CALLT then
+        return 0x7102ULL
+    elseif op == TYPED_RET_I then
+        return 0x27000ULL
+    elseif op == TYPED_RET_F then
+        return 0x2007000ULL
+    elseif op == TYPED_RET_V then
+        return 0x7002ULL
+    elseif op == TYPED_RET_X then
+        return 0x200007000ULL
+    elseif op == TYPED_RET_0 then
+        return 0x7000ULL
+    elseif op == TYPED_RET_N then
+        return 0x7000ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then

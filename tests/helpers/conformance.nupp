@@ -209,7 +209,8 @@ export function run(source: string): any
 end
 
 -- A typed function, `body`, long enough to hold any case's code. Its body is
--- never run: `runCode` writes over it.
+-- never run: `runCode` writes over it. A program reaches it as an `any`, since
+-- a typed call needs the typed entry `runCode` writes over.
 const CARRIER = (function(): string
     local lines: {string} = {"local function body(a: int64): int64", "    local t: int64 = a"}
     for _ = 1, 160 do
@@ -217,6 +218,7 @@ const CARRIER = (function(): string
     end
     lines[#lines + 1] = "    return t"
     lines[#lines + 1] = "end"
+    lines[#lines + 1] = "local body: any = body"
 
     return table.concat(lines, "\n") .. "\n"
 end)()

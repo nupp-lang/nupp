@@ -194,6 +194,16 @@ function M.theCheckedInTableIsTheGenerators(): nil
     )
 end
 
+-- The core's admission table comes from the opcode table the running compiler
+-- was built with, so regenerate it only once a changed table is built in.
+function M.theAdmissionTableIsTheGenerators(): nil
+    test.eq(
+        assert(fs.readFile("src/nupp/runtime/core/chunkopcodes.nupp")),
+        loader("nupp.core.chunkopcodesgen").source(),
+        "write what nupp.core.chunkopcodesgen's source answers after changing an opcode"
+    )
+end
+
 function M.operandsTheirPlaceCannotHoldAreRefused(): nil
     local wide = FAMILY:gsub("operands = {}", "operands = {d = \"out i\"}")
     test(

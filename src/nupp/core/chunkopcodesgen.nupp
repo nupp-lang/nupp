@@ -1,6 +1,8 @@
 module nupp.core.chunkopcodesgen
 
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local typedtable = require("nupp.core.bytecode.opcodes")
+local typedpool = require("nupp.core.bytecode.pool")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -16,6 +18,10 @@ const TYPED = 16384
 const INTEGER_REGISTERS = 16
 const FLOAT_REGISTERS = 24
 const VECTOR_REGISTERS = 32
+-- The kind of typed pool entry a typed opcode's signed word names, by its code
+-- (nupp.core.bytecode.pool.KINDS) from this bit, or 0 for none.
+const POOL_SHIFT = 40
+const POOL_MASK = 7
 -- Where an instruction's wide operands sit, as the recipes place them.
 const WORD_FIELD = 8
 const WORD_BYTES = 8
@@ -31,8 +37,30 @@ local function constantName(name: string): string
     return spaced:upper()
 end
 
+-- Each typed opcode's pool entry kind, by the opcode's name.
+const POOLS: {[string]: string} = {}
+for _, typed in ipairs(typedtable.LIST) do
+    if typed.pool ~= "" then
+        POOLS[typed.name] = typed.pool
+    end
+end
+
+-- The code of pool entry kind `kind`.
+local function poolCode(kind: string): integer
+    for code, name in ipairs(typedpool.KINDS) do
+        if name == kind then
+            assert(code <= POOL_MASK, "pool entry kinds outgrow their bits")
+
+            return code
+        end
+    end
+
+    error("no pool entry kind " .. kind, 0)
+end
+
 local function shape(description: any): integer
     local bits: integer = KNOWN
+    local pool = POOLS[description.name]
     for _, field in ipairs(description.fields) do
         if field.class == "v" then
             assert(field.bytes == 1 and field.offset < REGISTER_LIMIT, "register operand outside the low bytes")
@@ -48,7 +76,11 @@ local function shape(description: any): integer
             bits = bits | FUNCTION_OPERAND
         elseif field.class == "k" then
             assert(field.offset == SIGNED_FIELD and field.bytes == SIGNED_BYTES, "constant operand moved")
-            bits = bits | (description.name == "Require" and MODULE_OPERAND or CONSTANT_OPERAND)
+            if pool ~= nil then
+                bits = bits | (poolCode(pool as string) << POOL_SHIFT)
+            else
+                bits = bits | (description.name == "Require" and MODULE_OPERAND or CONSTANT_OPERAND)
+            end
         elseif field.class == "j" then
             assert(field.offset == SIGNED_FIELD and field.bytes == SIGNED_BYTES, "branch operand moved")
             bits = bits | BRANCH_OPERAND
@@ -61,9 +93,13 @@ local function shape(description: any): integer
     return bits
 end
 
--- The typed opcodes the runtime names: chunk admission reads ENTER, and a
--- checkpoint the YIELD.V a typed frame stopped at.
+-- The typed opcodes the runtime names: chunk admission reads ENTER, CALLT and
+-- the typed returns, and a checkpoint the YIELD.V a typed frame stopped at or
+-- the CALLT one waits on.
 const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
+for _, name in ipairs({"CALLT", "RET_I", "RET_F", "RET_V", "RET_X", "RET_0", "RET_N"}) do
+    NAMED_TYPED["TYPED_" .. name] = true
+end
 
 -- Every opcode the core's handlers run, with its recipe, by id.
 local function described(): {any}
@@ -125,6 +161,10 @@ export function source(): string
         "export const INTEGER_REGISTERS: uint64 = " .. INTEGER_REGISTERS .. "ULL",
         "export const FLOAT_REGISTERS: uint64 = " .. FLOAT_REGISTERS .. "ULL",
         "export const VECTOR_REGISTERS: uint64 = " .. VECTOR_REGISTERS .. "ULL",
+        "-- The kind of typed pool entry a typed opcode's signed word names, by its",
+        "-- code from this bit; 0 for none.",
+        "export const POOL_SHIFT: uint64 = " .. POOL_SHIFT .. "ULL",
+        "export const POOL_MASK: uint64 = " .. POOL_MASK .. "ULL",
         "",
         "-- The encoded capacities a raw chunk is admitted against: the slots a",
         "-- register operand may name, the arguments a call stages after its",
