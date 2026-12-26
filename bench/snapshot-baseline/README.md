@@ -2,7 +2,7 @@
 
 `run.sh` builds a supervised game and captures all of it after each frame at
 60 Hz. The game has 10,000 entity records, four numeric columns of 10,000
-values, module globals and ten suspended scripts. Each frame changes a tenth
+values, module globals and 200 suspended scripts. Each frame changes a tenth
 of the entities. The host waits until the world is built, warms up for 30
 frames and then measures 600. It reports the pause the game sees, from the
 call to `capture` until the call returns, and the bytes each capture holds.
@@ -31,6 +31,7 @@ The same machine, with the plain codec writing the checkpoint in guest code:
 | Pause | 729.5 ms | 784.4 ms | 823.3 ms |
 | Bytes per capture | 1,990 KiB | 1,992 KiB | 1,992 KiB |
 
+Both tables were measured with ten scripts, the most a capture carried then.
 The bytes are the same either way: the walk writes what the codec writes. A
 full capture still takes about one frame, and its size and pause barely
 change from frame to frame, because each capture encodes the whole world
@@ -54,9 +55,3 @@ The tasks that follow in `snapshot-deltas` are measured against these:
   suspended coroutine is refused a capture ("a coroutine frame waits on a
   call a checkpoint cannot resume"). Files move onto restore policies in
   `snapshot-host-resources`, so the fixture holds no file.
-- **Hundreds of scripts.** With 50 or more scripts, or with many coroutines
-  calling `os.getenv`, a capture after some frames reaches the runtime's stdin
-  stream and is refused ("this Lua stream cannot be captured", fd 0). Which
-  runtime closure exposes it is still unknown. How soon it fails depends on
-  how much the game allocates, which suggests a collection drops a closure
-  from the runtime's bindings.

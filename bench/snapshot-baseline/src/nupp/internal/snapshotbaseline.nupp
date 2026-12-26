@@ -2,11 +2,10 @@
 Full whole-game captures of a 10,000-entity game, once a frame at 60 Hz.
 
 The game owns 10,000 entity records, four numeric columns of 10,000 values,
-module globals and ten suspended scripts. It holds no open file: a supervised
+module globals and 200 suspended scripts. It holds no open file: a supervised
 game cannot capture one until files move onto restore policies
-(`snapshot-host-resources`). Each frame changes a tenth
-of the entities and advances every script, then sleeps for the rest of the
-frame. The host captures the game after each frame and reports the pause the
+(`snapshot-host-resources`). Each frame changes a tenth of the entities and
+advances every script, then sleeps for the rest of the frame. The host captures the game after each frame and reports the pause the
 game sees, p50, p99 and the maximum, and the bytes each capture holds. Building
 the world spans many step slices, so measuring waits until it is built.
 
@@ -19,9 +18,7 @@ const data = require("nupp.snapshot")
 const clock = require("nupp.vm.clock")
 
 const ENTITIES = tonumber(os.getenv("SNAPSHOT_BASELINE_ENTITIES") or "10000") as integer
--- Ten scripts, not hundreds: with more, a capture after some frames reaches the
--- runtime's stdin and is refused (see README.md).
-const SCRIPTS = tonumber(os.getenv("SNAPSHOT_BASELINE_SCRIPTS") or "10") as integer
+const SCRIPTS = tonumber(os.getenv("SNAPSHOT_BASELINE_SCRIPTS") or "200") as integer
 const FRAME_MS = 16
 const WARMUP = 30
 const FRAMES = tonumber(os.getenv("SNAPSHOT_BASELINE_FRAMES") or "600") as integer
