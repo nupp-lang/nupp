@@ -11,7 +11,7 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local type Code = {{any}}
 
 -- The entry of the carrier's typed pool that names its string (conformance.NAME).
-const NAME: integer = 1
+const NAME: integer = 0
 
 const ENTER: {any} = {"ENTER", 1, 0, 0, 0, 0}
 
@@ -25,9 +25,10 @@ local function answers(code: Code, argument: any): any
     return bodyOf(code)(argument)
 end
 
--- Raises unless `load` refuses `code`.
+-- Raises unless `load` refuses `code`. The carrier has its record here, so entry 0 of
+-- its typed pool is a type and its string is entry 1.
 local function refused(code: Code, why: string): nil
-    local ok, problem = pcall(conformance.runCode, code, "return body\n")
+    local ok, problem = pcall(conformance.runCode, code)
     test(not ok, why)
     test(tostring(problem):find("bad binary format", 1, true) ~= nil, why .. ": " .. tostring(problem))
 end
