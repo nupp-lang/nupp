@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 -- The declarations shipped with the compiler have to survive the consumer's
@@ -82,12 +83,12 @@ local function diagsUnderPrelude(source: any, moduleName: string?): ...any
     testAssert.eq(
         #result.errors,
         0,
-        "syntax errors in test source: " .. (result.errors[1] and result.errors[1].msg or "")
+        "syntax errors in test source: " .. (result.errors[1] and result.errors[1].message or "")
     )
     local out = {}
     for _, d in ipairs(check.check(result, "test.nupp", strictEnv(), {strict = true, moduleName = moduleName}) or {}) do
         if d.severity == "error" then
-            out[#out + 1] = d.code .. ":" .. d.line
+            out[#out + 1] = d.code .. ":" .. places.line(d, source)
         end
     end
 
@@ -351,7 +352,7 @@ end
         {moduleName = "nupp.clockconsumer"}
     )
     for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.code == "NUPP2144" and diagnostic.msg:find(name, 1, true) then
+        if diagnostic.code == "NUPP2144" and diagnostic.message:find(name, 1, true) then
             return
         end
     end
@@ -538,7 +539,7 @@ assert(file:write("notes"))
     local parsed = parser.parse(source, "app-path.nupp")
     testAssert.eq(#parsed.errors, 0)
     local diagnostics = check.check(parsed, "app-path.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local public = assert(env.loadBundledModule("nupp.runtime.standardos"))
     testAssert.eq(public.exports.types.AppPath, nil, "the separate public type is removed")
 end
@@ -565,7 +566,7 @@ return found
     local parsed = parser.parse(source, "regex-consumer.nupp")
     testAssert.eq(#parsed.errors, 0)
     for _, diag in ipairs(check.check(parsed, "regex-consumer.nupp", env, {strict = true}) or {}) do
-        testAssert.ne(diag.severity, "error", diag.msg)
+        testAssert.ne(diag.severity, "error", diag.message)
     end
 end
 
@@ -665,7 +666,7 @@ return wait(), viaAlias()
     local parsed = parser.parse(source, "suspend-consumer.nupp")
     testAssert.eq(#parsed.errors, 0)
     for _, diag in ipairs(check.check(parsed, "suspend-consumer.nupp", env) or {}) do
-        testAssert.ne(diag.severity, "error", diag.msg)
+        testAssert.ne(diag.severity, "error", diag.message)
     end
     local text, number = program.run(parsed, "suspend-consumer")
     testAssert.eq(text, "ready")
@@ -699,7 +700,7 @@ end
     local errors = {}
     for _, item in ipairs(check.check(parsed, "final-namespace-homes.nupp", env)) do
         if item.severity == "error" then
-            errors[#errors + 1] = item.code .. ": " .. item.msg
+            errors[#errors + 1] = item.code .. ": " .. item.message
         end
     end
     testAssert.eq(table.concat(errors, "\n"), "")
@@ -724,7 +725,7 @@ export function now(clock: ClockProvider): number return clock.now() end
             moduleName = "nupp.test.providercontract"
         })
     ) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local image = program.image(parsed, "provider_contract_import")
     assert(not program.names(image, "nupp.runtime.contracts"), "a type-only contract import loads nothing")
@@ -738,7 +739,7 @@ function M.uuidUsesItsContractWithoutNativeCompilerServices(): nil
     )
     testAssert.eq(#result.errors, 0)
     local diagnostics = check.check(result, "uuid-contract.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local uuid = env.globals.os.t
     testAssert.eq(uuid.byname.uuid.tag, "func", "uuid has a checked function signature")
     testAssert.eq(T.tostring(uuid.byname.uuid.params[1]), "4 | 7", "uuid accepts only supported versions")
@@ -952,7 +953,7 @@ return b:tostring()
     testAssert.eq(#result.errors, 0, "syntax errors")
     for _, d in ipairs(check.check(result, "test", env, {strict = true}) or {}) do
         if d.severity == "error" then
-            error(("%s: %s"):format(d.code, d.msg), 2)
+            error(("%s: %s"):format(d.code, d.message), 2)
         end
     end
 end
@@ -1098,7 +1099,7 @@ end
     local diagnostics = check.check(parsed, "files-owner.nupp", strictEnv(), {strict = true}) or {}
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            error(("%s: %s"):format(diagnostic.code, diagnostic.msg), 2)
+            error(("%s: %s"):format(diagnostic.code, diagnostic.message), 2)
         end
     end
     -- The program never names `close`; the chunk reads the host file close
@@ -1271,7 +1272,7 @@ return useFile
     local parsed = parser.parse(source, "file-parameter.nupp")
     testAssert.eq(#parsed.errors, 0)
     for _, diagnostic in ipairs(check.check(parsed, "file-parameter.nupp", strictEnv(), {strict = true}) or {}) do
-        testAssert.ne(diagnostic.severity, "error", diagnostic.msg)
+        testAssert.ne(diagnostic.severity, "error", diagnostic.message)
     end
     local image = program.image(parsed, "file-parameter")
     assert(program.names(image, "reader") and program.names(image, "writer"), "byte view calls lower to the image")

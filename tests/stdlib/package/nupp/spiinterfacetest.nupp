@@ -8,7 +8,7 @@ local M = {}
 
 local function errors(source: any, selectedEnvironment: any, moduleName: any)
     local result = parser.parse(source, "typed-interface.nupp")
-    assert(#result.errors == 0, result.errors[1] and result.errors[1].msg)
+    assert(#result.errors == 0, result.errors[1] and result.errors[1].message)
     local found: any = {}
     for _, diagnostic in ipairs(
         check.check(result, "typed-interface.nupp", selectedEnvironment or environment, {
@@ -16,7 +16,7 @@ local function errors(source: any, selectedEnvironment: any, moduleName: any)
         })
     ) do
         if diagnostic.severity == "error" then
-            found[#found + 1] = diagnostic.code .. ": " .. diagnostic.msg
+            found[#found + 1] = diagnostic.code .. ": " .. diagnostic.message
         end
     end
 
@@ -144,7 +144,7 @@ print(checked, canonical)
     local ok, problem = pcall(function()
         local function checked(graph: any)
             for _, diagnostic in ipairs(graph.checkFile(main).diags) do
-                assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+                assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
             end
         end
 
@@ -191,7 +191,7 @@ return reader:read(left.Value()) .. reader:read(right.Value())
         local graph = incremental.new(dir)
         local checked = graph.checkFile(main)
         for _, diagnostic in ipairs(checked.diags) do
-            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
         end
         local program = loader("program")
         -- The core compiles a fragment it runs from its source, so it is
@@ -275,7 +275,7 @@ return marked.text
         local function checked(graph: any)
             local result = graph.checkFile(fs.join(dir, "main.nupp"))
             for _, diagnostic in ipairs(result.diags) do
-                assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+                assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
             end
         end
 

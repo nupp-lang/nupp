@@ -71,7 +71,7 @@ function M.cLogicalOperatorsRefuseNumericValueSelection()
         local parsed = parser.parse(source, path)
         assert(#parsed.errors == 0)
         for _, diagnostic in ipairs(checker.check(parsed, path, env)) do
-            assert(diagnostic.severity ~= "error", diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.message)
         end
 
         return parsed.root.blocks[1].stats[1].exprs[1]

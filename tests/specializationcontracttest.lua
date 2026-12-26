@@ -96,7 +96,7 @@ assert(result)
     local env = environment.new(ROOT, {cache = false, config = {include = {"src"}}})
     local diagnostics = checker.check(parsed, path, env, {})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity and diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity and diagnostic.severity ~= "error", diagnostic.message)
     end
     local call = parsed.root.blocks[1].stats[2].exprs[1]
     assert(contract.read(call.obj.name.definition, "inInterpreter") == "inInterpreter")

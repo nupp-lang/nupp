@@ -11,7 +11,7 @@ local M = {}
 
 local function diagnose(source: any)
     local result = parser.parse(source, "suspension-installation.nupp")
-    assert(#result.errors == 0, result.errors[1] and result.errors[1].msg)
+    assert(#result.errors == 0, result.errors[1] and result.errors[1].message)
     return check.check(result, "suspension-installation.nupp", sharedEnv, {moduleName = moduleName}), result
 end
 
@@ -20,7 +20,7 @@ local function run(source: any)
     for _, diagnostic in ipairs(diagnostics) do
         assert(
             diagnostic.severity == "warning" or diagnostic.severity == "note",
-            diagnostic.code .. " " .. diagnostic.msg
+            diagnostic.code .. " " .. diagnostic.message
         )
     end
 
@@ -53,7 +53,7 @@ function M.ordinaryCallChecksTheHandler(): nil
     local diagnostics = diagnose("do local installation = require(\"coroutine.host\").install(42) ;\nend")
     local found = false
     for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.code == "NUPP2006" and diagnostic.msg:find("Handler", 1, true) then
+        if diagnostic.code == "NUPP2006" and diagnostic.message:find("Handler", 1, true) then
             found = true
         end
     end
@@ -148,7 +148,7 @@ function M.installationCarriesTheSuspensionRuntimeEffect(): nil
     local diagnostics, result = diagnose(
         HANDLER .. "do local installation = require(\"coroutine.host\").install(h) ;\nend"
     )
-    assert(#diagnostics == 0, diagnostics[1] and diagnostics[1].msg)
+    assert(#diagnostics == 0, diagnostics[1] and diagnostics[1].message)
     assert(result.effects["runtime.suspension"], "the installation lost its runtime effect")
 end
 

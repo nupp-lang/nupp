@@ -104,7 +104,7 @@ local function check(executable: string, project: string, cacheDir: string, stat
     end
     for _, diagnostic in ipairs(document.diagnostics or {}) do
         if diagnostic.severity == "error" then
-            fail(state .. " check reported an error: " .. tostring(diagnostic.msg or diagnostic.message))
+            fail(state .. " check reported an error: " .. tostring(diagnostic.message or diagnostic.message))
         end
     end
 

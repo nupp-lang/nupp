@@ -165,6 +165,35 @@ return {
     scratchdir.remove(directory)
 end
 
+-- The compiler is no builtin: the program builds without it and runs its own code.
+function M.aProgramWithoutTheCompilerSaysSoWhenItCompiles(): nil
+    if skipped() then
+        return
+    end
+    local directory = scratch()
+    scratchdir.copyTree(loader("helpers.paths").absoluteTests .. "/tools/packaging/fixtures/compiles", directory)
+    local report, built, errors = closure.build(directory, "--without compiler")
+    assert(built, errors:sub(-2000) .. json.encode(report.diagnostics or {}))
+    assert(report.without[1] == "compiler", json.encode(report.without))
+    local pipe = assert(io.popen("'" .. directory .. "/" .. report.artifact .. "' 2>&1"))
+    local text = pipe:read("*a")
+    pipe:close()
+    assert(text:find("started", 1, true), text)
+    assert(text:find("NUPP6005", 1, true), text)
+    scratchdir.remove(directory)
+end
+
+-- A package never leaves one of the compiler's modules out quietly.
+function M.aCompilerModuleTheCoreCannotCarryIsNamed(): nil
+    local root = scratch()
+    assert(loader("nupp.compiler.fs").mkdir(root .. "/src"))
+    write(root .. "/src/service.nupp", "module service\n\nconst part = require(\"part\")\nreturn part\n")
+    write(root .. "/src/part.nupp", "module part\n\nconst host = require(\"nupp.vm.missing\")\nreturn host\n")
+    local problem = loader("nupp.core.guestbuild").compilerProblem(root, "src/service")
+    assert(problem:find("part needs nupp.vm.missing", 1, true), problem)
+    scratchdir.remove(root)
+end
+
 function M.aHostThatCannotProvideItFailsTheSameWay(): nil
     if skipped() then
         return
