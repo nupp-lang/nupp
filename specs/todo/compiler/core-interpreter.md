@@ -422,9 +422,19 @@ object:
 3. Add a program that keeps the rule, and the one change that breaks it, to
    `tests/core/typed/objectadmissiontest.nupp`.
 
-Owned objects, spans and `REGION.CLOSE` are refused until they have such
-rules. Typed code does not become the default before `interp-hostile-images`
-is done.
+A close frees every region object made since its region opened, so the check
+numbers the open regions from the outermost. It keeps, for each value slot, how
+many regions its object is in, and for each integer slot, which region's start
+it holds. `REGION.CLOSE` takes only a slot that holds one: it takes away the
+objects in that region or one inside it and the starts of the regions inside
+it. Its own region stays open, since a loop closes it every pass. Where paths
+meet, only as many regions as the path with the fewest has stay known. An
+integer slot any other opcode writes holds no start, so the generated table
+names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
+call's results are taken to fill every one from their first.
+
+Owned objects and spans are refused until they have such rules. Typed code
+does not become the default before `interp-hostile-images` is done.
 
 ### Frozen data
 

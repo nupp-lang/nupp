@@ -14,6 +14,15 @@ what the slots hold at each instruction a branch reaches, and walks it again
 until nothing kept changes. A slot only ever moves toward MIXED, so that
 ends, and what one walk refuses a later one would.
 
+A region's start is an integer, so the integer slots are followed too: each
+holds the start of one of the open regions, numbered from 1 outermost, or
+nothing known. A close frees the region objects made since its region opened,
+and ends the regions opened inside it; its own stays open, since a loop closes
+it every pass. An object made with `n` regions open is in all of them, and one
+two paths bring is in the more of the two. Where paths meet with different
+counts open, only as many as the fewer has stay known, and nothing may close
+the rest.
+
 It runs after chunkadmission has held every register to its window and every
 branch to its function.
 ]]
@@ -45,9 +54,13 @@ const MIXED: uint64 = 1ULL
 const OBJECT: uint64 = 2ULL
 -- The layouts one function may use, which leaves a byte for a slot's state.
 const LAYOUTS: uint64 = 254ULL
+-- The code of the region class in nupp.core.bytecode.objectrules.CLASSES.
+const CLASS_REGION: uint64 = 2ULL
 -- A layout: its class's code, its references and its raw words.
 const REFS_SHIFT: uint64 = 8ULL
 const RAWS_SHIFT: uint64 = 16ULL
+-- The most regions known open at once, which leaves a byte for each number.
+const REGIONS: uint64 = 255ULL
 
 -- The most bytes the kept states of one function take, and the most walks
 -- before it is refused: a walk past the depth of its loops changes nothing.
@@ -60,11 +73,14 @@ local struct Work
     code: uint64
     size: uint64
     slots: uint64
+    integers: uint64
     -- By instruction, one more than the kept state a branch to it uses, or 0.
     targets: uint64
-    -- Each kept state: whether a path reaches it, then a byte for each slot.
+    -- Each kept state: whether a path reaches it, then a byte for each cell.
     states: uint64
-    -- What each slot holds at the instruction being walked.
+    -- The cells at the instruction being walked: how many regions are known
+    -- open, what each value slot holds, how many regions the object in each
+    -- is in, and the region whose start each integer slot holds, or 0.
     current: uint64
     layouts: uint64
     layoutCount: uint64
@@ -89,14 +105,48 @@ local function targetOf(d: voidptr, at: uint64, pc: uint64): uint64
     return pc - (SIGNED_MASK - displacement)
 end
 
-local function heldIn(w: voidptr, slot: uint64): uint64
+local function cellAt(w: voidptr, cell: uint64): uint64
     local current = native.pointer(native.load64(w, native.fieldOffset<Work>("current")))
 
-    return native.word(native.load8(current, native.index(slot))) & BYTE_MASK
+    return native.word(native.load8(current, native.index(cell))) & BYTE_MASK
 end
 
-local function hold(w: voidptr, slot: uint64, state: uint64): nil
-    native.store8(native.pointer(native.load64(w, native.fieldOffset<Work>("current"))), native.index(slot), state)
+local function setCell(w: voidptr, cell: uint64, value: uint64): nil
+    native.store8(native.pointer(native.load64(w, native.fieldOffset<Work>("current"))), native.index(cell), value)
+end
+
+-- The cell of how many regions are known open, and the first value slot's.
+const OPEN_CELL: uint64 = 0ULL
+const FIRST_SLOT: uint64 = 1ULL
+
+local function slotCount(w: voidptr): uint64
+    return native.load64(w, native.fieldOffset<Work>("slots"))
+end
+
+-- The cell of how many regions the object in value slot 0 is in.
+local function insideCells(w: voidptr): uint64
+    return FIRST_SLOT + slotCount(w)
+end
+
+-- The cell of the region integer slot 0 holds the start of.
+local function startCells(w: voidptr): uint64
+    return insideCells(w) + slotCount(w)
+end
+
+-- How many cells a function of `slots` value and `integers` integer slots has.
+local function cellCount(slots: uint64, integers: uint64): uint64
+    return FIRST_SLOT + slots + slots + integers
+end
+
+local function heldIn(w: voidptr, slot: uint64): uint64
+    return cellAt(w, FIRST_SLOT + slot)
+end
+
+-- Value slot `slot` now holds `state`, an object in `inside` regions or
+-- something in none.
+local function hold(w: voidptr, slot: uint64, state: uint64, inside: uint64): nil
+    setCell(w, FIRST_SLOT + slot, state)
+    setCell(w, insideCells(w) + slot, inside)
 end
 
 -- Whether slots `first` up to `stop` all hold plain values.
@@ -120,48 +170,97 @@ local function keptAt(w: voidptr, pc: uint64): uint64
     if index == 0ULL then
         return 0ULL
     end
-    local stride = native.load64(w, native.fieldOffset<Work>("slots")) + 1ULL
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
+    local stride = cellCount(slotCount(w), integers) + 1ULL
 
     return native.load64(w, native.fieldOffset<Work>("states")) + (index - 1ULL) * stride
 end
 
--- Joins what the slots hold now into the kept state at `kept`.
-local function join(w: voidptr, kept: uint64): nil
-    local state = native.pointer(kept)
-    local count = native.load64(w, native.fieldOffset<Work>("slots"))
-    local first = native.word(native.load8(state, 0)) & BYTE_MASK == 0ULL
-    local changed = first
-    local slot: uint64 = 0ULL
-    while slot < count do
-        local held = heldIn(w, slot)
-        local before = native.word(native.load8(state, native.index(slot + 1ULL))) & BYTE_MASK
-        local after = held
-        if not first and held ~= before then
-            after = MIXED
-        end
-        if after ~= before then
-            native.store8(state, native.index(slot + 1ULL), after)
-            changed = true
-        end
-        slot = slot + 1ULL
-    end
-    native.store8(state, 0, 1ULL)
-    if changed then
+-- Cell `cell` of the state at `kept`.
+local function keptCell(kept: uint64, cell: uint64): uint64
+    return native.word(native.load8(native.pointer(kept), native.index(cell + 1ULL))) & BYTE_MASK
+end
+
+-- Writes `value` to cell `cell` of the state at `kept`, noting a change.
+local function keep(w: voidptr, kept: uint64, cell: uint64, value: uint64): nil
+    if keptCell(kept, cell) ~= value then
+        native.store8(native.pointer(kept), native.index(cell + 1ULL), value)
         native.store64(w, native.fieldOffset<Work>("changed"), 1ULL)
+    end
+end
+
+-- Whether a path reaches the state at `kept`.
+local function reachedAt(kept: uint64): boolean
+    return native.word(native.load8(native.pointer(kept), 0)) & BYTE_MASK ~= 0ULL
+end
+
+-- Joins value slot `slot` into the state at `kept`, where `open` regions stay
+-- known.
+local function joinSlot(w: voidptr, kept: uint64, slot: uint64, open: uint64): nil
+    local held = heldIn(w, slot)
+    local insideAt = insideCells(w) + slot
+    local inside = cellAt(w, insideAt)
+    local before = keptCell(kept, insideAt)
+    if held ~= keptCell(kept, FIRST_SLOT + slot) then
+        held = MIXED
+        inside = 0ULL
+        before = 0ULL
+    end
+    if before > inside then
+        inside = before
+    end
+    if inside > open then
+        inside = open
+    end
+    keep(w, kept, FIRST_SLOT + slot, held)
+    keep(w, kept, insideAt, inside)
+end
+
+-- Joins the cells into the state at `kept`.
+local function join(w: voidptr, kept: uint64): nil
+    local slots = slotCount(w)
+    local starts = startCells(w)
+    local cells = starts + native.load64(w, native.fieldOffset<Work>("integers"))
+    local cell: uint64 = 0ULL
+    if not reachedAt(kept) then
+        native.store8(native.pointer(kept), 0, 1ULL)
+        native.store64(w, native.fieldOffset<Work>("changed"), 1ULL)
+        while cell < cells do
+            keep(w, kept, cell, cellAt(w, cell))
+            cell = cell + 1ULL
+        end
+        return
+    end
+    local open = cellAt(w, OPEN_CELL)
+    if keptCell(kept, OPEN_CELL) < open then
+        open = keptCell(kept, OPEN_CELL)
+    end
+    keep(w, kept, OPEN_CELL, open)
+    while cell < slots do
+        joinSlot(w, kept, cell, open)
+        cell = cell + 1ULL
+    end
+    cell = starts
+    while cell < cells do
+        local region = keptCell(kept, cell)
+        if region ~= cellAt(w, cell) or region > open then
+            region = 0ULL
+        end
+        keep(w, kept, cell, region)
+        cell = cell + 1ULL
     end
 end
 
 -- Takes up the kept state at `kept`, when a path reaches it.
 local function resume(w: voidptr, kept: uint64): boolean
-    local state = native.pointer(kept)
-    if native.word(native.load8(state, 0)) & BYTE_MASK == 0ULL then
+    if not reachedAt(kept) then
         return false
     end
-    local count = native.load64(w, native.fieldOffset<Work>("slots"))
-    local slot: uint64 = 0ULL
-    while slot < count do
-        hold(w, slot, native.word(native.load8(state, native.index(slot + 1ULL))) & BYTE_MASK)
-        slot = slot + 1ULL
+    local cells = cellCount(slotCount(w), native.load64(w, native.fieldOffset<Work>("integers")))
+    local cell: uint64 = 0ULL
+    while cell < cells do
+        setCell(w, cell, keptCell(kept, cell))
+        cell = cell + 1ULL
     end
 
     return true
@@ -223,22 +322,80 @@ local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rul
     return true
 end
 
--- Each value slot the instruction at `at` defines now holds a plain value.
+-- Each value slot the instruction at `at` defines now holds a plain value, and
+-- each integer slot no region's start.
 local function definePlain(w: voidptr, d: voidptr, at: uint64, rule: uint64): nil
-    local defines = (rule >> opcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
+    local values = (rule >> opcodes.RULE_DEFINES_SHIFT) & BYTE_MASK
+    local integers = (rule >> opcodes.RULE_INTEGERS_SHIFT) & BYTE_MASK
     local field: uint64 = 0ULL
     while field < REGISTER_BYTES do
-        if (defines >> field) & 1ULL ~= 0ULL then
-            hold(w, byteAt(d, at, field), PLAIN)
+        if (values >> field) & 1ULL ~= 0ULL then
+            hold(w, byteAt(d, at, field), PLAIN, 0ULL)
+        end
+        if (integers >> field) & 1ULL ~= 0ULL then
+            setCell(w, startCells(w) + byteAt(d, at, field), 0ULL)
         end
         field = field + 1ULL
     end
 end
 
+-- No integer slot from `first` on holds a region's start: a typed call's
+-- integer results land there.
+local function forgetStarts(w: voidptr, first: uint64): nil
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
+    local slot = first
+    while slot < integers do
+        setCell(w, startCells(w) + slot, 0ULL)
+        slot = slot + 1ULL
+    end
+end
+
+-- Opens a region whose start integer slot `slot` now holds. One past the most
+-- known has a start nothing may close.
+local function openRegion(w: voidptr, slot: uint64): nil
+    local region = cellAt(w, OPEN_CELL)
+    if region == REGIONS then
+        region = 0ULL
+    else
+        region = region + 1ULL
+        setCell(w, OPEN_CELL, region)
+    end
+    setCell(w, startCells(w) + slot, region)
+end
+
+-- Closes the region integer slot `slot` holds the start of: whether it holds
+-- one. Nothing may read an object it frees, nor close a region inside it.
+local function closeRegion(w: voidptr, slot: uint64): boolean
+    local starts = startCells(w)
+    local region = cellAt(w, starts + slot)
+    if region == 0ULL then
+        return false
+    end
+    setCell(w, OPEN_CELL, region)
+    local slots = slotCount(w)
+    local at: uint64 = 0ULL
+    while at < slots do
+        if cellAt(w, insideCells(w) + at) >= region then
+            hold(w, at, MIXED, 0ULL)
+        end
+        at = at + 1ULL
+    end
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
+    at = 0ULL
+    while at < integers do
+        if cellAt(w, starts + at) > region then
+            setCell(w, starts + at, 0ULL)
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
 -- Whether the slots the instruction at `at` reaches past its operands, as
 -- rule `kind` says, hold plain values.
 local function reachesPlain(w: voidptr, d: voidptr, at: uint64, op: uint64, rule: uint64, kind: uint64): boolean
-    local count = native.load64(w, native.fieldOffset<Work>("slots"))
+    local count = slotCount(w)
     local base = (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK
     if kind == opcodes.RULE_STAGED then
         local first: uint64 = 0ULL
@@ -278,12 +435,26 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     local c = byteAt(d, at, BYTE_C)
     if kind == opcodes.RULE_COPY then
         local held = heldIn(w, b)
-        hold(w, a, held)
+        hold(w, a, held, cellAt(w, insideCells(w) + b))
 
         return held ~= MIXED
+    elseif kind == opcodes.RULE_START then
+        setCell(w, startCells(w) + a, cellAt(w, startCells(w) + b))
+
+        return true
+    elseif kind == opcodes.RULE_OPEN then
+        openRegion(w, a)
+
+        return true
+    elseif kind == opcodes.RULE_CLOSE then
+        return closeRegion(w, a)
     elseif kind == opcodes.RULE_NEW then
         local made = stateOf(w, class | (b << REFS_SHIFT) | (c << RAWS_SHIFT))
-        hold(w, a, made)
+        local inside: uint64 = 0ULL
+        if class == CLASS_REGION then
+            inside = cellAt(w, OPEN_CELL)
+        end
+        hold(w, a, made, inside)
 
         return made ~= PLAIN
     elseif kind == opcodes.RULE_LOAD then
@@ -302,6 +473,9 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
         return false
     end
     definePlain(w, d, at, rule)
+    if op == opcodes.TYPED_CALLT then
+        forgetStarts(w, b)
+    end
 
     return true
 end
@@ -405,20 +579,22 @@ local function admits(d: voidptr, owner: uint64): boolean
     local fn = catalog.functionRecord(d, owner)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
     local size = native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
-    local count = native.load64(fn, native.fieldOffset<catalog.Function>("valueCount"))
+    local slots = native.load64(fn, native.fieldOffset<catalog.Function>("valueCount"))
     if not handles(d, code, size) then
         return true
     end
     -- Only a function ENTER opens holds an instruction `handles` finds.
     local entry = signedAt(d, code)
-    local fixed = native.sizeOf<Work>() + (size + LAYOUTS + count) * WORD
+    local integers = byteAt(d, code, BYTE_A)
+    local cells = cellCount(slots, integers)
+    local fixed = native.sizeOf<Work>() + (size + LAYOUTS) * WORD + cells
     local mapped = os.mapPages(fixed)
     if mapped == nil then
         return false
     end
     local w = mapped as voidptr
     local targets = native.address(w) + native.sizeOf<Work>()
-    local kept = mark(d, code, size, entry, native.pointer(targets)) * (count + 1ULL)
+    local kept = mark(d, code, size, entry, native.pointer(targets)) * (cells + 1ULL)
     local admitted = false
     if kept <= STATES_LIMIT then
         local states = os.mapPages(kept)
@@ -426,7 +602,8 @@ local function admits(d: voidptr, owner: uint64): boolean
             native.store64(w, native.fieldOffset<Work>("artifact"), native.address(d))
             native.store64(w, native.fieldOffset<Work>("code"), code)
             native.store64(w, native.fieldOffset<Work>("size"), size)
-            native.store64(w, native.fieldOffset<Work>("slots"), count)
+            native.store64(w, native.fieldOffset<Work>("slots"), slots)
+            native.store64(w, native.fieldOffset<Work>("integers"), integers)
             native.store64(w, native.fieldOffset<Work>("targets"), targets)
             native.store64(w, native.fieldOffset<Work>("states"), native.address(states as voidptr))
             native.store64(w, native.fieldOffset<Work>("layouts"), targets + size * WORD)

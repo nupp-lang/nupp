@@ -219,6 +219,154 @@ function M.aHandlersPackIsATable(): nil
     end
 end
 
+-- A region opened, an object made in it, read and closed.
+local function closing(): Code
+    return {
+        ENTER,
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"KINT", 1, 7},
+        {"STOREF.I64.REGION", 2, 1, 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"REGION.CLOSE", 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+end
+
+-- A close names a slot that holds the start of a region still open.
+function M.aCloseEndsARegionThatIsOpen(): nil
+    needsTypedRuntime()
+    local code = closing()
+    accepted("an object read before its region closes", code, 7)
+    refused("a start nothing opened", changed(code, 2, {"KINT", 0, 0}))
+    refused("a close of another slot", changed(code, 7, {"REGION.CLOSE", 1}))
+    refused("a start written over", changed(code, 6, {"LOADF.I64", 0, 2, 0}))
+    refused("a read after the close", {
+        ENTER,
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"REGION.CLOSE", 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    })
+    local copied: Code = {ENTER, {"REGION.OPEN", 0}, {"MOV.I", 1, 0}, {"KINT", 0, 0}, {"REGION.CLOSE", 1}, {"Ret", 1}}
+    accepted("a copy of a start", copied, 1)
+    refused("a copy of another integer", changed(copied, 2, {"KINT", 0, 0}))
+    refused("the slot the copy was from", changed(copied, 5, {"REGION.CLOSE", 0}))
+end
+
+-- A close frees what was made since its region opened, in regions inside it
+-- too, and nothing made before.
+function M.aCloseFreesOnlyItsOwnRegion(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"KINT", 1, 7},
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"STOREF.I64.REGION", 2, 1, 0},
+        {"REGION.OPEN", 1},
+        {"NEW.REGION", 3, 0, 1, 0},
+        {"REGION.CLOSE", 1},
+        {"LOADF.I64", 1, 2, 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("an object of the region around the one closed", code, 7)
+    refused("an object of the closed region", changed(code, 9, {"LOADF.I64", 1, 3, 0}))
+    refused("an object the outer close frees", changed(code, 8, {"REGION.CLOSE", 0}))
+    local both = changed(code, 8, {"REGION.CLOSE", 0})
+    refused("a region inside the closed one", changed(both, 9, {"REGION.CLOSE", 1}))
+    accepted("a region closed twice", changed(changed(code, 9, {"REGION.CLOSE", 1}), 10, {"Nil", 3}), 1)
+    for _, class in ipairs({"FRAME", "GC"}) do
+        local kept = changed(changed(closing(), 3, {"NEW." .. class, 2, 0, 1, 0}), 5, {"STOREF.I64." .. class, 2, 1, 0})
+        accepted(
+            class .. " made in a region",
+            changed(
+                changed(kept, 6, {
+                    "REGION.CLOSE",
+                    0
+                }),
+                7,
+                {
+                    "LOADF.I64",
+                    1,
+                    2,
+                    0
+                }
+            ),
+            7
+        )
+    end
+end
+
+-- Where paths meet, what one of them freed is gone, and a region only one of
+-- them opened cannot be closed.
+function M.pathsThatMeetAgreeOnRegions(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"KINT", 1, 7},
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"STOREF.I64.REGION", 2, 1, 0},
+        {"JmpIf", 1, 1},
+        {"MOV.I", 1, 1},
+        {"LOADF.I64", 1, 2, 0},
+        {"REGION.CLOSE", 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("a region open on both paths", code, 7)
+    refused("a close on one path", changed(code, 7, {"REGION.CLOSE", 0}))
+    refused("an open on one path", {
+        ENTER,
+        {"KINT", 0, 0},
+        {"JmpIf", 1, 1},
+        {"REGION.OPEN", 0},
+        {"REGION.CLOSE", 0},
+        {"Ret", 1}
+    })
+    accepted(
+        "a region either path opened",
+        {
+            ENTER,
+            {"JmpIf", 1, 2},
+            {"REGION.OPEN", 0},
+            {"JMP", 1},
+            {"REGION.OPEN", 0},
+            {"NEW.REGION", 2, 0, 1, 0},
+            {"REGION.CLOSE", 0},
+            {"Ret", 1}
+        },
+        1
+    )
+end
+
+-- A loop opens its region on the way in and closes it on the way round.
+function M.aLoopClosesItsRegionEachPass(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"KINT", 1, 7},
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"STOREF.I64.REGION", 2, 1, 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"Not", 3, 1},
+        {"JmpIfNot", 3, 2},
+        {"REGION.CLOSE", 0},
+        {"JMP", -7},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("an object made each pass", code, 7)
+    refused("a store in the last pass's object", changed(code, 10, {"JMP", -6}))
+    refused("a start the loop writes over", changed(code, 6, {"KINT", 0, 0}))
+end
+
 -- An opcode with a value operand states a rule, and a rule names an opcode.
 function M.everyOpcodeHasARule(): nil
     local known: {[string]: boolean} = {}

@@ -20,15 +20,29 @@ accepted and a refused case to `tests/core/typed/objectadmissiontest.nupp`.
 | `window` | `plain`, and it reads and writes from the slot byte `base` names to the frame's end, so those hold no object |
 | `array` | `plain`, and it reads the slots byte `base` starts and the next byte counts |
 | `copy` | defines what the slot it reads holds |
+| `start` | the integer slot it defines holds the region start the one it reads does, if any |
 | `new` | defines an object of `class` with byte 2's references and byte 3's raw words |
 | `load` | reads a field inside the object its operand holds, a reference where `raw` is false |
 | `store` | writes one the same way, into an object of `class`, a plain value |
+| `open` | defines an integer slot as the start of a region around what `new` makes next |
+| `close` | reads an integer slot that holds a region's start, and frees the region objects made since that region opened |
 | `refused` | never in a loaded chunk: nothing here can show it safe |
 ]]
 
 --- What one opcode may do with an object.
 export record Rule
-    kind: "plain" | "staged" | "window" | "array" | "copy" | "new" | "load" | "store" | "refused"
+    kind: "plain"
+        | "staged"
+        | "window"
+        | "array"
+        | "copy"
+        | "start"
+        | "new"
+        | "load"
+        | "store"
+        | "open"
+        | "close"
+        | "refused"
     base: integer
     class: string
     raw: boolean
@@ -38,7 +52,18 @@ end
 export const CLASSES: {string} = {"FRAME", "REGION", "GC"}
 
 local function rule(
-    kind: "plain" | "staged" | "window" | "array" | "copy" | "new" | "load" | "store" | "refused",
+    kind: "plain"
+    | "staged"
+    | "window"
+    | "array"
+    | "copy"
+    | "start"
+    | "new"
+    | "load"
+    | "store"
+    | "open"
+    | "close"
+    | "refused",
     base: integer?,
     class: string?,
     raw: boolean?
@@ -65,6 +90,9 @@ each("NewClosure LibCall", rule("window", 2))
 each("CALLT RET.N", rule("window", 1))
 each("FrameGet", rule("array", 3))
 each("Move MOV.V", rule("copy"))
+each("MOV.I", rule("start"))
+each("REGION.OPEN", rule("open"))
+each("REGION.CLOSE", rule("close"))
 for _, class in ipairs(CLASSES) do
     each("NEW." .. class, rule("new", 0, class))
     each("STOREF.V." .. class, rule("store", 0, class))
@@ -72,9 +100,9 @@ for _, class in ipairs(CLASSES) do
 end
 each("LOADF.V", rule("load"))
 each("LOADF.I64 LOADF.F64", rule("load", 0, "", true))
--- Owned objects are freed by a `DROP` the check does not follow, a closed
--- region frees objects slots still name, and nothing makes a span yet.
-each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP REGION.CLOSE SPANLEN", rule("refused"))
+-- Owned objects are freed by a `DROP` the check does not follow, and nothing
+-- makes a span yet.
+each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP SPANLEN", rule("refused"))
 for _, width in ipairs({"I64", "F64", "V"}) do
     each(("SPANGET.%s.BOUNDS SPANGET.%s.CITED"):format(width, width), rule("refused"))
     each(("SPANSET.%s.BOUNDS SPANSET.%s.CITED"):format(width, width), rule("refused"))
