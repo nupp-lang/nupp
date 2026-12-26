@@ -63,25 +63,20 @@ export function plan(source: string, recordNamespace: boolean?): any
     if #parsed.errors > 0 then
         return {reason = "source has syntax errors"}
     end
-    if not cst.declaredModule(parsed.root) then
-        return {reason = "no module declaration"}
-    end
-    local assignment = cst.exportAssignment(parsed.root)
+    local assignment = cst.moduleReturn(parsed.root)
     if not assignment then
-        return {reason = "no export assignment"}
+        return {reason = "no module value"}
     end
-    if not assignment.value or assignment.value.kind ~= "name" or not assignment.value.token then
-        return {reason = "export value is computed or has a metatable"}
+    local value = assignment.exprs[1]
+    if value.kind ~= "name" or not value.token then
+        return {reason = "module value is computed or has a metatable"}
     end
-    local alias = assignment.value.token.text
+    local alias = value.token.text
     local stats: {any} = {}
     for _, block in ipairs(parsed.root.blocks) do
         for _, stat in ipairs(block.stats) do
             stats[#stats + 1] = stat
         end
-    end
-    if stats[#stats] ~= assignment then
-        return {reason = "export assignment is not last"}
     end
     local declaration: any = nil
     local recordFields: {[string]: any} = {}
@@ -123,11 +118,7 @@ export function plan(source: string, recordNamespace: boolean?): any
         while stat.kind == "pragmaStmt" do
             stat = stat.stat
         end
-        if stat.kind == "moduleStmt" then
-            for _, tok in ipairs(tokens(stat)) do
-                ignored[tok.offset] = true
-            end
-        elseif stat.kind == "localStmt" and #stat.names == 1 and stat.names[1].text == alias then
+        if stat.kind == "localStmt" and #stat.names == 1 and stat.names[1].text == alias then
             local value = stat.exprs and stat.exprs[1]
             if declaration
                 or not value
@@ -235,7 +226,7 @@ export function plan(source: string, recordNamespace: boolean?): any
         end
     end
     if not declaration then
-        return {reason = "export is an alias or the module is not a local empty table"}
+        return {reason = "the module value is an alias or is not a local empty table"}
     end
     local missingField: any = nil
     for _, field in ipairs(declaration.entries or {}) do
