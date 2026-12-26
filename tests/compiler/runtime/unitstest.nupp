@@ -13,6 +13,11 @@ local record Point
     y: integer
 end
 
+local record Link
+    size: integer
+    next: Link?
+end
+
 local function refused(err: compiler.CompileError?): compiler.CompileError
     return assert(err, "the source compiled")
 end
@@ -181,6 +186,41 @@ function M.aMismatchNamesTheFieldThatIsWrong(): nil
     testAssert.eq(unitcompiler.mismatch(nil, types.optional(types.string), "import name"), nil)
 end
 
+function M.everyEntryOfAnImportIsChecked(): nil
+    local types: any = loader("nupp.compiler.types")
+    local mismatch = unitcompiler.mismatch
+    testAssert.eq(mismatch({1, 2, 3}, types.array(types.integer), "import sizes"), nil)
+    testAssert.eq(
+        mismatch({1, "2"}, types.array(types.integer), "import sizes"),
+        "import sizes[2] must be integer, but it is string"
+    )
+    testAssert.eq(
+        mismatch({a = {1, 2.5}}, types.map(types.string, types.array(types.integer)), "import groups"),
+        "import groups[a][2] must be integer, but it is number"
+    )
+end
+
+function M.aWrongEntryIsRefusedBeforeAnythingRuns(): nil
+    const interfaces = compiler.imports<{sizes: {integer}}>()
+    local unit = assert(compiler.compile<integer>("#sizes", "count", interfaces))
+    testAssert.eq(unit:run({sizes = {7}}), 1)
+    local wrong: any = {sizes = {7, "8"}}
+    local ok, raised = pcall(function(): nil
+        unit:run(wrong)
+    end)
+    testAssert.eq(ok, false)
+    assert(tostring(raised):find("import sizes[2] must be integer", 1, true), tostring(raised))
+end
+
+-- A plain table in the record's place is walked, and this one holds itself.
+function M.anImportMayHoldItself(): nil
+    const interfaces = compiler.imports<{link: Link}>()
+    local unit = assert(compiler.compile<integer>("link.size", "size", interfaces))
+    local itself: any = {size = 3}
+    itself.next = itself
+    testAssert.eq(unit:run({link = itself}), 3)
+end
+
 function M.aRecordImportIsTheProgramsOwn(): nil
     const interfaces = compiler.imports<{p: Point}>()
     local unit = assert(compiler.compile<integer>("p.x * p.y", "area", interfaces))
@@ -207,6 +247,23 @@ function M.aFileThatCannotBeReadHasNoPlace(): nil
     local first = assert(refused(err).diagnostics[1])
     testAssert.eq(first.code, "NUPP6006")
     testAssert.eq(first.span.offset, 0)
+end
+
+function M.aRefusedPermissionHasItsOwnCode(): nil
+    if package.config:sub(1, 1) == "\\" then
+        return testAssert.suite.skip("Windows has no permission bits to take away")
+    end
+    local path = os.tmpname()
+    os.execute("chmod 000 '" .. path .. "'")
+    local readable = io.open(path, "rb")
+    if readable ~= nil then
+        readable:close()
+        os.remove(path)
+        return testAssert.suite.skip("this user reads every file")
+    end
+    local _, err = compiler.load<integer>(path)
+    os.remove(path)
+    testAssert.eq(assert(refused(err).diagnostics[1]).code, "NUPP6007")
 end
 
 function M.placesMoveBackOverWhatWasPutIn(): nil

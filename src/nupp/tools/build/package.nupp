@@ -13,6 +13,7 @@ const {type Resource} = require("nupp.tools.build.manifest")
 local hash = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
 local fs = require("nupp.compiler.fs")
+local bundled = require("nupp.compiler.bundled")
 local deps = require("nupp.tools.build.deps")
 local modulesMod = require("nupp.tools.build.modules")
 local coreSchema = require("nupp.compiler.vm.coregraphschema")
@@ -420,6 +421,74 @@ local function builtinReport(
     return report
 end
 
+-- What a program compiles source with as it runs, and where the compiler finds its
+-- declarations in a program that is not itself (nupp.compiler.bundled).
+const COMPILER_SERVICE = "nupp.compiler.vm.unit"
+const DECLARATIONS = "/nupp/compiler"
+
+-- Whether one of the project's modules says it uses the `compiler` module.
+local function namesCompiler(root: string, modules: {[string]: any}?): boolean
+    for _, record in pairs(modules or {}) do
+        local text = record.sourcePath and readFile(join(root, record.sourcePath)) or nil
+        if text ~= nil
+            and (text:find("require%(?%s*[\"']compiler[\"']") ~= nil or text:find("%f[%w_]compiler%.[cil]") ~= nil)
+        then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Adds the prelude and the standard library's sources to what a program carries.
+local function addDeclarations(resources: {{
+    name: string,
+    text: string
+}}): nil
+    local paths = require("nupp.compiler.bundledlist").list("/prelude")
+    for _, path in ipairs(require("nupp.compiler.project.carried").files()) do
+        paths[#paths + 1] = path
+    end
+    for _, path in ipairs(paths) do
+        local text = bundled.source(path)
+        if text ~= nil then
+            resources[#resources + 1] = {name = DECLARATIONS .. path, text = text}
+        end
+    end
+end
+
+-- Writes the module that answers a program's carried files: its path and text, or
+-- nothing for a program that carries none.
+local function embed(root: string, outDir: string, carried: {{
+    name: string,
+    text: string
+}}, digest: function(string): string): (string?, string?)
+    if #carried == 0 then
+        return nil, nil
+    end
+    local fields = {"return {\n"}
+    for _, resource in ipairs(carried) do
+        local text = resource.text
+        local limit = coreSchema.STRING_CONSTANT_BYTES
+        if #text <= limit then
+            fields[#fields + 1] = interpolate("[%q] = %q,\n", resource.name, text)
+        else
+            -- Keep each literal within the checked constant pool's limit.
+            local parts: {string} = {}
+            for start = 1, #text, limit do
+                parts[#parts + 1] = interpolate("%q", text:sub(start, start + limit - 1))
+            end
+            fields[#fields + 1] = interpolate("[%q] = table.concat({%s}),\n", resource.name, table.concat(parts, ","))
+        end
+    end
+    fields[#fields + 1] = "}\n"
+    local source = table.concat(fields)
+    local path = fs.absolute(join(root, join(outDir, "cache/core-resources/" .. digest(source) .. ".lua")))
+    assert(fs.writeFile(path, source))
+
+    return path, source
+end
+
 -- A core binary consists of the launcher, a program bundle and the bridge
 -- with its libraries beside that bundle. `options` names the builtins the
 -- target goes without and the target's name, for the refusal of a build
@@ -444,32 +513,16 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
     local _, mainPath = entryModule(root, outDir, target)
     local resources, unreachable, resourceErr = carriedResources(root, config, target, name, mainPath, outDir)
     local carried = assert(resources, resourceErr)
-    local embedded: string? = nil
-    local embeddedSource: string? = nil
-    if #carried > 0 then
-        local fields = {"return {\n"}
-        for _, resource in ipairs(carried) do
-            local text = resource.text
-            local limit = coreSchema.STRING_CONSTANT_BYTES
-            if #text <= limit then
-                fields[#fields + 1] = interpolate("[%q] = %q,\n", resource.name, text)
-            else
-                -- Keep each literal within the checked constant pool's limit.
-                local parts: {string} = {}
-                for start = 1, #text, limit do
-                    parts[#parts + 1] = interpolate("%q", text:sub(start, start + limit - 1))
-                end
-                fields[
-                    #fields + 1
-                ] = interpolate("[%q] = table.concat({%s}),\n", resource.name, table.concat(parts, ","))
-            end
-        end
-        fields[#fields + 1] = "}\n"
-        local source = table.concat(fields)
-        local path = fs.absolute(join(root, join(outDir, "cache/core-resources/" .. digest(source) .. ".lua")))
-        assert(fs.writeFile(path, source))
-        inc.stageCarriedDocument("nupp.embedded", path, source)
-        embedded, embeddedSource = path, source
+    -- A program that compiles source as it runs needs the declarations sources are
+    -- checked against. Finding that out for certain takes the program's closure
+    -- (`inspect`), so a source that names the module saves finding it twice.
+    local declared = not compiler and namesCompiler(root, options and options.modules)
+    if declared then
+        addDeclarations(carried)
+    end
+    local embedded, embeddedSource = embed(root, outDir, carried, digest)
+    if embedded ~= nil and embeddedSource ~= nil then
+        inc.stageCarriedDocument("nupp.embedded", embedded, embeddedSource)
     end
     local closure = require("nupp.core.builtinclosure")
     local carriedFindings: {any} = {}
@@ -487,6 +540,11 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
             error({builtinRefusals = refusals}, 0)
         end
         carriedFindings = found
+        for _, module in ipairs(modules) do
+            if module.name == COMPILER_SERVICE and not compiler and not declared then
+                error({needsDeclarations = true}, 0)
+            end
+        end
     end
 
     -- The library modules the program carries bind their C libraries beside
@@ -561,16 +619,28 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         }
         coverage.begin(covered)
     end
-    local built, bytes = pcall(
-        require("nupp.core.guestprogramproducer").projectBundle,
-        name,
-        guestPath,
-        guestInc,
-        embedded,
-        inspect,
-        rocks,
-        workspace and workspace.producers
-    )
+
+    local function bundle(): (boolean, any)
+        return pcall(
+            require("nupp.core.guestprogramproducer").projectBundle,
+            name,
+            guestPath,
+            guestInc,
+            embedded,
+            inspect,
+            rocks,
+            workspace and workspace.producers
+        )
+    end
+
+    local built, bytes = bundle()
+    if not built and type(bytes) == "table" and bytes.needsDeclarations == true then
+        declared = true
+        addDeclarations(carried)
+        embedded, embeddedSource = embed(root, outDir, carried, digest)
+        guestInc.stageCarriedDocument("nupp.embedded", assert(embedded), assert(embeddedSource))
+        built, bytes = bundle()
+    end
     if covered ~= nil then
         coverage.finish()
         for module, manifest in pairs(covered.manifests as {[string]: any}) do

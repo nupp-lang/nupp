@@ -2804,8 +2804,18 @@ ENTRIES[
 ] = {
     code = "NUPP6006",
     summary = "A file to compile could not be read",
-    rule = "`compiler.load` could not open or read the file. The message carries the system's reason, such as a missing file or a refused permission.",
-    related = {},
+    rule = "`compiler.load` could not open or read the file. The message carries the system's reason, such as a missing file.",
+    related = {"NUPP6007"},
+    docs = "docs/learn/runtime/compiling-source.md#errors",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP6007",
+    summary = "Permission to read a file to compile was refused",
+    rule = "The system did not let the process read the file `compiler.load` was given. Its permissions, or the limits the process runs under, keep it from being read.",
+    related = {"NUPP6006"},
     docs = "docs/learn/runtime/compiling-source.md#errors",
 }
 

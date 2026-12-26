@@ -42,7 +42,10 @@ the source runs:
 cannot run the unit: import i must be integer, but it is string
 ```
 
-A function's signature and the entries of an array or map are not looked at.
+Every field and every entry of an array or map is looked at, so a large table
+costs a walk on each run. An instance of the declared record is not walked,
+because its fields were checked when it was made. A function is only checked to
+be one, since its value does not show its signature.
 
 The source also sees the language's own globals and the standard library. It does
 not see the program's globals or its modules. Pass those as imports.
@@ -65,5 +68,15 @@ Warnings of a source that did compile are in `unit.diagnostics`.
 `assert(compiler.compile<integer>(...))` raises the `CompileError` itself, so code
 that catches it can still read each diagnostic.
 
-Two failures have no place in the source: a file that cannot be read
-(`NUPP6006`), and a program packaged without the compiler (`NUPP6005`).
+Three failures have no place in the source: a file that cannot be read
+(`NUPP6006`), one the process has no permission to read (`NUPP6007`), and a program
+packaged without the compiler (`NUPP6005`).
+
+## Packaging
+
+A binary whose code uses this module carries the compiler and the standard
+library's sources, and needs no Nupp installation to compile with. A binary that
+does not use it carries neither.
+
+Call the functions by name. Each reads its types where the call is written, so
+one called through another value raises an error.

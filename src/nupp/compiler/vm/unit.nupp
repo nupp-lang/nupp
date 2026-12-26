@@ -242,8 +242,6 @@ const KINDS: {
     userdata = "userdata",
     func = "function"
 }
--- How deep in a value its fields are looked at.
-const DEPTH = 8
 
 local function described(value: any): string
     local shape = type(value) == "table" and shapeOf(value) or nil
@@ -251,10 +249,31 @@ local function described(value: any): string
     return shape and shape.name or type(value)
 end
 
---- Why `value` is not a `t`, or nil. It reads what a value shows without calling
---- into it: a function's signature and a map's entries are taken on trust.
-export function mismatch(value: any, t: any, where: string, depth: integer?): string?
-    local level = depth or 0
+-- What has been looked at, by value and then type, since a value can reach itself,
+-- and in what order, so that a union's member that fails takes back what it added.
+local type Seen = {
+    types: {[any]: {[any]: boolean}},
+    order: {{
+        value: any,
+        type: any
+    }}
+}
+
+local function takeBack(seen: Seen, count: integer): nil
+    while #seen.order > count do
+        local last = table.remove(seen.order) as any
+        seen.types[last.value][last.type] = nil
+    end
+end
+
+--- Why `value` is not a `t`, or nil. It looks at every field and entry the value
+--- holds and calls nothing. An instance of the record `t` names was checked as it was
+--- made, so its fields are looked at only when the record has type arguments.
+---
+--- A function's signature is not looked at: a value does not show it. The unit reads
+--- each import from `any` with a cast, which is where typed code compares it.
+export function mismatch(value: any, t: any, where: string, seen: Seen?): string?
+    local visited: Seen = seen or {types = {}, order = {}}
     t = T.unwrapOwnership(t)
     local tag = t.tag
 
@@ -262,7 +281,7 @@ export function mismatch(value: any, t: any, where: string, depth: integer?): st
         return ("%s must be %s, but it is %s"):format(where, T.tostring(t), described(value))
     end
 
-    if tag == "any" or tag == "unknown" or level > DEPTH then
+    if tag == "any" or tag == "unknown" then
         return nil
     elseif INTEGERS[tag] then
         return math.type(value) ~= "integer" and wrong() or nil
@@ -272,31 +291,79 @@ export function mismatch(value: any, t: any, where: string, depth: integer?): st
         return value ~= t.constant and wrong() or nil
     elseif tag == "constrained" or tag == "const" then
         local base = t.base or t.inner
-        return base ~= nil and mismatch(value, base, where, level) or nil
+        return base ~= nil and mismatch(value, base, where, visited) or nil
     elseif tag == "union" then
         for _, member in ipairs(t.members) do
-            if mismatch(value, member, where, level + 1) == nil then
+            local count: integer = #visited.order
+            if mismatch(value, member, where, visited) == nil then
                 return nil
             end
+            takeBack(visited, count)
         end
         return wrong()
-    elseif tag == "array" or tag == "map" or tag == "tuple" then
-        return type(value) ~= "table" and wrong() or nil
-    elseif tag == "shape" or tag == "nominal" then
-        if type(value) ~= "table" then
-            -- A struct and a C value are not tables, and say nothing of themselves.
-            local opaque = tag == "nominal" and t.declKind ~= "record" and type(value) ~= "nil"
-            return not (opaque and KINDS[type(value)] == nil) and wrong() or nil
+    elseif tag == "intersection" then
+        for _, member in ipairs(t.members) do
+            local problem = mismatch(value, member, where, visited)
+            if problem ~= nil then
+                return problem
+            end
         end
+        return nil
+    end
+    local isTable = tag == "array" or tag == "map" or tag == "tuple" or tag == "shape"
+    if not isTable and tag ~= "nominal" then
+        return nil
+    end
+    if type(value) ~= "table" then
+        -- A struct and a C value are not tables, and say nothing of themselves.
+        local opaque = tag == "nominal" and t.declKind ~= "record" and value ~= nil
+        local plain = type(value) == "string" or type(value) == "number" or type(value) == "boolean"
+        return (not opaque or plain) and wrong() or nil
+    end
+    local types = visited.types[value]
+    if types == nil then
+        types = {}
+        visited.types[value] = types
+    elseif types[t] then
+        return nil
+    end
+    types[t] = true
+    visited.order[#visited.order + 1] = {value = value, type = t}
+
+    if tag == "array" then
+        for index, item in ipairs(value) do
+            local problem = mismatch(item, t.elem, ("%s[%d]"):format(where, index), visited)
+            if problem ~= nil then
+                return problem
+            end
+        end
+    elseif tag == "map" then
+        for key, item in pairs(value) do
+            local at = ("%s[%s]"):format(where, tostring(key))
+            local problem = mismatch(key, t.key, "a key of " .. where, visited) or mismatch(item, t.value, at, visited)
+            if problem ~= nil then
+                return problem
+            end
+        end
+    elseif tag == "tuple" then
+        for index, element in ipairs(t.elems) do
+            local problem = mismatch(value[index], element, ("%s[%d]"):format(where, index), visited)
+            if problem ~= nil then
+                return problem
+            end
+        end
+    else
         if tag == "nominal" and t.declKind == "record" then
             local shape = shapeOf(value)
-            if shape ~= nil and shape.key ~= nil and t.declarationKey ~= nil then
-                return shape.key ~= t.declarationKey and wrong() or nil
+            if shape ~= nil and shape.key ~= nil and t.declarationKey ~= nil and shape.key ~= t.declarationKey then
+                return wrong()
+            elseif shape ~= nil and shape.key ~= nil and shape.key == t.declarationKey and #(t.typeArgs or {}) == 0 then
+                return nil
             end
         end
         for _, field in ipairs(members.view(t).ordered) do
             if field.readType ~= nil then
-                local problem = mismatch(value[field.name], field.readType, where .. "." .. field.name, level + 1)
+                local problem = mismatch(value[field.name], field.readType, where .. "." .. field.name, visited)
                 if problem ~= nil then
                     return problem
                 end

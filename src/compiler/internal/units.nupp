@@ -1,48 +1,21 @@
---[[Compile and run checked Nupp while a program runs.
+@!internal
 
-`compiler.compile` takes source text and `compiler.load` a file. Both check it with
-the rules a build uses and return a unit, or `nil` and an error holding every
-diagnostic. Nothing in the source runs until `unit:run`, and each run starts afresh.
+--[[
+What the calls of the `compiler` module do.
 
-The source sees the imports it is given, the language's own globals and the standard
-library. It never sees the program's globals or its modules.
-
-```nupp
-const compiler = require("compiler")
-
-const interfaces = compiler.imports<{i: integer}>()
-local unit, err = compiler.compile<integer>("10 + i", "sum", interfaces)
-if not unit then
-    print(err)
-    return
-end
-assert(unit:run({i = 32}) == 42)
-```
+The checker sends each call here with one more argument, the types written at the
+call (nupp.compiler.check.compilercalls), because the public functions cannot show
+an argument no caller writes.
 ]]
-module compiler
+module compiler.internal.units
 
 const diagnosticMod = require("nupp.compiler.diagnostic")
 const diagnosticsMod = require("nupp.compiler.diagnostics")
 const files = require("nupp.runtime.files")
 const luaload = require("nupp.runtime.luaload")
 
---- Bytes of a source.
-export type Span = diagnosticMod.Span
-
---- Another place that explains a diagnostic.
-export type Related = diagnosticMod.Related
-
---- One replacement a fix makes.
-export type Edit = diagnosticMod.Edit
-
---- A repair for a diagnostic.
-export type Fix = diagnosticMod.Fix
-
---- One error, warning or note.
-export type Diagnostic = diagnosticMod.Diagnostic
-
---- What a compile said, which prints as the text report.
-export type Diagnostics = diagnosticsMod.Diagnostics
+local type Diagnostic = diagnosticMod.Diagnostic
+local type Diagnostics = diagnosticsMod.Diagnostics
 
 --- The checked type of the imports a unit takes. Made by `compiler.imports`.
 export record Interfaces<I>
@@ -86,7 +59,9 @@ export record Unit<T, I>
     end
 end
 
--- The compiler, which a program can be packaged without.
+-- The compiler. A program that calls these is packaged with it where it can be.
+@allow("unused-binding")
+const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.compiler.vm.unit"
 const COMPILER = "nupp.compiler.vm.unit"
 local service: any = nil
 
@@ -144,7 +119,7 @@ end
 --- `compiler.imports<{i: integer}>()` declares one import, `i`, which the source
 --- reads as a constant.
 ---
---- @param contract filled in by the compiler
+--- @param contract the type written at the call, encoded
 export function imports<I>(contract: string?): Interfaces<I>
     if contract == nil then
         error("compiler.imports must be called with a written type", 2)
@@ -161,7 +136,7 @@ end
 --- @param source the text
 --- @param name what diagnostics and stack traces call it
 --- @param interfaces the types of its imports, or nil for none
---- @param contract filled in by the compiler
+--- @param contract the type written at the call, encoded
 export function compile<T = unknown, I = table>(
     source: string,
     name: string,
@@ -173,10 +148,21 @@ end
 
 const READ_BYTES = 65536
 
-local function contents(path: string): (string?, string?)
+-- What the system answers when the process may not do something: EPERM and EACCES.
+const NOT_PERMITTED = 1
+const ACCESS_DENIED = 13
+
+-- The text of a file, or nil, why not, and the code to say it under.
+local function contents(path: string): (string?, string?, string?)
+    local function refused(code: integer): (string?, string?, string?)
+        local denied = code == NOT_PERMITTED or code == ACCESS_DENIED
+
+        return nil, files.reason(code), denied and "NUPP6007" or "NUPP6006"
+    end
+
     local opened = files.open(path, files.READING)
     if opened.code ~= 0 then
-        return nil, files.reason(opened.code)
+        return refused(opened.code)
     end
     local descriptor: integer = opened.value
     local pieces: {string} = {}
@@ -184,7 +170,7 @@ local function contents(path: string): (string?, string?)
         local done = files.read(descriptor, READ_BYTES)
         if done.code ~= 0 then
             files.close(descriptor)
-            return nil, files.reason(done.code)
+            return refused(done.code)
         end
         local piece: string = done.text or ""
         if piece == "" then
@@ -194,22 +180,23 @@ local function contents(path: string): (string?, string?)
     end
     files.close(descriptor)
 
-    return table.concat(pieces), nil
+    return table.concat(pieces), nil, nil
 end
 
 --- Compiles a file, as `compile` does its text. Each place names the file's path.
 ---
 --- @param path the file
 --- @param interfaces the types of its imports, or nil for none
---- @param contract filled in by the compiler
+--- @param contract the type written at the call, encoded
 export function load<T = unknown, I = table>(
     path: string,
     interfaces: Interfaces<I>?,
     contract: string?
 ): (Unit<T, I>?, CompileError?)
-    local source, reason = contents(path)
+    local source, reason, code = contents(path)
     if source == nil then
-        return nil, failure({diagnosticMod.about(path, "NUPP6006", "cannot read the file: " .. tostring(reason))}, {})
+        local message = code == "NUPP6007" and "permission to read the file was refused: " or "cannot read the file: "
+        return nil, failure({diagnosticMod.about(path, code or "NUPP6006", message .. tostring(reason))}, {})
     end
 
     return compiled<T, I>(source, path, interfaces, contract)

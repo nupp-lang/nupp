@@ -407,7 +407,8 @@ local RESOURCES = {
     {source = "src/nupp/util/internal/pool.nupp", output = "nupp/compiler/nupp/util/internal/pool.nupp"},
     {source = "src/events.nupp", output = "nupp/compiler/events.nupp"},
     {source = "src/utf8.nupp", output = "nupp/compiler/utf8.nupp"},
-    {source = "src/compiler.nupp", output = "nupp/compiler/compiler.nupp"},
+    {source = "src/compiler/init.nupp", output = "nupp/compiler/compiler/init.nupp"},
+    {source = "src/compiler/internal/units.nupp", output = "nupp/compiler/compiler/internal/units.nupp"},
     {source = "src/nupp/compiler/diagnostic.nupp", output = "nupp/compiler/nupp/compiler/diagnostic.nupp"},
     {source = "src/nupp/compiler/diagnosticpolicy.nupp", output = "nupp/compiler/nupp/compiler/diagnosticpolicy.nupp"},
     {source = "src/nupp/compiler/diagnosticreport.nupp", output = "nupp/compiler/nupp/compiler/diagnosticreport.nupp"},
@@ -722,6 +723,7 @@ local TEST_RUNNER_SOURCES = {
 }
 for _, tree in ipairs({
     "src/bytes",
+    "src/compiler",
     "src/coroutine",
     "src/debug",
     "src/io",
@@ -814,7 +816,7 @@ return {
                     "src/utf8.nupp",
                     "src/assert.nupp",
                     "src/warn.nupp",
-                    "src/compiler.nupp",
+                    "src/compiler",
                     "src/simd.nupp",
                     "src/events.nupp"
                 },

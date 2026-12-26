@@ -2,19 +2,20 @@
 The calls of the `compiler` module whose type arguments reach the running program.
 
 `compiler.compile<integer>(...)` holds text compiled later to a type written now,
-and types are erased. The checker notes each such call here. Lowering then passes
-the types to it as one more argument, an encoded interface image
-(nupp.compiler.vm.unitcontracts), because a packaged program has no source to
-look a type up in.
+and types are erased. The checker sends each such call to the function that does the
+work (compiler.internal.units), which takes the type as one more argument. Lowering
+fills that in with an encoded interface image (nupp.compiler.vm.unitcontracts),
+because a packaged program has no source to look a type up in.
 ]]
 module nupp.compiler.check.compilercalls
 
+local apiidentity = require("nupp.compiler.apiidentity")
+local syntax = require("nupp.compiler.check.editionsyntax")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local T = require("nupp.compiler.types")
 
---- By API identity, which argument the contract is.
-export const CONTRACTS: {
-    [string]: integer
-} = {["compiler.compile"] = 4, ["compiler.load"] = 3, ["compiler.imports"] = 1}
+-- By public name, which argument of the function that does the work the contract is.
+const CONTRACTS: {[string]: integer} = {["compiler.compile"] = 4, ["compiler.load"] = 3, ["compiler.imports"] = 1}
 
 --- What a call a contract goes to is known by: the call and the argument's position.
 local type ContractCall = {
@@ -64,6 +65,49 @@ local function open(t: any, seen: {[any]: boolean}): boolean
     return false
 end
 
+-- The functions by the names a call can use, so that other calls cost one lookup.
+const NAMES: {[string]: boolean} = {compile = true, load = true, imports = true}
+const WORKER = "\"compiler.internal.units\""
+
+-- The last name a callee is written with.
+local function lastName(callee: any): string?
+    local token = callee and (callee.kind == "dotIndex" and callee.name or callee.kind == "name" and callee.token)
+
+    return token and token.text or nil
+end
+
+--- Sends a call of one of these functions to the function that does its work, before
+--- the call is typed. The callee it was written with is inferred first, so that what
+--- it names is read. Answers the public name, or nil for any other call.
+export function redirect(c: any, node: any): string?
+    local held = node.compilerCall
+    if held ~= nil then
+        c.infer(held.callee)
+        return held.identity
+    end
+    local callee = node.obj
+    local name = lastName(callee)
+    if node.kind ~= "call" or name == nil or not NAMES[name] then
+        return nil
+    end
+    local identity = apiidentity.expression(c, callee)
+    if identity == nil or CONTRACTS[identity] == nil then
+        return nil
+    end
+    c.infer(callee)
+    syntaxview.detach(c.view, node)
+    local worker = syntax.libraryMember(syntax.firstToken(nil, callee), WORKER, identity:match("([^.]+)$") as string)
+    for index, child in ipairs(node) do
+        if child == callee then
+            node[index] = worker
+        end
+    end
+    node.obj = worker
+    node.compilerCall = {identity = identity, callee = callee}
+
+    return identity
+end
+
 --- Notes a call of one of these functions, once its type arguments are resolved.
 export function called(c: any, node: any, identity: string): nil
     local position = CONTRACTS[identity]
@@ -75,9 +119,7 @@ export function called(c: any, node: any, identity: string): nil
         c.diag(
             "NUPP2007",
             arguments[position],
-            ("%s takes %d argument%s"):format(identity, position - 1, position == 2 and "" or "s"),
-            nil,
-            {help = "the compiler passes the last one itself"}
+            ("%s takes %d argument%s"):format(identity, position - 1, position == 2 and "" or "s")
         )
         return
     end

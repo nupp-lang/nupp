@@ -125,6 +125,7 @@ local MODULES: {[string]: {
     ["nupp.serde.internal.view"] = {kind = "common"},
     ["utf8"] = {kind = "common"},
     ["compiler"] = {kind = "common"},
+    ["compiler.internal.units"] = {kind = "common"},
     ["nupp.compiler.diagnostic"] = {kind = "compiler"},
     ["nupp.compiler.diagnosticpolicy"] = {kind = "compiler"},
     ["nupp.compiler.diagnosticreport"] = {kind = "compiler"},

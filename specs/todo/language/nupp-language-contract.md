@@ -130,7 +130,9 @@ Use the same checker, lowering, image verifier and module linker for source
 supplied at run time and at build time. Reuse the module and program entry
 points in [corechunk](../../../src/nupp/compiler/vm/corechunk.nupp).
 The calls live in the `compiler` namespace, so a program that never
-names `compiler` can be packaged without the compiler.
+names `compiler` can be packaged without the compiler. A packaged program
+that does name it carries the compiler and the sources of the prelude and
+standard library, so it compiles with no installation present.
 
 | Call | Input | Result |
 | --- | --- | --- |
@@ -157,8 +159,15 @@ local plugin = assert(compiler.load<Plugin>(path, interfaces)):run(modules)
 `integer`. The argument of `unit:run` has that same type, so the caller's
 values are checked when the program is built. `unit:run` also checks them
 as it starts and raises an error naming the import, because a value can
-reach it through `any`. The type arguments are erased from the program, so
-the build passes each to its call as an encoded interface image.
+reach it through `any`. It looks at every field and entry. It doesn't walk
+an instance of the declared record, whose fields were checked when it was
+made. A function value doesn't show its signature, so `run` only checks
+that it is a function. The unit reads each import from `any` through a
+cast, and in typed code that cast compares the function's type id.
+
+The type arguments are erased from the program, so the checker sends each
+call to an internal function that also takes them, as an encoded interface
+image. The public signatures don't show that argument.
 
 `unit:run` returns only the value. `language-instances` adds cancellation
 and snapshots beside it, so its signature stays as it is.

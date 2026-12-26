@@ -140,7 +140,7 @@ that page:
 | Formatter | [fmt.md](../learn/tooling/formatter.md) | `NUPP4001` |
 | Generics | [generics.md](../learn/language/types/generics.md) | `NUPP2003`, `NUPP2116`, `NUPP2122`, `NUPP2146`, `NUPP2148` |
 | Hot reload | [hot-reload.md](../learn/projects/hot-reload.md) | `NUPP5001` |
-| Compiling source at run time | [compiling-source.md](../learn/runtime/compiling-source.md) | `NUPP6001` to `NUPP6006` |
+| Compiling source at run time | [compiling-source.md](../learn/runtime/compiling-source.md) | `NUPP6001` to `NUPP6007` |
 | Interfaces | [interfaces.md](../learn/language/types/interfaces.md) | `NUPP2116`, `NUPP2117`, `NUPP2118`, `NUPP2136`, `NUPP3001` |
 | Intersections and overloads | [intersections.md](../learn/language/types/intersections.md) | `NUPP2124`, `NUPP2125`, `NUPP2126`, `NUPP2208` |
 | Lints | [lints.md](lints.md) | `NUPP2107`, `NUPP2120`, `NUPP2501`, `NUPP2506` through `NUPP2513`, `NUPP2516` through `NUPP2518` |
