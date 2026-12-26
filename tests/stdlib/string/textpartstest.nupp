@@ -1,0 +1,79 @@
+-- The helpers stand in for Lua patterns, so each is compared with the pattern
+-- it replaced over every short text of the bytes that matter.
+local loader: any = require
+
+local textparts = loader("nupp.util.internal.textparts")
+
+local M = {}
+
+local function same(got: any, expected: any, what: string)
+    assert(got == expected, what .. ": got " .. tostring(got) .. ", expected " .. tostring(expected))
+end
+
+local ALPHABET = {"", ".", "a", "Z", "_", "0", "-"}
+
+local function eachtext(run: function(text: string))
+    for _, a in ipairs(ALPHABET) do
+        for _, b in ipairs(ALPHABET) do
+            for _, c in ipairs(ALPHABET) do
+                for _, d in ipairs(ALPHABET) do
+                    run(a .. b .. c .. d)
+                end
+            end
+        end
+    end
+end
+
+function M.cutsAnswerWhatThePatternsDid(): nil
+    eachtext(function(text: string)
+        same(textparts.first(text, "."), text:match("^[^.]+"), "first of " .. text)
+        same(textparts.last(text, "."), text:match("[^.]+$"), "last of " .. text)
+        same(textparts.parent(text, "."), text:match("^(.*)%.[^.]+$"), "parent of " .. text)
+    end)
+end
+
+function M.piecesLeaveOutTheEmptyOnes(): nil
+    eachtext(function(text: string)
+        local expected = {}
+        for piece in text:gmatch("[^.]+") do
+            expected[#expected + 1] = piece
+        end
+        same(table.concat(textparts.pieces(text, "."), "|"), table.concat(expected, "|"), "pieces of " .. text)
+    end)
+end
+
+function M.wordsAreTestedByByte(): nil
+    eachtext(function(text: string)
+        same(textparts.isname(text), text:find("^[%a_][%w_]*$") ~= nil, "name " .. text)
+        same(textparts.isdigits(text), text:find("^%d+$") ~= nil, "digits " .. text)
+    end)
+    same(textparts.isname("caf\xc3\xa9"), false, "a letter past ASCII")
+end
+
+function M.namesAreReadFromTheFrontAndTheBack(): nil
+    eachtext(function(text: string)
+        same(textparts.memberof("own." .. text, "own"), ("own." .. text):match("^own%.([%w_]+)$"), "member " .. text)
+        same(textparts.leadingname(text), text:match("^[%a_][%w_]*") or "", "leading name of " .. text)
+        same(textparts.trimzeros(text), (text:gsub("^0+", "")), "zeros of " .. text)
+    end)
+    same(textparts.memberof("owned.x", "own"), nil, "another owner")
+    same(textparts.memberof("own", "own"), nil, "the owner itself")
+end
+
+function M.pathsKeepSingleForwardSlashes(): nil
+    local alphabet = {"", "/", "\\", ".", "a", "C", ":"}
+    for _, a in ipairs(alphabet) do
+        for _, b in ipairs(alphabet) do
+            for _, c in ipairs(alphabet) do
+                for _, d in ipairs(alphabet) do
+                    local path = a .. b .. c .. d
+                    local expected = path:gsub("\\", "/"):gsub("/+", "/"):gsub("^%./", ""):gsub("/%./", "/")
+                    same(textparts.slashes(path), expected, "slashes of " .. path)
+                    same(textparts.hasdrive(path), path:find("^[A-Za-z]:/") ~= nil, "drive of " .. path)
+                end
+            end
+        end
+    end
+end
+
+return M
