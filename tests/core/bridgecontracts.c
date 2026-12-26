@@ -17,6 +17,7 @@
 #include "../../native/corebridge/main.c" /* NOLINT(bugprone-suspicious-include) */
 #undef main
 
+#include "mappingcontract.h"
 #include <assert.h>
 #include <signal.h>
 #include <sys/wait.h>
@@ -377,6 +378,17 @@ static void bytesink (void) {
   nuppreleasebytes(NULL);
 }
 
+static void filemapping (void) {
+  char directory[] = "/tmp/nupp-mapping-XXXXXX";
+  char path[sizeof(directory) + 8], beside[sizeof(directory) + 8];
+
+  assert(mkdtemp(directory));
+  snprintf(path, sizeof(path), "%s/file", directory);
+  snprintf(beside, sizeof(beside), "%s/new", directory);
+  mappingcontract(path, beside, directory);
+  assert(!rmdir(directory));
+}
+
 void nupp_test_uv (void);
 void nupp_process_contracts (void);
 
@@ -387,6 +399,7 @@ int main (void) {
   guardgap();
   codepublication();
   bytesink();
+  filemapping();
   nupp_test_uv();
   nupp_process_contracts();
 #if defined(NUPP_CORE_HTTP) || defined(__linux__)
