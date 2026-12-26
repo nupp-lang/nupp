@@ -134,7 +134,7 @@ that page:
 | Constrained types | [constrained.md](../learn/language/types/constrained.md) | `NUPP2001`, `NUPP2013`, `NUPP2422` |
 | Derives | [derives.md](derives.md) | `NUPP2810` |
 | Editions | [build.md](../learn/projects/build.md#editions) | `NUPP2152` through `NUPP2157` |
-| Effect contracts | [effects.md](../learn/language/effects.md) | `NUPP2112`, `NUPP2710`, `NUPP2711` |
+| Effect contracts | [effects.md](../learn/language/effects.md) | `NUPP2112`, `NUPP2710`, `NUPP2711`, `NUPP2712` |
 | File types | [file-types.md](../learn/language/file-types.md) | `NUPP1006`, `NUPP1008`, `NUPP2105`, `NUPP2106` |
 | Files | [](os.stat) | `NUPP2701` |
 | Formatter | [fmt.md](../learn/tooling/formatter.md) | `NUPP4001` |

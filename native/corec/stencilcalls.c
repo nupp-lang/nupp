@@ -122,6 +122,12 @@
         CALL(void, typedstorage_releaseOwned, "nupp.runtime.core.typedstorage.releaseOwned", \
              (void *ctx, uint64_t object), \
              (ctx, object)) \
+        CALL(uint64_t, typedstorage_resultObject, "nupp.runtime.core.typedstorage.resultObject", \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
+        CALL(void, typedstorage_storeReference, "nupp.runtime.core.typedstorage.storeReference", \
+             (void *ctx, uint64_t object, uint64_t word, uint64_t value, void *scope), \
+             (ctx, object, word, value, scope)) \
         CALL(uint64_t, step_boxedType, "nupp.runtime.typed.step.boxedType", \
              (uint64_t value), \
              (value)) \
