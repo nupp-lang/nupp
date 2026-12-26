@@ -192,11 +192,15 @@ graph TD
       call, a bare call inside the module, a call through a local, a function passed as a value, a call through an interface, a
       call on `any` and a use through a re-export.
     - Two types with a method of the same name never share uses.
+    - `foo.gpu.install` finds a bare `install()` inside `foo.gpu` and nothing
+      that belongs to `bar.gpu.install`.
     - The definition arrives before any module is checked.
     - A project with one broken file returns the other files' uses and names
       the broken one.
   - [ ] `grep-cli` Add the command (R4, R5, R6, R9)
     - Door: one-way: `nupp grep` and its JSON form are public.
+    - `nupp lsp references --json --symbol NAME` returns the definition and
+      uses that `nupp grep --json NAME` does.
     - Exact names, `*` patterns, `--show`, `--outline`, `--callers`,
       `--deps`, `--any`, `--json`, `--json-lines` and `--schema` work as the design says, and a name with no
       match exits with status 1.

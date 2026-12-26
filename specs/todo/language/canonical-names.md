@@ -45,9 +45,6 @@ The public name is then `foo.geometry.Vec2`.
   name it copies, such as `const install = gpu.install`. It is off by
   default and on in this repository. It never reports
   `const onReady = gpu.install`.
-- R8. One resolver turns a public name into its definition and uses, for
-  both [`nupp grep`](../tooling/nupp-grep/nupp-grep.md) and
-  `nupp lsp references --symbol`.
 
 ## Design
 
@@ -129,9 +126,10 @@ rename.
 ### Lookup
 
 `nupp grep foo.gpu.install` and
-`nupp lsp references --json --symbol foo.gpu.install` answer from the same
-resolver. The result holds the public name, the definition and every use the
-checker resolves:
+`nupp lsp references --json --symbol foo.gpu.install` answer from one
+resolver, which [search by name](../tooling/nupp-grep/nupp-grep.md)
+specifies and builds. The result holds the public name, the definition and
+every use the checker resolves:
 
 - `gpu.install()` in another file, and `install()` inside `foo.gpu` itself.
 - `onReady()`, shown as a use through `onReady`. The resolver follows a
@@ -187,6 +185,25 @@ it. That can be the same seed that
 <!-- task-graph -->
 ```mermaid
 graph TD
+  subgraph phase_canonical_check["canonical-check Know every public name"]
+    canonical_paths["canonical-paths Find second public paths (R1, R3, R4, R6)"]
+    canonical_export["canonical-export Publish internal declarations (R2, R3)"]
+    canonical_lint["canonical-lint Report redundant aliases (R5, R7)"]
+  end
+  subgraph phase_canonical_seed["canonical-seed Make a seed with the export form"]
+    canonical_seed_release["canonical-seed-release Publish a seed with the export form"]
+    canonical_pin_move["canonical-pin-move Pin that seed"]
+  end
+  subgraph phase_canonical_library["canonical-library Give the library one name for each thing"]
+    canonical_move["canonical-move Rewrite the forwarded exports (R1, R2)"]
+    canonical_aliases["canonical-aliases Turn the lint on here (R7)"]
+  end
+  canonical_paths --> canonical_export
+  canonical_export --> canonical_lint
+  canonical_lint --> canonical_seed_release
+  canonical_seed_release --> canonical_pin_move
+  canonical_pin_move --> canonical_move
+  canonical_move --> canonical_aliases
 ```
 <!-- /task-graph -->
 
@@ -208,13 +225,6 @@ graph TD
       public path with their doc comments.
     - The export form in another package, with a public module, or with a
       name the module doesn't declare is refused.
-  - [ ] `canonical-lookup` Look up a public name (R8)
-    - Depends on spec: `grep-uses`
-    - `nupp lsp references --json --symbol` and `nupp grep` return the same
-      definition and uses in an in-process test that covers a bare call
-      inside the module, a call through a local, a function passed as an
-      argument, one stored in a table, and a same-named function in another
-      module.
   - [ ] `canonical-lint` Report redundant aliases (R5, R7)
     - `const install = gpu.install` is reported with a fix when the lint is
       on. `const onReady = gpu.install` never is. A project that doesn't
