@@ -2,15 +2,15 @@
 -- of every case with its groups, or the refusal of a pattern that must not
 -- compile. The corpus is converted by scripts/convert-regex-corpus.py.
 local check = require("assert")
-local regex = require("regex")
-local paths = require("helpers.paths")
+local loader: any = require
+local regex: any = loader("regex")
 
 local M = {}
 
-local corpus = assert(loadfile(paths.tests .. "/stdlib/regex/rustcorpus.lua"))()
+local corpus: any = loader("tests.stdlib.regex.rustcorpus")
 
-local function render(spans)
-    local parts = {}
+local function render(spans: any): ...any
+    local parts: any = {}
     for _, span in ipairs(spans) do
         parts[#parts + 1] = "{" .. table.concat(span, ",") .. "}"
     end
@@ -18,8 +18,8 @@ local function render(spans)
     return "{" .. table.concat(parts, ", ") .. "}"
 end
 
-local function run(case)
-    local options = {unicode = case.unicode, ignorecase = case.ignorecase}
+local function run(case: any): ...any
+    local options: any = {unicode = case.unicode, ignorecase = case.ignorecase}
     local re, problem = regex.trycompile(case.regex, options)
     if case.compiles == false then
         return re == nil, "compiled a pattern that must not compile"
@@ -27,12 +27,12 @@ local function run(case)
     if re == nil then
         return false, "did not compile: " .. problem.message
     end
-    local found = {}
+    local found: any = {}
     for m in re:each(case.haystack, (case.start or 0) + 1) do
         if case.limit and #found >= case.limit then
             break
         end
-        local span = {}
+        local span: any = {}
         for group = 0, re.groups do
             local first, last = m:span(group)
             if first == nil then
@@ -65,8 +65,8 @@ local function run(case)
     return same, "expected " .. render(expected) .. ", found " .. render(found)
 end
 
-function M.everyCaseMatchesAsTheCrateDoes()
-    local failures = {}
+function M.everyCaseMatchesAsTheCrateDoes(): nil
+    local failures: any = {}
     check(#corpus == 563, "expected all 563 cases from regex 1.12.4")
     for _, case in ipairs(corpus) do
         local ok, passed, why = pcall(run, case)

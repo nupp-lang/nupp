@@ -1,18 +1,19 @@
 -- The regex parser: the IR it builds, the sets atoms resolve to, and the
 -- byte span of each refusal.
 local check = require("assert")
-local parser = require("regex.internal.parser")
-local scanner = require("regex.internal.scanner")
-local syntax = require("regex.internal.syntax")
-local sets = require("regex.internal.sets")
+local loader: any = require
+local parser: any = loader("regex.internal.parser")
+local scanner: any = loader("regex.internal.scanner")
+local syntax: any = loader("regex.internal.syntax")
+local sets: any = loader("regex.internal.sets")
 
 local M = {}
 
-local function parse(source, flags)
+local function parse(source: any, flags: any): ...any
     return parser.parse(source, flags or scanner.Flags(), scanner.Limits())
 end
 
-local function rootset(source, flags)
+local function rootset(source: any, flags: any): ...any
     local ast, problem = parse(source, flags)
     assert(ast, problem and problem.message)
     local node = ast.nodes[ast.root]
@@ -21,7 +22,7 @@ local function rootset(source, flags)
     return ast.sets[node.value]
 end
 
-function M.atomsResolveToCanonicalSets()
+function M.atomsResolveToCanonicalSets(): nil
     check(sets.equal(rootset("[a-cx]"), {97, 99, 120, 120}))
     check(sets.equal(rootset("[^\\x00-\\x{10FFFF}]"), {}))
     check(sets.equal(rootset("[[:digit:]a]"), {48, 57, 97, 97}))
@@ -41,19 +42,19 @@ function M.atomsResolveToCanonicalSets()
     check(sets.equal(rootset("(?R)."), sets.subtract(sets.full(), {10, 10, 13, 13})))
 end
 
-function M.equalSetsAreInterned()
+function M.equalSetsAreInterned(): nil
     local ast = parse("a[a]b(?:a)")
     check(#ast.sets == 2)
 end
 
-function M.groupsAreNumberedAndNamed()
+function M.groupsAreNumberedAndNamed(): nil
     local ast = parse("(a)(?<x>b)(?:c)(?P<y>d)")
     check(ast.groups == 4)
     check(ast.names.x == 2 and ast.names.y == 3)
     check(ast.groupnames[1] == false and ast.groupnames[2] == "x")
 end
 
-function M.flagsLastToTheEndOfTheirGroup()
+function M.flagsLastToTheEndOfTheirGroup(): nil
     local ast = parse("a(?i)b|c")
     local root = ast.nodes[ast.root]
     check(root.kind == syntax.ALTERNATE)
@@ -64,13 +65,13 @@ function M.flagsLastToTheEndOfTheirGroup()
     check(sets.equal(scoped.sets[scoped.nodes[concat.children[2]].value], {97, 97}))
 end
 
-function M.extendedModeSkipsSpaceAndComments()
+function M.extendedModeSkipsSpaceAndComments(): nil
     local ast = parse("(?x) a b # c\n c")
     check(#ast.nodes[ast.root].children == 3)
     check(sets.equal(rootset("(?x)[ a ]"), {97, 97}))
 end
 
-local REFUSED = {
+local REFUSED: any = {
     {"(ab", "unclosed group", 1, 3},
     {"ab)", "unopened group", 3, 3},
     {"a{3,2}", "repetition bounds are out of order", 2, 6},
@@ -103,7 +104,7 @@ local REFUSED = {
     {"a\255", "pattern is not valid UTF-8", 2, 2},
 }
 
-function M.refusalsNameTheBytesAtFault()
+function M.refusalsNameTheBytesAtFault(): nil
     for _, case in ipairs(REFUSED) do
         local ast, problem = parse(case[1])
         check(ast == nil, case[1] .. " parsed")
@@ -113,7 +114,7 @@ function M.refusalsNameTheBytesAtFault()
     end
 end
 
-function M.limitsAreCheckedWhileParsing()
+function M.limitsAreCheckedWhileParsing(): nil
     local limits = scanner.Limits()
     limits.nesting = 3
     check(parser.parse("((a))", scanner.Flags(), limits) ~= nil)

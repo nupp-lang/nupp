@@ -12,6 +12,9 @@ const {type Suite} = require("nupp.tools.test.suites")
 export type Over = {
     suite: string,
     ms: number,
+
+    --- The part of `ms` its cases took, which is what a run fails it for.
+    casesMs: number,
     budgetMs: number,
 
     --- Whether the suite declares that budget, rather than taking its lane's.
@@ -105,8 +108,12 @@ export function failures(catalog: suites.Catalog, found: {Over}): {Failure}
         ] = {
             suite = entry.suite,
             message = (
-                "took %.1fs, more than %d%% over its %ds budget (tests/budgets.nupp)"
-            ):format(entry.ms / 1000, math.floor(policy.SLACK * 100 + 0.5), math.floor(entry.budgetMs / 1000 + 0.5))
+                "its cases took %.1fs, more than %d%% over its %ds budget (tests/budgets.nupp)"
+            ):format(
+                entry.casesMs / 1000,
+                math.floor(policy.SLACK * 100 + 0.5),
+                math.floor(entry.budgetMs / 1000 + 0.5)
+            )
         }
     end
 
