@@ -751,6 +751,12 @@ local function captureChannel(handle: integer): Captured?
     }
 end
 
+--- The tables `checkpointEndpoint` captures, by identity: the endpoints and
+--- the channel states.
+export function checkpointMaps(): ({[any]: any}, {[any]: boolean})
+    return endpoints, states
+end
+
 --- `value` as a checkpoint holds it when it is an endpoint this instance
 --- made; nil for anything else. The channel's state travels with each of
 --- its endpoints, and its identity is rebuilt on restore, never kept.

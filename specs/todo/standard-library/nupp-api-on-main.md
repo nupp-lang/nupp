@@ -43,8 +43,6 @@ glob and any remaining pinned-compiler cleanup.
 
 ### Remaining work
 
-- [Direct module exports](nupp-direct-module-exports.md#tasks) owns the
-  live assembled-namespace inventory.
 - [Text matching](nupp-text-patterns.md#tasks) owns the string helpers,
   `regex`, the retirement of Lua patterns and regex specialization.
 - The browser checks below are for the current packaged compiler and

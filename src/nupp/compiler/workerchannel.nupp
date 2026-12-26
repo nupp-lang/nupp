@@ -13,8 +13,6 @@ bounded, so a failure can be reported beside whatever the worker complained abou
 ]]
 module nupp.compiler.workerchannel
 
-local workerchannel = {}
-
 -- The longest header a frame may have: the digits of any length a caller accepts.
 local MAX_HEADER_BYTES = 20
 
@@ -24,13 +22,13 @@ local MAX_HEADER_BYTES = 20
 --- closed its output, before answering. `timeout`: the deadline passed.
 --- `cancelled`: the caller's `cancelled` hook said so. `oversize`: the response
 --- announced more than the channel accepts. `invalid`: the header was not a length.
-type workerchannel.Failure = {
+export type Failure = {
     kind: string,
     said: string
 }
 
 --- Bounds and hooks for a client channel.
-type workerchannel.Options = {
+export type Options = {
     --- The longest response body accepted.
     maxFrame: integer,
 
@@ -48,12 +46,12 @@ type workerchannel.Options = {
 }
 
 --- Frames a payload.
-function workerchannel.frame(payload: string): string
+export function frame(payload: string): string
     return tostring(#payload) .. "\n" .. payload
 end
 
 --- Wraps a started child whose stdin and stdout carry frames.
-function workerchannel.open(child: any, options: workerchannel.Options): any
+export function open(child: any, options: Options): any
     return {
         child = child,
         maxFrame = options.maxFrame,
@@ -76,7 +74,7 @@ end
 
 --- Takes whatever the worker wrote to standard error, keeping the first bytes up
 --- to the channel's bound and discarding the rest so the pipe never fills.
-function workerchannel.drain(channel: any): nil
+export function drain(channel: any): nil
     local reader = channel.child.stderr
     if reader == nil then
         return
@@ -95,16 +93,16 @@ end
 
 --- Sends a payload. Returns false when the worker stopped taking it before the
 --- deadline.
-function workerchannel.send(channel: any, payload: string, deadline: number): boolean
-    local frame = workerchannel.frame(payload)
-    channel.sent = channel.sent + #frame
+export function send(channel: any, payload: string, deadline: number): boolean
+    local bytes = frame(payload)
+    channel.sent = channel.sent + #bytes
     local stdin = channel.child.stdin
 
-    return stdin ~= nil and stdin:send(frame, deadline) == #frame
+    return stdin ~= nil and stdin:send(bytes, deadline) == #bytes
 end
 
-local function failure(channel: any, kind: string): (string?, workerchannel.Failure?)
-    workerchannel.drain(channel)
+local function failure(channel: any, kind: string): (string?, Failure?)
+    drain(channel)
 
     return nil, {kind = kind, said = channel.said}
 end
@@ -135,7 +133,7 @@ end
 
 --- Waits for the next response body until `deadline`, in the monotonic clock's
 --- milliseconds. A failure leaves the channel unusable; the caller stops the worker.
-function workerchannel.receive(channel: any, deadline: number): (string?, workerchannel.Failure?)
+export function receive(channel: any, deadline: number): (string?, Failure?)
     local child = channel.child
     while true do
         if channel.expected == nil then
@@ -156,11 +154,11 @@ function workerchannel.receive(channel: any, deadline: number): (string?, worker
             channel.chunks = {}
             channel.have = 0
             channel.received = channel.received + expected
-            workerchannel.drain(channel)
+            drain(channel)
 
             return payload, nil
         end
-        workerchannel.drain(channel)
+        drain(channel)
         if channel.pump ~= nil then
             channel.pump()
         end
@@ -197,16 +195,16 @@ function workerchannel.receive(channel: any, deadline: number): (string?, worker
 end
 
 --- Sends a payload and waits for its response.
-function workerchannel.request(channel: any, payload: string, deadline: number): (string?, workerchannel.Failure?)
-    if not workerchannel.send(channel, payload, deadline) then
+export function request(channel: any, payload: string, deadline: number): (string?, Failure?)
+    if not send(channel, payload, deadline) then
         return failure(channel, "stopped")
     end
 
-    return workerchannel.receive(channel, deadline)
+    return receive(channel, deadline)
 end
 
 --- Stops the worker behind a channel, killing it when asked or still running.
-function workerchannel.close(channel: any?, force: boolean?): nil
+export function close(channel: any?, force: boolean?): nil
     if channel == nil then
         return
     end
@@ -226,7 +224,7 @@ end
 --- line that is not a length goes to `unframed`, when given, whose answer is
 --- written back as one line; without it the stream cannot be followed further and
 --- serving stops.
-function workerchannel.serve(
+export function serve(
     handle: function(string): string,
     maxFrame: integer,
     oversize: function(): string,
@@ -262,10 +260,8 @@ function workerchannel.serve(
             response = handle(body as string)
         end
         if response ~= nil then
-            io.write(workerchannel.frame(response as string))
+            io.write(frame(response as string))
         end
         io.stdout:flush()
     end
 end
-
-export = workerchannel

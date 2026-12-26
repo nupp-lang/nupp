@@ -110,4 +110,14 @@ local provider: contract.TlsProvider = {
     end,
 }
 
-export = provider
+export const wrap = provider.wrap
+export const handshake = provider.handshake
+export const verified = provider.verified
+export const resumed = provider.resumed
+export const read = provider.read
+export const write = provider.write
+export const flushed = provider.flushed
+export const closenotify = provider.closenotify
+export const destroy = provider.destroy
+export const connected = provider.connected
+export const protocol = provider.protocol

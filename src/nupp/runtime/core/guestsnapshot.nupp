@@ -13,11 +13,93 @@ const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const guesttables = require("nupp.runtime.core.guesttables")
 const snapshotobjects = require("nupp.runtime.snapshotobjects")
+const strings = require("nupp.runtime.core.corestrings")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+
+-- The catalog state an identity depends on: the original catalog, every
+-- admitted chunk's digest and the published routes. Admitting a chunk or
+-- publishing a route changes it.
+local function sameState(c: voidptr, known: voidptr): boolean
+    local digest = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
+
+    return native.load64(known, native.fieldOffset<scratch.Identity>("known")) == 1ULL
+        and native.load64(
+            known,
+            native.fieldOffset<scratch.Identity>("data")
+        ) == native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
+        and native.load64(
+            known,
+            native.fieldOffset<scratch.Identity>("dataBytes")
+        ) == native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
+        and native.load64(
+            known,
+            native.fieldOffset<scratch.Identity>("count")
+        ) == native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+        and native.load64(
+            known,
+            native.fieldOffset<scratch.Identity>("first")
+        ) == native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("first"))
+        and native.load64(
+            known,
+            native.fieldOffset<scratch.Identity>("second")
+        ) == native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("second"))
+        and native.load64(
+            known,
+            native.fieldOffset<scratch.Identity>("third")
+        ) == native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("third"))
+        and native.load64(
+            known,
+            native.fieldOffset<scratch.Identity>("fourth")
+        ) == native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("fourth"))
+        and native.load64(known, native.fieldOffset<scratch.Identity>("recipe")) == reload.recipe(c)
+        and native.load64(known, native.fieldOffset<scratch.Identity>("recipeBytes")) == reload.recipeSize(c)
+end
+
+local function remember(c: voidptr, known: voidptr): nil
+    local digest = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
+    native.store64(
+        known,
+        native.fieldOffset<scratch.Identity>("data"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("data"))
+    )
+    native.store64(
+        known,
+        native.fieldOffset<scratch.Identity>("dataBytes"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
+    )
+    native.store64(
+        known,
+        native.fieldOffset<scratch.Identity>("count"),
+        native.load64(c, native.fieldOffset<catalog.Catalog>("count"))
+    )
+    native.store64(
+        known,
+        native.fieldOffset<scratch.Identity>("first"),
+        native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("first"))
+    )
+    native.store64(
+        known,
+        native.fieldOffset<scratch.Identity>("second"),
+        native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("second"))
+    )
+    native.store64(
+        known,
+        native.fieldOffset<scratch.Identity>("third"),
+        native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("third"))
+    )
+    native.store64(
+        known,
+        native.fieldOffset<scratch.Identity>("fourth"),
+        native.load64(digest, native.fieldOffset<catalog.ChunkCodeDigest>("fourth"))
+    )
+    native.store64(known, native.fieldOffset<scratch.Identity>("recipe"), reload.recipe(c))
+    native.store64(known, native.fieldOffset<scratch.Identity>("recipeBytes"), reload.recipeSize(c))
+    native.store64(known, native.fieldOffset<scratch.Identity>("known"), 1ULL)
+end
 
 -- Code includes the immutable original catalog and every admitted chunk,
 -- in installation order, irrespective of virtual addresses.
-export function codeIdentity(ctx: voidptr): uint64
-    local c = native.loadPointer(ctx, context.CATALOG)
+local function computeIdentity(ctx: voidptr, c: voidptr): uint64
     local data = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("data"))
     local bytes = native.load64(c, native.fieldOffset<catalog.Catalog>("dataBytes"))
     if native.load64(
@@ -29,6 +111,35 @@ export function codeIdentity(ctx: voidptr): uint64
     local chunks = native.offset(c, native.fieldOffset<catalog.Catalog>("chunkCodeDigest"))
 
     return hash.sha256Catalog(ctx, data, bytes, chunks, reload.recipe(c), reload.recipeSize(c))
+end
+
+-- The hex digits of the code identity, kept in the instance's scratch: they
+-- are hashed again only once the catalog admits a chunk or publishes a route.
+-- Answers their address.
+export function identityDigits(ctx: voidptr): uint64
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local kept = native.pointer(scope.snapshotScratch(ctx))
+    local known = scratch.identity(kept)
+    local digits = scratch.identityHex(kept)
+    if not sameState(c, known) then
+        local text = strings.header(computeIdentity(ctx, c))
+        if text == 0ULL or strings.length(text) ~= scratch.IDENTITY_HEX then
+            error("snapshot: invalid code identity")
+        end
+        scratch.copy(native.address(digits), strings.bytes(text), scratch.IDENTITY_HEX)
+        remember(c, known)
+    end
+
+    return native.address(digits)
+end
+
+export function codeIdentity(ctx: voidptr): uint64
+    local made = scope.makeString(ctx, identityDigits(ctx), scratch.IDENTITY_HEX)
+    if made == 0ULL then
+        error("snapshot: cannot copy the code identity")
+    end
+
+    return values.TAG_OBJ | made
 end
 
 export function reloadRecipe(ctx: voidptr): uint64

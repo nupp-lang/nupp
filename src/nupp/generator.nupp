@@ -1,8 +1,6 @@
 module nupp.generator
 
-local generator = {}
-
-record generator.Generator<T> is own.Closeable
+export record Generator<T> is own.Closeable
     thread: thread
 
     function next(borrows self): (T?, boolean)
@@ -28,14 +26,12 @@ record generator.Generator<T> is own.Closeable
     end
 end
 
-function generator.create<T>(body: function(emit: function(T): nil): nil): affine(generator.Generator<T>)
+export function create<T>(body: function(emit: function(T): nil): nil): affine(Generator<T>)
     local thread = coroutine.create(function(): nil
         body(function(value: T): nil
             coroutine.yield(value)
         end)
     end)
 
-    return generator.Generator<T>(thread = thread)
+    return Generator<T>(thread = thread)
 end
-
-export = generator

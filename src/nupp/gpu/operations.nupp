@@ -7,7 +7,6 @@ local tensorlayout = require("nupp.gpu.layout")
 local layoutFacts = require("nupp.gpu.layoutfacts").layoutFacts
 local {type Layout as TensorLayout} = require("nupp.gpu.layout")
 local array = require("nupp.array")
-local gpu = {}
 
 --- The storage kind each scalar array witness names.
 const SCALAR_KINDS: {
@@ -25,16 +24,16 @@ const SCALAR_KINDS: {
     [array.number] = "number",
 }
 
-type gpu.Buffer<T> = types.Buffer<T>
-gpu.Buffer = types.Buffer
-type gpu.Kernel = types.Kernel
-gpu.Kernel = types.Kernel
-type gpu.Shared<T> = types.Shared<T>
-gpu.Shared = types.Shared
-type gpu.Phases = types.Phases
-gpu.Phases = types.Phases
-type gpu.Context = api.Context
-gpu.PORTABLE_WORKGROUP_THREADS = types.PORTABLE_WORKGROUP_THREADS
+export type Buffer<T> = types.Buffer<T>
+export const Buffer = types.Buffer
+export type Kernel = types.Kernel
+export const Kernel = types.Kernel
+export type Shared<T> = types.Shared<T>
+export const Shared = types.Shared
+export type Phases = types.Phases
+export const Phases = types.Phases
+export type Context = api.Context
+export const PORTABLE_WORKGROUP_THREADS = types.PORTABLE_WORKGROUP_THREADS
 
 local function copied(values: {integer}): {integer}
     local out: {integer} = {}
@@ -48,7 +47,7 @@ end
 --- The element count, dense row-major strides and a copy of a tensor shape.
 --- Errors name the caller of the method that asked.
 --- @raises string when the shape has no elements or does not fit uint32
-function gpu.denseShape(shape: {integer}): (integer, {integer}, {integer})
+export function denseShape(shape: {integer}): (integer, {integer}, {integer})
     if #shape < 1 or #shape > 4 then
         error("nupp: GPU tensors take one through four dimensions", 3)
     end
@@ -76,7 +75,7 @@ local function liveBuffer(state: {released: boolean}): nil
     end
 end
 
-function gpu.Shared.get<T>(borrows self: gpu.Shared<T>, index: integer): T
+function Shared.get<T>(borrows self: Shared<T>, index: integer): T
     local at = type(index) == "number" and math.tointeger(index) or nil
     if at == nil or at < 0 or at >= self.count then
         error("nupp: GPU shared-scratch index out of bounds", 2)
@@ -85,7 +84,7 @@ function gpu.Shared.get<T>(borrows self: gpu.Shared<T>, index: integer): T
     return self._values[at + 1]
 end
 
-function gpu.Shared.set<T>(exclusive self: gpu.Shared<T>, index: integer, value: T): nil
+function Shared.set<T>(exclusive self: Shared<T>, index: integer, value: T): nil
     local at = type(index) == "number" and math.tointeger(index) or nil
     if at == nil or at < 0 or at >= self.count then
         error("nupp: GPU shared-scratch index out of bounds", 2)
@@ -112,7 +111,7 @@ rawset(sharedType, "__newindex", function(self: any, key: any, value: any): nil
     rawset(self, key, value)
 end)
 
-function gpu.Phases.scratch<T>(borrows self: gpu.Phases, initial: T, count: integer): gpu.Shared<T>
+function Phases.scratch<T>(borrows self: Phases, initial: T, count: integer): Shared<T>
     local size = type(count) == "number" and math.tointeger(count) or nil
     if size == nil or size < 1 then
         error("nupp: GPU shared scratch must contain at least one element", 2)
@@ -125,14 +124,14 @@ function gpu.Phases.scratch<T>(borrows self: gpu.Phases, initial: T, count: inte
     return types.Shared(_values = values, count = size)
 end
 
-function gpu.Phases.run(borrows self: gpu.Phases, scoped stage: function(uint32): nil): nil
+function Phases.run(borrows self: Phases, scoped stage: function(uint32): nil): nil
     for index = 0, self._size - 1 do
         stage(math.u32.wrap(index))
     end
 end
 
-function gpu.Phases.reducesum(borrows self: gpu.Phases, exclusive valuesInput: api.Shared<float32>): nil
-    local values = valuesInput as gpu.Shared<float32>
+function Phases.reducesum(borrows self: Phases, exclusive valuesInput: api.Shared<float32>): nil
+    local values = valuesInput as Shared<float32>
     if values.count ~= self._size or self._size < 1 or self._size & (self._size - 1) ~= 0 then
         error("nupp: fixed-tree reduction needs one power-of-two value per lane", 2)
     end
@@ -149,13 +148,13 @@ function gpu.Phases.reducesum(borrows self: gpu.Phases, exclusive valuesInput: a
     end
 end
 
-function gpu.Phases.inclusivescan(
-    borrows self: gpu.Phases,
+function Phases.inclusivescan(
+    borrows self: Phases,
     exclusive valuesInput: api.Shared<uint32>,
     exclusive temporaryInput: api.Shared<uint32>
 ): nil
-    local values = valuesInput as gpu.Shared<uint32>
-    local temporary = temporaryInput as gpu.Shared<uint32>
+    local values = valuesInput as Shared<uint32>
+    local temporary = temporaryInput as Shared<uint32>
     if values.count ~= self._size
         or temporary.count ~= self._size
         or self._size < 1
@@ -200,13 +199,13 @@ function gpu.Phases.inclusivescan(
 end
 
 --- Creates CPU phase state after its methods have been installed.
-function gpu.phases(size: integer): api.Phases
+export function phases(size: integer): api.Phases
     return types.Phases(_size = size)
 end
 
 --- The C type a buffer element names: the scalar an array witness stands for,
 --- or a struct declaration, which is its own C type.
-function gpu.elementType(element: any): any
+export function elementType(element: any): any
     local kind = SCALAR_KINDS[element]
     if kind ~= nil then
         return require("nupp.runtime.storage").scalar(kind)
@@ -215,12 +214,12 @@ function gpu.elementType(element: any): any
     return element
 end
 
-function gpu.Buffer.dimensions<T>(borrows self: gpu.Buffer<T>): {integer}
+function Buffer.dimensions<T>(borrows self: Buffer<T>): {integer}
     liveBuffer(self._state)
     return copied(self._shape)
 end
 
-function gpu.Buffer.strides<T>(borrows self: gpu.Buffer<T>): {integer}
+function Buffer.strides<T>(borrows self: Buffer<T>): {integer}
     liveBuffer(self._state)
     return copied(self._strides)
 end
@@ -235,7 +234,7 @@ end
 --- @param bound the allocation states already bound on the other side of the binding
 --- @param state the allocation state of the buffer being bound
 --- @raises string where the buffer's allocation is already bound on the other side
-function gpu.refuseReadWriteAlias(bound: {any}, state: any): nil
+export function refuseReadWriteAlias(bound: {any}, state: any): nil
     for _, other in pairs(bound) do
         if rawequal(other, state) then
             error("nupp: a GPU buffer cannot be bound for both reading and writing in one dispatch", 3)
@@ -243,24 +242,24 @@ function gpu.refuseReadWriteAlias(bound: {any}, state: any): nil
     end
 end
 
-function gpu.Buffer.isdense<T>(borrows buffer: gpu.Buffer<T>): boolean
+function Buffer.isdense<T>(borrows buffer: Buffer<T>): boolean
     liveBuffer(buffer._state)
     local _, _, dense = layoutFacts(buffer._shape, buffer._strides, 2)
     return dense
 end
 
-function gpu.Buffer.isinjective<T>(borrows buffer: gpu.Buffer<T>): boolean
+function Buffer.isinjective<T>(borrows buffer: Buffer<T>): boolean
     liveBuffer(buffer._state)
     local _, _, _, injective = layoutFacts(buffer._shape, buffer._strides, 2)
     return injective
 end
 
-function gpu.Buffer.layout<T>(borrows buffer: gpu.Buffer<T>): TensorLayout
+function Buffer.layout<T>(borrows buffer: Buffer<T>): TensorLayout
     liveBuffer(buffer._state)
     return tensorlayout.Layout(buffer._shape, buffer._strides, buffer._offset)
 end
 
-function gpu.Buffer.view<T>(borrows buffer: gpu.Buffer<T>, layout: TensorLayout): affine(gpu.Buffer<T>) borrows (buffer)
+function Buffer.view<T>(borrows buffer: Buffer<T>, layout: TensorLayout): affine(Buffer<T>) borrows (buffer)
     liveBuffer(buffer._state)
     local offset = layout:offset()
     local extent = layout:extent()
@@ -284,11 +283,11 @@ function gpu.Buffer.view<T>(borrows buffer: gpu.Buffer<T>, layout: TensorLayout)
     )
 end
 
-function gpu.Buffer.subview<T>(
-    borrows self: gpu.Buffer<T>,
+function Buffer.subview<T>(
+    borrows self: Buffer<T>,
     origin: {integer},
     shape: {integer}
-): affine(gpu.Buffer<T>) borrows (self)
+): affine(Buffer<T>) borrows (self)
     liveBuffer(self._state)
     if #origin ~= #self._shape or #shape ~= #self._shape then
         error("nupp: GPU tensor subview rank does not match its buffer", 2)
@@ -327,5 +326,3 @@ function gpu.Buffer.subview<T>(
         count = count
     )
 end
-
-export = gpu

@@ -1,0 +1,167 @@
+--[[
+Checkpoint graphs written by the core's native walk
+(nupp.runtime.core.guestsnapshotencode), byte for byte as the plain codec's
+`encode` writes them with the same options.
+
+The native walk writes every object whose saving takes no hook: strings,
+integers, tables without a metatable or with one `metatables` already
+classified, records whose fields it checks itself, sets, closures, cells and
+numeric storage. It stops at anything else, and the codec's own
+classification (plaincodec.classifier), with the caller's hooks, says how
+that object saves. Learning a metatable's tables from the first one, the
+walk stops a few times a capture rather than once an object.
+
+The caller says which of its hooks' decisions the walk may take itself:
+`bound` is every closure and cell its binding hook saves as a resource of
+`boundKind`, by identity; `asks` the identity maps whose tables its hooks
+decide one by one; `askMetatables` the metatables whose tables they do; and
+`recordFields` a record owner's field names and checks, when saving one of
+its records reads only its fields. Every other table, closure and cell its
+hooks must save as the codec would without them.
+]]
+module nupp.runtime.provider.checkpointencoder
+
+local codec = require("nupp.compiler.project.plaincodec")
+local hostcalls = require("nupp.runtime.hostcalls")
+
+const BEGIN = 0
+const RESUME = 1
+const FINISH = 2
+const RELEASE = 3
+
+-- Object kinds (plaincodec).
+const KIND_TABLE = 2
+const KIND_RECORD = 3
+const KIND_RESOURCE = 10
+const KIND_TYPED_STORAGE = 16
+const KIND_STORAGE_VIEW = 17
+const KIND_CHECKPOINT_THREAD = 18
+const KIND_SET = 20
+
+--- How a record field is checked natively: any value, a number, a string,
+--- a boolean, or a table whose metatable is the one given.
+export const CHECK_ANY = 0
+
+export const CHECK_NUMBER = 1
+export const CHECK_STRING = 2
+export const CHECK_BOOLEAN = 3
+
+export type Accelerator = {
+    bound: {[any]: string},
+    boundKind: string,
+    asks: {table},
+    askMetatables: {[any]: boolean},
+    recordFields: function(any): ({string}?, {any}?)
+}
+
+-- Whether a walk is running.
+local encoding = false
+
+-- The answer the native walk takes for `pending`, read once its object is
+-- written.
+local function answer(pending: codec.Classified, options: codec.Options, schemas: {codec.RecordSchema}): {any}
+    local kind = pending.kind
+    if kind == KIND_RESOURCE then
+        return {kind, pending.resource, pending.descriptor}
+    elseif kind == KIND_TABLE or kind == KIND_SET then
+        return {kind, pending.metatable}
+    elseif kind == KIND_RECORD then
+        local schema = schemas[(pending.shape as integer) + 1]
+        local slots = assert(options.captureSlots)(pending.value, schema)
+
+        return {kind, pending.shape, slots, #schema.fields, schema.fields}
+    elseif kind == KIND_CHECKPOINT_THREAD then
+        return {kind, pending.checkpoint}
+    elseif kind == KIND_TYPED_STORAGE then
+        local raw = assert(pending.storage)
+        return {kind, raw.kind, raw.bytes}
+    elseif kind == KIND_STORAGE_VIEW then
+        local raw = assert(pending.storage)
+        return {kind, raw.kind, raw.owner, raw.offset, raw.count}
+    end
+
+    return {kind}
+end
+
+--- The graph under `value` as `codec.encode(value, false, options)` writes
+--- it, or nil when it holds what the native walk cannot write, which the
+--- caller's codec writes instead: the hooks the walk ran have run once.
+--- @raises string when a hook refuses an object, as the codec raises it.
+export function encode(value: any, options: codec.Options, accelerator: Accelerator): string?
+    -- A hook the walk runs may save a graph of its own, which the codec
+    -- writes: one instance has one walk.
+    if encoding then
+        return nil
+    end
+    assert(options.copyTableField == nil and options.strict, "snapshot: the native walk writes strict graphs")
+    local tableMetatable = options.tableMetatable
+    local classifier = codec.classifier(value, options)
+    local metas: {[any]: any} = {}
+    local fields: {{string}} = {}
+    local checks: {{any}} = {}
+    -- What the hooks made for the walk, which nothing else holds while it runs.
+    local held: {any} = {}
+    local config: {
+        any
+    } = {
+        accelerator.bound,
+        accelerator.boundKind,
+        accelerator.asks,
+        metas,
+        fields,
+        checks,
+        options.callables ~= nil,
+        options.storage ~= nil
+    }
+
+    -- Tables with the metatable of the one just classified save alike, so
+    -- the walk writes the rest itself.
+    local function learn(item: any, pending: codec.Classified): nil
+        local kind = pending.kind
+        if tableMetatable == nil or kind ~= KIND_TABLE and kind ~= KIND_SET and kind ~= KIND_RECORD then
+            return
+        end
+        local metatable = tableMetatable(item)
+        if metatable == nil or metas[metatable] ~= nil or accelerator.askMetatables[metatable] then
+            return
+        end
+        if kind ~= KIND_RECORD then
+            metas[metatable] = true
+            return
+        end
+        local names, specs = accelerator.recordFields(metatable)
+        if names ~= nil and specs ~= nil then
+            local shape = pending.shape as integer
+            fields[shape + 1], checks[shape + 1] = names, specs
+            metas[metatable] = shape
+        end
+    end
+
+    encoding = true
+    local walked, result = pcall(function(): string?
+        local status = hostcalls.snapshotencode(BEGIN, value, config, nil)
+        while status ~= true do
+            if status == false then
+                return nil
+            end
+            local pending = classifier.classify(status, 0)
+            local reply = answer(pending, options, classifier.schemas)
+            held[#held + 1] = reply
+            learn(status, pending)
+            status = hostcalls.snapshotencode(RESUME, reply, nil, nil)
+        end
+        local framed = hostcalls.snapshotencode(FINISH, codec.schemaSection(classifier.schemas), nil, nil)
+        if framed == false then
+            return nil
+        end
+
+        return framed as string
+    end)
+    hostcalls.snapshotencode(RELEASE, nil, nil, nil)
+    encoding = false
+    if not walked then
+        error(result, 0)
+    end
+
+    return result as string?
+end

@@ -33,6 +33,10 @@ export type Declaration = {
 
     isAnnotation: boolean?,
     comptimeOnly: boolean?,
+
+    --- A constant written as a restore policy, `M.policy<T, D>(...)`. The checker
+    --- decides whether it is one; the header only says where to look.
+    restorePolicy: boolean?,
     deprecated: any?,
 
     --- The token it was named at. `any` because it is a copy of a token rather than
@@ -62,6 +66,16 @@ local function declarationKind(stat): string
     end
 
     return "type"
+end
+
+--- Whether an initializer is spelled as a restore policy declaration. Only
+--- `M.policy<T, D>(...)` declares one, which the checker holds every call of
+--- `nupp.snapshot.policy` to, so this syntactic test finds every declaration.
+local function spelledRestorePolicy(expr): boolean
+    local callee = expr and expr.kind == "call" and expr.typeArgs and expr.obj or nil
+    local member = callee and callee.kind == "dotIndex" and callee.name or nil
+
+    return member ~= nil and member.text == "policy"
 end
 
 local function annotationString(expr): string?
@@ -259,7 +273,8 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
                 elseif declaration.kind == "localStmt" and declaration.isConst then
                     names, kind = declaration.names or {}, "constant"
                 end
-                for _, name in ipairs(names) do
+                for position, name in ipairs(names) do
+                    local initializer = kind == "constant" and declaration.exprs and declaration.exprs[position]
                     produced.declarations[
                         #produced.declarations + 1
                     ] = {
@@ -271,6 +286,7 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
                         signature = declarationSignature(stat, declaration),
                         isAnnotation = isAnnotation,
                         deprecated = deprecated,
+                        restorePolicy = spelledRestorePolicy(initializer) or nil,
                     }
                 end
             end

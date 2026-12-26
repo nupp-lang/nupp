@@ -32,20 +32,18 @@ IR; an AOT-off or portable build runs those same authored operations as Lua.
 ]]
 module nupp.io.path.pathtext
 
-local pathtext = {}
-
 --- What a component is. `.` never becomes one; `..` always does.
 --- @export
-const pathtext.PREFIX = 0
+export const PREFIX = 0
 
 --- @export
-const pathtext.ROOT = 1
+export const ROOT = 1
 
 --- @export
-const pathtext.PARENT = 2
+export const PARENT = 2
 
 --- @export
-const pathtext.NORMAL = 3
+export const NORMAL = 3
 
 const byte = string.byte
 const SLASH: integer = 47
@@ -90,7 +88,7 @@ end
 --- @param text the path
 --- @param windows whether Windows rules apply
 --- @return the prefix length, in bytes
-function pathtext.prefixLength(text: string, windows: boolean): integer
+export function prefixLength(text: string, windows: boolean): integer
     if not windows then
         return 0
     end
@@ -161,8 +159,8 @@ end
 --- @param text the path
 --- @param windows whether Windows rules apply
 --- @return whether the path is absolute
-function pathtext.isAbsolute(text: string, windows: boolean): boolean
-    local prefix = pathtext.prefixLength(text, windows)
+export function isAbsolute(text: string, windows: boolean): boolean
+    local prefix = prefixLength(text, windows)
     local rooted = prefix < #text and isSeparator(byte(text, prefix + 1), windows)
     if windows and prefix >= 2 and byte(text, 2) == COLON then
         return rooted
@@ -182,7 +180,7 @@ end
 --- @param value the text to answer with
 --- @param windows whether Windows rules apply
 --- @return the text, with separators in the answer's form
-function pathtext.finish(value: string, windows: boolean): string
+local function finishPath(value: string, windows: boolean): string
     if not windows or isVerbatim(value, windows) then
         return value
     end
@@ -352,7 +350,7 @@ end
 --- @param text the path
 --- @param windows whether Windows rules apply
 --- @return the normalized path
-function pathtext.normalize(text: string, windows: boolean): string
+export function normalize(text: string, windows: boolean): string
     if isVerbatim(text, windows) then
         return text
     end
@@ -365,7 +363,7 @@ end
 --- boundary parent slicing must not cross.
 local function lastComponent(text: string, windows: boolean): (integer?, integer, integer?, integer)
     local length = #text
-    local prefix = pathtext.prefixLength(text, windows)
+    local prefix = prefixLength(text, windows)
     local rooted = prefix < length and isSeparator(byte(text, prefix + 1), windows)
     local anchored = rooted and prefix + 1 or prefix
     local at = length
@@ -383,16 +381,15 @@ local function lastComponent(text: string, windows: boolean): (integer?, integer
         local start = at + 1
         local width = finish - start + 1
         if not (width == 1 and byte(text, start) == DOT) then
-            local kind = width == 2 and byte(text, start) == DOT and byte(text, start + 1) == DOT and pathtext.PARENT
-                or pathtext.NORMAL
+            local kind = width == 2 and byte(text, start) == DOT and byte(text, start + 1) == DOT and PARENT or NORMAL
             return start, width, kind, anchored
         end
     end
 
     if rooted then
-        return prefix + 1, 1, pathtext.ROOT, anchored
+        return prefix + 1, 1, ROOT, anchored
     elseif prefix ~= 0 then
-        return 1, prefix, pathtext.PREFIX, anchored
+        return 1, prefix, PREFIX, anchored
     end
 
     return nil, 0, nil, anchored
@@ -435,14 +432,14 @@ end
 --- @param part the part to append
 --- @param windows whether Windows rules apply
 --- @return the joined text
-function pathtext.pushPart(carried: string, part: string, windows: boolean): string
-    local prefix = pathtext.prefixLength(part, windows)
+export function pushPart(carried: string, part: string, windows: boolean): string
+    local prefix = prefixLength(part, windows)
     local rooted = prefix ~= 0 or (#part ~= 0 and isSeparator(byte(part, 1), windows))
     local head = carried
     if rooted then
         head = ""
         if prefix == 0 then
-            local currentPrefix = pathtext.prefixLength(carried, windows)
+            local currentPrefix = prefixLength(carried, windows)
             if currentPrefix ~= 0 then
                 head = carried:sub(1, currentPrefix)
             end
@@ -454,7 +451,7 @@ function pathtext.pushPart(carried: string, part: string, windows: boolean): str
         -- still belongs between it and what follows. A verbatim path gets the
         -- one separator the system reads there, since `/` is an ordinary byte
         -- after `\\?\`.
-        local currentPrefix = pathtext.prefixLength(carried, windows)
+        local currentPrefix = prefixLength(carried, windows)
         if currentPrefix ~= #carried or byte(carried, #carried) ~= COLON then
             head = carried .. (isVerbatim(carried, windows) and "\\" or "/")
         end
@@ -468,13 +465,13 @@ end
 --- @param parts the parts to join, in order
 --- @param windows whether Windows rules apply
 --- @return the joined path
-function pathtext.join(parts: {string}, windows: boolean): string
+export function join(parts: {string}, windows: boolean): string
     local carried = ""
     for _, part in ipairs(parts) do
-        carried = pathtext.pushPart(carried, part, windows)
+        carried = pushPart(carried, part, windows)
     end
 
-    return pathtext.finish(carried, windows)
+    return finishPath(carried, windows)
 end
 
 -- Advances one allocation-free component cursor. Phase zero offers the prefix,
@@ -488,10 +485,10 @@ local function nextComponent(
 ): (integer?, integer, integer?, integer, integer)
     local length = #text
     if phase == 0 then
-        local prefix = pathtext.prefixLength(text, windows)
+        local prefix = prefixLength(text, windows)
         at, phase = prefix, 1
         if prefix ~= 0 then
-            return 1, prefix, pathtext.PREFIX, at, phase
+            return 1, prefix, PREFIX, at, phase
         end
     end
     if phase == 1 then
@@ -502,7 +499,7 @@ local function nextComponent(
                 at = at + 1
             end
 
-            return start, 1, pathtext.ROOT, at, phase
+            return start, 1, ROOT, at, phase
         end
     end
     while at < length do
@@ -512,8 +509,7 @@ local function nextComponent(
         end
         local width = at - start + 1
         if width ~= 0 and not (width == 1 and byte(text, start) == DOT) then
-            local kind = width == 2 and byte(text, start) == DOT and byte(text, start + 1) == DOT and pathtext.PARENT
-                or pathtext.NORMAL
+            local kind = width == 2 and byte(text, start) == DOT and byte(text, start + 1) == DOT and PARENT or NORMAL
             while at < length and isSeparator(byte(text, at + 1), windows) do
                 at = at + 1
             end
@@ -536,9 +532,9 @@ local function appendComponent(
     length: integer,
     kind: integer
 ): (string, boolean)
-    if kind == pathtext.PREFIX then
+    if kind == PREFIX then
         return answer .. text:sub(start, start + length - 1), false
-    elseif kind == pathtext.ROOT then
+    elseif kind == ROOT then
         return answer .. "/", false
     end
 
@@ -554,7 +550,7 @@ end
 --- @param text the path
 --- @param windows whether Windows rules apply
 --- @return the cleaned path
-function pathtext.clean(text: string, windows: boolean): string
+export function clean(text: string, windows: boolean): string
     if isVerbatim(text, windows) then
         return text
     end
@@ -578,7 +574,7 @@ function pathtext.clean(text: string, windows: boolean): string
         at, phase = nextAt, nextPhase
     end
 
-    return pathtext.finish(answer, windows)
+    return finishPath(answer, windows)
 end
 
 --- Expresses `target` against `base` using their component views.
@@ -592,15 +588,15 @@ end
 --- @param windows whether Windows rules apply
 --- @return the relative path, or nil when the coordinate systems differ
 --- @return a failure reason, when there is no relative form
-function pathtext.relative(target: string, base: string, windows: boolean): (string?, string?)
+export function relative(target: string, base: string, windows: boolean): (string?, string?)
     if isVerbatim(target, windows) or isVerbatim(base, windows) then
         return nil, "a verbatim path is carried rather than reasoned about"
     end
-    local targetAbsolute = pathtext.isAbsolute(target, windows)
-    local baseAbsolute = pathtext.isAbsolute(base, windows)
+    local targetAbsolute = isAbsolute(target, windows)
+    local baseAbsolute = isAbsolute(base, windows)
     if targetAbsolute ~= baseAbsolute then
         if targetAbsolute then
-            return pathtext.clean(target, windows), nil
+            return clean(target, windows), nil
         end
 
         return nil, "paths do not share a relative coordinate system"
@@ -622,12 +618,12 @@ function pathtext.relative(target: string, base: string, windows: boolean): (str
         -- A root is compared by kind alone: `/` and `\` name the same anchor. A
         -- prefix is compared with its separators folded the same way, so a share
         -- written with either separator still matches itself.
-        if targetKind ~= pathtext.ROOT then
+        if targetKind ~= ROOT then
             local targetPart = target:sub(targetStart as integer, (targetStart as integer) + targetLength - 1)
             local basePart = base:sub(baseStart as integer, (baseStart as integer) + baseLength - 1)
-            if targetKind == pathtext.PREFIX then
-                targetPart = pathtext.finish(targetPart, windows)
-                basePart = pathtext.finish(basePart, windows)
+            if targetKind == PREFIX then
+                targetPart = finishPath(targetPart, windows)
+                basePart = finishPath(basePart, windows)
             end
             if targetPart ~= basePart then
                 break
@@ -648,9 +644,9 @@ function pathtext.relative(target: string, base: string, windows: boolean): (str
     -- coordinate systems, and no count of `..` steps leads from one to the other.
     if baseStart ~= nil
         and (
-            baseKind == pathtext.PREFIX
-            or baseKind == pathtext.ROOT
-            or (targetStart ~= nil and (targetKind == pathtext.PREFIX or targetKind == pathtext.ROOT))
+            baseKind == PREFIX
+            or baseKind == ROOT
+            or (targetStart ~= nil and (targetKind == PREFIX or targetKind == ROOT))
         )
     then
         return nil, "paths do not share a relative coordinate system"
@@ -658,7 +654,7 @@ function pathtext.relative(target: string, base: string, windows: boolean): (str
 
     local parents: integer = 0
     while baseStart ~= nil do
-        if baseKind == pathtext.PARENT then
+        if baseKind == PARENT then
             return nil, "paths do not share a relative coordinate system"
         end
         parents = parents + 1
@@ -694,7 +690,7 @@ function pathtext.relative(target: string, base: string, windows: boolean): (str
         answer = "."
     end
 
-    return pathtext.finish(answer, windows), nil
+    return finishPath(answer, windows), nil
 end
 
 --- Replaces the final name, or the extension on it.
@@ -712,7 +708,7 @@ end
 ---     empty, `.` or `..`, or either one holding a separator or a NUL byte.
 ---     Under Windows rules a colon is refused too, because the system reads it
 ---     as a drive or a stream rather than as part of the name.
-function pathtext.with(text: string, replacement: string, extension: boolean, windows: boolean): string
+export function with(text: string, replacement: string, extension: boolean, windows: boolean): string
     local what = extension and "an extension" or "a file name"
     if not extension and (replacement == "" or replacement == "." or replacement == "..") then
         error("nupp: " .. what .. " must be one path component, not " .. ("%q"):format(replacement), 3)
@@ -725,10 +721,10 @@ function pathtext.with(text: string, replacement: string, extension: boolean, wi
     end
 
     local start, length, kind, anchored = lastComponent(text, windows)
-    local hasName = start ~= nil and kind == pathtext.NORMAL
+    local hasName = start ~= nil and kind == NORMAL
     if extension then
         if not hasName then
-            return pathtext.finish(text, windows)
+            return finishPath(text, windows)
         end
         -- Everything up to the end of the stem, in the caller's own text,
         -- and then the new extension on the end of it.
@@ -736,17 +732,17 @@ function pathtext.with(text: string, replacement: string, extension: boolean, wi
         local stemLength = splitNameAt(text, found, length)
         local head = text:sub(1, found - 1 + stemLength)
         if #replacement == 0 then
-            return pathtext.finish(head, windows)
+            return finishPath(head, windows)
         end
 
-        return pathtext.finish(head .. "." .. replacement, windows)
+        return finishPath(head .. "." .. replacement, windows)
     end
     local head = hasName and text:sub(1, beforeLast(text, start as integer, anchored, windows)) or text
     if #head ~= 0 and not isSeparator(byte(head, #head), windows) then
         head = head .. (isVerbatim(head, windows) and "\\" or "/")
     end
 
-    return pathtext.finish(head .. replacement, windows)
+    return finishPath(head .. replacement, windows)
 end
 
 --- A named piece of a path: its parent, its file name, the stem of that name,
@@ -760,33 +756,35 @@ end
 --- @param kind 0 for the parent, 1 the file name, 2 the stem, 3 the extension
 --- @param windows whether Windows rules apply
 --- @return the piece, or nil where the path has none
-function pathtext.part(text: string, kind: integer, windows: boolean): string?
+local function pathPart(text: string, kind: integer, windows: boolean): string?
     local start, length, componentKind, anchored = lastComponent(text, windows)
     if kind == 0 then
         -- A path that is only a root or a prefix has no parent: there is
         -- nowhere further up to go.
-        if start == nil or componentKind == pathtext.ROOT or componentKind == pathtext.PREFIX then
+        if start == nil or componentKind == ROOT or componentKind == PREFIX then
             return nil
         end
 
-        return pathtext.finish(text:sub(1, beforeLast(text, start as integer, anchored, windows)), windows)
+        return finishPath(text:sub(1, beforeLast(text, start as integer, anchored, windows)), windows)
     end
-    if start == nil or componentKind ~= pathtext.NORMAL then
+    if start == nil or componentKind ~= NORMAL then
         return nil
     end
     local found = start as integer
     local stemLength, extensionAt, extensionLength = splitNameAt(text, found, length)
     if kind == 1 then
-        return pathtext.finish(text:sub(found, found + length - 1), windows)
+        return finishPath(text:sub(found, found + length - 1), windows)
     elseif kind == 2 then
-        return pathtext.finish(text:sub(found, found + stemLength - 1), windows)
+        return finishPath(text:sub(found, found + stemLength - 1), windows)
     elseif extensionAt ~= nil then
         local at = extensionAt as integer
 
-        return pathtext.finish(text:sub(at, at + extensionLength - 1), windows)
+        return finishPath(text:sub(at, at + extensionLength - 1), windows)
     end
 
     return nil
 end
 
-export = pathtext
+export const finish = finishPath
+
+export const part = pathPart

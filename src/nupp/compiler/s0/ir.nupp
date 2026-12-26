@@ -1,143 +1,147 @@
 module nupp.compiler.s0.ir
 
-local ir = {}
-
-ir.I8, ir.I16, ir.I32, ir.I64, ir.F32, ir.F64 = 1, 2, 3, 4, 5, 6
+export const I8 = 1
+export const I16 = 2
+export const I32 = 3
+export const I64 = 4
+export const F32 = 5
+export const F64 = 6
 -- A 128-bit vector, whose lanes the operation reading it names (its `aux`,
 -- a shape). It lives in the float bank, is never spilled and never crosses
 -- a call: a call preserves at most the low half of such a register.
-ir.V128 = 7
-ir.INTERNAL, ir.C = 1, 2
-ir.kindNames = {"i8", "i16", "i32", "i64", "f32", "f64", "v128"}
+export const V128 = 7
+export const INTERNAL = 1
+export const C = 2
+export const kindNames = {"i8", "i16", "i32", "i64", "f32", "f64", "v128"}
 -- The lanes of a vector operation (its `aux`): two 64-bit integers.
-ir.SHAPE_I64X2 = 1
-ir.shapeNames = {"i64x2"}
+export const SHAPE_I64X2 = 1
+export const shapeNames = {"i64x2"}
 -- What `vbin` and `vreduce` do lane by lane (their `imm`).
-ir.VECTOR_ADD = 1
-ir.vectorOperatorNames = {"add"}
-const ir.OP_ICONST = 1 as 1
-const ir.OP_FCONST = 2 as 2
-const ir.OP_IADD = 3 as 3
-const ir.OP_ISUB = 4 as 4
-const ir.OP_IMUL = 5 as 5
-const ir.OP_UDIV = 6 as 6
-const ir.OP_SDIV = 7 as 7
-const ir.OP_UREM = 8 as 8
-const ir.OP_SREM = 9 as 9
-const ir.OP_UMULHI = 10 as 10
-const ir.OP_SMULHI = 11 as 11
-const ir.OP_BAND = 12 as 12
-const ir.OP_BOR = 13 as 13
-const ir.OP_BXOR = 14 as 14
-const ir.OP_BNOT = 15 as 15
-const ir.OP_ISHL = 16 as 16
-const ir.OP_USHR = 17 as 17
-const ir.OP_SSHR = 18 as 18
-const ir.OP_POPCNT = 19 as 19
-const ir.OP_ICMP = 20 as 20
-const ir.OP_FCMP = 21 as 21
-const ir.OP_SELECT = 22 as 22
-const ir.OP_LOAD = 23 as 23
-const ir.OP_SLOAD = 24 as 24
-const ir.OP_STORE = 25 as 25
-const ir.OP_IREDUCE = 26 as 26
-const ir.OP_UEXTEND = 27 as 27
-const ir.OP_SEXTEND = 28 as 28
-const ir.OP_BITCAST = 29 as 29
-const ir.OP_FPROMOTE = 30 as 30
-const ir.OP_FDEMOTE = 31 as 31
-const ir.OP_FADD = 32 as 32
-const ir.OP_FSUB = 33 as 33
-const ir.OP_FMUL = 34 as 34
-const ir.OP_FDIV = 35 as 35
-const ir.OP_FNEG = 36 as 36
-const ir.OP_FABS = 37 as 37
-const ir.OP_SQRT = 38 as 38
-const ir.OP_FLOOR = 39 as 39
-const ir.OP_CEIL = 40 as 40
-const ir.OP_FMA = 41 as 41
-const ir.OP_FCVT_FROM_SINT = 42 as 42
-const ir.OP_FCVT_FROM_UINT = 43 as 43
-const ir.OP_FCVT_TO_SINT_SAT = 44 as 44
-const ir.OP_FCVT_TO_UINT_SAT = 45 as 45
-const ir.OP_STACK_ADDR = 46 as 46
-const ir.OP_CALL = 47 as 47
-const ir.OP_CALL_INDIRECT = 48 as 48
-const ir.OP_RETURN_CALL = 49 as 49
-const ir.OP_RETURN_CALL_INDIRECT = 50 as 50
-const ir.OP_JUMP = 51 as 51
-const ir.OP_BRIF = 52 as 52
-const ir.OP_RETURN = 53 as 53
-const ir.OP_TRAP = 54 as 54
+export const VECTOR_ADD = 1
+export const vectorOperatorNames = {"add"}
+export const OP_ICONST = 1 as 1
+export const OP_FCONST = 2 as 2
+export const OP_IADD = 3 as 3
+export const OP_ISUB = 4 as 4
+export const OP_IMUL = 5 as 5
+export const OP_UDIV = 6 as 6
+export const OP_SDIV = 7 as 7
+export const OP_UREM = 8 as 8
+export const OP_SREM = 9 as 9
+export const OP_UMULHI = 10 as 10
+export const OP_SMULHI = 11 as 11
+export const OP_BAND = 12 as 12
+export const OP_BOR = 13 as 13
+export const OP_BXOR = 14 as 14
+export const OP_BNOT = 15 as 15
+export const OP_ISHL = 16 as 16
+export const OP_USHR = 17 as 17
+export const OP_SSHR = 18 as 18
+export const OP_POPCNT = 19 as 19
+export const OP_ICMP = 20 as 20
+export const OP_FCMP = 21 as 21
+export const OP_SELECT = 22 as 22
+export const OP_LOAD = 23 as 23
+export const OP_SLOAD = 24 as 24
+export const OP_STORE = 25 as 25
+export const OP_IREDUCE = 26 as 26
+export const OP_UEXTEND = 27 as 27
+export const OP_SEXTEND = 28 as 28
+export const OP_BITCAST = 29 as 29
+export const OP_FPROMOTE = 30 as 30
+export const OP_FDEMOTE = 31 as 31
+export const OP_FADD = 32 as 32
+export const OP_FSUB = 33 as 33
+export const OP_FMUL = 34 as 34
+export const OP_FDIV = 35 as 35
+export const OP_FNEG = 36 as 36
+export const OP_FABS = 37 as 37
+export const OP_SQRT = 38 as 38
+export const OP_FLOOR = 39 as 39
+export const OP_CEIL = 40 as 40
+export const OP_FMA = 41 as 41
+export const OP_FCVT_FROM_SINT = 42 as 42
+export const OP_FCVT_FROM_UINT = 43 as 43
+export const OP_FCVT_TO_SINT_SAT = 44 as 44
+export const OP_FCVT_TO_UINT_SAT = 45 as 45
+export const OP_STACK_ADDR = 46 as 46
+export const OP_CALL = 47 as 47
+export const OP_CALL_INDIRECT = 48 as 48
+export const OP_RETURN_CALL = 49 as 49
+export const OP_RETURN_CALL_INDIRECT = 50 as 50
+export const OP_JUMP = 51 as 51
+export const OP_BRIF = 52 as 52
+export const OP_RETURN = 53 as 53
+export const OP_TRAP = 54 as 54
 -- The vector operations. `vload` reads a vector at its first argument plus
 -- `imm`, or plus its second argument, a byte offset. `vsplat` makes one
 -- whose lanes all hold `imm`. `vbin` combines two vectors lane by lane, and
 -- `vreduce` combines the lanes of one into a scalar.
-const ir.OP_VLOAD = 55 as 55
-const ir.OP_VSPLAT = 56 as 56
-const ir.OP_VBIN = 57 as 57
-const ir.OP_VREDUCE = 58 as 58
-ir.opNames = {
-    [ir.OP_ICONST] = "iconst",
-    [ir.OP_FCONST] = "fconst",
-    [ir.OP_IADD] = "iadd",
-    [ir.OP_ISUB] = "isub",
-    [ir.OP_IMUL] = "imul",
-    [ir.OP_UDIV] = "udiv",
-    [ir.OP_SDIV] = "sdiv",
-    [ir.OP_UREM] = "urem",
-    [ir.OP_SREM] = "srem",
-    [ir.OP_UMULHI] = "umulhi",
-    [ir.OP_SMULHI] = "smulhi",
-    [ir.OP_BAND] = "band",
-    [ir.OP_BOR] = "bor",
-    [ir.OP_BXOR] = "bxor",
-    [ir.OP_BNOT] = "bnot",
-    [ir.OP_ISHL] = "ishl",
-    [ir.OP_USHR] = "ushr",
-    [ir.OP_SSHR] = "sshr",
-    [ir.OP_POPCNT] = "popcnt",
-    [ir.OP_ICMP] = "icmp",
-    [ir.OP_FCMP] = "fcmp",
-    [ir.OP_SELECT] = "select",
-    [ir.OP_LOAD] = "load",
-    [ir.OP_SLOAD] = "sload",
-    [ir.OP_STORE] = "store",
-    [ir.OP_IREDUCE] = "ireduce",
-    [ir.OP_UEXTEND] = "uextend",
-    [ir.OP_SEXTEND] = "sextend",
-    [ir.OP_BITCAST] = "bitcast",
-    [ir.OP_FPROMOTE] = "fpromote",
-    [ir.OP_FDEMOTE] = "fdemote",
-    [ir.OP_FADD] = "fadd",
-    [ir.OP_FSUB] = "fsub",
-    [ir.OP_FMUL] = "fmul",
-    [ir.OP_FDIV] = "fdiv",
-    [ir.OP_FNEG] = "fneg",
-    [ir.OP_FABS] = "fabs",
-    [ir.OP_SQRT] = "sqrt",
-    [ir.OP_FLOOR] = "floor",
-    [ir.OP_CEIL] = "ceil",
-    [ir.OP_FMA] = "fma",
-    [ir.OP_FCVT_FROM_SINT] = "fcvt_from_sint",
-    [ir.OP_FCVT_FROM_UINT] = "fcvt_from_uint",
-    [ir.OP_FCVT_TO_SINT_SAT] = "fcvt_to_sint_sat",
-    [ir.OP_FCVT_TO_UINT_SAT] = "fcvt_to_uint_sat",
-    [ir.OP_STACK_ADDR] = "stack_addr",
-    [ir.OP_CALL] = "call",
-    [ir.OP_CALL_INDIRECT] = "call_indirect",
-    [ir.OP_RETURN_CALL] = "return_call",
-    [ir.OP_RETURN_CALL_INDIRECT] = "return_call_indirect",
-    [ir.OP_JUMP] = "jump",
-    [ir.OP_BRIF] = "brif",
-    [ir.OP_RETURN] = "return",
-    [ir.OP_TRAP] = "trap",
-    [ir.OP_VLOAD] = "vload",
-    [ir.OP_VSPLAT] = "vsplat",
-    [ir.OP_VBIN] = "vbin",
-    [ir.OP_VREDUCE] = "vreduce"
+export const OP_VLOAD = 55 as 55
+export const OP_VSPLAT = 56 as 56
+export const OP_VBIN = 57 as 57
+export const OP_VREDUCE = 58 as 58
+export const opNames = {
+    [OP_ICONST] = "iconst",
+    [OP_FCONST] = "fconst",
+    [OP_IADD] = "iadd",
+    [OP_ISUB] = "isub",
+    [OP_IMUL] = "imul",
+    [OP_UDIV] = "udiv",
+    [OP_SDIV] = "sdiv",
+    [OP_UREM] = "urem",
+    [OP_SREM] = "srem",
+    [OP_UMULHI] = "umulhi",
+    [OP_SMULHI] = "smulhi",
+    [OP_BAND] = "band",
+    [OP_BOR] = "bor",
+    [OP_BXOR] = "bxor",
+    [OP_BNOT] = "bnot",
+    [OP_ISHL] = "ishl",
+    [OP_USHR] = "ushr",
+    [OP_SSHR] = "sshr",
+    [OP_POPCNT] = "popcnt",
+    [OP_ICMP] = "icmp",
+    [OP_FCMP] = "fcmp",
+    [OP_SELECT] = "select",
+    [OP_LOAD] = "load",
+    [OP_SLOAD] = "sload",
+    [OP_STORE] = "store",
+    [OP_IREDUCE] = "ireduce",
+    [OP_UEXTEND] = "uextend",
+    [OP_SEXTEND] = "sextend",
+    [OP_BITCAST] = "bitcast",
+    [OP_FPROMOTE] = "fpromote",
+    [OP_FDEMOTE] = "fdemote",
+    [OP_FADD] = "fadd",
+    [OP_FSUB] = "fsub",
+    [OP_FMUL] = "fmul",
+    [OP_FDIV] = "fdiv",
+    [OP_FNEG] = "fneg",
+    [OP_FABS] = "fabs",
+    [OP_SQRT] = "sqrt",
+    [OP_FLOOR] = "floor",
+    [OP_CEIL] = "ceil",
+    [OP_FMA] = "fma",
+    [OP_FCVT_FROM_SINT] = "fcvt_from_sint",
+    [OP_FCVT_FROM_UINT] = "fcvt_from_uint",
+    [OP_FCVT_TO_SINT_SAT] = "fcvt_to_sint_sat",
+    [OP_FCVT_TO_UINT_SAT] = "fcvt_to_uint_sat",
+    [OP_STACK_ADDR] = "stack_addr",
+    [OP_CALL] = "call",
+    [OP_CALL_INDIRECT] = "call_indirect",
+    [OP_RETURN_CALL] = "return_call",
+    [OP_RETURN_CALL_INDIRECT] = "return_call_indirect",
+    [OP_JUMP] = "jump",
+    [OP_BRIF] = "brif",
+    [OP_RETURN] = "return",
+    [OP_TRAP] = "trap",
+    [OP_VLOAD] = "vload",
+    [OP_VSPLAT] = "vsplat",
+    [OP_VBIN] = "vbin",
+    [OP_VREDUCE] = "vreduce"
 }
-ir.conditionNames = {
+export const conditionNames = {
     "eq",
     "ne",
     "slt",
@@ -165,23 +169,23 @@ local kindByName: {[string]: integer} = {}
 local conditionByName: {[string]: integer} = {}
 local shapeByName: {[string]: integer} = {}
 local vectorOperatorByName: {[string]: integer} = {}
-for id, name in ipairs(ir.opNames) do
+for id, name in ipairs(opNames) do
     opByName[name] = id
 end
-for id, name in ipairs(ir.kindNames) do
+for id, name in ipairs(kindNames) do
     kindByName[name] = id
 end
-for id, name in ipairs(ir.conditionNames) do
+for id, name in ipairs(conditionNames) do
     conditionByName[name] = id
 end
-for id, name in ipairs(ir.shapeNames) do
+for id, name in ipairs(shapeNames) do
     shapeByName[name] = id
 end
-for id, name in ipairs(ir.vectorOperatorNames) do
+for id, name in ipairs(vectorOperatorNames) do
     vectorOperatorByName[name] = id
 end
 
-record ir.Signature
+export record Signature
     params: {integer}
     results: {integer}
     convention: integer
@@ -190,9 +194,9 @@ record ir.Signature
     fixed: integer?
 end
 
-record ir.Function
+export record Function
     name: string
-    signature: ir.Signature
+    signature: Signature
     -- Whether the function is one of a chain that is entered from outside
     -- Nupp code and left only by a tail call to the next (a handler): such
     -- a function uses the registers the internal convention preserves
@@ -201,7 +205,7 @@ record ir.Function
     -- The blocks that seldom run (a speculation's exits), by number: laid
     -- out after the rest, so the code that does run falls through.
     cold: {[integer]: boolean}?
-    signatures: {ir.Signature}
+    signatures: {Signature}
     importNames: {string}
     importSignatures: {integer}
     stackBytes: {integer}
@@ -235,28 +239,28 @@ record ir.Function
     edgeArgs: {integer}
 end
 
-function ir.opcode(name: string): integer
+export function opcode(name: string): integer
     return (assert(opByName[name], "S0: unsupported operation " .. name))
 end
 
-function ir.kind(name: string): integer
+local function lookupKind(name: string): integer
     return (assert(kindByName[name], "S0: unsupported type " .. name))
 end
 
-function ir.condition(name: string): integer
+export function condition(name: string): integer
     return (assert(conditionByName[name], "S0: unsupported condition " .. name))
 end
 
-function ir.shape(name: string): integer
+export function shape(name: string): integer
     return (assert(shapeByName[name], "S0: unsupported vector shape " .. name))
 end
 
-function ir.vectorOperator(name: string): integer
+export function vectorOperator(name: string): integer
     return (assert(vectorOperatorByName[name], "S0: unsupported vector operator " .. name))
 end
 
-function ir.new(name: string, signature: ir.Signature): ir.Function
-    return ir.Function(
+export function new(name: string, signature: Signature): Function
+    return Function(
         name = name,
         signature = signature,
         signatures = {},
@@ -291,19 +295,19 @@ function ir.new(name: string, signature: ir.Signature): ir.Function
     )
 end
 
-function ir.value(f: ir.Function, id: integer, kind: integer, definition: integer): nil
+export function value(f: Function, id: integer, kind: integer, definition: integer): nil
     assert(id > 0 and id <= 1000000, "S0: value limit")
     while #f.valueKinds < id do
         f.valueKinds[#f.valueKinds + 1] = 0
         f.definitions[#f.definitions + 1] = 0
     end
     assert(f.valueKinds[id] == 0, "S0: duplicate value definition")
-    assert(kind >= ir.I8 and kind <= ir.V128, "S0: invalid value kind")
+    assert(kind >= I8 and kind <= V128, "S0: invalid value kind")
     f.valueKinds[id], f.definitions[id] = kind, definition
 end
 
-function ir.instruction(
-    f: ir.Function,
+export function instruction(
+    f: Function,
     op: integer,
     result: integer,
     kind: integer,
@@ -312,17 +316,17 @@ function ir.instruction(
     aux: integer
 ): integer
     local at = #f.op + 1
-    assert(at <= 1000000 and ir.opNames[op] ~= nil, "S0: instruction limit or opcode")
+    assert(at <= 1000000 and opNames[op] ~= nil, "S0: instruction limit or opcode")
     f.op[at], f.result[at], f.kind[at] = op, result, kind
     f.result2[at], f.kind2[at] = 0, 0
     f.firstArg[at], f.nargs[at] = #f.args + 1, #args
     f.imm[at], f.aux[at] = imm, aux
     f.firstEdge[at], f.nedges[at] = #f.edgeTarget + 1, 0
-    for _, value in ipairs(args) do
-        f.args[#f.args + 1] = value
+    for _, arg in ipairs(args) do
+        f.args[#f.args + 1] = arg
     end
     if result ~= 0 then
-        ir.value(f, result, kind, at)
+        value(f, result, kind, at)
     end
 
     return at
@@ -330,8 +334,8 @@ end
 
 local emptyArguments: {integer} = {}
 
-function ir.instructionRange(
-    f: ir.Function,
+export function instructionRange(
+    f: Function,
     op: integer,
     result: integer,
     kind: integer,
@@ -352,9 +356,9 @@ function ir.instructionRange(
     if result ~= 0 then
         assert(result > 0 and result <= 1000000, "S0: value limit")
         assert((f.valueKinds[result] or 0) == 0, "S0: duplicate value definition")
-        assert(kind >= ir.I8 and kind <= ir.V128, "S0: invalid value kind")
+        assert(kind >= I8 and kind <= V128, "S0: invalid value kind")
     end
-    local at = ir.instruction(f, op, result, kind, emptyArguments, imm, aux)
+    local at = instruction(f, op, result, kind, emptyArguments, imm, aux)
     if first ~= nil then
         f.args[#f.args + 1] = first
     end
@@ -371,42 +375,42 @@ function ir.instructionRange(
     return at
 end
 
-function ir.secondResult(f: ir.Function, at: integer, result: integer, kind: integer): nil
+export function secondResult(f: Function, at: integer, result: integer, kind: integer): nil
     assert(at == #f.op and f.result[at] ~= 0 and f.result2[at] == 0, "S0: second result placement")
-    assert(f.op[at] == ir.opcode("call") or f.op[at] == ir.opcode("call_indirect"), "S0: second result requires call")
+    assert(f.op[at] == opcode("call") or f.op[at] == opcode("call_indirect"), "S0: second result requires call")
     f.result2[at], f.kind2[at] = result, kind
-    ir.value(f, result, kind, at)
+    value(f, result, kind, at)
 end
 
-function ir.edge(f: ir.Function, at: integer, target: integer, args: {integer}): nil
+export function edge(f: Function, at: integer, target: integer, args: {integer}): nil
     assert(at == #f.op, "S0: edges must follow their instruction")
     local edge = #f.edgeTarget + 1
     f.edgeFrom[edge], f.edgeTarget[edge] = at, target
     f.edgeFirstArg[edge], f.edgeNargs[edge] = #f.edgeArgs + 1, #args
-    for _, value in ipairs(args) do
-        f.edgeArgs[#f.edgeArgs + 1] = value
+    for _, arg in ipairs(args) do
+        f.edgeArgs[#f.edgeArgs + 1] = arg
     end
     f.nedges[at] = f.nedges[at] + 1
 end
 
-function ir.isFloat(kind: integer): boolean
-    return kind == ir.F32 or kind == ir.F64
+export function isFloat(kind: integer): boolean
+    return kind == F32 or kind == F64
 end
 
-function ir.isVector(kind: integer): boolean
-    return kind == ir.V128
+export function isVector(kind: integer): boolean
+    return kind == V128
 end
 
 -- Whether a value of `kind` is held in the float register bank.
-function ir.floatBank(kind: integer): boolean
-    return kind == ir.F32 or kind == ir.F64 or kind == ir.V128
+export function floatBank(kind: integer): boolean
+    return kind == F32 or kind == F64 or kind == V128
 end
 
 -- Whether `f` has a vector value: what a pass that only knows scalars asks
 -- before it looks further.
-function ir.hasVectors(f: ir.Function): boolean
+export function hasVectors(f: Function): boolean
     for _, kind in ipairs(f.valueKinds) do
-        if kind == ir.V128 then
+        if kind == V128 then
             return true
         end
     end
@@ -417,31 +421,31 @@ end
 -- Holds the vector values of `f` to the operations that take and make
 -- them, in the forms the backend selects: no other operation, call, return
 -- or store sees one, and the only literal a vector is made of is zero.
-function ir.checkVectors(f: ir.Function): nil
+export function checkVectors(f: Function): nil
     for at, op in ipairs(f.op) do
-        local makes = op == ir.OP_VLOAD or op == ir.OP_VSPLAT or op == ir.OP_VBIN
-        local takes = op == ir.OP_VBIN or op == ir.OP_VREDUCE
+        local makes = op == OP_VLOAD or op == OP_VSPLAT or op == OP_VBIN
+        local takes = op == OP_VBIN or op == OP_VREDUCE
         local result = f.result[at]
         assert(
-            (result ~= 0 and f.kind[at] == ir.V128) == makes and f.kind2[at] ~= ir.V128,
-            "S0: vector result of " .. ir.opNames[op]
+            (result ~= 0 and f.kind[at] == V128) == makes and f.kind2[at] ~= V128,
+            "S0: vector result of " .. opNames[op]
         )
         for p = f.firstArg[at], f.firstArg[at] + f.nargs[at] - 1 do
-            assert((f.valueKinds[f.args[p]] == ir.V128) == takes, "S0: vector operand of " .. ir.opNames[op])
+            assert((f.valueKinds[f.args[p]] == V128) == takes, "S0: vector operand of " .. opNames[op])
         end
-        if op >= ir.OP_VLOAD then
-            assert(f.aux[at] == ir.SHAPE_I64X2, "S0: vector shape of " .. ir.opNames[op])
-            assert(not takes or f.imm[at] == ir.VECTOR_ADD, "S0: vector operator of " .. ir.opNames[op])
-            assert(op ~= ir.OP_VSPLAT or f.imm[at] == 0, "S0: vsplat of a nonzero literal")
+        if op >= OP_VLOAD then
+            assert(f.aux[at] == SHAPE_I64X2, "S0: vector shape of " .. opNames[op])
+            assert(not takes or f.imm[at] == VECTOR_ADD, "S0: vector operator of " .. opNames[op])
+            assert(op ~= OP_VSPLAT or f.imm[at] == 0, "S0: vsplat of a nonzero literal")
             local count = f.nargs[at]
-            local expected: integer = op == ir.OP_VBIN and 2 or op == ir.OP_VSPLAT and 0 or 1
+            local expected: integer = op == OP_VBIN and 2 or op == OP_VSPLAT and 0 or 1
             assert(
-                count == expected or op == ir.OP_VLOAD and count == 2 and f.imm[at] == 0,
-                "S0: operands of " .. ir.opNames[op]
+                count == expected or op == OP_VLOAD and count == 2 and f.imm[at] == 0,
+                "S0: operands of " .. opNames[op]
             )
-            assert(op ~= ir.OP_VREDUCE or f.kind[at] == ir.I64, "S0: vreduce result kind")
+            assert(op ~= OP_VREDUCE or f.kind[at] == I64, "S0: vreduce result kind")
         end
     end
 end
 
-export = ir
+export const kind = lookupKind

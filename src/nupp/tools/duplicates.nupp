@@ -4,10 +4,7 @@ module nupp.tools.duplicates
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 
-local duplicates = {}
-
---- Validates audit options and supplies defaults.
-function duplicates.options(given: any): (any, string?)
+local function resolveOptions(given: any): (any, string?)
     if given == nil then
         given = {}
     end
@@ -229,8 +226,8 @@ end
 --- syntactic candidates for review, not proof that extraction preserves behavior.
 ---
 --- @raises any if options are invalid or the checkpoint raises, including cancellation.
-function duplicates.scan(sources: {any}, given: any, checkpoint: any): any
-    local options, problem = duplicates.options(given)
+export function scan(sources: {any}, given: any, checkpoint: any): any
+    local options, problem = resolveOptions(given)
     assert(options, problem)
     checkpoint = checkpoint or function()
     end
@@ -608,4 +605,5 @@ function duplicates.scan(sources: {any}, given: any, checkpoint: any): any
     return report
 end
 
-export = duplicates
+--- Validates audit options and supplies defaults.
+export const options = resolveOptions

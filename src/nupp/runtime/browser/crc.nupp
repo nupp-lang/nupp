@@ -9,5 +9,5 @@ const char *nuppGuestCrcLastError(void);
 ]]
 )
 const C = ffi.load("/nupp/libnupp-crc.so")
-
-export = {nuppCrcUpdate = C.nuppGuestCrcUpdate, nuppCrcLastError = C.nuppGuestCrcLastError}
+export const nuppCrcUpdate = C.nuppGuestCrcUpdate
+export const nuppCrcLastError = C.nuppGuestCrcLastError

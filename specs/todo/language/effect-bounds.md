@@ -257,8 +257,8 @@ a bodyless `.d.nupp` binding is refused.
 The language core's other effect changes have owners already.
 [Incremental core](../compiler/incremental-core.md) interns effect paths
 with the module's other names and keys them in the cache like any other
-fact. [Collector and barrier](../runtime/collector-and-barrier.md)
-adds `@nogc do ... end`, which admits allocation only where the lowering
+fact. The [nogc spec](../compiler/nogc.md)
+adds `@nogc` on a function, which admits allocation only where the lowering
 places it off the collected heap, because placement is decided in the
 lowering, not by the checker.
 

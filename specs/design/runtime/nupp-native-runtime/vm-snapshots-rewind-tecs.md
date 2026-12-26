@@ -364,6 +364,7 @@ the same rule.
 
 ```nupp
 -- src/io/files/restore.nupp
+local snapshot = require("nupp.snapshot")
 local files = require("io.files")
 
 record FileState
@@ -374,22 +375,24 @@ record FileState
     buffered: string
 end
 
-export policy = nupp.snapshot.policy<files.File, FileState>{
+export const policy = snapshot.policy<files.File, FileState>({
     capture = function(f: files.File): FileState
         return {path = files.pathof(f), mode = files.modeof(f), offset = f:seek(),
             identity = files.identityof(f), buffered = files.pendingof(f)}
     end,
-    prepare = function(d: FileState, ctx: nupp.snapshot.RestoreContext): files.File
+    prepare = function(d: FileState, ctx: snapshot.RestoreContext): files.File
         -- reopen without truncating, check identity, seek, restore the buffer
     end,
     discard = function(f: files.File)
         f:close()
     end,
-}
+})
 ```
 
 - **Resolved statically.** The checker finds the policy for a type by its
-  identity when it checks a capture. No registry exists at run time.
+  identity when it checks a capture. No registry exists at run time. A policy
+  is the initializer of an exported module constant, so the project index
+  knows every module that may declare one.
 - **One policy per type, in the type's own package.** A `cdef` handle's policy
   lives in the package that binds it. Another package cannot supply or
   replace it, so two libraries never disagree about one type.
