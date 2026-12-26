@@ -249,6 +249,32 @@ return table.concat(parts, " ")
     )
 end
 
+function M.aVersionSuspendsAndGoesOn(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    same(
+        [[
+local function climb<T is number>(value: T, by: T, times: integer): T
+    for _ = 1, times do
+        value = value + by
+        coroutine.yield(tostring(value))
+    end
+    return value
+end
+local steps = coroutine.wrap(function(): string
+    return "end " .. tostring(climb(1, 2, 2)) .. " " .. tostring(climb(0.5, 1.0, 1))
+end)
+local seen: {string} = {}
+for index = 1, 4 do
+    seen[index] = tostring(steps())
+end
+return table.concat(seen, " ")
+]],
+        "3 5 1.5 end 5 1.5"
+    )
+end
+
 function M.anErrorInAVersionNamesItsLine(): nil
     if not runtimeRunsTyped() then
         return
