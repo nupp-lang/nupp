@@ -49,9 +49,8 @@ renderer stops with a message instead of rendering.
 
 Two forms document a file, and they are different.
 
-**A long comment above the `module` declaration** documents that module,
-with its contents kept as Markdown. Put the block before any `---` tags
-attached to the module declaration:
+**A long comment at the top of a file** documents that module, with its
+contents kept as Markdown:
 
 ```nupp
 --[[
@@ -59,10 +58,8 @@ Shapes provide points in two dimensions.
 ]]
 ```
 
-A file without a `module` declaration uses a long comment at the top of the
-file instead. Only whitespace may precede that header; an ordinary `--`
-comment does not count. Comments below a module declaration describe its
-contents, not the module.
+Only whitespace may precede that header, and an ordinary `--` comment does not
+count.
 
 It is the same Markdown a page is written in, so headings, cross-references,
 admonitions and code groups all work, and its headings join the module page's

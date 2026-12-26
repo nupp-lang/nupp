@@ -37,9 +37,9 @@ declarations ends without a `return`.
 ## Canonical names
 
 A module's name is its path below the file's configured include root:
-`geom/shapes.nupp` there is `geom.shapes`. A final `/init` is erased. A file may
-open with a `module` line that repeats the name, as `module geom.shapes` does,
-and the line must match the path. A file outside every include root, such as a
+`geom/shapes.nupp` there is `geom.shapes`. A final `/init` is erased. The
+path is the only place the name is written: a `module` line is refused, with a
+fix that deletes it. A file outside every include root, such as a
 script, can export too, but has no name to import it by. See
 [build.md](../projects/build.md) for where a project's include roots are
 configured.
@@ -50,8 +50,7 @@ with the [source that provides it](file-types.md#migrating-a-declaration-file).
 
 One name belongs to one file. When two files derive the same name -- the same
 path under two include roots, or `util.nupp` beside `util/init.nupp` -- neither
-takes precedence: each of them reports `NUPP1002` naming the other, whether or
-not they carry a `module` line.
+takes precedence: each of them reports `NUPP1002` naming the other.
 
 Module segments use luacase: lowercase words run together, such as
 `geom.shapes` and `app.imagecodec`.
@@ -299,26 +298,9 @@ end
 return shapes
 ```
 
-A file that neither exports nor opens with a `module` line does not gain cycle
+A file that exports nothing does not gain cycle
 behavior or qualified namespace access. Qualified paths resolve only files that
 do, so an arbitrary table is never read as a package tree.
-
-`export = value` says the same thing as a final `return value`:
-
-```nupp
-local shapes = {}
-
-record shapes.Point
-    x: number
-    y: number
-end
-
-function shapes.origin(): shapes.Point
-    return shapes.Point(x = 0, y = 0)
-end
-
-return shapes
-```
 
 The value is evaluated once and becomes the module value itself, preserving
 table identity, mutable fields, and callable metatables. It adds no loader,
@@ -340,7 +322,7 @@ which the migration form does not.
 ## Tooling
 
 Formatting, semantic highlighting, definitions, rename, and completion
-understand `module`, `export`, brace selection, and qualified paths. Completion
+understand `export`, brace selection, and qualified paths. Completion
 on a registered namespace lists child modules and exports. Definition on an
 export reaches its declaration, and an exact module segment reaches the module
 declaration.

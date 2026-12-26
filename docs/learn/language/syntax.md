@@ -438,14 +438,14 @@ Types are built from a fixed set of forms.
 
 ## Reserved words
 
-Besides Lua's keywords, a `.nupp` file reserves `continue`, `export`, `global`,
-`interface`, `sealed`, `struct` and `switch`. A reserved word is never a name:
+Besides Lua's keywords, a `.nupp` file reserves `cdef`, `continue`, `export`,
+`global`, `interface`, `sealed`, `struct` and `switch`. A reserved word is never a name:
 not a variable, a parameter, a field after `.` or `:`, or a table key written
 `word = value`. Write such a key as `["struct"] = value` and read it as
 `t["struct"]`. `global` declarations were removed; a module shares a declaration
 with `export`, and another file reads it through `require`.
 
-The remaining introducers stay contextual: `type`, `record`, `const`, `cdef`,
+The remaining introducers stay contextual: `type`, `record`, `const`,
 `from`, `module`, `as`, `is`, `comptime`, `takes`, `borrows`,
 `exclusive`, `retains`, `releases`, `out`, `case`, `where` and `yield` are
 ordinary names wherever a declaration cannot start.

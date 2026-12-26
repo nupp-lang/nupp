@@ -568,10 +568,10 @@ help: open one growable arena per function and fixed arenas (arena.open) beside 
 
 ### `inline-module-path`
 
-A declared module, or a type it exports, can be named by its whole dotted path
+A module that exports, or a type it exports, can be named by its whole dotted path
 anywhere in a file. That is valid source, and it hides what the file depends on
 inside an expression, so the lint asks for an import at the top instead. This
-project also contains `src/app/files.nupp`, which declares `module app.files`.
+project also contains `src/app/files.nupp`, the module `app.files`.
 
 ::: code-group
 ```nupp:fragment [src/inline-module-path.nupp]
@@ -604,7 +604,7 @@ end
 return load
 ```
 
-The imports follow the `module` declaration and any inner annotations; module
+The imports follow any inner annotations; module
 documentation stays above them. Repeated paths share one binding, and a
 top-level module binding the file already has is reused when it is initialized
 before every use, never assigned and never shadowed. A simple local type alias

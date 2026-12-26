@@ -238,8 +238,8 @@ Keyword        = "and" / "break" / "do" / "else" / "elseif" / "end" / "false"
                / "not" / "or" / "repeat" / "return" / "then" / "true"
                / "until" / "while"
                / NuppKeyword                    ; in a .nupp file [CS-27]
-NuppKeyword    = "continue" / "export" / "global" / "interface" / "sealed"
-               / "struct" / "switch"
+NuppKeyword    = "cdef" / "continue" / "export" / "global" / "interface"
+               / "sealed" / "struct" / "switch"
 
 Numeral        = (HexNumeral / DecNumeral) [NumSuffix] ; separators [CS-11]
 DecNumeral     = 1*DIGIT ["." *DIGIT] [DecExponent]
@@ -327,11 +327,9 @@ annotationarg  = [Name "="] exp
 ; `@nosuspend`, `@noalloc`, and `@noraise` annotate `do` blocks through
 ; annotatedstat above. Their regions erase after effect checking.
 
-; Declared modules are contextual [CS-5]. `local` is file-private and
-; `export` publishes from a declared module.
-stat           =/ modulestat
+; Every file is a module [CS-5]. `local` is file-private and `export`
+; publishes from it.
 stat           =/ exportstat
-modulestat     = %s"module" Name *("." Name)
 exportstat     = %s"export" (typedecl
                               / "function" Name funcbody
                               / %s"const" bindname "=" exp
@@ -378,7 +376,7 @@ inlinemethod   = "function" Name funcbody       ; implicit self receiver
 constructordecl = %s"constructor" funcbody      ; optional result is the construction policy [CS-20]
 matchesdecl    = %s"matches" exp "end"          ; interface runtime test [CS-20]
 
-; C declarations [CS-10]: "cdef" is contextual. Fields and parameters use
+; C declarations [CS-10]: "cdef" is reserved. Fields and parameters use
 ; the same one-explicit-type-per-name rule as everywhere else; "..." is a
 ; C vararg. A cdef declaration states no ownership of its own: a returned
 ; pointer is made an owner by the Nupp function that wraps the call.
@@ -580,12 +578,9 @@ packunion      = typepack 1*("|" typepack)
 ;   binding cannot be assigned or redeclared in the same or an inner scope,
 ;   including as a function parameter. A plain const binding's referenced table
 ;   contents remain mutable unless its fields are declared const.
-;   `module` introduces a declaration only at statement position when followed
-;   on its line by a dotted Name path. It is semantically restricted to the
-;   first declaration in a source file. `export` introduces a declaration when
-;   followed by an exportable declaration form. After a module declaration it
-;   also accepts `export = value`, which means what a final `return value` does. `module` remains an ordinary identifier elsewhere; `export` is
-;   reserved in a .nupp file [CS-27].
+;   `export` introduces a declaration when followed by an exportable
+;   declaration form. It is reserved in a .nupp file [CS-27]. A `module a.b`
+;   line and `export = value` were removed; both are reported with a fix.
 ;
 ; [CS-6] Contextual operators. "as" and "is" act as operators only in binary-
 ;   operator position (after a complete operand) AND only when they appear on
@@ -618,12 +613,8 @@ packunion      = typepack 1*("|" typepack)
 ;
 ; [CS-10] cdef. "from" is contextual too: it introduces the library clause
 ;   only directly after a cdef function signature and before a string, so
-;   "local from = 1" keeps its level-0 meaning.
-;   "cdef" introduces a C declaration only when followed by
-;   the contextual name "struct" plus a Name, or by the "function" keyword;
-;   in every other position it is an ordinary identifier ("local cdef = 5"
-;   keeps its level-0 meaning). A bare-name statement is invalid in level
-;   0, so the declaration forms collide with nothing.
+;   "local from = 1" keeps its level-0 meaning. "cdef" is reserved in a
+;   .nupp file [CS-27] and always introduces a C declaration.
 ;
 ; [CS-11] Numeric separators. After the initial digit of a Numeral, every
 ;   underscore is ignored before matching DecNumeral, HexNumeral, exponent,
