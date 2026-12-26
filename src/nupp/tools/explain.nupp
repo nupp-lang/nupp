@@ -160,12 +160,12 @@ local ENTRIES: {any} = {
     {
         code = "NUPP0002",
         summary = "The project manifest could not be used",
-        rule = "A `nupp.lua` that exists has to load and describe a project this "
+        rule = "A `package.nupp`, or a `nupp.lua`, that exists has to load and describe a project this "
         .. "compiler can build. One that raises, returns something other than a "
         .. "table, misspells a key, or asks for a combination the build cannot "
         .. "honour stops the command before any source is read, since answering "
         .. "without it would answer for a different project. A directory with no "
-        .. "`nupp.lua` at all is a supported configuration and reports nothing.",
+        .. "manifest at all is a supported configuration and reports nothing.",
         related = {"NUPP0001", "NUPP0003"},
         docs = "docs/reference/diagnostics.md#failures-outside-source",
     },
@@ -225,7 +225,7 @@ local ENTRIES: {any} = {
         code = "NUPP0007",
         summary = "A dependency names no usable project",
         rule = "A dependency with kind \"project\" names a directory relative to its manifest. "
-        .. "That directory must hold a usable `nupp.lua`. When the dependency manifest is present but invalid, "
+        .. "That directory must hold a usable `package.nupp` or `nupp.lua`. When the dependency manifest is present but invalid, "
         .. "the diagnostic also gives its validation error.",
         related = {"NUPP0002", "NUPP0008"},
         docs = "docs/reference/diagnostics.md#failures-outside-source",
@@ -429,7 +429,7 @@ local ENTRIES: {any} = {
         summary = "A module belongs to an undeclared project dependency",
         rule = "A project can import modules it owns and modules from its direct project dependencies. "
         .. "A project reached through another dependency must be declared directly before its modules can be imported. "
-        .. "Add it to the importing project's dependencies with a path relative to its nupp.lua.",
+        .. "Add it to the importing project's dependencies with a path relative to its manifest.",
         wrong = "-- The client declares schema, and schema declares model.\nlocal shape = require(\"model.shape\")\n",
         right = "-- Add model = {kind = \"project\", path = \"../model\"} to the client's dependencies.\nlocal shape = require(\"model.shape\")\n",
         related = {"NUPP0007", "NUPP0008", "NUPP2144"},
@@ -845,7 +845,7 @@ return use
         wrong = "export function ask(): nil\n    coroutine.yield(\"name\")\nend\n",
         right = "export function ask() yields(string) resumes(any): nil\n    coroutine.yield(\"name\")\nend\n",
         related = {"NUPP2010"},
-        docs = "docs/learn/runtime/concurrency/suspension.md",
+        docs = "docs/learn/runtime/concurrency/suspension.md#raw-coroutine-yields-keep-explicit-control",
     },
     {
         code = "NUPP2157",

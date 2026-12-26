@@ -20,6 +20,7 @@ const terminal = require("io.cli")
 local usageError = require("nupp.tools.cli.error").forCommand("task")
 local cliModule = require("io.cli")
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local report = require("nupp.tools.cli.report")
 
 local TASK_PROPERTIES: {
@@ -164,7 +165,7 @@ local function list(directory: string, name: string?, format: string?): integer
     if not info then
         if format == "json" then
             return report.failure(REPORT_SCHEMA, {
-                report.runDiagnostic(code or report.MANIFEST, tostring(err), nil, "nupp.lua")
+                report.runDiagnostic(code or report.MANIFEST, tostring(err), nil, packagemanifest.named(directory))
             })
         end
         io.stderr:write(tostring(err) .. "\n")
@@ -213,12 +214,12 @@ local function list(directory: string, name: string?, format: string?): integer
     return 0
 end
 
---- List, inspect, or run project tasks from nupp.lua.
+--- List, inspect, or run project tasks from the manifest.
 ---
 --- With `--list`, lists build targets plus configured actions, or inspects NAME.
---- Otherwise runs `tasks.<name>` from nupp.lua: builds `tasks.<name>.build` first when
---- it names one, then executes `tasks.<name>.argv` from `tasks.<name>.cwd`
---- (the project root by default) with every trailing argument appended.
+--- Otherwise runs `tasks.<name>` from the manifest: builds `tasks.<name>.build` first
+--- when it names one, then executes `tasks.<name>.argv` from `tasks.<name>.cwd` (the
+--- project root by default) with every trailing argument appended.
 ---
 --- Examples:
 ---

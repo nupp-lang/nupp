@@ -15,6 +15,7 @@ returns with is next door.
 ]]
 const arg2 = io.cli.args
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local incremental = require("nupp.compiler.project.incremental")
 
 local fs = require("nupp.compiler.fs")
@@ -304,7 +305,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     -- One graph per project, rather than one graph over every folder.
     --
-    -- A project is a `nupp.lua`: its own dependencies, lint levels, strictness and
+    -- A project is a manifest: its own dependencies, lint levels, strictness and
     -- target. Answering for a file out of the folder that was launched first meant a
     -- file was checked differently depending on which window opened it, which is the
     -- one thing a language server must not do. So each project gets its own
@@ -370,7 +371,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     end
 
     --- The project directory a path is read under: the deepest directory at or above
-    --- it holding a `nupp.lua`, no higher than the folder the client opened.
+    --- it holding a manifest, no higher than the folder the client opened.
     ---
     --- A folder the client opened is not always one project. A checkout can hold
     --- several -- a workspace of packages, a template beside the compiler that builds
@@ -401,7 +402,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             if at:sub(1, #bound + 1) ~= bound .. "/" then
                 break
             end
-            if fs.exists(fs.join(at, "nupp.lua")) then
+            if packagemanifest.located(at) ~= nil then
                 found = at
                 break
             end
@@ -721,7 +722,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         for _, change in ipairs(params.changes or {}) do
             local uri = type(change.uri) == "string" and change.uri or ""
             if uri:match("^[Ff][Ii][Ll][Ee]:") and not uri:find("/%.nupp/") then
-                if uri:match("/nupp%.lua$") then
+                if uri:match("/nupp%.lua$") or uri:match("/package%.nupp$") then
                     -- A manifest is where dependencies are named, so what was resolved
                     -- under the old one says nothing about the new one. Confirming a
                     -- checkout already at its pinned revision is a local read, so this
