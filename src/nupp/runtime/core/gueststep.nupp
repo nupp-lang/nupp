@@ -152,7 +152,8 @@ local function target(pc: voidptr, displacement: int64): voidptr
     )
 end
 
--- The header of a table value, or zero.
+-- The header of a table value, or zero. Admission cannot tell what a register
+-- holds, so a chunk may spread a value that is no pack: a guest error.
 local function tableHeader(value: uint64): uint64
     if value & values.TAG_MASK ~= values.TAG_OBJ then
         return 0ULL
@@ -2157,7 +2158,13 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             ops.fail(ctx, frame, pc, ops.INVALID)
             return native.fail()
         end
-        local pack = slots.readValue(frame, regs, packSlot) & values.PAYLOAD
+        local spread = slots.readValue(frame, regs, packSlot)
+        local pack = tableHeader(spread)
+        if pack == 0ULL then
+            guesterrors.fault(ctx, guestscope.FAULT_INDEX, spread, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
         local extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
         -- A spread past what a call stages stages its first values, and its
         -- callee's `...` takes the rest from the pack, which this frame roots
@@ -2351,7 +2358,13 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             ops.fail(ctx, frame, pc, ops.INVALID)
             return native.fail()
         end
-        local pack = slots.readValue(frame, regs, packSlot) & values.PAYLOAD
+        local spread = slots.readValue(frame, regs, packSlot)
+        local pack = tableHeader(spread)
+        if pack == 0ULL then
+            guesterrors.fault(ctx, guestscope.FAULT_INDEX, spread, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
         -- A caller taking every result as one pack gets them all, past sixteen,
         -- as does a coroutine's resumer.
         local kind = native.load64(frame, native.fieldOffset<frames.Frame>("resultKind"))
@@ -2536,7 +2549,13 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 ops.fail(ctx, frame, pc, ops.INVALID)
                 return native.fail()
             end
-            local pack = slots.readValue(frame, regs, packed - 1) & values.PAYLOAD
+            local spread = slots.readValue(frame, regs, packed - 1)
+            local pack = tableHeader(spread)
+            if pack == 0ULL then
+                guesterrors.fault(ctx, guestscope.FAULT_INDEX, spread, values.NIL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
             local extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
             if native.word(nargs) + extra > 63ULL then
                 ops.fail(ctx, frame, pc, ops.RESOURCE)
