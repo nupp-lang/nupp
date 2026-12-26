@@ -85,6 +85,11 @@ const RESULT_COUNT_SHIFT: uint64 = 32ULL
 const RESULT_COUNT: uint64 = 15ULL
 -- The bits of a count of results and the first one's class, 1 for one that is a value.
 const ONE_VALUE_MASK: uint64 = 63ULL
+-- Each result's class after the count, and the one of an integer.
+const RESULT_CLASSES_SHIFT: uint64 = 36ULL
+const CLASS_BITS: uint64 = 2ULL
+const CLASS_MASK: uint64 = 3ULL
+const INTEGER_RESULT: uint64 = 1ULL
 const RESULT_OBJECT_SHIFT: uint64 = 40ULL
 const RESULT_REFS_SHIFT: uint64 = 41ULL
 const RESULT_RAWS_SHIFT: uint64 = 46ULL
@@ -557,6 +562,22 @@ local function signatureOf(d: voidptr, owner: uint64): uint64
     return native.load64(d, native.index(code + FUNCTION_FIELD))
 end
 
+-- Whether a function of typed signature `signature` answers an integer. A call of one
+-- that doesn't writes no integer slot of its caller, and names no window for them.
+local function givesInteger(signature: uint64): boolean
+    local left = (signature >> RESULT_COUNT_SHIFT) & RESULT_COUNT
+    local classes = signature >> RESULT_CLASSES_SHIFT
+    while left ~= 0ULL do
+        if classes & CLASS_MASK == INTEGER_RESULT then
+            return true
+        end
+        classes = classes >> CLASS_BITS
+        left = left - 1ULL
+    end
+
+    return false
+end
+
 -- Whether value slot `slot` holds what a typed call passes for a parameter laid out as
 -- `layout`: an object of its size, wherever it is, or a plain value when that is 0.
 local function passes(w: voidptr, slot: uint64, layout: uint64): boolean
@@ -687,7 +708,7 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     then
         return false
     end
-    local reached: boolean
+    local reached = false
     if op == opcodes.TYPED_CALLT then
         reached = lends(w, d, at)
     else
@@ -698,7 +719,9 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     end
     definePlain(w, d, at, rule)
     if op == opcodes.TYPED_CALLT then
-        forgetStarts(w, b)
+        if givesInteger(signatureOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))) then
+            forgetStarts(w, b)
+        end
 
         return takeResult(w, d, at)
     end

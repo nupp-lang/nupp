@@ -145,6 +145,15 @@ function M.anObjectAnythingElseSeesKeepsItsTable(): nil
     test.eq(planned(compared, {[2] = counter("frame")}).count, 0, "compared")
     local kept = building(nil, {{"Move", 9, 5}})
     test.eq(planned(kept, {[2] = counter("frame")}).count, 0, "setmetatable's answer read")
+    for name, term in pairs({
+        ["called"] = {kind = "invoke", callee = 2, args = {1}, edges = {}},
+        ["setmetatable's answer called"] = {kind = "invoke", callee = 5, args = {1}, edges = {}},
+        ["the rest of a call's arguments"] = {kind = "invoke", callee = 1, args = {}, spread = 2, edges = {}},
+        ["the rest of a return's values"] = {kind = "return", spread = 2, edges = {}},
+        ["setmetatable's answer as the rest"] = {kind = "return", spread = 5, edges = {}}
+    }) do
+        test.eq(planned(building(term), {[2] = counter("frame")}).count, 0, name)
+    end
 end
 
 -- A call of a function that takes a Counter as argument 2 borrows it, and nothing else

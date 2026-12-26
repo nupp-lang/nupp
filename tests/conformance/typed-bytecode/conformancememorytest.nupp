@@ -11,10 +11,6 @@ local conformance = require("tests.helpers.conformance")
 
 local INTERPRETER = {pending = "core-interpreter"}
 
--- The main thread has no data stack yet, so a frame object made there panics
--- with "not enough memory".
-local MAIN_THREAD = {pending = "core-interpreter"}
-
 -- A record a callee borrows and never keeps: its identity is needed, its
 -- lifetime the frame's.
 local BORROWED = [[
@@ -123,20 +119,14 @@ conformance.case(
         conformance.lowersTo("NEW.FRAME", COUNTED, 55)
         conformance.lowersTo("STOREF.I64.FRAME", COUNTED, 55)
         conformance.lowersTo("LOADF.I64", COUNTED, 55)
-    end,
-    MAIN_THREAD
+    end
 )
 
-conformance.case(
-    "typed-bytecode#typed-opcodes",
-    "LOADF and STOREF.FRAME each word of a frame record",
-    function(): nil
-        for _, op in ipairs({"STOREF.F64.FRAME", "LOADF.F64", "STOREF.V.FRAME", "LOADF.V"}) do
-            conformance.lowersTo(op, BRANCHED, "e!62.5")
-        end
-    end,
-    MAIN_THREAD
-)
+conformance.case("typed-bytecode#typed-opcodes", "LOADF and STOREF.FRAME each word of a frame record", function(): nil
+    for _, op in ipairs({"STOREF.F64.FRAME", "LOADF.F64", "STOREF.V.FRAME", "LOADF.V"}) do
+        conformance.lowersTo(op, BRANCHED, "e!62.5")
+    end
+end)
 
 conformance.case(
     "placement-and-collector#storage-classes",

@@ -161,7 +161,8 @@ export function getidxV(
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
-    local subject, key = slots.readValue(frame, regs, fieldB(pc)), slots.readValue(frame, regs, fieldC(pc))
+    local subject = slots.readValue(frame, regs, fieldB(pc))
+    local key = slots.readValue(frame, regs, fieldC(pc))
     local value = guestindex.direct(ctx, pc, subject, key)
     if value == guestindex.MISSING then
         value = guestindex.read(ctx, frame, pc, subject, key, native.word(fieldA(pc)))
