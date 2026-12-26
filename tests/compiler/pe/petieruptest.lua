@@ -33,7 +33,7 @@ local writer = require("nupp.core.guestartifact")
 local transport = require("nupp.core.transportbundle")
 local service = require("nupp.compiler.vm.nativeservice")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
-local selector = require("nupp.compiler.s0.select")
+local selector = require("nupp.compiler.backend.arm64.select")
 local handlers = require("nupp.compiler.pe.handlers")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
@@ -50,7 +50,7 @@ end
 
 function M.theGuestPrefixUsesTheMeasuredCallExtent()
     local link = require("nupp.core.link")
-    local arm = require("nupp.compiler.s0.arm64")
+    local arm = require("nupp.compiler.backend.arm64.encode")
     local root = {
         frameBytes = 16,
         words = {0},

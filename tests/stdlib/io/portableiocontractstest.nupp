@@ -26,11 +26,13 @@ function tests.aNanOfAnyPayloadReadsAsANumber(): nil
             buffer:writestring(0, "\1\0\0\0\0\0" .. string.char(payload, sign))
             local wide: any = buffer:readf64(0)
             assert2(type(wide) == "number" and wide ~= wide)
+            assert2(type(math.floor(wide)) == "number")
         end
         for payload = 129, 255 do
             buffer:writestring(0, "\0\0" .. string.char(payload, sign))
             local narrow: any = buffer:readf32(0)
             assert2(type(narrow) == "number" and narrow ~= narrow)
+            assert2(type(math.floor(narrow)) == "number")
         end
     end
 end

@@ -132,6 +132,10 @@ export const BOOLEAN: uint64 = 13ULL
 -- The object tag with a null address cannot be a stored guest value.
 export const READ_ERROR: uint64 = 0x7ffd000000000000ULL
 
+-- An infinity's bits without their sign, shifted out at the top: a NaN's are
+-- above them.
+const INFINITY_BITS: uint64 = 0xffe0000000000000ULL
+
 -- A block kind is BLOCK plus a width below BLOCK: an element of that many
 -- bytes, read as a view of them and written by copying them, as a struct in
 -- C layout is. A struct's instance is one, and an array of structs holds
@@ -754,9 +758,10 @@ export function loadelement(h: heap.Heap*, kind: uint64, base: uint64, index: ui
         end
         local b = native.load64(at, offset)
         if kind == FLOAT64 then
-            -- Any bytes can be here, and a quiet NaN's payload would be read
-            -- as a value's tag.
-            if b & values.QNAN == values.QNAN then
+            -- Any bytes can be here. A quiet NaN's payload would be read as a
+            -- value's tag, and so would a signaling one's once arithmetic
+            -- quiets it.
+            if b << 1ULL > INFINITY_BITS then
                 return values.QNAN
             end
 

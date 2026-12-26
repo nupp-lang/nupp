@@ -246,19 +246,10 @@ end
 -- Places `emitted` at `at` and stores its words into the `size` bytes of
 -- pages mapped there.
 local function fill(emitted: any, at: integer, size: number, symbols: {[string]: integer}): nil
-    if emitted.bytes ~= nil then
-        local placed = graphstage.placeX64(emitted, at, symbols)
-        assert(#placed <= size, "tierup: the code outgrew its pages")
-        for i = 1, #placed, 4 do
-            local word = wordAt(placed, i)
-            assert(nupp_core_code(STORE32, at + i - 1, word) == 1, "tierup: the bridge refused a store")
-        end
-    else
-        local words = graphstage.place(emitted, at, symbols)
-        assert(#words * 4 <= size, "tierup: the code outgrew its pages")
-        for i, word in ipairs(words) do
-            assert(nupp_core_code(STORE32, at + (i - 1) * 4, word) == 1, "tierup: the bridge refused a store")
-        end
+    local words = graphstage.place(emitted, at, symbols)
+    assert(#words * 4 <= size, "tierup: the code outgrew its pages")
+    for i, word in ipairs(words) do
+        assert(nupp_core_code(STORE32, at + (i - 1) * 4, word) == 1, "tierup: the bridge refused a store")
     end
 end
 
