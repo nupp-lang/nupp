@@ -1,0 +1,715 @@
+--[[
+Writes a compile-time body as the source of a chunk.
+
+A `comptime` block, or the body of an `@comptime` function, was checked where
+it stands. This writes it again for the chunk compiler with its types left out
+and everything it can reach made explicit, so the chunk runs as any program's
+code does and still answers to the compile-time rules:
+
+- a name the body does not declare is read from the environment the evaluation
+  passes in, and nothing else is in scope;
+- a call, a method call, a concatenation and an interpolation go through the
+  host, which holds the limits and knows an opaque value from an ordinary one;
+- a loop charges the budget at the top of each iteration, and a call when it is
+  made, so the count is the same on every machine;
+- a construct that comptime refuses becomes the refusal, raised only if it is
+  reached.
+
+A line of the chunk is a line of the body, so an error the chunk raises is
+sited where the body wrote it.
+]]
+module nupp.compiler.comptime.render
+
+local cst = require("nupp.compiler.syntax.cst")
+
+local isToken = cst.isToken
+
+--- The names a chunk reads its environment, its host and its nodes by, from
+--- the values it is started with.
+export const ENVIRONMENT: string = "__env"
+
+export const HOST: string = "__host"
+export const NODES: string = "__nodes"
+
+--- A body as chunk source.
+export type Rendered = {
+    text: string,
+
+    --- The nodes the source names by position, which the host is given.
+    nodes: {any},
+
+    --- The line of the body's file the chunk's first line is.
+    line: integer
+}
+
+local EXPRESSION_REFUSALS: {
+    [string]: string
+} = {
+    funcExpr = "defining a function inside a comptime block",
+    shortfn = "defining a function inside a comptime block",
+    isExpr = "an `is` test",
+    vararg = "varargs",
+    comptimeExpr = "a nested comptime block",
+    errorExpr = "a construct that did not parse",
+}
+
+local STATEMENT_REFUSALS: {
+    [string]: string
+} = {
+    localFuncStmt = "declaring a function inside a comptime block",
+    funcStmt = "declaring a function inside a comptime block",
+    gotoStmt = "goto",
+    labelStmt = "goto",
+    continueStmt = "continue",
+}
+
+-- The compile-time functions whose first argument is a type, by the last part
+-- of their name. The host tells one from another function of the same name.
+const TAKES_TYPE: {[string]: boolean} = {reflect = true, sizeof = true, alignof = true, offsetof = true, helper = true}
+
+type Scope = {
+    parent: Scope?,
+    names: {[string]: boolean}
+}
+
+--- Writes `body`, with `params` declared in it, as a chunk that returns the
+--- function.
+---
+--- @param params the parameter nodes of a function's body, none for a block's
+--- @param body the statements' block
+--- @param at the token the body is sited from
+export function render(params: {any}, body: any, at: any): Rendered
+    local out: {string} = {}
+    local nodes: {any} = {}
+    local first: integer = at and at.line or 1
+    local line: integer = first
+    local scope: Scope = {parent = nil, names = {}}
+    local expression: function(any): nil
+    local nested: function(any, {any}?): nil
+    local block: function(any): nil
+
+    local function write(text: string): nil
+        out[#out + 1] = text
+    end
+
+    -- Writes `token`'s text on the line its file has it on.
+    local function sync(token: any): nil
+        if token ~= nil and token.line ~= nil and token.line > line then
+            write(("\n"):rep(token.line - line))
+            line = token.line
+        end
+    end
+
+    local function literal(token: any): nil
+        sync(token)
+        write(token.text)
+        local _, breaks = token.text:gsub("\n", "\n")
+        line = line + breaks
+    end
+
+    local function siteOf(node: any): string
+        nodes[#nodes + 1] = node
+
+        return ("%s[%d]"):format(NODES, #nodes)
+    end
+
+    local function refuse(node: any, what: string): nil
+        sync(cst.firstToken(node))
+        write(("%s.refuse(%s, %q)"):format(HOST, siteOf(node), what))
+    end
+
+    local function open(): nil
+        scope = {parent = scope, names = {}}
+    end
+
+    local function close(): nil
+        scope = assert(scope.parent)
+    end
+
+    local function declare(token: any): nil
+        if token ~= nil then
+            scope.names[token.text] = true
+        end
+    end
+
+    local function declared(name: string): boolean
+        local current: Scope? = scope
+        while current ~= nil do
+            if current.names[name] then
+                return true
+            end
+            current = current.parent
+        end
+
+        return false
+    end
+
+    local function list(nodes: {any}?): nil
+        for index, node in ipairs(nodes or {}) do
+            if index > 1 then
+                write(", ")
+            end
+            expression(node)
+        end
+    end
+
+    local function argumentNodes(args: any): {any}
+        if args == nil then
+            return {}
+        elseif args.table then
+            return {args.table}
+        end
+        local found: {any} = {}
+        for index, node in ipairs(args.exprs or {}) do
+            found[index] = index == 1 and args.ordinaryTypeArg or node
+        end
+
+        return found
+    end
+
+    -- The arguments of a call, each after a comma.
+    local function arguments(args: any): nil
+        if args ~= nil and args.str then
+            write(", ")
+            literal(args.str)
+            return
+        end
+        for _, node in ipairs(argumentNodes(args)) do
+            write(", ")
+            expression(node)
+        end
+    end
+
+    local function call(node: any): nil
+        local callee = node.obj
+        local last = callee and (callee.kind == "dotIndex" and callee.name or callee.kind == "name" and callee.token)
+        if last ~= nil and TAKES_TYPE[last.text] then
+            local given = argumentNodes(node.args)
+            sync(cst.firstToken(node))
+            write(("%s.typed(%s, "):format(HOST, siteOf(node)))
+            expression(callee)
+            write(", function() return ")
+            list(given)
+            write(" end, function() return ")
+            if given[2] ~= nil then
+                expression(given[2])
+            else
+                write("nil")
+            end
+            write(" end)")
+            return
+        end
+        sync(cst.firstToken(node))
+        write(("%s.call(%s, "):format(HOST, siteOf(node)))
+        expression(callee)
+        arguments(node.args)
+        write(")")
+    end
+
+    -- A call that answers nil for a nil receiver, whose arguments then never
+    -- run.
+    local function safeCall(node: any, method: boolean): nil
+        sync(cst.firstToken(node))
+        write("do local __held = ")
+        expression(node.obj)
+        write(" if __held == nil then yield nil end yield ")
+        write(("%s.%s(%s, __held"):format(HOST, method and "method" or "call", siteOf(node)))
+        if method then
+            write((", %q"):format(node.name and node.name.text or ""))
+        end
+        arguments(node.args)
+        write(") end")
+    end
+
+    local function methodCall(node: any): nil
+        if node.safeObj then
+            safeCall(node, true)
+            return
+        elseif node.safeMethod then
+            refuse(node, "a safe method call")
+            return
+        end
+        sync(cst.firstToken(node))
+        write(("%s.method(%s, "):format(HOST, siteOf(node)))
+        expression(node.obj)
+        write((", %q"):format(node.name and node.name.text or ""))
+        arguments(node.args)
+        write(")")
+    end
+
+    local function concatenation(node: any, left: any, right: any): nil
+        write(("%s.concat(%s, "):format(HOST, siteOf(node)))
+        expression(left)
+        write(", ")
+        expression(right)
+        write(")")
+    end
+
+    -- An operand whose truth decides what else runs, which an opaque value's
+    -- may not.
+    local function observed(node: any, operand: any, what: string): nil
+        write(("%s.observed(%s, "):format(HOST, siteOf(node)))
+        expression(operand)
+        write((", %q)"):format(what))
+    end
+
+    local function binary(node: any): nil
+        local op = node.op and node.op.kind
+        write("(")
+        if op == ".." then
+            concatenation(node, node.lhs, node.rhs)
+        else
+            if op == "and" or op == "or" then
+                observed(node, node.lhs, "logical operators")
+            elseif op == "??" then
+                observed(node, node.lhs, "nil coalescing")
+            else
+                expression(node.lhs)
+            end
+            write(" ")
+            literal(node.op)
+            write(" ")
+            expression(node.rhs)
+        end
+        write(")")
+    end
+
+    local function switchForm(node: any): nil
+        write("switch ")
+        expression(node.selector)
+        write(" do ")
+        for _, arm in ipairs(node.cases or {}) do
+            if arm.patternKind ~= "static" then
+                write("else -> ")
+                refuse(arm, "a switch type case at comptime")
+                write(" end")
+                return
+            end
+            write("case ")
+            list(arm.values)
+            write(" -> ")
+            if arm.body then
+                refuse(arm, "a block switch arm at comptime")
+            else
+                expression(arm.expr)
+            end
+            write(" ")
+        end
+        write("else -> ")
+        local otherwise = node.elseCase
+        if otherwise == nil then
+            write(("%s.unmatched(%s)"):format(HOST, siteOf(node)))
+        elseif otherwise.body then
+            refuse(otherwise, "a block switch arm at comptime")
+        else
+            expression(otherwise.expr)
+        end
+        write(" end")
+    end
+
+    local function interpolation(node: any): nil
+        write(("%s.sized(%s, "):format(HOST, siteOf(node)))
+        for _, child in ipairs(node) do
+            if isToken(child) then
+                literal(child)
+            else
+                write(ENVIRONMENT .. ".tostring(")
+                expression(child)
+                write(")")
+            end
+        end
+        write(")")
+    end
+
+    local function tableForm(node: any): nil
+        write("{")
+        for _, field in ipairs(node.fields or {}) do
+            sync(cst.firstToken(field))
+            if field.kind == "fieldNamed" then
+                write(field.name and field.name.text or "")
+                write(" = ")
+            elseif field.kind ~= "fieldItem" then
+                write(("[%s.key(%s, "):format(HOST, siteOf(field)))
+                expression(field.key)
+                write(")] = ")
+            end
+            expression(field.value)
+            write(", ")
+        end
+        write("}")
+    end
+
+    local function number(node: any): nil
+        local text = node.token and node.token.text or "0"
+        local lower = text:lower()
+        if lower:find("ll", 1, true) or lower:sub(-1) == "i" then
+            refuse(node, "a boxed integer literal")
+        else
+            literal(node.token)
+        end
+    end
+
+    local function orExit(node: any): nil
+        if node.exitKind == "continue" then
+            refuse(node, "continue")
+        elseif node.orExitProtected or (node.orExitWidth or 1) > 1 then
+            refuse(node, "an early exit with more than one value")
+        else
+            write("(")
+            expression(node.operand)
+            write(" or " .. node.exitKind .. ")")
+        end
+    end
+
+    expression = function(node: any): nil
+        if node == nil or isToken(node) then
+            write("nil")
+            return
+        end
+        sync(cst.firstToken(node))
+        local kind: string = node.kind
+        local _ = switch kind do
+            case "number" -> do
+                number(node)
+            end
+            case "string" -> do
+                literal(node.token)
+            end
+            case "nilExpr" -> do
+                write("nil")
+            end
+            case "trueExpr" -> do
+                write("true")
+            end
+            case "falseExpr" -> do
+                write("false")
+            end
+            case "paren", "castExpr" -> do
+                write("(")
+                expression(node.expr)
+                write(")")
+            end
+            case "name" -> do
+                local name = node.token and node.token.text or ""
+                write(declared(name) and name or ENVIRONMENT .. "." .. name)
+            end
+            case "unop" -> do
+                write("(")
+                literal(node.op)
+                write(" ")
+                expression(node.operand)
+                write(")")
+            end
+            case "binop" -> do
+                binary(node)
+            end
+            case "ternary" -> do
+                write("(")
+                expression(node.cond)
+                write(" ? ")
+                expression(node.ifTrue)
+                write(" : ")
+                expression(node.ifFalse)
+                write(")")
+            end
+            case "orExitExpr" -> do
+                orExit(node)
+            end
+            case "doExpr" -> do
+                write("do ")
+                nested(node.body)
+                write(" end")
+            end
+            case "switchExpr" -> do
+                switchForm(node)
+            end
+            case "tableExpr" -> do
+                tableForm(node)
+            end
+            case "istring" -> do
+                interpolation(node)
+            end
+            case "dotIndex", "safeIndex" -> do
+                expression(node.obj)
+                write(kind == "safeIndex" and "?." or ".")
+                literal(node.name)
+            end
+            case "bracketIndex", "safeBracket" -> do
+                expression(node.obj)
+                write(kind == "safeBracket" and "?.[" or "[")
+                expression(node.expr)
+                write("]")
+            end
+            case "call" -> do
+                if node.construction then
+                    refuse(node, "a construction")
+                else
+                    call(node)
+                end
+            end
+            case "safeCall" -> do
+                safeCall(node, false)
+            end
+            case "methodCall" -> do
+                methodCall(node)
+            end
+            else -> do
+                refuse(node, EXPRESSION_REFUSALS[kind] or ("a %s expression"):format(kind))
+            end
+        end
+    end
+
+    local function charge(node: any): nil
+        write(("%s.step(%s) "):format(HOST, siteOf(node)))
+    end
+
+    nested = function(node: any, names: {any}?): nil
+        open()
+        for _, name in ipairs(names or {}) do
+            declare(name)
+        end
+        block(node)
+        close()
+    end
+
+    local function localForm(stat: any): nil
+        if stat.pattern then
+            for _, entry in ipairs(stat.pattern) do
+                if entry.typeOnly then
+                    refuse(entry, "a type selection in a binding pattern")
+                    return
+                end
+            end
+            write("local {")
+            for _, entry in ipairs(stat.pattern) do
+                write(entry.sourceName.text .. (entry.alias and " as " .. entry.alias.text or "") .. ", ")
+            end
+            write(("} = %s.bindable(%s, "):format(HOST, siteOf(stat.patternSource or stat)))
+            expression(stat.patternSource)
+            write(")")
+            for _, entry in ipairs(stat.pattern) do
+                declare(entry.alias or entry.sourceName)
+            end
+            return
+        end
+        write("local ")
+        for index, name in ipairs(stat.names or {}) do
+            write((index > 1 and ", " or "") .. name.text)
+        end
+        if stat.exprs and #stat.exprs > 0 then
+            write(" = ")
+            list(stat.exprs)
+        end
+        for _, name in ipairs(stat.names or {}) do
+            declare(name)
+        end
+    end
+
+    -- Whether `target` may be written; writes why not where it may not.
+    local function writable(target: any): boolean
+        if target.kind == "name" then
+            local name = target.token and target.token.text or ""
+            if not declared(name) then
+                write(("%s.undeclared(%s, %q)"):format(HOST, siteOf(target), name))
+                return false
+            end
+        elseif target.kind ~= "dotIndex" and target.kind ~= "bracketIndex" then
+            refuse(target, ("assigning to a %s"):format(tostring(target.kind)))
+            return false
+        end
+
+        return true
+    end
+
+    local function compound(stat: any): nil
+        local target = stat.target
+        if not writable(target) then
+            return
+        end
+        if stat.op == nil or stat.op.kind ~= "..=" then
+            expression(target)
+            write(" ")
+            literal(stat.op)
+            write(" ")
+            expression(stat.value)
+        elseif target.kind == "name" then
+            expression(target)
+            write(" = ")
+            concatenation(stat, target, stat.value)
+        else
+            write("do local __into, __key = ")
+            expression(target.obj)
+            write(", ")
+            if target.kind == "dotIndex" then
+                write(("%q"):format(target.name.text))
+            else
+                expression(target.expr)
+            end
+            write((" __into[__key] = %s.concat(%s, __into[__key], "):format(HOST, siteOf(stat)))
+            expression(stat.value)
+            write(") end")
+        end
+    end
+
+    local function assignment(stat: any): nil
+        for _, target in ipairs(stat.targets or {}) do
+            if not isToken(target) and not writable(target) then
+                return
+            end
+        end
+        list(stat.targets)
+        write(" = ")
+        list(stat.exprs)
+    end
+
+    local function numericLoop(stat: any): nil
+        write("for " .. stat.var.text .. " = ")
+        expression(stat.start)
+        write(", ")
+        expression(stat.stop)
+        if stat.step then
+            write(", ")
+            expression(stat.step)
+        end
+        write(" do ")
+        charge(stat)
+        nested(stat.body, {stat.var})
+        write(" end")
+    end
+
+    local function genericLoop(stat: any): nil
+        write("for ")
+        for index, name in ipairs(stat.names or {}) do
+            write((index > 1 and ", " or "") .. name.text)
+        end
+        write((" in %s.iterated(%s, "):format(HOST, siteOf(stat)))
+        list(stat.exprs)
+        write(") do ")
+        charge(stat)
+        nested(stat.body, stat.names)
+        write(" end")
+    end
+
+    local function conditional(stat: any): nil
+        for index, clause in ipairs(stat.clauses or {}) do
+            sync(cst.firstToken(clause))
+            write(index == 1 and "if " or " elseif ")
+            expression(clause.cond)
+            write(" then ")
+            nested(clause.body)
+        end
+        if stat.elseClause then
+            write(" else ")
+            nested(stat.elseClause.body)
+        end
+        write(" end")
+    end
+
+    local function statement(stat: any): nil
+        sync(cst.firstToken(stat))
+        local kind: string = stat.kind
+        local _ = switch kind do
+            case "localStmt" -> do
+                localForm(stat)
+            end
+            case "assignStmt" -> do
+                assignment(stat)
+            end
+            case "compoundAssign" -> do
+                compound(stat)
+            end
+            case "yieldStmt" -> do
+                -- `yield (` would read as a call.
+                write("local __value = ")
+                expression(stat.value)
+                write(" yield __value")
+            end
+            case "returnStmt" -> do
+                local exprs = stat.exprs or {}
+                if #exprs > 1 then
+                    write(("%s.several(%s)"):format(HOST, siteOf(stat)))
+                else
+                    write("return (")
+                    expression(exprs[1])
+                    write(")")
+                end
+            end
+            case "breakStmt" -> do
+                write("break")
+            end
+            case "callStmt" -> do
+                -- An expression that is no call by itself, as a safe call is
+                -- written, is still a statement here.
+                write("do local _ = ")
+                expression(stat.expr)
+                write(" end")
+            end
+            case "doStmt" -> do
+                write("do ")
+                nested(stat.body)
+                write(" end")
+            end
+            case "ifStmt" -> do
+                conditional(stat)
+            end
+            case "whileStmt" -> do
+                write("while ")
+                expression(stat.cond)
+                write(" do ")
+                charge(stat)
+                nested(stat.body)
+                write(" end")
+            end
+            case "repeatStmt" -> do
+                write("repeat ")
+                charge(stat)
+                open()
+                block(stat.body)
+                write(" until ")
+                expression(stat.cond)
+                close()
+            end
+            case "fornumStmt" -> do
+                numericLoop(stat)
+            end
+            case "forinStmt" -> do
+                genericLoop(stat)
+            end
+            case "emptyStmt" -> do
+            end
+            case "pragmaStmt" -> do
+                if stat.stat and not isToken(stat.stat) then
+                    statement(stat.stat)
+                end
+            end
+            else -> do
+                refuse(stat, STATEMENT_REFUSALS[kind] or ("a %s statement"):format(kind))
+            end
+        end
+    end
+
+    block = function(node: any): nil
+        for _, stat in ipairs(node and node.stats or {}) do
+            if not isToken(stat) then
+                statement(stat)
+                write("; ")
+            end
+        end
+    end
+
+    write(("local %s, %s, %s = ... return function("):format(ENVIRONMENT, HOST, NODES))
+    for index, param in ipairs(params) do
+        write(index > 1 and ", " or "")
+        if param.vararg then
+            write("...")
+        else
+            write(param.name.text)
+            declare(param.name)
+        end
+    end
+    write(") ")
+    nested(body)
+    write(" end")
+
+    return {text = table.concat(out), nodes = nodes, line = first}
+end

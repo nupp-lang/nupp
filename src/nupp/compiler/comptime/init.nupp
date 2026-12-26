@@ -858,8 +858,8 @@ export function evaluate(
     state.reflections = reflections or {}
     state.layouts = layouts or {}
     local env, libraries = buildEnvironment(state)
-    state.env, state.libraries = env, libraries
     installComptimeFunctions(state, env, helpers)
+    execute.enclose(state, env, libraries)
     local ok, err = pcall(execute.block, state, block)
     if not ok then
         if execute.isFailure(err) then
@@ -960,7 +960,7 @@ local function prepareSealedCall(
     end
     local state = execute.start()
     local env, libraries = buildEnvironment(state)
-    state.env, state.libraries = env, libraries
+    execute.enclose(state, env, libraries)
     local available = {}
     for helperName, supplied in pairs(helpers or {}) do
         available[helperName] = supplied

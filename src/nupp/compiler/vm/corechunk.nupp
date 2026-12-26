@@ -792,6 +792,18 @@ export function compile(text: string, display: string, source: string?, sandboxe
     return compiled(describe, text, display, source)
 end
 
+--- Compile `text`, as `compile` does, for a compiler that may be checking or
+--- compiling a chunk already: a `comptime` body runs while the source around
+--- it is checked, and what the outer compile has recorded stays its own.
+export function compileWithin(text: string, display: string): (string?, string?)
+    local heldCheck, heldText, heldRecording, heldFactory = lastCheck, compilingText, recording, factoryRead
+    recording = false
+    local bytes, problem = compile(text, display)
+    lastCheck, compilingText, recording, factoryRead = heldCheck, heldText, heldRecording, heldFactory
+
+    return bytes, problem
+end
+
 --- Compile Nupp module source `text` to a binary chunk whose start makes an
 --- instance of the module (describeModule): `display` names it in errors and
 --- `source` is its Lua source, "@" and `display` without it. Answers the
