@@ -24,7 +24,7 @@ const {type Value} = require("nupp.compiler.project.store")
 local envMod = require("nupp.compiler.project.env")
 local requires = require("nupp.tools.build.requires")
 local incremental = require("nupp.compiler.project.incremental")
-local diagnosticMod = require("nupp.compiler.diagnostics")
+local diagnosticsMod = require("nupp.compiler.diagnostics")
 local lexer = require("nupp.compiler.syntax.lexer")
 local lints = require("nupp.compiler.lints")
 local fs = require("nupp.compiler.fs")
@@ -45,7 +45,7 @@ local stable = require("nupp.compiler.stable")
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local hashFile, jsonArray = fingerprint.hashFile, cache.jsonArray
 local sources = require("nupp.tools.build.sources")
-local isFatal, printErrors = diagnosticMod.isFatal, diagnosticMod.report
+local isFatal, printErrors = diagnosticsMod.isFatal, diagnosticsMod.report
 
 -- What a module's readers depend on. Asked here by the build's module records
 -- and the hot session, and by the incremental query graph, which cannot
