@@ -88,7 +88,9 @@ each("K Nil Not NewCell GetCell SetCell GetUpval NewTable MathFloor Require", ru
 each("DataNew DataPut DataGet Ret JmpIf JmpIfNot", rule("plain"))
 each("BOX.I BOX.F UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64 RET.V YIELD.V AWAIT.V", rule("plain"))
 each("LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", rule("plain"))
+each("GETCELL.V SETCELL.V GETUPVAL.V KV KSTR JT.V JF.V NOT.V ISNIL.V", rule("plain"))
 each("Add Sub Mul Mod Lt Le Eq GetIdx SetIdx Len Destroy", rule("staged"))
+each("GETKEY.V SETKEY.V GETIDX.V SETIDX.V EQ.V", rule("staged"))
 each("CallK CallV PCall RetN RetV XPHandle", rule("window", 1))
 each("NewClosure LibCall", rule("window", 2))
 -- `RET.V` and `CALLT` answer an object where the function's typed signature says

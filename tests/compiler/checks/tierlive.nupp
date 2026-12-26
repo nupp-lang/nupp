@@ -162,11 +162,10 @@ end
 
 local structs: {[string]: {[string]: integer}} = {}
 
--- The bytes of each type a struct's field may have.
 const FIELD_BYTES: {[string]: integer} = {uint8 = 1, uint16 = 2, uint32 = 4, uint64 = WORD}
 
 -- The byte of `field_` in struct `name` of the runtime module `moduleName`, read
--- from its source: each field is aligned to its size, as C lays it out.
+-- from its source.
 local function offsetOf(moduleName: string, name: string, field_: string): integer
     local key = moduleName .. "." .. name
     local offsets = structs[key]
@@ -651,11 +650,6 @@ export function install(live: Live, made: Function): integer
     end
 
     return #bytes
-end
-
---- The address of the instruction compiled code last left for.
-export function lastLeft(live: Live): integer
-    return peek(live.exits)
 end
 
 --- Gives every marked instruction its opcode back.

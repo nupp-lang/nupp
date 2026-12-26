@@ -103,6 +103,11 @@ export function origin(t: any): any
 end
 
 local laid: any = metatable.weak("k")
+-- A boolean read and written as one, by the calls a pointer's elements are.
+const BOOLEAN_KIND = 13
+-- The bytes of a scalar element, by its kind.
+const WIDTHS: {integer} = {1, 1, 2, 2, 4, 4, 8, 8, 4, 8}
+const INTEGER_BYTES = 8
 
 -- The key that names struct declaration `declared` when the program runs,
 -- which its type id is given by (gueststorage.structid): the checker's
@@ -305,6 +310,58 @@ local function pointee(t: any): any
     return nil
 end
 
+-- The types whose size is not known where a generic body is lowered.
+const UNSIZED: {[string]: boolean} = {any = true, typevar = true, constrained = true, projection = true, neutral = true}
+
+-- How `t`, what a pointer points at, is reached as an element: a scalar's
+-- `kind`, or the `block` a struct or a fixed array is, of `count` elements of
+-- `kind` in `size` bytes. Kind 0 is a type parameter's, which only the
+-- storage a pointer may be knows.
+local function target(t: any): any
+    local subject = need(bare(t), "a pointer has no element type")
+    local declared = origin(subject)
+    if declared then
+        local size = layout(declared).size
+        return {block = true, nested = declared, kind = blockKind(size), size = size, count = size == 0 and 0 or 1}
+    elseif subject.tag == "carray" and subject.count ~= nil then
+        local inner = target(subject.elem)
+        refuseUnless(not inner.block or inner.nested, "a pointer to an array of arrays is not lowered")
+        refuseUnless(inner.kind ~= 0, "a pointer to an array of a type parameter is not lowered")
+
+        return {
+            block = true,
+            kind = inner.kind,
+            size = inner.size * subject.count,
+            count = inner.size == 0 and 0 or subject.count
+        }
+    elseif UNSIZED[subject.tag] then
+        return {kind = 0, size = 0}
+    elseif subject.tag == "boolean" then
+        return {kind = BOOLEAN_KIND, size = 1}
+    elseif pointer(subject) then
+        return {
+            kind = POINTER_KIND,
+            size = INTEGER_BYTES,
+            pointer = true,
+            nullablePointer = subject.tag == "union" and subject.hasNil
+        }
+    end
+    local kind = refuseUnless(
+        scalarKind(subject, INTEGER_BYTES),
+        "a pointer to this type is not lowered: " .. tostring(subject.tag)
+    )
+
+    return {kind = kind, size = WIDTHS[kind]}
+end
+
+-- How the elements of pointer type `t`, nullable or not, are reached, or nil
+-- for another type.
+export function pointed(t: any): any
+    local subject = bare(present(t, true))
+
+    return subject and subject.tag == "ptr" and target(subject.elem) or nil
+end
+
 -- The field the access `node` reaches when its receiver is a struct, or a
 -- pointer to one, whose field is read and written at its address.
 export function access(node: any): any
@@ -320,11 +377,11 @@ export function access(node: any): any
         return nil
     end
     local reached = member(declared, node.name.text)
-    refuseUnless(
-        not (reached.nested or reached.vector or reached.element),
-        "a nested struct, vector or array field through a pointer is not lowered"
-    )
-    local through: any = {addressed = true}
+    local through: any = {}
+    -- A field that is a view is one of the struct's storage.
+    if reached.nested or reached.vector or reached.element then
+        through.container = blockKind(layout(declared).size)
+    end
     for key, value in pairs(reached) do
         through[key] = value
     end
@@ -395,9 +452,124 @@ export function vectorSites(node: any): {[string]: integer}?
     return needed and found or nil
 end
 
+-- Storage over the `count` elements of `kind` that `object`, a pointer,
+-- points at.
+local function pointedBlock(ctx: any, node: any, object: integer, kind: integer, count: integer): integer
+    local k = integerConstant(ctx, node, kind)
+    local n = integerConstant(ctx, node, count)
+
+    return ctx.emit(node, "LibCall", {corelibrary.id("POINTER_BLOCK"), object, k, n}, "tagged") as integer
+end
+
+-- The pointer to element `index` of `spec` elements from pointer `object`.
+local function pointedAt(ctx: any, node: any, spec: any, object: integer, index: integer): integer
+    local kind = integerConstant(ctx, node, spec.block and BLOCK + (spec.size as integer) or spec.kind)
+
+    return ctx.emit(node, "LibCall", {corelibrary.id("POINTER_AT"), object, kind, index}, "tagged") as integer
+end
+
+-- A pointer loaded as an address, or nil for a null one.
+local function nullable(ctx: any, node: any, value: integer): integer
+    local zero = integerConstant(ctx, node, 0)
+    local absent = ctx.emit(node, "Eq", {value, zero}, "tagged")
+    local none = ctx.emit(node, "Nil", {}, "tagged")
+
+    return ctx.select(node, absent, none, value)
+end
+
+-- The struct or array element `index` of pointer `object`, as storage over
+-- its bytes: a reference to it, as an element of a C array is.
+local function pointedElement(ctx: any, node: any, spec: any, object: integer, index: integer): integer
+    local at = spec.size == 0 and object or pointedAt(ctx, node, spec, object, index)
+
+    return pointedBlock(ctx, node, at, spec.kind, spec.count)
+end
+
+-- `pointer[index]`, whose elements are `spec` (`pointed`). `place` asks for
+-- the pointer to a struct element, which a field of it is read and written
+-- through with no storage made.
+export function readPointed(ctx: any, node: any, spec: any, object: integer, index: integer, place: boolean): integer
+    if spec.kind == 0 then
+        -- Storage knows what it holds; an address does not, and is refused.
+        local at = pointedAt(ctx, node, spec, object, index)
+        return ctx.emit(node, "GetIdx", {at, integerConstant(ctx, node, 0)}, "tagged") as integer
+    elseif place then
+        return pointedAt(ctx, node, spec, object, index)
+    elseif spec.block then
+        local value = pointedElement(ctx, node, spec, object, index)
+        return spec.nested and typed(ctx, node, spec.nested, value) or value
+    end
+    local kind = integerConstant(ctx, node, spec.kind)
+    local value = ctx.emit(node, "LibCall", {corelibrary.id("POINTER_LOAD"), object, kind, index}, "tagged") as integer
+
+    return spec.nullablePointer and nullable(ctx, node, value) or value
+end
+
+-- `pointer[index] = value`: a scalar converted as C converts it, or a struct
+-- or array copied over the element's bytes.
+export function writePointed(ctx: any, node: any, spec: any, object: integer, index: integer, value: integer): nil
+    if spec.kind == 0 then
+        local held = ctx.hold(value)
+        local at = pointedAt(ctx, node, spec, object, index)
+        ctx.emit(node, "SetIdx", {at, integerConstant(ctx, node, 0), ctx.readHeld(held)}, nil)
+        ctx.release(held)
+    elseif spec.block then
+        local held = ctx.hold(value)
+        local slot = pointedElement(ctx, node, spec, object, index)
+        local size = integerConstant(ctx, node, spec.size)
+        ctx.emit(node, "LibCall", {corelibrary.id("STORAGE_COPY"), slot, ctx.readHeld(held), size}, "tagged")
+        ctx.release(held)
+    else
+        local kind = integerConstant(ctx, node, spec.pointer and STORED_POINTER_KIND or spec.kind)
+        ctx.emit(node, "LibCall", {corelibrary.id("POINTER_STORE"), object, kind, index, value}, "tagged")
+    end
+end
+
+-- Pointer `object` moved by `count` elements, back when `back`. In a generic
+-- body the size of what an address points at is not known, and it moves by
+-- bytes, which is right for the byte spans that step one (mem.span's `ref`).
+export function movePointer(ctx: any, node: any, spec: any, object: integer, count: integer, back: boolean): integer
+    if spec.block and spec.size == 0 then
+        return object
+    end
+    local receiver = ctx.hold(object)
+    local by = count
+    if back then
+        by = ctx.emit(node, "Sub", {integerConstant(ctx, node, 0), count}, "tagged") as integer
+    end
+    local value: integer
+    if spec.kind == 0 then
+        -- Adding to storage is a view from that element on.
+        value = ctx.emit(node, "Add", {ctx.readHeld(receiver), by}, "tagged") as integer
+    else
+        value = pointedAt(ctx, node, spec, ctx.readHeld(receiver), by)
+    end
+    ctx.release(receiver)
+
+    return value
+end
+
+-- Whether `node` reads a struct element through a pointer (`p[i]`) only for
+-- field access `parent`, a scalar's, which needs its address alone.
+export function pointedPlace(parent: any): boolean
+    if parent.kind ~= "dotIndex" or parent.obj.kind ~= "bracketIndex" then
+        return false
+    end
+    local spec = pointed(parent.obj.obj.inferredType)
+    if spec == nil or spec.nested == nil or spec.size == 0 then
+        return false
+    end
+    local field = access(parent)
+
+    return field ~= nil and field.kind ~= nil
+end
+
 -- Reads field `field` of `object`: a scalar's value, the view a nested
 -- struct or fixed array is, or the lanes a fixed vector holds.
 local function load(ctx: any, node: any, object: integer, field: any): integer
+    if field.container then
+        object = pointedBlock(ctx, node, object, field.container, 1)
+    end
     if field.vector then
         local cells = view(ctx, node, object, field.vector.kind, field.offset, field.vector.count)
         return laneStorage(ctx, node, "read", "fromstorage", field.vector, {cells}) as integer
@@ -421,10 +593,7 @@ local function load(ctx: any, node: any, object: integer, field: any): integer
         local zero = ctx.emit(node, "Eq", {value, integerConstant(ctx, node, 0)}, "tagged")
         return ctx.emit(node, "Not", {zero}, "tagged") as integer
     elseif field.nullablePointer then
-        local zero = integerConstant(ctx, node, 0)
-        local absent = ctx.emit(node, "Eq", {value, zero}, "tagged")
-        local none = ctx.emit(node, "Nil", {}, "tagged")
-        return ctx.select(node, absent, none, value)
+        return nullable(ctx, node, value)
     end
 
     return value
@@ -434,6 +603,9 @@ end
 -- converts it, a nested struct's or fixed array's bytes copied.
 local function store(ctx: any, node: any, object: integer, field: any, value: integer, key: string): nil
     local held = ctx.hold(value)
+    if field.container then
+        object = pointedBlock(ctx, node, object, field.container, 1)
+    end
     local receiver = ctx.hold(object)
     if field.boolean then
         local zero = integerConstant(ctx, node, 0)

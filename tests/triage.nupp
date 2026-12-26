@@ -130,6 +130,7 @@ conformancememorytest         | keep        | -                     | the typed 
 conformanceplacementtest      | keep        | -                     | the placement and collector contract, a case or more for each of its sections
 conformancescalartest         | keep        | -                     | the typed bytecode contract's scalar opcodes, a case for each declaration of the control, arithmetic, compare and convert families
 conformancesuspendtest        | keep        | -                     | the typed bytecode contract's suspension opcodes, a case for each declaration of their family and the frames they suspend
+conformancevaluetest          | keep        | -                     | the typed bytecode contract's opcodes on tagged values: constants, cells, captures, jumps, indexing and equality, with metamethods and errors
 conformancevectortest         | keep        | -                     | the typed bytecode contract's vector opcodes, a case for each declaration of the vector families at each vector type
 conststrtest                  | keep        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
 contractprojecttest           | keep        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure
@@ -362,6 +363,7 @@ pevarargstest                 | retire-with | core-interpreter      | checks the
 pevectorizetest               | retire-with | optimizing-tier       | the core-form route under `pe/`, which optimizing-tier deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
 placementtest                 | keep        | -                     | the storage class each allocation site takes, one site per class against the proof that admitted it
 plaincodectest                | keep        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps
+pointerindexingtest           | keep        | -                     | pointers: an index reads and writes every scalar width, pointers, structs and nested fields through an address or storage, in typed and ordinary code
 pooltest                      | keep        | -                     | table.Pool: retained record instances, cleared on release
 portablefiletest              | keep        | -                     | the standard library: portable files read lua formats and retain one logical cursor; portable files reconcile lookahead before writing and flush before reading
 portableiocontractstest       | keep        | -                     | upload bodies use the shared reader contract; byte readers borrow buffers and spans
