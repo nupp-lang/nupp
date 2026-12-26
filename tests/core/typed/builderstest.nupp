@@ -122,27 +122,27 @@ function M.bothArmsOfABranchAreBuilt(): nil
     test.eq(stores, 4, "a store for each lane in each arm")
 end
 
--- A float in a record moves as a float: read as a word and converted, 1.5 would
--- be 1.0 and -2.5 be 0.0.
-function M.aFloatFieldIsLoadedAndStoredAsAFloat(): nil
+-- A float in a record moves with every bit, as a float or as a word holding its
+-- bits: converted to an integer, 1.5 would come back as 1.0 and -2.5 as 0.0.
+function M.aFloatFieldKeepsItsBits(): nil
     local g = requireOneCallEach({
         {"ENTER", 0, 1, 0, 0, 0},
         {"LOADF.F64", 0, 0, 0},
         {"STOREF.F64.FRAME", 0, 0, 1},
         {"PANIC", 0}
     }).graph
-    local loads, stores = 0, 0
+    local loaded, stored = 0, 0
     for id = 1, #g.operations do
         local name = g.operations[id]
         test(name ~= "NativeIntToFloat" and name ~= "NativeFloatToInt", name)
-        if name == "NativeLoad" and g.kinds[g.results[id]] == "float64" then
-            loads += 1
-        elseif name == "NativeStore" and g.kinds[flat.argument(g, id, 3)] == "float64" then
-            stores += 1
+        if name == "NativeLoad" and g.kinds[g.results[id]] == "float64" or name == "NativeFloatFromBits" then
+            loaded += 1
+        elseif name == "NativeStore" and g.kinds[flat.argument(g, id, 3)] == "float64" or name == "NativeFloatBits" then
+            stored += 1
         end
     end
-    test.eq(loads, 1)
-    test.eq(stores, 1)
+    test.eq(loaded, 1)
+    test.eq(stored, 1)
 end
 
 -- Sums the integers below the first argument.
