@@ -2015,6 +2015,42 @@ function M.heapArraysPreserveCountsAndCleanUpAtRuntime(): nil
     testAssert.eq(unwound, false, "error unwinding discharges writer before array")
 end
 
+function M.genericRecordMethodsKeepTheirDeclaredBorrows(): nil
+    local prelude = [[
+local spans = require("bytes.span")
+local record Lender
+    function lend<T>(borrows self: Lender, exclusive rows: spans.WriteSpan<T>): spans.WriteSpan<T> borrows (rows)
+        return rows
+    end
+end
+local storage = ffi.new<int32[8]>()
+local rows = spans.writecarray(storage, 8)
+local lender = Lender()
+local lent = lender:lend(rows)
+]]
+    assertClean(prelude .. "lent[1] = 1 as int32")
+    testAssert.eq(codes(prelude .. "local again = lender:lend(rows)"), "NUPP2607", "one writer is lent once")
+    testAssert.eq(codes(prelude .. "own.drop(rows)"), "NUPP2602", "a lent writer cannot be dropped")
+end
+
+function M.aPartitionHeldByNameIsUsedUnderItsParent(): nil
+    local prelude = [[
+local spans = require("bytes.span")
+local storage = ffi.new<int32[8]>()
+local rows = spans.writecarray(storage, 8)
+local halves = rows:splitat(4)
+local left = halves.left
+]]
+    assertClean(prelude .. "left[1] = 1 as int32\nhalves.right[1] = 2 as int32\nleft[2] = 3 as int32")
+    testAssert.eq(codes(prelude .. "halves.left[1] = 1 as int32"), "NUPP2607", "the named half is one writer")
+    testAssert.eq(codes(prelude .. "rows[1] = 1 as int32"), "NUPP2607", "the parent stays lent")
+    testAssert.eq(
+        codes(prelude .. "local again = halves.left\nleft[1] = 1 as int32"),
+        "NUPP2607",
+        "two names for one half overlap"
+    )
+end
+
 function M.writeSpansProveSiblingPartitionsAndRejectOverlap(): nil
     local prelude = table.concat(
         {

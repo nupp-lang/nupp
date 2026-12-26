@@ -836,6 +836,8 @@ export function install(c: state.Checker): state.StatHandlers
                     local boundFacts = c.own.capabilityFacts(boundEntry)
                     boundFacts.regionRoot = regionRoot
                     boundFacts.regionPath = regionPath
+                    -- `local left = halves.left` is used under the loan `halves` holds.
+                    boundEntry.regionBase = c.own.pathBase(initNode)
                     regionRoot.activeRegions = regionRoot.activeRegions or {}
                     regionRoot.activeRegions[regionPath] = (regionRoot.activeRegions[regionPath] or 0) + 1
                     if initFacts.exclusive then

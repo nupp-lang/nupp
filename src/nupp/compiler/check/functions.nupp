@@ -508,6 +508,44 @@ export function install(c: state.Checker): state.StatHandlers
         return false
     end
 
+    -- The parameters a declared `borrows` clause ties a result to, whether the
+    -- receiver is among them, and the result it is about: 0 when every fixed result
+    -- carries the same clause. Reads only what the signature writes, and reports
+    -- nothing, since the body's own check does.
+    local function declaredBorrows(
+        body: any,
+        paramNames: {string},
+        paramModes: {string},
+        method: boolean,
+        shared: boolean
+    ): ({integer}, boolean, integer?)
+        local clause, result = nil, nil
+        for at, ret in ipairs(S.field(view, body, "rets") or {}) do
+            if S.kind(view, ret) == "tborrows" and clause == nil then
+                clause, result = ret, at
+            end
+        end
+        if clause == nil then
+            return {}, false, nil
+        end
+        local sources: {integer} = {}
+        local receiver = false
+        for _, token in ipairs(S.field(view, clause, "params") or {S.field(view, clause, "param")}) do
+            for at, name in ipairs(paramNames) do
+                if name ~= token.text or paramModes[at] == "takes" then
+                    continue
+                end
+                if method and at == 1 then
+                    receiver = true
+                else
+                    sources[#sources + 1] = at
+                end
+            end
+        end
+
+        return sources, receiver, shared and 0 or result
+    end
+
     local function preservationResults(body, paramNames, paramTypes, resultTypes, paramModes, inferVisible, report)
         local byname, results, explicit = {}, {}, {}
         for j, name in ipairs(paramNames or {}) do
@@ -2150,6 +2188,38 @@ export function install(c: state.Checker): state.StatHandlers
         const equalities = typeEqualities.resolve(c, body and S.field(view, body, "equalities") or nil)
         c.popScope()
 
+        -- A result tied to a parameter is tied to it for a call reached before the
+        -- body is checked too: without the relation here, that call's result would
+        -- outlive what it borrows.
+        local shared = S.field(view, retPack, "tail") == nil
+            and not retPack.alternatives
+            and borrowResults.shared(view, body and S.field(view, body, "rets"))
+        local borrowed, borrowsSelf, borrowsResult = declaredBorrows(
+            body or {},
+            paramNames,
+            modes,
+            selfType ~= nil,
+            shared
+        )
+        if #borrowed == 0 and not borrowsSelf and selfType ~= nil and rets[1] and rets[1].tag == "borrowed" then
+            -- A method's borrowed result with no source named borrows its receiver.
+            borrowsSelf = true
+        end
+        if #borrowed > 0 or borrowsSelf then
+            local first, last = borrowsResult or 1, borrowsResult or 1
+            if borrowsResult == 0 then
+                first, last = 1, #rets
+            end
+            const tied: {Type} = {}
+            for slot, ret in ipairs(rets) do
+                tied[slot] = slot >= first and slot <= last and ret.tag ~= "affine" and T.borrowed(rawType(ret)) or ret
+            end
+            rets = tied
+            if not retPack.alternatives then
+                retPack = T.pack(rets, S.field(view, retPack, "tail"), retPack.modes)
+            end
+        end
+
         local preservesResults, explicitPreserves = preservationResults(
             body,
             paramNames,
@@ -2168,9 +2238,9 @@ export function install(c: state.Checker): state.StatHandlers
             nil,
             typeParams,
             typeBounds,
-            nil,
-            nil,
-            nil,
+            #borrowed == 1 and borrowed[1] or nil,
+            borrowsSelf or nil,
+            #borrowed > 1 and borrowed or nil,
             nil,
             varargType,
             false,
@@ -2189,7 +2259,7 @@ export function install(c: state.Checker): state.StatHandlers
             nil,
             explicitPreserves,
             nil,
-            nil,
+            borrowsResult,
             equalities
         )
         if body.foreignOverloads and #body.foreignOverloads > 0 then
