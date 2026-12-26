@@ -1127,6 +1127,12 @@ export function install(c: state.Checker): Ops
                     end
                     correlateGroup(view, out.t, trueArms, group)
                     correlateGroup(view, out.f, falseArms, group)
+                    -- An arm says what the pack held, and one arm can hold both
+                    -- outcomes for this value: `r?.:get(1)` answers `string?` where
+                    -- `r` is there. What the test ruled out stays out.
+                    local held, missed = out.t[name], out.f[name]
+                    out.t[name] = held and truthiness(held) or truthy
+                    out.f[name] = missed and select(2, truthiness(missed)) or falsy
                 end
                 return out
             end
