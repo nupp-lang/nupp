@@ -1,0 +1,174 @@
+module nupp.compiler.backend.arm64.flow
+
+-- The blocks selection emits and how they enter one another: which a branch
+-- reaches, the loops that call nothing and what each block is entered with.
+
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+
+const CALL: 47 = ir.OP_CALL as 47
+const CALL_INDIRECT: 48 = ir.OP_CALL_INDIRECT as 48
+
+-- The blocks of the allocation's order that a branch reaches from the entry:
+-- a jump threaded past a block (allocate.simplify) may leave none that does.
+export function emittedBlocks(f: ir.Function, a: allocate.Allocation): ({integer}, {[integer]: boolean})
+    local reached: {boolean} = {true}
+    local pending: {integer} = {1}
+    while #pending > 0 do
+        local b = table.remove(pending) as integer
+        for i = f.blockStart[b], f.blockEnd[b] do
+            for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
+                local target = f.edgeTarget[e]
+                if not reached[target] then
+                    reached[target] = true
+                    pending[#pending + 1] = target
+                end
+            end
+        end
+    end
+    local emitted: {integer} = {}
+    for _, b in ipairs(a.blockOrder) do
+        if reached[b] then
+            emitted[#emitted + 1] = b
+        end
+    end
+
+    return emitted, reached
+end
+
+-- Whether instruction `at` (a branch) goes anywhere that may be entered with
+-- LR as it was: a block with another way in, or one selected before this.
+export function joins(f: ir.Function, named: {integer}, emitted: {integer}, order: integer, at: integer): boolean
+    for e = f.firstEdge[at], f.firstEdge[at] + f.nedges[at] - 1 do
+        local into = f.edgeTarget[e]
+        if named[into] ~= 1 then
+            return true
+        end
+        for earlier = 1, order do
+            if emitted[earlier] == into then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- How many edges an instruction in a reached block names into each block,
+-- and the blocks they come from.
+export function namedPredecessors(f: ir.Function, reached: {[integer]: boolean}): ({integer}, {{integer}})
+    local counts: {integer} = {}
+    local sources: {{integer}} = {}
+    for b = 1, #f.blockStart do
+        counts[b], sources[b] = 0, {}
+    end
+    for b, start in ipairs(f.blockStart) do
+        if reached[b] then
+            for i = start, f.blockEnd[b] do
+                for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
+                    local into = f.edgeTarget[e]
+                    counts[into] = counts[into] + 1
+                    local list = sources[into]
+                    list[#list + 1] = b
+                end
+            end
+        end
+    end
+
+    return counts, sources
+end
+
+-- Each block's predecessor blocks.
+export function predecessorsOf(f: ir.Function): {{integer}}
+    local predecessors: {{integer}} = {}
+    local blockOf: {integer} = {}
+    for b, start in ipairs(f.blockStart) do
+        predecessors[b] = {}
+        for i = start, f.blockEnd[b] do
+            blockOf[i] = b
+        end
+    end
+    for e, to in ipairs(f.edgeTarget) do
+        local list = predecessors[to]
+        list[#list + 1] = blockOf[f.edgeFrom[e]]
+    end
+
+    return predecessors
+end
+
+-- The loop headers whose loops call nothing, keyed by block, with the
+-- blocks entering each from outside: a value current at every such entry
+-- stays current round the loop. A header is a block a later-selected block
+-- (its back edge) enters; its loop is what reaches that block back without
+-- passing the header.
+export function callFreeLoops(f: ir.Function, emitted: {integer}, sources: {{integer}}): {[integer]: {integer}}
+    local position: {[integer]: integer} = {}
+    for order, block in ipairs(emitted) do
+        position[block] = order
+    end
+    local headers: {[integer]: {integer}} = {}
+    for _, header in ipairs(emitted) do
+        local entering: {integer} = {}
+        local pending: {integer} = {}
+        for _, from in ipairs(sources[header]) do
+            if position[from] ~= nil and position[from] >= position[header] then
+                pending[#pending + 1] = from
+            elseif position[from] ~= nil then
+                entering[#entering + 1] = from
+            end
+        end
+        if #pending > 0 and #entering > 0 then
+            local inside: {[integer]: boolean} = {[header] = true}
+            local calls = false
+            while #pending > 0 and not calls do
+                local b = pending[#pending]
+                pending[#pending] = nil
+                if not inside[b] then
+                    inside[b] = true
+                    for i = f.blockStart[b], f.blockEnd[b] do
+                        calls = calls or f.op[i] == CALL or f.op[i] == CALL_INDIRECT
+                    end
+                    for _, from in ipairs(sources[b]) do
+                        pending[#pending + 1] = from
+                    end
+                end
+            end
+            for i = f.blockStart[header], f.blockEnd[header] do
+                calls = calls or f.op[i] == CALL or f.op[i] == CALL_INDIRECT
+            end
+            if not calls then
+                headers[header] = entering
+            end
+        end
+    end
+
+    return headers
+end
+
+-- The saved values current on entry to a block whose predecessors are
+-- `list`: those every predecessor leaves current, or none when one of them
+-- (a back edge) is not selected yet.
+export function entryState(list: {integer}, exits: {[integer]: {[integer]: boolean}}): {[integer]: boolean}
+    local entering: {[integer]: boolean} = {}
+    for _, predecessor in ipairs(list) do
+        if exits[predecessor] == nil then
+            return entering
+        end
+    end
+    if #list == 0 then
+        return entering
+    end
+    local firstExit = exits[list[1]] as {[integer]: boolean}
+    for value in pairs(firstExit) do
+        local everywhere = true
+        for k = 2, #list do
+            local other = exits[list[k]] as {[integer]: boolean}
+            everywhere = everywhere and other[value] == true
+        end
+        if everywhere then
+            entering[value] = true
+        end
+    end
+
+    return entering
+end

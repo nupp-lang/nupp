@@ -1,0 +1,165 @@
+module nupp.compiler.backend.x64.calls
+
+-- Calls and tail calls: the arguments moved to where the callee takes them and
+-- the results to where the caller wants them.
+
+const ir = require("nupp.compiler.backend.ir")
+const abi = require("nupp.compiler.backend.x64.abi")
+const encoding = require("nupp.compiler.backend.x64.encode")
+const code = require("nupp.compiler.backend.x64.code")
+const scalar = require("nupp.compiler.backend.x64.scalar")
+const target = require("nupp.compiler.backend.x64.target")
+const state = require("nupp.compiler.backend.x64.state")
+
+const RETURN_ADDRESS = 0
+const FIRST_ARGUMENT = 16
+const RAX = target.RAX
+const RSP = target.RSP
+const TMP = target.COPY
+const TMP2 = target.SCRATCH
+const FPTMP = target.FLOAT_COPY
+const ARENA = target.ARENA
+const JUMP = "\xe9"
+const ATOMIC_LOAD = "routine\0atomicload"
+const ATOMIC_CAS = "routine\0atomiccas"
+
+const OP_CALL_INDIRECT: 48 = ir.OP_CALL_INDIRECT as 48
+const OP_RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
+const OP_RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
+
+--- Selects call instruction `i`.
+export function call(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local a = s.a
+    local b = s.b
+    local at, op = i.at, i.op
+    local tail = op == OP_RETURN_CALL or op == OP_RETURN_CALL_INDIRECT
+    local indirect = op == OP_CALL_INDIRECT or op == OP_RETURN_CALL_INDIRECT
+    local id = f.aux[at]
+    local signature = f.signatures[indirect and id or f.importSignatures[id]]
+    local name = indirect and "" or f.importNames[id]
+    local internal = signature.convention == ir.INTERNAL
+    local first = f.firstArg[at]
+    local start = first + (indirect and 1 or 0)
+    local layout = abi.arguments(signature.params, internal or s.systemV)
+    local home = internal and 0 or abi.homeBytes(s.systemV)
+    local stack = internal and 0 or state.align(home + layout.stackBytes, 16)
+    if indirect then
+        scalar.moveInteger(b, RAX, state.read(s, f.args[first], TMP, FPTMP), 64)
+    end
+    if stack > 0 then
+        state.emit(s, encoding.memory(64, "\x8d", RSP, RSP, -stack))
+    end
+    local base = internal and ARENA or RSP
+    local baseOffset: integer = internal and (tail and s.tailStage or s.frame + FIRST_ARGUMENT) or home
+    local src: {integer}, dst: {integer}, kinds: {integer} = {}, {}, {}
+    for index, kind in ipairs(signature.params) do
+        local value = f.args[start + index - 1]
+        local reg = layout.registers[index]
+        if reg ~= nil then
+            src[#src + 1], dst[#dst + 1], kinds[#kinds + 1] = a.location[value], reg, kind
+        else
+            scalar.store(
+                b,
+                state.read(s, value, TMP, FPTMP),
+                base,
+                baseOffset + (assert(layout.offsets[index])),
+                kind,
+                0
+            )
+        end
+    end
+    state.move(s, src, dst, kinds)
+    if indirect then
+        scalar.moveInteger(b, TMP2, RAX, 64)
+    end
+
+    local after: integer? = nil
+    if internal then
+        if tail then
+            -- A larger outgoing argument area can overlap this frame's
+            -- preserved registers. Restore them before reusing it.
+            state.restore(s)
+            for i, kind in ipairs(signature.params) do
+                local offset = layout.offsets[i]
+                if offset ~= nil then
+                    local temp = ir.isFloat(kind) and FPTMP or TMP
+                    scalar.load(b, temp, ARENA, s.tailStage + offset, kind, 0, false)
+                    scalar.store(b, temp, ARENA, FIRST_ARGUMENT + offset, kind, 0)
+                end
+            end
+        else
+            after = state.label(s)
+            code.branch(b, "\x48\x8d\x05", after) -- LEA RAX, [RIP+after]
+            scalar.store(b, RAX, ARENA, s.frame + RETURN_ADDRESS, ir.I64, 0)
+            state.emit(s, encoding.memory(64, "\x8d", ARENA, ARENA, s.frame))
+        end
+    elseif signature.fixed ~= nil then
+        if s.systemV then
+            state.emit(s, "\xb0" .. string.char(layout.floatRegisters))
+        else
+            for index = 1, math.min(4, #signature.params) do
+                local kind = signature.params[index]
+                if ir.isFloat(kind) then
+                    local reg = target.register(abi.win64IntegerArgument(index))
+                    scalar.toBits(b, reg, index - 1, scalar.width(kind))
+                end
+            end
+        end
+    end
+    if indirect then
+        state.emit(s, encoding.registers(32, "\xff", internal and 4 or 2, TMP2))
+    elseif name == ATOMIC_LOAD or name == ATOMIC_CAS then
+        assert(not internal and not tail, "x64: invalid atomic call convention")
+        local base = target.register(assert(layout.registers[1]))
+        local offset = target.register(assert(layout.registers[2]))
+        if name == ATOMIC_LOAD then
+            -- A naturally aligned x86-64 load is atomic. The memory
+            -- model orders it with the locked compare-and-swap below.
+            state.emit(s, encoding.indexed(64, "\x8b", RAX, base, offset, 0, 0))
+        else
+            local expected = target.register(assert(layout.registers[3]))
+            local replacement = target.register(assert(layout.registers[4]))
+            scalar.moveInteger(b, RAX, expected, 64)
+            state.emit(s, encoding.indexed(64, "\x0f\xb1", replacement, base, offset, 0, 0, "\xf0"))
+        end
+    else
+        code.link(b, internal and JUMP or "\xe8", name)
+    end
+    if after ~= nil then
+        code.label(b, after)
+        state.emit(s, encoding.memory(64, "\x8d", ARENA, ARENA, -s.frame))
+    end
+    if stack > 0 then
+        state.emit(s, encoding.memory(64, "\x8d", RSP, RSP, stack))
+    end
+    if tail then
+        if not internal then
+            for index, kind in ipairs(signature.results) do
+                if not ir.isFloat(kind) then
+                    scalar.narrow(b, target.register(state.resultRegister(kind, index)), scalar.width(kind))
+                end
+            end
+            state.resume(s)
+        end
+        return
+    end
+
+    local results, locations = signature.results, {f.result[at], f.result2[at]}
+    assert(
+        #results < 2 or not ir.isFloat(results[1]) and not ir.isFloat(results[2]),
+        "x64: paired results require integers"
+    )
+    local from: {integer}, to: {integer}, used: {integer} = {}, {}, {}
+    for i, kind in ipairs(results) do
+        local value = locations[i]
+        if value ~= 0 then
+            local physical = state.resultRegister(kind, i)
+            if not internal and not ir.isFloat(kind) then
+                scalar.narrow(b, target.register(physical), scalar.width(kind))
+            end
+            from[#from + 1], to[#to + 1], used[#used + 1] = physical, a.location[value], kind
+        end
+    end
+    state.move(s, from, to, used)
+end

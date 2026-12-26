@@ -82,6 +82,10 @@ M.DECLARED = {
         seconds = 20,
         reason = "new on 25 December 2026, before a hosted-runner time: a carrier compile and a chunk load for each of its cases"
     },
+    builderstest = {
+        seconds = 60,
+        reason = "new on 26 December 2026, before a hosted-runner time: it generates and compiles every handler's builder and builds the graph of every conformance function"
+    },
     conformancevectortest = {
         seconds = 30,
         reason = "new on 25 December 2026, before a hosted-runner time: one carrier compile and a chunk load for each of its cases"

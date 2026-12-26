@@ -91,7 +91,9 @@ export function runtime(root: string): any
     local module = handlers.TYPED_STEP_MODULE
     local step = {
         moduleName = module,
-        path = declarations.write(base, declarations.STEP_PATH),
+        path = declarations.write(base, {
+            declarations.STEP_PATH
+        })[1],
         include = declarations.OUTPUT_DIRECTORY
     }
     local units = service.buildUnits({step}, {{module, "step"}}, {[module .. ".step"] = true})
