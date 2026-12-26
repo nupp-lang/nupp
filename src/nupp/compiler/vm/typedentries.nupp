@@ -1,0 +1,204 @@
+module nupp.compiler.vm.typedentries
+
+--[[
+What typed calls enter a function with and get from it
+(specs/todo/compiler/core-interpreter.md#typed-calls-and-returns): which functions of a
+program have a typed entry, which of its calls can take one, and the word and the pool
+entries that say so in its code.
+]]
+
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const objectsignatures = require("nupp.compiler.vm.objectsignatures")
+const typedrecords = require("nupp.compiler.vm.typedrecords")
+const sections = require("nupp.compiler.vm.typedsections")
+
+--- What a function's typed entry takes and gives, a class each: `i`, `f` or
+--- `v` (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns). `objects`
+--- says which of them are typed objects, when any is
+--- (nupp.compiler.vm.objectsignatures).
+export type Entry = {
+    params: {string},
+    result: string,
+    objects: typedrecords.Signature?
+}
+
+-- Where ENTER's word says which value parameters are objects, and how many it can.
+const OBJECT_PARAMETERS_SHIFT = 51
+const OBJECT_PARAMETERS = 13
+
+--- Whether `g` lands its calls' errors, which keeps it untyped
+--- (nupp.compiler.vm.coregraphexecutable).
+export function landsErrors(g: any): boolean
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Destroy"
+                or op == "LibCall" and corelibrary.split(block.args[at][1]) == corelibrary.id("LANDED")
+            then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+--- The typed entry of `g`, whose typed values are `class` and whose signature takes
+--- parameters of `kinds`, or nil when only today's calls enter it: it lands errors
+--- (nupp.compiler.vm.coregraphexecutable), returns several values, or takes a
+--- value whose kind each of today's calls checks. One that types nothing takes and
+--- gives values alone.
+export function entryOf(g: any, kinds: {string}, class: {[integer]: string}): Entry?
+    if #kinds ~= g.nparams or landsErrors(g) then
+        return nil
+    end
+    local result: string? = nil
+    for _, block in ipairs(g.blocks) do
+        local term = block.term
+        if term.kind == "return" then
+            if term.spread or term.value == nil or term.values and #term.values > 1 then
+                return nil
+            end
+            -- A typed call takes one result, so a return of none answers it nil.
+            local returned = (term.values == nil or #term.values == 1) and class[term.value] or "v"
+            result = (result == nil or result == returned) and returned or "v"
+        end
+    end
+    if result == nil then
+        return nil
+    end
+    local params: {string} = {}
+    for index = 1, g.nparams as integer do
+        params[index] = class[index] or "v"
+        if params[index] == "v" and kinds[index] ~= "value" then
+            return nil
+        end
+    end
+
+    return {params = params, result = result as string}
+end
+
+--- The word ENTER gives `entry` in: a byte for how many parameters are values,
+--- integers, floats and vectors, then one result and its class
+--- (nupp.runtime.core.frames.FunctionInfo). An object result adds a flag and its
+--- reference and raw words, and each object among the first value parameters a flag
+--- (nupp.runtime.core.objectadmission); the function's pool gives their sizes and
+--- names their fields.
+export function word(entry: Entry): integer
+    local result: integer = entry.result == "i" and 1 or entry.result == "f" and 2 or 0
+    local word: integer = (1 | result << 4) << 32
+    local objects = entry.objects
+    local flag: integer = 1 << OBJECT_PARAMETERS_SHIFT
+    for index, class in ipairs(entry.params) do
+        word += class == "i" and 1 << 8 or class == "f" and 1 << 16 or 1
+        if class == "v" then
+            if objects ~= nil and objects.params[index] ~= nil then
+                word |= flag
+            end
+            flag = flag << 1
+        end
+    end
+    local object = objects ~= nil and objects.result or nil
+    if object ~= nil then
+        word |= 1 << 40 | object.refs << 41 | object.raws << 46
+    end
+
+    return word
+end
+
+--- The typed entry invoke `term` calls from a function whose typed values are
+--- `class`, when its callee has one of `entries` its arguments fit as they are; any
+--- other call is today's.
+export function called(catalog: any, entries: {[integer]: Entry}, class: {[integer]: string}, term: any): Entry?
+    local contract = catalog.contracts[term.contract + 1]
+    if term.spread
+        or term.open
+        or term.results and #term.results ~= 1
+        or contract.protected
+        or contract.handled
+        or contract.target == catalog.schema.absent
+    then
+        return nil
+    end
+    local entry = entries[contract.target as integer]
+    if entry == nil or #entry.params ~= #term.args then
+        return nil
+    end
+    for index, wanted in ipairs(entry.params) do
+        if wanted ~= "v" and class[term.args[index]] ~= wanted then
+            return nil
+        end
+    end
+
+    return entry
+end
+
+-- The parameters of `entry` its signature can say are objects.
+local function objectParameters(entry: Entry?): {[integer]: boolean}
+    local out: {[integer]: boolean} = {}
+    local found: integer = 0
+    for index, class in ipairs(entry ~= nil and entry.params or {}) do
+        if class == "v" and found < OBJECT_PARAMETERS then
+            out[index] = true
+            found += 1
+        end
+    end
+
+    return out
+end
+
+--- Gives each function of `entries` the typed objects it gives and takes, and each of
+--- `typings` those its calls' functions do. An entry that types nothing goes, unless it
+--- has one.
+export function place(normalized: any, typings: {any}, entries: {[integer]: Entry}): nil
+    local candidates: {[integer]: objectsignatures.Candidate} = {}
+    for index, g in ipairs(normalized.graphs) do
+        local typing = typings[index]
+        local calls: {[integer]: integer} = {}
+        if typing.objects then
+            for _, block in ipairs(g.blocks) do
+                if block.term.kind == "invoke" and called(normalized, entries, typing.classes, block.term) ~= nil then
+                    calls[block.id] = normalized.contracts[block.term.contract + 1].target
+                end
+            end
+        end
+        local entry = entries[g.programOwner as integer]
+        candidates[
+            g.programOwner as integer
+        ] = objectsignatures.Candidate(
+            read = typing.read,
+            constructions = typing.constructions,
+            entered = typing.objects and entry ~= nil,
+            values = objectParameters(entry),
+            calls = calls
+        )
+    end
+    local signatures = objectsignatures.find(candidates)
+    for index, g in ipairs(normalized.graphs) do
+        local owner = g.programOwner as integer
+        local entry = entries[owner]
+        if entry ~= nil then
+            entry.objects = signatures[owner]
+            if entry.objects == nil and next(typings[index].classes) == nil then
+                entries[owner] = nil
+            end
+        end
+        for block, callee in pairs(assert(candidates[owner]).calls) do
+            typings[index].callees[block] = signatures[callee]
+        end
+    end
+end
+
+--- Adds the pairs of entries for the objects `signature` names, of a function of
+--- `parameters` parameters, to its typed `pool`.
+export function name(pool: {sections.Entry}, signature: typedrecords.Signature, parameters: integer): nil
+    local result = signature.result
+    if result ~= nil then
+        sections.passed(pool, result.fields, result.refs, result.raws)
+    end
+    for index = 1, parameters do
+        local object = signature.params[index]
+        if object ~= nil then
+            sections.passed(pool, object.fields, object.refs, object.raws)
+        end
+    end
+end

@@ -211,6 +211,22 @@ numbering skips them. So a function can hold both kinds of instruction, and
 typed coverage grows a function at a time while today's instructions carry
 what has no typed form yet.
 
+Copies, constants, captured variables, truth and nil tests, indexing and equality
+have typed forms on value slots (`handlers/value.nupp` and `handlers/index.nupp`),
+which `compiler/vm/typedvalues.nupp` picks. Each means what today's instruction
+does. A string constant is an entry of the function's typed pool, and `GETKEY.V`
+and `SETKEY.V` index by one directly. `JT.V` and `JF.V` only jump forward, which
+`load` and the verifier hold them to, since a jump back is where the budget is
+charged and a cancelled program stops. Today's jumps stay for that.
+
+Indexing and equality share one copy of what they do with today's handlers
+(`runtime/core/guestindex.nupp`). It answers a value, or that the program failed or
+that a metamethod's call started, whose result lands in the instruction's slot.
+None of these instructions takes a typed object, since a table, a cell or a
+metamethod could keep it. A task paused inside a metamethod one of them called has
+no callsite for a checkpoint to record, so the checkpoint is refused, as it is for
+today's.
+
 While both kinds share a function, a typed instruction takes the 16 bytes
 today's instructions do: the opcode is byte 0, the byte `native.dispatch`
 indexes by, registers are bytes 1 to 3, `d` is the signed word at 4 and `w`
@@ -280,16 +296,19 @@ row, so a replacement body, which has a row of its own, starts at 0. An address
 kept from before the array grew names a row nothing publishes to.
 
 **Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names,
-`RET.0` returns nothing, and `RET.N` returns several: `a`, `b`, `c` and the low
+`RET.0` returns nothing (the lowering answers nil with `RET.V` instead, since a call
+takes one result), and `RET.N` returns several: `a`, `b`, `c` and the low
 byte of `d` are its first value, integer, float and vector result slots, and
 the results of a class are consecutive there. Entered by `CALLT`, the frame's
 result kind is `TYPED_DESTINATION`, and the results of each class land in the
 caller's window of that class, from the slot `CALLT` named for its arguments, so values
 land from `a + 1`. Entered by
 any other call, the instruction goes on to the next one, where the lowering
-boxes the same results and gives them to today's return. So no function is
-compiled twice, and only today's returns know every way a boxed result is taken
-(`pcall`, a coroutine's end, a required module, a metamethod). A vector has no
+boxes the same results and gives them to today's return. So only a function that
+takes or answers a typed object is compiled twice
+([objects in a signature](#objects-in-a-signature)), and only today's returns know
+every way a boxed result is taken (`pcall`, a coroutine's end, a required module, a
+metamethod). A vector has no
 boxed form, so a function with one in its signature is called by `CALLT` alone,
 and using it as a value is refused when it is lowered.
 
@@ -301,13 +320,63 @@ call made. A typed call has a call-site row, as today's calls do, so tracebacks
 and checkpoints read it the same way. The handlers then check nothing about the signature. `CALLT`
 checks that the closure in slot `a` is of function `w` or a reload of it, as
 today's calls check their hint, and a reload refuses a replacement whose
-parameter counts or result word differ (`guestreload.sameConvention`).
+parameter counts or result word differ, or whose objects do
+(`guestreload.sameConvention`).
 
 **What does not change.** `Frame`, the window order and the resume point stay
 as they are, so the collector, tracebacks, snapshots and suspension walk a
 frame a typed call made as they walk any other. Calls through a function value,
 an interface, `pcall` and a coroutine's start stay boxed: the callee is not
 known, so its signature is not either.
+
+### Objects in a signature
+
+A record is a table to everything but a field access, so a function that takes or
+answers one as a typed object has two bodies in one code array. Today's calls enter
+the first at the top, which takes and answers tables. Typed calls enter the second at
+the typed entry, and it ends in a typed return. Neither body jumps into the other.
+Both run in the frame `ENTER` describes, so its slot counts cover the larger window,
+and call sites stay in instruction order across both. A call is typed only when its
+function has an object for every parameter that takes one, and uses the result as
+one. Any other is one of today's calls.
+
+An object travels in an ordinary value slot. `ENTER`'s word says which slots hold
+one:
+
+| Bits | Holds |
+| --- | --- |
+| 0 to 31 | How many parameters are values, integers, floats and vectors, a byte each |
+| 32 to 35 | The number of results |
+| 36 to 63 | With two results or more, the class of each, two bits apiece |
+| 36 to 37 | With one, its class |
+| 40 | The one result is an object |
+| 41 to 45, 46 to 50 | That object's references and raw words |
+| 51 to 63 | With one result or none, a flag for each of the first 13 value parameters that is an object |
+
+The function's typed pool starts with a pair of entries for each object the word
+names, the result's first and then each parameter's in order:
+
+1. A `type` entry whose symbol is the record's run-time key and each field's name,
+   word and offset. A reload compares it whole, since a caller left as it was reads
+   each field at the word it had.
+2. An `i64` entry with the object's size: its references in bits 0 to 7 and its raw
+   words in bits 8 to 15. Bit 16 is for a value whose ownership moves with it, which
+   `load` refuses until owned storage lands.
+
+**A parameter that is an object.** The callee reads and writes the caller's object
+where it is, in any storage, and may pass it to another typed call. It never returns
+it or stores it, so the caller may keep it in its frame or a loop's region. The
+callee can't know which, so its stores of references take the collected heap's
+barrier. Two parameters may be the same object. The promise covers the object alone:
+a reference the callee loads from a field may be stored anywhere, so an object stored
+in a field of an argument counts as escaping at the call.
+
+**An object result** is built where the call asks
+([caller-chosen storage](nogc.md#caller-chosen-storage)).
+
+The compiler works out which functions have objects over the whole program
+(`objectsignatures.nupp`), and only where the allocations that saves are worth more
+than the calls that lose their typed form.
 
 ### Typed sections in today's catalog
 
@@ -399,6 +468,68 @@ The loader runs the verifier over every function before running any, and an
 image from an untrusted source is always verified. `nupp bc --core typed`
 prints typed bytecode beside its source lines, and `nupp lsp artifact --kind
 bytecode` shows it when the file is built with the new core.
+
+### Checking objects
+
+`LOADF` and `STOREF` trust the object they are given, so `load` admits a chunk
+only when each one reaches an object made in the same function or lent to it by a
+typed call, inside its words. `runtime/core/objectadmission.nupp` follows what every value slot holds
+through each function that uses one: a plain value, an object of one layout
+and class, or either, which nothing may read. It follows branches until what
+they keep stops changing. Nothing is trusted for where it came from: a program
+can replace the compiler's own functions while it runs, so a list of the
+chunks this process compiled would admit forged ones.
+
+What each opcode may do is a row in `core/bytecode/objectrules.nupp`, which
+`runtime/core/chunkopcodes.nupp` is generated from. An opcode with a value
+operand and no row stops the build. To let an opcode take, answer or keep an
+object:
+
+1. Change its row, or give it a new kind of rule there.
+2. For a new kind, give it a code in `core/chunkopcodesgen.nupp`, and say in
+   `objectadmission.follows` what it needs and what it leaves in its slots.
+3. Add a program that keeps the rule, and the one change that breaks it, to
+   `tests/core/typed/objectadmissiontest.nupp`.
+
+`load` holds both sides to a signature that [names objects](#objects-in-a-signature):
+
+- **The callee:** its typed entry starts with an object of the pool's size in each
+  slot the signature flags. Its typed return gives an object `NEW.RESULT` made, of
+  the signature's size, and never one it was lent. No path from its typed entry
+  reaches one of today's returns first, so a typed call never gets the table.
+- **The caller:** a `CALLT` passes an object of the callee's size, of any class, for
+  each flagged parameter, and a plain value for every other. What it answers has the
+  callee's size and the class of the storage the call names. Both functions are in
+  the chunk, so the caller has no second account of a size that could differ.
+- **The pool:** a function without a pair for each object is refused, so a reload
+  always has both to compare. A signature with a flag past its value parameters is
+  refused too.
+
+Only the size is checked at a call, not the record, so two parameters of different
+records may still be one object.
+
+An opcode that reads value slots its operands don't name, as `RET.*` and
+`NEW.RESULT` do, must be declared allocating or be added to `reachesFrame` in
+`core/stencils/variants.nupp`. The first compiled tier otherwise keeps those slots in
+registers across it.
+
+A close frees every region object made since its region opened, so the check
+numbers the open regions from the outermost. It keeps, for each value slot, how
+many regions its object is in, and for each integer slot, which region's start
+it holds. `REGION.CLOSE` takes only a slot that holds one: it takes away the
+objects in that region or one inside it and the starts of the regions inside
+it. Its own region stays open, since a loop closes it every pass. Where paths
+meet, only as many regions as the path with the fewest has stay known. An
+integer slot any other opcode writes holds no start, so the generated table
+names the integer slots each opcode writes (`RULE_INTEGERS_SHIFT`), and a typed
+call's results are taken to fill every one from their first.
+
+A function that lands errors goes on after the instruction that failed, whose
+result slot then holds no object. So a function with typed objects may not be one,
+until the check follows both ways out of such an instruction.
+
+Owned objects and spans are refused until they have such rules. Typed code
+does not become the default before `interp-hostile-images` is done.
 
 ### Frozen data
 
@@ -579,6 +710,7 @@ graph TD
     - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
+    - A function cast from `any` to a function type is safe to call with any signature: the cast compares its type id, or its calls take the untyped entry and check each argument and result against the declared type, references as well as numbers. An in-process test calls one whose signature differs. Typed code is not the default before this holds.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
     - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
@@ -591,7 +723,7 @@ graph TD
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
-    - `load` runs the verifier over a typed function of a chunk it is given. Until then admission bounds only its registers, constants and branches, so a crafted chunk can hand `LOADF`, `STOREF` or a span opcode a value of the wrong kind.
+    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects); the rest of what the verifier holds a function to is still to do.
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.

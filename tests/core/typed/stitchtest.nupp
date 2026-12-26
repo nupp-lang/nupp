@@ -280,7 +280,9 @@ end
 
 function M.theBridgesContractsRunWhatIsStitchedNow(): nil
     local made = stitchedCalls()
-    if fs.readFile(CALLS) ~= made then
+    -- A Windows checkout may end its lines with a carriage return.
+    local kept = fs.readFile(CALLS)
+    if kept == nil or (kept:gsub("\r\n", "\n")) ~= made then
         assert(fs.writeFile("build/stitchedcalls.h", made))
         error(CALLS .. " is stale: copy build/stitchedcalls.h there", 0)
     end
@@ -411,14 +413,20 @@ function M.aJumpOnAComparisonIsReadAsOne(): nil
     test.eq(operands.a, 1)
     test.eq(operands.b, 0)
     test.eq((readAs("JmpIf", {wide("LT.F64", 2, 0, 1, 0, 0)})), "JLT.F64")
-    test.eq((readAs("JmpIfNot", {wide("LT.F64", 2, 0, 1, 0, 0)})), "LEAVE")
+    test.eq((readAs("JmpIfNot", {wide("LT.F64", 2, 0, 1, 0, 0)})), "JF.V")
     test.eq((readAs("JmpIfNot", {wide("EQ.F64", 2, 0, 1, 0, 0)})), "JNE.F64")
     -- Another slot may be written between them, one it compares may not.
     test.eq((readAs("JmpIf", {less, wide("KINT", 3, 0, 0, 5, 0)})), "JLT.I64")
-    test.eq((readAs("JmpIf", {less, wide("KINT", 1, 0, 0, 5, 0)})), "LEAVE")
-    test.eq((readAs("JmpIf", {wide("LT.I64", 1, 0, 1, 0, 0)})), "LEAVE", "another slot's answer")
-    test.eq((readAs("JmpIf", {less, {UNTYPED, 0}})), "LEAVE", "after what is not typed")
-    test.eq((readAs("JmpIf", {jumping("Jmp", 0, 1), less})), "LEAVE", "where a jump lands")
+    test.eq((readAs("JmpIf", {less, wide("KINT", 1, 0, 0, 5, 0)})), "JT.V")
+    test.eq((readAs("JmpIf", {wide("LT.I64", 1, 0, 1, 0, 0)})), "JT.V", "another slot's answer")
+    test.eq((readAs("JmpIf", {less, {UNTYPED, 0}})), "JT.V", "after what is not typed")
+    test.eq((readAs("JmpIf", {jumping("Jmp", 0, 1), less})), "JT.V", "where a jump lands")
+    -- The typed jumps join what they test the same way.
+    test.eq((readAs("JT.V", {less})), "JLT.I64")
+    test.eq((readAs("JF.V", {less})), "JLE.I64")
+    name, operands = readAs("JF.V", {})
+    test.eq(name, "JF.V")
+    test.eq(operands.a, 2)
 end
 
 function M.onlyAForwardJumpIsStitched(): nil
@@ -426,6 +434,34 @@ function M.onlyAForwardJumpIsStitched(): nil
     local code = running({wide("ENTER", 1, 0, 0, 0, 0), jumping("Jmp", 0, -1)}, 1, 1)
     test.eq(code.instructions[2].opcode.name, "LEAVE")
     test.eq(code.instructions[2].target, nil)
+end
+
+function M.whatMeansTheSameAsATypedOneIsStitched(): nil
+    for name, typed in pairs({
+        Move = "MOV.V",
+        Nil = "KV",
+        Not = "NOT.V",
+        GetCell = "GETCELL.V",
+        SetCell = "SETCELL.V",
+        GetUpval = "GETUPVAL.V",
+        GetIdx = "GETIDX.V",
+        SetIdx = "SETIDX.V",
+        Eq = "EQ.V"
+    }) do
+        local described = bytecode.describe(name)
+        local same = CODES.byName[typed]
+        local low = described.id as integer
+        for index, field in ipairs(described.fields) do
+            -- The typed one's operands are where today's are.
+            test.eq(same.fields[index].offset, field.offset, typed)
+            test.eq(same.fields[index].class, field.class, typed)
+            low = low | index << (field.offset as integer) * 8
+        end
+        local code = running({wide("ENTER", 0, 0, 0, 0, 0), {low, 0}, {UNTYPED, 0}}, 4, 0)
+        test.eq(code.instructions[2].opcode.name, typed)
+        test.eq(code.instructions[2].operands.a, 1, typed)
+        test.eq(code.instructions[2].operands.d or 0, name == "GetUpval" and 2 or 0, typed)
+    end
 end
 
 -- The interpreter goes on in stitched code at the header of a loop, where a

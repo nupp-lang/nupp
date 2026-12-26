@@ -170,8 +170,23 @@ ABSENT(uint64_t, frames_publish,
 ABSENT(uint64_t, frames_returnTyped,
        (void *at, void *from, uint64_t value, uint64_t integer, uint64_t number,
         uint64_t vector))
+ABSENT(uint64_t, guestindex_direct,
+       (void *ctx, void *pc, uint64_t subject, uint64_t key, void *scope))
+ABSENT(uint64_t, guestindex_equal,
+       (void *ctx, void *frame, void *pc, uint64_t left, uint64_t right,
+        uint64_t into, void *scope))
+ABSENT(uint64_t, guestindex_read,
+       (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key,
+        uint64_t into, void *scope))
+ABSENT(uint64_t, guestindex_write,
+       (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key,
+        uint64_t value, void *scope))
+ABSENT(uint64_t, guestops_capture, (void *frame, uint64_t index))
+ABSENT(uint64_t, guestops_cellHeader, (uint64_t value))
 ABSENT(void, guestops_checkpoint, (void *ctx, void *frame, void *pc))
 ABSENT(void, guestops_failure, (void *ctx, uint64_t status))
+ABSENT(uint64_t, guestops_pooledString,
+       (void *ctx, void *frame, uint64_t index, void *scope))
 ABSENT(uint64_t, guestops_prepareTyped,
        (void *ctx, void *frame, void *pc, uint64_t closure, uint64_t target,
         void *scope))
@@ -199,6 +214,10 @@ ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
 ABSENT(uint64_t, typedstorage_regionObject,
        (void *ctx, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(void, typedstorage_releaseOwned, (void *ctx, uint64_t object))
+ABSENT(uint64_t, typedstorage_resultObject,
+       (void *ctx, uint64_t refs, uint64_t raws, void *scope))
+ABSENT(void, typedstorage_storeReference,
+       (void *ctx, uint64_t object, uint64_t word, uint64_t value, void *scope))
 ABSENT(uint64_t, step_boxedType, (uint64_t value))
 ABSENT(uint64_t, step_foreignCall,
        (void *ctx, uint64_t descriptor, uint64_t pack, void *scope))

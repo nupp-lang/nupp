@@ -130,6 +130,7 @@ conformancememorytest         | keep        | -                     | the typed 
 conformanceplacementtest      | keep        | -                     | the placement and collector contract, a case or more for each of its sections
 conformancescalartest         | keep        | -                     | the typed bytecode contract's scalar opcodes, a case for each declaration of the control, arithmetic, compare and convert families
 conformancesuspendtest        | keep        | -                     | the typed bytecode contract's suspension opcodes, a case for each declaration of their family and the frames they suspend
+conformancevaluetest          | keep        | -                     | the typed bytecode contract's opcodes on tagged values: constants, cells, captures, jumps, indexing and equality, with metamethods and errors
 conformancevectortest         | keep        | -                     | the typed bytecode contract's vector opcodes, a case for each declaration of the vector families at each vector type
 conststrtest                  | keep        | -                     | comptime and derive: a constant type string is read; field types come from the declaration
 contractprojecttest           | keep        | -                     | the tools: absolute and relative checks keep diagnostic ranges; captured execution restores print after success and failure
@@ -300,6 +301,7 @@ nativevoidleaftest            | retire-with | optimizing-tier       | checks the
 netnativetest                 | keep        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only
 nettest                       | keep        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
+nogctest                      | keep        | -                     | `@nogc` refuses a function that reaches the collected heap, by its body, a call or a type
 nominaleffectpublicationtest  | keep        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | keep        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
 nosuspendlooptest             | keep        | -                     | the checker: numeric header and body; generic iterator step
@@ -412,6 +414,11 @@ redeclaretest                 | port        | -                     | the checke
 referencetest                 | keep        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples
 reflectionnamestest           | keep        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | keep        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
+regexapitest                  | keep        | -                     | the standard library: compiling, searching, groups, replacement templates, splitting and escaping
+regexcorpustest               | port        | -                     | the standard library: the Rust regex crate's own cases, run through the public API
+regexenginetest               | port        | -                     | the standard library: every search strategy finds what the plain Pike VM finds on random patterns
+regexparsertest               | port        | -                     | the standard library: the IR the regex parser builds, its character sets and the span of each refusal
+regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables, held to their counts and hashes, and case folding
 reifiablerecordtest           | keep        | -                     | the checker: its cases
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
@@ -470,6 +477,7 @@ storeeffectstest              | keep        | -                     | the compil
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
+stringhelperstest             | keep        | -                     | the standard library: the plain-text string helpers, their results and their refusals
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
@@ -508,9 +516,11 @@ timerstest                    | keep        | -                     | integratio
 tlstest                       | keep        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading
 toollayeringtest              | keep        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
+typedargumentstest            | keep        | -                     | records typed calls take as arguments: a callee reads and writes its caller's record, a call without one passes tables, altered signatures are refused
 typedrecordstest              | keep        | -                     | the record constructions the typed interpreter builds as typed objects, and the field accesses each lowers to
 typedsectionstest             | keep        | -                     | the typed tables of a program artifact: its one type-id table, each function's typed pool and its frame layout
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
+objectadmissiontest           | keep        | -                     | typed objects in a loaded chunk: a program for each object rule that keeps it, and one change that breaks it is refused
 typedtest                     | keep        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | keep        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; keeps the process starts its helpers make

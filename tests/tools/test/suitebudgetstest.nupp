@@ -26,8 +26,8 @@ local function shared(_: string): string
     return "shared"
 end
 
-local function record(name: string, ms: number, status: string?): {[string]: any}
-    return {suite = name, durationMs = ms, status = status}
+local function record(name: string, ms: number, status: string?, loadMs: number?): {[string]: any}
+    return {suite = name, durationMs = ms, status = status, loadMs = loadMs}
 end
 
 function suite.everySuiteHasABudgetInEveryLane(): nil
@@ -86,25 +86,33 @@ function suite.onlyAKeptSuitePastTheSlackOfADeclaredBudgetFails(): nil
     policy.DECLARED = {
         keptslowtest = {seconds = 10, reason = "a test of the slack"},
         keptslowertest = {seconds = 10, reason = "a test of the slack"},
+        keptloadingtest = {seconds = 10, reason = "a test of the slack"},
         portedtest = {seconds = 10, reason = "a test of the slack"},
     }
     local over = policy.over(
         {
             record("keptslowtest", 12000),
-            record("keptslowertest", 13000),
+            record("keptslowertest", 13000, nil, 100),
+            record("keptloadingtest", 60000, nil, 48000),
             record("portedtest", 50000),
             record("undeclaredtest", 50000),
         },
         shared
     )
-    test(#over == 4, "a run reports every one")
+    test(#over == 5, "a run reports every one, loading included")
     local dispositions: {
         [string]: string
-    } = {keptslowtest = "keep", keptslowertest = "keep", portedtest = "port", undeclaredtest = "keep"}
+    } = {
+        keptslowtest = "keep",
+        keptslowertest = "keep",
+        keptloadingtest = "keep",
+        portedtest = "port",
+        undeclaredtest = "keep"
+    }
     local failing = policy.failing(over, function(name: string): string?
         return dispositions[name]
     end)
-    test(#failing == 1 and failing[1].suite == "keptslowertest", "only the kept suite past the slack fails")
+    test(#failing == 1 and failing[1].suite == "keptslowertest", "only the kept suite whose cases are past the slack fails")
 end
 
 function suite.theSuitesThatDeclareNoBudgetAreListedSlowestFirst(): nil

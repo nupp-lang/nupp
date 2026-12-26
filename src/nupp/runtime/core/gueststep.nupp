@@ -66,6 +66,7 @@ const coreuserdata = require("nupp.runtime.core.coreuserdata")
 const guestgc = require("nupp.runtime.core.guestgc")
 const setoperations = require("nupp.runtime.setoperations")
 const guestsetops = require("nupp.runtime.core.guestsetops")
+const guestindex = require("nupp.runtime.core.guestindex")
 const tiering = require("nupp.runtime.core.tiering")
 
 -- The opcodes derived here, as nupp.compiler.vm.corebytecode numbers them.
@@ -164,13 +165,6 @@ local function tableHeader(value: uint64): uint64
     end
 
     return value & values.PAYLOAD
-end
-
--- Whether `key` names a field of struct `subject` by name, which its
--- declaration's metatable reads and writes (guestmeta.structmeta), not an
--- element of its storage.
-local function structNamed(ctx: voidptr, subject: uint64, key: uint64): boolean
-    return strings.header(key) ~= 0ULL and guestmeta.structmeta(ctx, subject) ~= values.NIL
 end
 
 -- math.floor of a float's bits: an integer immediate when the floor is in the
@@ -695,73 +689,24 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == EQ then
+        -- Admission keeps every register operand in the window (chunkadmission).
         local dst, lhs, rhs = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
-        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
-        -- Admission keeps every register operand in the window (chunkadmission).
-        -- Admission keeps every register operand in the window (chunkadmission).
-        -- Admission keeps every register operand in the window (chunkadmission).
         local left, right = slots.readValue(frame, regs, lhs), slots.readValue(frame, regs, rhs)
-        local result = guestarith.equal(left, right)
-        -- Two distinct tables are equal when an __eq of theirs says so, and
-        -- two structs of one type when their declaration's does.
-        local tabled = tableHeader(left) ~= 0ULL and tableHeader(right) ~= 0ULL
-        local structured: uint64 = 0ULL
-        if result ~= 1ULL and not tabled then
-            structured = guestmeta.structequality(ctx, left, right)
+        local result = guestindex.equal(ctx, frame, pc, left, right, native.word(dst))
+        if result == guestindex.FAILED then
+            return native.fail()
+        elseif result == guestindex.CALLED then
+            -- A metamethod's frame is active now.
+            local s = native.pointer(ops.state(ctx))
+            local current = native.pointer(access.active(s))
+            local currentValues = native.pointer(access.values(s, current))
+            local currentIntegers = native.pointer(access.integers(s, current))
+            local currentFloats = native.pointer(access.floats(s, current))
+            local currentPC = native.pointer(access.pc(s, current))
+            access.refresh(s, current, ctx)
+            return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
         end
-        if result ~= 1ULL and (tabled or structured ~= 0ULL) then
-            -- Two Sets are equal when they hold the same members, or as their
-            -- metatable's route says.
-            local route = values.NIL
-            if tabled then
-                route = guestsetops.route(ctx, setoperations.EQUAL, left, right)
-            end
-            if route == values.TRUE then
-                slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.EQUAL, left, right))
-                return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
-            end
-            local callee = route
-            if structured ~= 0ULL then
-                callee = structured
-            elseif callee == values.NIL then
-                callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, left, right)
-            end
-            if callee ~= 0ULL then
-                if count < 5ULL then
-                    ops.fail(ctx, frame, pc, ops.INVALID)
-                    return native.fail()
-                end
-                local top = native.index(count - 4ULL)
-                local nargs: uint64 = 2ULL
-                slots.writeValue(frame, regs, top, callee)
-                if route ~= values.NIL then
-                    slots.writeValue(frame, regs, top + 1, values.TAG_INTEGER | setoperations.EQUAL)
-                    slots.writeValue(frame, regs, top + 2, left)
-                    slots.writeValue(frame, regs, top + 3, right)
-                    nargs = 3ULL
-                else
-                    slots.writeValue(frame, regs, top + 1, left)
-                    slots.writeValue(frame, regs, top + 2, right)
-                end
-                if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 1ULL) ~= 1ULL then
-                    return native.fail()
-                end
-                local s = native.pointer(ops.state(ctx))
-                local current = native.pointer(access.active(s))
-                local currentValues = native.pointer(access.values(s, current))
-                local currentIntegers = native.pointer(access.integers(s, current))
-                local currentFloats = native.pointer(access.floats(s, current))
-                local currentPC = native.pointer(access.pc(s, current))
-                access.refresh(s, current, ctx)
-                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
-            end
-        end
-        slots.writeValue(frame, regs, dst, native.chooseWord(result == 1ULL, values.TRUE, values.FALSE))
-        -- Admission keeps an instruction that falls through off its function's
-        -- last (chunkadmission): the next one is there.
-        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
-
-        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
+        slots.writeValue(frame, regs, dst, result)
     elseif opcode == REQUIRE then
         -- guestops.charge records why.
         if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
@@ -969,97 +914,17 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
             return native.fail()
         end
-        local dst = program.readByte(pc, 1)
-        local object = program.readByte(pc, 2)
-        local key = program.readByte(pc, 3)
-        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
         -- Admission keeps every register operand in the window (chunkadmission).
-        local header = tableHeader(slots.readValue(frame, regs, object))
-        if header == 0ULL
-            and corestorage.isstorage(slots.readValue(frame, regs, object))
-            and not structNamed(ctx, slots.readValue(frame, regs, object), slots.readValue(frame, regs, key))
-        then
-            -- Storage's element at a zero-based index.
-            local element = gueststorage.storageget(
-                ctx,
-                slots.readValue(frame, regs, object),
-                slots.readValue(frame, regs, key)
-            )
-            if element == corestorage.READ_ERROR then
-                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-                return native.fail()
-            end
-            slots.writeValue(frame, regs, dst, element)
-            local after = native.address(pc) + ops.INSTRUCTION_BYTES
-            local codeBytes = native.load64(
-                frame,
-                native.fieldOffset<frames.Frame>("instructionCount")
-            ) << ops.INSTRUCTION_SHIFT
-            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
-                ops.fail(ctx, frame, pc, ops.INVALID)
-                return native.fail()
-            end
-            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
+        local dst, object, key = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
+        local subject, keyValue = slots.readValue(frame, regs, object), slots.readValue(frame, regs, key)
+        local value = guestindex.direct(ctx, pc, subject, keyValue)
+        if value == guestindex.MISSING then
+            value = guestindex.read(ctx, frame, pc, subject, keyValue, native.word(dst))
         end
-        if header == 0ULL then
-            -- A thread's fields are its shared metatable's (`co:status()`), and a
-            -- userdata's its metatable's __index table.
-            header = guestmeta.objectIndex(ctx, slots.readValue(frame, regs, object))
-        end
-        local keyValue = slots.readValue(frame, regs, key)
-        -- A key no normalization changes (an object or an integer) is read from
-        -- the table directly; its metatable is reached only for a key it lacks.
-        local keyTag = keyValue & values.TAG_MASK
-        if header ~= 0ULL and (keyTag == values.TAG_OBJ or keyTag == values.TAG_INTEGER) then
-            -- An object key is looked for first where this instruction last
-            -- found one (guestscope.fieldSite): a record's field is where the
-            -- record's constructor put it.
-            local site = guestscope.fieldSite(ctx, pc)
-            local direct = values.NIL
-            if keyTag == values.TAG_OBJ and site ~= 0ULL then
-                direct = tables.listedAt(header, keyValue, native.word(native.load8(native.pointer(site), 0)))
-            end
-            if direct == values.NIL then
-                direct = tables.get(header, keyValue)
-                if direct ~= values.NIL and keyTag == values.TAG_OBJ and site ~= 0ULL then
-                    local position = tables.listedPosition(header, keyValue)
-                    if position ~= tables.LISTED_NONE then
-                        native.store8(native.pointer(site), 0, position)
-                    end
-                end
-            end
-            if direct ~= values.NIL or tables.meta(header) == values.NIL then
-                slots.writeValue(frame, regs, dst, direct)
-                local following = native.address(pc) + ops.INSTRUCTION_BYTES
-
-                return native.dispatch(native.pointer(following), regs, ints, floats, ctx, frame)
-            end
-        end
-        local value = values.NIL
-        if header == 0ULL then
-            -- A userdata whose __index is a function is read through it.
-            local indexed = slots.readValue(frame, regs, object)
-            local indexer = guestmeta.objectIndexer(ctx, indexed)
-            if indexer == 0ULL then
-                guesterrors.fault(ctx, guestscope.FAULT_INDEX, indexed, values.NIL)
-                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-                return native.fail()
-            end
-            guestmeta.pend(ctx, indexer, indexed & values.PAYLOAD)
-        else
-            value = guestmeta.tableGet(ctx, header, keyValue)
-        end
-        local callee = guestmeta.takeMeta(ctx)
-        if callee ~= 0ULL then
-            -- An __index function: called with the table and the key from the
-            -- top of the call window, its result landing in dst.
-            local top = native.index(count - 4ULL)
-            slots.writeValue(frame, regs, top, callee)
-            slots.writeValue(frame, regs, top + 1, guestmeta.metaSelf(ctx))
-            slots.writeValue(frame, regs, top + 2, keyValue)
-            if ops.metaCall(ctx, frame, pc, 2ULL, native.word(dst), 0ULL) ~= 1ULL then
-                return native.fail()
-            end
+        if value == guestindex.FAILED then
+            return native.fail()
+        elseif value == guestindex.CALLED then
+            -- A metamethod's frame is active now.
             local s = native.pointer(ops.state(ctx))
             local current = native.pointer(access.active(s))
             local currentValues = native.pointer(access.values(s, current))
@@ -1070,76 +935,25 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
         end
         slots.writeValue(frame, regs, dst, value)
-        -- Admission keeps an instruction that falls through off its function's
-        -- last (chunkadmission): the next one is there.
-        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
-
-        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == SET_IDX then
         -- guestops.charge records why.
         if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
             return native.fail()
         end
-        local object = program.readByte(pc, 1)
-        local key = program.readByte(pc, 2)
-        local src = program.readByte(pc, 3)
-        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
         -- Admission keeps every register operand in the window (chunkadmission).
-        local header = tableHeader(slots.readValue(frame, regs, object))
-        if header == 0ULL
-            and corestorage.isstorage(slots.readValue(frame, regs, object))
-            and not structNamed(ctx, slots.readValue(frame, regs, object), slots.readValue(frame, regs, key))
-        then
-            if gueststorage.storageset(
-                ctx,
-                slots.readValue(frame, regs, object),
-                slots.readValue(frame, regs, key),
-                slots.readValue(frame, regs, src)
-            ) ~= 0ULL then
-                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-                return native.fail()
-            end
-            local after = native.address(pc) + ops.INSTRUCTION_BYTES
-            local codeBytes = native.load64(
-                frame,
-                native.fieldOffset<frames.Frame>("instructionCount")
-            ) << ops.INSTRUCTION_SHIFT
-            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
-                ops.fail(ctx, frame, pc, ops.INVALID)
-                return native.fail()
-            end
-            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
-        end
-        local status = guestmeta.META_PENDING
-        if header == 0ULL then
-            -- A struct's field written by name, through its declaration's
-            -- __newindex.
-            if not guestmeta.structset(ctx, slots.readValue(frame, regs, object)) then
-                guesterrors.fault(ctx, guestscope.FAULT_INDEX, slots.readValue(frame, regs, object), values.NIL)
-                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-                return native.fail()
-            end
-        else
-            status = guestmeta.tableSet(
-                ctx,
-                header,
-                slots.readValue(frame, regs, key),
-                slots.readValue(frame, regs, src)
-            )
-        end
-        if status == guestmeta.META_PENDING then
-            -- A __newindex function: called with the table, key and value from
-            -- the top of the call window; its result is dropped.
-            local top = native.index(count - 4ULL)
-            local keyValue = slots.readValue(frame, regs, key)
-            local item = slots.readValue(frame, regs, src)
-            slots.writeValue(frame, regs, top, guestmeta.takeMeta(ctx))
-            slots.writeValue(frame, regs, top + 1, guestmeta.metaSelf(ctx))
-            slots.writeValue(frame, regs, top + 2, keyValue)
-            slots.writeValue(frame, regs, top + 3, item)
-            if ops.metaCall(ctx, frame, pc, 3ULL, count - 1ULL, 0ULL) ~= 1ULL then
-                return native.fail()
-            end
+        local object, key, src = program.readByte(pc, 1), program.readByte(pc, 2), program.readByte(pc, 3)
+        local stored = guestindex.write(
+            ctx,
+            frame,
+            pc,
+            slots.readValue(frame, regs, object),
+            slots.readValue(frame, regs, key),
+            slots.readValue(frame, regs, src)
+        )
+        if stored == guestindex.FAILED then
+            return native.fail()
+        elseif stored == guestindex.CALLED then
+            -- A metamethod's frame is active now.
             local s = native.pointer(ops.state(ctx))
             local current = native.pointer(access.active(s))
             local currentValues = native.pointer(access.values(s, current))
@@ -1149,25 +963,6 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             access.refresh(s, current, ctx)
             return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
         end
-        if status == guestmeta.READONLY then
-            guesterrors.fault(ctx, guestscope.FAULT_READONLY, values.NIL, values.NIL)
-            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-            return native.fail()
-        end
-        if status == tables.BAD_KEY then
-            guesterrors.fault(ctx, guestscope.FAULT_KEY, slots.readValue(frame, regs, key), values.NIL)
-            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-            return native.fail()
-        end
-        if status ~= tables.OK then
-            ops.fail(ctx, frame, pc, ops.RESOURCE)
-            return native.fail()
-        end
-        -- Admission keeps an instruction that falls through off its function's
-        -- last (chunkadmission): the next one is there.
-        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
-
-        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == LEN then
         local dst = program.readByte(pc, 1)
         local src = program.readByte(pc, 2)
@@ -2754,7 +2549,12 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         local failed = result == values.FALSE
         local problem = slots.readValue(frame, regs, status + 1)
         if wanted == 0 then
-            local pack = result & values.PAYLOAD
+            local pack = tableHeader(result)
+            if pack == 0ULL then
+                guesterrors.fault(ctx, guestscope.FAULT_INDEX, result, values.NIL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
             failed = tables.get(pack, values.TAG_INTEGER | 1ULL) == values.FALSE
             problem = tables.get(pack, values.TAG_INTEGER | 2ULL)
         end

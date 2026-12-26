@@ -845,7 +845,7 @@ return use
         wrong = "export function ask(): nil\n    coroutine.yield(\"name\")\nend\n",
         right = "export function ask() yields(string) resumes(any): nil\n    coroutine.yield(\"name\")\nend\n",
         related = {"NUPP2010"},
-        docs = "docs/learn/runtime/concurrency/suspension.md",
+        docs = "docs/learn/runtime/concurrency/suspension.md#raw-coroutine-yields-keep-explicit-control",
     },
     {
         code = "NUPP2157",
@@ -1798,6 +1798,25 @@ ENTRIES[
     wrong = "local function build(): nil\n    local values = {}\nend\n\n@noalloc do\n    build()\nend\n",
     right = "local function update(): nil\n    local n = 1\nend\n\n@noalloc do\n    update()\nend\n",
     related = {"NUPP2112", "NUPP2711"},
+    docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP2712",
+    summary = "A `@nogc` function can reach the collected heap",
+    rule = "A `@nogc` function may allocate only what the compiler can free when the "
+    .. "function returns, and may call only functions that do the same. A call through a "
+    .. "function value or an interface method passes when its type says `@nogc`. Growing "
+    .. "a collection it was given is its caller's to answer for.",
+    wrong = "local record Hit\n    distance: integer\nend\n\n"
+    .. "@nogc\nlocal function nearest(distance: integer): Hit\n"
+    .. "    return Hit(distance = distance)\nend\n",
+    right = "local record Hit\n    distance: integer\nend\n\n"
+    .. "@nogc\nlocal function nearest(distance: integer): integer\n"
+    .. "    local hit = Hit(distance = distance)\n    return hit.distance\nend\n",
+    related = {"NUPP2710"},
     docs = "docs/learn/language/effects.md#allocation-and-raising-checks",
 }
 

@@ -413,6 +413,25 @@ local UNITS = {
 }
 
 UNITS[#UNITS + 1] = {
+    name = "reloadfieldsunits",
+    modules = {"reloadfieldsunits", "unitentry"},
+    entries = {{"reloadfieldsunits", "fields", 1}},
+    cases = function()
+        -- Equal; two fields that trade places; one more field; no entry; an
+        -- entry that is no type; another size; no size.
+        return {
+            {"fields", {0}, 1},
+            {"fields", {1}, 0},
+            {"fields", {2}, 0},
+            {"fields", {3}, 0},
+            {"fields", {4}, 0},
+            {"fields", {5}, 0},
+            {"fields", {6}, 0}
+        }
+    end
+}
+
+UNITS[#UNITS + 1] = {
     name = "datastackunits",
     modules = {"datastackunits", "unitentry"},
     entries = {
@@ -425,7 +444,10 @@ UNITS[#UNITS + 1] = {
         {"datastackunits", "commits", 1},
         {"datastackunits", "running", 1},
         {"datastackunits", "snapshot", 2},
-        {"datastackunits", "refusals", 1}
+        {"datastackunits", "refusals", 1},
+        {"datastackunits", "destinations", 1},
+        {"datastackunits", "regionResults", 1},
+        {"datastackunits", "twoStacks", 1}
     },
     cases = function()
         -- Each answers 0, or the bits of the checks that failed.
@@ -435,7 +457,7 @@ UNITS[#UNITS + 1] = {
         for _, length in ipairs({1, 3, 255}) do
             cases[#cases + 1] = {"arrays", {length}, 0}
         end
-        for which = 0, 1 do
+        for which = 0, 2 do
             cases[#cases + 1] = {"guard", {which}, 0}
         end
         -- Return, recovery at a protected call, a landing raise, cancelling.
@@ -447,8 +469,17 @@ UNITS[#UNITS + 1] = {
                 cases[#cases + 1] = {"traced", {count, stress}, 0}
             end
         end
-        for which = 0, 1 do
+        for which = 0, 2 do
             cases[#cases + 1] = {"commits", {which}, 0}
+        end
+        -- A result in its caller's frame: both callees return, and both are
+        -- unwound; and a result in its caller's region, many times over.
+        for how = 0, 1 do
+            cases[#cases + 1] = {"destinations", {how}, 0}
+        end
+        cases[#cases + 1] = {"regionResults", {100000}, 0}
+        for how = 0, 3 do
+            cases[#cases + 1] = {"twoStacks", {how}, 0}
         end
         -- A running thread's values stack is a root: in small increments
         -- and in one.
@@ -482,7 +513,8 @@ UNITS[#UNITS + 1] = {
         {"typedstorageunits", "regions", 2},
         {"typedstorageunits", "pages", 2},
         {"typedstorageunits", "growth", 2},
-        {"typedstorageunits", "storeInRegion", 1}
+        {"typedstorageunits", "storeInRegion", 1},
+        {"typedstorageunits", "arrayInRegion", 1}
     },
     cases = function()
         return {
@@ -498,7 +530,9 @@ UNITS[#UNITS + 1] = {
             -- An array that outgrows pages, and one collected at every step.
             {"growth", {20000, 0}, 0},
             {"growth", {3000, 1}, 0},
-            {"storeInRegion", {1000}, 0}
+            {"storeInRegion", {1000}, 0},
+            {"arrayInRegion", {1}, 0},
+            {"arrayInRegion", {250}, 0}
         }
     end
 }

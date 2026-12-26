@@ -1,0 +1,491 @@
+-- What a loaded chunk may do with a typed object: a program for each rule
+-- nupp.core.bytecode.objectrules states that keeps it and answers, and one
+-- with a single change that breaks it, which `load` refuses before it runs.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it
+-- by name when it runs.
+local loader: any = require
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local coretarget: any = loader("nupp.compiler.vm.coretarget")
+local objectrules: any = loader("nupp.core.bytecode.objectrules")
+
+local M = {}
+
+local type Code = {{any}}
+
+-- `ENTER` for two integer and two float slots and no typed entry.
+const ENTER: {any} = {"ENTER", 2, 2, 0, 0, 0}
+
+-- Skips the test unless this process's runtime dispatches every typed opcode:
+-- one built by an older compiler sends them to its invalid handler.
+local function needsTypedRuntime(): nil
+    local snapshot = coretarget.capture()
+    for name, id in pairs(bytecode.typedIds()) do
+        if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
+            test.suite.skip("the runtime does not dispatch " .. name)
+        end
+    end
+end
+
+-- Raises unless `code` loads and answers `expected`.
+local function accepted(name: string, code: Code, expected: any): nil
+    local ok, value = pcall(conformance.runCode, code)
+    test(ok, name .. ": " .. tostring(value))
+    test.eq(value, expected, name)
+end
+
+-- Raises unless `load` refuses `code`.
+local function refused(name: string, code: Code): nil
+    local ok, problem = pcall(conformance.runCode, code)
+    test(not ok, name .. " is admitted")
+    test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
+end
+
+-- `code` with instruction `at` replaced by `instruction`.
+local function changed(code: Code, at: integer, instruction: {any}): Code
+    local made: Code = {}
+    for index, each in ipairs(code) do
+        made[index] = index == at and instruction or each
+    end
+
+    return made
+end
+
+-- An object of `class` with one reference and two raw words, each written and
+-- the second raw one read back.
+local function object(class: string): Code
+    return {
+        ENTER,
+        {"NEW." .. class, 2, 1, 2, 0},
+        {"KINT", 0, 7},
+        {"STOREF.V." .. class, 2, 1, 0},
+        {"STOREF.I64." .. class, 2, 0, 1},
+        {"STOREF.I64." .. class, 2, 0, 2},
+        {"LOADF.I64", 1, 2, 2},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+end
+
+function M.fieldsStayInsideTheirObject(): nil
+    needsTypedRuntime()
+    for _, class in ipairs(objectrules.STORED) do
+        local code = object(class)
+        accepted(class, code, 7)
+        refused(class .. " read past its last word", changed(code, 7, {"LOADF.I64", 1, 2, 3}))
+        refused(class .. " raw read of a reference", changed(code, 7, {"LOADF.I64", 1, 2, 0}))
+        refused(class .. " reference read of a raw word", changed(code, 7, {"LOADF.V", 1, 2, 1}))
+        refused(class .. " raw store over a reference", changed(code, 5, {"STOREF.I64." .. class, 2, 0, 0}))
+        refused(class .. " raw store past its last word", changed(code, 6, {"STOREF.I64." .. class, 2, 0, 3}))
+        refused(class .. " float store past its last word", changed(code, 6, {"STOREF.F64." .. class, 2, 0, 3}))
+        refused(class .. " reference store over a raw word", changed(code, 4, {"STOREF.V." .. class, 2, 1, 1}))
+        refused(class .. " smaller than its fields", changed(code, 2, {"NEW." .. class, 2, 1, 1, 0}))
+    end
+end
+
+function M.aStoreNamesItsObjectsClass(): nil
+    needsTypedRuntime()
+    for _, class in ipairs(objectrules.STORED) do
+        for _, other in ipairs(objectrules.STORED) do
+            if class ~= other then
+                refused(class .. " stored as " .. other, changed(object(class), 5, {"STOREF.I64." .. other, 2, 0, 1}))
+            end
+        end
+    end
+end
+
+-- An object made for the caller takes a collected one's stores, and in a function
+-- entered by today's calls is one.
+function M.aResultTakesACollectedObjectsStores(): nil
+    needsTypedRuntime()
+    local code = changed(object("GC"), 2, {"NEW.RESULT", 2, 1, 2, 0})
+    accepted("RESULT", code, 7)
+    refused("RESULT stored as FRAME", changed(code, 5, {"STOREF.I64.FRAME", 2, 0, 1}))
+    refused("RESULT given to a return", changed(code, 9, {"Ret", 2}))
+end
+
+function M.onlyAnObjectHasFields(): nil
+    needsTypedRuntime()
+    local code = object("FRAME")
+    refused("a load from the argument", changed(code, 7, {"LOADF.I64", 1, 1, 2}))
+    refused("a store into the argument", changed(code, 6, {"STOREF.I64.FRAME", 1, 0, 2}))
+    refused("a load from a slot nothing wrote", changed(code, 7, {"LOADF.I64", 1, 3, 2}))
+    refused("a load after a value replaced the object", changed(code, 6, {"BOX.I", 2, 0}))
+end
+
+function M.aCopyIsTheSameObject(): nil
+    needsTypedRuntime()
+    for _, copy in ipairs({"Move", "MOV.V"}) do
+        local code: Code = {
+            ENTER,
+            {"NEW.FRAME", 2, 0, 1, 0},
+            {copy, 3, 2},
+            {"KINT", 0, 7},
+            {"STOREF.I64.FRAME", 2, 0, 0},
+            {"LOADF.I64", 1, 3, 0},
+            {"BOX.I", 1, 1},
+            {"Ret", 1}
+        }
+        accepted(copy, code, 7)
+        refused(copy .. " of a value", changed(code, 3, {copy, 3, 1}))
+    end
+end
+
+-- Two paths that meet agree on what a slot holds, or nothing reads it.
+function M.pathsThatMeetAgree(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEW.FRAME", 2, 0, 1, 0},
+        {"JmpIf", 1, 1},
+        {"NEW.FRAME", 2, 0, 1, 0},
+        {"KINT", 0, 7},
+        {"STOREF.I64.FRAME", 2, 0, 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("one layout on both paths", code, 7)
+    refused("a value on one path", changed(code, 4, {"BOX.I", 2, 0}))
+    refused("another layout on one path", changed(code, 4, {"NEW.FRAME", 2, 0, 2, 0}))
+    refused("another class on one path", changed(code, 4, {"NEW.REGION", 2, 0, 1, 0}))
+end
+
+-- What the end of a loop leaves in a slot reaches its start.
+function M.aLoopIsCheckedUntilItSettles(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEW.FRAME", 2, 0, 1, 0},
+        {"KINT", 0, 7},
+        {"STOREF.I64.FRAME", 2, 0, 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"Not", 3, 1},
+        {"JmpIf", 3, -4},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("an object made before the loop", code, 7)
+    refused("a value the loop's end leaves", changed(code, 6, {"Nil", 2}))
+end
+
+function M.nothingElseReadsAnObject(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEW.FRAME", 2, 1, 0, 0},
+        {"NewTable", 3},
+        {"SetIdx", 3, 1, 1},
+        {"STOREF.V.FRAME", 2, 1, 0},
+        {"LOADF.V", 1, 2, 0},
+        {"Ret", 1}
+    }
+    accepted("values beside an object", code, 1)
+    refused("a return", changed(code, 7, {"Ret", 2}))
+    refused("a store in a table", changed(code, 4, {"SetIdx", 3, 1, 2}))
+    refused("a read as a table", changed(code, 6, {"GetIdx", 1, 2, 1}))
+    refused("a store in itself", changed(code, 5, {"STOREF.V.FRAME", 2, 2, 0}))
+    refused("a cell", changed(code, 4, {"NewCell", 3, 2}))
+    refused("arithmetic", changed(code, 4, {"Add", 3, 2, 1}))
+    refused("a test", changed(code, 4, {"Not", 3, 2}))
+    refused("an unboxing", changed(code, 4, {"UNBOX.I", 0, 2}))
+    refused("a yield", changed(code, 4, {"YIELD.V", 3, 2}))
+    refused("a return of several", changed(code, 7, {"RetN", 1, 2}))
+end
+
+-- A metamethod's call is staged in the frame's last slots, which the
+-- instruction that makes it does not name.
+function M.noObjectSitsWhereACallIsStaged(): nil
+    needsTypedRuntime()
+    local slots = conformance.valueSlots()
+
+    local function parked(slot: integer): Code
+        return {ENTER, {"NEW.FRAME", slot, 0, 1, 0}, {"Add", 1, 1, 1}, {"Ret", 1}}
+    end
+
+    accepted("below the last four slots", parked(slots - 5), 2)
+    for slot = slots - 4, slots - 1 do
+        refused("slot " .. slot .. " of " .. slots, parked(slot))
+    end
+    accepted("the last slot, with no call", {ENTER, {"NEW.FRAME", slots - 1, 0, 1, 0}, {"Ret", 1}}, 1)
+end
+
+-- A handler's step reads every result as one pack, which only its protected
+-- call makes: given another value it raises, as a spread of one does.
+function M.aHandlersPackIsATable(): nil
+    needsTypedRuntime()
+    for _, value in ipairs({{"BOX.I", 2, 0}, {"Nil", 2}, {"BOX.F", 2, 0}} as Code) do
+        local ok, problem = pcall(conformance.runCode, {
+            ENTER,
+            {"KINT", 0, 4096},
+            {"KF64", 0, 0},
+            value,
+            {"XPHandle", 2, 1, 0},
+            {"Ret", 1}
+        })
+        test(not ok and tostring(problem):find("attempt to index", 1, true) ~= nil, tostring(problem))
+    end
+end
+
+-- A region opened, an object made in it, read and closed.
+local function closing(): Code
+    return {
+        ENTER,
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"KINT", 1, 7},
+        {"STOREF.I64.REGION", 2, 1, 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"REGION.CLOSE", 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+end
+
+-- A close names a slot that holds the start of a region still open.
+function M.aCloseEndsARegionThatIsOpen(): nil
+    needsTypedRuntime()
+    local code = closing()
+    accepted("an object read before its region closes", code, 7)
+    refused("a start nothing opened", changed(code, 2, {"KINT", 0, 0}))
+    refused("a close of another slot", changed(code, 7, {"REGION.CLOSE", 1}))
+    refused("a start written over", changed(code, 6, {"LOADF.I64", 0, 2, 0}))
+    refused("a read after the close", {
+        ENTER,
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"REGION.CLOSE", 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    })
+    local copied: Code = {ENTER, {"REGION.OPEN", 0}, {"MOV.I", 1, 0}, {"KINT", 0, 0}, {"REGION.CLOSE", 1}, {"Ret", 1}}
+    accepted("a copy of a start", copied, 1)
+    refused("a copy of another integer", changed(copied, 2, {"KINT", 0, 0}))
+    refused("the slot the copy was from", changed(copied, 5, {"REGION.CLOSE", 0}))
+end
+
+-- A close frees what was made since its region opened, in regions inside it
+-- too, and nothing made before.
+function M.aCloseFreesOnlyItsOwnRegion(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"KINT", 1, 7},
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"STOREF.I64.REGION", 2, 1, 0},
+        {"REGION.OPEN", 1},
+        {"NEW.REGION", 3, 0, 1, 0},
+        {"REGION.CLOSE", 1},
+        {"LOADF.I64", 1, 2, 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("an object of the region around the one closed", code, 7)
+    refused("an object of the closed region", changed(code, 9, {"LOADF.I64", 1, 3, 0}))
+    refused("an object the outer close frees", changed(code, 8, {"REGION.CLOSE", 0}))
+    local both = changed(code, 8, {"REGION.CLOSE", 0})
+    refused("a region inside the closed one", changed(both, 9, {"REGION.CLOSE", 1}))
+    accepted("a region closed twice", changed(changed(code, 9, {"REGION.CLOSE", 1}), 10, {"Nil", 3}), 1)
+    for _, class in ipairs({"FRAME", "GC"}) do
+        local kept = changed(changed(closing(), 3, {"NEW." .. class, 2, 0, 1, 0}), 5, {"STOREF.I64." .. class, 2, 1, 0})
+        accepted(
+            class .. " made in a region",
+            changed(
+                changed(kept, 6, {
+                    "REGION.CLOSE",
+                    0
+                }),
+                7,
+                {
+                    "LOADF.I64",
+                    1,
+                    2,
+                    0
+                }
+            ),
+            7
+        )
+    end
+end
+
+-- Where paths meet, what one of them freed is gone, and a region only one of
+-- them opened cannot be closed.
+function M.pathsThatMeetAgreeOnRegions(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"KINT", 1, 7},
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"STOREF.I64.REGION", 2, 1, 0},
+        {"JmpIf", 1, 1},
+        {"MOV.I", 1, 1},
+        {"LOADF.I64", 1, 2, 0},
+        {"REGION.CLOSE", 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("a region open on both paths", code, 7)
+    refused("a close on one path", changed(code, 7, {"REGION.CLOSE", 0}))
+    refused("an open on one path", {
+        ENTER,
+        {"KINT", 0, 0},
+        {"JmpIf", 1, 1},
+        {"REGION.OPEN", 0},
+        {"REGION.CLOSE", 0},
+        {"Ret", 1}
+    })
+    accepted(
+        "a region either path opened",
+        {
+            ENTER,
+            {"JmpIf", 1, 2},
+            {"REGION.OPEN", 0},
+            {"JMP", 1},
+            {"REGION.OPEN", 0},
+            {"NEW.REGION", 2, 0, 1, 0},
+            {"REGION.CLOSE", 0},
+            {"Ret", 1}
+        },
+        1
+    )
+end
+
+-- A loop opens its region on the way in and closes it on the way round.
+function M.aLoopClosesItsRegionEachPass(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"KINT", 1, 7},
+        {"REGION.OPEN", 0},
+        {"NEW.REGION", 2, 0, 1, 0},
+        {"STOREF.I64.REGION", 2, 1, 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"Not", 3, 1},
+        {"JmpIfNot", 3, 2},
+        {"REGION.CLOSE", 0},
+        {"JMP", -7},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("an object made each pass", code, 7)
+    refused("a store in the last pass's object", changed(code, 10, {"JMP", -6}))
+    refused("a start the loop writes over", changed(code, 6, {"KINT", 0, 0}))
+end
+
+-- The instructions on tagged values, each reading slot 2.
+const READING: {
+    Code
+} = {
+    {{"GETCELL.V", 3, 2}},
+    {{"SETCELL.V", 2, 1}, {"SETCELL.V", 1, 2}},
+    {{"JT.V", 2, 0}, {"JF.V", 2, 0}, {"NOT.V", 3, 2}, {"ISNIL.V", 3, 2}},
+    {{"GETKEY.V", 3, 2, 1}, {"SETKEY.V", 2, 1, 1}, {"SETKEY.V", 1, 2, 1}},
+    {{"GETIDX.V", 3, 2, 1}, {"GETIDX.V", 3, 1, 2}},
+    {{"SETIDX.V", 2, 1, 1}, {"SETIDX.V", 1, 2, 1}, {"SETIDX.V", 1, 1, 2}},
+    {{"EQ.V", 3, 2, 1}, {"EQ.V", 3, 1, 2}}
+}
+
+-- None of them takes an object, since a table, a cell or a metamethod could keep it;
+-- the same instruction is admitted once the slot holds a plain value. The code jumps
+-- over it, so only the check of the chunk answers.
+function M.aValueInstructionTakesNoObject(): nil
+    needsTypedRuntime()
+    for _, class in ipairs({"GC", "RESULT", "FRAME", "REGION"}) do
+        for _, instructions in ipairs(READING) do
+            for _, instruction in ipairs(instructions) do
+                local name = instruction[1] .. " of a " .. class .. " object"
+                local open: {any} = class == "REGION" and {"REGION.OPEN", 0} or {"KINT", 0, 0}
+                local close: {any} = class == "REGION" and {"REGION.CLOSE", 0} or {"KINT", 0, 0}
+                local code: Code = {
+                    ENTER,
+                    {"KV", 4, 2},
+                    open,
+                    {"NEW." .. class, 2, 1, 0, 0},
+                    {"KV", 2, 0},
+                    {"JT.V", 4, 1},
+                    instruction,
+                    close,
+                    {"Ret", 1}
+                }
+                accepted(name, code, 1)
+                refused(name, changed(code, 5, {"KV", 3, 0}))
+            end
+        end
+    end
+end
+
+-- What defines a plain value ends what an object's slot held.
+function M.aValueInstructionEndsAnObject(): nil
+    needsTypedRuntime()
+    for _, instruction in ipairs(
+        {{"KV", 2, 0}, {"KSTR", 2, 1}, {"NOT.V", 2, 1}, {"ISNIL.V", 2, 1}, {"EQ.V", 2, 1, 1}} as Code
+    ) do
+        local code: Code = {ENTER, {"NEW.FRAME", 2, 0, 1, 0}, instruction, {"NOT.V", 3, 2}, {"Ret", 1}}
+        accepted(instruction[1] as string, code, 1)
+        refused(instruction[1] as string, changed(code, 4, {"LOADF.I64", 0, 2, 0}))
+    end
+end
+
+-- One that may call a metamethod stages it in the frame's last slots, which hold no
+-- object then.
+function M.aMetamethodsSlotsHoldNoObject(): nil
+    needsTypedRuntime()
+    local last = conformance.valueSlots() - 1
+    for _, instruction in ipairs(
+        {
+            {"GETKEY.V", 3, 1, 1},
+            {"SETKEY.V", 1, 1, 1},
+            {"GETIDX.V", 3, 1, 1},
+            {"SETIDX.V", 1, 1, 1},
+            {"EQ.V", 3, 1, 1}
+        } as Code
+    ) do
+        local code: Code = {
+            ENTER,
+            {"KV", 4, 2},
+            {"NEW.FRAME", last - 4, 0, 1, 0},
+            {"JT.V", 4, 1},
+            instruction,
+            {"Ret", 1}
+        }
+        accepted(instruction[1] as string, code, 1)
+        refused(instruction[1] as string, changed(code, 3, {"NEW.FRAME", last - 3, 0, 1, 0}))
+    end
+end
+
+-- An opcode with a value operand states a rule, and a rule names an opcode.
+function M.everyOpcodeHasARule(): nil
+    local known: {[string]: boolean} = {}
+    for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
+        for name in pairs(ids as {[string]: integer}) do
+            known[name] = true
+            test(objectrules.of(name, bytecode.describe(name).fields) ~= nil, name)
+        end
+    end
+    for name in pairs(objectrules.rows() as {[string]: any}) do
+        test(known[name], name .. " has a rule and no opcode")
+    end
+    local ok, problem = pcall(objectrules.of, "NOBODY.V", {{class = "v", mode = "use", offset = 1, bytes = 1}})
+    test(not ok and tostring(problem):find("no object rule for NOBODY.V", 1, true) ~= nil, tostring(problem))
+end
+
+-- The opcodes no loaded chunk may hold are refused whatever they are given.
+function M.refusedOpcodesAreRefused(): nil
+    needsTypedRuntime()
+    for name, rule in pairs(objectrules.rows() as {[string]: any}) do
+        if rule.kind == "refused" then
+            local instruction: {any} = {name}
+            for index in ipairs(bytecode.describe(name).fields) do
+                instruction[index + 1] = 0
+            end
+            refused(name, {ENTER, instruction, {"Ret", 1}})
+        end
+    end
+end
+
+return M

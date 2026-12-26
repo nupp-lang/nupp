@@ -6,21 +6,27 @@ module nupp.runtime.core.datasnapshot
 --
 -- The image holds no process address. Its integer keys from 1 on:
 --
---   1  the bytes on the values stack, then 2 those on the raw stack, each a
---      multiple of 16 and at most frames.DATA_BYTES
---   3  the frames, bottom first, 4 the references into the stacks
---   5  one data mark per frame (`frames.dataMark`), bottom first, each
---      at or above the one below it
---   the values stack's words, then the raw stack's 64-bit words as
---      integers, then four words per reference: where it is (0 the values
---      stack, k frame k's window), its word there, the stack it points
---      into (stacks.VALUES or RAW) and the offset from that stack's base.
+--   1  the image's layout, FORMAT
+--   2  the bytes on the first values stack, 3 those on the other and 4 those
+--      on the raw stack, each a multiple of 16 and at most frames.DATA_BYTES
+--   5  the frames, bottom first, 6 the references into the stacks
+--   7  one data mark per frame (`frames.dataMark`), bottom first, each one its
+--      caller's mark allows (`frames.follows`), and no stack lower in it than
+--      in a frame below
+--   each values stack's words, then the raw stack's 64-bit words as
+--      integers, then four words per reference: where it is (0 or 1 a values
+--      stack, k + 1 frame k's window), its word there, the stack it points
+--      into (stacks.VALUES, OTHER or RAW) and the offset from that stack's
+--      base.
 --
 -- A reference into a stack is a TAG_OBJ word whose address lies below the
 -- stack's cursor; its own slot in the image is nil, and a restore points it
--- at the rebuilt stack. shortcut: only tagged words are rebased, so the raw
--- stack and the integer registers hold no address into a stack; recognize
--- one there when placement needs it.
+-- at the rebuilt stack. The raw words of a typed object
+-- (nupp.runtime.core.typedstorage) are numbers of any bits, so each is kept as
+-- an integer and never read as a value; the object's header, which the restore
+-- writes first, says which they are. shortcut: only tagged words are rebased,
+-- so the raw stack and the integer registers hold no address into a stack;
+-- recognize one there when placement needs it.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
@@ -29,15 +35,21 @@ const tables = require("nupp.runtime.core.coretables")
 const ints = require("nupp.runtime.core.coreintegers")
 const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
+const typedstorage = require("nupp.runtime.core.typedstorage")
 
-const VALUE_BYTES: uint64 = 1ULL
-const RAW_BYTES: uint64 = 2ULL
-const FRAMES: uint64 = 3ULL
-const REFERENCES: uint64 = 4ULL
-const MARKS: uint64 = 5ULL
+const LAYOUT: uint64 = 1ULL
+-- What LAYOUT holds: an image from before there were two values stacks starts with
+-- a byte count, a multiple of 16, and is refused.
+const FORMAT: uint64 = 2ULL
+-- The bytes on stack `which` are at key STACK_BYTES + which.
+const STACK_BYTES: uint64 = 2ULL
+const FRAMES: uint64 = 5ULL
+const REFERENCES: uint64 = 6ULL
+const MARKS: uint64 = 7ULL
 const REFERENCE_WORDS: uint64 = 4ULL
-const MARK_SHIFT: uint64 = 32ULL
-const MARK_LOW: uint64 = 0xffffffffULL
+-- Where a reference in the window of frame k, 1 the bottom, is: this and k.
+const IN_FRAME: uint64 = 1ULL
+const WORD: uint64 = 8ULL
 
 -- Why a capture or a load is refused (0 for neither), which `refuse` raises.
 export const BAD_WORD: uint64 = 1ULL
@@ -122,53 +134,104 @@ local function frameAt(top: uint64, depth: uint64, index: uint64): voidptr
     return native.pointer(at)
 end
 
+-- The data mark of the frame at `frame`.
+local function markOf(frame: uint64): uint64
+    return native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("dataMark"))
+end
+
+-- Where the raw words start of what lies on a values stack from `at` to `finish`,
+-- up to its end; `finish` when it has none.
+local function rawFrom(at: uint64, finish: uint64): uint64
+    local words = typedstorage.firstRaw(at)
+    if words == 0ULL or at + words * WORD > finish then
+        return finish
+    end
+
+    return at + words * WORD
+end
+
 local function window(frame: voidptr): voidptr
     return native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
 end
 
-local function ordered(below: uint64, above: uint64): boolean
-    return below & MARK_LOW <= above & MARK_LOW and below >> MARK_SHIFT <= above >> MARK_SHIFT
+-- Whether `mark`, of the frame a frame marked `caller` called, is one that
+-- caller could have given it; `bottom` for a thread's first frame, which has none.
+local function possible(caller: uint64, mark: uint64, bottom: boolean): boolean
+    if bottom then
+        return frames.follows(0ULL, mark) and frames.markedOwn(mark) == 0ULL
+    end
+
+    return frames.follows(caller, mark)
 end
 
--- Whether `mark` lies within stacks of `valueBytes` and `rawBytes`.
-local function within(mark: uint64, valueBytes: uint64, rawBytes: uint64): boolean
-    return mark & MARK_LOW <= valueBytes
-        and mark >> MARK_SHIFT <= rawBytes
-        and mark & 15ULL == 0ULL
-        and (mark >> MARK_SHIFT) & 15ULL == 0ULL
+-- Why values stack `which` of `state` cannot be captured, or 0: a word that is
+-- neither a heap object nor a reference into a stack.
+local function capturableStack(h: heap.Heap*, state: voidptr, which: uint64): uint64
+    local at = baseOf(stackAt(state, which))
+    local top = at + used(state, which)
+    while at < top do
+        local finish = at + typedstorage.extentAt(at, top)
+        local raw = rawFrom(at, finish)
+        while at < finish do
+            local value = native.load64(native.pointer(at), 0)
+            if at < raw
+                and value & values.TAG_MASK == values.TAG_OBJ
+                and into(state, value) == 0ULL
+                and not heap.isLiveSlot(h, value & values.PAYLOAD)
+            then
+                return BAD_WORD
+            end
+            at = at + WORD
+        end
+    end
+
+    return 0ULL
 end
 
 -- Why the data stacks of `state`, whose `depth` frames run below `top`,
--- cannot be captured, or 0: a values word that is neither a heap object nor
--- a reference into a stack, or frame marks out of order.
+-- cannot be captured, or 0: a word a values stack holds (`capturableStack`), or
+-- frame marks that no calls could have made.
 export function capturable(h: heap.Heap*, state: voidptr, top: uint64, depth: uint64): uint64
-    if frames.dataMark(state) == 0ULL then
+    if frames.dataEmpty(state) then
         return 0ULL
     end
-    local base = baseOf(stackAt(state, stacks.VALUES))
-    local count = used(state, stacks.VALUES) // 8ULL
-    local word: uint64 = 0ULL
-    while word < count do
-        local value = native.load64(native.pointer(base), native.index(word * 8ULL))
-        if value & values.TAG_MASK == values.TAG_OBJ
-            and into(state, value) == 0ULL
-            and not heap.isLiveSlot(h, value & values.PAYLOAD)
-        then
-            return BAD_WORD
+    local which = stacks.VALUES
+    while which < heap.VALUE_STACKS do
+        local problem = capturableStack(h, state, which)
+        if problem ~= 0ULL then
+            return problem
         end
-        word = word + 1ULL
+        which = which + 1ULL
     end
-    -- From the top down, each frame marks at or below the one above it.
-    local above = frames.dataMark(state)
+    -- From the top down, each frame marks each stack at or below where the ones
+    -- above it do.
+    local first = used(state, stacks.VALUES)
+    local other = used(state, stacks.OTHER)
+    local raw = used(state, stacks.RAW)
     local frame = top
     local index = depth
     while index > 0ULL do
-        local mark = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("dataMark"))
-        if not ordered(mark, above) then
+        local mark = markOf(frame)
+        local caller = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+        local bottom = index == 1ULL
+        local below: uint64 = 0ULL
+        if not bottom then
+            below = markOf(caller)
+        end
+        if not possible(below, mark, bottom) or frames.markedRaw(mark) > raw then
             return BAD_MARK
         end
-        above = mark
-        frame = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
+        raw = frames.markedRaw(mark)
+        local own = frames.markedValues(mark)
+        if own > native.chooseWord(frames.markedOwn(mark) == stacks.VALUES, first, other) then
+            return BAD_MARK
+        end
+        if frames.markedOwn(mark) == stacks.VALUES then
+            first = own
+        else
+            other = own
+        end
+        frame = caller
         index = index - 1ULL
     end
 
@@ -207,11 +270,49 @@ local function reference(
     putBits(h, image, key + 3ULL, (word & values.PAYLOAD) - baseOf(stackAt(state, which)))
 end
 
+-- Puts the words of values stack `which` in `image` from `key` on, and a record of
+-- each reference among them from the image's `references`th on, which start at
+-- `referenceKey`. Answers how many references the image then has.
+local function describeStack(
+    h: heap.Heap*,
+    state: voidptr,
+    image: uint64,
+    which: uint64,
+    key: uint64,
+    referenceKey: uint64,
+    references: uint64
+): uint64
+    local base = baseOf(stackAt(state, which))
+    local top = base + used(state, which)
+    local found = references
+    local at = base
+    while at < top do
+        local finish = at + typedstorage.extentAt(at, top)
+        local raw = rawFrom(at, finish)
+        while at < finish do
+            local value = native.load64(native.pointer(at), 0)
+            local word = (at - base) // WORD
+            if at >= raw then
+                putBits(h, image, key + word, value)
+            elseif into(state, value) ~= 0ULL then
+                put(h, image, key + word, values.NIL)
+                reference(h, state, image, referenceKey + found * REFERENCE_WORDS, which, word, value)
+                found = found + 1ULL
+            else
+                put(h, image, key + word, value)
+            end
+            at = at + WORD
+        end
+    end
+
+    return found
+end
+
 -- Stores at `key` of the table `pack` the image of the data stacks of
 -- `state`, whose `depth` frames run below `top`, `capturable` having
 -- answered 0. Stores nothing for empty stacks.
 export function describe(h: heap.Heap*, state: voidptr, top: uint64, depth: uint64, pack: uint64, key: uint64): nil
-    if frames.dataMark(state) == 0ULL then
+    if frames.dataEmpty(state) then
         return
     end
     @unsafe do
@@ -220,51 +321,32 @@ export function describe(h: heap.Heap*, state: voidptr, top: uint64, depth: uint
         collector.scopePush(h, values.TAG_OBJ | image)
         put(h, pack, key, values.TAG_OBJ | image)
         collector.scopeClose(h, mark)
-        local valueBytes = used(state, stacks.VALUES)
-        local rawBytes = used(state, stacks.RAW)
-        putBits(h, image, VALUE_BYTES, valueBytes)
-        putBits(h, image, RAW_BYTES, rawBytes)
+        putBits(h, image, LAYOUT, FORMAT)
+        local which = stacks.VALUES
+        while which <= stacks.RAW do
+            putBits(h, image, STACK_BYTES + which, used(state, which))
+            which = which + 1ULL
+        end
         putBits(h, image, FRAMES, depth)
         local frame = top
         local index = depth
         while index > 0ULL do
-            putBits(
-                h,
-                image,
-                MARKS + index - 1ULL,
-                native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("dataMark"))
-            )
+            putBits(h, image, MARKS + index - 1ULL, markOf(frame))
             frame = native.load64(native.pointer(frame), native.fieldOffset<frames.Frame>("previous"))
             index = index - 1ULL
         end
-        local at = MARKS + depth
-        local count = valueBytes // 8ULL
-        local first = native.pointer(baseOf(stackAt(state, stacks.VALUES)))
-        local word: uint64 = 0ULL
-        while word < count do
-            local value = native.load64(first, native.index(word * 8ULL))
-            put(h, image, at + word, native.chooseWord(into(state, value) == 0ULL, value, values.NIL))
-            word = word + 1ULL
-        end
-        at = at + count
-        local raw = rawBytes // 8ULL
+        local otherKey = MARKS + depth + used(state, stacks.VALUES) // WORD
+        local rawKey = otherKey + used(state, stacks.OTHER) // WORD
+        local raw = used(state, stacks.RAW) // WORD
         local bytes = native.pointer(baseOf(stackAt(state, stacks.RAW)))
-        word = 0ULL
+        local word: uint64 = 0ULL
         while word < raw do
-            putBits(h, image, at + word, native.load64(bytes, native.index(word * 8ULL)))
+            putBits(h, image, rawKey + word, native.load64(bytes, native.index(word * WORD)))
             word = word + 1ULL
         end
-        at = at + raw
-        local references: uint64 = 0ULL
-        word = 0ULL
-        while word < count do
-            local value = native.load64(first, native.index(word * 8ULL))
-            if into(state, value) ~= 0ULL then
-                reference(h, state, image, at + references * REFERENCE_WORDS, 0ULL, word, value)
-                references = references + 1ULL
-            end
-            word = word + 1ULL
-        end
+        local at = rawKey + raw
+        local references = describeStack(h, state, image, stacks.VALUES, MARKS + depth, at, 0ULL)
+        references = describeStack(h, state, image, stacks.OTHER, otherKey, at, references)
         frame = top
         index = depth
         while index > 0ULL do
@@ -273,7 +355,7 @@ export function describe(h: heap.Heap*, state: voidptr, top: uint64, depth: uint
             while slot < slots do
                 local value = native.load64(window(native.pointer(frame)), native.index(slot * 8ULL))
                 if into(state, value) ~= 0ULL then
-                    reference(h, state, image, at + references * REFERENCE_WORDS, index, slot, value)
+                    reference(h, state, image, at + references * REFERENCE_WORDS, IN_FRAME + index, slot, value)
                     references = references + 1ULL
                 end
                 slot = slot + 1ULL
@@ -300,16 +382,36 @@ local function count(image: uint64, key: uint64): uint64
     return ints.bitsOf(value)
 end
 
+-- The bytes of `image` on data stack `which`.
+local function bytesOn(image: uint64, which: uint64): uint64
+    return count(image, STACK_BYTES + which)
+end
+
+-- The key of the first word of `image` on data stack `which`, of a thread of `depth`
+-- frames; one past RAW, that of its first reference.
+local function firstKey(image: uint64, depth: uint64, which: uint64): uint64
+    local key = MARKS + depth
+    local below = stacks.VALUES
+    while below < which do
+        key = key + bytesOn(image, below) // WORD
+        below = below + 1ULL
+    end
+
+    return key
+end
+
+const REFERENCE_STACK: uint64 = 3ULL
+
 local function size(bytes: uint64): boolean
     return bytes <= frames.DATA_BYTES and bytes & 15ULL == 0ULL
 end
 
 -- Why `image` (a table, or nil for empty stacks) cannot rebuild the data
 -- stacks of a thread of `depth` frames, or 0: bounds that a stack cannot
--- hold, marks out of order or past the stacks, a word not an integer where
--- the image needs one, or a reference outside the live part of its stack
--- or onto a slot the image does not leave nil. `restore` checks a frame
--- reference's slot against the rebuilt window.
+-- hold, marks no calls could have made or past the stacks, a raw word not an
+-- integer, or a reference outside the live part of its stack or onto a slot the
+-- image does not leave nil. `restore` checks a frame reference's slot against
+-- the rebuilt window, and a typed object's raw words.
 export function check(image: uint64, depth: uint64): uint64
     if image == values.NIL then
         return 0ULL
@@ -322,29 +424,48 @@ export function check(image: uint64, depth: uint64): uint64
         return BAD_BOUNDS
     end
     local t = image & values.PAYLOAD
-    local valueBytes = count(t, VALUE_BYTES)
-    local rawBytes = count(t, RAW_BYTES)
     local references = count(t, REFERENCES)
     -- Data outlives no frame, so a thread without frames has none.
-    if depth == 0ULL or not size(valueBytes) or not size(rawBytes) or count(t, FRAMES) ~= depth then
+    if depth == 0ULL
+        or count(t, LAYOUT) ~= FORMAT
+        or not size(bytesOn(t, stacks.VALUES))
+        or not size(bytesOn(t, stacks.OTHER))
+        or not size(bytesOn(t, stacks.RAW))
+        or count(t, FRAMES) ~= depth
+    then
         return BAD_BOUNDS
     end
-    local below: uint64 = 0ULL
+    -- From the bottom up, no frame marks a stack below where one under it does.
+    local first: uint64 = 0ULL
+    local other: uint64 = 0ULL
+    local rawBelow: uint64 = 0ULL
+    local caller: uint64 = 0ULL
     local index: uint64 = 0ULL
     while index < depth do
         local mark = count(t, MARKS + index)
-        if not within(mark, valueBytes, rawBytes) or not ordered(below, mark) then
+        local own = frames.markedOwn(mark)
+        local bytes = frames.markedValues(mark)
+        if not possible(caller, mark, index == 0ULL)
+            or bytes < native.chooseWord(own == stacks.VALUES, first, other)
+            or bytes > bytesOn(t, own)
+            or frames.markedRaw(mark) < rawBelow
+            or frames.markedRaw(mark) > bytesOn(t, stacks.RAW)
+        then
             return BAD_MARK
         end
-        below = mark
+        if own == stacks.VALUES then
+            first = bytes
+        else
+            other = bytes
+        end
+        rawBelow = frames.markedRaw(mark)
+        caller = mark
         index = index + 1ULL
     end
-    local valueKey = MARKS + depth
-    local raw = valueKey + valueBytes // 8ULL
-    local at = raw + rawBytes // 8ULL
-    local word: uint64 = 0ULL
-    while word < rawBytes // 8ULL do
-        if not ints.isInteger(entry(t, raw + word)) then
+    local word = firstKey(t, depth, stacks.RAW)
+    local at = firstKey(t, depth, REFERENCE_STACK)
+    while word < at do
+        if not ints.isInteger(entry(t, word)) then
             return BAD_BOUNDS
         end
         word = word + 1ULL
@@ -356,10 +477,13 @@ export function check(image: uint64, depth: uint64): uint64
         local slot = count(t, key + 1ULL)
         local which = count(t, key + 2ULL)
         local offset = count(t, key + 3ULL)
-        if where > depth
+        if where > depth + IN_FRAME
             or which > stacks.RAW
-            or offset >= native.chooseWord(which == stacks.VALUES, valueBytes, rawBytes)
-            or (where == 0ULL and (slot >= valueBytes // 8ULL or entry(t, valueKey + slot) ~= values.NIL))
+            or offset >= bytesOn(t, which)
+            or (
+                where < heap.VALUE_STACKS
+                and (slot >= bytesOn(t, where) // WORD or entry(t, firstKey(t, depth, where) + slot) ~= values.NIL)
+            )
         then
             return BAD_REFERENCE
         end
@@ -372,6 +496,8 @@ export function check(image: uint64, depth: uint64): uint64
     return 0ULL
 end
 
+-- Reserves `bytes` of data stack `which` of `state`. Answers 1, or 0 when it has no
+-- room.
 local function rebuild(state: voidptr, which: uint64, bytes: uint64): uint64
     if bytes == 0ULL then
         return 1ULL
@@ -380,31 +506,60 @@ local function rebuild(state: voidptr, which: uint64, bytes: uint64): uint64
     return native.chooseWord(stacks.reserveData(state, which, bytes) == 0ULL, 0ULL, 1ULL)
 end
 
+-- Writes the words of `image` from `key` on to values stack `which` of `state`,
+-- rebuilt at the size they take. An object's first words say which of the rest are
+-- raw, so they are written before it is read. Answers 0, or BAD_BOUNDS for a raw
+-- word that is not an integer.
+local function restoreStack(state: voidptr, image: uint64, which: uint64, key: uint64): uint64
+    local base = baseOf(stackAt(state, which))
+    local top = base + used(state, which)
+    local at = base
+    while at < top do
+        local word = key + (at - base) // WORD
+        native.store64(native.pointer(at), 0, entry(image, word))
+        if at + WORD < top then
+            native.store64(native.pointer(at), 8, entry(image, word + 1ULL))
+        end
+        local finish = at + typedstorage.extentAt(at, top)
+        local raw = rawFrom(at, finish)
+        while at < finish do
+            local value = entry(image, key + (at - base) // WORD)
+            if at >= raw then
+                if not ints.isInteger(value) then
+                    return BAD_BOUNDS
+                end
+                value = ints.bitsOf(value)
+            end
+            native.store64(native.pointer(at), 0, value)
+            at = at + WORD
+        end
+    end
+
+    return 0ULL
+end
+
 -- Rebuilds from `image`, which `check` answered 0 for, the data stacks of
 -- `state`, a fresh thread's whose `depth` frames run below `top`: their
 -- bytes, the frames' marks and the references into them, at the new
 -- stacks' addresses. Answers 0, or why not (`reason`) with nothing on the
 -- stacks: a reference onto a window slot the frame lacks or holds a value
--- in, or stacks the system will not map. Writes without the barrier, so
+-- in, a typed object's raw word that is no integer, or stacks the system will
+-- not map. Writes without the barrier, so
 -- the thread object is rescanned after.
 export function restore(state: voidptr, top: uint64, depth: uint64, image: uint64): uint64
     if image == values.NIL then
         return 0ULL
     end
     local t = image & values.PAYLOAD
-    local valueBytes = count(t, VALUE_BYTES)
-    local rawBytes = count(t, RAW_BYTES)
     local references = count(t, REFERENCES)
-    local valueKey = MARKS + depth
-    local raw = valueKey + valueBytes // 8ULL
-    local at = raw + rawBytes // 8ULL
+    local at = firstKey(t, depth, REFERENCE_STACK)
     local ref: uint64 = 0ULL
     while ref < references do
         local key = at + ref * REFERENCE_WORDS
         local where = count(t, key)
         local slot = count(t, key + 1ULL)
-        if where ~= 0ULL then
-            local frame = frameAt(top, depth, where)
+        if where >= heap.VALUE_STACKS then
+            local frame = frameAt(top, depth, where - IN_FRAME)
             if slot >= native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
                 or native.load64(window(frame), native.index(slot * 8ULL)) ~= values.NIL
             then
@@ -413,23 +568,28 @@ export function restore(state: voidptr, top: uint64, depth: uint64, image: uint6
         end
         ref = ref + 1ULL
     end
-    if frames.dataMark(state) ~= 0ULL
-        or rebuild(state, stacks.VALUES, valueBytes) == 0ULL
-        or rebuild(state, stacks.RAW, rawBytes) == 0ULL
+    if not frames.dataEmpty(state)
+        or rebuild(state, stacks.VALUES, bytesOn(t, stacks.VALUES)) == 0ULL
+        or rebuild(state, stacks.OTHER, bytesOn(t, stacks.OTHER)) == 0ULL
+        or rebuild(state, stacks.RAW, bytesOn(t, stacks.RAW)) == 0ULL
     then
-        local _ = frames.restoreData(state, 0ULL)
+        frames.clearData(state)
         return NO_ROOM
     end
-    local first = native.pointer(baseOf(stackAt(state, stacks.VALUES)))
-    local word: uint64 = 0ULL
-    while word < valueBytes // 8ULL do
-        native.store64(first, native.index(word * 8ULL), entry(t, valueKey + word))
-        word = word + 1ULL
+    local which = stacks.VALUES
+    while which < heap.VALUE_STACKS do
+        local problem = restoreStack(state, t, which, firstKey(t, depth, which))
+        if problem ~= 0ULL then
+            frames.clearData(state)
+            return problem
+        end
+        which = which + 1ULL
     end
     local bytes = native.pointer(baseOf(stackAt(state, stacks.RAW)))
-    word = 0ULL
-    while word < rawBytes // 8ULL do
-        native.store64(bytes, native.index(word * 8ULL), ints.bitsOf(entry(t, raw + word)))
+    local rawKey = firstKey(t, depth, stacks.RAW)
+    local word: uint64 = 0ULL
+    while word < bytesOn(t, stacks.RAW) // WORD do
+        native.store64(bytes, native.index(word * WORD), ints.bitsOf(entry(t, rawKey + word)))
         word = word + 1ULL
     end
     ref = 0ULL
@@ -438,10 +598,10 @@ export function restore(state: voidptr, top: uint64, depth: uint64, image: uint6
         local where = count(t, key)
         local slot = count(t, key + 1ULL)
         local target = values.TAG_OBJ | (baseOf(stackAt(state, count(t, key + 2ULL))) + count(t, key + 3ULL))
-        if where == 0ULL then
-            native.store64(first, native.index(slot * 8ULL), target)
+        if where < heap.VALUE_STACKS then
+            native.store64(native.pointer(baseOf(stackAt(state, where))), native.index(slot * WORD), target)
         else
-            native.store64(window(frameAt(top, depth, where)), native.index(slot * 8ULL), target)
+            native.store64(window(frameAt(top, depth, where - IN_FRAME)), native.index(slot * WORD), target)
         end
         ref = ref + 1ULL
     end
@@ -497,6 +657,9 @@ end
 export function probe(state: voidptr, op: uint64, value: uint64): uint64
     if op == PROBE_PUSH then
         local mark = frames.dataMark(state)
+        if frames.markedOwn(mark) ~= stacks.VALUES then
+            return NO_VALUE
+        end
         local slot = stacks.reserveData(state, stacks.VALUES, 16ULL)
         local raw = native.chooseWord(slot == 0ULL, 0ULL, stacks.reserveData(state, stacks.RAW, 16ULL))
         if raw == 0ULL then

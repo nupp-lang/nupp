@@ -17,6 +17,9 @@ const segments = require("nupp.runtime.core.arena")
 const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
 const tables = require("nupp.runtime.core.coretables")
+const context = require("nupp.runtime.core.context")
+const integers = require("nupp.runtime.core.coreintegers")
+const typedstorage = require("nupp.runtime.core.typedstorage")
 const datasnapshot = require("nupp.runtime.core.datasnapshot")
 const dataarrays = require("nupp.runtime.core.dataarrayaccess")
 
@@ -64,6 +67,10 @@ end
 
 local function cursor(state: voidptr, which: uint64): uint64
     return native.load64(native.pointer(stackOf(state, which)), native.fieldOffset<frames.DataStack>("cursor"))
+end
+
+local function used(state: voidptr, which: uint64): uint64
+    return cursor(state, which) - base(state, which)
 end
 
 local function mapped(state: voidptr, which: uint64): uint64
@@ -145,7 +152,7 @@ export function pushPop(words: uint64, bytes: uint64): uint64
         local raw = stacks.reserveData(state, stacks.RAW, bytes)
         answer = answer | bit(raw == 0ULL or raw & 15ULL ~= 0ULL, 4ULL)
         local full = frames.dataMark(state)
-        answer = answer | bit(full == middle or full >> 32ULL == 0ULL, 8ULL)
+        answer = answer | bit(full == middle or frames.markedRaw(full) == 0ULL, 8ULL)
         answer = answer | bit(frames.restoreData(state, middle) ~= 1ULL or frames.dataMark(state) ~= middle, 16ULL)
         answer = answer | bit(frames.restoreData(state, full) ~= 0ULL or frames.dataMark(state) ~= middle, 32ULL)
         answer = answer | bit(frames.restoreData(state, empty) ~= 1ULL or frames.dataMark(state) ~= 0ULL, 64ULL)
@@ -464,14 +471,18 @@ end
 -- The layout of the image (datasnapshot) of the stacks `framed` builds with
 -- `fill`: three frames over 128 bytes on each stack.
 const IMAGE: uint64 = 0ULL
-const IMAGE_VALUE_BYTES: uint64 = 1ULL
-const IMAGE_RAW_BYTES: uint64 = 2ULL
-const IMAGE_FRAMES: uint64 = 3ULL
-const IMAGE_REFERENCES: uint64 = 4ULL
-const IMAGE_MARKS: uint64 = 5ULL
-const IMAGE_VALUES: uint64 = 8ULL
-const IMAGE_RAW: uint64 = 24ULL
-const IMAGE_REFERENCE: uint64 = 40ULL
+const IMAGE_VALUE_BYTES: uint64 = 2ULL
+const IMAGE_RAW_BYTES: uint64 = 4ULL
+const IMAGE_FRAMES: uint64 = 5ULL
+const IMAGE_REFERENCES: uint64 = 6ULL
+const IMAGE_MARKS: uint64 = 7ULL
+const IMAGE_VALUES: uint64 = 10ULL
+const IMAGE_RAW: uint64 = 26ULL
+const IMAGE_REFERENCE: uint64 = 42ULL
+-- One more unit of a data mark's values depth.
+const MARK_UNIT: uint64 = 1ULL
+-- A data mark's bit for its frame's own values stack.
+const MARK_OWN: uint64 = 0x400000000000ULL
 const FILLED: uint64 = 128ULL
 const RAW_PATTERN: uint64 = 0x00005a5a00000000ULL
 
@@ -486,10 +497,15 @@ local function enter(state: voidptr, metadata: voidptr, plan: voidptr): uint64
     return child
 end
 
--- Three frames of a thread on `state`: the bottom, and two calls above
--- it. Reserving, as a parked task's frames had: 32 bytes of values in the
--- bottom frame, and 48 of values and 64 raw in each call. Answers the top.
-local function framed(borrows a: arena.Arena*, state: voidptr, reserving: boolean): uint64
+-- What `began` answers: the function its frames run, that function's plan and the
+-- thread's mark.
+const CALL_FUNCTION: int64 = 0
+const CALL_PLAN: int64 = 8
+const CALL_MARK: int64 = 16
+
+-- Starts a thread on `state`: its bottom frame, active.
+local function began(borrows a: arena.Arena*, state: voidptr): uint64
+    local thread = native.pointer(scratch(a, 24ULL))
     local segment = native.pointer(scratch(a, 64ULL))
     local pool = scratch(a, 65536ULL)
     local metadata = native.pointer(scratch(a, 128ULL))
@@ -508,9 +524,26 @@ local function framed(borrows a: arena.Arena*, state: voidptr, reserving: boolea
     if frames.planFixed(metadata, plan) ~= 1ULL then
         error("data stack units: no plan")
     end
-    local top = frames.beginthread(state, bottomMark, metadata, plan, values.NIL, 0ULL)
-    if top == 0ULL or (reserving and stacks.reserveData(state, stacks.VALUES, 32ULL) == 0ULL) then
+    if frames.beginthread(state, bottomMark, metadata, plan, values.NIL, 0ULL) == 0ULL then
         error("data stack units: no bottom frame")
+    end
+    native.store64(thread, CALL_FUNCTION, native.address(metadata))
+    native.store64(thread, CALL_PLAN, native.address(plan))
+    native.store64(thread, CALL_MARK, native.address(bottomMark))
+
+    return native.address(thread)
+end
+
+-- Three frames of a thread on `state`: the bottom, and two calls above
+-- it. Reserving, as a parked task's frames had: 32 bytes of values in the
+-- bottom frame, and 48 of values and 64 raw in each call. Answers the top.
+local function framed(borrows a: arena.Arena*, state: voidptr, reserving: boolean): uint64
+    local thread = native.pointer(began(a, state))
+    local metadata = native.loadPointer(thread, CALL_FUNCTION)
+    local plan = native.loadPointer(thread, CALL_PLAN)
+    local top = native.load64(state, native.fieldOffset<frames.State>("active"))
+    if reserving and stacks.reserveData(state, stacks.VALUES, 32ULL) == 0ULL then
+        error("data stack units: no room")
     end
     local calls: uint64 = 0ULL
     while calls < 2ULL do
@@ -762,7 +795,7 @@ export function refusals(which: uint64): uint64
                 native.store64(
                     native.pointer(middle),
                     native.fieldOffset<frames.Frame>("dataMark"),
-                    markOf(top) + 16ULL
+                    markOf(top) + MARK_UNIT
                 )
                 answer = datasnapshot.capturable(h, state, top, 3ULL)
             else
@@ -778,14 +811,14 @@ export function refusals(which: uint64): uint64
                         h,
                         pack,
                         values.TAG_INTEGER | (IMAGE_MARKS + 1ULL),
-                        values.TAG_INTEGER | (markOf(top) + 16ULL)
+                        values.TAG_INTEGER | (markOf(top) + MARK_UNIT)
                     )
                 elseif which == 5ULL then
                     tables.set(
                         h,
                         pack,
                         values.TAG_INTEGER | (IMAGE_MARKS + 2ULL),
-                        values.TAG_INTEGER | (FILLED + 16ULL)
+                        values.TAG_INTEGER | (markOf(top) + FILLED // 16ULL)
                     )
                 elseif which == 6ULL then
                     tables.set(h, pack, values.TAG_INTEGER | (IMAGE_REFERENCE + 3ULL), values.TAG_INTEGER | FILLED)
@@ -811,4 +844,236 @@ export function refusals(which: uint64): uint64
     end
 
     return native.chooseWord(answer == expected(which), 0ULL, answer)
+end
+
+-- A published call by the running frame of `thread` (`began`), its result going
+-- where `destination` says (frames.callMark): the child.
+local function callFor(state: voidptr, thread: voidptr, destination: uint64): uint64
+    local caller = native.pointer(native.load64(state, native.fieldOffset<frames.State>("active")))
+    local mark = frames.callMark(state, destination)
+    local child = frames.prepareFixed(
+        state,
+        caller,
+        native.loadPointer(thread, CALL_FUNCTION),
+        values.NIL,
+        0ULL,
+        0ULL,
+        0ULL,
+        native.loadPointer(thread, CALL_PLAN)
+    )
+    if child == 0ULL then
+        error("data stack units: no call")
+    end
+    native.store64(native.pointer(child), native.fieldOffset<frames.Frame>("dataMark"), mark)
+    if frames.publish(state, caller, native.pointer(child), 0ULL) ~= 1ULL then
+        error("data stack units: no call")
+    end
+
+    return child
+end
+
+-- A context whose running thread is `state`, for what the handlers call.
+local function contextOver(borrows a: arena.Arena*, state: voidptr): voidptr
+    local ctx = native.pointer(scratch(a, native.word(context.SIZE)))
+    native.store64(ctx, context.STATE, native.address(state))
+
+    return ctx
+end
+
+const FIELD: uint64 = 32ULL
+const NUMBER: uint64 = 0xffffffffffffffffULL
+
+local function field(object: uint64, word: uint64): uint64
+    return native.load64(native.pointer(object & values.PAYLOAD), native.index(FIELD + word * 8ULL))
+end
+
+local function setField(object: uint64, word: uint64, value: uint64): nil
+    native.store64(native.pointer(object & values.PAYLOAD), native.index(FIELD + word * 8ULL), value)
+end
+
+-- Whether `object` is on `state`'s data stack `which`, below its cursor.
+local function on(state: voidptr, which: uint64, object: uint64): boolean
+    local address = object & values.PAYLOAD
+
+    return address >= base(state, which) and address < cursor(state, which)
+end
+
+-- A frame calls another for a result in its own storage, which passes that on to a
+-- third. Each makes a temporary of its own, and the callees one result each. Both
+-- results are on the first frame's stack and the callees' temporaries on the other.
+-- `how` 0 returns from both, 1 unwinds both: the temporaries go, and the results
+-- stay, until the first frame is left.
+export function destinations(how: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        local state = native.pointer(stateWithStacks(a))
+        local thread = native.pointer(began(a, state))
+        local ctx = contextOver(a, state)
+        local mine = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
+        setField(mine, 0ULL, NUMBER)
+        local middle = callFor(state, thread, frames.RESULT_FRAME)
+        local temporary = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
+        local first = typedstorage.resultObject(ctx, 1ULL, 1ULL)
+        answer = answer | bit(not on(state, stacks.VALUES, mine) or not on(state, stacks.VALUES, first), 1ULL)
+        answer = answer | bit(not on(state, stacks.OTHER, temporary), 2ULL)
+        local kept = cursor(state, stacks.OTHER)
+        local top = callFor(state, thread, frames.RESULT_FORWARD)
+        local deeper = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
+        local second = typedstorage.resultObject(ctx, 0ULL, 1ULL)
+        setField(second, 0ULL, NUMBER)
+        setField(first, 0ULL, second)
+        setField(first, 1ULL, 7ULL)
+        answer = answer | bit(not on(state, stacks.OTHER, deeper) or not on(state, stacks.VALUES, second), 4ULL)
+        if how == 0ULL then
+            answer = answer | bit(frames.returnScalar(state, native.pointer(top), values.NIL) ~= 1ULL, 8ULL)
+        else
+            answer = answer | bit(frames.abortActive(state, native.pointer(top)) ~= 1ULL, 8ULL)
+        end
+        answer = answer | bit(cursor(state, stacks.OTHER) ~= kept, 16ULL)
+        if how == 0ULL then
+            answer = answer | bit(frames.returnScalar(state, native.pointer(middle), values.NIL) ~= 1ULL, 32ULL)
+        else
+            answer = answer | bit(frames.abortActive(state, native.pointer(middle)) ~= 1ULL, 32ULL)
+        end
+        answer = answer | bit(cursor(state, stacks.OTHER) ~= base(state, stacks.OTHER), 64ULL)
+        answer = answer | bit(field(mine, 0ULL) ~= NUMBER or field(field(first, 0ULL), 0ULL) ~= NUMBER, 128ULL)
+        answer = answer | bit(field(first, 1ULL) ~= 7ULL or not on(state, stacks.VALUES, second), 256ULL)
+        answer = answer
+            | bit(
+                frames.endthread(state, native.loadPointer(thread, CALL_MARK)) ~= 1ULL or not frames.dataEmpty(state),
+                512ULL
+            )
+        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+    end
+
+    return answer
+end
+
+-- `calls` calls for a result in a region the caller opens and closes around each,
+-- with a frame object of the caller's made inside one of them: both stacks end at the
+-- depth they had, but for that object, which is whole. Then a call for a result in
+-- the caller's frame inside a region: the close keeps the result and frees the region
+-- object above it.
+export function regionResults(calls: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        local state = native.pointer(stateWithStacks(a))
+        local thread = native.pointer(began(a, state))
+        local ctx = contextOver(a, state)
+        local start = typedstorage.openRegionIn(state)
+        local kept = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
+        setField(kept, 0ULL, NUMBER)
+        local depth = cursor(state, stacks.VALUES)
+        local index: uint64 = 0ULL
+        while index < calls do
+            local child = callFor(state, thread, frames.RESULT_REGION)
+            typedstorage.frameObjectIn(state, 0ULL, 2ULL)
+            local result = typedstorage.resultObject(ctx, 0ULL, 1ULL)
+            setField(result, 0ULL, index)
+            answer = answer | bit(frames.returnScalar(state, native.pointer(child), values.NIL) ~= 1ULL, 1ULL)
+            answer = answer | bit(field(result, 0ULL) ~= index, 2ULL)
+            answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 4ULL)
+            index = index + 1ULL
+        end
+        answer = answer | bit(cursor(state, stacks.VALUES) ~= depth, 8ULL)
+        answer = answer | bit(cursor(state, stacks.OTHER) ~= base(state, stacks.OTHER), 16ULL)
+        answer = answer | bit(field(kept, 0ULL) ~= NUMBER, 32ULL)
+        local inner = typedstorage.openRegionIn(state)
+        local below = typedstorage.regionObjectIn(state, 1ULL, 0ULL)
+        setField(below, 0ULL, values.TRUE)
+        local child = callFor(state, thread, frames.RESULT_FRAME)
+        local result = typedstorage.resultObject(ctx, 0ULL, 1ULL)
+        setField(result, 0ULL, NUMBER)
+        answer = answer | bit(frames.returnScalar(state, native.pointer(child), values.NIL) ~= 1ULL, 64ULL)
+        local past = cursor(state, stacks.VALUES)
+        typedstorage.regionObjectIn(state, 0ULL, 4ULL)
+        answer = answer | bit(typedstorage.closeRegionIn(state, inner) ~= 1ULL, 128ULL)
+        answer = answer | bit(cursor(state, stacks.VALUES) ~= past or field(result, 0ULL) ~= NUMBER, 256ULL)
+        answer = answer | bit(field(below, 0ULL) ~= values.NIL, 512ULL)
+        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+    end
+
+    return answer
+end
+
+-- A thread parked inside a callee whose result goes in its caller's frame, with an
+-- array and objects on both values stacks, and raw words that read as values.
+-- `how` 0 captures and restores it: the words, the marks and the depths come back,
+-- and the array elements of both frames are reached. 1 to 3 change one thing the
+-- image says of the top frame's mark, which `check` refuses: a stack its caller did
+-- not leave it, a depth past that stack, and a result on its own stack.
+export function twoStacks(how: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local roots = scratch(a, 24ULL)
+            collector.register(h, roots, 3ULL)
+            local state = native.pointer(stateWithStacks(a))
+            local data = native.load64(state, native.fieldOffset<frames.State>("data"))
+            local thread = native.pointer(began(a, state))
+            local ctx = contextOver(a, state)
+            native.store64(native.pointer(roots), 8, threadOver(h, data))
+            local outerArray = dataarrays.reserve(state, 3ULL)
+            local top = callFor(state, thread, frames.RESULT_FRAME)
+            local innerArray = dataarrays.reserve(state, 2ULL)
+            native.store64(native.pointer(dataarrays.element(state, outerArray, 2ULL)), 0, values.TRUE)
+            native.store64(native.pointer(dataarrays.element(state, innerArray, 2ULL)), 0, values.FALSE)
+            local result = typedstorage.resultObject(ctx, 2ULL, 2ULL)
+            local held = node(h)
+            setField(result, 0ULL, held)
+            setField(result, 1ULL, innerArray)
+            setField(result, 2ULL, NUMBER)
+            setField(result, 3ULL, values.TAG_OBJ | 48ULL)
+            native.store64(window(top), 24, result)
+            collector.fullCycle(h)
+            answer = answer | bit(not heap.isLiveSlot(h, held & values.PAYLOAD), 1ULL)
+            answer = answer | bit(datasnapshot.capturable(h, state, top, 2ULL) ~= 0ULL, 2ULL)
+            local pack = tables.create(h)
+            native.store64(native.pointer(roots), 0, values.TAG_OBJ | pack)
+            datasnapshot.describe(h, state, top, 2ULL, pack, IMAGE)
+            local image = tables.get(pack, values.TAG_INTEGER | IMAGE)
+            local mark = markOf(top)
+            if how == 0ULL then
+                answer = answer | bit(datasnapshot.check(image, 2ULL) ~= 0ULL, 4ULL)
+                local second = native.pointer(stateWithStacks(a))
+                local secondData = native.load64(second, native.fieldOffset<frames.State>("data"))
+                local again = native.pointer(began(a, second))
+                local rebuilt = callFor(second, again, frames.RESULT_HEAP)
+                native.store64(native.pointer(roots), 16, threadOver(h, secondData))
+                answer = answer | bit(datasnapshot.restore(second, rebuilt, 2ULL, image) ~= 0ULL, 8ULL)
+                local copy = native.load64(window(rebuilt), 24)
+                answer = answer | bit(not on(second, stacks.VALUES, copy) or field(copy, 0ULL) ~= held, 16ULL)
+                answer = answer | bit(field(copy, 2ULL) ~= NUMBER or field(copy, 3ULL) ~= values.TAG_OBJ | 48ULL, 32ULL)
+                local array = field(copy, 1ULL)
+                local element = dataarrays.element(second, array, 2ULL)
+                answer = answer | bit(not on(second, stacks.OTHER, array) or element == 0ULL, 64ULL)
+                if element ~= 0ULL then
+                    answer = answer | bit(native.load64(native.pointer(element), 0) ~= values.FALSE, 128ULL)
+                end
+                answer = answer | bit(markOf(rebuilt) ~= mark, 256ULL)
+                answer = answer | bit(frames.returnScalar(second, native.pointer(rebuilt), values.NIL) ~= 1ULL, 512ULL)
+                answer = answer | bit(cursor(second, stacks.OTHER) ~= base(second, stacks.OTHER), 1024ULL)
+                heap.releaseDataStacks(secondData)
+            else
+                local wrong = mark ~ MARK_OWN
+                if how == 2ULL then
+                    wrong = mark + used(state, stacks.OTHER) // 16ULL + MARK_UNIT
+                elseif how == 3ULL then
+                    -- The result's stack is the bit above the storage code.
+                    wrong = mark ~ (MARK_OWN << 3ULL)
+                end
+                local word = values.TAG_INTEGER | (IMAGE_MARKS + 1ULL)
+                tables.set(h, image & values.PAYLOAD, word, integers.make(h, wrong))
+                answer = answer | bit(datasnapshot.check(image, 2ULL) ~= datasnapshot.BAD_MARK, 2048ULL)
+            end
+            heap.releaseDataStacks(data)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
 end
