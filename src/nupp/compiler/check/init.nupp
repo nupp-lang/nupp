@@ -60,7 +60,7 @@ local resolve = require("nupp.compiler.check.resolve")
 local bindings = require("nupp.compiler.check.bindings")
 local control = require("nupp.compiler.check.control")
 local functions = require("nupp.compiler.check.functions")
-local cdef = require("nupp.compiler.check.cdef")
+local foreigndecls = require("nupp.compiler.check.cdef")
 local pragma = require("nupp.compiler.check.pragma")
 local derive = require("nupp.compiler.check.derive")
 local metatable = require("nupp.compiler.check.metatable")
@@ -2577,7 +2577,7 @@ export function check(
         bindings.install(c),
         control.install(c),
         functions.install(c),
-        cdef.install(c, reifiableField),
+        foreigndecls.install(c, reifiableField),
         pragma.install(c),
     }) do
         for kind, handle in pairs(installed) do

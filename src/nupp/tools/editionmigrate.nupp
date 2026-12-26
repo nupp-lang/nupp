@@ -23,8 +23,6 @@ constant the type cannot hold -- is flagged with its rule and its reason as a
 takes `edition = 2`, so the tool run again on its own output finds an edition 2
 package and changes nothing. See specs/todo/language/editions-and-migration.md.
 ]]
-module nupp.tools.editionmigrate
-
 local packagemanifest = require("nupp.compiler.packagemanifest")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
