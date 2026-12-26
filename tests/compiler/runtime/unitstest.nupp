@@ -170,6 +170,17 @@ function M.aWrongImportIsRefusedBeforeAnythingRuns(): nil
     testAssert.eq(ran, false)
 end
 
+function M.aMismatchNamesTheFieldThatIsWrong(): nil
+    local types: any = loader("nupp.compiler.types")
+    local options = types.shape({{name = "size", read = types.integer}})
+    testAssert.eq(unitcompiler.mismatch({size = 1}, options, "import options"), nil)
+    testAssert.eq(
+        unitcompiler.mismatch({size = 1.5}, options, "import options"),
+        "import options.size must be integer, but it is number"
+    )
+    testAssert.eq(unitcompiler.mismatch(nil, types.optional(types.string), "import name"), nil)
+end
+
 function M.aRecordImportIsTheProgramsOwn(): nil
     const interfaces = compiler.imports<{p: Point}>()
     local unit = assert(compiler.compile<integer>("p.x * p.y", "area", interfaces))

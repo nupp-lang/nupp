@@ -861,7 +861,7 @@ export function checkUnit(tree: any, path: string, name: string, types: {[string
 end
 
 --- A checked unit (`checkUnit`), which holds no error.
-export type CheckedUnit = {
+local type CheckedUnit = {
     tree: any,
     path: string,
     module: string,

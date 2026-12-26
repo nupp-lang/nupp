@@ -34,14 +34,14 @@ const RESULT_TYPE = "__NuppResult"
 const IMPORT_TYPE = "__NuppImport_"
 
 --- Text put into a source: at which byte, how many bytes it stands in for, and what.
-export type Splice = {
+local type Splice = {
     at: integer,
     removed: integer,
     text: string
 }
 
 --- A source with its pieces in place.
-export type Spliced = {
+local type Spliced = {
     text: string,
     splices: {Splice}
 }
@@ -191,7 +191,7 @@ local function importsOf(contract: any): ({string}, {[string]: any})
 end
 
 --- What a unit is made from.
-export type Source = {
+local type Source = {
     text: string,
 
     --- What its places name: the name `compile` was given, or the file's path.
@@ -203,7 +203,7 @@ export type Source = {
 }
 
 --- A source compiled: its chunk and what running it needs, or neither and why.
-export type Compiled = {
+local type Compiled = {
     chunk: string?,
     diagnostics: {Diagnostic},
 

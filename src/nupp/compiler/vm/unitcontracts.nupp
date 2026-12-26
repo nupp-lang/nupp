@@ -15,7 +15,7 @@ local types = require("nupp.compiler.types")
 --- The bytes that name `t` to another process.
 ---
 --- @raises string when the type cannot be described outside its program
-export function write(t: any): string
+local function write(t: any): string
     local image, problem = interfaceimage.encodeType(t)
     if image == nil then
         error("cannot pass " .. types.tostring(t) .. " to the running program: " .. tostring(problem), 0)

@@ -17,7 +17,7 @@ export const CONTRACTS: {
 } = {["compiler.compile"] = 4, ["compiler.load"] = 3, ["compiler.imports"] = 1}
 
 --- What a call a contract goes to is known by: the call and the argument's position.
-export type ContractCall = {
+local type ContractCall = {
     node: any,
     position: integer
 }
