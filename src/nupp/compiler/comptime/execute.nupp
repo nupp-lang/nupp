@@ -342,7 +342,7 @@ end
 
 -- A call whose first argument may be a type: `arguments` evaluates them all,
 -- for a callee that takes values after all, and `second` the second alone.
-local function typed(state: any, node: any, callee: any, arguments: any, second: any): any
+local function typed(state: any, node: any, callee: any, arguments: any, second: any): ...any
     local written = node.args and node.args.exprs or {}
     if callee ~= nil and rawequal(callee, state.reflectionIntrinsic) then
         local key = #written == 1 and typePath(written[1]) or nil
@@ -558,17 +558,17 @@ host = function(state: any): any
         step = function(node: any): nil
             policy.spend(state.budget, 1, node)
         end,
-        call = function(node: any, callee: any, ...: any): any
+        call = function(node: any, callee: any, ...: any): ...any
             local values = call(state, node, callee, table.pack(...))
 
             return table.unpack(values, 1, values.n)
         end,
-        method = function(node: any, object: any, name: string, ...: any): any
+        method = function(node: any, object: any, name: string, ...: any): ...any
             local values = method(state, node, object, name, table.pack(...))
 
             return table.unpack(values, 1, values.n)
         end,
-        typed = function(node: any, callee: any, arguments: any, second: any): any
+        typed = function(node: any, callee: any, arguments: any, second: any): ...any
             return typed(state, node, callee, arguments, second)
         end,
         concat = function(node: any, left: any, right: any): any

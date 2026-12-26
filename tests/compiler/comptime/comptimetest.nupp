@@ -988,6 +988,7 @@ function M.aLoopReachesItsBoundAtTheSameCountEverywhere(): nil
     local function counting(limit: integer): string
         return "return comptime do local n = 0 for i = 1, " .. tostring(limit) .. " do n = i end return n end"
     end
+
     local codes = errorsOf(counting(100000))
     testAssert.eq(#codes, 0, "the last iteration the bound allows")
     local past, diags = errorsOf(counting(100001))
