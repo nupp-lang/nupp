@@ -151,6 +151,25 @@ function M.everyConformanceFunctionBuildsOnceForEachInstruction(): nil
     test(functions > 50 and typed > 500, ("%d functions, %d builder calls"):format(functions, typed))
 end
 
+-- A comparison's handler stores a lane's mask in both arms of an `if`.
+function M.bothArmsOfABranchAreBuilt(): nil
+    local result = requireOneCallEach({
+        {"ENTER", 1, 0, 3},
+        {"LT.I64X2", 2, 0, 1},
+        {"KINT", 0, 0},
+        {"BOX.I", 0, 0},
+        {"PANIC", 0}
+    })
+    local g = result.graph
+    local stores = 0
+    for id = 1, #g.operations do
+        if g.operations[id] == "NativeStore" then
+            stores += 1
+        end
+    end
+    test.eq(stores, 4, "a store for each lane in each arm")
+end
+
 -- Sums the integers below the first argument.
 const LOOP = {
     {"ENTER", 4, 0, 0},
