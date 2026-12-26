@@ -394,6 +394,7 @@ publicclitest                 | keep        | -                     | the standa
 queryenginetest               | keep        | -                     | the query engine: unchanged inputs rerun nothing, equal results cut off, recursive groups reach one fixed point, records match across worker counts
 quaterniontest                | keep        | -                     | the standard library: The rotation half of `math`, checked against references that are not the implementation written a second time
 raisestest                    | keep        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
+randomprogramstest            | keep        | -                     | the compiler checks: the random program check's own arithmetic and cleanup order, held to fixtures
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence
 rangeloopchecktest            | port        | -                     | the checker: `for i in range(n)` is the numeric loop; a misused count is reported
 rangelooptest                 | port        | -                     | the compiler: `for i in range(n)` counts from zero, reads its count once and gives way to a `range` in scope
