@@ -18,24 +18,22 @@ them as independent draws is the error this module exists to avoid.
 ]]
 module nupp.bench.internal.statistics
 
-local statistics = {}
-
 --- Fork summaries below which no interval is reported.
 ---
 --- Six is the mathematical floor: `[x(1), x(n)]` attains 96.88% at six and 93.75%
 --- at five, so five observations cannot support a 95% claim however they are
 --- combined. Ten is used instead because at ten the selected interval is
 --- `[x(2), x(9)]` and no single extreme observation decides an endpoint.
-statistics.MIN_INTERVAL_SAMPLES = 10
+export const MIN_INTERVAL_SAMPLES = 10
 
 --- The coverage an interval must attain to be reported.
-statistics.TARGET_COVERAGE = 0.95
+export const TARGET_COVERAGE = 0.95
 
 --- Significance level for trend and change tests.
-statistics.ALPHA = 0.05
+export const ALPHA = 0.05
 
 --- How near the median a sample counts as near, for `concentration`.
-statistics.CONCENTRATION_TOLERANCE = 0.10
+export const CONCENTRATION_TOLERANCE = 0.10
 
 --- Concentration below which the median is reported as not describing a mode.
 ---
@@ -43,7 +41,7 @@ statistics.CONCENTRATION_TOLERANCE = 0.10
 --- alternate samples lands near five percent and a healthy one near ninety, so nothing
 --- borderline is being adjudicated here and the threshold only has to sit between two
 --- values that are an order of magnitude apart.
-statistics.MIN_CONCENTRATION = 0.5
+export const MIN_CONCENTRATION = 0.5
 
 --- Relative movement a detected trend must reach before it is worth reporting.
 ---
@@ -53,7 +51,7 @@ statistics.MIN_CONCENTRATION = 0.5
 --- to inconclusive over a movement nobody would act on -- the same error as calling a
 --- statistically significant change meaningful without a margin, which is why the
 --- verdict rule has one and why this does too.
-statistics.TREND_MIN_DRIFT = 0.03
+export const TREND_MIN_DRIFT = 0.03
 
 --- Blocks a sample series is reduced to before testing it for trend.
 ---
@@ -72,7 +70,7 @@ local TREND_MIN_SAMPLES: integer = 32
 local EXACT_LIMIT: integer = 200
 
 --- An interval and the coverage it actually attains.
-record statistics.Interval
+export record Interval
     --- Lower and upper endpoints, in the units of the input.
     low: number
 
@@ -87,7 +85,7 @@ record statistics.Interval
 end
 
 --- What a trend test concluded about one ordered series.
-record statistics.Trend
+export record Trend
     --- `trend`, `no-trend-detected`, or `unknown`.
     ---
     --- There is deliberately no class asserting a steady state. Detecting the absence
@@ -114,7 +112,7 @@ record statistics.Trend
 end
 
 --- How many samples fell outside the fences, and how far the worst one was.
-record statistics.Outliers
+export record Outliers
     --- Samples beyond three interquartile ranges from the nearer quartile.
     severe: integer
 
@@ -133,7 +131,7 @@ end
 
 --- A sorted copy, so callers keep their own order. Every routine below needs one and
 --- none of them may disturb the execution order a trend test depends on.
-function statistics.sorted(values: {number}): {number}
+local function sortedCopy(values: {number}): {number}
     local copy: {number} = {}
     for index = 1, #values do
         copy[index] = values[index]
@@ -147,7 +145,7 @@ end
 ---
 --- Nearest rank rather than interpolation: an interpolated quantile invents a value
 --- the benchmark never produced, and every consumer here wants an observation.
-function statistics.quantile(sorted: {number}, fraction: number): number
+export function quantile(sorted: {number}, fraction: number): number
     if #sorted == 0 then
         return 0.0
     end
@@ -163,22 +161,22 @@ function statistics.quantile(sorted: {number}, fraction: number): number
 end
 
 --- The median of an unsorted series.
-function statistics.median(values: {number}): number
+export function median(values: {number}): number
     if #values == 0 then
         return 0.0
     end
 
-    return statistics.quantile(statistics.sorted(values), 0.5)
+    return quantile(sortedCopy(values), 0.5)
 end
 
 --- The interquartile range of an unsorted series.
-function statistics.iqr(values: {number}): number
+export function iqr(values: {number}): number
     if #values == 0 then
         return 0.0
     end
-    local sorted = statistics.sorted(values)
+    local sorted = sortedCopy(values)
 
-    return statistics.quantile(sorted, 0.75) - statistics.quantile(sorted, 0.25)
+    return quantile(sorted, 0.75) - quantile(sorted, 0.25)
 end
 
 ----------------------------------------------------------------------------
@@ -218,7 +216,7 @@ end
 --- This is the sign test read as an interval: the interval misses only when more than
 --- `n - k` observations fall on one side of the median, and each observation falls
 --- above it with probability one half whatever the distribution's shape.
-function statistics.medianCoverage(n: integer, k: integer): number
+export function medianCoverage(n: integer, k: integer): number
     if n < 2 or k < 1 or k > n / 2 then
         return 0.0
     end
@@ -234,11 +232,11 @@ end
 ---
 --- Larger `k` narrows the interval and lowers its coverage, so the answer is the
 --- largest `k` that still clears the target.
-function statistics.selectK(n: integer, target: number): integer
+export function selectK(n: integer, target: number): integer
     local best: integer = 0
     local limit = (n // 2)
     for k = 1, limit do
-        if statistics.medianCoverage(n, k) >= target then
+        if medianCoverage(n, k) >= target then
             best = k
         end
     end
@@ -252,22 +250,22 @@ end
 --- when no order-statistic interval over them attains the target. The caller is
 --- expected to print the observed range and withhold every verdict in that case
 --- rather than widening a label to fit.
-function statistics.medianInterval(values: {number}): statistics.Interval?
+export function medianInterval(values: {number}): Interval?
     local n = #values
-    if n < statistics.MIN_INTERVAL_SAMPLES then
+    if n < MIN_INTERVAL_SAMPLES then
         return nil
     end
-    local k = statistics.selectK(n as integer, statistics.TARGET_COVERAGE)
+    local k = selectK(n as integer, TARGET_COVERAGE)
     if k < 1 then
         return nil
     end
-    local sorted = statistics.sorted(values)
+    local sorted = sortedCopy(values)
 
-    return statistics.Interval(
+    return Interval(
         low = sorted[k],
         upper = sorted[n - k + 1],
         k = k,
-        attainedCoverage = statistics.medianCoverage(n as integer, k)
+        attainedCoverage = medianCoverage(n as integer, k)
     )
 end
 
@@ -281,17 +279,17 @@ end
 --- exactly where these fences fall, so excluding what they catch would delete the
 --- behavior the trend test is looking for. The median estimator is robust enough to
 --- see every sample without being moved by the far ones.
-function statistics.outliers(values: {number}): statistics.Outliers
+export function outliers(values: {number}): Outliers
     if #values == 0 then
-        return statistics.Outliers(severe = 0, maxRatio = 1.0, lowFence = 0.0, upperFence = 0.0)
+        return Outliers(severe = 0, maxRatio = 1.0, lowFence = 0.0, upperFence = 0.0)
     end
-    local sorted = statistics.sorted(values)
-    local lowerQuartile = statistics.quantile(sorted, 0.25)
-    local upperQuartile = statistics.quantile(sorted, 0.75)
+    local sorted = sortedCopy(values)
+    local lowerQuartile = quantile(sorted, 0.25)
+    local upperQuartile = quantile(sorted, 0.75)
     local spread = upperQuartile - lowerQuartile
     local lowFence = lowerQuartile - 3.0 * spread
     local upperFence = upperQuartile + 3.0 * spread
-    local middle = statistics.quantile(sorted, 0.5)
+    local middle = quantile(sorted, 0.5)
     local severe: integer = 0
     local worst = 1.0
     for _, value in ipairs(sorted) do
@@ -306,7 +304,7 @@ function statistics.outliers(values: {number}): statistics.Outliers
         end
     end
 
-    return statistics.Outliers(severe = severe, maxRatio = worst, lowFence = lowFence, upperFence = upperFence)
+    return Outliers(severe = severe, maxRatio = worst, lowFence = lowFence, upperFence = upperFence)
 end
 
 --- The fraction of samples lying within `tolerance` of the median, as a fraction.
@@ -321,11 +319,11 @@ end
 --- case is what a collector cycling on alternate samples produces, and reporting one
 --- number for it is not merely imprecise: the median sits wherever the two clusters
 --- happen to balance, which moves with the split rather than with the code.
-function statistics.concentration(values: {number}, tolerance: number): number
+export function concentration(values: {number}, tolerance: number): number
     if #values == 0 then
         return 1.0
     end
-    local middle = statistics.median(values)
+    local middle = median(values)
     if middle <= 0.0 then
         return 1.0
     end
@@ -390,7 +388,7 @@ local function blockMedians(series: {number}): {number}
         for position = from, to do
             block[#block + 1] = series[position]
         end
-        reduced[#reduced + 1] = statistics.median(block)
+        reduced[#reduced + 1] = median(block)
     end
 
     return reduced
@@ -406,14 +404,14 @@ end
 --- Called per fork. Never call it on samples pooled across processes: concatenating
 --- two processes' series manufactures a discontinuity at the join that has nothing
 --- to do with either process's behavior.
-function statistics.trend(series: {number}): statistics.Trend
+export function trend(series: {number}): Trend
     if #series < TREND_MIN_SAMPLES then
-        return statistics.Trend(verdict = "unknown", tau = 0.0, pValue = 1.0, drift = 0.0, blocks = 0)
+        return Trend(verdict = "unknown", tau = 0.0, pValue = 1.0, drift = 0.0, blocks = 0)
     end
     local reduced = blockMedians(series)
     local n = #reduced
     if n < 4 then
-        return statistics.Trend(verdict = "unknown", tau = 0.0, pValue = 1.0, drift = 0.0, blocks = n as integer)
+        return Trend(verdict = "unknown", tau = 0.0, pValue = 1.0, drift = 0.0, blocks = n as integer)
     end
     -- The level at each end, taken as a quarter of the blocks so one unlucky block
     -- cannot decide the magnitude.
@@ -427,8 +425,8 @@ function statistics.trend(series: {number}): statistics.Trend
         head[#head + 1] = reduced[index]
         tail[#tail + 1] = reduced[n - quarter + index]
     end
-    local from = statistics.median(head)
-    local drift = from > 0.0 and (statistics.median(tail) - from) / from or 0.0
+    local from = median(head)
+    local drift = from > 0.0 and (median(tail) - from) / from or 0.0
     local score = 0.0
     for i = 1, n - 1 do
         for j = i + 1, n do
@@ -456,10 +454,10 @@ function statistics.trend(series: {number}): statistics.Trend
     -- Both halves are required. Significance without magnitude is a trend nobody would
     -- act on, and magnitude without significance is noise that happened to end higher
     -- than it started.
-    local detected = pValue < statistics.ALPHA and math.abs(drift) >= statistics.TREND_MIN_DRIFT
+    local detected = pValue < ALPHA and math.abs(drift) >= TREND_MIN_DRIFT
     local verdict = detected and "trend" or "no-trend-detected"
 
-    return statistics.Trend(verdict = verdict, tau = tau, pValue = pValue, drift = drift, blocks = n as integer)
+    return Trend(verdict = verdict, tau = tau, pValue = pValue, drift = drift, blocks = n as integer)
 end
 
 ----------------------------------------------------------------------------
@@ -522,9 +520,9 @@ end
 --- order statistics the exact signed-rank distribution places the tails at. Both are
 --- distribution-free, and pairing is what interleaved execution buys: fork `k` of one
 --- executable ran beside fork `k` of the other, under one thermal state.
-function statistics.pairedShift(differences: {number}): statistics.Interval?
+export function pairedShift(differences: {number}): Interval?
     local n = #differences
-    if n < statistics.MIN_INTERVAL_SAMPLES then
+    if n < MIN_INTERVAL_SAMPLES then
         return nil
     end
     if n > EXACT_LIMIT then
@@ -536,7 +534,7 @@ function statistics.pairedShift(differences: {number}): statistics.Interval?
     local coverage = 0.0
     for k = 1, (total // 2) do
         local attained = 1.0 - 2.0 * signedRankAtMost(n as integer, (k - 2) as integer)
-        if attained >= statistics.TARGET_COVERAGE then
+        if attained >= TARGET_COVERAGE then
             best = k
             coverage = attained
         end
@@ -545,16 +543,11 @@ function statistics.pairedShift(differences: {number}): statistics.Interval?
         return nil
     end
 
-    return statistics.Interval(
-        low = averages[best],
-        upper = averages[total - best + 1],
-        k = best,
-        attainedCoverage = coverage
-    )
+    return Interval(low = averages[best], upper = averages[total - best + 1], k = best, attainedCoverage = coverage)
 end
 
 --- Two-sided signed-rank p-value for the null that `differences` center on zero.
-function statistics.pairedPValue(differences: {number}): number
+export function pairedPValue(differences: {number}): number
     -- Zero differences carry no sign evidence. Rank only the nonzero pairs,
     -- assigning tied magnitudes their average rank. Double the ranks so the
     -- exact sign-permutation distribution has integer subset-sum indices.
@@ -652,7 +645,7 @@ end
 --- Used when the comparison is observational, which is every comparison against a
 --- record made in another session. There is no pairing to exploit, so the interval is
 --- wider than the paired form over the same number of observations.
-function statistics.unpairedShift(candidate: {number}, baseline: {number}): (number, statistics.Interval?)
+export function unpairedShift(candidate: {number}, baseline: {number}): (number, Interval?)
     local differences: {number} = {}
     for _, right in ipairs(baseline) do
         for _, left in ipairs(candidate) do
@@ -662,8 +655,8 @@ function statistics.unpairedShift(candidate: {number}, baseline: {number}): (num
     if #differences == 0 then
         return 0.0, nil
     end
-    local estimate = statistics.median(differences)
-    if #candidate < statistics.MIN_INTERVAL_SAMPLES or #baseline < statistics.MIN_INTERVAL_SAMPLES then
+    local estimate = median(differences)
+    if #candidate < MIN_INTERVAL_SAMPLES or #baseline < MIN_INTERVAL_SAMPLES then
         return estimate, nil
     end
     -- The pairwise differences are not independent, so their own order statistics do
@@ -683,7 +676,7 @@ function statistics.unpairedShift(candidate: {number}, baseline: {number}): (num
         return estimate, nil
     end
     local offset = 1.959964 * math.sqrt(variance)
-    local sorted = statistics.sorted(differences)
+    local sorted = sortedCopy(differences)
     -- The endpoints are placed symmetrically about the center of the pairwise
     -- differences, so the upper one is derived from the lower rather than computed
     -- again. Rounding each independently would leave the interval very slightly
@@ -700,7 +693,7 @@ function statistics.unpairedShift(candidate: {number}, baseline: {number}): (num
         return estimate, nil
     end
 
-    return estimate, statistics.Interval(
+    return estimate, Interval(
         low = sorted[assert(math.tointeger(lowIndex))],
         upper = sorted[assert(math.tointeger(upperIndex))],
         k = assert(math.tointeger(lowIndex)),
@@ -709,7 +702,7 @@ function statistics.unpairedShift(candidate: {number}, baseline: {number}): (num
 end
 
 --- Two-sided rank-sum p-value for the null that both samples share a center.
-function statistics.unpairedPValue(candidate: {number}, baseline: {number}): number
+export function unpairedPValue(candidate: {number}, baseline: {number}): number
     local n = #candidate
     local m = #baseline
     if n < 3 or m < 3 then
@@ -744,7 +737,7 @@ end
 --- percent produce significant results from unchanged code by construction. This
 --- controls the expected proportion of false discoveries among the comparisons a run
 --- actually reports.
-function statistics.benjaminiHochberg(pValues: {number}): {number}
+export function benjaminiHochberg(pValues: {number}): {number}
     local count = #pValues
     if count == 0 then
         return {}
@@ -793,7 +786,7 @@ end
 ---
 --- With no interval -- too few forks, or a trend detected -- the answer is always
 --- `inconclusive`.
-function statistics.verdict(interval: statistics.Interval?, margin: number, adjustedPValue: number): string
+export function verdict(interval: Interval?, margin: number, adjustedPValue: number): string
     if not interval then
         return "inconclusive"
     end
@@ -802,7 +795,7 @@ function statistics.verdict(interval: statistics.Interval?, margin: number, adju
     if low > -margin and upper < margin then
         return "unchanged"
     end
-    if adjustedPValue >= statistics.ALPHA then
+    if adjustedPValue >= ALPHA then
         return "inconclusive"
     end
     if low >= margin then
@@ -822,7 +815,7 @@ end
 --- and so does one whose interval runs from a large gain to a small loss. It is the
 --- question a replacement has to answer -- not slower than what it replaces -- and the
 --- aggregate a set of them is judged by. Nothing follows from a withheld interval.
-function statistics.noninferior(interval: statistics.Interval?, margin: number): boolean?
+export function noninferior(interval: Interval?, margin: number): boolean?
     if not interval then
         return nil
     end
@@ -841,22 +834,22 @@ end
 --- the noisy ones. The estimate assumes the summaries are roughly symmetric, which is
 --- why it is a recommendation printed by `--pilot` rather than an input to any
 --- interval computed above.
-function statistics.forksForPrecision(coefficientOfVariation: number, precision: number): integer
+export function forksForPrecision(coefficientOfVariation: number, precision: number): integer
     if precision <= 0.0 or coefficientOfVariation <= 0.0 then
-        return statistics.MIN_INTERVAL_SAMPLES
+        return MIN_INTERVAL_SAMPLES
     end
     -- 1.96 standard errors either side, and the median's efficiency relative to the
     -- mean under a normal costs a factor of pi/2 in variance.
     local needed = math.ceil(1.5708 * (1.959964 * coefficientOfVariation / precision) ^ 2)
-    if needed < statistics.MIN_INTERVAL_SAMPLES then
-        return statistics.MIN_INTERVAL_SAMPLES
+    if needed < MIN_INTERVAL_SAMPLES then
+        return MIN_INTERVAL_SAMPLES
     end
 
     return needed as integer
 end
 
 --- The coefficient of variation of a set of fork summaries, as a fraction.
-function statistics.coefficientOfVariation(values: {number}): number
+local function variationOf(values: {number}): number
     local count = #values
     if count < 2 then
         return 0.0
@@ -878,4 +871,6 @@ function statistics.coefficientOfVariation(values: {number}): number
     return math.sqrt(squared / (count - 1)) / mean
 end
 
-export = statistics
+export const sorted = sortedCopy
+
+export const coefficientOfVariation = variationOf

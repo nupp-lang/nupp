@@ -1,9 +1,7 @@
 module nupp.compiler.s0.literal
 
-local literal = {}
-
 -- Parse as integer arithmetic, retaining all bits above binary64 precision.
-function literal.integer(text: string): int64
+export function integer(text: string): int64
     local negative = text:sub(1, 1) == "-"
     if negative or text:sub(1, 1) == "+" then
         text = text:sub(2)
@@ -27,5 +25,3 @@ function literal.integer(text: string): int64
 
     return negative and -value or value
 end
-
-export = literal

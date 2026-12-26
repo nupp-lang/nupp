@@ -170,7 +170,7 @@ local record Database is contracts.Database
     end
 end
 
-local function open(path: string, readonly: boolean, create: boolean, busytimeout: integer): contracts.Database
+local function openDatabase(path: string, readonly: boolean, create: boolean, busytimeout: integer): contracts.Database
     local problem = codec.problem()
     if problem ~= nil then
         error("sqlite: the SQLite library cannot be used: " .. problem, 2)
@@ -193,5 +193,8 @@ local function open(path: string, readonly: boolean, create: boolean, busytimeou
     return Database(handle = made)
 end
 
-local provider: contracts.Provider = {open = open, version = codec.version, openhandles = codec.openhandles,}
-export = provider
+local provider: contracts.Provider = {open = openDatabase, version = codec.version, openhandles = codec.openhandles,}
+
+export const open = provider.open
+export const version = provider.version
+export const openhandles = provider.openhandles

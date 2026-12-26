@@ -60,6 +60,7 @@ Every lint has a name and a stable code.
 | `one-growable-arena` | `NUPP2519` | suspicious | warning |
 | `inline-module-path` | `NUPP2520` | style | warning |
 | `false-default` | `NUPP2521` | correctness | error |
+| `snapshot-field-override` | `NUPP2522` | style | warning |
 
 The name is what you write in configuration and suppressions; the code is what
 survives renaming and what tooling keys on. Either is accepted everywhere.
@@ -665,6 +666,40 @@ The cost of that is one gap: `enabled or fallback`, with `enabled: boolean?` and
 `fallback: boolean`, still turns an explicit `false` into `fallback` and is not
 reported, because it reads exactly like the boolean logic the lint leaves alone.
 In this repository every such line was plain logic.
+
+### `snapshot-field-override`
+
+What a field saves follows from its type: plain data saves as it is, and a
+resource saves through its type's
+[restore policy](../learn/runtime/data/snapshot-policies.md). A `transient`
+list in a per-shape save policy overrides that for named fields of one shape,
+so the same field saves differently depending on which call saved it. The lint
+reports the list. Give the resource type a restore policy instead, or suppress
+the lint where the override is deliberate.
+
+::: code-group
+```nupp:fragment [src/snapshot-field-override.nupp]
+local snapshot = require("nupp.snapshot")
+
+local record Cache
+    value: string
+    scratch: string
+end
+
+local function save(cache: Cache): string
+    return snapshot.save(cache, {policies = {{shape = "Cache", transient = {"scratch"}}}})
+end
+
+return save
+```
+
+```text [nupp check output]
+src/snapshot-field-override.nupp:9:64: warning: NUPP2522 snapshot-field-override: this save policy overrides what fields of its shape save
+ 9 |     return snapshot.save(cache, {policies = {{shape = "Cache", transient = {"scratch"}}}})
+   |                                                                ^~~~~~~~~
+help: let each field's type decide what it saves: give a resource type a restore policy
+```
+:::
 
 ## Categories
 

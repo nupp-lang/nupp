@@ -2,7 +2,7 @@ local loader: any = require
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local doc: any = loader("nupp.tools.doc")
-local highlight: any = loader("nupp.tools.doc.highlight")
+local highlight: any = loader("nupp.tools.doc.internal.highlight")
 local urls: any = loader("nupp.tools.doc.urls")
 
 local HERE: any = loader("helpers.paths").absoluteTests
@@ -79,7 +79,13 @@ function M.checkoutMarkdownCopiesTheExactBytes(): nil
 end
 
 local function renderMarkdownItem(out: any, item: any): any
-    out[#out + 1] = loader("nupp.tools.doc.html").markdownHtml(loader("nupp.tools.doc.markdown").items({item}), nil, 0)
+    out[#out + 1] = loader("nupp.tools.doc.html").markdownHtml(
+        loader("nupp.tools.doc.internal.markdown").items({
+            item
+        }),
+        nil,
+        0
+    )
 end
 
 function M.stableJsonPreservesNestedSentinelsAndRejectsObjectIndexes(): nil
@@ -168,7 +174,7 @@ function M.moduleDocumentationDoesNotConsumeFollowingComments(): nil
 end
 
 function M.apiOverviewUsesBalancedColumns(): nil
-    local markdown = loader("nupp.tools.doc.markdown")
+    local markdown = loader("nupp.tools.doc.internal.markdown")
     local html = loader("nupp.tools.doc.html")
     local entries = {}
     for index = 1, 25 do
@@ -323,7 +329,7 @@ end
         end
     end
     assert(api.isInstanceMethod(items.Native.members[1]))
-    local markdown = loader("nupp.tools.doc.markdown").items({items.Widget})
+    local markdown = loader("nupp.tools.doc.internal.markdown").items({items.Widget})
     local overview = assert(markdown:match("#### Members\n\n(::: api%-overview.-\n:::)"), markdown)
     local static = assert(overview:match("%*%*static methods%*%*\n\n(.-)\n\n%*%*instance methods%*%*"), overview)
     local instance = assert(overview:match("%*%*instance methods%*%*\n\n(.-)\n\n%*%*types%*%*"), overview)
@@ -333,7 +339,7 @@ end
     end
     assert(markdown:find("**instance methods**\n\n- [`read`](#widgets.Widget.Nested.read)", 1, true), markdown)
     assert(markdown:find("**static methods**\n\n- [`create`](#widgets.Widget.Nested.create)", 1, true), markdown)
-    local external = loader("nupp.tools.doc.markdown").items({items.External})
+    local external = loader("nupp.tools.doc.internal.markdown").items({items.External})
     assert(external:find("**instance methods**\n\n- [`read`](#widgets.External.read)", 1, true), external)
     assert(external:find("**static methods**\n\n- [`create`](#widgets.External.create)", 1, true), external)
 end
@@ -1240,7 +1246,7 @@ function M.documentsComptimeCallablesAndTypeHandlesAsCompilerOnly(): nil
     assert(members.build.isFunction and members.build.comptimeKind == "function")
     assert(not members.value.isFunction and members.value.comptimeKind == "type")
 
-    local markdownRenderer = loader("nupp.tools.doc.markdown")
+    local markdownRenderer = loader("nupp.tools.doc.internal.markdown")
     local htmlRenderer = loader("nupp.tools.doc.html")
     local rendered = htmlRenderer.markdownHtml(markdownRenderer.items({items.Compiler}))
     assert(rendered:find("nuppdoc-kind-comptime-function", 1, true), rendered)
@@ -1485,7 +1491,7 @@ function M.argumentTypesLinkToTheMostSpecificNamespacePage(): nil
     local links = urls.symbolLinkIndex({parent, nested, consumer})
     assert(links["types.derive.Info"] == "modules/types/derive/index.html#types.derive.Info")
     local markdown = loader(
-        "nupp.tools.doc.markdown"
+        "nupp.tools.doc.internal.markdown"
     ).render({consumer}, nil, {parent, nested, consumer}, nil, "../../")
     assert(
         markdown:find("[`types.derive.Info`](../../modules/types/derive/index.html#types.derive.Info)", 1, true),
@@ -1556,7 +1562,11 @@ export function callback(): function(): nil end
     local free = markdown:match("<a id=\"example.free\"></a>(.-)\n## ")
         or assert(markdown:match("<a id=\"example.free\"></a>(.*)"))
     assert(not free:find("Returns", 1, true), free)
-    local rendered = loader("nupp.tools.doc.html").markdownHtml(loader("nupp.tools.doc.markdown").items({items.free}))
+    local rendered = loader("nupp.tools.doc.html").markdownHtml(
+        loader("nupp.tools.doc.internal.markdown").items({
+            items.free
+        })
+    )
     assert(not rendered:find(">Returns<a", 1, true))
 end
 
@@ -1829,7 +1839,7 @@ end
     assert(markdown:find("**implements**\n\n- [`Reader<T>`](#contracts.Reader)", 1, true), markdown)
     assert(markdown:find("**implements**\n\n- `External<string>`", 1, true), markdown)
     assert(not markdown:find("](External", 1, true), "an undocumented contract must not become a broken link")
-    local plain = loader("nupp.tools.doc.markdown").items({items.Plain})
+    local plain = loader("nupp.tools.doc.internal.markdown").items({items.Plain})
     assert(not plain:find("**implements**", 1, true), plain)
     local model = loader("testjson").decode(doc.json({module}))
     for _, item in ipairs(model.modules[1].items) do
@@ -2110,6 +2120,99 @@ function M.foldsMethodsWrittenWithAnExplicitReceiverAndHidesAPrivateTypesOwn(): 
     assert(stop and stop.text == "Stops it.", "the implementation supplies what it lacked")
     assert(stop.raises[1].type == "string", "raises must fold in too")
     assert(stop.raises[1].text == "when it already stopped", "with their condition")
+end
+
+function M.directlyExportedRecordsKeepOutOfLineMethodDocumentation(): nil
+    local module = assert(
+        doc.extract(
+            [[
+module job
+export record Worker
+    stop: function(exclusive self: Worker): nil
+    @private retire: function(exclusive self: Worker): nil
+end
+
+--- Stops it.
+--- @raises string when already stopped
+function Worker.stop(exclusive self: Worker): nil
+end
+
+--- Private implementation.
+function Worker.retire(exclusive self: Worker): nil
+end
+
+local Internal = {}
+
+--- Private table.
+function Internal.start(): nil
+end
+]],
+            "src/job.nupp",
+            "job"
+        )
+    )
+    assert(#module.items == 1)
+    local worker = module.items[1]
+    assert(worker.name == "Worker")
+    local methods: any = {}
+    for _, member in ipairs(worker.members) do
+        methods[member.name] = member
+    end
+    assert(not methods.retire)
+    local stop = assert(methods.stop)
+    assert(stop.text == "Stops it.", "missing out-of-line method text")
+    assert(#stop.raises == 1)
+end
+
+-- `export const` can publish a local under another name. The local holds the
+-- documentation, and a reader reaches it, and what hangs off it, by that name.
+function M.directlyExportedNamesDocumentTheLocalsTheyPublish(): nil
+    local testAssert = require("assert")
+    local module = assert(
+        doc.extract(
+            [[
+module job
+
+--- Numbers a job.
+--- @param name the job
+local function numberFor(name: string): integer
+    return #name
+end
+
+--- Shared operations.
+--- @export
+local operations = {}
+
+--- Starts one.
+--- @export
+function operations.start(name: string): nil
+end
+
+--- Kept to the module.
+local function hidden(): nil
+end
+
+--- Shared with another module.
+--- @internal
+export const shared = hidden
+
+export const id = numberFor
+export const ops = operations
+]],
+            "src/job.nupp",
+            "job"
+        )
+    )
+    local items: any = {}
+    for _, item in ipairs(module.items) do
+        assert(items[item.path] == nil, item.path .. " is documented twice")
+        items[item.path] = item
+    end
+    assert(#module.items == 3, "only the published names are documented")
+    testAssert.eq(items["job.id"].kind, "function")
+    testAssert.eq(items["job.id"].doc.text, "Numbers a job.")
+    testAssert.eq(items["job.ops"].doc.text, "Shared operations.")
+    testAssert.eq(items["job.ops.start"].kind, "function")
 end
 
 -- An explicitly typed or owned receiver has to be written as an ordinary first
@@ -5704,7 +5807,7 @@ function M.stdlibIndexHoldsTheLibrariesTheCompilerDeclares(): nil
 end
 
 function M.callableTypesExposeCallsWithoutTheReceiver(): nil
-    local extract = loader("nupp.tools.doc.extract")
+    local extract = loader("nupp.tools.doc.internal.extract")
     assert(extract.callSignature("function<A...>(self, A...): A...") == "function<A...>(A...): A...")
     assert(
         extract.callSignature(

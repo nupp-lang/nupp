@@ -28,10 +28,9 @@ engines are private implementation details of their consuming provider contexts.
 module nupp.digest.internal.streaming
 
 local span = require("bytes.span")
-local hash = {}
 
 --- A mutable incremental digest. Final reads snapshot the current state.
-interface hash.Hasher
+export interface Hasher
     --- Adds a chunk and returns this same hasher for chaining.
     update: function(self: Hasher, bytes: string): Hasher
 
@@ -165,7 +164,7 @@ local function unsignedWordAt(words: {uint32}, index: integer): uint32
     return math.u32.wrap(words[index] as integer)
 end
 
-local record Sha256 is hash.Hasher
+local record Sha256 is Hasher
     @private state: {int32}
     @private tail: string
     @private length: {uint32}
@@ -187,7 +186,7 @@ local record Sha256 is hash.Hasher
         self.schedule = {}
     end
 
-    update: function(self: Sha256, bytes: string): hash.Hasher
+    update: function(self: Sha256, bytes: string): Hasher
     digest: function(self: Sha256): string
     hex: function(self: Sha256): string
     writeDigest: function(self: Sha256, exclusive destination: span.ByteWriteSpan): nil
@@ -249,7 +248,7 @@ local function addLength(self: Sha256, count: integer): nil
     end
 end
 
-function Sha256:update(bytes: string): hash.Hasher
+function Sha256:update(bytes: string): Hasher
     addLength(self, #bytes)
     local offset: integer = 1
     if #self.tail > 0 then
@@ -355,7 +354,7 @@ function Sha256.writeDigest(self: Sha256, exclusive destination: span.ByteWriteS
     end
 end
 
-local function sha256(): Sha256
+local function startSha256(): Sha256
     return Sha256()
 end
 
@@ -369,33 +368,33 @@ local function xorPad(key: string, pad: integer): string
     return table.concat(bytes)
 end
 
-local record Hmac is hash.Hasher
+local record Hmac is Hasher
     @private inner: Sha256
     @private outerPad: string
 
     constructor(self, key: string)
         if #key > 64 then
-            key = sha256():update(key):digest()
+            key = startSha256():update(key):digest()
         end
         key = key .. string.rep("\0", 64 - #key)
-        self.inner = sha256()
+        self.inner = startSha256()
         self.inner:update(xorPad(key, 0x36))
         self.outerPad = xorPad(key, 0x5C)
     end
 
-    update: function(self: Hmac, bytes: string): hash.Hasher
+    update: function(self: Hmac, bytes: string): Hasher
     digest: function(self: Hmac): string
     hex: function(self: Hmac): string
     writeDigest: function(self: Hmac, exclusive destination: span.ByteWriteSpan): nil
 end
 
-function Hmac:update(bytes: string): hash.Hasher
+function Hmac:update(bytes: string): Hasher
     self.inner:update(bytes)
     return self
 end
 
 function Hmac:digest(): string
-    local outer = sha256()
+    local outer = startSha256()
     outer:update(self.outerPad)
     outer:update(self.inner:digest())
     return outer:digest()
@@ -406,7 +405,7 @@ function Hmac:hex(): string
 end
 
 function Hmac.writeDigest(self: Hmac, exclusive destination: span.ByteWriteSpan): nil
-    local outer = sha256()
+    local outer = startSha256()
     outer:update(self.outerPad)
     outer:update(self.inner:digest())
     outer:writeDigest(destination)
@@ -414,13 +413,13 @@ end
 
 --- Starts a streaming SHA-256 digest.
 --- @export
-function hash.sha256(): hash.Hasher
-    return sha256()
+local function newSha256(): Hasher
+    return startSha256()
 end
 
 --- Starts a streaming HMAC-SHA256 digest with `key`.
 --- @export
-function hash.hmac(key: string): hash.Hasher
+export function hmac(key: string): Hasher
     return Hmac(key)
 end
 
@@ -436,7 +435,7 @@ end
 --- @param message the message bytes
 --- @return the raw digest bytes
 --- @export
-function hash.hmacDigest(key: string, message: string): string
+export function hmacDigest(key: string, message: string): string
     return oneShot(key, message):digest()
 end
 
@@ -445,8 +444,8 @@ end
 --- @param message the message bytes
 --- @return the sixty-four lowercase hexadecimal digits
 --- @export
-function hash.hmacHex(key: string, message: string): string
+export function hmacHex(key: string, message: string): string
     return oneShot(key, message):hex()
 end
 
-export = hash
+export const sha256 = newSha256

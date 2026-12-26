@@ -21,14 +21,12 @@ module nupp.compiler.aot.target
 
 local targetLayout = require("nupp.compiler.targetlayout")
 
-local target = {}
-
 --- The widest vector each CPU feature tier has a register class for.
 ---
 --- A tier is a name for a set of instructions a build promises the machine has.
 --- These are the only ones that matter here, because the only question this
 --- module answers is how wide a value can be and still have somewhere to live.
-const target.TIERS = {
+export const TIERS = {
     --- x86-64 as the architecture defines it: SSE2, 16-byte registers.
     ["baseline"] = 16,
 
@@ -55,7 +53,7 @@ const target.TIERS = {
 --- machine without it, and a default that assumed otherwise would produce
 --- artifacts that fail on hardware the triple says they support. Asking for
 --- vectors there is asking for a tier.
-const target.DEFAULT_TIERS = {
+export const DEFAULT_TIERS = {
     ["x86_64"] = "baseline",
     ["i686"] = "baseline",
     ["aarch64"] = "neon",
@@ -63,7 +61,7 @@ const target.DEFAULT_TIERS = {
 }
 
 --- A target the backend may compile for.
-record target.Target
+export record Target
     --- The triple, from `targetlayout`'s vocabulary.
     triple: string
 
@@ -75,7 +73,7 @@ record target.Target
 end
 
 --- The architecture one triple names.
-function target.architecture(triple: string): string
+local function tripleArchitecture(triple: string): string
     return triple:match("^([^-]+)") or triple
 end
 
@@ -83,7 +81,7 @@ end
 ---
 --- What tells a cross-compilation from an ordinary one, which is the only thing
 --- that decides whether the compiler is told a target at all.
-function target.hostTriple(): string?
+export function hostTriple(): string?
     return targetLayout.hostKey()
 end
 
@@ -93,7 +91,7 @@ end
 --- because those are the same only when nothing is being cross-compiled -- and
 --- what it decides is how a shared library is produced and what it is called,
 --- which belong to where the artifact will run.
-function target.system(triple: string): string
+export function system(triple: string): string
     if triple:find("emscripten", 1, true) ~= nil then
         return "emscripten"
     elseif triple:find("darwin", 1, true) ~= nil then
@@ -122,10 +120,10 @@ end
 --- Numeric-loop entry follows the LuaJIT runtime provisioned for the target.
 --- The pinned LuaJIT defaults to dual numbers on ARM64 and single numbers
 --- on x86. A wasm32 target reads as single numbers.
-function target.numericForRuntime(selected: target.Target): string
+export function numericForRuntime(selected: Target): string
     if selected.architecture == "wasm32" then
         return "luajit-single"
-    elseif hostJit ~= nil and selected.triple == target.hostTriple() then
+    elseif hostJit ~= nil and selected.triple == hostTriple() then
         return dualNumberLoops() and "luajit-dual" or "luajit-single"
     elseif selected.architecture == "aarch64" then
         return "luajit-dual"
@@ -135,7 +133,7 @@ function target.numericForRuntime(selected: target.Target): string
 end
 
 --- The tiers an architecture may select, widest last.
-function target.tiers(architecture: string): {string}
+export function tiers(architecture: string): {string}
     if architecture == "wasm32" then
         return {"scalar", "simd128"}
     elseif architecture == "aarch64" then
@@ -147,6 +145,42 @@ function target.tiers(architecture: string): {string}
     return {"baseline", "avx2"}
 end
 
+--- Selects a target, or says why it is not one.
+---
+--- @param triple the target triple, or nothing for the host's
+--- @param tier the CPU feature tier, or nothing for the architecture's default
+--- @return the target, or nothing and what was wrong with the request
+local function selectTarget(triple: string?, tier: string?): (Target?, string?)
+    local named = triple or targetLayout.hostKey()
+    if named == nil then
+        return nil, "this host is not a modeled target; name one with --target"
+    end
+    if not targetLayout.has(named) then
+        return nil, "unknown target " .. tostring(named)
+    end
+
+    local architecture = tripleArchitecture(named as string)
+    local selected = tier or DEFAULT_TIERS[architecture]
+    if selected == nil then
+        return nil, "no feature tier is known for " .. architecture
+    end
+
+    local available = tiers(architecture)
+    local admitted = false
+    for _, one in ipairs(available) do
+        if one == selected then
+            admitted = true
+        end
+    end
+    if not admitted then
+        return nil, (
+            "%s has no feature tier %s; it has %s"
+        ):format(architecture, tostring(selected), table.concat(available, ", "))
+    end
+
+    return Target(triple = named as string, architecture = architecture, tier = selected as string), nil
+end
+
 --- The tiers a project build carries, narrowest first.
 ---
 --- A range is an explicit inclusive host contract: every tier between its
@@ -155,38 +189,38 @@ end
 --- `{minimum = "avx2"}` on x86-64 is avx2 through avx512f -- so the minimum a
 --- minimum tier can be written on its own. Without a range, x86-64 carries every
 --- tier and other architectures their default one.
-function target.buildTiers(triple: string?, features: {
+export function buildTiers(triple: string?, features: {
     minimum: string?,
     maximum: string?
-}?): ({target.Target}?, string?)
-    local base, baseErr = target.select(triple, nil)
+}?): ({Target}?, string?)
+    local base, baseErr = selectTarget(triple, nil)
     if base == nil then
         return nil, baseErr
     end
 
-    local actual = base as target.Target
+    local actual = base as Target
     local architecture = actual.architecture
     if features == nil and architecture ~= "x86_64" then
-        local selected, selectedErr = target.select(actual.triple, nil)
+        local selected, selectedErr = selectTarget(actual.triple, nil)
         if selected == nil then
             return nil, selectedErr
         end
 
-        return {selected as target.Target}, nil
+        return {selected as Target}, nil
     end
 
-    local known = target.tiers(architecture)
+    local known = tiers(architecture)
     local first = known[1]
     local last = known[#known]
     if features ~= nil then
         first = features.minimum or first
         last = features.maximum or last
     end
-    local _, firstErr = target.select(actual.triple, first)
+    local _, firstErr = selectTarget(actual.triple, first)
     if firstErr ~= nil then
         return nil, firstErr
     end
-    local _, lastErr = target.select(actual.triple, last)
+    local _, lastErr = selectTarget(actual.triple, last)
     if lastErr ~= nil then
         return nil, lastErr
     end
@@ -204,11 +238,11 @@ function target.buildTiers(triple: string?, features: {
         return nil, "feature tier minimum " .. first .. " is wider than maximum " .. last
     end
 
-    local selected: {target.Target} = {}
+    local selected: {Target} = {}
     for index = firstIndex as integer, lastIndex as integer do
-        local one = target.select(actual.triple, known[index])
+        local one = selectTarget(actual.triple, known[index])
         if one ~= nil then
-            selected[#selected + 1] = one as target.Target
+            selected[#selected + 1] = one as Target
         end
     end
 
@@ -216,12 +250,12 @@ function target.buildTiers(triple: string?, features: {
 end
 
 --- A tier's stable symbol suffix.
-function target.symbol(symbol: string, tier: string): string
+export function symbol(symbol: string, tier: string): string
     return symbol .. "__" .. tier:gsub("[^%w_]", "_")
 end
 
 --- The detector value one x86-64 tier corresponds to.
-function target.rank(tier: string): integer
+export function rank(tier: string): integer
     if tier == "avx512f" then
         return 2
     elseif tier == "avx2" then
@@ -229,42 +263,6 @@ function target.rank(tier: string): integer
     end
 
     return 0
-end
-
---- Selects a target, or says why it is not one.
----
---- @param triple the target triple, or nothing for the host's
---- @param tier the CPU feature tier, or nothing for the architecture's default
---- @return the target, or nothing and what was wrong with the request
-function target.select(triple: string?, tier: string?): (target.Target?, string?)
-    local named = triple or targetLayout.hostKey()
-    if named == nil then
-        return nil, "this host is not a modeled target; name one with --target"
-    end
-    if not targetLayout.has(named) then
-        return nil, "unknown target " .. tostring(named)
-    end
-
-    local architecture = target.architecture(named as string)
-    local selected = tier or target.DEFAULT_TIERS[architecture]
-    if selected == nil then
-        return nil, "no feature tier is known for " .. architecture
-    end
-
-    local available = target.tiers(architecture)
-    local admitted = false
-    for _, one in ipairs(available) do
-        if one == selected then
-            admitted = true
-        end
-    end
-    if not admitted then
-        return nil, (
-            "%s has no feature tier %s; it has %s"
-        ):format(architecture, tostring(selected), table.concat(available, ", "))
-    end
-
-    return target.Target(triple = named as string, architecture = architecture, tier = selected as string), nil
 end
 
 --- The widest vector a target's frame can carry, keyed by operating system.
@@ -286,17 +284,17 @@ end
 --- species is four binary32 lanes there whatever the tier, and a wider `Fixed`
 --- species is built out of sixteen-byte chunks. That is a real throughput cost
 --- and it is paid on that one target.
-const target.FRAME_VECTOR_CEILING = {["windows"] = 16}
+export const FRAME_VECTOR_CEILING = {["windows"] = 16}
 
 --- The widest vector a target may build a value out of, or nothing when
 --- its frame carries whatever its registers do.
-function target.vectorCeiling(selected: target.Target): integer?
-    return target.FRAME_VECTOR_CEILING[target.system(selected.triple)] as integer?
+export function vectorCeiling(selected: Target): integer?
+    return FRAME_VECTOR_CEILING[system(selected.triple)] as integer?
 end
 
 --- Narrows a width to what the target's frame can carry.
-local function held(selected: target.Target, width: integer): integer
-    local ceiling = target.vectorCeiling(selected)
+local function held(selected: Target, width: integer): integer
+    local ceiling = vectorCeiling(selected)
     if ceiling ~= nil and width > (ceiling as integer) then
         return ceiling as integer
     end
@@ -312,8 +310,8 @@ end
 --- under AVX-512F, so only that tier returns 64 and no wider block is ever
 --- instantiated for the others -- and no target whose frame cannot carry one
 --- answers wider than its ceiling, whatever its registers are.
-function target.simdWidth(selected: target.Target): integer
-    if (target.TIERS[selected.tier] or 0) == 0 then
+export function simdWidth(selected: Target): integer
+    if (TIERS[selected.tier] or 0) == 0 then
         -- No vector register: a preferred species is one lane wide, which is
         -- what lets `simd.species` answer on every tier.
         return 0
@@ -327,4 +325,5 @@ function target.simdWidth(selected: target.Target): integer
     return held(selected, 16)
 end
 
-export = target
+export const architecture = tripleArchitecture
+export const select = selectTarget

@@ -1753,6 +1753,7 @@ export function install(c: state.Checker): Ops
             -- the same owners and leaves the scope on the same terms they do.
             local aggregateRoots, rootSeen = {}, {}
             local aggregateInputs, inputSeen = {}, {}
+            local aggregateSourceLoans: {T.Loan}? = nil
 
             local function retainsInputs(value: any)
                 for _, input in ipairs(c.own.inputDependenciesOf(value)) do
@@ -1780,6 +1781,9 @@ export function install(c: state.Checker): Ops
                         resultType = T.borrowed(resultType)
                     end
                 end
+                if aggregateSourceLoans then
+                    c.own.extendSourceLoans(c.own.capabilityFacts(node), aggregateSourceLoans)
+                end
 
                 return resultType, {resultType}
             end
@@ -1788,6 +1792,14 @@ export function install(c: state.Checker): Ops
 
             local function moveConstructionField(binding: any, t: Type): nil
                 local value = binding.node
+                local loans = c.own.sourceLoansOf(value)
+                if loans then
+                    local held = aggregateSourceLoans or {}
+                    for _, loan in ipairs(loans) do
+                        held[#held + 1] = loan
+                    end
+                    aggregateSourceLoans = held
+                end
                 if c.moveExpression(value, t, "affine record construction", c.ownershipKind(t)) and isRecord then
                     binding.takesInitializer = true
                 end
@@ -2766,6 +2778,7 @@ export function install(c: state.Checker): Ops
         local argumentBorrowOwners = {}
         local argumentResultSlots = {}
         local consumedRoots = {}
+        local consumedLoans: {T.Loan}? = nil
         local consumedInputs = {}
         local consumedExclusive = false
         local exclusiveRegions: {{
@@ -3211,15 +3224,24 @@ export function install(c: state.Checker): Ops
                             )
                         end
                     end
-                    consumedExclusive = consumedExclusive
-                        or c.own.capabilityFacts(movedNode, argumentResultSlots[j], false).exclusive
-                        or consumedEntry and c.own.capabilityFacts(consumedEntry, nil, false).exclusive
-                        or false
                     for _, input in ipairs(c.own.inputDependenciesOf(movedNode, argumentResultSlots[j])) do
                         consumedInputs[#consumedInputs + 1] = input
                     end
-                    for _, root in ipairs(argumentRoots(movedNode, argumentResultSlots[j])) do
-                        consumedRoots[#consumedRoots + 1] = root
+                    local loans = c.own.sourceLoansOf(movedNode, argumentResultSlots[j])
+                    if loans then
+                        local held = consumedLoans or {}
+                        for _, loan in ipairs(loans) do
+                            held[#held + 1] = loan
+                        end
+                        consumedLoans = held
+                    else
+                        consumedExclusive = consumedExclusive
+                            or c.own.capabilityFacts(movedNode, argumentResultSlots[j], false).exclusive
+                            or consumedEntry and c.own.capabilityFacts(consumedEntry, nil, false).exclusive
+                            or false
+                        for _, root in ipairs(argumentRoots(movedNode, argumentResultSlots[j])) do
+                            consumedRoots[#consumedRoots + 1] = root
+                        end
                     end
                     local sourceArg = args[j]
                     if movedNode.affineAggregate then
@@ -3574,16 +3596,43 @@ export function install(c: state.Checker): Ops
             and (calleeT.borrowsParam or calleeT.borrowsSelf or calleeT.borrowsParams)
         then
             local sources: {any} = {}
+            local exclusiveSources: {[any]: boolean} = {}
+            local anyExclusiveSource = false
             if calleeT.borrowsSelf then
-                sources[#sources + 1] = syntaxview.read(c.view, node, "obj")
+                local receiver = syntaxview.read(c.view, node, "obj")
+                sources[#sources + 1] = receiver
+                local method = node.borrowReceiverSignature
+                if method and method.tag == "intersection" and node.overloadWinner then
+                    for _, signature in ipairs(method.members) do
+                        if dropSelf(signature).id == node.overloadWinner.id then
+                            method = signature
+                            break
+                        end
+                    end
+                end
+                if receiver and method and method.tag == "func" then
+                    anyExclusiveSource = method.paramModes[1] == "exclusive"
+                    exclusiveSources[receiver] = anyExclusiveSource
+                end
             end
             if calleeT.borrowsParam then
-                sources[#sources + 1] = argNodes[calleeT.borrowsParam]
+                local source = argNodes[calleeT.borrowsParam]
+                if source then
+                    sources[#sources + 1] = source
+                    exclusiveSources[source] = calleeT.paramModes[calleeT.borrowsParam] == "exclusive"
+                    anyExclusiveSource = anyExclusiveSource or exclusiveSources[source]
+                end
             end
             for _, at in ipairs(calleeT.borrowsParams or {}) do
-                sources[#sources + 1] = argNodes[at]
+                local source = argNodes[at]
+                if source then
+                    sources[#sources + 1] = source
+                    exclusiveSources[source] = calleeT.paramModes[at] == "exclusive"
+                    anyExclusiveSource = anyExclusiveSource or exclusiveSources[source]
+                end
             end
-            local owners = {}
+            local owners, loans = {}, {}
+            local separateSources = #sources > 1 and anyExclusiveSource
             for _, source in ipairs(sources) do
                 -- A borrow derived from an affine dependent owner must keep that
                 -- intermediate owner alive, not jump through its retained source.
@@ -3615,6 +3664,17 @@ export function install(c: state.Checker): Ops
                     for _, root in ipairs(found) do
                         owners[#owners + 1] = root
                     end
+                    if separateSources then
+                        local root, path = c.regionOf(source)
+                        loans[
+                            #loans + 1
+                        ] = T.Loan(
+                            roots = found,
+                            access = exclusiveSources[source] and "exclusive" or "shared",
+                            regionRoot = root,
+                            regionPath = path or ""
+                        )
+                    end
                 elseif source then
                     c.diag("NUPP2619", source, "a borrowed result needs a rooted argument to borrow from")
                 end
@@ -3624,7 +3684,9 @@ export function install(c: state.Checker): Ops
             local lastBorrowedSlot = borrowedSlot == 0 and #retPack.head or borrowedSlot
             if #owners > 0 then
                 for slot = firstBorrowedSlot, lastBorrowedSlot do
-                    c.own.capabilityFacts(node, slot).roots = owners
+                    local facts = c.own.capabilityFacts(node, slot)
+                    facts.roots = owners
+                    facts.loans = separateSources and loans or nil
                 end
             end
             local exclusiveResult = calleeT.borrowsParam and calleeT.paramModes[calleeT.borrowsParam] == "exclusive"
@@ -3636,7 +3698,7 @@ export function install(c: state.Checker): Ops
                     end
                 end
             end
-            if exclusiveResult and #owners > 0 then
+            if not separateSources and exclusiveResult and #owners > 0 then
                 for slot = firstBorrowedSlot, lastBorrowedSlot do
                     c.own.capabilityFacts(node, slot).exclusive = true
                 end
@@ -3655,7 +3717,7 @@ export function install(c: state.Checker): Ops
                     end
                 end
             end
-            if consistent and resultRoot and resultPath and resultPath ~= "" then
+            if not separateSources and consistent and resultRoot and resultPath and resultPath ~= "" then
                 for slot = firstBorrowedSlot, lastBorrowedSlot do
                     local resultFacts = c.own.capabilityFacts(node, slot)
                     resultFacts.regionRoot = resultRoot
@@ -3701,7 +3763,7 @@ export function install(c: state.Checker): Ops
                 end
             end
         end
-        c.own.retainConsumedLoans(node, consumedRoots, rets, consumedExclusive, consumedInputs, retPack)
+        c.own.retainConsumedLoans(node, consumedRoots, rets, consumedExclusive, consumedInputs, retPack, consumedLoans)
         -- An open result pack can retain a scalar `any` summary beyond its
         -- empty head. Keep that checked summary when the pack did not change;
         -- substituted or computed packs use the newly derived results.

@@ -3070,6 +3070,8 @@ local PROCESS_ISOLATED = {
     -- The background compiler starts a worker with the code admitted by
     -- this process. Earlier suites can push that request past the limit.
     pegraphstagetest = true,
+    -- Its worker job's request carries the same admitted code.
+    partitionworkloadtest = true,
     -- Host replacement fixtures can leave coroutine.host without its
     -- polling provider when a later suite loads it for the first time.
     hostfacadestest = true,

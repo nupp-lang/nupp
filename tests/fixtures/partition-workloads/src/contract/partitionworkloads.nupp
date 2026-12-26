@@ -1,0 +1,102 @@
+module contract.partitionworkloads
+
+local span = require("bytes.span")
+const f32 = math.f32
+
+export struct Transform
+    x: float32
+    y: float32
+    dx: float32
+    dy: float32
+    visible: uint8
+end
+
+export struct Component
+    energy: int32
+    gain: int32
+end
+
+export type Bounds = {
+    left: number,
+    right: number,
+    bottom: number,
+    top: number
+}
+
+export type Input = {
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+    energy: integer,
+    gain: integer
+}
+
+export type Output = {
+    x: number,
+    y: number,
+    visible: integer,
+    energy: integer
+}
+
+-- Reads x, y, dx and dy; writes x, y and visible. The visible count includes
+-- every point on an edge of the bounds.
+export function transform(exclusive rows: span.WriteSpan<Transform, "columnar">, step: float32, bounds: Bounds): integer
+    local visible: integer = 0
+    for index = 1, #rows do
+        const x = f32.add(rows[index].x, f32.mul(rows[index].dx, step))
+        const y = f32.add(rows[index].y, f32.mul(rows[index].dy, step))
+        rows[index].x = x
+        rows[index].y = y
+        if x >= bounds.left and x <= bounds.right and y >= bounds.bottom and y <= bounds.top then
+            rows[index].visible = 1
+            visible += 1
+        else
+            rows[index].visible = 0
+        end
+    end
+
+    return visible
+end
+
+-- Reads energy and gain; writes energy. This phase uses separate storage
+-- from the transform, and each row can be updated independently.
+export function update(exclusive rows: span.WriteSpan<Component, "columnar">): nil
+    for index = 1, #rows do
+        rows[index].energy += rows[index].gain
+    end
+end
+
+-- The caller and the worker use the same kernels. Worker input and output
+-- are plain values copied across the existing separate-state boundary.
+export function run(input: {Input}, step: number, bounds: Bounds): ({Output}, integer)
+    const transforms = table.Array.alloc(ffi.typeof<Transform>(), #input, "columnar")
+    const components = table.Array.alloc(ffi.typeof<Component>(), #input, "columnar")
+    local visible: integer = 0
+    do
+        const positions = transforms:write()
+        const energy = components:write()
+        for index, row in ipairs(input) do
+            positions[index] = Transform(row.x, row.y, row.dx, row.dy, 0)
+            energy[index] = Component(row.energy, row.gain)
+        end
+        visible = transform(positions, f32.round(step), bounds)
+        update(energy)
+    end
+
+    const positions = transforms:read()
+    const energy = components:read()
+    local result: {Output} = {}
+    for index = 1, #input do
+        result[
+            index
+        ] = {
+            x = positions[index].x,
+            y = positions[index].y,
+            visible = positions[index].visible,
+            energy = energy[index].energy
+        }
+    end
+
+    return result, visible
+end
