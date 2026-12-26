@@ -392,7 +392,8 @@ export function verify(g: any): nil
             end
             for index, parameter in ipairs(g.blocks[edge.target].params) do
                 local source = edge.args[index]
-                if output.caps[source] then
+                -- What is no alias on this edge can't be a stale one.
+                if output.caps[source] or not aliases[source] then
                     state.caps[parameter] = true
                 end
                 if output.statuses[source] then
