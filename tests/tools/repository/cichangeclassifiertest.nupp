@@ -596,6 +596,28 @@ function M.workerChannelDeliveryRunsInDedicatedLegsOnEveryPlatform(): nil
     end
 end
 
+function M.bundleCasesRunApartFromTheIsolatedLaneOnEveryPlatform(): nil
+    local composer = dofile(".github/scripts/compose-integration-matrix.lua")
+    for _, platform in ipairs(composer.platforms) do
+        local dealt, excluded, isolated = nil, nil, 0
+        for _, entry in ipairs(composer.compose(platform, true, true)) do
+            local cases = entry.select:match("^%-%-case%-shards=(bundletest.*)$")
+            if cases then
+                test(dealt == nil or dealt == cases, platform.key .. " deals its bundle cases once")
+                dealt = cases
+                if platform.key == "macos" then
+                    test.eq(entry.jobs, 1, "the macOS runner has memory for one bundle build")
+                end
+            elseif entry.select:match("^%-%-lane=isolated ") then
+                isolated = isolated + 1
+                excluded = entry.select:match("%-%-exclude=(%S+)$")
+            end
+        end
+        test(isolated > 0, platform.key .. " runs the isolated lane")
+        test.eq(dealt, excluded, platform.key .. " leaves out just what the case leg runs")
+    end
+end
+
 function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged(): nil
     local ci = classifier()
     local path = "tests/tools/lsp/sharedstatetest.lua"
