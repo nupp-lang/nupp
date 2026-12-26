@@ -563,17 +563,17 @@ export function unitStarter(chunk: string, name: string, builtins: {string}): fu
 
     return function(imports: any): any
         local program: any = libraryvalues.functions._G
-        local environment: {[string]: any} = {}
+        local globals: {[string]: any} = {}
         for _, builtin in ipairs(builtins) do
-            environment[builtin] = program[builtin]
+            globals[builtin] = program[builtin]
         end
-        environment._G = environment
+        globals._G = globals
         for key, value in pairs(imports or {}) do
-            environment[key] = value
+            globals[key] = value
         end
 
         return (unpublished(function(): (any, string?)
-            return startInstalled(installed, environment), nil
+            return startInstalled(installed, globals), nil
         end))
     end
 end

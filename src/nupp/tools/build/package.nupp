@@ -620,7 +620,7 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         coverage.begin(covered)
     end
 
-    local function bundle(): (boolean, any)
+    local function bundleProgram(): (boolean, any)
         return pcall(
             require("nupp.core.guestprogramproducer").projectBundle,
             name,
@@ -633,13 +633,13 @@ export function coreBinary(root: string, config: Config, target: Target, outDir:
         )
     end
 
-    local built, bytes = bundle()
+    local built, bytes = bundleProgram()
     if not built and type(bytes) == "table" and bytes.needsDeclarations == true then
         declared = true
         addDeclarations(carried)
         embedded, embeddedSource = embed(root, outDir, carried, digest)
         guestInc.stageCarriedDocument("nupp.embedded", assert(embedded), assert(embeddedSource))
-        built, bytes = bundle()
+        built, bytes = bundleProgram()
     end
     if covered ~= nil then
         coverage.finish()

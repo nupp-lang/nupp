@@ -23,8 +23,7 @@ local recordcallables = require("nupp.compiler.vm.recordcallables")
 local relations = require("nupp.compiler.types.relations")
 local T = require("nupp.compiler.types")
 
-const type
-Diagnostic = diagnosticMod.Diagnostic
+local type Diagnostic = diagnosticMod.Diagnostic
 
 -- The module a source with no module statement is compiled as.
 const MODULE = "nupp.unit"
@@ -262,18 +261,19 @@ local type Seen = {
 local function takeBack(seen: Seen, count: integer): nil
     while #seen.order > count do
         local last = table.remove(seen.order) as any
-        seen.types[last.value][last.type] = nil
+        local types: any = seen.types[last.value]
+        types[last.type] = nil
     end
 end
 
---- Why `value` is not a `t`, or nil. It looks at every field and entry the value
---- holds and calls nothing. An instance of the record `t` names was checked as it was
---- made, so its fields are looked at only when the record has type arguments.
+--- Why `value` is not an `expected`, or nil. It looks at every field and entry the
+--- value holds and calls nothing. An instance of the record it names was checked as it
+--- was made, so its fields are looked at only when the record has type arguments.
 ---
 --- A function's signature is not looked at, since a value does not show it.
-export function mismatch(value: any, t: any, where: string, seen: Seen?): string?
+export function mismatch(value: any, expected: any, where: string, seen: Seen?): string?
     local visited: Seen = seen or {types = {}, order = {}}
-    t = T.unwrapOwnership(t)
+    local t: any = T.unwrapOwnership(expected)
     local tag = t.tag
 
     local function wrong(): string
@@ -435,7 +435,7 @@ export function compile(source: Source): Compiled
         local last = statement and cst.lastToken(statement)
         local at: integer = 1
         if last ~= nil then
-            at = last.offset + #last.text
+            at = (last.offset + #last.text) as integer
             opening = " " .. opening
         end
         splices[1] = {at = at, removed = 0, text = opening}
