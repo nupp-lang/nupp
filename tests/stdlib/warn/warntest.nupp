@@ -95,7 +95,7 @@ function M.checkedGlobalAndRequireShareOneFunction(): nil
     local parsed: any = parser.parse(source, "warning-identity.nupp")
     test.eq(#parsed.errors, 0)
     local diagnostics: any = checker.check(parsed, "warning-identity.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     -- The builtin resolves the public warning module: the same function.
     test.eq(program.run(parsed, "warning-identity"), true)
 

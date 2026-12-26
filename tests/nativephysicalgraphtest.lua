@@ -21,7 +21,7 @@ local function checked(text)
     assert(#parsed.errors == 0, "physical graph fixture parse")
     local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local scope = {name = "nupp.test.physicalgraph", path = path, parsed = parsed, functions = {}}
     for _, block in ipairs(parsed.root.blocks) do
