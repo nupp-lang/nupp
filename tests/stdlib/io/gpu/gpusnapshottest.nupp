@@ -49,7 +49,7 @@ local function upload(context: any, buffer: any, values: {integer}): nil
     local source: any = array.scalar(array.uint32, #values)
     local span = source:write()
     for index, value in ipairs(values) do
-        span[index] = math.u32.wrap(value)
+        span:set(index, math.u32.wrap(value))
     end
     context:upload(buffer, source:read())
 end
@@ -60,7 +60,7 @@ local function read(context: any, buffer: any): string
     local values: {string} = {}
     local span = destination:read()
     for index = 1, buffer.count do
-        values[index] = tostring(span[index] as integer)
+        values[index] = tostring(span:get(index))
     end
 
     return table.concat(values, " ")
@@ -117,13 +117,18 @@ function M.narrowElementsKeepTheirLastBytes(): nil
     local bytes = context:buffer(array.uint8, 3)
     local source: any = array.scalar(array.uint8, 3)
     local span = source:write()
-    span[1], span[2], span[3] = 7, 8, 9
+    for index, value in ipairs({7, 8, 9}) do
+        span:set(index, value)
+    end
     context:upload(bytes, source:read())
     local restored = snapshot.load(snapshot.save({context = context, bytes = bytes}))
     local destination: any = array.scalar(array.uint8, 3)
     restored.context:download(restored.bytes, destination:write())
     local answer = destination:read()
-    assert(answer[1] == 7 and answer[2] == 8 and answer[3] == 9, "a buffer that ends inside a word is whole")
+    assert(
+        answer:get(1) == 7 and answer:get(2) == 8 and answer:get(3) == 9,
+        "a buffer that ends inside a word is whole"
+    )
     restored.context:close()
     context:close()
 end
@@ -151,11 +156,11 @@ function M.aRecipeReadsWhatOtherResourcesRestored(): nil
     local saved = world()
     local extra = saved.context:buffer(array.uint32, COUNT)
     saved.extra = extra
-    local runs = {count = 0}
+    local runs = {count = 0, given = false}
     saved.runs = runs
     -- Recomputed from a buffer that was copied, with a kernel made again.
     snapshot.recompute(saved.target, function(buffer: any): nil
-        assert(buffer == saved.target, "the recipe is given the restored buffer")
+        runs.given = buffer == saved.target
         runs.count += 1
         saved.binding:dispatch(100)
     end)
@@ -168,6 +173,7 @@ function M.aRecipeReadsWhatOtherResourcesRestored(): nil
     assert(runs.count == 0, "choosing a recipe does not run it")
     local restored = snapshot.load(snapshot.save(saved))
     assert(restored.runs.count == 1 and runs.count == 0, "the restored recipe runs once")
+    assert(restored.runs.given, "the recipe is given the restored buffer")
     assert(read(restored.context, restored.target) == "101 102 103 104 105 106", "the recipe filled the buffer")
     assert(
         read(restored.context, restored.extra) == "1101 1102 1103 1104 1105 1106",
@@ -179,12 +185,15 @@ end
 
 function M.aFailedRecipeDiscardsTheRestore(): nil
     local saved = world()
+    -- Fails without a global function, which a save refuses in a closure of a
+    -- chunk loaded from source, as a suite's are.
+    local input: any = {}
     snapshot.recompute(saved.target, function(_: any): nil
-        error("no seed")
+        input.count = input.seed.value
     end)
     local ok, problem = pcall(snapshot.load, snapshot.save(saved))
     assert(not ok and tostring(problem):find("snapshot recompute", 1, true), tostring(problem))
-    assert(tostring(problem):find("no seed", 1, true), tostring(problem))
+    assert(tostring(problem):find("index a nil value", 1, true), tostring(problem))
     saved.context:close()
 end
 
@@ -197,12 +206,12 @@ function M.aQueuedDownloadIsReadAfterARestore(): nil
     local destination: any = array.scalar(array.uint32, COUNT)
     restored.context:synchronize()
     restored.context:readdownloaded(restored.source, destination:write())
-    assert(destination:read()[1] == 1, "the download holds what it copied")
+    assert(destination:read():get(1) == 1, "the download holds what it copied")
     assert(read(restored.context, restored.source) == "7 7 7 7 7 7", "and the buffer what was written since")
     -- The program that saved still reads its own.
     saved.context:synchronize()
     saved.context:readdownloaded(saved.source, destination:write())
-    assert(destination:read()[1] == 1, "the capture leaves the download to the program")
+    assert(destination:read():get(1) == 1, "the capture leaves the download to the program")
     restored.context:close()
     saved.context:close()
 end
@@ -245,7 +254,7 @@ function M.aClosedContextsResourcesRestoreWithoutADevice(): nil
     local kernel: any = provider.kernelRestore.prepare(
         {
             context = context,
-            artifacts = {},
+            artifacts = loader("nupp.gpu.api").ArtifactSet(nil, ADD, "main"),
             readonlyBuffers = 1,
             writableBuffers = 1,
             uniformBytes = UNIFORM_BYTES,
