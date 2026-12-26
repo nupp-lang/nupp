@@ -368,12 +368,12 @@ function M.aLoopClosesItsRegionEachPass(): nil
         {"Not", 3, 1},
         {"JmpIfNot", 3, 2},
         {"REGION.CLOSE", 0},
-        {"JMP", -7},
+        {"Jmp", -7},
         {"BOX.I", 1, 1},
         {"Ret", 1}
     }
     accepted("an object made each pass", code, 7)
-    refused("a store in the last pass's object", changed(code, 10, {"JMP", -6}))
+    refused("a store in the last pass's object", changed(code, 10, {"Jmp", -6}))
     refused("a start the loop writes over", changed(code, 6, {"KINT", 0, 0}))
 end
 
