@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 Implements the reader and writer contracts exposed by [](io).
 ]]

@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 Lua's file handles on the native core, over its file layer
 (`nupp.runtime.files`): the stream under each handle, a full userdata

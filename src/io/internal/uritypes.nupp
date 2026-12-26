@@ -1,3 +1,4 @@
+@!internal
 module io.internal.uritypes
 
 local contracts = require("io.internal.contracts")

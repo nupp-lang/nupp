@@ -1,3 +1,4 @@
+@!internal
 --[[
 Safe, handle-based native compute over wgpu-native.
 

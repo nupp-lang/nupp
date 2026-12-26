@@ -1,3 +1,4 @@
+@!internal
 --[[
 The WHATWG URL Standard's basic URL parser, for hosts without a URL parser of
 their own.

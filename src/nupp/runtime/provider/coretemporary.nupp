@@ -1,3 +1,4 @@
+@!internal
 module nupp.runtime.provider.coretemporary
 
 const calls = require("nupp.runtime.filesystemcalls")

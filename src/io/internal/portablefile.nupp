@@ -1,3 +1,5 @@
+@!internal
+
 module io.internal.portablefile
 
 const {type Provider} = require("io.internal.files.contracts")

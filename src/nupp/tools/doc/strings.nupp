@@ -62,6 +62,9 @@ export function headingId(text: string): string
 end
 
 export function summaryText(text: string?): string
+    -- A cross-reference written with no link text stands for the name it points at,
+    -- so that name is what it reduces to here. Letting the general rule below take
+    -- it leaves the sentence a word short.
     text = SPACES:replace(
         (
             TEXT_PATTERN4:replace(

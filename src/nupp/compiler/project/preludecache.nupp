@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 The checked prelude is stored as plain data a later command can read back.
 

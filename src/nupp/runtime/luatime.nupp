@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 Lua 5.5's clock and calendar functions of `os` on the native core, over its
 host's clocks and C's broken-down time (`nupp.runtime.timecalls`):

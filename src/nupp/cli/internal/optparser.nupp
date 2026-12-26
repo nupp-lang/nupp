@@ -1,3 +1,4 @@
+@!internal
 --[[
 The syntax-only half of `io.cli`.
 

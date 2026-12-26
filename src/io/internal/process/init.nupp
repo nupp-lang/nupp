@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 Starts a child process and drains its streams without deadlocking.
 

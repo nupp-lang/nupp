@@ -1,3 +1,4 @@
+@!internal
 --[[
 The value model every [](os.host) provider shares.
 

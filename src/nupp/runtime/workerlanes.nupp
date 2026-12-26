@@ -1,3 +1,4 @@
+@!internal
 --[[
 Requests and replies between core instances on worker lanes, over the C
 bridge's workers (native/corebridge/worker.h).

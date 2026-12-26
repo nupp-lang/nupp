@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 Lua 5.5's `io` library on the native core, over its file handles
 (`nupp.runtime.luastreams`): `io.open` with Lua's modes, results and

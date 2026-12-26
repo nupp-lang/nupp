@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 The native core's file layer: files as descriptors, and every operation on
 one a `reactor.Operation` that is submitted and answered by a

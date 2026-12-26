@@ -1,3 +1,4 @@
+@!internal
 module nupp.runtime.fileglob
 
 const filesystem = require("nupp.runtime.filesystem")

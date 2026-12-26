@@ -1,3 +1,4 @@
+@!internal
 --[[
 The VM's native filesystem provider behind the `os` filesystem functions and
 `io.open`: the same contract and records as the LuaJIT provider, written over the VM's `nupp.vm.files` primitives

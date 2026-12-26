@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 The persistent child process for cold semantic checking.
 

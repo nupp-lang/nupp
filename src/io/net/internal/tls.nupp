@@ -1,3 +1,5 @@
+@!internal
+
 --[[Private TLS transport implementation for `io.net`.]]
 module io.net.internal.tls
 

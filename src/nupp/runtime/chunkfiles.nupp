@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 Lua source compiled to binary chunks ahead of time, on the host, for a core
 that cannot compile text itself: `loadfile` and `dofile` answer the chunk

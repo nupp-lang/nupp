@@ -1,3 +1,5 @@
+@!internal
+
 --[[
 Lua's `load`, `loadfile`, `dofile` and LuaJIT's `loadstring` on the native
 core. A binary chunk installs into the running program

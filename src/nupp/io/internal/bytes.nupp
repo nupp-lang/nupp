@@ -1,3 +1,5 @@
+@!internal
+
 module nupp.io.internal.bytes
 
 local immutable = require("bytes.internal.bytestypes")
