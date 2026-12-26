@@ -32,4 +32,6 @@ end
 -- Check every member against the canonical path provider contract.
 local checked: contracts.PathProvider = {sep = provider.sep, cwd = provider.cwd, canonicalize = provider.canonicalize,}
 
-export = checked
+export const sep = checked.sep
+export const cwd = checked.cwd
+export const canonicalize = checked.canonicalize

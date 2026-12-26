@@ -8,7 +8,7 @@ classes are flow-insensitive within one body; that loses opportunities after a
 reassignment, but cannot manufacture a proof.
 
 Two surfaces come out of this. `run` computes the facts, once per module. The
-`queries` below are how a pass or a lint asks about them, and exist because the
+`questions` below are how a pass or a lint asks about them, and exist because the
 alternative turned out badly: for a while the only consumer was a prover living
 in this file that decided one question and stamped the answer on a node, so the
 second consumer's cheapest route was a second prover beside it, hand-rolling the
@@ -31,8 +31,6 @@ local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
 const {type Cleanup} = require("nupp.compiler.types")
 
-local analysis = {}
-
 ----------------------------------------------------------------------------
 -- What a summary is
 ----------------------------------------------------------------------------
@@ -43,7 +41,7 @@ local analysis = {}
 ---
 --- A map rather than a shape because every operation here reaches the entries by name,
 --- walking `LISTS` and `FLAGS`, rather than one field at a time.
-type analysis.Summary = {[string]: any}
+export type Summary = {[string]: any}
 
 local LISTS = {"reads", "writes", "shapes", "metatables", "escapes", "calls"}
 local FLAGS = {"allocates", "yields", "raises", "external"}
@@ -71,7 +69,7 @@ local function setOf(values)
     return out
 end
 
-local function summary(): analysis.Summary
+local function emptySummary(): Summary
     return {
         reads = {},
         writes = {},
@@ -91,8 +89,8 @@ local function summary(): analysis.Summary
     }
 end
 
-local function unknownSummary(): analysis.Summary
-    local out = summary()
+local function unknownSummary(): Summary
+    local out = emptySummary()
     out.top = true
     out.topYields = true
     out.escape = escapeeffects.conservative()
@@ -107,15 +105,15 @@ unknownCall.rawYields, unknownCall.external = true, true
 
 -- The same effects the checker infers are attached to a lowered call.
 -- A missing, foreign or widened summary has no lifetime guarantees.
-function analysis.callEffectSummary(value: any): any
+export function callEffectSummary(value: any): any
     if escapeeffects.of(value).top then
         return unknownCall
     end
     return value
 end
 
-local function fromContract(contract: {[string]: any}): analysis.Summary
-    local out = summary()
+export function fromContract(contract: {[string]: any}): Summary
+    local out = emptySummary()
     for _, name in ipairs(LISTS) do
         out[name] = setOf(contract[name])
     end
@@ -134,7 +132,7 @@ local function fromContract(contract: {[string]: any}): analysis.Summary
 end
 
 local function copy(value)
-    local out = summary()
+    local out = emptySummary()
     out.top = value.top == true
     for _, name in ipairs(LISTS) do
         for path in pairs(value[name] or {}) do
@@ -154,7 +152,7 @@ local function copy(value)
     return out
 end
 
-local function join(into: analysis.Summary, other: analysis.Summary): boolean
+export function join(into: Summary, other: Summary): boolean
     local changed = false
     if other.top and not into.top then
         into.top, changed = true, true
@@ -362,7 +360,7 @@ local function collectFunctions(root)
                     params = {},
                     paramNames = {},
                     contract = body.effectContract,
-                    summary = summary(),
+                    summary = emptySummary(),
                 }
                 for _, param in ipairs(body.params or {}) do
                     if param.name and not param.namedVararg then
@@ -394,7 +392,7 @@ local function collectFunctions(root)
                 params = {},
                 paramNames = {},
                 contract = target.effectContract or body and body.effectContract,
-                summary = body and summary() or unknownSummary(),
+                summary = body and emptySummary() or unknownSummary(),
             }
             if target.name and target.name.method then
                 info.paramNames[1] = "self"
@@ -424,7 +422,7 @@ local function collectFunctions(root)
                 params = {},
                 paramNames = {},
                 contract = target.effectContract,
-                summary = target.effectContract and fromContract(target.effectContract) or summary(),
+                summary = target.effectContract and fromContract(target.effectContract) or emptySummary(),
                 external = true,
             }
             if not target.effectContract then
@@ -487,7 +485,7 @@ local PURE_BUILTINS = {
 }
 
 local function inferFunction(info, byDefinition)
-    local out = summary()
+    local out = emptySummary()
     local localDefinitions = {}
     local find, union = unionFind()
 
@@ -1075,7 +1073,7 @@ end
 -- Every question answers `true`, or `false` with the reason and the node to point at,
 -- because a pass that declines has to say why: a remark and a lint both need the
 -- sentence and the caret, and a boolean cannot carry either.
-local queries = {}
+local questions = {}
 
 --- Whether a summary describes something the compiler can see all of.
 ---
@@ -1084,7 +1082,7 @@ local queries = {}
 ---
 --- @param summary the callee's summary, or nil when the callee did not resolve
 --- @return true, or false with a reason
-function queries.visible(summary: any): boolean, string?
+function questions.visible(summary: any): boolean, string?
     if not summary then
         return false, "the callee is not known here"
     end
@@ -1108,7 +1106,7 @@ end
 --- @param summary the callee's summary
 --- @param kinds the flag or list names that would disqualify it
 --- @return true when it reaches none of them, or false with the one it reached
-function queries.free(summary: any, kinds: {string}): boolean, string?
+function questions.free(summary: any, kinds: {string}): boolean, string?
     if not summary then
         return false, "the callee is not known here"
     end
@@ -1135,7 +1133,7 @@ end
 --- @param body the block to prepare
 --- @param byDefinition the run's definition-to-summary map
 --- @return a table of questions about this body
-function queries.body(body: any, byDefinition: any): any
+function questions.body(body: any, byDefinition: any): any
     local find = aliasClasses(body, byDefinition)
     local facts = {}
 
@@ -1309,7 +1307,7 @@ function queries.body(body: any, byDefinition: any): any
             elseif kind == "call" or kind == "safeCall" or kind == "methodCall" then
                 local known = knownCall(value, byDefinition)
                 local summary = known and known.summary or nil
-                if not queries.visible(summary) or not queries.free(summary, {"yields", "metatables"}) then
+                if not questions.visible(summary) or not questions.free(summary, {"yields", "metatables"}) then
                     stable, reason, related = false, "a call in the loop may mutate or expose the array", value
                     return
                 end
@@ -1355,7 +1353,7 @@ end
 ----------------------------------------------------------------------------
 
 --- What a
-type analysis.Facts = {
+export type Facts = {
     functions: {any},
     byDefinition: {[any]: any},
 
@@ -1365,7 +1363,7 @@ type analysis.Facts = {
 }
 
 --- The questions, as `analysis.queries` binds them to a run's facts.
-type analysis.Queries = {
+export type Queries = {
     visible: function(summary: any): (boolean, string?),
     free: function(summary: any, kinds: {string}): (boolean, string?),
     known: function(token: any): any,
@@ -1375,28 +1373,28 @@ type analysis.Queries = {
 
 --- What `run` annotates and reports through: a checked parse, and the checker to say a
 --- broken `@effects` contract to.
-type analysis.Target = {
+export type Target = {
     @readonly root: any,
-    analysis: analysis.Facts?
+    analysis: Facts?
 }
 
 --- The checker, as this file uses it: somewhere to say a contract the body does not
 --- hold up. Taken as a shape because `nupp.compiler.check` reaches this module, so
 --- naming its record here would close the require graph into a loop.
-type analysis.Reporter = {@readonly diag: function(code: string, at: any, msg: string, fixes: any?, details: any?)}
+export type Reporter = {@readonly diag: function(code: string, at: any, msg: string, fixes: any?, details: any?)}
 
 --- The questions, bound to what a run worked out.
 ---
 --- @param facts what `analysis.run` returned
 --- @return the query surface, or nil when the run produced nothing
-function analysis.queries(facts: analysis.Facts?): analysis.Queries?
+local function bindQueries(facts: Facts?): Queries?
     if not facts or not facts.byDefinition then
         return nil
     end
     local bound = {}
     local prepared = {}
-    bound.visible = queries.visible
-    bound.free = queries.free
+    bound.visible = questions.visible
+    bound.free = questions.free
 
     --- What a name resolves to, or nil when this run never saw its body.
     ---
@@ -1424,7 +1422,7 @@ function analysis.queries(facts: analysis.Facts?): analysis.Queries?
     --- A body prepared once, however many passes ask about it.
     function bound.body(body: any): any
         if not prepared[body] then
-            prepared[body] = queries.body(body, facts.byDefinition)
+            prepared[body] = questions.body(body, facts.byDefinition)
         end
         return prepared[body]
     end
@@ -1432,7 +1430,7 @@ function analysis.queries(facts: analysis.Facts?): analysis.Queries?
     return bound
 end
 
-function analysis.run(result: analysis.Target, checker: analysis.Reporter?): analysis.Facts
+export function run(result: Target, checker: Reporter?): Facts
     callfacts.reset(result.root)
     local functions, byDefinition = collectFunctions(result.root)
     for _, info in ipairs(functions) do
@@ -1564,8 +1562,6 @@ function analysis.run(result: analysis.Target, checker: analysis.Reporter?): ana
     return result.analysis
 end
 
-analysis.summary = summary
-analysis.join = join
-analysis.fromContract = fromContract
+export const queries = bindQueries
 
-export = analysis
+export const summary = emptySummary

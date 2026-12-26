@@ -1136,6 +1136,7 @@ positional-record-construction  style        warning  a record built by field or
 prefer-comptime                 performance  off      a closed no-input function repeats work that comptime can erase
 private-export-type             suspicious   warning  an export exposes a private nominal type
 reifiable-record                performance  off      a record whose fields would all live in C memory
+snapshot-field-override         style        warning  a save policy overrides what fields of a record save
 string-pointer                  suspicious   warning  a pointer taken from a Lua string
 undocumented-raise              suspicious   warning  a documented function raises without saying so
 unused-binding                  suspicious   warning  a local is declared and nothing reads it
