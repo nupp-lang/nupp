@@ -237,6 +237,107 @@ local function knownLasting(identity: string): string?
     return effect and not effect:find("nothing proves", 1, true) and effect or nil
 end
 
+--- The library function or global a name in another module's body stands for, or
+--- nil for anything that module binds itself.
+local function foreignIdentity(c: state.Checker, node: any): string?
+    if node.kind == "dotIndex" and node.name then
+        local base = foreignIdentity(c, node.obj)
+
+        return base and base .. "." .. node.name.text or nil
+    elseif node.kind ~= "name" or not node.token then
+        return nil
+    end
+    local globals = c.env and c.env.globals
+    local entry = globals and globals[node.token.text]
+
+    return entry and entry.definition and node.token.definition == entry.definition and node.token.text or nil
+end
+
+--- Whether another module's function only reads, computes and opens files for
+--- reading, which its summary, one flag for every external effect, cannot say.
+--- Its names mean what they mean in that module, so a call this cannot place
+--- answers false.
+local function reopensOnly(c: state.Checker, queries: any, body: any): boolean
+    local walked: {[any]: boolean} = {}
+    local quiet: function(node: any, called: boolean): boolean
+
+    local function quietBody(funcBody: any): boolean
+        if walked[funcBody] then
+            return true
+        end
+        walked[funcBody] = true
+
+        return quiet(funcBody, false)
+    end
+
+    local function quietCall(node: any): boolean
+        if node.construction or node.constructorCall or node.recordConstruct or node.structConstruct then
+            return true
+        end
+        local args = node.args and node.args.exprs or {}
+        local positions: {integer}? = nil
+        if node.kind == "methodCall" then
+            local name = node.name and node.name.text or ""
+            if not QUIET_METHODS[name] then
+                return false
+            end
+            positions = INVOKED_METHOD_ARGUMENTS[name]
+        else
+            local identity = foreignIdentity(c, node.obj)
+            if identity == nil then
+                local record = queries and queries.callee and queries.callee(node) or nil
+                local summary = record and record.summary or nil
+
+                return summary ~= nil
+                    and (not summary.top and not summary.external or record.body ~= nil and quietBody(record.body))
+            elseif identity == "io.open" then
+                return truncating(args[2]) == nil
+            elseif libraryEffect(identity) ~= nil then
+                return false
+            end
+            positions = INVOKED_ARGUMENTS[identity]
+        end
+        for _, position in ipairs(positions or {}) do
+            local value = args[position]
+            local kind = value and value.kind
+            -- A function written there is walked with the call's arguments.
+            if value and kind ~= "funcExpr" and kind ~= "shortfn" and kind ~= "string" and kind ~= "tableExpr" then
+                local identity = foreignIdentity(c, value)
+                if identity == nil or libraryEffect(identity) ~= nil then
+                    return false
+                end
+            end
+        end
+
+        return true
+    end
+
+    quiet = function(node: any, called: boolean): boolean
+        if not node or cst.isToken(node) then
+            return true
+        end
+        local kind = node.kind
+        local calls = kind == "call" or kind == "methodCall"
+        if calls and not quietCall(node) then
+            return false
+        elseif not called and (kind == "name" or kind == "dotIndex") then
+            local identity = foreignIdentity(c, node)
+            if identity and knownLasting(identity) then
+                return false
+            end
+        end
+        for _, child in ipairs(node) do
+            if not quiet(child, calls and child == node.obj) then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    return quietBody(body)
+end
+
 --- The `prepare` function a policy's table names: its body, or nil and why the
 --- checker cannot see one.
 local function prepareBody(queries: any, call: any): (any?, string?)
@@ -386,7 +487,9 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
                 -- Another module's function is judged by its summary, since its
                 -- body resolves names against that module.
                 local summary = record.summary
-                if summary.top then
+                if not summary.top and not summary.external or reopensOnly(c, queries, record.body) then
+                    -- Nothing it does outlasts a discarded candidate.
+                elseif summary.top then
                     report(node, "makes a call whose effects nothing proves")
                 elseif summary.external then
                     report(node, "makes a call with external effects")

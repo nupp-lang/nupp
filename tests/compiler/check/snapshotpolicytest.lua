@@ -423,6 +423,36 @@ end
     testAssert.eq(#captureDiags(plain), 0, "nothing here reaches outside the heap")
 end
 
+function M.aStructPointerIsCapturedWhenItsTypeSaysWhatItPointsAt()
+    local source = [[
+module game.net
+
+local snapshot = require("nupp.snapshot")
+
+cdef struct Opaque
+end
+
+cdef struct Node
+    value: int64
+    next: Node*?
+    samples: const float*
+    %s
+end
+
+export record State
+    first: Node
+end
+
+export function save(state: State): string
+    return snapshot.save(state)
+end
+]]
+    testAssert.eq(#captureDiags(source:format("")), 0, "typed pointers are remapped")
+    for _, field in ipairs({"raw: voidptr", "name: cstring", "handle: Opaque*"}) do
+        testAssert.eq(#captureDiags(source:format(field)), 1, field .. " reaches outside the heap")
+    end
+end
+
 function M.reportsAFieldOverrideInASavePolicy()
     local override = [[
 module game.net
@@ -520,11 +550,9 @@ function M.preparationMayIterateSortAndShowValuesOfAnyType()
 end
 
 function M.whatALoopOverAnUntypedValueCallsIsStillJudged()
-    local found = prepareDiags(
-        [[
+    local found = prepareDiags([[
         for _ in os.execute("echo restored") as any do
-        end]]
-    )
+        end]])
     testAssert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
     assert(found[1].msg:find("preparing Log spawns a process", 1, true), found[1].msg)
 end
@@ -595,6 +623,44 @@ end
     end)
     testAssert.eq(#found, 1, "a helper prepare calls is walked")
     assert(found[1].msg:find("can create or truncate", 1, true), found[1].msg)
+end
+
+function M.aReopenHelperInAnotherModuleIsAdmittedOnlyWhenItReopens()
+    for mode, expected in pairs({["r+"] = 0, w = 1}) do
+        local source = prepareWith(
+            "        reopen.at(state.path, state.offset)",
+            "\nlocal reopen = require(\"game.reopen\")\n"
+        )
+        local found
+        project(
+            {
+                ["game/log.nupp"] = source,
+                [
+                    "game/reopen.nupp"
+                ] = (
+                    [[
+module game.reopen
+
+local function open(path: string): any
+    return assert(io.open(path, "%s"))
+end
+
+export function at(path: string, offset: integer): any
+    local file = open(path)
+    file:seek("set", offset)
+
+    return file
+end
+]]
+                ):format(mode)
+            },
+            function(dir)
+                local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+                found = diags
+            end
+        )
+        testAssert.eq(#found, expected, "a helper opening with " .. mode)
+    end
 end
 
 function M.preparationMayNotPassALastingFunctionOrAppend()

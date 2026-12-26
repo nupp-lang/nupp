@@ -18,15 +18,56 @@ export record ChannelState
     volume: number
 end
 
+--- A resource whose descriptor holds others.
+export record Mixer
+    title: string
+    inputs: {any}
+    live: boolean
+end
+
+--- What a capture saves of a mixer.
+export record MixerState
+    title: string
+    inputs: {any}
+end
+
+--- What `prepare` and `discard` have done, in order.
+const events: {string} = {}
+
+--- Answers what has been done since the last call, and forgets it.
+export function takeEvents(): string
+    local text = table.concat(events, " ")
+    for index = #events, 1, -1 do
+        events[index] = nil
+    end
+
+    return text
+end
+
+export const mixers = snapshot.policy<Mixer, MixerState>({
+    capture = function(value: Mixer): MixerState
+        return MixerState(title = value.title, inputs = value.inputs)
+    end,
+    prepare = function(state: MixerState, context: snapshot.RestoreContext): Mixer
+        events[#events + 1] = "prepare:" .. state.title .. "@" .. context.path
+        return Mixer(title = state.title, inputs = state.inputs, live = true)
+    end,
+    discard = function(value: Mixer): nil
+        events[#events + 1] = "discard:" .. value.title
+    end,
+})
+
 export const policy = snapshot.policy<Channel, ChannelState>({
     capture = function(value: Channel): ChannelState
         return ChannelState(name = value.name, volume = value.volume)
     end,
     prepare = function(state: ChannelState, context: snapshot.RestoreContext): Channel
         assert(context.mode == "resume" or context.mode == "fork", "a restore resumes or forks")
+        events[#events + 1] = "prepare:" .. state.name .. "@" .. context.path
         return Channel(name = state.name, volume = state.volume, open = true)
     end,
     discard = function(value: Channel): nil
         value.open = false
+        events[#events + 1] = "discard:" .. value.name
     end,
 })

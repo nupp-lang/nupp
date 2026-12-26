@@ -19,11 +19,22 @@ module nupp.compiler.check.snapshotpolicy
 
 local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
+local apiidentity = require("nupp.compiler.apiidentity")
 local state = require("nupp.compiler.check.state")
 local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
+local syntax = require("nupp.compiler.check.editionsyntax")
 
 --- The API identity of the declaring call.
 export const IDENTITY = "nupp.snapshot.policy"
+
+--- The same declaration for a standard type. A program that opens a socket and
+--- never saves it should not carry the snapshot codec `nupp.snapshot` needs.
+export const STANDARD_IDENTITY = "nupp.runtime.restorepolicies.policy"
+
+--- Whether a call of the function `identity` names declares a restore policy.
+export function declares(identity: string?): boolean
+    return identity == IDENTITY or identity == STANDARD_IDENTITY
+end
 
 --- A resolved restore policy.
 ---
@@ -33,6 +44,31 @@ export const IDENTITY = "nupp.snapshot.policy"
 --- @field descriptor the descriptor type its `capture` returns
 --- @field moduleName the module exporting the policy
 --- @field name the exported constant
+const RUNTIME = "\"nupp.runtime.restorepolicies\""
+
+--- Makes `node`, a call that captures, load each of `modules` before it runs, so
+--- the capture finds the policies they declare.
+export function loadFirst(c: state.Checker, node: any, modules: {string}): nil
+    syntax.wrap(c.view, node, RUNTIME, "loaded", "snapshotLoads")
+    local at = syntax.firstToken(nil, node)
+    local captured = node.args.exprs[1]
+    local loads: any = {kind = "tableExpr", fields = {}}
+    loads[1] = syntax.tokenAt(at, "{", "{")
+    for index, moduleName in ipairs(modules) do
+        local loader = syntax.libraryMember(at, ("%q"):format(moduleName), "_").obj
+        local field: any = {loader, kind = "fieldItem", value = loader}
+        loads.fields[index] = field
+        loads[#loads + 1] = field
+        if index < #modules then
+            loads[#loads + 1] = syntax.tokenAt(at, ",", ",")
+        end
+    end
+    loads[#loads + 1] = syntax.tokenAt(at, "}", "}")
+    local args = syntax.argsNode(at, {loads, captured})
+    rawset(node, "args", args)
+    rawset(node, 2, args)
+end
+
 export type Policy = {
     key: string,
     label: string,
@@ -44,6 +80,7 @@ export type Policy = {
 
 export type Ops = {
     called: function(node: any),
+    bind: function(node: any): boolean,
     exported: function(nameTok: any, expr: any),
     resolve: function(target: T.Type): Policy?,
     packageOf: function(moduleName: string): string,
@@ -120,10 +157,40 @@ export function install(c: state.Checker): Ops
     ops.packageOf = packageOf
 
     function ops.called(node: any)
+        node.snapshotStandard = apiidentity.expression(c, node.obj) == STANDARD_IDENTITY
         calls[#calls + 1] = node
     end
 
+    --- Writes `node`, a policy's declaration, as a call that tells the runtime
+    --- which record the policy covers. Answers false for one that covers none,
+    --- which `sweep` reports.
+    function ops.bind(node: any): boolean
+        local written = node.typeArgs or {}
+        if node.snapshotBound or #written ~= 2 then
+            return false
+        end
+        local declared: any = origin(c.resolveType(written[1]))
+        if declared.tag ~= "nominal" or declared.declKind ~= "record" or not declared.declarationKey then
+            return false
+        end
+        syntax.wrap(c.view, node, RUNTIME, "bind", "snapshotBound")
+        local at = syntax.firstToken(nil, node)
+        local exprs: {any} = {node.args.exprs[1]}
+        for _, text in ipairs({declared.declarationKey, currentModule(), declared.name}) do
+            local token = syntax.tokenAt(at, "string", ("%q"):format(text))
+            exprs[#exprs + 1] = {token, kind = "string", token = token}
+        end
+        local args = syntax.argsNode(at, exprs)
+        rawset(node, "args", args)
+        rawset(node, 2, args)
+
+        return true
+    end
+
     function ops.exported(nameTok: any, expr: any)
+        if expr and expr.snapshotBound and not expr.snapshotPolicyCall then
+            expr = expr.args.exprs[1]
+        end
         if expr and expr.snapshotPolicyCall then
             expr.snapshotPolicyExport = nameTok
         end
@@ -385,7 +452,10 @@ export function install(c: state.Checker): Ops
         end
         for _, key in ipairs(keys) do
             local policy = declared[key]
-            if policy then
+            -- A standard type's `prepare` uses the runtime's own calls, which no
+            -- program can name and this check does not know.
+            local standard = policy and declaringCalls[key].snapshotStandard
+            if policy and not standard then
                 snapshotprepare.check(c, queries, declaringCalls[key], policy.label)
             end
         end

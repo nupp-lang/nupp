@@ -23,6 +23,8 @@ local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
 local metatable = require("nupp.internal.metatable")
 local encoder = require("nupp.runtime.provider.checkpointencoder")
+local coveredvalues = require("nupp.runtime.provider.corecovered")
+local layouts = require("nupp.runtime.provider.corelayouts")
 local tracked = metatable.weak("k") as {[any]: string}
 
 local function tableMetatable(object: any): any
@@ -57,8 +59,8 @@ local callables: codec.CallableBindings = {
 -- instead of copying them, so a restored game has one scheduler: `bindings`
 -- names each bound object, `objects` finds it by name. The state those modules
 -- keep for the game travels in its threads' checkpoints under RUNTIME_STATE:
--- each coroutine's scopes and handler, and with the `root` the ready queue and
--- the default files the game chose. The library functions a frame stopped in
+-- each coroutine's scopes and handler, and with the `root` the ready queue, the
+-- timers and the default files the game chose. The library functions a frame stopped in
 -- are bound the same way, and the standard files by name.
 -- `restored` collects the threads a load filled to hand it back,
 -- `channels` the channels it made again and `tasks` the live worker tasks
@@ -68,6 +70,7 @@ local type Checkpointing = {
     bindings: {[any]: string},
     objects: {[string]: any},
     checked: boolean,
+    timers: boolean?,
     restored: {{any}},
     channels: channels.Rebuilt,
     tasks: {any},
@@ -86,20 +89,28 @@ local threadBindings: codec.ThreadBindings = {
         end
         local scheduler = require("nupp.runtime.scheduler")
         local scopes = scheduler.threadScopes(value)
+        local root = value == active.root
+        -- The timers are the game's when its own thread runs tasks. Otherwise
+        -- they may belong to tasks outside the graph.
+        local timers = root and (scopes ~= nil or scheduler.istask(value)) and scheduler.captureTimers() or nil
+        if timers ~= nil then
+            active.timers = true
+        end
         if not active.checked and (scopes ~= nil or scheduler.istask(value)) then
             -- What would wake a task outside the graph cannot travel with it.
             active.checked = true
-            local problem = scheduler.captureProblem()
+            local problem = scheduler.captureProblem(active.timers == true)
             if problem ~= nil then
                 error("snapshot: the game's tasks cannot be captured: " .. problem, 0)
             end
         end
         local installation = require("nupp.suspension.internal.provider").installedOn(value)
-        local root = value == active.root
         local queue = root and scheduler.captureQueue() or nil
         local defaults = root and files.captureDefaults() or nil
         if scopes ~= nil or installation ~= nil or queue ~= nil or defaults ~= nil then
-            state[RUNTIME_STATE] = {scopes = scopes, installed = installation, queue = queue, defaults = defaults}
+            state[
+                RUNTIME_STATE
+            ] = {scopes = scopes, installed = installation, queue = queue, timers = timers, defaults = defaults}
         end
 
         return state
@@ -320,7 +331,13 @@ local function nativeCheck(tag: string, target: any): any
     return nil
 end
 
-local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolean?): any
+-- `stage` is told each value a restore policy prepared, with its `discard`.
+local function recordCodec(
+    policies: any,
+    isolated: boolean?,
+    checkpoint: boolean?,
+    stage: (function(any, any): nil)?
+): any
     local shapes = reflection.snapshotShapes()
     local byOwner, byName = recordPolicies(shapes, policies)
     local schemas: {[any]: codec.RecordSchema} = {}
@@ -459,6 +476,14 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
             return fields
         end,
         bindRecord = function(saved: codec.RecordSchema): codec.RecordBinding
+            local covered = coveredvalues.binding(saved, runHook, stage)
+            if covered ~= nil then
+                return covered as codec.RecordBinding
+            end
+            local layout = layouts.binding(saved)
+            if layout ~= nil then
+                return layout as codec.RecordBinding
+            end
             local owner = assert(ownerNamed(saved.name), "snapshot: unknown shape " .. saved.name)
             local schema = schemaFor(owner)
             local problem = "snapshot: shape schema changed: " .. saved.name
@@ -720,6 +745,9 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
             bindings[cell], objects[name] = name, cell
         end
     end
+    for object, name in pairs(scheduler.snapshotTables()) do
+        bindings[object], objects[name] = name, object
+    end
     for name, handle in pairs(files.standard) do
         bindings[handle], objects[name] = name, handle
     end
@@ -795,7 +823,7 @@ local function encodeCheckpoint(value: any, graphOptions: codec.Options, record:
     local bytes = encoder.encode(value, graphOptions, {
         bound = active.bindings,
         boundKind = RUNTIME_BINDING,
-        asks = {tracked, endpoints, states},
+        asks = {tracked, endpoints, states, require("nupp.runtime.scheduler").snapshotTables()},
         askMetatables = {[workers.taskMetatable()] = true},
         recordFields = record.recordFields
     })
@@ -825,11 +853,22 @@ local function saveGraph(
 ): string
     local record = copyTableField == nil and recordCodec(policies, carried ~= nil, checkpoint) or nil
     local byKind = registrations(resources)
+    local covering = coveredvalues.capturer(runHook, copyTableField ~= nil)
+    local structs = layouts.capture(copyTableField ~= nil)
     local graphOptions: codec.Options = {
         strict = true,
         checksum = options.checksum,
         recordSchema = record and record.recordSchema,
         captureSlots = record and record.captureSlots,
+        captureCovered = function(object: any): (codec.RecordSchema?, {any}?)
+            local schema, slots = covering(object)
+            if schema == nil and type(object) == "userdata" then
+                return structs.captured(object)
+            end
+
+            return schema, slots
+        end,
+        trailer = structs.trailer,
         tableMetatable = tableMetatable,
         sets = setBindings,
         copyTableField = copyTableField,
@@ -915,18 +954,24 @@ local function prepareGraph(
     prepareTables: (function(any, {[integer]: any}): nil)?,
     checkpoint: boolean?
 ): (any, {any})
-    local record = recordCodec(policies, nil, checkpoint)
+    local byKind = registrations(resources)
+    local staged: {any} = {}
+    local record = recordCodec(policies, nil, checkpoint, function(object: any, discard: any): nil
+        staged[#staged + 1] = {object = object, discard = discard}
+    end)
     local expected: any = nil
     if shape ~= nil then
         expected = assert(record.expectedOwner(shape), "snapshot: unknown shape " .. shape)
     end
-    local byKind = registrations(resources)
-    local staged: {any} = {}
     local saved: table? = nil
     local ok, value = pcall(codec.decode, bytes, {
         strict = true,
         checksum = options.checksum,
         bindRecord = record.bindRecord,
+        readTrailer = layouts.link,
+        completeCovered = function(kept: {{any}}): nil
+            coveredvalues.complete(kept, runHook)
+        end,
         tableMetatable = tableMetatable,
         sets = setBindings,
         prepareTables = prepareTables,
@@ -1028,6 +1073,7 @@ export function saveThread(value: thread, mode: CheckpointMode?): string
         pcall(saveGraph, value, nil, nil, true, nil, nil, true)
         active.reached = nil
         active.checked = false
+        active.timers = nil
     end
     local saved, bytes = pcall(function(): string
         workers.pauseAll(reached)
@@ -1088,6 +1134,7 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
     -- The scheduler and the provider take back what the game kept in them.
     local scopes: {[thread]: any} = {}
     local queue: any = nil
+    local timers: any = nil
     local defaults: any = nil
     for _, entry in ipairs(active.restored) do
         local thread = entry[1] as thread
@@ -1098,11 +1145,12 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
             end
             if thread == restored then
                 queue = carried.queue
+                timers = carried.timers
                 defaults = carried.defaults
             end
         end
     end
-    scheduler.adopt(scopes, queue)
+    scheduler.adopt(scopes, queue, timers)
     if defaults ~= nil then
         files.restoreDefaults(defaults)
     end
@@ -1254,7 +1302,14 @@ local function registerCopiedShapes(root: any, objects: {[integer]: any}): nil
 end
 
 local function scratchPayload(bytes: string, carried: ResourceDescriptors): any
-    local value = prepareGraph(bytes, nil, nil, nil, nil, true, carried, registerCopiedShapes)
+    local value = prepareGraph(bytes, nil, nil, nil, nil, true, carried, function(
+        root: any,
+        objects: {[integer]: any}
+    ): nil
+        registerCopiedShapes(root, objects)
+        coveredvalues.dressStandins()
+    end)
+
     return value
 end
 

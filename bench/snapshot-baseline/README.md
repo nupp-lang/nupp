@@ -2,8 +2,9 @@
 
 `run.sh` builds a supervised game and captures all of it after each frame at
 60 Hz. The game has 10,000 entity records, four numeric columns of 10,000
-values, module globals and 200 suspended scripts. Each frame changes a tenth
-of the entities. The host waits until the world is built, warms up for 30
+values, module globals, 200 suspended scripts and an open asset file of 64 KiB.
+Each frame changes a tenth of the entities and reads the file's next block. The
+host waits until the world is built, warms up for 30
 frames and then measures 600. It reports the pause the game sees, from the
 call to `capture` until the call returns, and the bytes each capture holds.
 
@@ -31,7 +32,8 @@ The same machine, with the plain codec writing the checkpoint in guest code:
 | Pause | 729.5 ms | 784.4 ms | 823.3 ms |
 | Bytes per capture | 1,990 KiB | 1,992 KiB | 1,992 KiB |
 
-Both tables were measured with ten scripts, the most a capture carried then.
+Both tables were measured with ten scripts, the most a capture carried then,
+and no open file.
 The bytes are the same either way: the walk writes what the codec writes. A
 full capture still takes about one frame, and its size and pause barely
 change from frame to frame, because each capture encodes the whole world
@@ -51,7 +53,3 @@ The tasks that follow in `snapshot-deltas` are measured against these:
 
 - **Compiled code.** No running game holds compiled code until the guest
   compiler and graph stitching land, so only the interpreted tier is measured.
-- **Resource policies.** A supervised game that holds an open file in a
-  suspended coroutine is refused a capture ("a coroutine frame waits on a
-  call a checkpoint cannot resume"). Files move onto restore policies in
-  `snapshot-host-resources`, so the fixture holds no file.

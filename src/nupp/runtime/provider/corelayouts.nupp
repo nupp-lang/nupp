@@ -1,0 +1,380 @@
+--[[
+Native structs as the snapshot codec saves and restores them.
+
+A struct is storage in C layout with its type beside its bytes, so a copy of
+the bytes is a copy of the struct, except for its pointers: an address means
+nothing in another process. A capture zeroes each one in what it saves and
+records, after the whole graph is walked, which saved storage it pointed into
+and how far. A restore writes the pointers back once all storage exists, so two
+structs may point at each other. A pointer into memory the graph does not hold,
+or one whose type does not say what it points at, is refused.
+
+A struct is one record of the graph. The save names the declaration and its
+layout, and a program whose declaration is laid out otherwise refuses it.
+]] @!internal
+module nupp.runtime.provider.corelayouts
+
+local codec = require("nupp.compiler.project.plaincodec")
+local hostcalls = require("nupp.runtime.hostcalls")
+local storagecalls = require("nupp.runtime.storagecalls")
+local metatable = require("nupp.internal.metatable")
+local reflection = require("nupp.runtime.provider.corereflection")
+
+const SAVED = "storage:struct"
+const LAYOUT_KEY = "\0nupp:structLayout"
+-- The storage element kinds (corestorage): a byte, a word, and a pointer, which
+-- stores the address of what it is given.
+const BYTE = 1
+const WORD = 8
+const POINTER = 12
+const POINTER_BYTES = 8
+
+-- One pointer a struct stores.
+--
+-- `typed` says that its declaration names what it points at.
+local type PointerField = {
+    offset: integer,
+    name: string,
+    typed: boolean
+}
+
+-- What a capture and a restore need of one struct declaration.
+--
+-- `pointers` is all a copy for the hooks' VM, which may not have the
+-- declaration, needs to save the struct again.
+local type Shape = {
+    key: string,
+    name: string,
+    size: integer,
+    fingerprint: string,
+    pointers: {PointerField}
+}
+
+-- One storage of the graph, where it was when the walk ended.
+local type Extent = {
+    storage: any,
+    first: integer,
+    bytes: integer
+}
+
+local type Pointer = {
+    from: any,
+    at: integer,
+    address: integer,
+    name: string
+}
+
+local shapes = metatable.weak("k") as {[any]: Shape}
+
+-- The shapes of structs a copy of a graph brought from another VM.
+local crossed = metatable.weak("k") as {[any]: Shape}
+
+-- Adds each pointer of the struct `layout` describes, `base` bytes in.
+local function collectPointers(layout: any, base: integer, prefix: string, found: {PointerField}): nil
+    for _, field in ipairs(layout.fields) do
+        local at = base + (field.offset as integer)
+        local name = prefix .. "." .. tostring(field.name)
+        local element, count = field, 1
+        if field.kind == "array" then
+            element, count = field.element, field.count as integer
+        end
+        for index = 0, count - 1 do
+            local position = at + index * (element.size as integer)
+            if element.kind == "pointer" then
+                -- In a union it may be another member's bytes.
+                local known = layout.kind ~= "union"
+                    and element.pointee ~= nil
+                    and element.pointee ~= "cstring"
+                    and element.pointee:sub(1, 8) ~= "function"
+                found[#found + 1] = {offset = position, name = name, typed = known}
+            elseif element.fields ~= nil then
+                collectPointers(element, position, name, found)
+            end
+        end
+    end
+end
+
+local function shapeOf(class: any): Shape
+    local known = shapes[class]
+    if known ~= nil then
+        return known
+    end
+    local layout = class[LAYOUT_KEY]
+    if layout == nil or not layout.supported then
+        error("snapshot: " .. tostring(layout and layout.error or "a struct has no layout to save it by"), 0)
+    end
+    local pointers: {PointerField} = {}
+    collectPointers(layout, 0, layout.name as string, pointers)
+    local made: Shape = {
+        key = reflection.structKey(class),
+        name = layout.name as string,
+        size = layout.size as integer,
+        fingerprint = layout.fingerprint as string,
+        pointers = pointers
+    }
+    shapes[class] = made
+
+    return made
+end
+
+-- What struct instance or array `value` is, or nil when it is no struct whose
+-- declaration is known.
+local function instanceShape(value: any): Shape?
+    local shape = crossed[value]
+    if shape ~= nil then
+        return shape
+    end
+    local class = reflection.structOf(metatable.get(value))
+    if class == nil then
+        return nil
+    end
+
+    return shapeOf(class)
+end
+
+-- The word at byte `offset` of `object`.
+local function word(object: any, offset: integer): integer
+    local cell = storagecalls.view(object, WORD, offset, 1)
+
+    return cell[0] as integer
+end
+
+-- The address of `object`'s first byte.
+local function addressOf(object: any): integer
+    local held = storagecalls.allocate(WORD, 1)
+    local cell = storagecalls.view(held, POINTER, 0, 1)
+    cell[0] = object
+
+    return held[0] as integer
+end
+
+--- What one capture has met of storage. `crossing` says the graph is a copy for
+--- the hooks' VM.
+---
+--- @field captured the schema and slots of a struct or a view into one, and nil
+--- for any other value
+--- @field trailer what the codec saves after the graph (`codec.Trailer`)
+export type Capture = {
+    captured: function(any): (codec.RecordSchema?, {any}?),
+    trailer: codec.Trailer
+}
+
+export function capture(crossing: boolean): Capture
+    local schema: codec.RecordSchema = {name = SAVED, fields = {"descriptor"}, types = {"any"}, structural = false}
+    local owners: {{any}} = {}
+    local pointers: {Pointer} = {}
+
+    -- `value`'s bytes with every pointer zero, noting where each pointed.
+    local function copied(value: any, shape: Shape, count: integer): string
+        local bytes = count * shape.size
+        if #shape.pointers == 0 then
+            return storagecalls.text(value, bytes)
+        end
+        local copy: any = storagecalls.allocbytes(bytes)
+        storagecalls.copy(copy, value, bytes)
+        for index = 0, count - 1 do
+            for _, field in ipairs(shape.pointers) do
+                local at = index * shape.size + field.offset
+                local address = word(value, at)
+                if address ~= 0 then
+                    if not field.typed then
+                        error(
+                            "snapshot: "
+                            .. field.name
+                            .. " holds a pointer that does not say what it points at; "
+                            .. "keep it in a record with a restore policy",
+                            0
+                        )
+                    end
+                    pointers[#pointers + 1] = {from = value, at = at, address = address, name = field.name}
+                    storagecalls.fill(storagecalls.view(copy, BYTE, at, POINTER_BYTES), POINTER_BYTES, 0)
+                end
+            end
+        end
+
+        return storagecalls.text(copy, bytes)
+    end
+
+    local function captured(value: any): (codec.RecordSchema?, {any}?)
+        local raw = hostcalls.snapshotinspectstorage(value)
+        if type(raw) ~= "table" then
+            return nil, nil
+        end
+        local fields = raw as {any}
+        local kind, owner, extent = fields[1] as integer, fields[2], fields[4] as integer
+        if fields[5] ~= true then
+            if owner == nil then
+                owners[#owners + 1] = {value, extent}
+            end
+            return nil, nil
+        end
+        local shape = instanceShape(value)
+        if owner == nil then
+            if shape == nil then
+                error("snapshot: this storage holds structs whose declaration is not known", 0)
+            end
+            owners[#owners + 1] = {value, extent}
+            local count = shape.size > 0 and extent // shape.size or 0
+
+            return schema, {
+                {
+                    shape = crossing and shape or nil,
+                    key = shape.key,
+                    fingerprint = shape.fingerprint,
+                    count = count,
+                    bytes = copied(value, shape, count)
+                }
+            }
+        end
+        -- The storage it views saves the bytes, and the pointers when it is
+        -- known to hold these structs.
+        if shape ~= nil and #shape.pointers > 0 and instanceShape(owner) == nil then
+            for index = 0, extent - 1 do
+                for _, field in ipairs(shape.pointers) do
+                    if word(value, index * shape.size + field.offset) ~= 0 then
+                        error("snapshot: " .. field.name .. " is a pointer in storage of plain bytes", 0)
+                    end
+                end
+            end
+        end
+
+        return schema, {
+            {
+                shape = crossing and shape or nil,
+                key = shape and shape.key,
+                fingerprint = shape and shape.fingerprint,
+                owner = owner,
+                kind = kind,
+                offset = fields[3],
+                count = extent
+            }
+        }
+    end
+
+    -- Each pointer as the storage it is in, its place there, the storage it
+    -- points into and how far in.
+    local function links(): any
+        if #pointers == 0 then
+            return nil
+        end
+        local extents: {Extent} = {}
+        for index, entry in ipairs(owners) do
+            extents[index] = {storage = entry[1], first = addressOf(entry[1]), bytes = entry[2] as integer}
+        end
+        table.sort(extents, function(left: Extent, right: Extent): boolean
+            return left.first < right.first
+        end)
+        local found: {any} = {}
+        for _, pointer in ipairs(pointers) do
+            local low: integer, high: integer = 1, #extents
+            while low <= high do
+                local middle = ((low + high) // 2) as integer
+                if extents[middle].first <= pointer.address then
+                    low = middle + 1
+                else
+                    high = middle - 1
+                end
+            end
+            local extent = extents[high]
+            -- One past the last byte is a pointer C allows into the storage.
+            if extent == nil or pointer.address > extent.first + extent.bytes then
+                error("snapshot: " .. pointer.name .. " points at memory this snapshot does not save", 0)
+            end
+            found[#found + 1] = {pointer.from, pointer.at, extent.storage, pointer.address - extent.first}
+        end
+
+        return found
+    end
+
+    return {
+        captured = captured,
+        trailer = {
+            begin = function(): nil
+                owners, pointers = {}, {}
+            end,
+            needed = function(): boolean
+                return #pointers > 0
+            end,
+            value = links
+        }
+    }
+end
+
+-- The key of the struct `saved` names, whose declaration must be laid out as
+-- the save has it. One from another VM of this process brings its shape.
+local function checkedKey(saved: any): string
+    local key = saved.key as string
+    if saved.shape ~= nil then
+        return key
+    end
+    local class = reflection.structNamed(key)
+    assert(class ~= nil, "snapshot: this program has not loaded the struct " .. key)
+    local shape = shapeOf(class)
+    assert(shape.fingerprint == saved.fingerprint, "snapshot: struct layout changed: " .. shape.name)
+
+    return key
+end
+
+--- How a saved struct is restored, or nil when `saved` is an ordinary record.
+export function binding(saved: codec.RecordSchema): codec.RecordBinding?
+    if saved.name ~= SAVED then
+        return nil
+    end
+    local heap = require("nupp.runtime.provider.heapstorage")
+
+    return {
+        check = function(_: any, _: boolean): nil
+        end,
+        prepare = function(descriptor: any, _: string): any
+            local key = descriptor.key ~= nil and checkedKey(descriptor) or nil
+            local count = descriptor.count as integer
+            if descriptor.owner ~= nil then
+                local view = hostcalls.snapshotnewview(
+                    descriptor.owner,
+                    descriptor.kind as integer,
+                    descriptor.offset as integer,
+                    count
+                )
+
+                if key ~= nil then
+                    storagecalls.typed(view, key)
+                end
+                if descriptor.shape ~= nil then
+                    crossed[view] = descriptor.shape
+                end
+
+                return view
+            end
+            local bytes = descriptor.bytes as string
+            assert(key ~= nil and count >= 0, "snapshot: invalid saved struct")
+            local size: integer = 0
+            if descriptor.shape ~= nil then
+                size = descriptor.shape.size
+            else
+                size = shapeOf(reflection.structNamed(key)).size
+            end
+            assert(size * count == #bytes, "snapshot: invalid saved struct")
+            local made: any = nil
+            if size == 0 then
+                made = storagecalls.allocbytes(0)
+                storagecalls.typed(made, key)
+            else
+                made = storagecalls.structure(heap.block(size), count, key)
+                storagecalls.copy(made, bytes, #bytes)
+            end
+            if descriptor.shape ~= nil then
+                crossed[made] = descriptor.shape
+            end
+
+            return made
+        end
+    }
+end
+
+--- Writes back the pointers a capture recorded.
+export function link(links: any): nil
+    for _, pointer in ipairs(links as {any}) do
+        local cell = storagecalls.view(pointer[1], WORD, pointer[2] as integer, 1)
+        cell[0] = addressOf(pointer[3]) + (pointer[4] as integer)
+    end
+end

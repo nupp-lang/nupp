@@ -477,4 +477,17 @@ function M.aSecondCloserUnderASchedulerWaitsForTheTeardown(): nil
     testAssert.eq(order[#order], "second returned", "with the second returning only after the teardown it waited on")
 end
 
+function M.aRestoredChildFailsOnFirstUseAndSettlesWhenKilled(): nil
+    local loader: any = require
+    local process: any = loader("io.internal.process")
+    local context: any = {mode = "resume", path = "child"}
+    local saved: any = {timedOut = false, released = false, filetext = false, filetexteof = false}
+    local child: any = process.childRestore.prepare(saved, context)
+    local ok, why = pcall(child.backend.poll, child.backend, child.handle)
+    assert(not ok and tostring(why):find("did not survive a snapshot restore", 1, true), tostring(why))
+    child.backend:kill(child.handle, true)
+    assert(child.backend:poll(child.handle).killed)
+    assert(process.childRestore.capture(child).exit == nil)
+end
+
 return M

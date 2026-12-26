@@ -498,9 +498,8 @@ end
 -- A game stepped as the supervised core steps one, with tasks parked at
 -- checkpoints inside its scope. Every pause is captured with the scheduler
 -- and restored, here and in the next process, and each copy finishes with
--- the uninterrupted result. A task parked inside a wrapped coroutine cannot
--- be rebuilt, nor can a timer a sleeping task waits on travel, and each
--- capture says so.
+-- the uninterrupted result, a sleeping task with its timer. A task parked
+-- inside a wrapped coroutine cannot be rebuilt, and each capture says so.
 function M.parkedTasksResumeFromCoreCheckpoints(): nil
     local dir = tempProject({
         [
@@ -586,6 +585,21 @@ local function sleeper(): integer
     return answer
 end
 
+-- Its scope's deadline passes while the task sleeps.
+local function limited(): integer
+    local ok = pcall(function(): nil
+        local scope = coroutine.scope(nil, 20)
+        const task = scope:spawn(function(): integer
+            coroutine.sleep(10000)
+
+            return 1
+        end)
+        local _ = task:await()
+    end)
+
+    return ok and 1 or 2
+end
+
 local function refusals(body: function(): integer, expected: integer, reasons: {string}): integer
     local thread = coroutine.create(body)
     local refused: integer = 0
@@ -626,7 +640,24 @@ if input == nil then
         "a paused chain must use coroutine.resume",
         "a coroutine frame waits on a call a checkpoint cannot resume",
     }) > 0)
-    assert(refusals(sleeper, 4, {"a task or scope waits on a timer"}) > 0)
+    -- A sleeping task's timer travels with it, and so does a scope's deadline.
+    for _, body in ipairs({sleeper, limited}) do
+        local thread = coroutine.create(body)
+        local sleeping: {string} = {}
+        local answer: integer = 0
+        while true do
+            local status = snapshot.stepThread(thread, 50)
+            if status[1] == 1 then
+                answer = status[2] as integer
+                break
+            end
+            sleeping[#sleeping + 1] = snapshot.saveThread(thread)
+        end
+        assert(#sleeping > 0)
+        for _, bytes in ipairs(sleeping) do
+            assert(drive(snapshot.loadThread(bytes)) == answer)
+        end
+    end
     const expected = drive(coroutine.create(game))
     -- For several quanta here the last pause falls inside the scope's close,
     -- a call its Destroy made, which no callsite records: the last capture
@@ -680,6 +711,134 @@ end
     assert(savedOk and saved == "captured 72\n", "every pause captures and restores here: " .. saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored 72\n", "a parked capture resumes in the next process: " .. restored)
+    loader("helpers.scratchdir").remove(dir)
+end
+
+-- A game whose locals reach outside the heap: a type of its own with a restore
+-- policy, an idle socket, and structs that point at each other. Each capture
+-- rebuilds the first, breaks the second and copies the third.
+function M.heldResourcesFollowTheirPoliciesInCoreCheckpoints(): nil
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {include = {"src"}, build = {default = "app", targets = {app = {
+    kind = "binary", stub = "nupp", entries = {"nupp.internal.heldresources"}, outDir = "build",
+}}}}
+]],
+        [
+            "src/nupp/internal/meters.nupp"
+        ] = [[
+module nupp.internal.meters
+local snapshot = require("nupp.snapshot")
+
+export record Meter
+    name: string
+    rebuilt: boolean
+end
+
+export record MeterState
+    name: string
+end
+
+export const policy = snapshot.policy<Meter, MeterState>({
+    capture = function(value: Meter): MeterState
+        return MeterState(name = value.name)
+    end,
+    prepare = function(state: MeterState, _: snapshot.RestoreContext): Meter
+        return Meter(name = state.name, rebuilt = true)
+    end,
+})
+]],
+        [
+            "src/nupp/internal/heldresources.nupp"
+        ] = [[
+module nupp.internal.heldresources
+local snapshot = require("nupp.vm.snapshot")
+local meters = require("nupp.internal.meters")
+local net: any = require("nupp.io.net")
+
+local struct Node
+    value: int64
+    next: Node*?
+end
+
+local progress = {ready = false}
+
+local function game(): string
+    local listener = assert(net.listen({host = "127.0.0.1", port = 0}))
+    local meter = meters.Meter(name = "fuel", rebuilt = false)
+    local first, second = Node(1), Node(2)
+    @unsafe do
+        first.next = second
+        second.next = first
+    end
+    progress.ready = true
+    for step = 1, 40 do
+        second.value = second.value + 1
+        coroutine.checkpoint()
+    end
+    progress.ready = false
+    local live = listener:port() > 0
+    local problem: any = nil
+    if not live then
+        local accepted, why = listener:accept()
+        assert(accepted == nil)
+        problem = why
+    end
+    listener:close()
+    local ahead: int64 = 0
+    @unsafe do
+        ahead = (first.next as Node*).value
+    end
+
+    return table.concat({
+        meter.name,
+        tostring(meter.rebuilt),
+        tostring(live),
+        tostring(ahead),
+        tostring(tostring(problem):find("did not survive a snapshot restore", 1, true) ~= nil),
+    }, " ")
+end
+
+local function drive(thread: thread): string
+    for _ = 1, 100000 do
+        local status = snapshot.stepThread(thread, 50)
+        if status[1] == 1 then
+            return status[2] as string
+        end
+        assert(status[1] == 5, tostring(status[2]))
+    end
+    error("the game did not finish")
+end
+
+local original = coroutine.create(game)
+local captures: {string} = {}
+local result: string? = nil
+while result == nil do
+    local status = snapshot.stepThread(original, 50)
+    if status[1] == 1 then
+        result = status[2] as string
+    else
+        assert(status[1] == 5, tostring(status[2]))
+        if progress.ready then
+            captures[#captures + 1] = snapshot.saveThread(original)
+        end
+    end
+end
+assert(result == "fuel false true 42 false", result)
+assert(#captures > 1)
+for _, bytes in ipairs(captures) do
+    local restored = drive(snapshot.loadThread(bytes))
+    assert(restored == "fuel true false 42 true", restored)
+end
+print("held resources restored")
+]],
+    })
+    local built, builtOk = run(dir, "'" .. NUPP .. "' build")
+    assert(builtOk, "the held resource binary builds: " .. built)
+    local output, ran = run(dir, EXECUTABLE)
+    assert(ran and output == "held resources restored\n", output)
     loader("helpers.scratchdir").remove(dir)
 end
 

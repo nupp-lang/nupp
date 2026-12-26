@@ -8,6 +8,7 @@ local limits = require("nupp.gpu.limits")
 local device = require("nupp.runtime.provider.gpudevice")
 local storage = require("nupp.runtime.storage")
 local array = require("nupp.array")
+local restorepolicies = require("nupp.runtime.restorepolicies")
 local {type Span, type WriteSpan} = require("bytes.span")
 local {type Scalar} = require("nupp.array")
 
@@ -27,7 +28,7 @@ local type ContextState = {@readonly _handle: any}
 
 local function freeBuffer(context: any, buffer: any): nil
     if context._handle ~= nil then
-        releaseBuffer(context._handle, buffer._handle)
+        releaseBuffer(context._handle, buffer._state.handle)
     end
 end
 
@@ -52,11 +53,21 @@ export record Context is api.KernelContext
     end
 end
 
+-- One buffer range attached to a slot of a binding.
+local type Attachment = {
+    count: integer,
+    elements: integer,
+    offset: integer,
+    size: integer,
+    writable: boolean,
+    state: types.Allocation
+}
+
 export record Binding is api.Binding
     @readonly _context: ContextState
     @readonly _kernel: types.KernelView
     _handle: any
-    _slots: {any}
+    _slots: {[integer]: Attachment}
     @readonly count: integer
 
     function close(borrows self): nil
@@ -93,11 +104,16 @@ local function allocate<T>(
         _elementType = nil,
         _anchor = context,
         _context = context,
-        _handle = check(device.createbuffer(live(context), count * width)),
         _width = width,
         _offset = 0,
         _capacity = count,
-        _state = {released = false},
+        _state = types.Allocation(
+            context = context,
+            handle = check(device.createbuffer(live(context), count * width)),
+            bytes = count * width,
+            released = false,
+            choice = nil
+        ),
         _root = true,
         _shape = shape,
         _strides = strides,
@@ -140,13 +156,13 @@ function Context.upload<T>(borrows self: Context, borrows bufferValue: api.Buffe
     if count ~= buffer.count then
         error("nupp: GPU upload span length does not match its buffer", 2)
     end
-    check(device.upload(live(self), buffer._handle, offset, data, bytes))
+    check(device.upload(live(self), buffer._state.handle, offset, data, bytes))
 end
 
 function Context.enqueuedownload<T>(borrows self: Context, borrows value: api.Buffer<T>): nil
     local buffer = own.borrow(value as types.Buffer<T>)
     local offset, bytes = denseRange(self, buffer)
-    check(device.queuedownload(live(self), buffer._handle, offset, bytes))
+    check(device.queuedownload(live(self), buffer._state.handle, offset, bytes))
 end
 
 function Context.synchronize(borrows self: Context): nil
@@ -164,7 +180,7 @@ function Context.readdownloaded<T>(
     if count ~= buffer.count then
         error("nupp: GPU download span length does not match its buffer", 2)
     end
-    check(device.readdownload(live(self), buffer._handle, offset, bytes, data))
+    check(device.readdownload(live(self), buffer._state.handle, offset, bytes, data))
 end
 
 function Context.download<T>(
@@ -177,19 +193,18 @@ function Context.download<T>(
     self:readdownloaded(buffer, destination)
 end
 
-function Context.compilegenerated(
-    borrows self: Context,
+-- Compiles `artifacts` on device `handle`, for the program or for a restore.
+local function compile(
+    handle: any,
     artifacts: api.ArtifactSet,
     readonly: integer,
     writable: integer,
     uniformBytes: integer,
-    threads: integer?
-): api.Kernel borrows (self)
-    local handle, group = live(self), threads or limits.PORTABLE_WORKGROUP_THREADS
-    local layout = {group, 1, 1}
-    local kernel: any
+    threads: integer
+): any
+    local layout = {threads, 1, 1}
     if artifacts.wgsl ~= nil then
-        kernel = check(
+        return check(
             device.creategenerated(
                 handle,
                 artifacts.wgsl as string,
@@ -200,19 +215,31 @@ function Context.compilegenerated(
                 layout
             )
         )
-    else
-        kernel = check(
-            device.createkernel(
-                handle,
-                assert(artifacts.spirv),
-                artifacts.entrypoint,
-                readonly,
-                writable,
-                uniformBytes,
-                layout
-            )
-        )
     end
+
+    return check(
+        device.createkernel(
+            handle,
+            assert(artifacts.spirv),
+            artifacts.entrypoint,
+            readonly,
+            writable,
+            uniformBytes,
+            layout
+        )
+    )
+end
+
+function Context.compilegenerated(
+    borrows self: Context,
+    artifacts: api.ArtifactSet,
+    readonly: integer,
+    writable: integer,
+    uniformBytes: integer,
+    threads: integer?
+): api.Kernel borrows (self)
+    local handle, group = live(self), threads or limits.PORTABLE_WORKGROUP_THREADS
+    local kernel = compile(handle, artifacts, readonly, writable, uniformBytes, group)
 
     return types.Kernel(
         _anchor = self,
@@ -221,6 +248,7 @@ function Context.compilegenerated(
         _writableBuffers = writable,
         _uniformBytes = uniformBytes,
         _threads = group,
+        _artifacts = artifacts,
         _released = false
     )
 end
@@ -242,6 +270,21 @@ function Context.bindkernel(
         _kernel = kernel as any as types.KernelView,
         _slots = {}
     )
+end
+
+-- Binds the whole allocation to the slot at `position`, which counts the read
+-- slots first. The shader is given a view's element offset instead of a binding
+-- offset, which has stricter alignment rules.
+local function bindSlot(
+    context: any,
+    handle: any,
+    readonlyBuffers: integer,
+    position: integer,
+    writable: boolean,
+    state: types.Allocation
+): nil
+    local slot = position - 1 - (writable and readonlyBuffers or 0)
+    check(device.setbuffer(context, handle, writable, slot, state.handle, 0, state.bytes))
 end
 
 local function attach<T>(
@@ -271,19 +314,7 @@ local function attach<T>(
             end
         end
     end
-    -- Bind the allocation and give the shader the view's element offset.
-    -- Storage-binding offsets themselves have stricter alignment rules.
-    check(
-        device.setbuffer(
-            live(context),
-            binding._handle,
-            writable,
-            slot,
-            buffer._handle,
-            0,
-            buffer._capacity * buffer._width
-        )
-    )
+    bindSlot(live(context), binding._handle, kernel._readonlyBuffers, position, writable, buffer._state)
     binding._slots[
         position
     ] = {
@@ -377,10 +408,181 @@ export function available(): boolean
     return true
 end
 
-export function open(): api.KernelContext
+local function contextOver(handle: any): Context
     return Context(
-        _handle = check(device.open()),
+        _handle = handle,
         _releaseBuffer = freeBuffer as @nosuspend function(any, any): nil,
         _releaseKernel = freeKernel as @nosuspend function(any, any): nil
     )
 end
+
+export function open(): api.KernelContext
+    return contextOver(check(device.open()))
+end
+
+--- What a snapshot saves of a context: a restore opens a device again.
+export record DeviceOrigin
+    closed: boolean
+end
+
+export const contextRestore = restorepolicies.policy<Context, DeviceOrigin>({
+    capture = function(value: Context): DeviceOrigin
+        return DeviceOrigin(closed = value._handle == nil)
+    end,
+    prepare = function(origin: DeviceOrigin, _: restorepolicies.Context): Context
+        return contextOver(not origin.closed and check(device.open()) or nil)
+    end,
+    -- Releases what the restore made on the device with it.
+    discard = function(value: Context): nil
+        local context: any = value
+        local handle = context._handle
+        context._handle = nil
+        if handle ~= nil then
+            releaseContext(handle)
+        end
+    end,
+})
+
+--- What a snapshot saves of an allocation: its contents, unless the program
+--- chose to recompute or lose them, and a download it has not read yet.
+export record AllocationOrigin
+    context: any
+    bytes: integer
+    released: boolean
+    contents: string?
+    download: string?
+    offset: integer?
+end
+
+export const allocationRestore = restorepolicies.policy<types.Allocation, AllocationOrigin>({
+    capture = function(value: types.Allocation): AllocationOrigin
+        local handle = value.context._handle
+        local saved: device.SavedBuffer = {}
+        if handle ~= nil and not value.released then
+            saved = check(device.savebuffer(handle, value.handle, value.choice == nil))
+        end
+
+        return AllocationOrigin(
+            context = value.context,
+            bytes = value.bytes,
+            released = value.released,
+            contents = saved.contents,
+            download = saved.download,
+            offset = saved.offset
+        )
+    end,
+    prepare = function(origin: AllocationOrigin, _: restorepolicies.Context): types.Allocation
+        local context = origin.context._handle
+        local handle: any = nil
+        if context ~= nil and not origin.released then
+            handle = check(
+                device.restorebuffer(context, origin.bytes, {
+                    contents = origin.contents,
+                    download = origin.download,
+                    offset = origin.offset
+                })
+            )
+        end
+
+        return types.Allocation(
+            context = origin.context,
+            handle = handle,
+            bytes = origin.bytes,
+            released = origin.released,
+            choice = nil
+        )
+    end,
+})
+
+--- What a snapshot saves of a kernel: the shader it was compiled from.
+export record KernelOrigin
+    context: any
+    artifacts: api.ArtifactSet
+    readonlyBuffers: integer
+    writableBuffers: integer
+    uniformBytes: integer
+    threads: integer
+    released: boolean
+end
+
+export const kernelRestore = restorepolicies.policy<types.Kernel, KernelOrigin>({
+    capture = function(value: types.Kernel): KernelOrigin
+        return KernelOrigin(
+            context = value._anchor,
+            artifacts = value._artifacts,
+            readonlyBuffers = value._readonlyBuffers,
+            writableBuffers = value._writableBuffers,
+            uniformBytes = value._uniformBytes,
+            threads = value._threads,
+            released = value._released
+        )
+    end,
+    prepare = function(origin: KernelOrigin, _: restorepolicies.Context): types.Kernel
+        local context = origin.context._handle
+        local handle: any = nil
+        if context ~= nil and not origin.released then
+            handle = compile(
+                context,
+                origin.artifacts,
+                origin.readonlyBuffers,
+                origin.writableBuffers,
+                origin.uniformBytes,
+                origin.threads
+            )
+        end
+
+        return types.Kernel(
+            _anchor = origin.context,
+            _handle = handle,
+            _readonlyBuffers = origin.readonlyBuffers,
+            _writableBuffers = origin.writableBuffers,
+            _uniformBytes = origin.uniformBytes,
+            _threads = origin.threads,
+            _artifacts = origin.artifacts,
+            _released = origin.released
+        )
+    end,
+})
+
+--- What a snapshot saves of a binding: its kernel and the buffers attached.
+export record BindingOrigin
+    context: any
+    kernel: any
+    slots: {[integer]: Attachment}
+    count: integer
+    closed: boolean
+end
+
+export const bindingRestore = restorepolicies.policy<Binding, BindingOrigin>({
+    capture = function(value: Binding): BindingOrigin
+        local held: any = value
+
+        return BindingOrigin(
+            context = held._context,
+            kernel = held._kernel,
+            slots = value._slots,
+            count = value.count,
+            closed = value._handle == nil
+        )
+    end,
+    prepare = function(origin: BindingOrigin, _: restorepolicies.Context): Binding
+        local context, kernel = origin.context._handle, origin.kernel
+        local handle: any = nil
+        if context ~= nil and not origin.closed and not kernel._released then
+            handle = check(device.createbindings(context, kernel._handle))
+            for position, attached in pairs(origin.slots) do
+                if not attached.state.released then
+                    bindSlot(context, handle, kernel._readonlyBuffers, position, attached.writable, attached.state)
+                end
+            end
+        end
+
+        return Binding(
+            count = origin.count,
+            _context = origin.context,
+            _handle = handle,
+            _kernel = kernel,
+            _slots = origin.slots
+        )
+    end,
+})

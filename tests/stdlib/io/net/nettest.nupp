@@ -704,4 +704,20 @@ function M.netAndTlsSelectTheUnifiedRustProvider(): nil
     assert(expanded["runtime.native"], "networking omitted the native ABI runtime")
 end
 
+function M.aRestoredSocketFailsOnFirstUseWithoutReconnecting(): nil
+    local transport: any = loader("nupp.io.net")
+    local context: any = {mode = "resume", path = "conn"}
+    local stream: any = transport.streamRestore.prepare({closed = false, shutdown = false, highWater = 1024}, context)
+    local bytes, why = stream:read(1)
+    assert(bytes == nil and tostring(why):find("did not survive a snapshot restore", 1, true), tostring(why))
+    local wrote, unsent = stream:write("x")
+    assert(not wrote and tostring(unsent):find("did not survive a snapshot restore", 1, true), tostring(unsent))
+    stream:close()
+    assert(stream:isreleased())
+    local listener: any = transport.listenerRestore.prepare({closed = false, highWater = 1024}, context)
+    local accepted, refused = listener:accept()
+    assert(accepted == nil and tostring(refused):find("did not survive a snapshot restore", 1, true))
+    listener:close()
+end
+
 return M

@@ -1,0 +1,254 @@
+--[[
+GPU resources in a snapshot: a restore opens a device again and makes each
+buffer, kernel and binding on it from what the save recorded, with a buffer's
+contents copied, recomputed or lost as the program chose. The cases that need
+an adapter skip without one, as the device suites do.
+]]
+local loader: any = require
+local assertions: any = loader("assert")
+local gpu: any = loader("io.gpu")
+local generated: any = loader("nupp.gpu.internal").generated
+local array: any = loader("nupp.array")
+local snapshot: any = loader("nupp.snapshot")
+local support: any = loader("tests.stdlib.io.gpu.gpusupport")
+
+local M = {}
+
+-- `target[i] = source[i] + scalar`, in the layout the compiler's own kernels
+-- have: the storage slots, then the count, each slot's count and offset, and
+-- the scalars.
+const ADD = [[
+struct Uniforms {
+  count: u32, sourceCount: u32, targetCount: u32, sourceOffset: u32, targetOffset: u32, amount: u32,
+}
+@group(0) @binding(0) var<storage, read> source: array<u32>;
+@group(0) @binding(1) var<storage, read_write> output: array<u32>;
+@group(0) @binding(2) var<uniform> uniforms: Uniforms;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+  if (id.x < uniforms.count) {
+    output[uniforms.targetOffset + id.x] = source[uniforms.sourceOffset + id.x] + uniforms.amount;
+  }
+}
+]]
+
+const COUNT: integer = 6
+const UNIFORM_BYTES: integer = 24
+const GROUP: integer = 64
+
+local function open(): any
+    if not gpu.available() then
+        assert(os.getenv("NUPP_REQUIRE_GPU") == nil, "required GPU adapter is unavailable")
+        assertions.suite.skip("no GPU adapter")
+    end
+
+    return gpu.open()
+end
+
+local function upload(context: any, buffer: any, values: {integer}): nil
+    local source: any = array.scalar(array.uint32, #values)
+    local span = source:write()
+    for index, value in ipairs(values) do
+        span[index] = math.u32.wrap(value)
+    end
+    context:upload(buffer, source:read())
+end
+
+local function read(context: any, buffer: any): string
+    local destination: any = array.scalar(array.uint32, buffer.count)
+    context:download(buffer, destination:write())
+    local values: {string} = {}
+    local span = destination:read()
+    for index = 1, buffer.count do
+        values[index] = tostring(span[index] as integer)
+    end
+
+    return table.concat(values, " ")
+end
+
+-- A device with two buffers and a kernel bound to add from one to the other.
+local function world(): any
+    local context = open()
+    local source = context:buffer(array.uint32, COUNT)
+    local target = context:buffer(array.uint32, COUNT)
+    upload(context, source, {1, 2, 3, 4, 5, 6})
+    upload(context, target, {9, 9, 9, 9, 9, 9})
+    local kernel = generated(ADD, "main", {1}, {2}, 1, UNIFORM_BYTES, GROUP, {
+        {kind = "uint32", word = 1}
+    }):compile(context)
+    local binding = kernel:bind(source, target)
+
+    return {context = context, source = source, target = target, kernel = kernel, binding = binding}
+end
+
+function M.aRestoredWorldComputesOnADeviceOfItsOwn(): nil
+    local saved = world()
+    local restored = snapshot.load(snapshot.save(saved))
+
+    assert(restored.context ~= saved.context, "a restore opens its own device")
+    assert(restored.source._context == restored.context, "a buffer belongs to the restored device")
+    assert(read(restored.context, restored.source) == "1 2 3 4 5 6", "the contents are copied")
+    -- The binding and its kernel run on the restored buffers and no others.
+    restored.binding:dispatch(10)
+    assert(read(restored.context, restored.target) == "11 12 13 14 15 16", "the kernel runs again")
+    assert(read(saved.context, saved.target) == "9 9 9 9 9 9", "the program that saved is untouched")
+    -- The save does not need the device it was taken on.
+    local bytes = snapshot.save(saved)
+    saved.context:close()
+    local later = snapshot.load(bytes)
+    assert(read(later.context, later.target) == "9 9 9 9 9 9", "the save outlives its device")
+    later.context:close()
+    restored.context:close()
+end
+
+function M.viewsShareTheRestoredAllocation(): nil
+    local context = open()
+    local whole = context:buffer(array.uint32, COUNT)
+    upload(context, whole, {1, 2, 3, 4, 5, 6})
+    local restored = snapshot.load(snapshot.save({context = context, whole = whole, tail = whole:subview({4}, {2})}))
+    upload(restored.context, restored.tail, {50, 60})
+    assert(read(restored.context, restored.whole) == "1 2 3 4 50 60", read(restored.context, restored.whole))
+    restored.context:close()
+    context:close()
+end
+
+function M.narrowElementsKeepTheirLastBytes(): nil
+    local context = open()
+    local bytes = context:buffer(array.uint8, 3)
+    local source: any = array.scalar(array.uint8, 3)
+    local span = source:write()
+    span[1], span[2], span[3] = 7, 8, 9
+    context:upload(bytes, source:read())
+    local restored = snapshot.load(snapshot.save({context = context, bytes = bytes}))
+    local destination: any = array.scalar(array.uint8, 3)
+    restored.context:download(restored.bytes, destination:write())
+    local answer = destination:read()
+    assert(answer[1] == 7 and answer[2] == 8 and answer[3] == 9, "a buffer that ends inside a word is whole")
+    restored.context:close()
+    context:close()
+end
+
+function M.aLostBufferRestoresAsZeros(): nil
+    local saved = world()
+    snapshot.lose(saved.source)
+    local restored = snapshot.load(snapshot.save(saved))
+    assert(read(restored.context, restored.source) == "0 0 0 0 0 0", "the contents were not saved")
+    assert(read(saved.context, saved.source) == "1 2 3 4 5 6", "choosing changes nothing now")
+    -- The choice is part of the save.
+    upload(restored.context, restored.source, {1, 1, 1, 1, 1, 1})
+    local again = snapshot.load(snapshot.save(restored))
+    assert(read(again.context, again.source) == "0 0 0 0 0 0", "a restored buffer keeps the choice")
+    snapshot.readback(again.source)
+    upload(again.context, again.source, {2, 2, 2, 2, 2, 2})
+    local copied = snapshot.load(snapshot.save(again))
+    assert(read(copied.context, copied.source) == "2 2 2 2 2 2", "readback undoes it")
+    for _, each in ipairs({saved, restored, again, copied}) do
+        each.context:close()
+    end
+end
+
+function M.aRecipeReadsWhatOtherResourcesRestored(): nil
+    local saved = world()
+    local extra = saved.context:buffer(array.uint32, COUNT)
+    saved.extra = extra
+    local runs = {count = 0}
+    saved.runs = runs
+    -- Recomputed from a buffer that was copied, with a kernel made again.
+    snapshot.recompute(saved.target, function(buffer: any): nil
+        assert(buffer == saved.target, "the recipe is given the restored buffer")
+        runs.count += 1
+        saved.binding:dispatch(100)
+    end)
+    -- Recomputed from the buffer the earlier recipe filled.
+    snapshot.recompute(extra, function(buffer: any): nil
+        local binding = saved.kernel:bind(saved.target, buffer)
+        binding:dispatch(1000)
+        binding:close()
+    end)
+    assert(runs.count == 0, "choosing a recipe does not run it")
+    local restored = snapshot.load(snapshot.save(saved))
+    assert(restored.runs.count == 1 and runs.count == 0, "the restored recipe runs once")
+    assert(read(restored.context, restored.target) == "101 102 103 104 105 106", "the recipe filled the buffer")
+    assert(
+        read(restored.context, restored.extra) == "1101 1102 1103 1104 1105 1106",
+        "a later recipe reads what an earlier one computed"
+    )
+    restored.context:close()
+    saved.context:close()
+end
+
+function M.aFailedRecipeDiscardsTheRestore(): nil
+    local saved = world()
+    snapshot.recompute(saved.target, function(_: any): nil
+        error("no seed")
+    end)
+    local ok, problem = pcall(snapshot.load, snapshot.save(saved))
+    assert(not ok and tostring(problem):find("snapshot recompute", 1, true), tostring(problem))
+    assert(tostring(problem):find("no seed", 1, true), tostring(problem))
+    saved.context:close()
+end
+
+function M.aQueuedDownloadIsReadAfterARestore(): nil
+    local saved = world()
+    saved.context:enqueuedownload(saved.source)
+    -- What was queued is the contents as they were then.
+    upload(saved.context, saved.source, {7, 7, 7, 7, 7, 7})
+    local restored = snapshot.load(snapshot.save(saved))
+    local destination: any = array.scalar(array.uint32, COUNT)
+    restored.context:synchronize()
+    restored.context:readdownloaded(restored.source, destination:write())
+    assert(destination:read()[1] == 1, "the download holds what it copied")
+    assert(read(restored.context, restored.source) == "7 7 7 7 7 7", "and the buffer what was written since")
+    -- The program that saved still reads its own.
+    saved.context:synchronize()
+    saved.context:readdownloaded(saved.source, destination:write())
+    assert(destination:read()[1] == 1, "the capture leaves the download to the program")
+    restored.context:close()
+    saved.context:close()
+end
+
+function M.closedResourcesStayClosed(): nil
+    local saved = world()
+    saved.source:close()
+    saved.kernel:close()
+    local restored = snapshot.load(snapshot.save(saved))
+    support.fails(
+        function(): nil
+            restored.context:upload(restored.source, array.scalar(array.uint32, COUNT):read())
+        end,
+        "unavailable"
+    )
+    support.fails(
+        function(): nil
+            restored.binding:dispatch(1)
+        end,
+        "released"
+    )
+    saved.context:close()
+    local closed = snapshot.load(snapshot.save(saved))
+    support.fails(
+        function(): nil
+            closed.context:driver()
+        end,
+        "context is closed"
+    )
+    restored.context:close()
+end
+
+function M.onlyAValueWithContentsTakesAStrategy(): nil
+    support.fails(
+        function(): nil
+            snapshot.lose({})
+        end,
+        "takes a restore strategy"
+    )
+    support.fails(
+        function(): nil
+            snapshot.recompute(array.scalar(array.uint32, 1), function(_: any): nil
+            end)
+        end,
+        "takes a restore strategy"
+    )
+end
+
+return M

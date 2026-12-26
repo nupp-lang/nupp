@@ -13,6 +13,9 @@ module nupp.runtime.provider.nativesqlite
 
 const contracts = require("sqlite.internal.contracts")
 const codec = require("nupp.runtime.core.sqlitecodec")
+const filetransfers = require("nupp.runtime.filetransfers")
+const digests = require("nupp.digest.digest")
+const restorepolicies = require("nupp.runtime.restorepolicies")
 
 -- A failure the codec answered for a statement, raised.
 local function statementFailure(borrows statement: codec.Statement, status: int32, sql: string): never
@@ -39,9 +42,17 @@ local CLASSES: {
     [codec.NULL as integer] = "null",
 }
 
+-- What a parameter is bound to. SQLite cannot say, and a restore binds it again.
+local type Bound = {
+    class: contracts.StorageClass,
+    value: any
+}
+
 local record Statement is contracts.Statement
     @private handle: codec.Statement
     @private sql: string
+    @private database: any
+    @private bound: {[integer]: Bound}
 
     function close(takes self): nil
         self.handle:close()
@@ -61,22 +72,27 @@ local record Statement is contracts.Statement
 
     function bindnull(exclusive self, index: integer): nil
         checked(self.handle, self.handle:bindnull(index), self.sql)
+        rawset(self.bound, index, nil)
     end
 
     function bindinteger(exclusive self, index: integer, value: integer): nil
         checked(self.handle, self.handle:bindinteger(index, value), self.sql)
+        self.bound[index] = {class = "integer", value = value}
     end
 
     function bindfloat(exclusive self, index: integer, value: number): nil
         checked(self.handle, self.handle:bindfloat(index, value), self.sql)
+        self.bound[index] = {class = "float", value = value}
     end
 
     function bindtext(exclusive self, index: integer, value: string): nil
         checked(self.handle, self.handle:bindtext(index, value), self.sql)
+        self.bound[index] = {class = "text", value = value}
     end
 
     function bindblob(exclusive self, index: integer, value: string): nil
         checked(self.handle, self.handle:bindblob(index, value), self.sql)
+        self.bound[index] = {class = "blob", value = value}
     end
 
     function step(exclusive self): boolean
@@ -97,6 +113,7 @@ local record Statement is contracts.Statement
 
     function clearbindings(exclusive self): nil
         checked(self.handle, self.handle:clearbindings(), self.sql)
+        self.bound = {}
     end
 
     function columncount(self): integer
@@ -129,6 +146,8 @@ end
 
 local record Database is contracts.Database
     @private handle: codec.Database
+    @private path: string
+    @private readonly: boolean
 
     function close(takes self): nil
         self.handle:close()
@@ -150,7 +169,12 @@ local record Database is contracts.Database
             return nil, consumed
         end
 
-        return Statement(handle = made, sql = sql:sub(offset + 1, offset + consumed)), consumed
+        return Statement(
+            handle = made,
+            sql = sql:sub(offset + 1, offset + consumed),
+            database = self as any,
+            bound = {}
+        ), consumed
     end
 
     function changes(self): integer
@@ -170,7 +194,7 @@ local record Database is contracts.Database
     end
 end
 
-local function openDatabase(path: string, readonly: boolean, create: boolean, busytimeout: integer): contracts.Database
+local function connect(path: string, readonly: boolean, create: boolean, busytimeout: integer): Database
     local problem = codec.problem()
     if problem ~= nil then
         error("sqlite: the SQLite library cannot be used: " .. problem, 2)
@@ -190,11 +214,190 @@ local function openDatabase(path: string, readonly: boolean, create: boolean, bu
     end
     local _ = made:busytimeout(busytimeout)
 
-    return Database(handle = made)
+    return Database(handle = made, path = path, readonly = readonly)
 end
 
-local provider: contracts.Provider = {open = openDatabase, version = codec.version, openhandles = codec.openhandles,}
+local provider: contracts.Provider = {open = connect, version = codec.version, openhandles = codec.openhandles,}
 
 export const open = provider.open
 export const version = provider.version
 export const openhandles = provider.openhandles
+
+--- What a snapshot saves of a connection.
+---
+--- @field closed whether it was closed already
+--- @field contents the database, when it lives in memory
+--- @field digest what the file's contents were, unless its strategy reopens it
+--- whatever they are
+export record DatabaseState
+    path: string
+    readonly: boolean
+    closed: boolean
+    contents: string?
+    digest: string?
+    foreignkeys: boolean
+    busytimeout: integer
+    lastrowid: integer
+end
+
+const MEMORY = ":memory:"
+
+-- An empty path is a temporary database only its connection can see.
+local function inMemory(path: string): boolean
+    return path == MEMORY or path == ""
+end
+
+local function refuse(path: string, reason: string): never
+    error("snapshot: the SQLite database " .. (path == "" and MEMORY or path) .. " " .. reason, 0)
+end
+
+-- The integers in column `column` of the rows of `sql`.
+local function integers(borrows database: Database, sql: string, column: integer): {integer}
+    local found: {integer} = {}
+    local statement = database:prepare(sql, 0)
+    if statement ~= nil then
+        while statement:step() do
+            found[#found + 1] = (statement:column(column) or 0) as integer
+        end
+        statement:close()
+    end
+
+    return found
+end
+
+local function serialized(borrows database: Database, path: string): string
+    local bytes: string? = database.handle:serialize()
+    if bytes == nil then
+        refuse(path, "is too large to copy")
+    end
+
+    return bytes
+end
+
+local function digestOf(bytes: string): string
+    local hash = digests.digest("sha256"):create()
+    assert(hash:write(bytes))
+
+    return hash:digest()
+end
+
+--- A database in memory is saved whole. One in a file is not: the file is the
+--- program's data and outlives the game, so a restore opens it again, and only
+--- if it holds what it held, unless `nupp.snapshot.fileStrategy` says otherwise.
+@allow("private-export-type")
+export const databaseRestore = restorepolicies.policy<Database, DatabaseState>({
+    capture = function(value: Database): DatabaseState
+        local held: any = value
+        local database = own.borrow(held as Database)
+        local path = database.path
+        if not database.handle:opened() then
+            return DatabaseState(
+                path = path,
+                readonly = database.readonly,
+                closed = true,
+                contents = nil,
+                digest = nil,
+                foreignkeys = false,
+                busytimeout = 0,
+                lastrowid = 0
+            )
+        elseif not database:autocommit() then
+            refuse(path, "has a transaction open")
+        elseif #integers(database, "PRAGMA database_list", 0) > 1 then
+            refuse(path, "has a temporary table or an attached database, which a save would lose")
+        end
+        local memory = inMemory(path)
+        local strategy = not memory and (filetransfers.strategyFor(path) or "verify") or nil
+        if strategy == "refuse" then
+            refuse(path, "has a refuse strategy; close it or set snapshot.fileStrategy")
+        end
+        local lastrowid = database:lastrowid()
+        local contents = (memory or strategy == "verify") and serialized(database, path) or nil
+
+        return DatabaseState(
+            path = path,
+            readonly = database.readonly,
+            closed = false,
+            contents = memory and contents or nil,
+            digest = not memory and contents ~= nil and digestOf(contents) or nil,
+            foreignkeys = integers(database, "PRAGMA foreign_keys", 0)[1] == 1,
+            busytimeout = integers(database, "PRAGMA busy_timeout", 0)[1] or 0,
+            lastrowid = lastrowid
+        )
+    end,
+    prepare = function(state: DatabaseState, _: restorepolicies.Context): Database
+        if state.closed then
+            return Database(handle = codec.closeddatabase(), path = state.path, readonly = state.readonly)
+        end
+        local made = connect(state.path, state.readonly, false, state.busytimeout)
+        local contents, digest = state.contents, state.digest
+        if contents ~= nil and #contents > 0 then
+            local status = made.handle:deserialize(contents)
+            if status ~= codec.OK then
+                made:close()
+                error(contracts.failure(status, codec.errstr(status), nil, nil), 0)
+            end
+        elseif digest ~= nil and digestOf(serialized(made, state.path)) ~= digest then
+            made:close()
+            refuse(state.path, "changed since the capture")
+        end
+        local _ = integers(made, "PRAGMA foreign_keys = " .. (state.foreignkeys and "ON" or "OFF"), 0)
+        made.handle:setlastrowid(state.lastrowid)
+
+        return made
+    end,
+    discard = function(value: Database): nil
+        local database: any = value
+        database:close()
+    end,
+})
+
+--- What a snapshot saves of a prepared statement, which a restore prepares
+--- again on the restored connection.
+export record StatementState
+    database: any
+    sql: string
+    bound: {[integer]: Bound}
+    finalized: boolean
+end
+
+@allow("private-export-type")
+export const statementRestore = restorepolicies.policy<Statement, StatementState>({
+    capture = function(value: Statement): StatementState
+        local prepared = value.handle:prepared() and value.database.handle:opened()
+        if prepared and value.handle:busy() then
+            refuse(value.database.path, "has a statement in the middle of its rows: " .. value.sql)
+        end
+
+        return StatementState(database = value.database, sql = value.sql, bound = value.bound, finalized = not prepared)
+    end,
+    prepare = function(state: StatementState, _: restorepolicies.Context): Statement
+        if state.finalized then
+            return Statement(
+                handle = codec.finalizedstatement(),
+                sql = state.sql,
+                database = state.database,
+                bound = state.bound
+            )
+        end
+        local made: any = state.database:prepare(state.sql, 0)
+        assert(made ~= nil, "snapshot: a saved SQLite statement holds no SQL")
+        for index, bound in pairs(state.bound) do
+            if bound.class == "integer" then
+                made:bindinteger(index, bound.value)
+            elseif bound.class == "float" then
+                made:bindfloat(index, bound.value)
+            elseif bound.class == "text" then
+                made:bindtext(index, bound.value)
+            else
+                made:bindblob(index, bound.value)
+            end
+        end
+
+        return made as Statement
+    end,
+    discard = function(value: Statement): nil
+        local statement: any = value
+        statement:close()
+    end,
+})
