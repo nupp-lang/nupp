@@ -211,19 +211,7 @@ export function collectCandidates(
         end
     end
     if moduleName ~= nil then
-        local assignment = cst.exportAssignment(result.root)
-        local returned: any? = assignment ~= nil and assignment.value or nil
-        if returned == nil then
-            for _, block in ipairs(result.root.blocks or {}) do
-                if block.kind == "block" then
-                    for _, statement in ipairs(block.stats or {}) do
-                        if statement.kind == "returnStmt" and #(statement.exprs or {}) == 1 then
-                            returned = statement.exprs[1]
-                        end
-                    end
-                end
-            end
-        end
+        local returned: any? = cst.moduleValue(result.root)
         if returned ~= nil and returned.kind == "tableExpr" then
             for _, field in ipairs(returned.fields or {}) do
                 local value = field.kind == "fieldNamed" and field.value or nil

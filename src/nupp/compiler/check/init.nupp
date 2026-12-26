@@ -1120,7 +1120,7 @@ export function check(
     result.edition = opts and opts.edition
         or env and env.editionForPath and filename and env.editionForPath(env, filename)
         or 1
-    local declaredModuleName, declaredModuleNode = cst.declaredModule(result.root, result.moduleName or "<anonymous>")
+    local declaredModuleName = cst.declaredModule(result.root, result.moduleName or "<anonymous>")
     result.declaredModuleName = declaredModuleName
     local standardLibrary = shipsWithCompiler(env, result.moduleName or declaredModuleName)
     local registry = opts and opts.annotations or env and env.annotations or annotationMod.default()
@@ -1496,42 +1496,6 @@ export function check(
 
     for _, diagnostic in ipairs(result.annotationWarnings or {}) do
         c.diags[#c.diags + 1] = diagnostic
-    end
-
-    if declaredModuleNode and declaredModuleName then
-        local first = nil
-        local declarations = 0
-        for _, block in ipairs(result.root.blocks or {}) do
-            for _, stat in ipairs(S.field(view, block, "stats") or {}) do
-                if S.kind(view, stat) ~= "emptyStmt" then
-                    first = first or stat
-                end
-                if S.kind(view, stat) == "moduleStmt" then
-                    declarations = declarations + 1
-                end
-            end
-        end
-        if first ~= declaredModuleNode then
-            c.diag("NUPP1002", declaredModuleNode, "the module declaration must be the first declaration in the file")
-        end
-        if declarations > 1 then
-            c.diag("NUPP1002", declaredModuleNode, "a source file declares exactly one module")
-        end
-        for segment in declaredModuleName:gmatch("[^.]+") do
-            if not segment:match("^[a-z][a-z0-9]*$") then
-                c.diag("NUPP1002", declaredModuleNode, ("module segment %q must use lowercase luacase"):format(segment))
-                break
-            end
-        end
-        if result.moduleName and declaredModuleName ~= result.moduleName then
-            c.diag(
-                "NUPP1002",
-                declaredModuleNode,
-                (
-                    "module %q does not match this file's canonical module name %q"
-                ):format(declaredModuleName, result.moduleName)
-            )
-        end
     end
 
     ---------------------------------------------------------------------
@@ -2637,7 +2601,7 @@ export function check(
     local scannedModuleValue = false
     local constantCallables: {[string]: any}? = nil
 
-    local function exportAssignment(): any
+    local function moduleValue(): any
         if not scannedModuleValue then
             scannedModuleValue = true
             moduleValueAssignment = cst.moduleValue(result.root)
@@ -2663,7 +2627,7 @@ export function check(
         -- Erased declarations are unaffected and stay legal beside one: an interface
         -- or a type alias contributes a type and no value, so there is nothing that
         -- would have to live on the table.
-        if carriesValue and exportAssignment() ~= nil then
+        if carriesValue and moduleValue() ~= nil then
             local exportedName = cst.exportedLocal(result.root)
             c.diag(
                 "NUPP2143",
@@ -2693,43 +2657,12 @@ export function check(
         end
     end
 
-    statHandlers.moduleStmt = function(stat)
-        if stat ~= declaredModuleNode then
-            c.diag("NUPP1002", stat, "a module declaration is allowed only once at the top of a source file")
-        end
-        if c.env and c.env.ensureProjectIndex then
-            local projectIndex = c.env.ensureProjectIndex(c.env)
-            local prefix = ""
-            for _, name in ipairs(S.field(view, stat, "names") or {}) do
-                prefix = prefix == "" and name.text or prefix .. "." .. name.text
-                local definition = projectIndex.moduleDefinitions and projectIndex.moduleDefinitions[prefix] or nil
-                c.markToken(name, definition, nil, "module")
-            end
-        end
-    end
-
     statHandlers.exportStmt = function(wrapper)
         if c.scope ~= c.rootScope then
             c.diag("NUPP1002", wrapper, "an export declaration is allowed only at module top level")
             local nested = S.field(view, wrapper, "stat")
             if nested and statHandlers[S.kind(view, nested)] then
                 statHandlers[S.kind(view, nested)](nested)
-            end
-            return
-        end
-        if S.field(view, wrapper, "value") then
-            local exportedLocal = cst.exportedLocal(result.root)
-            local exportedType = c.infer(S.field(view, wrapper, "value"))
-            c.moduleType = exportedType
-            c.moduleReturnValue = S.field(view, wrapper, "value")
-            if cst.arrayExportLocal(result.root) and exportedType.tag == "array" then
-                c.moduleTypeFromFields = true
-            elseif exportedLocal
-                and exportedType == T.table_
-                and not c.moduleLocalAnnotated
-                and exportedLocal == c.moduleLocal
-            then
-                moduleSurface.update(c)
             end
             return
         end

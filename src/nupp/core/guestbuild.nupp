@@ -913,6 +913,18 @@ local function libraryModule(name: string): boolean
     return name:sub(1, 4) == "src/" or name:find("/src/", 1, true) ~= nil
 end
 
+-- The module name of the library source `name` requests, from its path below
+-- `src/`.
+local function libraryName(root: string, name: string): string
+    local below = name
+    if below:sub(1, #root + 1) == root .. "/" then
+        below = below:sub(#root + 2)
+    end
+    local relative = below:match("^src/(.*)$") or below:match(".*/src/(.*)$")
+
+    return (relative as string):gsub("%.lua$", ""):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+end
+
 const NATIVE_HOST_LOADER = "nupp.runtime.native"
 
 -- The library module under `src/` that module `name` loads from on the
@@ -1199,8 +1211,7 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
         if #parsed.errors > 0 then
             return false
         end
-        local declared = cst.declaredModule(parsed.root)
-        local backend = declared and require("nupp.compiler.native").backend(declared)
+        local backend = require("nupp.compiler.native").backend(libraryName(root, library))
         if backend then
             local implementation = librarypath(root, backend)
             if implementation then
@@ -1267,8 +1278,30 @@ local function sourceKey(root: string, name: string): string
     return require("nupp.compiler.fs").canonical(modulePath(root, name))
 end
 
--- The static sources the runner snapshots and stages, named by their parsed
--- module declarations. Generated and checkout-root cases keep their own paths.
+-- Fixtures whose program requires them by a name of its own.
+const FIXTURE_MODULES: {[string]: string} = {
+    ["catalog-atlas-geometry"] = "atlas.geometry",
+    ["frame-contract-probe"] = "nupp.runtime.core.framecontractprobe",
+    ["guest-lifecycle-audit"] = "nupp.runtime.core.guestaudit",
+    ["return-contract-probe"] = "nupp.runtime.core.returncontractprobe"
+}
+
+--- The module name of a guest fixture: `nupp.core` and its file name without the
+--- hyphens, so `tests/core/catalog-calls-deep.nupp` is `nupp.core.catalogcallsdeep`.
+--- Its path can't name it, since a module name holds no hyphen. The runner stages the
+--- module it generates as `one` under `nupp.core.catalogone`.
+export function fixtureModule(name: string): string
+    local base = (name:match("([^/\\]*)$") as string):gsub("%.nupp$", "")
+
+    if name:find("/build/core-guests/generated/", 1, true) and not base:find("^generated%d+$") then
+        return "nupp.core.catalog" .. base
+    end
+
+    return FIXTURE_MODULES[base] or "nupp.core." .. base:gsub("%-", "")
+end
+
+-- The static sources the runner snapshots and stages, named by `fixtureModule`.
+-- Generated and checkout-root cases keep their own paths.
 export function fixtures(): {{
     path: string,
     module: string,
@@ -1310,7 +1343,7 @@ export function fixtures(): {{
         local source = read(path)
         local parsed = parser.parse(source, path)
         assert(#parsed.errors == 0, "guest fixture parse failed: " .. path)
-        local module = assert(cst.declaredModule(parsed.root), "guest fixture module required: " .. path)
+        local module = fixtureModule(name)
         assert(declared[module] == nil or declared[module] == source, "conflicting guest fixture module: " .. module)
         declared[module] = source
         fixtures[#fixtures + 1] = {path = "tests/core/" .. name .. ".nupp", module = module, source = source}
@@ -2426,16 +2459,15 @@ local function programCatalog(
         else
             parsed = parser.parse(source, path)
             assert(#parsed.errors == 0, "guest source parse failed: " .. name)
-            -- A library module may be named by its path alone.
-            named = cst.declaredModule(parsed.root) or projectNames[name]
         end
         local rooted = name == fixture and declared ~= nil and declared.rooted == true
-        if named == nil and rooted then
-            named = assert(declared).module
-        elseif named == nil and libraryModule(name) then
-            named = (name:match("src/(.*)$") as string):gsub("%.lua$", ""):gsub("/init$", ""):gsub("/", ".")
+        if named == nil then
+            named = projectNames[name]
+                or rooted and assert(declared).module
+                or libraryModule(name) and libraryName(root, name)
+                or fixtureModule(name)
         end
-        local declared = assert(named, "guest module declaration required: " .. name)
+        local declared = named as string
         local syntax = useRequests and {} or syntaxRequests(root, version, parsed)
         if projectEntry ~= nil and name == fixture and coverage.request() ~= nil then
             -- A coverage build's program carries the counters its probes
@@ -3023,30 +3055,27 @@ end
 
 --- Declares a case for the program whose entry is the source at `fixture`, a
 --- path under the checkout without its `.nupp`, and returns the case's name. A
---- program `nupp __core-compiler` is asked to emit is built as one. An entry
---- that declares its module is staged where that name finds it, unless it is a
---- library module under `src/` already; one that declares none is the module
---- its path names.
+--- program `nupp __core-compiler` is asked to emit is built as one. The entry is
+--- the module its path names, and is staged where that name finds it, unless it is
+--- a library module under `src/` or staged already.
 export function declareProgram(fixture: string): string
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
-    local path = root .. "/" .. fixture .. NUPP_SUFFIX
-    local source = read(path)
-    local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, "guest program parse failed: " .. path)
-    local module = cst.declaredModule(parsed.root)
+    local stage = PROGRAM_STAGE .. "/"
     local staged = fixture
-    -- A library module under `src/` is already where its name finds it.
-    local canonical = module ~= nil and "src/" .. (module as string):gsub("%.", "/") or nil
-    if module ~= nil and fixture ~= canonical and fixture ~= (canonical as string) .. "/init" then
-        staged = PROGRAM_STAGE .. "/" .. (module as string):gsub("%.", "/")
+    local module: string
+    if fixture:sub(1, 4) == "src/" then
+        module = libraryName(root, fixture)
+    elseif fixture:sub(1, #stage) == stage then
+        module = fixture:sub(#stage + 1):gsub("/", ".")
+    else
+        module = fixture:gsub("/", ".")
+        staged = stage .. fixture
         local directory = (root .. "/" .. staged):match("^(.*)/[^/]+$") as string
         local mkdir: any = (os as any).mkdir
         assert(mkdir(directory), "cannot create " .. directory)
         local file = assert(io.open(root .. "/" .. staged .. NUPP_SUFFIX, "wb"), "cannot stage " .. fixture)
-        file:write(source)
+        file:write(read(root .. "/" .. fixture .. NUPP_SUFFIX))
         file:close()
-    else
-        module = (fixture:gsub("/", "."))
     end
     local caseName = "program:" .. fixture
     CASES[caseName] = {fixture = staged, version = 8, follow = true, rooted = true, module = module, staged = true}

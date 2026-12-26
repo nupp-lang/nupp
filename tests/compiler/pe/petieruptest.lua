@@ -767,7 +767,7 @@ function M.theScalarCorpusResumesAtEachBoundary()
         end
     end
     os.remove(paths.root .. "/" .. fixture .. ".nupp")
-    os.remove(paths.root .. "/build/core-guest-programs/source/" .. module .. ".nupp")
+    os.remove(paths.root .. "/build/core-guest-programs/source/" .. fixture .. ".nupp")
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
 end
 

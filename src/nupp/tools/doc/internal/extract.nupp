@@ -2312,7 +2312,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
         end
     end
     result.text = headerDoc(parsed.root, parsed.tokens) or ""
-    local contractModule = cst.declaredModule(parsed.root)
+    local contractModule = cst.declaredModule(parsed.root, name)
     local namespaceContract = contractModule ~= nil
         and result.moduleLocal ~= nil
         and preludeContracts.records[contractModule] == result.moduleLocal
@@ -2514,17 +2514,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     end
     -- A literal metatable on the exported value declares the module's own call.
     -- Do not infer callability from an ordinary field named `__call`.
-    local assignment = cst.exportAssignment(parsed.root)
-    local returned: any = assignment and assignment.value or nil
-    if not returned then
-        for _, block in ipairs(parsed.root.blocks or {}) do
-            for _, statement in ipairs(block.stats or {}) do
-                if statement.kind == "returnStmt" then
-                    returned = #statement.exprs == 1 and statement.exprs[1] or nil
-                end
-            end
-        end
-    end
+    local returned: any = cst.moduleValue(parsed.root)
     local hasModuleCall = false
     for _, item in ipairs(result.items) do
         if item.path == name and item.kind == "function" then

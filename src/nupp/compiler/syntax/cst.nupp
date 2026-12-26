@@ -748,6 +748,9 @@ export record Chunk is Hints
     --- `init.nupp`, it also hides every module beneath that namespace.
     documentationInternal: boolean?
 
+    --- Set on a `.lua` file, whose `return` never makes it a declared module.
+    plainLua: boolean?
+
     --- The end-of-file token, which carries the trailing trivia.
     eof: lexer.Token?
 end
@@ -3195,21 +3198,6 @@ export function returnedLocal(root: Chunk): string?
     return namedModuleLocal(root, returned)
 end
 
---- A declared module's `export = value`, if it has one.
-export function exportAssignment(root: Chunk): ExportStmt?
-    for _, block in ipairs(root.blocks) do
-        if block.kind == "block" then
-            for _, stat in ipairs(block.stats) do
-                if stat.kind == "exportStmt" and stat.value then
-                    return stat
-                end
-            end
-        end
-    end
-
-    return nil
-end
-
 --- Whether any top-level statement of a file is an `export`.
 local function exports(root: Chunk): boolean
     for _, block in ipairs(root.blocks) do
@@ -3239,14 +3227,9 @@ export function moduleReturn(root: Chunk): ReturnStmt?
     return last and last.kind == "returnStmt" and #last.exprs == 1 and last or nil
 end
 
---- The value a declared module names as its own, written `return value` at the end of
---- the file or `export = value`. Without one the compiler builds a table from the
---- exports.
+--- The value a module names as its own, written `return value` at the end of the
+--- file. Without one the compiler builds a table from the exports.
 export function moduleValue(root: Chunk): Node?
-    local assignment = exportAssignment(root)
-    if assignment then
-        return assignment.value
-    end
     local returned = moduleReturn(root)
 
     return returned and returned.exprs[1] or nil
@@ -3255,7 +3238,7 @@ end
 --- Names the method table of an explicit array-backed module export.
 ---
 --- Only an annotated array local and a local literal method table connected by
---- `export = setmetatable(argv, {__index = M})` publish M's namespace. Computed
+--- `return setmetatable(argv, {__index = M})` publish M's namespace. Computed
 --- metatables and extra metamethods keep the ordinary export boundary.
 export function arrayExportLocal(root: Chunk): string?
     local value = moduleValue(root)
@@ -3343,10 +3326,12 @@ export function declVisibility(declaration: Declaration, moduleLocal: string?): 
     return written or "local"
 end
 
---- The dotted name of the module this file declares, and its `module` line if it wrote
---- one. A file that exports needs no such line: it is the module its path names.
+--- The dotted name of the module this file declares. A file that exports, or that ends
+--- by returning its value, is the module its path names. A file that does neither is a
+--- script. The second result is a `module` line, which only a refused file still has.
 ---
---- @param pathName the name the file's path gives it, for a file with no `module` line
+--- @param pathName the name the file's path gives it, or `"<anonymous>"` for a file
+---   outside every include root, which only an export makes a module
 export function declaredModule(root: Chunk?, pathName: string?): string?, ModuleStmt?
     for _, block in ipairs(root and root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
@@ -3359,8 +3344,11 @@ export function declaredModule(root: Chunk?, pathName: string?): string?, Module
             end
         end
     end
-    if pathName and root and exports(root) then
-        return pathName, nil
+    if pathName and root then
+        local returns = pathName ~= "<anonymous>" and not root.plainLua and moduleReturn(root) ~= nil
+        if returns or exports(root) then
+            return pathName, nil
+        end
     end
 
     return nil, nil

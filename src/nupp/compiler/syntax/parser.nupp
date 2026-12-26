@@ -3887,6 +3887,7 @@ export function parse(source: string, filename: string?): ParseResult
 
     local function parseChunk(): cst.Chunk
         local root = cst.Chunk(blocks = {}, kind = "chunk")
+        root.plainLua = not nuppRules or nil
         while cur().kind == "@"
             and tokens[i + 1]
             and tokens[i + 1].kind == "not"
