@@ -125,7 +125,7 @@ is still needed.
 | Phase | Deleted |
 | --- | --- |
 | 1 | The old edition, the `edition` key and the migration tool, once nothing in the repository uses them |
-| 3 | `src/nupp/compiler/pe/interpret.nupp` and the comptime evaluator built on it, once comptime runs on the new interpreter |
+| 3 | The all-known evaluator and the comptime evaluator built on it, once comptime runs on the new interpreter |
 | 4 | The untyped bytecode and the `gueststep` handlers, once the compiler builds itself on the new core, and the per-module query graph, interface images and record-tree syntax, once every check runs through declaration queries |
 | 5 | The core-form route (`pe/evaluate.nupp`'s per-construct rules, `pe/policy.nupp`) and generated C, once the conformance suite and fixpoint pass on the optimizing tier without them |
 | 6 | Collector paths for tables, metatables and `__gc` finalizers |

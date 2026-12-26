@@ -42,7 +42,7 @@ checked module
   non-finite floats kept.
 - R8. The Are We Fast Yet fixture runs on the new interpreter, so its speed can
   be measured against today's guest interpreter's.
-- R9. `src/nupp/compiler/pe/interpret.nupp`, the comptime evaluator built on
+- R9. The all-known evaluator, the comptime evaluator built on
   it and the quoting of comptime results through source literals are deleted.
 - R10. The handlers and everything this spec adds to `src/` use only what the
   pinned seed understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
@@ -570,7 +570,6 @@ interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
 
 The last phase deletes:
 
-- `src/nupp/compiler/pe/interpret.nupp`, which is gone;
 - `quote` and the `comptime` hook of `vm/taggedprofile.nupp`, with
   `NUPP2413`'s refusals of sharing, cycles and non-finite floats.
 
