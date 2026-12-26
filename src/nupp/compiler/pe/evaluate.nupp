@@ -767,7 +767,7 @@ local function fold(ev: any, node: any, f: any, ...: any): any
         refuse(ev, node, "fold that raises (" .. tostring(result) .. ")")
     end
 
-    return K(result)
+    return K(numeric.established(node.node, result))
 end
 
 -- Whether both operands are native words, `uint64` or `voidptr`, of one kind.
@@ -2106,11 +2106,12 @@ local function unsignedFunctions(ev: any): {[integer]: boolean}
 end
 
 -- A fold, or nil where folding raises, so the operation is emitted to raise
--- when it runs.
-local function tryFold(f: any, ...: any): any
+-- when it runs. `node` is the checked expression, or nil for one the core form
+-- made.
+local function tryFold(node: any, f: any, ...: any): any
     local ok, result = pcall(f, ...)
     if ok then
-        return K(result)
+        return K(numeric.established(node, result))
     end
 
     return nil
@@ -2120,7 +2121,7 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
     local a = eval(ev, lhs)
     local b = eval(ev, rhs)
     if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
-        local folded = tryFold(numeric.binary, op, a.value, b.value)
+        local folded = tryFold(node, numeric.binary, op, a.value, b.value)
         if folded ~= nil then
             return folded
         end
@@ -2137,7 +2138,7 @@ local function guestMadeBinary(ev: any, e: any): any
     local a = eval(ev, e.lhs)
     local b = eval(ev, e.rhs)
     if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
-        local folded = tryFold(numeric.binary, e.op, a.value, b.value)
+        local folded = tryFold(nil, numeric.binary, e.op, a.value, b.value)
         if folded ~= nil then
             return folded
         end
@@ -2167,7 +2168,7 @@ local function guestUnary(ev: any, e: any): any
     end
     local a = eval(ev, operand)
     if isKnown(a) and (e.op == "not" or not isWord(a)) then
-        local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(numeric.unary, e.op, a.value)
+        local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(e.node, numeric.unary, e.op, a.value)
         if folded ~= nil then
             return folded
         end

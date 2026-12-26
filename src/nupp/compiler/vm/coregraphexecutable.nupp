@@ -884,12 +884,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
-    -- The 64 bits of a numeric constant of `g`, as an integer.
+    -- The 64 bits of a numeric constant of `g`, as an integer. The verifier has
+    -- made every one its eight bytes, which can all be ASCII digits.
     local function constantBits(constant: any): integer
         local value = constant.value as string
-        if constant.kind == "int64" and (value:match("^%-?%d+$") or value:match("^%-?0[xX]%x+$")) then
-            value = imagebytes.widetextbytes(value)
-        end
         need(#value == 8, "numeric constant is not eight bytes")
         local bits: integer = 0
         for index = 8, 1, -1 do

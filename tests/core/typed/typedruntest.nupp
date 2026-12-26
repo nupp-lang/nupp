@@ -74,6 +74,26 @@ return fib(20)
     )
 end
 
+-- What the compiler folds keeps the 32 bits the operation keeps when it runs.
+function M.foldedFixedWidthArithmeticKeepsItsWidth(): nil
+    same(
+        [[
+local high: uint32 = 4294967290
+local five: uint32 = 5
+local top: int32 = 2147483647
+local small: int32 = 5
+
+local function run(a: uint32, b: uint32, c: int32, d: int32): string
+    return `${~b} ${a + 100} ${b - a} ${a * b} ${a << 4} ${c + d} ${c << 4} ${~c}`
+end
+
+local folded = `${~five} ${high + 100} ${five - high} ${high * five} ${high << 4} ${top + small} ${top << 4} ${~top}`
+return `${folded}/${tostring(folded == run(high, five, top, small))}`
+]],
+        "4294967290 94 11 4294967266 4294967200 -2147483644 -16 -2147483648/true"
+    )
+end
+
 function M.loopsCarryIntegersAndFloats(): nil
     same(
         [[
