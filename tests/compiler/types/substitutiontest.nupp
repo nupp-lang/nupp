@@ -8,10 +8,10 @@ local testAssert = require("assert")
 --
 -- These characterize both directions at every path that substitutes a partial map.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagnostics(source: any): ...any

@@ -94,7 +94,7 @@ end
 -- base-passes: moved from `cliargtest.lua`, with this suite's helpers.
 function M.bareArgIsNotACheckedGlobal(): nil
     local parser: any = loader("nupp.compiler.syntax.parser")
-    local checker: any = loader("helpers.fragment")
+    local checker: any = loader("tests.helpers.fragment")
     local env: any = loader("nupp.compiler.project.env").new(".")
     test.eq(env.globals.arg, nil, "arg must not remain an ambient library")
     test.eq(env.bundledImplementation("arg"), nil, "the old argument module must not remain carried")

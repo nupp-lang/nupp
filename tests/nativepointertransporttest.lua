@@ -88,7 +88,7 @@ local function project(callback)
         local session = unit.session(dir, {{path = path, moduleName = "model"}}, TARGET, {"src"})
         callback(session, session.module("model").functions)
     end)
-    require("helpers.scratchdir").remove(dir)
+    require("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(problem, 0)
     end

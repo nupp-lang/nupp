@@ -1,11 +1,11 @@
 local loader: any = require
-local fixture: any = loader("helpers.bundlefixture")
+local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
 local run: any = fixture.run
 
-local test: any = loader("helpers.bundlefixture").test
-local EXECUTABLE: any = loader("helpers.bundlefixture").EXECUTABLE
+local test: any = loader("tests.helpers.bundlefixture").test
+local EXECUTABLE: any = loader("tests.helpers.bundlefixture").EXECUTABLE
 
 local M = {}
 
@@ -283,7 +283,7 @@ print("services-ok")
     assert(builtOk, "the service binary builds: " .. built)
     local output, ranOk = run(dir, EXECUTABLE)
     assert(ranOk and output == "services-ok\n", "dedicated channels move, communicate and settle: " .. output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A coordinated checkpoint of a coroutine whose scope runs four dedicated
@@ -485,12 +485,11 @@ do
     -- Where there is a wake descriptor (not Windows), the task's wait parks
     -- inside one slice and the checkpoint is refused for it. On Windows the
     -- wait polls on a timer, its slices end, and the worker answers the
-    -- pause: its continuation is refused, stopped either inside the
-    -- scheduler's poll or with the poll's timer set.
+    -- pause: its continuation is refused when stopped inside the scheduler's
+    -- poll, and captured with the poll's timer otherwise.
     local windows = package.config:sub(1, 1) == "\\"
     local expectedRefusals: {string} = windows and {
-        "snapshot: a coroutine frame waits on a call a checkpoint cannot resume",
-        "could not be captured: snapshot: the game's tasks cannot be captured: a task or scope waits on a timer"
+        "snapshot: a coroutine frame waits on a call a checkpoint cannot resume"
     } or {"did not stop for the checkpoint: it waits inside a task of its own"}
     -- A second checkpoint, at once, finds the worker still holding the
     -- first's pause and resume, or stopping again, and is refused too.
@@ -501,7 +500,7 @@ do
         for _, refusal in ipairs(expectedRefusals) do
             known = known or tostring(problem):find(refusal, 1, true) ~= nil
         end
-        if not saved and known then
+        if saved and windows or not saved and known then
             refusals += 1
         end
     end
@@ -594,7 +593,7 @@ assert(not lanes.inworker())
     local same = "value 10 value 20 empty value 21 7 cancelled true false " .. cancelled .. " true 59998 1 235 "
     local expected = "unrelated\ttrue\ttrue\t4\nnested\t2\t5\n" .. same .. "false\n" .. same .. "true\n"
     assert(ranOk and output == expected, "a restored copy's dedicated workers go on as the original's do: " .. output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

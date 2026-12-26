@@ -7,13 +7,13 @@ local lists = require("nupp.compiler.diagnostics")
 local testAssert: any = loader("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local anchors: any = loader("nupp.compiler.syntax.anchors")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local diagnostic: any = loader("nupp.compiler.diagnostic")
 local diagnostics: any = loader("nupp.compiler.diagnostics")
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 
-local env = envMod.new(loader("helpers.paths").tests .. "/..")
+local env = envMod.new(loader("tests.helpers.paths").tests .. "/..")
 
 local M = {}
 

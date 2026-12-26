@@ -167,9 +167,6 @@ local RESOURCES = {
     {source = "vm/prelude/libraries.nupp", output = "nupp/compiler/prelude/libraries.nupp"},
     {source = "vm/prelude/namespaces.nupp", output = "nupp/compiler/prelude/namespaces.nupp"},
     {source = "src/nupp/runtime/vm/atomic.nupp", output = "nupp/compiler/nupp/runtime/vm/atomic.nupp"},
-    {source = "tests/run.lua", output = "nupp/compiler/nupp/test/runner.lua"},
-    {source = "tests/cache.lua", output = "nupp/compiler/nupp/test/cache.lua"},
-    {source = "tests/deal.lua", output = "nupp/compiler/nupp/test/deal.lua"},
     -- The tools' own files, carried beside the compiler's so that
     -- `nupp.compiler.bundled` is the one place anything carried is read from.
     {source = "src/nupp/tools/doc/theme.css", output = "nupp/compiler/doc/theme.css"},
@@ -713,8 +710,6 @@ end
 -- no exclusions, so the trees beside the core are named one by one;
 -- bootstraptest holds the list to src.
 local TEST_RUNNER_SOURCES = {
-    "tests/tools/test/runner/main.nupp",
-    "tests/tools/test/runner/job.nupp",
     "src/*.nupp",
     "src/nupp/*.nupp",
     "src/nupp/runtime/*.nupp",
@@ -766,7 +761,7 @@ for _, tree in ipairs({
 end
 
 return {
-    include = {"src", "tests/tools/test/runner", "evals/lib"},
+    include = {"src", "evals/lib"},
 
     build = {
         outDir = "build",
@@ -774,9 +769,9 @@ return {
         targets = {
             testRunner = {
                 kind = "binary",
-                description = "Build the worker-hosted test runner",
+                description = "Build the test runner",
                 outDir = "build/test-runner",
-                entries = {"main"},
+                entries = {"nupp.tools.test.main"},
                 -- Lua suites load project modules by name after discovery, so no
                 -- static entry graph can enumerate what a selected run will need.
                 -- Carry the source set the suites test; coverage then instruments the

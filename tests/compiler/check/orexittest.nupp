@@ -5,13 +5,13 @@
 local loader: any = require
 
 local parser: any = loader("nupp.compiler.syntax.parser")
-local assertions: any = loader("helpers.assertions")
-local check: any = loader("helpers.fragment")
+local assertions: any = loader("tests.helpers.assertions")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local fmt: any = loader("nupp.tools.fmt")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local FILE = "or-exit.nupp"
 
 -- One environment for the whole suite. The eligibility rules are about result

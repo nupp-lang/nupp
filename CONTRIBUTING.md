@@ -154,7 +154,7 @@ say what a set of suites is for, and are what the workflows ask for:
 ./bin/nupp test --list-suites          # what a selection would run, running none
 ```
 
-`tests/groups.lua` defines the groups. A group member that names no suite is an
+`tests/groups.nupp` defines the groups. A group member that names no suite is an
 error rather than an empty run. It also lists the suites and cases that run on
 a particular runtime, with a reason for each. The test runner reports cases
 it could not execute on the current runtime.

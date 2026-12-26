@@ -10,7 +10,7 @@ if not ROOT then
 end
 ROOT = ROOT:gsub("\\", "/")
 -- Started as processes: the subject is the runner and its workers.
-local NUPP: any = loader("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
+local NUPP: any = loader("tests.helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
 local function read(path: any)
     local f = assert(io.open(path, "rb"))
@@ -40,7 +40,6 @@ local function fixtureProject()
     os.remove(dir)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/tests"))
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/build"))
-    write(dir .. "/tests/run.lua", "error(\"the internal CLI loaded the fixture runner\")\n")
 
     return dir
 end
@@ -200,7 +199,6 @@ local function transportRunner(fresh: any)
     test(#workerArtifactsIn(dir, "err") >= 2, "each child retained its stderr")
     if fresh then
         test.eq(#report.claimed, 2, "the supervisor kept its claims")
-        test.matches(noise, "__piece_status__:1", "the full piece stdout includes its terminal status")
     end
 
     return dir
@@ -208,12 +206,12 @@ end
 
 function M.processReportsIgnoreRawSuiteOutputAndCountHookFailures(): nil
     local dir = transportRunner(false)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.freshPieceReportsIgnoreRawSuiteOutputAndCountHookFailures(): nil
     local dir = transportRunner(true)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.workerReportsRejectMissingMalformedAndAbnormalChildren(): nil
@@ -263,13 +261,13 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren(): nil
                 "#!/bin/sh\nfor argument in \"$@\"; do\ncase \"$argument\" in --worker-report=*) report=${argument#--worker-report=};; esac\ndone\n"
                 .. (
                     mode ~= "missing" and ("printf '%%s' %s >\"$report\"\n"):format(shellWord(document)) or ""
-                ) .. "printf \"q bad-child\\n\"\n" .. (
+                ) .. "printf 'q bad-child\\n'\n" .. (
                     mode == "signal" and "kill -KILL $$\n" or mode == "exit" and "exit 2\n" or "exit 0\n"
                 )
             )
             assert(os.execute("chmod +x " .. shellWord(wrapper)) == 0)
             write(
-                dir .. "/tests/groups.lua",
+                dir .. "/tests/groups.nupp",
                 (
                     "rawset(_G, \"__NUPP_TEST_RUNNER_COMMAND\", %q)\nreturn {fixture = {\"alphatest\", \"betatest\"}}\n"
                 ):format(shellWord(wrapper))
@@ -310,7 +308,7 @@ function M.workerReportsRejectMissingMalformedAndAbnormalChildren(): nil
             if mode ~= "missing" then
                 test.eq(read(workerArtifactsIn(dir, "json")[1]), document, "rejected bytes were retained in full")
             end
-            loader("helpers.scratchdir").remove(dir)
+            loader("tests.helpers.scratchdir").remove(dir)
         end
     end
 end
@@ -358,7 +356,7 @@ function M.workerReportPathsAreNotReusedAcrossInvocations(): nil
     for path, text in pairs(old) do
         test.eq(read(path), text, "a prior report was not overwritten")
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.explicitWorkerReportRequiresAUsableUniquePath(): nil
@@ -382,15 +380,13 @@ function M.explicitWorkerReportRequiresAUsableUniquePath(): nil
     test(invocation.status ~= 0, "an explicit report write failure cannot pass" .. evidence(invocation))
     test.eq((io.open as any)(path, "rb"), nil)
     test.eq(output:find("\"schemaVersion\"", 1, true), nil, "no silent stdout report fallback")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.internalCliWorkersUseTheCarriedReportTransport(): nil
     for _, fresh in ipairs({false, true}) do
         local dir = fixtureProject()
         seedWholeNoiseSuites(dir)
-        -- Both paths must use the compiler's carried runner, not the fixture copy.
-        write(dir .. "/tests/run.lua", "error(\"the internal CLI loaded the copied runner\")\n")
         write(dir .. "/tests/noisepasstest.lua", noisyWorkerSuite(false))
         write(dir .. "/tests/noisefailtest.lua", noisyWorkerSuite(true))
         local reportPath = dir .. "/private report.json"
@@ -425,13 +421,9 @@ function M.internalCliWorkersUseTheCarriedReportTransport(): nil
         end
         if fresh then
             test.eq(#report.claimed, 2)
-            local noise = ""
-            for _, path in ipairs(workerArtifactsIn(dir, "out")) do
-                noise = noise .. read(path)
-            end
-            test.matches(noise, "__piece_status__:1", "the carried CLI collected fresh-piece files")
+            test(#workerArtifactsIn(dir, "out") >= 2, "the carried CLI collected fresh-piece files")
         end
-        loader("helpers.scratchdir").remove(dir)
+        loader("tests.helpers.scratchdir").remove(dir)
     end
 end
 

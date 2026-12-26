@@ -4,11 +4,11 @@ local test = require("assert")
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local env: any = loader("nupp.compiler.project.env")
-local providerState: any = loader("helpers.providerstate")
-local HERE: string = loader("helpers.paths").tests
+local providerState: any = loader("tests.helpers.providerstate")
+local HERE: string = loader("tests.helpers.paths").tests
 local M = {}
 
 local function verify(contract: string, provider: string): nil

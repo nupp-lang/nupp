@@ -3,8 +3,8 @@
 -- The command is the subject, so it runs through the CLI in process.
 local test = require("assert")
 local loader: any = require
-local incli: any = loader("helpers.incli")
-local scratchdir: any = loader("helpers.scratchdir")
+local incli: any = loader("tests.helpers.incli")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 local fs: any = loader("nupp.compiler.fs")
 local M = {}
 

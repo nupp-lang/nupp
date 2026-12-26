@@ -11,13 +11,13 @@
 -- of a record and owners a protected call answers are built too.
 -- The owner `assert` answers is the fixture's alone (`asserted`), since the
 -- program here has no library to bind `assert` to.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")

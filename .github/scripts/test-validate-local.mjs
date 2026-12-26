@@ -84,7 +84,6 @@ fi`);
 
 test('grouping shards shares discovery and preserves every invocation', t => {
     const {file, write, read, run} = fixture(t);
-    write('tests/deal.lua', readFileSync(join(scripts, '../../tests/deal.lua')));
     write('bin/nupp', `#!/bin/bash
 set -eu
 if [[ $1 == run ]]; then
@@ -95,7 +94,13 @@ if [[ $1 == run ]]; then
         echo "$INVALID_DEAL"
         exit 0
     fi
-    exec luajit "$@"
+    # In turn: what each shard is given is the runner's own test's business.
+    exec awk -v shard="$2" -v shards="$3" '
+        $1 == "name" {
+            into = n++ % shards + 1
+            if (shard == "all") print into, $2
+            else if (into == shard) print $2
+        }'
 fi
 case "$*" in
     *--list-cases) echo discovery >> count; printf 'one/a\\none/b\\ntwo/c\\n' ;;
@@ -166,7 +171,7 @@ test('spec edits need no platform', t => {
 
 function suiteProject(t, backend = false) {
     const f = project(t);
-    for (const path of ['scripts/test-selection.lua', 'tests/groups.lua']) {
+    for (const path of ['scripts/test-selection.lua', 'tests/groups.nupp']) {
         f.write(path, readFileSync(join(scripts, '../..', path)));
     }
     f.write('tests/a/readertest.lua', 'require("a.leaftest")');
@@ -185,7 +190,7 @@ test('a suite change selects its candidate dependents and record checks on both 
     git('checkout', '-q', '--detach', 'HEAD^');
     write('tests/a/readertest.lua', '');
     write('scripts/test-selection.lua', 'error("use the base selector")');
-    write('tests/groups.lua', 'error("use the base groups")');
+    write('tests/groups.nupp', 'error("use the base groups")');
     const p = plan(head);
     assert.equal(p.jobs['linux-x64'], false);
     for (const legs of [p.linux, p.windows]) {
@@ -284,7 +289,7 @@ function host(t) {
 
 test('suite-only validation runs the selected workers without repeating the driver tests', t => {
     const {install, write, read, file, commit, run} = host(t);
-    for (const path of ['scripts/test-selection.lua', 'tests/groups.lua']) {
+    for (const path of ['scripts/test-selection.lua', 'tests/groups.nupp']) {
         write(path, readFileSync(join(scripts, '../..', path)));
     }
     install('scripts/nupp-validation-host', 'cat >/dev/null; echo "$1" >> "$CALLS"; echo "validated $1 $3"');

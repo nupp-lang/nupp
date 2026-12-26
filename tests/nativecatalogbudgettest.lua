@@ -28,7 +28,7 @@ function M.checkedCatalogKeepsItsFiniteOwnerLimit()
         local accepted, refusal = pcall(service.buildUnits, fixtures, roots)
         assert(not accepted and tostring(refusal):find("service owner limit", 1, true), tostring(refusal))
     end)
-    require("helpers.scratchdir").remove(directory)
+    require("tests.helpers.scratchdir").remove(directory)
     if not okay then
         error(problem, 0)
     end

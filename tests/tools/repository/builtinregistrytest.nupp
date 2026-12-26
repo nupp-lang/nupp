@@ -16,8 +16,8 @@ local builtins: any = loader("nupp.compiler.project.builtins")
 local libraries: any = loader("nupp.compiler.project.libraries")
 local surface: any = loader("nupp.compiler.standardsurface")
 
-local ROOT: any = loader("helpers.paths").root
-local FIXTURES: any = loader("helpers.paths").absoluteTests .. "/tools/repository/fixtures/builtinregistry"
+local ROOT: any = loader("tests.helpers.paths").root
+local FIXTURES: any = loader("tests.helpers.paths").absoluteTests .. "/tools/repository/fixtures/builtinregistry"
 
 local M = {}
 

@@ -1,0 +1,192 @@
+--[[
+Values a restore policy covers, as the snapshot codec saves and restores them.
+
+A covered value is one record of the graph: its schema names the policy, and
+its first slot is the descriptor the policy's `capture` returned. Restoring one
+gives the descriptor to `prepare`, whose answer is the value. A value whose
+contents the program chose how to restore (`nupp.snapshot.recompute`) has the
+choice in a second slot. That one is not part of the descriptor, since a recipe
+may reach the value it fills: it is read once every value is prepared.
+
+A durable save with hooks runs them on a copy of the graph in another VM, where
+making a second file or device buffer would be wrong. A covered value crosses
+as a stand-in: a table of the same type with none of its fields, which saves as
+the descriptor taken from the live value.
+]] @!internal
+module nupp.runtime.provider.corecovered
+
+local codec = require("nupp.compiler.project.plaincodec")
+local metatable = require("nupp.internal.metatable")
+local reflection = require("nupp.runtime.provider.corereflection")
+local restorepolicies = require("nupp.runtime.restorepolicies")
+
+const SAVED = "policy:"
+const STANDIN = "policy-standin:"
+
+local type RunHook = function(string, any, any): any
+
+local type Standin = {
+    name: string,
+    descriptor: any,
+    choice: any,
+    owner: any
+}
+
+local standins = metatable.weak("k") as {[any]: Standin}
+
+-- Stand-ins made by the restore in progress, before their type is ready.
+local undressed: {any} = {}
+
+local function schemaNamed(name: string, chosen: boolean): codec.RecordSchema
+    return {
+        name = name,
+        fields = chosen and {"descriptor", "choice"} or {"descriptor"},
+        types = chosen and {"any", "any"} or {"any"},
+        structural = false
+    }
+end
+
+--- What a walk asks of every table and userdata it meets: the schema and
+--- slots of a covered one. `crossing` says the graph is a copy for the
+--- hooks' VM.
+export function capturer(run: RunHook, crossing: boolean): function(any): (codec.RecordSchema?, {any}?)
+    local plain: {[string]: codec.RecordSchema} = {}
+    local choosing: {[string]: codec.RecordSchema} = {}
+    local shapes = reflection.snapshotShapes()
+
+    -- A walk names one schema for every value of a type, so its index in the
+    -- save is found by identity.
+    local function saved(name: string, descriptor: any, choice: any): (codec.RecordSchema, {any})
+        local known = choice ~= nil and choosing or plain
+        local schema = known[name]
+        if schema == nil then
+            schema = schemaNamed(name, choice ~= nil)
+            known[name] = schema
+        end
+
+        return schema, {descriptor, choice}
+    end
+
+    return function(value: any): (codec.RecordSchema?, {any}?)
+        local subject = restorepolicies.subject(value)
+        local owner = metatable.get(subject)
+        local shape = owner ~= nil and shapes[owner] or nil
+        if shape == nil then
+            return nil, nil
+        end
+        local standin = standins[value]
+        if standin ~= nil then
+            return saved(standin.name, standin.descriptor, standin.choice)
+        end
+        local policy = shape.key ~= nil and restorepolicies.covering(shape.key) or nil
+        if policy == nil then
+            return nil, nil
+        end
+        local descriptor = run("capture", policy.capture, subject)
+        local choice = restorepolicies.choiceOf(subject)
+        if crossing then
+            return saved(STANDIN .. policy.name, {descriptor = descriptor, owner = owner}, choice)
+        end
+
+        return saved(SAVED .. policy.name, descriptor, choice)
+    end
+end
+
+--- How a saved covered value is restored, or nil when `saved` is an ordinary
+--- record. `stage` is told each value made, with the policy's `discard`.
+--- @raises string when this program has no such policy
+export function binding(
+    saved: codec.RecordSchema,
+    run: RunHook,
+    stage: (function(any, any): nil)?
+): codec.RecordBinding?
+    local crossing = saved.name:sub(1, #STANDIN) == STANDIN
+    if not crossing and saved.name:sub(1, #SAVED) ~= SAVED then
+        return nil
+    end
+    assert(
+        saved.fields[1] == "descriptor" and (#saved.fields == 1 or #saved.fields == 2 and saved.fields[2] == "choice"),
+        "snapshot: invalid covered value " .. saved.name
+    )
+
+    local function unchecked(_: any, _: boolean): nil
+    end
+
+    if crossing then
+        local name = saved.name:sub(#STANDIN + 1)
+        return {
+            check = unchecked,
+            prepare = function(crossed: any, _: string): any
+                local made: any = {}
+                standins[
+                    made
+                ] = {name = SAVED .. name, descriptor = crossed.descriptor, choice = nil, owner = crossed.owner}
+                undressed[#undressed + 1] = made
+
+                return made
+            end
+        }
+    end
+    local name = saved.name:sub(#SAVED + 1)
+    local policy = restorepolicies.named(name)
+    local prepare: any = policy.prepare
+
+    return {
+        check = unchecked,
+        prepare = function(descriptor: any, path: string): any
+            local made = run(
+                "prepare",
+                function(given: any): any
+                    return prepare(given, {mode = "resume", path = path})
+                end,
+                descriptor
+            )
+            local owner = metatable.get(restorepolicies.subject(made))
+            local shape = owner ~= nil and reflection.snapshotShapes()[owner] or nil
+            assert(
+                shape ~= nil and shape.key == policy.key,
+                "snapshot: the restore policy " .. name .. " prepared another type at " .. path
+            )
+            if stage ~= nil and policy.discard ~= nil then
+                stage(made, policy.discard)
+            end
+
+            return made
+        end
+    }
+end
+
+--- Gives each restored value the choice saved with it, and then runs the
+--- recipes in the order they were chosen, so one may read what an earlier one
+--- computed. `kept` pairs each value with its choice.
+--- @raises string when a recipe fails
+export function complete(kept: {{any}}, run: RunHook): nil
+    local recipes: {restorepolicies.Choice} = {}
+    for _, entry in ipairs(kept) do
+        local value, choice = entry[1], entry[2]
+        local standin = standins[value]
+        if standin ~= nil then
+            standin.choice = choice
+        elseif choice ~= nil then
+            restorepolicies.keepChoice(value, choice)
+            if choice.recipe ~= nil then
+                recipes[#recipes + 1] = choice
+            end
+        end
+    end
+    table.sort(recipes, function(left: restorepolicies.Choice, right: restorepolicies.Choice): boolean
+        return left.order < right.order
+    end)
+    for _, choice in ipairs(recipes) do
+        run("recompute", choice.recipe, choice.value)
+    end
+end
+
+--- Gives the stand-ins their types, once those have been copied.
+export function dressStandins(): nil
+    local waiting = undressed
+    undressed = {}
+    for _, standin in ipairs(waiting) do
+        metatable.set(standin, assert(standins[standin]).owner)
+    end
+end

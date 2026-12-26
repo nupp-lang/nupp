@@ -1,8 +1,8 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local env: any = loader("nupp.compiler.project.env").new(".")
 
 local function compile(source: any): any

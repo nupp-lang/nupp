@@ -9,7 +9,7 @@ local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
 local writer = require("nupp.compiler.vm.coreartifact")
 local localrecord = require("nupp.compiler.vm.localrecord")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local M = {}
 
 local ALPHA = [[
@@ -503,8 +503,8 @@ function M.projectPiecesTrackFactsReplacedAtTheSamePath()
     local target = require("nupp.compiler.vm.coretarget")
     local codec = require("nupp.compiler.project.nativeplaincodec")
     local fs = require("nupp.compiler.fs")
-    local withVariables = require("helpers.variables").with
-    local root = require("helpers.paths").root
+    local withVariables = require("tests.helpers.variables").with
+    local root = require("tests.helpers.paths").root
     local home = os.tmpname()
     os.remove(home)
     local file = home .. "/catalog-facts"
@@ -1284,7 +1284,7 @@ function M.aModuleReachedThroughALinkedRootIsCarriedOnce()
     local fs = require("nupp.compiler.fs")
     local files = require("io.internal.files")
     local guestbuild = require("nupp.core.guestbuild")
-    local scratch = require("helpers.scratchdir")
+    local scratch = require("tests.helpers.scratchdir")
     local dir = scratch.make()
     local okay, problem = pcall(function()
         assert(fs.mkdir(dir .. "/real/src/lib"))

@@ -1,9 +1,9 @@
 -- The partial evaluator's core form: the corpus desugared from checked syntax.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local coreform = require("nupp.compiler.pe.coreform")
 
 local PATH = paths.tests .. "/compiler/pe/corpus/scalar.nupp"

@@ -3,13 +3,13 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local test = require("assert")
 local identities: any = loader("nupp.compiler.apiidentity")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local checker: any = loader("helpers.fragment")
-local program: any = loader("program")
+local checker: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local T: any = loader("nupp.compiler.types")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local M = {}
 
 local sharedEnv: any
@@ -319,7 +319,7 @@ local function withProject(source: any, callback: any): any
     file:write(source)
     file:close()
     local ok, failure = pcall(callback, finalEnv(dir))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(failure, 0)
     end
@@ -969,7 +969,7 @@ export const identity: function(integer): integer = implementation.Identity
     for name, old in pairs(saved) do
         package.loaded[name], package.preload[name] = old.loaded, old.preload
     end
-    loader("helpers.scratchdir").remove(root)
+    loader("tests.helpers.scratchdir").remove(root)
     assert(ok, failure)
 end
 

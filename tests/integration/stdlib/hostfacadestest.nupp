@@ -3,7 +3,7 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local system = os.info()
 local random: any = loader("nupp.runtime.standardmath").value
 local uuid = os
-local providerstate: any = loader("helpers.providerstate")
+local providerstate: any = loader("tests.helpers.providerstate")
 local targetLayout: any = loader("nupp.compiler.targetlayout")
 local M = {}
 
@@ -126,7 +126,7 @@ end
 local TARGET_PROFILES: any = {{host = "native"}, {host = "browser", marker = "__nuppBrowser"},}
 
 function M.hostAndVmBindingsSelectTheTargetImplementationOnce(): nil
-    local instances = loader("helpers.providerstate")
+    local instances = loader("tests.helpers.providerstate")
     local cases: any = {
         {
             module = "nupp.time",
@@ -386,7 +386,7 @@ function M.memoizedAppPathsAreRecreated(): nil
             return true
         end,
     }
-    local files = loader("helpers.providerstate").load("files", provider)
+    local files = loader("tests.helpers.providerstate").load("files", provider)
     files.setappid("example", "application-path-test")
 
     assert(files.appdir("data") == root)
@@ -396,7 +396,7 @@ function M.memoizedAppPathsAreRecreated(): nil
 end
 
 function M.suspensionProvidersPublishCompleteTurnBudgetsOrNone(): nil
-    local load = loader("helpers.providerstate").instance(
+    local load = loader("tests.helpers.providerstate").instance(
         {["nupp.suspension"] = true, ["nupp.suspension.selected"] = true},
         {["nupp.runtime.target"] = {dialect = "luajit", host = "native"},},
         {
@@ -424,7 +424,7 @@ function M.suspensionProvidersPublishCompleteTurnBudgetsOrNone(): nil
 end
 
 function M.suspensionProvidersPublishTheirDriverSeam(): nil
-    local load = loader("helpers.providerstate").instance(
+    local load = loader("tests.helpers.providerstate").instance(
         {["nupp.suspension"] = true, ["nupp.suspension.selected"] = true},
         {["nupp.runtime.target"] = {dialect = "luajit", host = "native"},},
         {
@@ -478,7 +478,7 @@ function M.moduleStagingDistinguishesTheHostFromTheVm(): nil
 end
 
 function M.browserMemoryIsTheActiveGuestTransport(): nil
-    local instances = loader("helpers.providerstate")
+    local instances = loader("tests.helpers.providerstate")
     local name = "nupp.runtime.browser.memory"
     local guestMemory: any = {}
     local owned: any = {[name] = true}

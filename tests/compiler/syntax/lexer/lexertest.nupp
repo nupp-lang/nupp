@@ -1,5 +1,5 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local lexer: any = loader("nupp.compiler.syntax.lexer")

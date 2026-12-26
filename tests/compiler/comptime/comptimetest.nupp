@@ -10,8 +10,8 @@ local testAssert = require("assert")
 -- clock or quietly shared a table would produce a program that builds differently
 -- tomorrow.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local T: any = loader("nupp.compiler.types")
 local comptime: any = loader("nupp.compiler.comptime")
@@ -19,7 +19,7 @@ local typeblueprint: any = loader("nupp.compiler.types.typeblueprint")
 local hash: any = loader("nupp.compiler.hash")
 local stable: any = loader("nupp.compiler.stable")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- Checks. Comptime runs during checking, so a diagnostic it produced is in the list
@@ -419,7 +419,7 @@ function M.aStoredBlueprintKeepsItsReferencesAsNamesOnly(): nil
     local storable = typeblueprint.storable(envelope)
     testAssert.eq(storable.references[1].source, nil, "the stored form holds no checker type")
     assert(envelope.references[1].source == point, "the envelope itself is not changed")
-    local codec = loader("helpers.plaincodec")
+    local codec = loader("tests.helpers.plaincodec")
     local decoded = codec.decode(codec.encode(storable))
     local permitted = {["argument1:1"] = {source = point, fingerprint = fingerprint}}
     testAssert.eq(typeblueprint.validate(decoded, permitted), point, "a stored blueprint resolves its input")
@@ -1113,9 +1113,9 @@ function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
         .. "local function search(text) return find(text, pattern) end\nreturn search\n"
     )
     source:close()
-    local incli = loader("helpers.incli")
+    local incli = loader("tests.helpers.incli")
     local _, _, _, out = incli.run({"check", dir .. "/patterns.lua"}, {env = {NO_COLOR = ""}})
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     testAssert.eq(out, "", "the pattern reaches the evaluator unchanged")
 end
 

@@ -2,13 +2,13 @@
 Full whole-game captures of a 10,000-entity game, once a frame at 60 Hz.
 
 The game owns 10,000 entity records, four numeric columns of 10,000 values,
-module globals and ten suspended scripts. It holds no open file: a supervised
-game cannot capture one until files move onto restore policies
-(`snapshot-host-resources`). Each frame changes a tenth
-of the entities and advances every script, then sleeps for the rest of the
-frame. The host captures the game after each frame and reports the pause the
-game sees, p50, p99 and the maximum, and the bytes each capture holds. Building
-the world spans many step slices, so measuring waits until it is built.
+module globals, 200 suspended scripts and an open asset file of 64 KiB. Each
+frame changes a tenth of the entities, reads the file's next block and advances
+every script, then sleeps for the rest of the frame. The host captures the game
+after each frame and reports the pause the game sees, p50, p99 and the maximum,
+and the bytes each capture holds. The last capture is restored, to show that the
+file reopens. Building the world spans many step slices, so measuring waits
+until it is built.
 
 Run: bench/snapshot-baseline/run.sh
 ]]
@@ -19,11 +19,12 @@ const data = require("nupp.snapshot")
 const clock = require("nupp.vm.clock")
 
 const ENTITIES = tonumber(os.getenv("SNAPSHOT_BASELINE_ENTITIES") or "10000") as integer
--- Ten scripts, not hundreds: with more, a capture after some frames reaches the
--- runtime's stdin and is refused (see README.md).
-const SCRIPTS = tonumber(os.getenv("SNAPSHOT_BASELINE_SCRIPTS") or "10") as integer
+const SCRIPTS = tonumber(os.getenv("SNAPSHOT_BASELINE_SCRIPTS") or "200") as integer
 const FRAME_MS = 16
 const WARMUP = 30
+const ASSET = "asset.dat"
+const ASSET_BYTES = 65536
+const ASSET_BLOCK = 256
 const FRAMES = tonumber(os.getenv("SNAPSHOT_BASELINE_FRAMES") or "600") as integer
 
 local record Entity
@@ -44,6 +45,7 @@ local record World
     speeds: {number}
     masses: {number}
     scripts: {thread}
+    asset: any
     tick: integer
 end
 
@@ -78,7 +80,18 @@ local function script(index: integer): thread
 end
 
 local function build(): World
-    local world = World(entities = {}, xs = {}, ys = {}, speeds = {}, masses = {}, scripts = {}, tick = 0)
+    -- The world keeps the file, so no scope closes it.
+    local open: any = io.open
+    local world = World(
+        entities = {},
+        xs = {},
+        ys = {},
+        speeds = {},
+        masses = {},
+        scripts = {},
+        asset = assert(open(ASSET, "rb")),
+        tick = 0
+    )
     for id = 1, ENTITIES do
         world.entities[id] = entity(id)
         world.xs[id] = id * 1.0
@@ -105,6 +118,9 @@ local function frame(world: World): nil
         moved.y = moved.y + moved.vy
         world.xs[id] = moved.x
         world.ys[id] = moved.y
+    end
+    if world.asset:read(ASSET_BLOCK) == nil then
+        world.asset:seek("set", 0)
     end
     for _, thread in ipairs(world.scripts) do
         assert(coroutine.resume(thread))
@@ -163,7 +179,14 @@ local function report(label: string, units: string, values: {number}): nil
     )
 end
 
+local function writeAsset(): nil
+    local file = assert(io.open(ASSET, "wb"))
+    file:write(("asset"):rep(ASSET_BYTES // 5 + 1):sub(1, ASSET_BYTES))
+    file:close()
+end
+
 do
+    writeAsset()
     local running = vm.spawn(game)
     local generation = running:generation()
     local now: number = 0
@@ -181,6 +204,7 @@ do
     end
     local pauses: {number} = {}
     local sizes: {number} = {}
+    local last = ""
     for index = 1, WARMUP + FRAMES do
         now = now + FRAME_MS
         awaitFrame(running, generation, now)
@@ -192,11 +216,15 @@ do
             error(("frame %d: %s"):format(index, tostring(checkpoint)))
         end
         local elapsed = os.monotonic() - started
+        last = checkpoint
         if index > WARMUP then
             pauses[#pauses + 1] = elapsed
             sizes[#sizes + 1] = #checkpoint / 1024.0
         end
     end
+    local candidate = running:prepareRestore(last)
+    local current, _ = running:replace(candidate)
+    awaitFrame(running, current, now)
     print(("full capture, %d entities, %d scripts, %d Hz"):format(ENTITIES, SCRIPTS, 1000 // FRAME_MS))
     report("pause", "ms", pauses)
     report("size", "KiB", sizes)

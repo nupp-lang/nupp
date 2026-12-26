@@ -172,7 +172,7 @@ local function ordinaryInput(source, name, env)
 end
 
 local function ordinaryCatalog(source, name)
-    return require("helpers.recordfactory").describe({ordinaryInput(source, name)}, name)
+    return require("tests.helpers.recordfactory").describe({ordinaryInput(source, name)}, name)
 end
 
 function suite.ordinaryCatalogVerifiesItsExactFactoryLoader()
@@ -317,7 +317,7 @@ end
         "recordcallablealias",
         env
     )
-    local p = require("helpers.recordfactory").describe({dependency, consumer}, consumer.name)
+    local p = require("tests.helpers.recordfactory").describe({dependency, consumer}, consumer.name)
     local program = require("nupp.compiler.vm.programgraph")
     assert(program.verify(p))
     local plan

@@ -1,5 +1,5 @@
 local loader: any = require
-local state: any = loader("helpers.providerstate")
+local state: any = loader("tests.helpers.providerstate")
 local io2: any = loader("io")
 local M = {}
 

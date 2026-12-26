@@ -1,0 +1,29 @@
+--[[
+Deals suites or cases into shards by the time each last took.
+
+    nupp run .github/scripts/deal-suites.nupp SHARD SHARDS UNIT < LINES
+
+Each line is `time NAME MS` or `name NAME`. The names shard SHARD holds go to
+standard output, or with "all" for SHARD, every name behind its shard's number.
+]]
+
+-- The runner's own deal, which only the compiler's modules may import by name.
+local loader: any = require
+local deal: any = loader("nupp.tools.test.deal")
+
+local arguments = io.cli.args
+local shards = math.tointeger(tonumber(arguments[2] or ""))
+local shard: any = arguments[1] == "all" and "all" or math.tointeger(tonumber(arguments[1] or ""))
+if shards == nil or shards < 1 or shard == nil or shard ~= "all" and (shard < 1 or shard > shards) then
+    io.stderr:write("usage: nupp run .github/scripts/deal-suites.nupp SHARD SHARDS UNIT < LINES\n")
+    os.exit(2)
+end
+local lines: {string} = {}
+for line in io.stdin:lines() do
+    lines[#lines + 1] = line as string
+end
+local mine, summary = deal.shard(lines, shard, shards, arguments[3] or "suite")
+for _, name in ipairs(mine) do
+    io.stdout:write(name, "\n")
+end
+io.stderr:write(summary, "\n")

@@ -7,17 +7,17 @@ local testAssert = require("assert")
 -- decline a call, which is then made at run time, but it never answers
 -- another value, and never answers for a call that raises.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local environment: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local coreform: any = loader("nupp.compiler.pe.coreform")
 local comptime: any = loader("nupp.compiler.comptime")
 local execute: any = loader("nupp.compiler.comptime.execute")
 local fold: any = loader("nupp.compiler.comptime.fold")
 local policy: any = loader("nupp.compiler.pe.policy")
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 
-local env = environment.new(loader("helpers.paths").root)
+local env = environment.new(loader("tests.helpers.paths").root)
 
 local M = {}
 

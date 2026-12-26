@@ -5,7 +5,7 @@ local doc: any = loader("nupp.tools.doc")
 local highlight: any = loader("nupp.tools.doc.internal.highlight")
 local urls: any = loader("nupp.tools.doc.urls")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local NUPP = os.getenv("NUPP_TEST_BIN") or HERE .. "/../bin/nupp"
 
 local function readFile(path: any): any
@@ -32,7 +32,7 @@ local function tempProject(files: any): any
     return dir
 end
 
-local incli: any = loader("helpers.incli")
+local incli: any = loader("tests.helpers.incli")
 
 -- `nupp LINE` from `dir`, in this process: both streams, and with `status` the
 -- exit status appended as `rc=N`, as `2>&1; echo rc=$?` did.
@@ -157,7 +157,7 @@ local function hidden(): nil end
     assert(api:find("Public array factories.", 1, true), api)
     assert(not api:find("id=\"engine.internal", 1, true), api)
     assert(not api:find("id=\"table.Array.hidden", 1, true), api)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.moduleDocumentationDoesNotConsumeFollowingComments(): nil
@@ -716,7 +716,7 @@ end
     assert(detail.members[1].path == "package.Resource.Status.Detail.code", detail.members[1].path)
     assert(items["package.Resource"].doc.text == "The public resource.")
     assert(items["package.Message"].kind == "interface" and items["package.Message"].members[1].name == "text")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.moduleGroupsAndMemberSummariesKeepDistinctAnchors(): nil
@@ -1475,7 +1475,7 @@ export function first(value: other.Widget): Imported end
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     local page = readFile(dir .. "/site/modules/use/index.html")
     local markdown = readFile(dir .. "/site/modules/use/llms.txt")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(markdown:find("[`other.Widget`](../../modules/models/index.html#models.Widget)", 1, true), markdown)
     assert(markdown:find("[`Imported`](../../modules/models/index.html#models.Widget)", 1, true), markdown)
     local _, count = page:gsub("href=\"../../modules/models/index.html#models.Widget\"", "")
@@ -1913,7 +1913,7 @@ end
         ),
         html
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A module's functions are the ones called through the module. A method belongs to
@@ -2546,7 +2546,7 @@ end
     local facade = readFile(dir .. "/site/modules/facade/index.html")
     local make = assert(facade:match("<section class=\"nuppdoc%-api%-item\" id=\"facade%.make\">(.-)</section>"))
     assert(make:find("Read-only binding", 1, true), "the public const alias lost its restriction")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.standardTypesPageCombinesBuildersAndRuntimeExports(): nil
@@ -2569,7 +2569,7 @@ function M.standardTypesPageCombinesBuildersAndRuntimeExports(): nil
         assert(api:find("<a id=\"" .. name .. "\"></a>", 1, true), name .. " is absent from the generated reference")
     end
     assert(not api:find("id=\"types.__", 1, true), "private compiler members leaked into the reference")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Every item of a public module, with each of its arguments and results, says what
@@ -3112,7 +3112,7 @@ function M.hostExtensionPagesKeepTheirContractsAndClockLinks(): nil
     assert(guide:find("modules/os/index.html#os.monotonic", 1, true), "the clock links to its public declaration")
     local osPage = readFile(dir .. "/site/modules/os/index.html")
     assert(osPage:find("id=\"os.monotonic\"", 1, true), "the public clock anchor is missing")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.mathDocumentsRandomWithoutItsBackingTable(): nil
@@ -3399,7 +3399,7 @@ function M.hidesPrivateModulesUnlessExplicitlyIncluded(): nil
     for _, name in ipairs(private) do
         assert(complete:find("# `" .. name .. "`", 1, true), name .. "\n" .. complete)
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.markdownMatchesTheNuppdocShape(): nil
@@ -3611,7 +3611,7 @@ function M.documentsTheProjectSourcesRatherThanTheWholeTree(): nil
     assert(api:find("# `math`", 1, true), api)
     assert(not api:find("copied", 1, true), "documented a hidden directory")
     assert(not api:find("extra", 1, true), "documented outside the include list")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- `scope:spawn(arguments..., f)` is what a caller writes, and the compiler rotates it
@@ -3711,7 +3711,7 @@ function M.coroutineWorkerDocsRetainScopesAndTaskResultPacks(): nil
     assert(not scope.work.type:find("nupp.", 1, true), "public work signatures must use their exported type names")
     assert(not modules["coroutine.workers"], "the retired worker module is absent")
     assert(not modules["nupp.tasks"] and not modules["nupp.workers.contracts"], "implementation modules stay private")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.reloadDocsDescribeThePublicWatchBoundary(): nil
@@ -3794,7 +3794,7 @@ function M.theKindIsAnOptionAndEveryArgumentIsAPath(): nil
     assert(not io.open(dir .. "/other.json", "rb"), "and no document was written")
     local alias = status("--kind md -o api.md")
     assert(alias:find("rc=2", 1, true), "md is not a kind: " .. alias)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A manifest that is there and does not load is an error, as it is for every other
@@ -3808,7 +3808,7 @@ function M.aManifestThatDoesNotLoadStopsTheRun(): nil
         assert(output:find("nupp.lua", 1, true), output)
         assert(not output:find("nupp: nupp:", 1, true), output)
         assert(not io.open(dir .. "/api.md", "rb"), "a broken manifest still wrote documentation")
-        loader("helpers.scratchdir").remove(dir)
+        loader("tests.helpers.scratchdir").remove(dir)
     end
 end
 
@@ -3833,7 +3833,7 @@ function M.includePrivateCoversUnexportedDeclarationsAndInternalModules(): nil
     local completeText = readFile(dir .. "/complete.md")
     assert(completeText:find("unexported", 1, true), complete .. completeText)
     assert(completeText:find("internal.secret", 1, true), completeText)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules(): nil
@@ -3867,7 +3867,7 @@ function M.hoistsQualifiedTypesOutOfHiddenDeclarationModules(): nil
         not io.open(dir .. "/site/modules/nupp/compiler/prelude/index.html", "rb"),
         "the hidden declaration module was documented"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aNamingConventionIsNotAConstructor(): nil
@@ -3896,7 +3896,7 @@ function M.aNamingConventionIsNotAConstructor(): nil
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     local page = readFile(dir .. "/site/modules/engine/index.html")
     local markdown = readFile(dir .. "/site/modules/engine.md")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 
     assert(not page:find("Constructors", 1, true), page)
     assert(not markdown:find("Constructors", 1, true), markdown)
@@ -3945,7 +3945,7 @@ function M.markdownLinksNestedModulesAndReferences(): nil
     assert(api:find("[`audio`](#engine.audio)", 1, true), api)
     assert(api:find("[`engine.audio`](#engine.audio), and a run holds one", 1, true), api)
     assert(api:find("[`engine.Engine`](#engine.Engine)", 1, true), api)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule(): nil
@@ -3993,7 +3993,7 @@ function M.namespaceBackedDeclarationsBelongOnlyToTheirSubmodule(): nil
     assert(nested:find("### `Mode` _type_", 1, true), nested)
     assert(nested:find("### `Widget` _record_", 1, true), nested)
     assert(nested:find("### `create` _function_", 1, true), nested)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aNamespaceAndTheModuleImplementingItShareOnePage(): nil
@@ -4047,7 +4047,7 @@ function M.aNamespaceAndTheModuleImplementingItShareOnePage(): nil
     local api = readFile(dir .. "/api.md")
     local _, sections = api:gsub("<a id=\"types%.derive\"></a>", "")
     assert(sections == 1, api)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.docsBuildTargetWritesSiteAndMarkdown(): nil
@@ -4077,7 +4077,7 @@ function M.docsBuildTargetWritesSiteAndMarkdown(): nil
     assert(html:find("nuppdoc-token-keyword", 1, true), "NUPP syntax highlighting missing")
     assert(readFile(dir .. "/site/api.md"):find("# `math`", 1, true))
     assert(readFile(dir .. "/site/assets/style.css"):find("%-%-nuppdoc%-dark%-accent"), "Nuppdoc theme tokens missing")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.jsonDocumentationExposesTheParseOnlyModel(): nil
@@ -4089,7 +4089,7 @@ function M.jsonDocumentationExposesTheParseOnlyModel(): nil
     assert(model.modules[1].name == "math", "module name missing from JSON model")
     assert(model.modules[1].items[1].name == "add", "declaration missing from JSON model")
     assert(model.modules[1].items[1].params[1].name == "left", "parameter missing from JSON model")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A manifest's outDir says where its own format goes. Asking for another format
@@ -4103,7 +4103,7 @@ function M.anotherFormatDoesNotWriteOverTheConfiguredSite(): nil
     assert(doc.build(dir, {include = {"src"}}, settings, {format = "json"}) == 0)
     assert(readFile(dir .. "/build/docs.json"), "json did not go to its own default")
     assert(readFile(dir .. "/site/index.html"), "json replaced the configured site")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 local ALIASED_PHASES = table.concat(
@@ -4139,7 +4139,7 @@ local function aliasModel(files: any): any
     local dir = tempProject(files)
     assert(doc.build(dir, {include = {"src"}}, {sources = {"src"}}, {format = "json", output = "api.json"}) == 0)
     local model = json.decode(readFile(dir .. "/api.json"))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     local byName = {}
     for _, module in ipairs(model.modules) do
         byName[module.name] = module
@@ -4423,7 +4423,7 @@ function M.aPageDirectoryPublishesEveryDocumentAndGeneratesItsIndex(): nil
         "a link between two documents was not rewritten to its route"
     )
     assert(not first:find("title: Proposal process", 1, true), "the frontmatter block was rendered as prose")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A tree of pages, published by being written rather than by being listed. The
@@ -4488,7 +4488,7 @@ function M.aPageTreePublishesEveryFileAtTheRouteItSitsAt(): nil
         tour:find("Next", 1, true) and tour:find("Build system", 1, true),
         "the page order follows `order` rather than the directory listing"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A collection is a tree the manifest already publishes another way, and a sweep
@@ -4517,7 +4517,7 @@ function M.aPageTreeLeavesACollectionToItsOwnEntry(): nil
         not io.open(dir .. "/site/adrs/0001-process/index.html", "rb"),
         "the sweep published a collection document a second time"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A directory names a sidebar section and a page inside it is a link in that
@@ -4568,7 +4568,7 @@ function M.aPageTreeSectionsDirectoriesRatherThanPages(): nil
         select(2, nested:gsub(">Integrations</a>", "")) == 1,
         "the section index was repeated as an entry inside it: " .. sidebar
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.siteBuildRemovesFilesItNoLongerProduces(): nil
@@ -4593,7 +4593,7 @@ function M.siteBuildRemovesFilesItNoLongerProduces(): nil
         "the new site lost a current output"
     )
     currentOutput:close()
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The record of the last build's files is read back from the output directory, which
@@ -4629,7 +4629,7 @@ function M.siteRemovalStaysInsideItsOutputDirectory(): nil
         assert(handle, "a recorded path outside the site removed " .. name)
         handle:close()
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.siteMatchesTheNuppdocPageModel(): nil
@@ -5218,7 +5218,7 @@ function M.siteMatchesTheNuppdocPageModel(): nil
         legacy:close()
     end
     assert(not legacy, "a module was given a redirect stub")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A generated page heads each declaration with its name and then the one word that
@@ -5710,7 +5710,7 @@ end
 function M.generatedDeriveExampleUsesThePublicProvider(): nil
     local annotationapi = loader("nupp.tools.doc.annotationapi")
     local parser = loader("nupp.compiler.syntax.parser")
-    local check = loader("helpers.fragment")
+    local check = loader("tests.helpers.fragment")
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
     local example: any
     for _, item in ipairs(annotationapi.items()) do
@@ -6019,7 +6019,7 @@ function M.tableBuiltinsUseFunctionCategoriesAndLuaBadges(): nil
     assert(rendered:find("id=\"table.insert\"", 1, true) and rendered:find("id=\"table.move\"", 1, true))
     assert(rendered:find("id=\"table.Set\"", 1, true))
     assert(not rendered:find(">Values</h3>", 1, true), "the rendered table page has a bogus Values category")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Public descriptor types belong to their library pages.
@@ -6137,8 +6137,8 @@ function M.stdlibIndexIsWrittenWhereTheManifestAsked(): nil
     local dir2 = tempProject({["src/math.nupp"] = SOURCE})
     assert(doc.build(dir2, config, {sources = {"src"}}, {format = "site", output = "site"}) == 0)
     assert(not io.open(dir2 .. "/site/reference/luajit/index.html", "rb"), "a manifest that asked for no page got one")
-    loader("helpers.scratchdir").remove(dir)
-    loader("helpers.scratchdir").remove(dir2)
+    loader("tests.helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir2)
 end
 
 -- A declaration file whose bindings are globals documents each shape-typed one as the
@@ -6382,7 +6382,7 @@ function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch(): nil
     local guide = readFile(dir .. "/site/guide/index.html")
     local guideSidebar = assert(guide:match("<aside class=\"nuppdoc%-sidebar\".-</aside>"))
     assert(not guideSidebar:find("<details open", 1, true), "unrelated API or page branch starts open")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.builtinDeclarationsShareEveryModuleOutputWithOwnedMembers(): nil
@@ -6576,7 +6576,7 @@ return zone
 
     assert(modules.ffi and not modules["string.buffer"] and not modules.jit and not modules["jit.vmdef"])
     assert(not modules.re and not modules.lpeg and not modules.number)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A route a page used to answer at keeps answering, by way of a stub that names
@@ -6636,7 +6636,7 @@ function M.aMovedPageLeavesAStubWhereItUsedToAnswer(): nil
     -- and the pages themselves still answer where they say they do
     assert(readFile(dir .. "/site/guide/index.html"):find("Setup instructions", 1, true))
     assert(readFile(dir .. "/site/modules/math/index.html"):find("Prose above the generated API", 1, true))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.publicAliasesProjectPrivateDeclarations(): nil
@@ -6668,7 +6668,7 @@ end
     assert(not text:find("private token", 1, true), "a projected alias must preserve member privacy")
     assert(not text:find("# `package.internal.model`", 1, true), "the declaration file remains private")
     assert(not text:find("implementation.Message", 1, true), "the public declaration must not expose the import alias")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A projected declaration is published under the alias's name, so its signature has
@@ -6741,7 +6741,7 @@ return declared
         "a qualified mention of the projected declaration kept the implementation name"
     )
     assert(not text:find("record declared.Range", 1, true), "the projected declaration exposes the implementation name")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.plainContractsUsePublicNamesForImportedTypes(): nil
@@ -6885,7 +6885,7 @@ end
     assert(submitted.signature == "@comptime function submitted<F>(value: F): typepack", submitted.signature)
     assert(submitted.comptimeKind == "function", "projection lost the compile-time phase")
     assert(submitted.annotations[1] == "@comptime", "projection lost the annotation")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.indexedProviderAliasesKeepTheirDeclaredFunctionContracts(): nil
@@ -6969,7 +6969,7 @@ end
     local unknown = assert(items["api.unknown"])
     assert(unknown.kind == "variable", "an unresolved contract field acquired a callable signature")
     assert(unknown.signature == "const unknown: contract.Provider.[\"missing\"]", unknown.signature)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.gpuPublicPageExpandsItsExplicitAliases(): nil
@@ -7042,7 +7042,7 @@ function M.gpuPublicPageExpandsItsExplicitAliases(): nil
     for _, module in ipairs(model.modules) do
         assert(module.name ~= "nupp.gpu.contracts", "private GPU contracts must not be a public module")
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.bytesAndIoPagesKeepStorageAndScalarContracts(): nil
@@ -7090,7 +7090,7 @@ function M.bytesAndIoPagesKeepStorageAndScalarContracts(): nil
     }) do
         assert(not text:find(hidden, 1, true), "I/O documentation exposes " .. hidden)
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.coroutinePageDocumentsComputedPacksAndWorkerExamples(): nil
@@ -7120,7 +7120,7 @@ function M.coroutinePageDocumentsComputedPacksAndWorkerExamples(): nil
             assert(section:find("module example." .. example, 1, true), "missing " .. method .. " example: " .. example)
         end
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.nestedAliasesShowTheirPublicContracts(): nil
@@ -7230,7 +7230,7 @@ export type Process = implementation.Process
     local markdown = readFile(dir .. "/api.md")
     assert(not markdown:find("shared.Options", 1, true), markdown)
     assert(not markdown:find("shared.Exit", 1, true), markdown)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Every module the site publishes says something. A page with neither a blurb nor a
@@ -7253,7 +7253,7 @@ function M.everyPublishedModuleSaysWhatItIs(): nil
 
     local inventory = readFile(root .. "/specs/design/standard-library/nupp-library-inventory.md")
     local builtin = assert(loader("nupp.tools.doc.stdlib").page({path = "reference/lua"}))
-    loader("helpers.libraryinventory")(inventory, model.modules, builtin)
+    loader("tests.helpers.libraryinventory")(inventory, model.modules, builtin)
 
     local empty = {}
     assert(
@@ -7518,7 +7518,7 @@ end
     assert(text:find("require(\"package\").Options(", 1, true), text)
     assert(text:find("name = name", 1, true), text)
     assert(not text:find("internal.model", 1, true), text)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.wrapsLongConstructorAndFunctionSignatures(): nil

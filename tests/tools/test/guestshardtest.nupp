@@ -1,5 +1,6 @@
+local loader: any = require
 local planner = dofile("tests/core/guests/shardplan.lua")
-local deal = dofile("tests/deal.lua")
+local deal = loader("nupp.tools.test.deal")
 
 local function names(count: any): any
     local result = {}

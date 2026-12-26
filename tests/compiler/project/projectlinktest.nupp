@@ -1,13 +1,13 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local fmt: any = loader("nupp.tools.fmt")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local currentDir = assert((assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/")))
 local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. HERE .. "/..")
 
@@ -16,7 +16,7 @@ local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. 
 local function nuppExecute(command: any): any
     local dir, argv, out, err = command:match("^cd '([^']+)' && '[^']+/bin/nupp' (.-) > '?([^' ]+)'? 2> '([^']+)'$")
     assert(dir, "not a nupp command line: " .. command)
-    local incli = loader("helpers.incli")
+    local incli = loader("tests.helpers.incli")
     local status, stdout, stderr = incli.run(incli.words(argv), {cwd = dir, descriptors = true})
     if out ~= "/dev/null" then
         local file = assert(io.open(out, "wb"))
@@ -59,7 +59,7 @@ local function withProject(files: any, callback: any): any
         writeFile(dir .. "/" .. path, text)
     end
     local ok, result = pcall(callback, dir)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(result, 0)
     end
@@ -80,7 +80,7 @@ local function withWorkerProject(files: any, callback: any): ...any
         os.remove(workerRoot)
         assert(loader("nupp.compiler.fs").mkdir(workerRoot))
     else
-        loader("helpers.scratchdir").remove(workerRoot .. "/src")
+        loader("tests.helpers.scratchdir").remove(workerRoot .. "/src")
     end
     for path, text in pairs(files) do
         writeFile(workerRoot .. "/" .. path, text)

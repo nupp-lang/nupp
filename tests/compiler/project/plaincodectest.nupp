@@ -200,7 +200,7 @@ function M.aFailedCacheWriteIsReportedAndRetried(): nil
         test.eq(#messages, 1)
     end)
     stdio.stderr = stderr
-    loader("helpers.scratchdir").remove(parent)
+    loader("tests.helpers.scratchdir").remove(parent)
     assert(ok, problem)
 end
 

@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.formatcli")
+local fixture: any = loader("tests.helpers.formatcli")
 local tempProject: any = fixture.tempProject
 local readFile: any = fixture.readFile
 local run: any = fixture.run
@@ -56,7 +56,7 @@ function M.theProjectAnswerIsTheSameWarmAsCold(): nil
         "a damaged store gives the same answer: " .. lines(corrupt)
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- `--write` cannot act on a stored "not formatted": it needs the formatted
@@ -71,7 +71,7 @@ function M.writeStillRewritesAFileAlreadyKnownToBeUnformatted(): nil
         readFile(dir .. "/src/messy.nupp") == FORMATTED,
         "and the file is actually rewritten, not merely known to be wrong"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Formatting lays a file out and checks nothing, so it leaves a module path as
@@ -91,7 +91,7 @@ function M.leavesModulePathsToTheChecker(): nil
     local checked, valid = run(dir, "check src/app.nupp")
     assert(valid, checked)
     assert(checked:find("NUPP2520 inline-module-path", 1, true), checked)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A verdict is a function of the file's bytes, so a module appearing elsewhere in
@@ -109,7 +109,7 @@ function M.verdictsSurviveAProjectAddingAModule(): nil
     module:close()
     local after, stillFormatted = run(dir, "fmt --check src/app.nupp")
     assert(stillFormatted and after == "", after)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

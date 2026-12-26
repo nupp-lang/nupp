@@ -6,11 +6,11 @@ local testAssert = require("assert")
 -- scalars, pointers and fixed arrays that lay out identically on every 64-bit
 -- target Nupp builds for, so the numbers written here hold on each of them.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- Each program is its own module, so the structs two programs declare under one

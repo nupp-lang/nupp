@@ -3,8 +3,8 @@ local sharedcache = require("nupp.core.sharedcache")
 local selectioncache = require("nupp.core.selectioncache")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local fs = require("nupp.compiler.fs")
-local paths = require("helpers.paths")
-local withVariables = require("helpers.variables").with
+local paths = require("tests.helpers.paths")
+local withVariables = require("tests.helpers.variables").with
 local M = {}
 
 -- Windows names its sources by asking git directly, so that answer has to be

@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.derive")
+local fixture: any = loader("tests.helpers.derive")
 local testAssert: any = fixture.testAssert
 local parser: any = fixture.parser
 local HERE: any = fixture.HERE

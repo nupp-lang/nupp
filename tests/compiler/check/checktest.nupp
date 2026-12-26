@@ -1,9 +1,9 @@
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
-local assertions: any = loader("helpers.assertions")
+local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local T: any = loader("nupp.compiler.types")
 local relations: any = loader("nupp.compiler.types.relations")
 
@@ -671,7 +671,7 @@ function M.mutableArraysPreserveTheirElementType(): nil
     local decl = "local ints: {integer} = {1, 2}\n"
     testAssert.eq(diagsOf(decl .. "local nums: {number} = ints\nnums[1] = 1.5"), "NUPP2001:2")
     testAssert.eq(diagsOf(decl .. "local function fill(xs: {number}): nil xs[1] = 1.5 end\nfill(ints)"), "NUPP2006:3")
-    local here = loader("helpers.paths").tests
+    local here = loader("tests.helpers.paths").tests
     local env = loader("nupp.compiler.project.env").new(here .. "/..")
     testAssert.eq(checkedDiags(decl .. "table.insert(ints, 1.5)", env), "NUPP2125:2")
     testAssert.eq(checkedDiags(decl .. "table.insert(ints, 1, 1.5)", env), "NUPP2125:2")
@@ -702,7 +702,7 @@ function M.mutableArraysPreserveTheirElementType(): nil
 end
 
 function M.tableMovePreservesElementAndDestinationMutabilityContracts(): nil
-    local here = loader("helpers.paths").tests
+    local here = loader("tests.helpers.paths").tests
     local env = loader("nupp.compiler.project.env").new(here .. "/..")
     local source = [[
 local source: {integer} = {1, 2, 3}
@@ -933,7 +933,7 @@ end
 function M.assertRemovesFalseFromItsResult(): nil
     -- the prelude's assert, which is the one that narrows
     local envMod = loader("nupp.compiler.project.env")
-    local here = loader("helpers.paths").tests
+    local here = loader("tests.helpers.paths").tests
     local result = parser.parse(
         table.concat({"local impossible: never = assert(false)", "return impossible",}, "\n"),
         "test.nupp"
@@ -2169,7 +2169,7 @@ end
 -- way it takes `any`: the binders a `table` argument meets read as `any` rather
 -- than reporting NUPP2148 for parameters nothing bound.
 function M.tableArgumentIsGradualEvidence(): nil
-    local here = loader("helpers.paths").tests
+    local here = loader("tests.helpers.paths").tests
     local env = loader("nupp.compiler.project.env").new(here .. "/..")
 
     local function strictDiags(source: any): ...any
@@ -2272,7 +2272,7 @@ end
 -- resolve through it, and a scalar intrinsic read through it keeps the identity
 -- the full spelling has, which is what native lowering admits.
 function M.aNamespaceAliasKeepsTypesAndIntrinsics(): nil
-    local here = loader("helpers.paths").tests
+    local here = loader("tests.helpers.paths").tests
     local env = loader("nupp.compiler.project.env").new(here .. "/..")
     local spanSource = table.concat(
         {

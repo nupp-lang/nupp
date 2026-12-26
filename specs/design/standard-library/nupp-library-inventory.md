@@ -87,7 +87,7 @@ Generate the public modules with the same source list as the site.
 ./bin/nupp test --case=doctest/everyPublishedModuleSaysWhatItIs
 ```
 
-The [inventory check](../../../tests/helpers/libraryinventory.lua) walks
+The [inventory check](../../../tests/helpers/libraryinventory.nupp) walks
 each module's items and members, then adds the globals and ambient types
 from the built-in index. Every retained path must appear in the right
 column, including callable aliases. Every published path needs a decision.
@@ -304,13 +304,14 @@ the methods on its exported types.
 | `bytes.Mac` | Keep | `algorithm`, `close`, `digest`, `digestsize`, `hexdigest`, `scalar` |  |
 | `bytes.MacFormat` | Keep | `compute`, `computehex`, `create` | `digestsize`, `name` |
 | `bytes.SharedBytes` | Keep | `copy`, `len`, `readfile`, `slice`, `tostring`, `view`, `viewas` |  |
-| `bytes.span` | Keep | `destroywritespan`, `fromcarray`, `fromfixedcarray`, `fromstring`, `range`, `writecarray`, `writefixedcarray` | `ByteWriteSpan`, `FixedSpan`, `FixedWritable`, `FixedWriteSpan`, `Range`, `Span`, `Writable`, `WriteSpan`, `WriteSplit`, `WriteToken` |
-| `bytes.span.ByteWriteSpan` | Keep | `__index`, `__len`, `__newindex`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
+| `bytes.span` | Keep | `destroywritespan`, `fromcarray`, `fromfixedcarray`, `fromstring`, `range`, `writecarray`, `writefixedcarray` | `ByteWriteSpan`, `ChunkSize`, `FixedSpan`, `FixedWritable`, `FixedWriteSpan`, `Range`, `Span`, `Writable`, `WriteChunks`, `WriteSpan`, `WriteSplit`, `WriteToken` |
+| `bytes.span.ByteWriteSpan` | Keep | `__index`, `__len`, `__newindex`, `chunks`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
 | `bytes.span.FixedSpan` | Keep | `__len` |  |
 | `bytes.span.FixedWriteSpan` | Keep | `__len`, `shared` |  |
 | `bytes.span.Range` | Keep |  | `first`, `last` |
 | `bytes.span.Span` | Keep | `__index`, `__len`, `ref`, `slice` | `storagekind` |
-| `bytes.span.WriteSpan` | Keep | `__index`, `__len`, `__newindex`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
+| `bytes.span.WriteChunks` | Keep | `__index`, `__len` | `count` |
+| `bytes.span.WriteSpan` | Keep | `__index`, `__len`, `__newindex`, `chunks`, `copyfrom`, `drop`, `ref`, `shared`, `slice`, `splitat` | `storagekind` |
 | `bytes.span.WriteSplit` | Keep |  | `left`, `right` |
 | `bytes.span.WriteToken` | Keep | `drop` |  |
 | `bytes.ZlibWriterOptions` | Keep |  | `level` |
@@ -690,15 +691,15 @@ ownership and `defer` cover errors, cancellation and abandonment.
 | Facility | Where it still runs | Migration |
 | --- | --- | --- |
 | `load`, `loadstring`, `loadfile`, `dofile` | The [CLI](../../../src/nupp/tools/cli/run.nupp), [manifest reader](../../../src/nupp/tools/build/manifest.nupp), [templates](../../../src/nupp/tools/template.nupp) and [test runner](../../../src/nupp/tools/cli/testrunner.nupp) evaluate code. The [project reader](../../../src/nupp/compiler/project/header.nupp) also evaluates literals. | Parse literals directly. Use checked units for source once available. Preserve manifest restrictions, the pinned seed and private loading of verified images. |
-| `_G`, `_VERSION`, mutable `package` fields | The [instance loader](../../../src/nupp/runtime/luaload.nupp) aliases `package.loaded`. [Worker startup](../../../src/nupp/runtime/provider/coreworkers.nupp) looks up modules. [Version reporting](../../../src/nupp/tools/version.nupp) and [test caching](../../../tests/cache.lua) inspect the host. | Give each instance a private registry. Preserve cycles and initialization order. Pass host metadata and search paths explicitly. |
+| `_G`, `_VERSION`, mutable `package` fields | The [instance loader](../../../src/nupp/runtime/luaload.nupp) aliases `package.loaded`. [Worker startup](../../../src/nupp/runtime/provider/coreworkers.nupp) looks up modules. [Version reporting](../../../src/nupp/tools/version.nupp) and [test caching](../../../src/nupp/tools/test/cache.nupp) inspect the host. | Give each instance a private registry. Preserve cycles and initialization order. Pass host metadata and search paths explicitly. |
 | Global `unpack` | The [legacy loader](../../../src/nupp/compiler/runtime/init.nupp), [CLI](../../../src/nupp/tools/cli/run.nupp) and [browser workers](../../../src/nupp/runtime/browser/workers.nupp) can run on hosts without `table.unpack`. | Use `table.unpack` for checked calls, including tuple slices. Keep a fallback inside adapters that still need it. |
 | `require("bit")` | The project must supply this module. The [private implementation](../../../src/nupp/runtime/bitops.nupp) still serves constant evaluation and library fallbacks. The [dispatch](../../../bench/switch-dispatch.lua) and [span](../../../bench/span-range-lowering/trace.lua) benchmarks use LuaJIT's module under that interpreter. | Use [integer operators and fixed-width math](../../../docs/learn/projects/portability/libraries.md) for integer inputs. Round fractional inputs to the nearest even integer on ties before wrapping. |
-| `ffi` | [Native storage](../../../src/nupp/runtime/provider/nativestorage.nupp) allocates and copies buffers. [Packaged views](../../../tests/core/nupp/core/catalogsharedbytes.nupp) use the compiler's [scalar type witnesses](../../../src/nupp/compiler/vm/scalartypeof.nupp). | Use checked C bindings and typed views. Keep alignment and allocator selection. The external Lua host uses `errno` in [the runner](../../../tests/run.lua) and `metatype` in [the benchmark](../../../bench/reification.lua). The checked interface also drops unused `typeinfo` and `offsetof`. |
+| `ffi` | [Native storage](../../../src/nupp/runtime/provider/nativestorage.nupp) allocates and copies buffers. [Packaged views](../../../tests/core/nupp/core/catalogsharedbytes.nupp) use the compiler's [scalar type witnesses](../../../src/nupp/compiler/vm/scalartypeof.nupp). | Use checked C bindings and typed views. Keep alignment and allocator selection. The external Lua host uses `metatype` in [the benchmark](../../../bench/reification.lua). The checked interface also drops unused `typeinfo` and `offsetof`. |
 | Collector controls and finalizers | [Benchmarks](../../../src/debug/bench.nupp) and [tiering](../../../src/nupp/compiler/pe/tierup.nupp) pause collection. [Guest tests](../../../tests/core/catalog-gc-options.nupp) cover modes and parameters. | Keep collection and counting public. Move tuning and mode checks behind the private runtime interface. Use owned resources for cleanup. |
 
 Scripts executed by a separate Lua host, including the
 [CI coverage check](../../../.github/scripts/validate-ci-coverage.lua),
-can still load Lua files. The [provider test double](../../../tests/helpers/providerstate.lua)
+can still load Lua files. The [provider test double](../../../tests/helpers/providerstate.nupp)
 can still supply an environment to its host interpreter.
 
 ### Math operations

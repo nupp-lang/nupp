@@ -5,13 +5,13 @@
 -- applies the fix the lint attached, and checks the result again: a fix that leaves
 -- the lint reporting, or that changes what the program means, is the failure.
 local loader: any = require
-local places: any = loader("helpers.places")
+local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local fmt: any = loader("nupp.tools.fmt")
 local envMod: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 
 local CODE = "NUPP2520"
 local FILE = "format.nupp"

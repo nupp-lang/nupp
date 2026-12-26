@@ -1,7 +1,7 @@
 local loader: any = require
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local ROOT = HERE .. "/.."
 
 local M = {}
@@ -115,8 +115,8 @@ function M.helperSeedsOnlyReusableWorktreeState(): nil
     assert(not io.open(dirtyTask .. "/build/warn.lua", "rb"), "a dirty origin seeded a top-level source module")
 
     assert(os.execute("git -C " .. quote(origin) .. " checkout -- src/main.nupp") == 0)
-    assert(loader("nupp.compiler.fs").mkdir(origin .. "/tests"))
-    write(origin .. "/tests/deal.lua", "return nil\n")
+    assert(loader("nupp.compiler.fs").mkdir(origin .. "/templates"))
+    write(origin .. "/templates/resource", "resource\n")
     write(origin .. "/build/.nupp-complete", "complete after a dirty resource build\n")
     local dirtyResource = parent .. "/dirty-resource"
     command = (
@@ -130,7 +130,7 @@ function M.helperSeedsOnlyReusableWorktreeState(): nil
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(dirtyResource)))
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(task)))
     os.execute(("git -C %s worktree remove --force %s >/dev/null 2>&1"):format(quote(origin), quote(dirtyTask)))
-    loader("helpers.scratchdir").remove(parent)
+    loader("tests.helpers.scratchdir").remove(parent)
 end
 
 return M

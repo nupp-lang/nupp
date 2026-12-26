@@ -1,0 +1,234 @@
+--[[
+Which execution lane a suite runs in.
+
+A lane that shares a process shares its working directory, its environment and
+the modules its suites load. Looking at a suite's source as well as a short list
+makes the safe choice the default when a new suite reaches a process-wide
+facility.
+]]
+module nupp.tools.test.lanes
+
+const fs = require("nupp.compiler.fs")
+const {type Lane as LaneName} = require("nupp.tools.test.options")
+const {type Suite as SuiteFile} = require("nupp.tools.test.suites")
+
+-- Suites that need a process of their own, for state the scan below cannot see.
+const PROCESS_ISOLATED: {[string]: boolean} = {
+    -- Debug type witnesses and schema extensions need a fresh runtime context.
+    contractprojecttest = true,
+    -- It sets the variable that lets the bridge publish code.
+    firstcalltest = true,
+    evalfilesystemtest = true,
+    evalcatalogtest = true,
+    evalsemanticstest = true,
+    evalstest = true,
+    templatemanifesttest = true,
+    templatetreetest = true,
+    templatesandboxtest = true,
+    templatepathtest = true,
+    templateresourcetest = true,
+    templateremotetest = true,
+    templatetest = true,
+    templatelibtest = true,
+    templatebrowsertest = true,
+    templatesimdtest = true,
+    templatelovetest = true,
+    templategametest = true,
+
+    bundlefactorytest = true,
+    bundlecomponenttest = true,
+    bundlebootstraptest = true,
+    bundleprovidertest = true,
+    bundlepayloadtest = true,
+    bundleworkertest = true,
+    bundleschedulertest = true,
+    bundlefailuretest = true,
+    bundlescopetest = true,
+    bundleregiontest = true,
+    bundlebuffertest = true,
+    bundleforktest = true,
+    bundlelifetimetest = true,
+    bundlechanneltest = true,
+    bundlededicatedtest = true,
+
+    deriveinternalprovidertest = true,
+    deriveexportprovidertest = true,
+    derivepublicprovidertest = true,
+    deriveexternalprovidertest = true,
+
+    -- SDL3 stays mapped in the process once a suite opens it, and the bindings
+    -- suite asserts a headless program maps none.
+    sdlbindingstest = true,
+    sdlgamepadtest = true,
+    sdlpumptest = true,
+    sdlruntimetest = true,
+
+    derivediagnostictest = true,
+    deriveidentitytest = true,
+    derivelimittest = true,
+    deriveemissiontest = true,
+
+    derivemanifesttest = true,
+    derivetecstest = true,
+
+    -- These exercise worker hosting or runner descriptor behavior even when the
+    -- operation is built as a source fixture rather than called by the test.
+    bundletest = true,
+    -- The background compiler starts a worker with the code admitted by
+    -- this process. Earlier suites can push that request past the limit.
+    pegraphstagetest = true,
+    -- Its worker job's request carries the same admitted code.
+    partitionworkloadtest = true,
+    -- Host replacement fixtures can leave coroutine.host without its
+    -- polling provider when a later suite loads it for the first time.
+    hostfacadestest = true,
+    -- The eviction test measures the process-wide intern table.
+    pathtest = true,
+    publicclitest = true,
+    -- Their compiler fixtures reach build commands through shared helpers, so the
+    -- process call is not text in the suite for the source scan below to find.
+    deriveacceptancetest = true,
+    deriveprovidertest = true,
+    derivetest = true,
+    eventschecktest = true,
+    logtest = true,
+    runtimereflectiontest = true,
+    serdetest = true,
+    typeleveltest = true,
+    -- Imports cheadertest as a fixture; its top level asks the shell for an
+    -- absolute checkout path on hosts where debug information is relative.
+    hotreloadguaranteetest = true,
+    projectlinktest = true,
+    -- Unsets a variable of the process's environment for one of its builds.
+    targetmanifesttest = true,
+    runnertest = true,
+    -- These execute generated ownership cleanups. Their providers are registered
+    -- in process-global runtime tables, so a reused worker state is not their
+    -- isolation boundary even though the cases themselves do not shell out.
+    streamadapterstest = true,
+    nativefoundationstest = true,
+    -- Rebuilds the math runtime through the process root, which a long-lived
+    -- worker would keep for unrelated suites.
+    fixedwidthtest = true,
+    -- Builds and installs the URI provider by replacing the runtime root global.
+    uritest = true,
+}
+
+-- Reaching into the loader is process-shaped whether or not a process is started.
+-- A suite that clears a module to prove it loads lazily, injects a loader, or
+-- writes a global through `rawset` changes what every other suite there sees.
+const PROCESS_CALLS: {
+    string
+} = {
+    "require(\"nupp.workers\")",
+    "require('nupp.workers')",
+    "require(\"io.internal.process\")",
+    "require('io.internal.process')",
+    "package.loaded",
+    "package.preload",
+    "package.loadlib",
+    "rawset(_G,",
+}
+
+-- Suites that shell out through a helper, where the scan does not find it.
+const SHELLING: {[string]: boolean} = {
+    projectcrossaggregatetest = true,
+    projectcrosscontracttest = true,
+    projectbinaryfilesystemtest = true,
+    projectbundlelayouttest = true,
+    projectcrossrefusaltest = true,
+    projectaotlinktest = true,
+    projectprocessbinarytest = true,
+    buildprogresstest = true,
+    buildprogressspecializationtest = true,
+    buildprogressclitest = true,
+
+    fmttreetest = true,
+
+    fmtclitest = true,
+    fmtoptionclitest = true,
+    fmtcacheclitest = true,
+
+    benchrunnertest = true,
+
+    projecthashtest = true,
+    projectaotscopetest = true,
+    projectmoduletest = true,
+    projectpathtest = true,
+    projectprocesstest = true,
+    projectmaterializationtest = true,
+    projectmanifesttest = true,
+    projectcrosstest = true,
+    projectnativetest = true,
+    projecttest = true,
+    projectinvalidationtest = true,
+    projectctest = true,
+    projectbinarytest = true,
+    projectfixpointtest = true,
+    projectaottest = true,
+    projectclinktest = true,
+    projectgeneratortest = true,
+    projectrocktest = true,
+    projecttestcommandtest = true,
+    projecttasktest = true,
+    projectsyntaxtest = true,
+    serdecontracttest = true,
+}
+
+-- Calls that shell out, then the helpers that run a command in the suite's own
+-- process from another directory and with other variables. Those belong to the
+-- process, so a suite that loads one takes a process worker too.
+const SHELL_CALLS: {
+    string
+} = {
+    "os.execute",
+    "io.popen",
+    "helpers.incli",
+    "helpers.inlsp",
+    "helpers.formatcli",
+    "helpers.templatefixture",
+    "helpers.buildprogressfixture",
+    "helpers.bundlefixture",
+    "tests.tools.packaging.builtinclosure",
+}
+
+local sources: {[string]: string} = {}
+
+local function sourceOf(root: string, suite: SuiteFile): string?
+    local cached = sources[suite.path]
+    if cached ~= nil then
+        return cached
+    end
+    local source = fs.readFile(root .. "/" .. suite.path)
+    if source ~= nil then
+        sources[suite.path] = source
+    end
+
+    return source
+end
+
+local function containsAny(source: string, calls: {string}): boolean
+    for _, call in ipairs(calls) do
+        if source:find(call, 1, true) ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The lane a suite named `name` whose text is `source` runs in.
+export function classify(name: string, source: string?): LaneName
+    if source == nil or PROCESS_ISOLATED[name] or containsAny(source, PROCESS_CALLS) then
+        return "isolated"
+    elseif SHELLING[name] or containsAny(source, SHELL_CALLS) then
+        return "shell"
+    end
+
+    return "shared"
+end
+
+--- The lane `suite`, a file below `root`, runs in.
+export function of(root: string, suite: SuiteFile): LaneName
+    return classify(suite.name, sourceOf(root, suite))
+end

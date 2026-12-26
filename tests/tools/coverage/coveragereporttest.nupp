@@ -52,7 +52,7 @@ local function run(hits: any): (any, any)
     write(dir .. "/state.json", json.encode(state))
     write(dir .. "/shard.json", json.encode({hits = {[source] = hits}}))
     local model = coverage.collect(dir .. "/state.json", dir .. "/shard.json")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     test.eq(#model.files, 1)
     local sites = {}
     for _, site in ipairs(model.files[1].sites) do
@@ -125,7 +125,7 @@ function M.aReportInAnotherFormatIsRefusedOnRead(): nil
     write(dir .. "/coverage.json", json.encode({schemaVersion = 99, files = {}, summary = {}}))
     text, value, err = coverage.read(dir .. "/coverage.json")
     assert(not text and err:find("schemaVersion 99", 1, true), err)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

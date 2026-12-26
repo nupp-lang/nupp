@@ -2,11 +2,11 @@ local loader: any = require
 local testAssert = require("assert")
 -- Nil-coalescing and compound assignment: semantics, not just syntax.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- A fixture's `return` is how the case hands its answer back, not a module

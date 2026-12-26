@@ -3,7 +3,7 @@
 -- And what `functioncleanup` refuses of a checked owner.
 local test = require("assert")
 local loader: any = require
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")

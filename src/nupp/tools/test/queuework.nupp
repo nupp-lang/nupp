@@ -1,0 +1,69 @@
+--[[
+What a queue worker does: takes pieces until there is none left, and runs each in
+this process or, for an isolated suite, in a fresh one.
+]]
+module nupp.tools.test.queuework
+
+const console = require("nupp.tools.test.console")
+const lanestate = require("nupp.tools.test.lanestate")
+const queue = require("nupp.tools.test.queue")
+const shell = require("nupp.tools.test.shell")
+const suiterun = require("nupp.tools.test.suiterun")
+const tallies = require("nupp.tools.test.tally")
+const workers = require("nupp.tools.test.workers")
+
+-- Runs a piece in a process that ends with it. This one only claims pieces and
+-- adds up reports, so nothing a piece loads or registers reaches the next. Its
+-- cache variables are inherited, which keeps the lane's compiler store warm.
+local function runFresh(session: suiterun.Session, pool: workers.Pool, spec: string): nil
+    local worker = workers.start(pool, {
+        environment = "NUPP_TEST_SUPERVISED_PIECE=1 ",
+        arguments = "--shard=" .. shell.quote(spec),
+        color = session.options.color,
+        verbose = session.options.verbose,
+        forward = true
+    })
+    local report, problem = workers.collect(worker)
+    if problem ~= nil then
+        local suite = queue.read(spec)
+        console.reportFailure(tallies.addFailure(session.tally, suite, "<unrun>", problem))
+    else
+        tallies.addReport(session.tally, report)
+    end
+end
+
+--- Works through the queue at `path`.
+---
+--- @param mode whether pieces run in processes of their own, keep the modules
+--- earlier ones loaded, or neither
+export function run(
+    session: suiterun.Session,
+    path: string,
+    pool: workers.Pool,
+    mode: "isolated" | "shared" | "shell"
+): nil
+    local tally = session.tally
+    local baseline = lanestate.take(mode == "shared")
+    for claimed in queue.claims(path) do
+        local spec = claimed as string
+        tally.claimed[#tally.claimed + 1] = spec
+        local before = #tally.tests
+        -- Named before it is run. A worker that dies reports nothing, and every
+        -- suite it had taken then reads as `<unrun>`, passed ones included.
+        if session.announces.suites then
+            console.trace("suite", spec)
+        end
+        local name, slice = queue.read(spec)
+        local suite = session.catalog.byName[name]
+        if mode == "isolated" then
+            runFresh(session, pool, spec)
+        elseif suite ~= nil then
+            suiterun.run(session, suite, slice ~= nil and {slice} or nil)
+        end
+        local mark = tallies.markSince(tally, before)
+        if mark ~= nil then
+            console.mark(mark)
+        end
+        lanestate.putBack(baseline)
+    end
+end

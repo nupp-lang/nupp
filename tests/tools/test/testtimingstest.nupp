@@ -7,7 +7,7 @@ local test = require("assert")
 local M = {}
 
 -- Started as processes: the subject is the runner and its workers.
-local NUPP: any = loader("helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
+local NUPP: any = loader("tests.helpers.nuppcommand").unless(os.getenv("NUPP_TEST_BIN"))
 
 local function read(path: any): any
     local file = io.open(path, "rb")
@@ -53,7 +53,7 @@ return M
             ):format(name, name)
         )
     end
-    write(dir .. "/tests/groups.lua", "return {pair = {\"alphatest\", \"betatest\"}, greek = {\"*test\"}}\n")
+    write(dir .. "/tests/groups.nupp", "return {pair = {\"alphatest\", \"betatest\"}, greek = {\"*test\"}}\n")
 
     return dir
 end
@@ -75,7 +75,7 @@ local function suitesIn(dir: any): (any, any)
 end
 
 local function discard(dir: any): any
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The defect this case exists for: the file was written in place of what was
@@ -173,7 +173,7 @@ end
 
 function M.aGroupMemberThatMatchesNothingIsRefused(): nil
     local dir = project()
-    write(dir .. "/tests/groups.lua", "return {stale = {\"deltatest\"}}\n")
+    write(dir .. "/tests/groups.nupp", "return {stale = {\"deltatest\"}}\n")
     local output, status = runner(dir, "--list-suites --group=stale")
     test.eq(status, 2, "a group naming a missing suite should be refused: " .. output)
     test.matches(output, "which matches no suite")

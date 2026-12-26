@@ -650,7 +650,12 @@ export function install(c: state.Checker): state.StatHandlers
                         end
                         source = found
                     end
-                    results[result] = source
+                    -- The caller keeps what it only lends, whatever the result
+                    -- holds: that is a borrow of the argument.
+                    local mode = source and paramModes[source]
+                    if mode ~= "borrows" and mode ~= "exclusive" and mode ~= "scoped" then
+                        results[result] = source
+                    end
                 end
             end
         end

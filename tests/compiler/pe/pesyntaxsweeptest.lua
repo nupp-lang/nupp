@@ -4,14 +4,14 @@
 -- name of that value does there. A run holds a slice of the pairs that has every
 -- place, statement, block and surrounding in it; the whole product is
 -- `NUPP_SYNTAX_SWEEP=all`, which takes hours.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local M = {}
 
-local sweep = dofile(require("helpers.paths").tests .. "/compiler/pe/syntaxsweep.lua")
+local sweep = dofile(require("tests.helpers.paths").tests .. "/compiler/pe/syntaxsweep.lua")
 local NAME = "main.nupp"
 
 -- What the evaluator does not build yet, by what the refusal says.

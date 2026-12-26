@@ -1,0 +1,629 @@
+--[[
+What a test package's result depends on, as one digest.
+
+A package is a directory of suites, and tests/groups.nupp says which may have a
+passing result reused and what they read. The digest covers that contract, the
+package's own files and every module its suites reach. Those are found with the
+compiler's parser and dependency headers: a dependency is never learned from an
+earlier run.
+]]
+module nupp.tools.test.cacheinputs
+
+const cst = require("nupp.compiler.syntax.cst")
+const environment = require("nupp.compiler.project.env")
+const files = require("io.internal.files")
+const fingerprint = require("nupp.compiler.project.fingerprint")
+const fs = require("nupp.compiler.fs")
+const header = require("nupp.compiler.project.header")
+const parser = require("nupp.compiler.syntax.parser")
+const shell = require("nupp.tools.test.shell")
+const stores = require("nupp.compiler.project.store")
+const {type Suite} = require("nupp.tools.test.suites")
+
+-- Read through the library tables at each call, where a suite can replace them.
+const system: any = os
+-- An input this new may still be changing within its timestamp's resolution.
+const SETTLED_SECONDS = 2
+const PROVISIONED: {string} = {"luajit", "lua51", "luarocks", "lpeg"}
+-- What a suite can reach inputs through that its `require`s do not name.
+const OPAQUE: {
+    [string]: boolean
+} = {popen = true, execute = true, loadfile = true, dofile = true, loadlib = true, capture = true}
+
+export const digest: function(text: string): string = fingerprint.contentDigest()
+
+--- What tests/groups.nupp says of one package.
+export type Policy = any
+
+local type FileState = {
+    hash: string?,
+    modified: number?
+}
+
+-- What a policy's own inputs came to, shared by every package under it.
+local type Contract = {
+    paths: {[string]: string},
+    recent: boolean,
+    key: string
+}
+
+-- What one snapshot of the tree has read. It is discarded before the one taken
+-- after a run: a test or an edit beside it must invalidate the stored pass.
+local type Reads = {
+    files: {[string]: FileState},
+    listings: {[string]: {string}},
+    programs: {[string]: string | false},
+    membership: {[string]: {string}},
+    contracts: {[any]: Contract}
+}
+
+-- One package's inputs as they are gathered.
+local type Gathering = {
+    paths: {[string]: string},
+    recent: boolean,
+    -- Whether a suite reached the compiler, which is keyed as one subsystem.
+    compiler: boolean,
+    visited: {[string]: boolean}
+}
+
+-- What a source's parse says of its dependencies. `complete` is false when it can
+-- reach something its `require`s do not name.
+local type Facts = {
+    complete: boolean,
+    dependencies: {string}
+}
+
+--- Computes package keys for one test directory.
+export type Keyer = {
+    root: string,
+    build: string,
+    catalog: {Suite},
+
+    --- Every directory that holds a suite.
+    directories: {[string]: boolean},
+
+    --- What every package's key covers beside its own inputs.
+    base: string,
+    analyses: any,
+    facts: {[string]: Facts},
+    environment: any,
+    reads: Reads
+}
+
+--- A package's inputs.
+export type Key = {
+    --- The digest, or nil when the inputs could not be settled.
+    digest: string?,
+
+    --- Whether an input is too new to store a result against.
+    recent: boolean,
+    paths: {[string]: string},
+
+    --- Why there is no digest.
+    problem: string?
+}
+
+--- The package a suite's path puts it in.
+export function packageOf(path: string): string
+    return path:match("^(.*)/") or "."
+end
+
+local function unread(): Reads
+    return {files = {}, listings = {}, programs = {}, membership = {}, contracts = {}}
+end
+
+--- A keyer over the suites `catalog` lists below `root`.
+---
+--- @param store the directory results are kept in, which the parsed
+--- dependencies of each source are kept in too
+export function new(root: string, build: string, store: string, catalog: {Suite}, base: string): Keyer
+    local directories: {[string]: boolean} = {}
+    for _, suite in ipairs(catalog) do
+        directories[packageOf(suite.path)] = true
+    end
+    local readers = fingerprint.subsystemFingerprint(
+        {"nupp.compiler.project.header", "nupp.tools.test.cacheinputs"},
+        nil,
+        digest
+    )
+
+    return {
+        root = root,
+        build = build,
+        catalog = catalog,
+        directories = directories,
+        base = base,
+        analyses = stores.open(store .. "/sources.buf", digest(readers)),
+        facts = {},
+        environment = nil,
+        reads = unread(),
+    }
+end
+
+--- Forgets what has been read, so the next key reads the tree again.
+export function forget(keyer: Keyer): nil
+    keyer.reads = unread()
+end
+
+local function stateOf(keyer: Keyer, path: string): FileState
+    local saved = keyer.reads.files[path]
+    if saved == nil then
+        local text = fs.readFile(path)
+        local _, _, modified = files.stat(path)
+        saved = {hash = text ~= nil and digest(text) or nil, modified = tonumber(modified as any)}
+        keyer.reads.files[path] = saved
+    end
+
+    return saved
+end
+
+local function filesBelow(keyer: Keyer, path: string): {string}
+    local listing = keyer.reads.listings[path]
+    if listing == nil then
+        listing = fs.listFiles(path)
+        keyer.reads.listings[path] = listing
+    end
+
+    return listing
+end
+
+-- Adds the file at `path`. Answers whether it could be read.
+local function addFile(keyer: Keyer, into: Gathering, path: string): boolean
+    local absolute = fs.absolute(path)
+    if into.paths[absolute] ~= nil then
+        return true
+    end
+    local state = stateOf(keyer, absolute)
+    if state.hash == nil then
+        return false
+    end
+    into.paths[absolute] = state.hash as string
+    if state.modified == nil or (state.modified as number) / 1000 > system.time() - SETTLED_SECONDS then
+        into.recent = true
+    end
+
+    return true
+end
+
+-- Whether `path`, below the test directory, is in a package nested in `directory`.
+local function inNestedPackage(keyer: Keyer, directory: string, path: string): boolean
+    for other in pairs(keyer.directories) do
+        if other ~= directory
+            and (directory == "." or other:sub(1, #directory + 1) == directory .. "/")
+            and path:sub(1, #other + 1) == other .. "/"
+        then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Adds the file, or every file of the directory, at `path`. `package` names the
+-- package it is the directory of, whose nested packages are left to themselves.
+local function addTree(keyer: Keyer, into: Gathering, path: string, package: string?): boolean
+    local absolute = fs.absolute(path)
+    local kind = files.stat(absolute)
+    if kind == "file" then
+        return addFile(keyer, into, absolute)
+    elseif kind ~= "directory" then
+        return false
+    end
+    for _, file in ipairs(filesBelow(keyer, absolute)) do
+        local nested = package ~= nil and inNestedPackage(keyer, package, file:sub(#keyer.root + 2))
+        if not nested and not addFile(keyer, into, file) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Adds what is at `path`, or that nothing is. Answers false when what is there
+-- cannot be read.
+local function addOptional(keyer: Keyer, into: Gathering, path: string): boolean
+    if files.stat(path) ~= nil then
+        return addTree(keyer, into, path)
+    end
+    into.paths[fs.absolute(path)] = "missing"
+
+    return true
+end
+
+local function firstLine(command: string): string?
+    local pipe = shell.popen(command, "r")
+    if pipe == nil then
+        return nil
+    end
+    local line = pipe:read("*l")
+    pipe:close()
+
+    return line
+end
+
+-- The shell command that prints where `name` is found.
+local function lookup(name: string): string
+    local command = "command -v " .. shell.quote(name) .. " 2>/dev/null"
+    if not shell.windows then
+        return command
+    end
+
+    -- Git Bash answers in its own form, `/usr/bin/sh` or the `/c/...` the test
+    -- shell rewrites drive paths to, and neither names a file to a Windows
+    -- `io.open`. `cygpath -m` gives the drive path; the file on disk carries the
+    -- `.exe` Bash leaves off.
+
+    return "p=$("
+        .. command
+        .. ") || exit 0; case $p in /*) p=$(cygpath -m \"$p\");"
+        .. " [ -f \"$p.exe\" ] && p=$p.exe;; esac; printf '%s\\n' \"$p\""
+end
+
+-- The file command `name` runs, or false when there is none.
+local function programOf(keyer: Keyer, name: string): string | false
+    local saved = keyer.reads.programs[name]
+    if saved ~= nil then
+        return saved
+    end
+    local path = firstLine(lookup(name))
+    local program: string | false = false
+    if path ~= nil and (path:find("/", 1, true) ~= nil or path:find("\\", 1, true) ~= nil) then
+        program = fs.absolute(path)
+    elseif path ~= nil and name ~= "sh" then
+        -- `command -v` names a shell builtin without a path. Its code is the
+        -- shell's executable, not a file named `pwd` in the checkout.
+        program = programOf(keyer, "sh")
+    end
+    keyer.reads.programs[name] = program
+
+    return program
+end
+
+-- The files Git tracks or would track below `path`, or nil when it names none.
+local function membersOf(keyer: Keyer, path: string): {string}?
+    local saved = keyer.reads.membership[path]
+    if saved ~= nil then
+        return saved
+    end
+    -- A Git monitor started here would inherit the worker's report pipes and keep
+    -- the supervisor waiting after the tests finish.
+    local checkout = fs.absolute(keyer.root .. "/..")
+    local pipe = shell.popen(
+        "git -c core.fsmonitor=false -C " .. shell.quote(
+            checkout
+        ) .. " ls-files -z --cached --others --exclude-standard -- " .. shell.quote(path),
+        "r"
+    )
+    if pipe == nil then
+        return nil
+    end
+    local output = pipe:read("*a") or ""
+    if not pipe:close() then
+        return nil
+    end
+    local paths: {string} = {}
+    for relative in output:gmatch("([^%z]+)") do
+        local file = fs.absolute(keyer.root .. "/../" .. relative)
+        if files.stat(file) ~= nil then
+            paths[#paths + 1] = file
+        end
+    end
+    if #paths == 0 then
+        return nil
+    end
+    keyer.reads.membership[path] = paths
+
+    return paths
+end
+
+-- Whether a source reaches something its literal `require`s do not name.
+local function isOpaque(root: any): boolean
+    local mentioned: {any} = {}
+    local literal: {[any]: boolean} = {}
+    local opaque = false
+
+    local function walk(node: any): nil
+        if cst.isToken(node) then
+            if node.text == "require" then
+                mentioned[#mentioned + 1] = node
+            end
+            opaque = opaque or OPAQUE[node.text] == true
+            return
+        end
+        if node.kind == "call" and node.obj ~= nil and node.obj.kind == "name" and node.obj.token.text == "require" then
+            local argument = node.args ~= nil and node.args.exprs ~= nil and node.args.exprs[1] or nil
+            if argument ~= nil and argument.kind == "string" then
+                literal[node.obj.token] = true
+            end
+        end
+        for _, child in ipairs(node as {any}) do
+            walk(child)
+        end
+    end
+
+    walk(root)
+    for _, token in ipairs(mentioned) do
+        opaque = opaque or not literal[token]
+    end
+
+    return opaque
+end
+
+local function validFacts(facts: any): boolean
+    if type(facts) ~= "table" or type(facts.complete) ~= "boolean" or type(facts.dependencies) ~= "table" then
+        return false
+    end
+    for index, name in pairs(facts.dependencies as {[any]: any}) do
+        if type(index) ~= "number"
+            or index < 1
+            or index > #facts.dependencies
+            or index ~= math.floor(index)
+            or type(name) ~= "string"
+        then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- What the source at `path` depends on, or nil when it does not parse. That
+-- depends on nothing but the text and the reader, so it is kept by content.
+local function factsOf(keyer: Keyer, path: string, text: string): Facts?
+    local id = digest(path .. "\0" .. text)
+    local known: any = keyer.facts[id] or keyer.analyses.get(id)
+    if not validFacts(known) then
+        local parsed = parser.parse(text, path)
+        if #parsed.errors > 0 then
+            return nil
+        end
+        known = {complete = not isOpaque(parsed.root), dependencies = header.of(path, nil, parsed).dependencies}
+        keyer.analyses.put(id, known)
+    end
+    keyer.facts[id] = known
+
+    return known
+end
+
+-- The source of module `name`, or nil when the project has none.
+local function moduleSource(keyer: Keyer, name: string): string?
+    local helper = name:match("^tests%.(helpers%..+)$")
+    if helper ~= nil then
+        return keyer.root .. "/" .. helper:gsub("%.", "/") .. ".nupp"
+    elseif name:match("^helpers%.") ~= nil then
+        return keyer.root .. "/" .. name:gsub("%.", "/") .. ".lua"
+    end
+    keyer.environment = keyer.environment or environment.new(".")
+
+    return environment.findRuntimeModulePath(keyer.environment, name)
+end
+
+-- Adds the built module `name` when the loader would run one in its source's
+-- place.
+local function addArtifact(keyer: Keyer, into: Gathering, name: string): boolean
+    for pattern in package.path:gmatch("[^;]+") do
+        local artifact = pattern:gsub("%?", (name:gsub("%.", "/")))
+        if fs.readFile(artifact) ~= nil then
+            return addFile(keyer, into, artifact)
+        end
+    end
+
+    return true
+end
+
+-- Adds the source at `path` and every module it reaches. Answers whether that is
+-- everything it depends on.
+local function addSource(keyer: Keyer, into: Gathering, path: string): boolean
+    local text = fs.readFile(path)
+    if text == nil or not addFile(keyer, into, path) then
+        return false
+    end
+    local facts = factsOf(keyer, path, text)
+    if facts == nil then
+        return false
+    end
+    local complete = facts.complete
+    for _, name in ipairs(facts.dependencies) do
+        if into.visited[name] then
+            continue
+        end
+        into.visited[name] = true
+        if name:match("^nupp%.compiler[%.]?") ~= nil or name:match("^nupp%.tools[%.]?") ~= nil then
+            into.compiler = true
+            continue
+        end
+        local source = moduleSource(keyer, name)
+        complete = source ~= nil
+            and addArtifact(keyer, into, name)
+            and addSource(keyer, into, source as string)
+            and complete
+    end
+
+    return complete
+end
+
+-- Adds what the provisioned toolchain holds.
+local function addToolchain(keyer: Keyer, into: Gathering): string?
+    local prefix = system.getenv("NUPP_LAUNCHER_TOOLCHAIN_PREFIX")
+    into.paths["<toolchain-prefix>"] = prefix or "missing"
+    if prefix == nil then
+        return nil
+    end
+    for _, name in ipairs(PROVISIONED) do
+        local path = prefix .. "/" .. name
+        if not addOptional(keyer, into, path) then
+            return "unreadable toolchain: " .. path
+        end
+    end
+
+    return nil
+end
+
+-- Adds the module built from each source below `policy.compiled`.
+local function addCompiled(keyer: Keyer, into: Gathering, compiled: string): string?
+    local root = fs.absolute(compiled)
+    for _, source in ipairs(filesBelow(keyer, root)) do
+        if source:match("%.nupp$") == nil and source:match("%.lua$") == nil then
+            continue
+        end
+        local relative = source:sub(#root + 2):gsub("%.nupp$", ".lua")
+        local artifact = fs.absolute(keyer.build .. "/" .. relative)
+        if not addFile(keyer, into, artifact) then
+            if files.stat(artifact) ~= nil then
+                return "unreadable compiled artifact: " .. artifact
+            end
+            into.paths[artifact] = "missing"
+        end
+    end
+
+    return nil
+end
+
+local function addImages(keyer: Keyer, into: Gathering, images: {any}): string?
+    if #images == 0 then
+        return "missing compiled images"
+    end
+    for _, image in ipairs(images) do
+        if type(image) ~= "string" or not addFile(keyer, into, image as string) then
+            return "unreadable compiled image: " .. tostring(image)
+        end
+    end
+
+    return nil
+end
+
+local function addMembers(keyer: Keyer, into: Gathering, sources: {string}): string?
+    for _, input in ipairs(sources) do
+        local paths = membersOf(keyer, input)
+        if paths == nil then
+            return "unavailable source root: " .. input
+        end
+        for _, path in ipairs(paths) do
+            if not addTree(keyer, into, path) then
+                return "unreadable source: " .. path
+            end
+        end
+    end
+
+    return nil
+end
+
+local function addCommands(keyer: Keyer, into: Gathering, commands: {string}): string?
+    for _, name in ipairs(commands) do
+        local program = programOf(keyer, name)
+        into.paths["<command:" .. name .. ">"] = program or "missing"
+        if program ~= false and not addFile(keyer, into, program as string) then
+            return "unreadable command: " .. name
+        end
+    end
+
+    return nil
+end
+
+-- A closed contract replaces inference for generated source, `loadfile` and
+-- subprocesses, so it must name their source and fixture roots and their tools.
+local function isIncomplete(policy: Policy): boolean
+    return policy.closed == true
+        and (
+            (not policy.compiled and policy.images == nil)
+            or #(policy.inputs or {}) + #(policy.sources or {}) == 0
+            or #(policy.commands or {}) == 0
+        )
+end
+
+-- Adds everything a policy declares. Answers why it cannot, or nil.
+local function addDeclared(keyer: Keyer, into: Gathering, policy: Policy): string?
+    for _, input in ipairs((policy.inputs or {}) as {string}) do
+        if not addTree(keyer, into, input) then
+            return "missing declared input: " .. input
+        end
+    end
+    local problem = addMembers(keyer, into, policy.sources or {})
+    if problem ~= nil then
+        return problem
+    end
+    for _, input in ipairs((policy.optionalInputs or {}) as {string}) do
+        if not addOptional(keyer, into, input) then
+            return "unreadable optional input: " .. input
+        end
+    end
+    if policy.toolchain then
+        problem = addToolchain(keyer, into)
+    end
+    if problem == nil and isIncomplete(policy) then
+        problem = "incomplete closed input contract"
+    end
+    if problem == nil and policy.images ~= nil then
+        problem = addImages(keyer, into, policy.images)
+    elseif problem == nil and policy.compiled then
+        problem = addCompiled(keyer, into, policy.compiled)
+    end
+
+    return problem or addCommands(keyer, into, policy.commands or {})
+end
+
+local function gathering(): Gathering
+    return {paths = {}, recent = false, compiler = false, visited = {}}
+end
+
+local function digestOf(prefix: {string}, paths: {[string]: string}): string
+    local pieces: {string} = {}
+    for _, piece in ipairs(prefix) do
+        pieces[#pieces + 1] = piece
+    end
+    for path, hash in pairs(paths) do
+        pieces[#pieces + 1] = path .. "\0" .. hash
+    end
+    table.sort(pieces)
+
+    return digest(table.concat(pieces, "\0"))
+end
+
+local function contractOf(keyer: Keyer, policy: Policy): (Contract?, Key?)
+    local saved = keyer.reads.contracts[policy]
+    if saved ~= nil then
+        return saved, nil
+    end
+    local declared = gathering()
+    local problem = addDeclared(keyer, declared, policy)
+    if problem ~= nil then
+        return nil, {recent = declared.recent, paths = declared.paths, problem = problem}
+    end
+    local contract: Contract = {paths = declared.paths, recent = declared.recent, key = digestOf({}, declared.paths)}
+    keyer.reads.contracts[policy] = contract
+
+    return contract, nil
+end
+
+--- The inputs of the package in `directory`, under `policy`.
+export function keyOf(keyer: Keyer, directory: string, policy: Policy): Key
+    local contract, refusal = contractOf(keyer, policy)
+    if contract == nil then
+        return refusal as Key
+    end
+    local own = gathering()
+    own.recent = contract.recent
+    if not addTree(keyer, own, keyer.root .. "/" .. directory, directory) then
+        return {recent = own.recent, paths = own.paths}
+    end
+    local complete = true
+    for _, suite in ipairs(keyer.catalog) do
+        if packageOf(suite.path) == directory then
+            complete = addSource(keyer, own, keyer.root .. "/" .. suite.path) and complete
+        end
+    end
+    if not complete and not policy.closed then
+        return {recent = own.recent, paths = own.paths, problem = "opaque or unresolved module inputs"}
+    end
+    if own.compiler then
+        own.paths[
+            "<compiler>"
+        ] = fingerprint.subsystemFingerprint({"nupp.compiler.project.env", "nupp.tools.cli.compile"}, nil, digest)
+    end
+    local answer = digestOf({keyer.base, contract.key}, own.paths)
+    for path, hash in pairs(contract.paths) do
+        own.paths[path] = hash
+    end
+
+    return {digest = answer, recent = own.recent, paths = own.paths}
+end

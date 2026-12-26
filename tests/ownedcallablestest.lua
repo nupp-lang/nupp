@@ -1,4 +1,4 @@
-local providerstate = require("helpers.providerstate")
+local providerstate = require("tests.helpers.providerstate")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
@@ -101,7 +101,7 @@ end
 local function catalog()
     local input = fixture()
     local inputs = require(
-        "helpers.recordfactory"
+        "tests.helpers.recordfactory"
     ).inputs({module(FACTORY), module("nupp.runtime.provider.corerecord"), input}, input.name)
 
     return compiler()("nupp.compiler.vm.programgraph").describe(inputs, input.name)

@@ -4,9 +4,9 @@ local M = {}
 
 local loader: any = require
 local parser = loader("nupp.compiler.syntax.parser")
-local check = loader("helpers.fragment")
+local check = loader("tests.helpers.fragment")
 local testAssert = loader("assert")
-local HERE: string = loader("helpers.paths").tests
+local HERE: string = loader("tests.helpers.paths").tests
 
 local environment: any
 

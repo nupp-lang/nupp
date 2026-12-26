@@ -3,13 +3,13 @@
 -- owner and in functions whose owners the exit releases, are built by the
 -- evaluator, and the program verifies whole. The core runs the fixture
 -- (tests/core/guests/run.lua, case peOrExits), whose result records the order the owners closed in.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local route = require("nupp.compiler.pe.route")
 local program = require("nupp.compiler.vm.programgraph")

@@ -9,7 +9,7 @@
 -- declared before it, a function stored in a table's and another record's
 -- method's; and, in a function, a local function's. The program runs on the
 -- core, where each drop adds its own function's weight to a total.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -18,7 +18,7 @@ local program = require("nupp.compiler.vm.programgraph")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local artifact = require("nupp.compiler.vm.coreartifact")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
 local route = require("nupp.compiler.pe.route")
 local M = {}

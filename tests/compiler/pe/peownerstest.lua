@@ -3,13 +3,13 @@
 -- initializer makes, for a record's static functions and for functions inside
 -- a loop, not only for declared functions: an owner without one fails the
 -- compile. `pecoreformtest` has one inside a construct the core form refuses.
-local places = require("helpers.places")
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local corepiece = require("nupp.compiler.vm.corepiece")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local M = {}
 
 local NAME = "peowners"

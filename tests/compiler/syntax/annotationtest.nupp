@@ -3,13 +3,13 @@ local testAssert = require("assert")
 -- Statement annotations are an extensible, checked language surface. The
 -- parser accepts their general shape; the registry decides what exists.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local annotations: any = loader("nupp.compiler.annotations")
 local fmt: any = loader("nupp.tools.fmt")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any, registry: any): ...any

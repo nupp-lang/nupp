@@ -71,21 +71,108 @@ provide the corresponding static disjoint-borrow contract.
 
 ### Public execution model
 
-Use an ordinary library surface for explicitly shared native work. Preserve
-the isolation of jobs submitted through `coroutine.Scope.work` and
-`coroutine.Scope.worker`. The API task settles the new public names and
-signatures with compilable examples.
+Explicitly shared native work is an ordinary library surface, `coroutine.jobs`.
+Jobs submitted through `coroutine.Scope.work` and `coroutine.Scope.worker` stay
+isolated. The names and signatures are settled, and the module is
+`coroutine.internal.jobs` until `partition-sync-execution` runs its jobs on
+lanes and publishes it.
 
-The initial convenience operation partitions a supplied writable view, invokes
-an exactly resolved native entry on each partition, and synchronously joins
-before returning. Shared inputs and scalar uniforms are explicit arguments.
+```nupp:fragment
+--- Runs `kernel` over chunks of `rows` and answers their results in order.
+export function each<T, const Layout: string, R, A...>(
+    exclusive rows: span.WriteSpan<T, Layout>,
+    size: span.ChunkSize,
+    borrows kernel: @nosuspend function(exclusive rows: span.WriteSpan<T, Layout>, A...): R,
+    ...: A...
+): {R}
 
-The second surface groups independent jobs in a structured scope. Submission
-reserves the job's loans until completion is observed through join. Scope exit,
-early return, cancellation, and error all join before releasing those loans.
-Handles, returned borrows, and descriptors cannot escape the scope. Begin with
-blocking joins; integration with a suspending host scheduler is separate work.
-An unrelated caller region may be used while jobs run when disjointness is proved.
+--- Opens a scope to start jobs in.
+export function batch(): affine(Batch, finish)
+
+export record Batch
+    function start<T, const Layout: string, R, A...>(
+        borrows self: Batch,
+        borrows kernel: @nosuspend function(exclusive rows: span.WriteSpan<T, Layout>, A...): R,
+        exclusive rows: span.WriteSpan<T, Layout>,
+        ...: A...
+    ): affine(Job<R>, join) borrows (self, rows)
+
+    function cancel(borrows self: Batch): nil
+end
+
+export record Job<R>
+    function wait(borrows self: Job<R>): ("done" | "cancelled", R?)
+end
+```
+
+`each` divides one writable view into chunks, runs the kernel on every chunk
+and joins before it returns. Shared inputs and scalar uniforms are explicit
+arguments after the region:
+
+```nupp:fragment
+@nosuspend
+local function move(
+    exclusive bodies: span.WriteSpan<Body, "columnar">,
+    borrows wind: span.Span<float>,
+    step: number
+): integer
+    for index = 1, #bodies do
+        bodies[index].x += wind[1] * step
+    end
+    return #bodies
+end
+
+local moved = jobs.each(bodies, 1024, move, wind, 1 / 60)
+```
+
+`batch` groups jobs started one by one. A job is an owner that borrows its
+batch, its region and whatever its shared arguments borrow, so the existing
+rules for borrows carry the whole contract and jobs add none of their own.
+`wait` blocks and reads the result. Dropping a job joins it and gives back what
+it borrowed, which every way out of its block does:
+
+```nupp:fragment
+local halves = bodies:splitat(#bodies // 2)
+do
+    local batch = jobs.batch()
+    local left = batch:start(move, halves.left, wind, step)
+    local right = batch:start(move, halves.right, wind, step)
+    local status, moved = left:wait()
+end
+```
+
+`WriteSpan.chunks(size)` is the audited constructor for as many regions as a
+count asks for. Its `size` is `ChunkSize`, from one through the largest
+addressable count, so a chunk's byte size cannot overflow and an oversized
+constant is refused at check. An empty view has no chunks.
+`chunks[1]` and `chunks[2]` are disjoint; two indexes the checker cannot tell
+apart overlap.
+
+These are refused:
+
+| Program | Code |
+|---|---|
+| `batch:start(move, rows, ...)` twice over one region | `NUPP2607` |
+| `batch:start(move, chunks[one], ...)` and `chunks[two]`, with `one` and `two` computed | `NUPP2607` |
+| Writing `rows[1]`, or reading the owner, while a job writes `rows` | `NUPP2607` |
+| Opening a writer over a job's shared input | `NUPP2607` |
+| Opening a writer over the region after `cancel` or `wait`, before the job is dropped | `NUPP2607` |
+| Dropping the writer, the storage or the batch while a job is live | `NUPP2602` |
+| Storing a job in a table | `NUPP2603` |
+| Returning a job as `any` | `NUPP2611` |
+| Returning a chunk past its writer | `NUPP2608` |
+| A kernel that captures storage another job or its own region overlaps | `NUPP2607` |
+| A kernel that may suspend | `NUPP2701` |
+| `rows:chunks(0)` | `NUPP2006` |
+
+A kernel's type says only that it does not suspend, because `@noalloc` and
+`@noraise` are not part of a function type. Submission checks the rest of the
+kernel's eligibility against the exact function it names, which
+`partition-worker-lane-jobs` adds with the native entry.
+
+Begin with blocking joins; integration with a suspending host scheduler is
+separate work. An unrelated caller region may be used while jobs run when
+disjointness is proved.
 
 An ordinary call to a job function stays an ordinary serial call. Parallel
 submission requires its complete reachable graph to be admitted as VM-free
@@ -277,23 +364,23 @@ graph TD
 
 ## Tasks
 
-- [ ] `partition-runtime-and-checker` Build workload controls and the checker (**PARALLEL**) (**PHASE**)
+- [x] `partition-runtime-and-checker` Build workload controls and the checker (**PARALLEL**) (**PHASE**)
   - [x] `partition-serial-workloads` Retain serial transform/culling and independent component-update workloads
     - Retain serial transform/culling and independent component-update workloads over existing spans/SoA columns, with explicit read/write sets and results.
     - The same workloads run through current worker copying or owned moves as distinct controls.
-  - [ ] `partition-checked-borrows` Specify and check partition borrowing
-    - [ ] `partition-operation-surface` Specify the synchronous partition operation and structured batch surface using current ownership syntax
+  - [x] `partition-checked-borrows` Specify and check partition borrowing
+    - [x] `partition-operation-surface` Specify the synchronous partition operation and structured batch surface using current ownership syntax
       - Specify the synchronous partition operation and structured batch surface using current ownership syntax. Include valid and intentionally invalid examples.
-      - Door: one-way: adds the public partition operation and structured batch scope names and signatures; Tecs and other game code call them.
+      - Door: one-way: settles the partition operation and structured batch names and signatures that Tecs and other game code will call, and adds the public `WriteSpan.chunks`, `WriteChunks` and `ChunkSize`.
       - The examples compile or fail with the diagnostics the design's region, eligibility and cancellation rules call for.
-    - [ ] `partition-dynamic-borrows` Implement trusted dynamic partitions and submission/join borrow retention.
+    - [x] `partition-dynamic-borrows` Implement trusted dynamic partitions and submission/join borrow retention.
       - Implement trusted dynamic partitions and submission/join borrow retention.
       - `nupp check` accepts sibling regions from the audited partition constructor, including empty and nonzero-offset partitions, refuses a partition whose byte size overflows, and keeps the owner loaned from submission until join.
-    - [ ] `partition-positive-and-negative` Cover disjoint and overlapping accesses
-      - [ ] `partition-overlap-refusal` Refuse overlapping access and premature owner mutation
+    - [x] `partition-positive-and-negative` Cover disjoint and overlapping accesses
+      - [x] `partition-overlap-refusal` Refuse overlapping access and premature owner mutation
         - Reject overlapping writers, read/write overlap, owner reset/drop/resize, escaped handles, temporary-root escape, hidden captured aliases, and unsafe conversions that attempt to bypass an ordinary checked submission.
         - The checker rejects the Tecs-shaped race and lifetime counterexamples before execution.
-      - [ ] `partition-disjoint-admission` Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions
+      - [x] `partition-disjoint-admission` Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions
         - Admit disjoint sibling fields/partitions and overlapping readers, including nonzero offsets and empty regions. Cover early returns and every cleanup path.
         - The checker accepts the actual Tecs-shaped borrowing pattern.
 - [ ] `partition-runtime-foundations` Prepare the shared scheduler and descriptor checks (**PHASE**)
@@ -315,7 +402,7 @@ graph TD
       - `tests/integration/runtime/partitionshutdowntest.nupp` submits nested work with every lane busy and finishes without deadlock, and shuts the runtime down with jobs outstanding and returns only after every job has joined.
 - [ ] `partition-execution` Implement synchronous partition execution, then structured batches (**PHASE**)
   - [ ] `partition-sync-execution` Implement the synchronous partition operation
-    - Implement synchronous partition execution.
+    - Implement synchronous partition execution, and publish `coroutine.internal.jobs` as `coroutine.jobs`.
     - Jobs update the original storage concurrently with no payload copy and no worker VM entry.
     - It adds no public name or signature beyond what `partition-operation-surface` settled.
   - [ ] `partition-batch-execution` Implement the structured batch scope

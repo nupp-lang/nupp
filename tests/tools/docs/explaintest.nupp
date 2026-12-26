@@ -9,8 +9,8 @@ local nogc: any = loader("nupp.compiler.check.nogc")
 local json: any = loader("testjson")
 local fs: any = loader("nupp.compiler.fs")
 
-local HERE: any = loader("helpers.paths").absoluteTests
-local incli: any = loader("helpers.incli")
+local HERE: any = loader("tests.helpers.paths").absoluteTests
+local incli: any = loader("tests.helpers.incli")
 
 local M = {}
 

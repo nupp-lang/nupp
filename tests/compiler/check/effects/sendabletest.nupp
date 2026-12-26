@@ -6,10 +6,10 @@ local testAssert = require("assert")
 -- here: module members, contextual literals, effectively-final captures, capture
 -- copyability, and the ordinary function relation.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local sharedEnv = envMod.new(HERE)
 
 -- The fragment returns its table, which is what makes it a module: `m` is then the

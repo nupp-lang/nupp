@@ -1,0 +1,385 @@
+--[[
+The suites under a project's test directory, the groups and scopes its
+configuration gives them, and the ones a command line selects.
+]]
+module nupp.tools.test.suites
+
+const fs = require("nupp.compiler.fs")
+const options = require("nupp.tools.test.options")
+
+--- One suite file.
+export type Suite = {
+    --- The file's stem, unique in the tree.
+    name: string,
+    extension: string,
+
+    --- The file, below the test directory.
+    path: string,
+    scope: string?
+}
+
+--- What a project's tests/groups.nupp says of its suites beside their groups.
+export type Policy = any
+
+--- A project's suites and its configuration of them.
+export type Catalog = {
+    --- The test directory.
+    root: string,
+    all: {Suite},
+    byName: {[string]: Suite},
+    groups: {[string]: {string}},
+    policy: Policy?,
+
+    --- The configuration's text, for a result cache to key on.
+    configuration: string,
+
+    --- The project's tests/budgets.nupp, or nil where it has none.
+    budgets: any
+}
+
+const NOT_SEARCHED: {
+    [string]: boolean
+} = {
+    fixtures = true,
+    corpus = true,
+    sessions = true,
+    helpers = true,
+    data = true,
+    node_modules = true,
+    [".git"] = true,
+    [".rocks"] = true,
+    build = true,
+}
+const SCOPES: {[string]: boolean} = {unit = true, component = true, integration = true, delivery = true}
+
+-- The configuration's file, and the name it had before the runner read Nupp.
+const GROUPS_FILES: {string} = {"groups.nupp", "groups.lua"}
+const BUDGETS_FILE = "budgets.nupp"
+const TRIAGE_FILE = "triage.nupp"
+
+-- A short suite to copy, for whoever is told theirs must be in Nupp.
+const EXAMPLE_SUITE = "tests/nupp/io/cache/boundedcachetest.nupp"
+
+local refuse = options.refuse
+
+--- The directory a suite's package is, below the test directory.
+export function packageOf(suite: Suite): string
+    return suite.path:match("^(.*)/") or "."
+end
+
+local function discover(root: string): ({Suite}, {[string]: Suite})
+    local all: {Suite} = {}
+    local byName: {[string]: Suite} = {}
+    local absolute = fs.absolute(root)
+    local prefix = absolute:sub(-1) == "/" and absolute or absolute .. "/"
+    local paths = fs.listFiles(absolute, function(name: string): boolean
+        return NOT_SEARCHED[name] == true
+    end)
+    for _, file in ipairs(paths) do
+        local path = file:sub(#prefix + 1)
+        local name, extension = fs.basename(path):match("^(.*test)%.([^.]+)$")
+        if name ~= nil and (extension == "lua" or extension == "nupp") then
+            local other = byName[name]
+            if other ~= nil then
+                refuse(("duplicate test suite %s: %s and %s"):format(name, other.path, path))
+            end
+            local suite: Suite = {name = name, extension = extension as string, path = path}
+            byName[name] = suite
+            all[#all + 1] = suite
+        end
+    end
+
+    return all, byName
+end
+
+-- The values the configuration file at `path` returns. It is read as Lua, whose
+-- syntax it keeps to, so a project's file loads without being compiled.
+local function readConfiguration(path: string, what: string): (any, any)
+    local loadFile: any = loadfile
+    local chunk, problem = loadFile(path)
+    local ok, value, second = false, problem, nil
+    if chunk ~= nil then
+        ok, value, second = pcall(chunk)
+    end
+    if not ok or type(value) ~= "table" then
+        refuse(("cannot load test %s: %s"):format(what, tostring(value)))
+    end
+
+    return value, second
+end
+
+--- Reads the project's suites and configuration from its test directory.
+export function read(root: string): Catalog
+    local all, byName = discover(root)
+    local catalog: Catalog = {root = root, all = all, byName = byName, groups = {}, configuration = ""}
+    for _, name in ipairs(GROUPS_FILES) do
+        local path = root .. "/" .. name
+        local text = fs.readFile(path)
+        if text ~= nil then
+            local groups, policy = readConfiguration(path, "groups")
+            catalog.groups, catalog.policy, catalog.configuration = groups, policy, text
+            break
+        end
+    end
+    local budgets = root .. "/" .. BUDGETS_FILE
+    if fs.readFile(budgets) ~= nil then
+        catalog.budgets = readConfiguration(budgets, "budgets")
+    end
+
+    return catalog
+end
+
+-- The Lua pattern a `*` glob over suite names stands for.
+local function globPattern(glob: string): string
+    return "^" .. (glob:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0"):gsub("%*", ".*")) .. "$"
+end
+
+local function sortedNames(set: {[string]: any}): {string}
+    local names: {string} = {}
+    for name in pairs(set) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return names
+end
+
+-- The suites one member of a group names, added to `matched`. Answers how many.
+local function addMember(catalog: Catalog, member: string, matched: {[string]: boolean}): integer
+    if member:find("*", 1, true) == nil then
+        if catalog.byName[member] == nil then
+            return 0
+        end
+        matched[member] = true
+
+        return 1
+    end
+    local hits: integer = 0
+    local pattern = globPattern(member)
+    for _, suite in ipairs(catalog.all) do
+        if suite.name:match(pattern) ~= nil then
+            matched[suite.name] = true
+            hits = hits + 1
+        end
+    end
+
+    return hits
+end
+
+-- Every suite group `name` holds. A member is a suite name or a `*` glob over
+-- them, and `!name` takes a suite a glob matched back out. A member that matches
+-- nothing is refused, and so is an exclusion of a suite the group does not hold:
+-- a group that silently covers other than it says is what groups exist to end.
+local function expandGroup(catalog: Catalog, name: string): {[string]: boolean}
+    local members = catalog.groups[name]
+    if members == nil then
+        refuse(("no test group named %s (have %s)"):format(name, table.concat(sortedNames(catalog.groups), ", ")))
+    end
+    local matched: {[string]: boolean} = {}
+    local excluded: {string} = {}
+    for _, member in ipairs(members) do
+        if member:sub(1, 1) == "!" then
+            excluded[#excluded + 1] = member:sub(2)
+        elseif addMember(catalog, member, matched) == 0 then
+            refuse(("test group %s names %s, which matches no suite"):format(name, member))
+        end
+    end
+    for _, suite in ipairs(excluded) do
+        if not matched[suite] then
+            refuse(("test group %s excludes %s, which it does not hold"):format(name, suite))
+        end
+        matched[suite] = nil
+    end
+
+    return matched
+end
+
+local type ScopeGlob = {
+    glob: string,
+    pattern: string,
+    scope: string,
+    hits: integer
+}
+
+local function scopeGlobs(policy: Policy): {ScopeGlob}
+    local globs: {ScopeGlob} = {}
+    for glob, scope in pairs((policy.scopeGlobs or {}) as {[string]: string}) do
+        globs[#globs + 1] = {glob = glob, pattern = globPattern(glob), scope = scope, hits = 0}
+    end
+    table.sort(globs, function(left: ScopeGlob, right: ScopeGlob): boolean
+        return left.glob < right.glob
+    end)
+
+    return globs
+end
+
+-- Gives every suite its scope. A named scope wins over a glob's, and a glob that
+-- claims no suite is refused as a group member that matches nothing is.
+local function assignScopes(catalog: Catalog, policy: Policy): nil
+    local globs = scopeGlobs(policy)
+    for _, suite in ipairs(catalog.all) do
+        suite.scope = policy.scopes[suite.name]
+        for _, glob in ipairs(globs) do
+            if suite.name:match(glob.pattern) ~= nil then
+                glob.hits = glob.hits + 1
+                suite.scope = suite.scope or glob.scope
+            end
+        end
+        if not SCOPES[suite.scope or ""] then
+            refuse("test suite " .. suite.name .. " has no valid scope in tests/groups.nupp")
+        end
+    end
+    for _, glob in ipairs(globs) do
+        if glob.hits == 0 then
+            refuse(("tests/groups.nupp scopes %s, which matches no suite"):format(glob.glob))
+        end
+    end
+end
+
+-- A requirement naming a suite that no longer exists would quietly stop meaning
+-- anything, as a group member would.
+local function checkRuntimes(catalog: Catalog, policy: Policy): nil
+    for key, requirement in pairs((policy.runtimes or {}) as {[string]: any}) do
+        if catalog.byName[key:match("^[^/]+") or ""] == nil then
+            refuse(("tests/groups.nupp requires a runtime of %s, which names no suite"):format(key))
+        elseif requirement.runtime ~= "vm" and requirement.runtime ~= "core"
+            or type(requirement.reason) ~= "string"
+        then
+            refuse(("tests/groups.nupp requires vm or core of %s, with a reason"):format(key))
+        end
+    end
+end
+
+-- A project that keeps a triage record writes its suites in Nupp. The record names
+-- the Lua suites left, each kept until the code it tests is deleted.
+local function checkLuaSuites(catalog: Catalog): nil
+    local text = fs.readFile(catalog.root .. "/" .. TRIAGE_FILE)
+    if text == nil or catalog.budgets == nil then
+        return
+    end
+    local dispositions, problem = catalog.budgets.dispositions(text)
+    if dispositions == nil then
+        refuse("cannot read the triage record: " .. tostring(problem))
+    end
+    for _, suite in ipairs(catalog.all) do
+        if suite.extension == "lua" and dispositions[suite.name] ~= "retire-with" then
+            refuse(
+                (
+                    "test suite %s is Lua, and tests/triage.nupp does not mark it retire-with: "
+                    .. "write it in Nupp, as %s is"
+                ):format(suite.path, EXAMPLE_SUITE)
+            )
+        end
+    end
+end
+
+--- Holds the configuration to the suites there are, and gives each its scope.
+export function validate(catalog: Catalog, chosen: options.Options): nil
+    local policy = catalog.policy
+    if policy ~= nil and policy.scopes ~= nil then
+        assignScopes(catalog, policy)
+    elseif chosen.scope ~= nil and chosen.scope ~= "all" then
+        refuse("--scope requires scope definitions in tests/groups.nupp")
+    end
+    if policy ~= nil then
+        checkRuntimes(catalog, policy)
+    end
+    checkLuaSuites(catalog)
+end
+
+--- The lines `--list-groups` prints.
+export function groupLines(catalog: Catalog): {string}
+    local lines: {string} = {}
+    for _, name in ipairs(sortedNames(catalog.groups)) do
+        lines[#lines + 1] = name .. ": " .. table.concat(sortedNames(expandGroup(catalog, name)), " ")
+    end
+
+    return lines
+end
+
+-- What the command line left out: "everything this workflow has not already run",
+-- which keeps a later broad run from repeating a focused one.
+local function removedBy(catalog: Catalog, chosen: options.Options): {[string]: boolean}
+    local removed: {[string]: boolean} = {}
+    for _, name in ipairs(chosen.excluded) do
+        if catalog.byName[name] == nil then
+            refuse(("no test suite named %s to exclude"):format(name))
+        end
+        removed[name] = true
+    end
+    for _, name in ipairs(chosen.excludedGroups) do
+        for suite in pairs(expandGroup(catalog, name)) do
+            removed[suite] = true
+        end
+    end
+
+    return removed
+end
+
+-- What the command line named, or nil when it named nothing.
+local function namedBy(catalog: Catalog, chosen: options.Options): {[string]: boolean}?
+    if #chosen.suites == 0 and #chosen.groups == 0 then
+        return nil
+    end
+    local named: {[string]: boolean} = {}
+    for _, name in ipairs(chosen.suites) do
+        named[name] = true
+    end
+    for _, name in ipairs(chosen.groups) do
+        for suite in pairs(expandGroup(catalog, name)) do
+            named[suite] = true
+        end
+    end
+
+    return named
+end
+
+-- Whether a run of `chosen` covers `scope`. Delivery suites run only when they
+-- are asked for.
+local function covers(chosen: options.Options, scope: string?, explicit: boolean): boolean
+    if chosen.scope ~= nil then
+        return chosen.scope == "all" or chosen.scope == scope
+    end
+
+    return scope ~= "delivery" or explicit
+end
+
+--- The suites this process was asked for, in name order.
+---
+--- A process that works from a queue does not know what it will run until it
+--- claims it, and is given none.
+export function select(catalog: Catalog, chosen: options.Options, wanted: {[string]: any}?): {Suite}
+    local named = namedBy(catalog, chosen)
+    local removed = removedBy(catalog, chosen)
+    local selected: {Suite} = {}
+    if chosen.queue ~= nil then
+        return selected
+    end
+    local explicit = named ~= nil or wanted ~= nil
+    for _, suite in ipairs(catalog.all) do
+        if not removed[suite.name]
+            and covers(chosen, suite.scope, explicit)
+            and (named == nil or named[suite.name])
+            and (wanted == nil or wanted[suite.name] ~= nil)
+        then
+            selected[#selected + 1] = suite
+        end
+    end
+    table.sort(selected, function(a: Suite, b: Suite): boolean
+        return a.name .. "." .. a.extension < b.name .. "." .. b.extension
+    end)
+
+    return selected
+end
+
+--- Why the suite or case `key` cannot run here, or nil when it can. The
+--- configuration names what ran only on the VM the native core replaced.
+export function unavailable(catalog: Catalog, key: string): string?
+    local runtimes = catalog.policy ~= nil and catalog.policy.runtimes or nil
+    local requirement = runtimes ~= nil and runtimes[key] or nil
+    if requirement == nil or requirement.runtime == "core" then
+        return nil
+    end
+
+    return "needs the Rust VM: " .. tostring(requirement.reason)
+end

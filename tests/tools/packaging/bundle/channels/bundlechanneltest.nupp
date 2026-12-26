@@ -1,11 +1,11 @@
 local loader: any = require
-local fixture: any = loader("helpers.bundlefixture")
+local fixture: any = loader("tests.helpers.bundlefixture")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
 local run: any = fixture.run
 
-local test: any = loader("helpers.bundlefixture").test
-local EXECUTABLE: any = loader("helpers.bundlefixture").EXECUTABLE
+local test: any = loader("tests.helpers.bundlefixture").test
+local EXECUTABLE: any = loader("tests.helpers.bundlefixture").EXECUTABLE
 
 local M = {}
 
@@ -635,7 +635,7 @@ end
         "the stress cases hold unstressed: " .. output
     )
     stressRuns(dir)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

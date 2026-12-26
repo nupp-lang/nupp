@@ -4,7 +4,7 @@
 -- capable of observing its effects.
 --
 -- They also hold the four files that describe CI to one account of it: the
--- classifier, `.github/ci-coverage.json`, the workflow, and `tests/groups.lua`.
+-- classifier, `.github/ci-coverage.json`, the workflow, and `tests/groups.nupp`.
 local loader: any = require
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
@@ -206,7 +206,7 @@ function M.partialEvaluatorChangesSelectTheCompilersChecks(): nil
     end
 
     -- The group stays, for running the evaluator's suites alone.
-    local groups: any, policy: any = dofile("tests/groups.lua")
+    local groups: any, policy: any = dofile("tests/groups.nupp")
     test.eq(table.concat(groups["partial-evaluation"], ","), "pe*test,!perfbudgettest")
     test.eq(policy.scopeGlobs["pe*test"], "component")
     test.eq(policy.scopes.pecoreformtest, nil, "a PE suite takes its scope from the glob")
@@ -223,7 +223,7 @@ function M.fastChecksKeyTheCacheByTheSelectedCompiler(): nil
     local restore = assert(job:match("Restore the content%-validated compiler cache(.-)\n      %- name:"))
     local key = assert(restore:match("\n          key: (.-)\n          restore%-keys:"))
     test(key:find("'.nupp/core-cli/current'", 1, true), "a new compiler can refresh stale entries on trunk")
-    for _, input in ipairs({"src/**", "tests/tools/test/runner/**", "evals/lib/**", "nupp.lua"}) do
+    for _, input in ipairs({"src/**", "evals/lib/**", "nupp.lua"}) do
         test(key:find("'" .. input .. "'", 1, true), "fast checks cover " .. input)
     end
     local id = assert(restore:match("id: ([%w%-]+)"))
@@ -240,13 +240,7 @@ end
 function M.windowsChecksAreKeyedByEverythingTheyRead(): nil
     local gate = assert(compilerWorkflow():match("id: windows%-check\n(.-)\n      %- name: Run the native platform"))
     local key = assert(gate:match("key: &windows%-check%-key (.-)\n          restore%-keys:"))
-    for _, input in ipairs({
-        ".nupp/core-cli/current",
-        "nupp.lua",
-        "src/**",
-        "tests/tools/test/runner/**",
-        "evals/lib/**"
-    }) do
+    for _, input in ipairs({".nupp/core-cli/current", "nupp.lua", "src/**", "evals/lib/**"}) do
         test(key:find("'" .. input .. "'", 1, true), "Windows checks cover " .. input)
     end
     test(gate:find("key: *windows-check-key", 1, true))
@@ -438,7 +432,7 @@ function M.gpuChangeSelectsBothAdapters(): nil
     selects("src/nupp/gpu/kernel.nupp", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
     selects("src/io/gpu/kernel.nupp", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
     selects("src/nupp/compiler/gpu/wgsl.nupp", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
-    selects("tests/stdlib/io/gpu/gpumapcases.lua", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
+    selects("tests/stdlib/io/gpu/gpumapcases.nupp", {"gpu-linux", "gpu-windows", "fast-checks", "linux-integration"})
     selects("src/nupp/runtime/provider/nativegpu.nupp", {
         "gpu-linux",
         "gpu-windows",
@@ -1112,7 +1106,7 @@ end
 -- rename can be found. Ask here instead. Globs are left alone: they track new
 -- suites by construction, and the runner refuses a glob matching nothing.
 function M.everyNamedGroupMemberNamesASuiteThatExists(): nil
-    local groups = dofile("tests/groups.lua")
+    local groups = dofile("tests/groups.nupp")
     local suites = {}
     for _, path in ipairs(loader("nupp.compiler.fs").listFiles("tests")) do
         local name, extension = path:match("/([^/]+test)%.([^.]+)$")
@@ -1125,7 +1119,7 @@ function M.everyNamedGroupMemberNamesASuiteThatExists(): nil
         names[#names + 1] = name
     end
     table.sort(names)
-    test(#names > 0, "tests/groups.lua defines no groups")
+    test(#names > 0, "tests/groups.nupp defines no groups")
     for _, name in ipairs(names) do
         for _, member in ipairs(groups[name]) do
             if not member:find("*", 1, true) then
@@ -1163,7 +1157,7 @@ function M.everyBenchmarkRunnerInputReachesTheMeasurementSurface(): nil
         "src/nupp/tools/cli/bench.nupp",
         "tests/tools/bench/benchrunnertest.lua",
         "tests/tools/bench/process/benchrunnertest.lua",
-        "tests/helpers/benchprocess.lua",
+        "tests/helpers/benchprocess.nupp",
         "tests/fixtures/bench_fixed_records.nupp",
     }) do
         local surfaces = surfacesOf(path)
@@ -1184,7 +1178,7 @@ function M.everyTierUpInputReachesTheTierUpSurface(): nil
         "src/nupp/runtime/core/compiledcode.nupp",
         "tests/compiler/pe/petieruptest.lua",
         "tests/compiler/pe/x64guestharness.lua",
-        "tests/helpers/corebridge.lua",
+        "tests/helpers/corebridge.nupp",
         "tests/compiler/pe/tierup/hot.nupp",
         "tests/compiler/pe/tierup/compiledfunction.nupp",
         "tests/compiler/pe/corpus/scalar.nupp",
@@ -1232,7 +1226,7 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface(): nil
         "an ordinary compiler change should not pay for the runner suite"
     )
 
-    local groups = dofile("tests/groups.lua")
+    local groups = dofile("tests/groups.nupp")
     local gated = groups["measurement"]
     test(gated ~= nil, "the measurement group should exist")
     test.eq(table.concat(gated, ","), "benchrunnertest", "the runner suite is the one measurement gate")
@@ -1246,7 +1240,7 @@ function M.gatingTheRunnerSuiteDoesNotGateTheRestOfTheBenchSurface(): nil
         end
     end
 
-    local groupsSource = io.open("tests/groups.lua", "r")
+    local groupsSource = io.open("tests/groups.nupp", "r")
     local groupsText = groupsSource:read("*a")
     groupsSource:close()
     test(
@@ -1260,7 +1254,7 @@ end
 -- reaches; a suite in a lane-owned group runs every lane.
 function M.aSuiteOnlyChangeRunsItsSuitesBesideTheGates(): nil
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
-    local groups = dofile("tests/groups.lua")
+    local groups = dofile("tests/groups.nupp")
     for _, platform in ipairs(composer.platforms) do
         local legs = composer.changedSuites(platform, {"cichangeclassifiertest", "filestest", "bundletest"}, groups)
         local gates, slices, bundle, shards = 0, 0, 0, 0
@@ -1310,7 +1304,7 @@ end
 -- change, and in no other leg.
 function M.selectedSurfacesRunInTheirOwnLegs(): nil
     local composer = dofile(".github/scripts/compose-integration-matrix.lua")
-    local groups = dofile("tests/groups.lua")
+    local groups = dofile("tests/groups.nupp")
     local wanted: any = {
         linux = {
             ["tier-up"] = {select = "--case-shards=" .. table.concat(groups["tier-up"], ","), legs = 2},
@@ -1394,7 +1388,7 @@ function M.localBatchSelectionUsesTheCiSurfaceUnion(): nil
         table.concat(required.suites, ","),
         "cichangeclassifiertest,hotreloadguaranteetest,hotreloadtest,loadtest,testcachetest"
     )
-    test(localPolicy.select({"tests/stdlib/serde/serdetest.nupp", "tests/helpers/paths.lua"}, suites).all)
+    test(localPolicy.select({"tests/stdlib/serde/serdetest.nupp", "tests/helpers/paths.nupp"}, suites).all)
     test(localPolicy.select({"tests/stdlib/serde/gonetest.lua"}, suites).all)
     -- A `.nupp` suite is a suite file too, required by its module name.
     suites["tests/integration/runtime/handlerordertest.nupp"] = "return {}"
