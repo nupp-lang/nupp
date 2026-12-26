@@ -1,0 +1,155 @@
+module nupp.compiler.vm.typedvalues
+
+--[[
+The typed forms of today's value instructions
+(nupp.runtime.typed.handlers.value and index), as the lowering writes them in a
+typed function. Most take the place of one instruction each, once a function's
+jumps are known (`replace`): a jump back stays today's, since that is where a
+budget is charged and a cancelled program stops. Three take in a constant the
+instruction reads, so its own instruction is never written (`folded`): a field's
+name in `GETKEY.V` and `SETKEY.V`, and the nil `ISNIL.V` compares with.
+]]
+
+local sections = require("nupp.compiler.vm.typedsections")
+const {type Layout} = require("nupp.compiler.vm.framearrays")
+
+-- What `KV` names each plain value by.
+const PLAIN: {[string]: integer} = {["nil"] = 0, ["false"] = 1, ["true"] = 2}
+
+-- Today's instructions with a typed form of the same operands.
+const SAME: {
+    [string]: string
+} = {
+    Move = "MOV.V",
+    GetCell = "GETCELL.V",
+    SetCell = "SETCELL.V",
+    GetUpval = "GETUPVAL.V",
+    Not = "NOT.V",
+    GetIdx = "GETIDX.V",
+    SetIdx = "SETIDX.V",
+    Eq = "EQ.V"
+}
+
+-- Today's jumps, and what each is forward.
+const FORWARD: {[string]: string} = {Jmp = "JMP", JmpIf = "JT.V", JmpIfNot = "JF.V"}
+
+--- The constants of a graph that only its instructions' typed forms read: the
+--- string each value that names a field holds, and the values that are nil.
+export record Folded
+    keys: {[integer]: string}
+    nils: {[integer]: boolean}
+end
+
+--- A graph with no constant folded.
+export function none(): Folded
+    return Folded(keys = {}, nils = {})
+end
+
+-- Whether operation `at` of block `block` reads or writes `array`.
+local function accesses(array: Layout?, block: integer, at: integer): boolean
+    if array == nil or array.block ~= block then
+        return false
+    end
+
+    return array.reads[at] ~= nil or array.stores[at] ~= nil
+end
+
+--- The constants of graph `g` each read only where a typed instruction takes it
+--- in. `immediates` is how many leading operands of each operation are not values,
+--- and `array` and `stacked` are its arrays in the frame, whose accesses keep their
+--- operands in their slots.
+export function folded(g: any, immediates: {[string]: integer}, array: Layout?, stacked: Layout?): Folded
+    local found = none()
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local value = block.dst[at] as integer?
+            if value ~= nil and op == "Nil" then
+                found.nils[value as integer] = true
+            elseif value ~= nil and op == "K" then
+                local constant = g.constants[(block.args[at][1] as integer) + 1]
+                if constant ~= nil and constant.kind == "str" then
+                    found.keys[value as integer] = constant.value as string
+                end
+            end
+        end
+    end
+
+    local function read(value: integer?): nil
+        if value ~= nil then
+            found.keys[value as integer] = nil
+            found.nils[value as integer] = nil
+        end
+    end
+
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local args = block.args[at]
+            local indexes = (op == "GetIdx" or op == "SetIdx")
+                and not (accesses(array, block.id as integer, at) or accesses(stacked, block.id as integer, at))
+            local compares = op == "Eq" and found.nils[args[1]] ~= found.nils[args[2]]
+            for index = (immediates[op] or 0) + 1, #args do
+                if indexes and index == 2 then
+                    found.nils[args[index]] = nil
+                elseif not (compares and found.nils[args[index]]) then
+                    read(args[index])
+                end
+            end
+        end
+        local term = block.term
+        read(term.value)
+        read(term.spread)
+        read(term.callee)
+        for _, values in ipairs({term.values or {}, term.args or {}}) do
+            for _, value in ipairs(values) do
+                read(value)
+            end
+        end
+        for _, edge in ipairs(term.edges or {}) do
+            for _, value in ipairs(edge.args) do
+                read(value)
+            end
+        end
+    end
+
+    return found
+end
+
+-- The typed form of `instruction`, one of today's with its jump, if any, known:
+-- itself where there is none.
+local function replace(instruction: {any}, constants: {any}, pool: {sections.Entry}): {any}
+    local name = instruction[1] as string
+    if name == "Nil" then
+        return {"KV", instruction[2], PLAIN["nil"]}
+    elseif name == "K" then
+        local constant = constants[(instruction[3] as integer) + 1]
+        if constant.kind == "str" then
+            return {"KSTR", instruction[2], sections.string(pool, constant.value as string)}
+        elseif PLAIN[constant.kind as string] ~= nil then
+            return {"KV", instruction[2], PLAIN[constant.kind as string]}
+        end
+
+        return instruction
+    end
+    local typed = SAME[name]
+    if typed == nil and FORWARD[name] ~= nil and (instruction[#instruction] as integer) >= 0 then
+        typed = FORWARD[name]
+    end
+    if typed == nil then
+        return instruction
+    end
+    local made: {any} = {typed}
+    for index = 2, #instruction do
+        made[index] = instruction[index]
+    end
+
+    return made
+end
+
+--- Gives each of `instructions`, a typed function's with its jumps known, its typed
+--- form, where it has one. `constants` are the function's, by today's numbers, and
+--- `pool` its typed pool, which gains the strings named.
+export function replaceAll(instructions: {{any}}, constants: {any}, pool: {sections.Entry}): nil
+    for index, instruction in ipairs(instructions) do
+        instructions[index] = replace(instruction, constants, pool)
+    end
+end

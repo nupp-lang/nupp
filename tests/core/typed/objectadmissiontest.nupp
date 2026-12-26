@@ -405,6 +405,87 @@ function M.aLoopClosesItsRegionEachPass(): nil
     refused("a start the loop writes over", changed(code, 6, {"KINT", 0, 0}))
 end
 
+-- The instructions on tagged values, each reading slot 2.
+const READING: {
+    Code
+} = {
+    {{"GETCELL.V", 3, 2}},
+    {{"SETCELL.V", 2, 1}, {"SETCELL.V", 1, 2}},
+    {{"JT.V", 2, 0}, {"JF.V", 2, 0}, {"NOT.V", 3, 2}, {"ISNIL.V", 3, 2}},
+    {{"GETKEY.V", 3, 2, 1}, {"SETKEY.V", 2, 1, 1}, {"SETKEY.V", 1, 2, 1}},
+    {{"GETIDX.V", 3, 2, 1}, {"GETIDX.V", 3, 1, 2}},
+    {{"SETIDX.V", 2, 1, 1}, {"SETIDX.V", 1, 2, 1}, {"SETIDX.V", 1, 1, 2}},
+    {{"EQ.V", 3, 2, 1}, {"EQ.V", 3, 1, 2}}
+}
+
+-- None of them takes an object, since a table, a cell or a metamethod could keep it;
+-- the same instruction is admitted once the slot holds a plain value. The code jumps
+-- over it, so only the check of the chunk answers.
+function M.aValueInstructionTakesNoObject(): nil
+    needsTypedRuntime()
+    for _, class in ipairs({"GC", "RESULT", "FRAME", "REGION"}) do
+        for _, instructions in ipairs(READING) do
+            for _, instruction in ipairs(instructions) do
+                local name = instruction[1] .. " of a " .. class .. " object"
+                local open: {any} = class == "REGION" and {"REGION.OPEN", 0} or {"KINT", 0, 0}
+                local close: {any} = class == "REGION" and {"REGION.CLOSE", 0} or {"KINT", 0, 0}
+                local code: Code = {
+                    ENTER,
+                    {"KV", 4, 2},
+                    open,
+                    {"NEW." .. class, 2, 1, 0, 0},
+                    {"KV", 2, 0},
+                    {"JT.V", 4, 1},
+                    instruction,
+                    close,
+                    {"Ret", 1}
+                }
+                accepted(name, code, 1)
+                refused(name, changed(code, 5, {"KV", 3, 0}))
+            end
+        end
+    end
+end
+
+-- What defines a plain value ends what an object's slot held.
+function M.aValueInstructionEndsAnObject(): nil
+    needsTypedRuntime()
+    for _, instruction in ipairs(
+        {{"KV", 2, 0}, {"KSTR", 2, 1}, {"NOT.V", 2, 1}, {"ISNIL.V", 2, 1}, {"EQ.V", 2, 1, 1}} as Code
+    ) do
+        local code: Code = {ENTER, {"NEW.FRAME", 2, 0, 1, 0}, instruction, {"NOT.V", 3, 2}, {"Ret", 1}}
+        accepted(instruction[1] as string, code, 1)
+        refused(instruction[1] as string, changed(code, 4, {"LOADF.I64", 0, 2, 0}))
+    end
+end
+
+-- One that may call a metamethod stages it in the frame's last slots, which hold no
+-- object then.
+function M.aMetamethodsSlotsHoldNoObject(): nil
+    needsTypedRuntime()
+    local last = conformance.valueSlots() - 1
+    for _, instruction in ipairs(
+        {
+            {"GETKEY.V", 3, 1, 1},
+            {"SETKEY.V", 1, 1, 1},
+            {"GETIDX.V", 3, 1, 1},
+            {"SETIDX.V", 1, 1, 1},
+            {"EQ.V", 3, 1, 1}
+        } as Code
+    ) do
+        local code: Code = {
+            ENTER,
+            {"KV", 4, 2},
+            {"NEW.FRAME", last - 4, 0, 1, 0},
+            {"JT.V", 4, 1},
+            instruction,
+            {"Ret", 1}
+        }
+        accepted(instruction[1] as string, code, 1)
+        refused(instruction[1] as string, changed(code, 3, {"NEW.FRAME", last - 3, 0, 1, 0}))
+    end
+end
+
 -- Where errors land, `code` is refused, and it is accepted anywhere else.
 local function refusedWhereErrorsLand(name: string, code: Code, expected: any): nil
     accepted(name .. " where no error lands", code, expected)
@@ -432,6 +513,8 @@ function M.anErrorLeavesASlotWhatItHeld(): nil
     }
     accepted("a sum beside an object", code, 7)
     test.eq(conformance.runCode(code, nil, true), 7)
+    -- A constant is as much a copy as today's Nil.
+    test.eq(conformance.runCode(changed(code, 8, {"KV", 5, 0}), nil, true), 7)
     local over = changed(code, 6, {"Add", 2, 1, 1})
     refusedWhereErrorsLand("a sum over an object, read", changed(over, 11, {"Ret", 2}), 2)
     accepted("a sum over an object, not read", over, 7)

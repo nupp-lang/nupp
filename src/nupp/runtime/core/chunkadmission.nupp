@@ -41,6 +41,8 @@ const BYTE_MASK: uint64 = 0xffULL
 const SIGNED_MASK: uint64 = 0xffffffffULL
 -- A signed word at or past this is negative.
 const NEGATIVE: uint64 = 0x80000000ULL
+-- How many plain values KV's signed word names: nil, false and true.
+const PLAIN_VALUES: uint64 = 3ULL
 const ABSENT: uint64 = 0xffffffffULL
 -- The largest id a module operand, a signed word, holds.
 const MODULE_LIMIT: uint64 = 0x7fffffffULL
@@ -547,7 +549,10 @@ local function scan(
             return 0ULL
         end
         if phase == UPVALUES then
-            if op == opcodes.GET_UPVAL and held ~= 0ULL and signedAt(d, at) + 1ULL >= held then
+            if (op == opcodes.GET_UPVAL or op == opcodes.TYPED_GETUPVAL_V)
+                and held ~= 0ULL
+                and signedAt(d, at) + 1ULL >= held
+            then
                 return 0ULL
             end
         else
@@ -586,7 +591,11 @@ local function scan(
                 if not typedReturn(d, op, at, nv, counts, entry, signature) then
                     return 0ULL
                 end
-            elseif op == opcodes.GET_UPVAL then
+            elseif op == opcodes.TYPED_KV then
+                if signedAt(d, at) >= PLAIN_VALUES then
+                    return 0ULL
+                end
+            elseif op == opcodes.GET_UPVAL or op == opcodes.TYPED_GETUPVAL_V then
                 -- A module's chunk runs with no closure to read.
                 if signedAt(d, at) >= NEGATIVE or kindOf(d, owner) ~= catalog.FUNCTION then
                     return 0ULL
