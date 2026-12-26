@@ -16,11 +16,15 @@ local {
 } = require("nupp.runtime.typed.handlers.fields")
 
 --- The first instruction of a typed function: how many integer (`a`),
---- float (`b`) and vector (`c`) slots its frame holds. Admission and the
+--- float (`b`) and vector (`c`) slots its frame holds, the instruction typed
+--- calls enter at (`d`, or 0 for none) and what they pass and take (`w`):
+--- how many parameters are values, integers, floats and vectors, a byte
+--- each, then the results in order, their count in four bits and each one's
+--- class in two (nupp.runtime.core.frames.FunctionInfo). Admission and the
 --- catalog read it; running it does nothing.
 export const ENTER = declare.family({
     name = "ENTER",
-    operands = {a = "n", b = "n", c = "n"},
+    operands = {a = "n", b = "n", c = "n", d = "n", w = "n"},
     allocates = false,
     suspends = false
 })
