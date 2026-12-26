@@ -19,7 +19,9 @@ local record Link
 end
 
 local function refused(err: compiler.CompileError?): compiler.CompileError
-    return assert(err, "the source compiled")
+    assert(err, "the source compiled")
+
+    return err
 end
 
 function M.anExpressionGivesItsValue(): nil

@@ -1,0 +1,34 @@
+-- The `compiler` module used by its bare name, as other library modules are. Nothing
+-- here may require it: a call the checker does not know by name loses its types and
+-- stops when it runs.
+local loader: any = require
+local testAssert: any = loader("assert")
+
+local M = {}
+
+local function refused(err: compiler.CompileError?): compiler.CompileError
+    assert(err, "the source compiled")
+
+    return err
+end
+
+function M.compileAndImportsKeepTheirTypes(): nil
+    const interfaces = compiler.imports<{i: integer}>()
+    local unit = assert(compiler.compile<integer>("10 + i", "sum", interfaces))
+    testAssert.eq(unit:run({i = 32}), 42)
+
+    local _, err = compiler.compile<integer>("\"ten\"", "sum")
+    testAssert.eq(assert(refused(err).diagnostics[1]).span.file, "sum")
+end
+
+function M.loadKeepsItsTypes(): nil
+    local path = os.tmpname()
+    local file = assert(io.open(path, "wb"))
+    file:write("return i * 2\n")
+    file:close()
+    local unit, err = compiler.load<integer>(path, compiler.imports<{i: integer}>())
+    os.remove(path)
+    testAssert.eq(assert(unit, tostring(err)):run({i = 21}), 42)
+end
+
+return M

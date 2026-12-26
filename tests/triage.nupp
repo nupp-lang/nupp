@@ -532,6 +532,7 @@ typedtest                     | keep        | -                     | the parser
 typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | keep        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; keeps the process starts its helpers make
 typeprovidertest              | keep        | -                     | comptime and derive: rejects malformed imported type descriptors; canonical type names keep private blueprints and retire preceding keys
+unitsbarenametest             | keep        | -                     | the runtime: compile, imports and load keep their types when the compiler module is used by its bare name
 unitstest                     | keep        | -                     | the runtime: source compiles to a unit that runs as fresh instances; wrong source, results and imports are refused with their place
 unsignedtexttest              | keep        | -                     | A checked uint64 writes its unsigned decimal wherever text is made of it: tostring and `..` on either side
 unusedtest                    | keep        | -                     | the checker: flags a local nothing reads; a require nothing uses names its module
