@@ -1,0 +1,375 @@
+local M = {}
+
+-- The text of the error `f` raises.
+local function failure(f: function(): any): string
+    local ok, problem = pcall(f)
+    assert(not ok, "expected an error")
+
+    return tostring(problem)
+end
+
+local function contains(text: string, part: string): boolean
+    return text:has(part)
+end
+
+local function same(a: {string}, b: {string}): boolean
+    if #a ~= #b then
+        return false
+    end
+    for index = 1, #a do
+        if a[index] ~= b[index] then
+            return false
+        end
+    end
+
+    return true
+end
+
+function M.indexFindsTheFirstOccurrenceFromInit(): nil
+    local s = "abcabcabc"
+    assert(s:index("abc") == 1)
+    assert(s:index("abc", 2) == 4)
+    assert(s:index("c") == 3)
+    assert(s:index("cab") == 3)
+    assert(s:index("abd") == nil)
+    assert(s:index("") == 1)
+    assert(s:index("", 4) == 4)
+    assert(s:index("", 10) == 10)
+    assert(s:index("", 11) == nil)
+    assert(s:index("a", 11) == nil)
+    -- A negative init counts from the end, as string.sub's start does.
+    assert(s:index("abc", -3) == 7)
+    assert(s:index("abc", -2) == nil)
+    assert(s:index("abc", -100) == 1)
+    assert(s:index("abc", 0) == 1)
+    assert(string.index(s, "bca") == 2)
+    assert(("x"):index("xy") == nil)
+    assert((""):index("") == 1)
+    assert((""):index("a") == nil)
+end
+
+function M.indexScansLongSubjectsAWordAtATime(): nil
+    local long = string.rep("abcdefgh", 100) .. "needle" .. string.rep("z", 13)
+    assert(long:index("needle") == 801)
+    assert(long:index("e", 800) == 802)
+    assert(long:index("z") == 807)
+    assert(long:index("zz", 818) == 818)
+    assert(long:index("zz", 819) == nil)
+    assert(long:index("needlez") == 801)
+    assert(long:index("needlf") == nil)
+    for at = 1, 16 do
+        local probe = string.rep("a", at - 1) .. "b" .. string.rep("a", 20)
+        assert(probe:index("b") == at)
+        assert(probe:index("ba") == at)
+    end
+    -- High bytes never look like a match of a lower one.
+    local high = string.rep("\x80\xff", 10) .. "\x7f"
+    assert(high:index("\x7f") == 21)
+    assert(high:index("\xff\x80") == 2)
+end
+
+function M.rindexFindsTheLastOccurrenceAtOrBeforeInit(): nil
+    local s = "abcabcabc"
+    assert(s:rindex("abc") == 7)
+    assert(s:rindex("abc", 6) == 4)
+    assert(s:rindex("abc", 7) == 7)
+    assert(s:rindex("abc", -3) == 7)
+    assert(s:rindex("abc", -4) == 4)
+    assert(s:rindex("c") == 9)
+    assert(s:rindex("x") == nil)
+    assert(s:rindex("") == 10)
+    assert(s:rindex("", 3) == 3)
+    assert(s:rindex("", 50) == 10)
+    assert(s:rindex("abc", 0) == 1)
+    assert(s:rindex("abcabcabcd") == nil)
+    assert(string.rindex("aaa", "aa") == 2)
+end
+
+function M.hasStartswithAndEndswithTestPlainText(): nil
+    assert(("hello"):has("ell"))
+    assert(not ("hello"):has("elo"))
+    assert(("hello"):has(""))
+    assert((""):has(""))
+    assert(not (""):has("a"))
+    assert(("a.b"):has("."))
+    assert(not ("ab"):has("."))
+    assert(("hello"):startswith("he"))
+    assert(("hello"):startswith(""))
+    assert(("hello"):startswith("hello"))
+    assert(not ("hello"):startswith("hello!"))
+    assert(not ("hello"):startswith("el"))
+    assert(("hello"):endswith("lo"))
+    assert(("hello"):endswith(""))
+    assert(not ("hello"):endswith("ll"))
+    assert(not ("lo"):endswith("hello"))
+    assert(string.startswith("%d", "%"))
+end
+
+function M.cutsAnswerTheRestAndWhetherTheAffixWasThere(): nil
+    local rest, found = ("prefix-body"):cutprefix("prefix-")
+    assert(rest == "body" and found)
+    rest, found = ("prefix-body"):cutprefix("body")
+    assert(rest == "prefix-body" and not found)
+    rest, found = ("name.nupp"):cutsuffix(".nupp")
+    assert(rest == "name" and found)
+    rest, found = ("name.nupp"):cutsuffix(".lua")
+    assert(rest == "name.nupp" and not found)
+    rest, found = ("x"):cutprefix("")
+    assert(rest == "x" and found)
+    rest, found = ("x"):cutsuffix("x")
+    assert(rest == "" and found)
+    assert(("abc"):cutprefix("a") == "bc")
+    assert(select("#", ("abc"):cutsuffix("c")) == 2)
+end
+
+function M.replaceIsLiteralAndCounts(): nil
+    local s, n = ("a.b.c"):replace(".", "%")
+    assert(s == "a%b%c" and n == 2)
+    s, n = ("a.b.c"):replace(".", "", 1)
+    assert(s == "ab.c" and n == 1)
+    s, n = ("aaaa"):replace("aa", "b")
+    assert(s == "bb" and n == 2)
+    s, n = ("aaa"):replace("aa", "b")
+    assert(s == "ba" and n == 1)
+    s, n = ("abc"):replace("x", "y")
+    assert(s == "abc" and n == 0)
+    s, n = ("abc"):replace("b", "%1", 0)
+    assert(s == "abc" and n == 0)
+    s, n = ("ab"):replace("ab", "")
+    assert(s == "" and n == 0 + 1)
+    assert(("x-y"):replace("-", "--") == "x--y")
+    assert(
+        contains(
+            failure(function(): any
+                return (("abc"):replace("", "x"))
+            end),
+            "empty search string"
+        )
+    )
+    assert(
+        contains(
+            failure(function(): any
+                return (("abc"):replace("a", "x", -1))
+            end),
+            "out of range"
+        )
+    )
+end
+
+function M.splitKeepsEmptyPiecesAndHonorsN(): nil
+    assert(same(("a,b,c"):split(","), {"a", "b", "c"}))
+    assert(same(("a,,b"):split(","), {"a", "", "b"}))
+    assert(same((""):split(","), {""}))
+    assert(same((","):split(","), {"", ""}))
+    assert(same(("abc"):split(","), {"abc"}))
+    assert(same(("a::b::c"):split("::"), {"a", "b", "c"}))
+    assert(same(("a,b,c"):split(",", 2), {"a", "b,c"}))
+    assert(same(("a,b,c"):split(",", 1), {"a,b,c"}))
+    assert(same(("a,b,c"):split(",", 9), {"a", "b", "c"}))
+    assert(same(string.split("1 2", " "), {"1", "2"}))
+    assert(
+        contains(
+            failure(function(): any
+                return ("abc"):split("")
+            end),
+            "empty separator"
+        )
+    )
+    assert(
+        contains(
+            failure(function(): any
+                return ("abc"):split(",", 0)
+            end),
+            "out of range"
+        )
+    )
+end
+
+function M.fieldsSplitsOnUnicodeWhiteSpace(): nil
+    assert(same(("  a b\t\tc\n"):fields(), {"a", "b", "c"}))
+    assert(same((""):fields(), {}))
+    assert(same(("   "):fields(), {}))
+    assert(same(("one"):fields(), {"one"}))
+    -- U+00A0, U+2003, U+3000 and U+0085 are white space; U+00E9 is not.
+    assert(same(("a\u{a0}b\u{2003}c\u{3000}d\u{85}\u{e9}"):fields(), {"a", "b", "c", "d", "\u{e9}"}))
+    -- A stray continuation byte is part of a field.
+    assert(same(("\x80 \xe2\x80"):fields(), {"\x80", "\xe2\x80"}))
+end
+
+function M.trimsStripWhiteSpaceOrAGivenSet(): nil
+    assert((" \t x y \n"):trim() == "x y")
+    assert((" \t x y \n"):trimstart() == "x y \n")
+    assert((" \t x y \n"):trimend() == " \t x y")
+    assert(("\u{3000}x\u{2029}"):trim() == "x")
+    assert(("\u{e9}x\u{e9}"):trim() == "\u{e9}x\u{e9}")
+    assert(("   "):trim() == "")
+    assert((""):trim() == "")
+    assert(("xxhixx"):trim("x") == "hi")
+    assert(("-=hi=-"):trim("=-") == "hi")
+    assert(("-=hi=-"):trimstart("=-") == "hi=-")
+    assert(("-=hi=-"):trimend("=-") == "-=hi")
+    assert(("\u{e9}\u{e8}hi\u{e8}"):trim("\u{e8}\u{e9}") == "hi")
+    -- A set's scalar is a whole scalar: U+00E9 does not take U+00E8's lead.
+    assert(("\u{e8}hi"):trim("\u{e9}") == "\u{e8}hi")
+    assert(("  hi  "):trim("") == "  hi  ")
+    -- Invalid bytes are units of their own, in the subject and in the set.
+    assert(("\xffhi\xff"):trim("\xff") == "hi")
+    assert(("\xe2\x80hi"):trimstart("\xe2") == "\x80hi")
+    assert(("hi\xe2\x80"):trimend("\x80") == "hi\xe2")
+end
+
+function M.countIsNonOverlapping(): nil
+    assert(("aaaa"):count("aa") == 2)
+    assert(("abcabc"):count("bc") == 2)
+    assert(("abc"):count("x") == 0)
+    assert((""):count("x") == 0)
+    assert(string.count("a,b,,c", ",") == 3)
+    assert(
+        contains(
+            failure(function(): any
+                return ("abc"):count("")
+            end),
+            "empty search string"
+        )
+    )
+end
+
+function M.codesYieldsOffsetsAndScalars(): nil
+    local offsets: {integer} = {}
+    local codes: {integer} = {}
+    for offset, code in ("a\u{e9}\u{20ac}\u{1f600}"):codes() do
+        offsets[#offsets + 1] = offset
+        codes[#codes + 1] = code
+    end
+    assert(#offsets == 4)
+    assert(offsets[1] == 1 and offsets[2] == 2 and offsets[3] == 4 and offsets[4] == 7)
+    assert(codes[1] == 0x61 and codes[2] == 0xe9 and codes[3] == 0x20ac and codes[4] == 0x1f600)
+    local count = 0
+    for _ in (""):codes() do
+        count += 1
+    end
+    assert(count == 0)
+end
+
+function M.codesNegatesEachByteThatStartsNoScalar(): nil
+    local seen: {integer} = {}
+    -- A stray continuation, an overlong form, a surrogate, a truncated
+    -- sequence and a byte no sequence starts with.
+    for _, code in ("\x80\xc0\xaf\xed\xa0\x80\xe2\x82\xff"):codes() do
+        seen[#seen + 1] = code
+    end
+    local expected = {-0x80, -0xc0, -0xaf, -0xed, -0xa0, -0x80, -0xe2, -0x82, -0xff}
+    assert(#seen == #expected)
+    for index = 1, #expected do
+        assert(seen[index] == expected[index], tostring(index))
+    end
+    -- Starting inside a scalar reads its continuation bytes alone.
+    local first: integer? = nil
+    for offset, code in ("\u{e9}x"):codes(2) do
+        if first == nil then
+            first = code
+            assert(offset == 2)
+        end
+    end
+    assert(first == -0xa9)
+    local last: integer? = nil
+    for offset, code in ("ab\u{e9}"):codes(-2) do
+        last = code
+        assert(offset == 3)
+    end
+    assert(last == 0xe9)
+end
+
+function M.linesSplitsOnNewlinesAndDropsOneCarriageReturn(): nil
+    local function collect(s: string): {string}
+        local found: {string} = {}
+        for line in s:lines() do
+            found[#found + 1] = line
+        end
+
+        return found
+    end
+
+    assert(same(collect("a\nb\n"), {"a", "b"}))
+    assert(same(collect("a\r\nb"), {"a", "b"}))
+    assert(same(collect("a\n\nb"), {"a", "", "b"}))
+    assert(same(collect(""), {}))
+    assert(same(collect("\n"), {""}))
+    assert(same(collect("a\r\r\n"), {"a\r"}))
+    assert(same(collect("only"), {"only"}))
+end
+
+function M.fromcodesEncodesScalarsAsUtf8(): nil
+    assert(string.fromcodes(0x61) == "a")
+    assert(string.fromcodes(0xe9) == "\u{e9}")
+    assert(string.fromcodes(0x20ac) == "\u{20ac}")
+    assert(string.fromcodes(0x1f600) == "\u{1f600}")
+    assert(
+        string.fromcodes(
+            0x7f,
+            0x80,
+            0x7ff,
+            0x800,
+            0xffff,
+            0x10000,
+            0x10ffff
+        ) == "\u{7f}\u{80}\u{7ff}\u{800}\u{ffff}\u{10000}\u{10ffff}"
+    )
+    assert(string.fromcodes(0) == "\0")
+    assert(
+        contains(
+            failure(function(): any
+                return string.fromcodes(0xd800)
+            end),
+            "not a Unicode scalar value"
+        )
+    )
+    assert(
+        contains(
+            failure(function(): any
+                return string.fromcodes(0x110000)
+            end),
+            "not a Unicode scalar value"
+        )
+    )
+    assert(
+        contains(
+            failure(function(): any
+                return string.fromcodes(-1)
+            end),
+            "not a Unicode scalar value"
+        )
+    )
+end
+
+function M.membersReachedDynamicallyAnswerAsTheDirectCalls(): nil
+    local s: any = "a,b,,c"
+    assert(s:index(",") == 2)
+    assert(s:rindex(",") == 5)
+    assert(s:has(",,"))
+    assert(s:startswith("a,") and s:endswith(",c"))
+    local rest, found = s:cutprefix("a,")
+    assert(rest == "b,,c" and found)
+    local replaced, n = s:replace(",", ";")
+    assert(replaced == "a;b;;c" and n == 3)
+    assert(#s:split(",") == 4)
+    assert(s:count(",") == 3)
+    assert((" x " as any):trim() == "x")
+    assert(#(" a b " as any):fields() == 2)
+    local library: any = string
+    assert(library.fromcodes(0xe9, 0x61) == "\u{e9}a")
+    local index = string.index
+    assert(index("xyz", "z") == 3)
+    local split: any = library.split
+    assert(#split("1.2.3", ".", 2) == 2)
+    assert(
+        contains(
+            failure(function(): any
+                return s:split("")
+            end),
+            "empty separator"
+        )
+    )
+end
+
+return M

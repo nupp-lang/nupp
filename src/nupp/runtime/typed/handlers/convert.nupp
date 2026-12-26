@@ -14,6 +14,7 @@ const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestscope = require("nupp.runtime.core.guestscope")
 const integers = require("nupp.runtime.core.coreintegers")
 local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {floatBits} = require("nupp.runtime.typed.handlers.objects")
 
 --- Value slot `a` holding the number in typed slot `b`.
 export const BOX = declare.family({
@@ -42,11 +43,6 @@ export const I2F = declare.family({
     allocates = false,
     suspends = false
 })
-
--- Whether value bits `value` are a float's: no NaN tag, or the one NaN.
-local function floatBits(value: uint64): boolean
-    return value & values.QNAN ~= values.QNAN or value == values.QNAN
-end
 
 export function boxI(
     pc: declare.Static<voidptr>,

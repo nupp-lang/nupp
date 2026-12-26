@@ -59,3 +59,9 @@ end
 export function jumpTarget(pc: voidptr, count: int64): voidptr
     return native.offset(pc, (count + 1) * native.index(INSTRUCTION_BYTES))
 end
+
+--- The results today's call asks for: `wanted`, and one when it wants none,
+--- whose slot the call writes anyway.
+export function resultCount(wanted: int64): uint64
+    return native.chooseWord(wanted == 0, 1ULL, native.word(wanted))
+end

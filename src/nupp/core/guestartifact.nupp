@@ -4,7 +4,7 @@ module nupp.core.guestartifact
 -- to the runtime's checked scopes. The catalog layouts, value words, bounds,
 -- library call ids and element kinds the writer emits by must be the
 -- runtime's own, or a guest reads its artifact wrongly.
-local executable = require("nupp.compiler.vm.coregraphexecutable")
+local extent = require("nupp.compiler.vm.coregraphextent")
 local targetLayout = require("nupp.compiler.targetlayout")
 local literal = require("nupp.compiler.backend.literal")
 local schema = require("nupp.compiler.vm.coregraphschema")
@@ -40,7 +40,11 @@ const CONSTANT_OWNERS: {
     MAGIC = LOADER,
     RELOCATE_FUNCTION = ADMISSION,
     RELOCATE_MODULE = ADMISSION,
-    RELOCATION_SHIFT = ADMISSION
+    RELOCATION_SHIFT = ADMISSION,
+    TYPED_HEADER_WORDS = CATALOG,
+    TYPE_WORDS = CATALOG,
+    TYPED_ROW_WORDS = CATALOG,
+    TYPE_RECORD = CATALOG
 }
 
 local function integer(scope: any, name: string, what: string): integer
@@ -102,7 +106,7 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
         modulebound = bounds.modules,
         callbound = bounds.calls,
         instructionbound = bounds.instructions,
-        depthbound = executable.depthbound
+        depthbound = extent.depthbound
     }) do
         assert(
             value(CATALOG, name, "guest catalog bound") == expected,

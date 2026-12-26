@@ -16,9 +16,15 @@ export struct FunctionInfo
     code: uint64
     instructionCount: uint64
     nparams: uint64
+    -- A typed entry's parameters: how many are values, integers, floats and
+    -- vectors, a byte each from the lowest. 0 for a function without one.
     parameterClass: uint64
+    -- Its results in order: their number in the low four bits, then two bits
+    -- each, 0 for a value, 1 an integer, 2 a float and 3 a vector.
     resultClass: uint64
-    flags: uint64
+    -- The address of the function's compiled typed entry, or 0 for none.
+    -- The interpreter leaves it 0; the code tiers publish through it.
+    compiledEntry: uint64
     valueCount: uint64
     integerCount: uint64
     floatCount: uint64
@@ -123,6 +129,16 @@ export const DATA_BYTES: uint64 = 67108864ULL
 export const DATA_KEPT: uint64 = 1048576ULL
 const DATA_SHIFT: uint64 = 32ULL
 const DATA_LOW: uint64 = 0xffffffffULL
+
+-- A result word's count and the bits that give each result's class after it
+-- (`FunctionInfo.resultClass`).
+const RESULT_COUNT: uint64 = 15ULL
+const RESULT_FIRST: uint64 = 4ULL
+const RESULT_BITS: uint64 = 2ULL
+const RESULT_CLASS: uint64 = 3ULL
+const INTEGER_RESULT: uint64 = 1ULL
+const FLOAT_RESULT: uint64 = 2ULL
+const VECTOR_RESULT: uint64 = 3ULL
 
 local function depth(stack: voidptr): uint64
     return native.load64(
@@ -257,6 +273,9 @@ export const PROTECTED_PACK_DESTINATION: uint64 = 10ULL
 -- (`guestlanding.handled`): its first result is what the protected call
 -- answers in the error's place.
 export const HANDLER_DESTINATION: uint64 = 11ULL
+-- A typed call's (CALLT): its results land unboxed in the caller's window of
+-- each class, where the call instruction names them (`typedTarget`).
+export const TYPED_DESTINATION: uint64 = 12ULL
 
 export function isprotected(frame: voidptr): boolean
     local kind = native.load64(frame, native.fieldOffset<Frame>("resultKind"))
@@ -271,7 +290,7 @@ end
 -- The most results a caller frame may want from one call.
 export const MAX_RESULTS: uint64 = 16ULL
 
-local function range(address: uint64, bytes: uint64, alignment: uint64): uint64
+export function range(address: uint64, bytes: uint64, alignment: uint64): uint64
     if address == 0ULL or bytes == 0ULL or alignment == 0ULL or (alignment & (alignment - 1ULL)) ~= 0ULL then
         return 0ULL
     end
@@ -282,7 +301,7 @@ local function range(address: uint64, bytes: uint64, alignment: uint64): uint64
     return 1ULL
 end
 
-local function overlaps(a: uint64, bytesA: uint64, b: uint64, bytesB: uint64): boolean
+export function overlaps(a: uint64, bytesA: uint64, b: uint64, bytesB: uint64): boolean
     return a < b + bytesB and b < a + bytesA
 end
 
@@ -330,14 +349,7 @@ local function describe(info: voidptr, plan: voidptr, write: uint64): uint64
     if native.load64(info, native.fieldOffset<FunctionInfo>("bodyOwner")) == 0ULL then
         return 0ULL
     end
-    -- Class zero is a tagged value. Varargs, cleanups, protected calls,
-    -- result packs, frame objects and compiled callee spills remain refused.
-    if native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass")) ~= 0ULL
-        or native.load64(info, native.fieldOffset<FunctionInfo>("resultClass")) ~= 0ULL
-        or native.load64(info, native.fieldOffset<FunctionInfo>("flags")) ~= 0ULL
-    then
-        return 0ULL
-    end
+    -- Frame objects and compiled callee spills remain refused.
     if native.load64(info, native.fieldOffset<FunctionInfo>("objectBytes")) ~= 0ULL
         or native.load64(info, native.fieldOffset<FunctionInfo>("spillBytes")) ~= 0ULL
     then
@@ -349,6 +361,17 @@ local function describe(info: voidptr, plan: voidptr, write: uint64): uint64
     local nf = native.load64(info, native.fieldOffset<FunctionInfo>("floatCount"))
     local nx = native.load64(info, native.fieldOffset<FunctionInfo>("vectorCount"))
     if nparams > 255ULL or nv == 0ULL or nv > 256ULL or nv <= nparams or ni > 256ULL or nf > 256ULL or nx > 256ULL then
+        return 0ULL
+    end
+    -- Every typed parameter has a slot in its class's window.
+    local typed = native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass"))
+    if typed > 0xffffffffULL
+        or (typed & 0xffULL) >= nv
+        or ((typed >> 8ULL) & 0xffULL) > ni
+        or ((typed >> 16ULL) & 0xffULL) > nf
+        or (typed >> 24ULL) > nx
+        or native.load64(info, native.fieldOffset<FunctionInfo>("resultClass")) > 0xffffffffULL
+    then
         return 0ULL
     end
     -- Bounded counts make each multiplication/addition exact before addresses
@@ -394,7 +417,7 @@ export function planFixed(info: voidptr, plan: voidptr): uint64
     return describe(info, plan, 1ULL)
 end
 
-local function validStorage(state: voidptr): uint64
+export function validStorage(state: voidptr): uint64
     local address = native.address(state)
     if range(address, native.sizeOf<State>(), 8ULL) == 0ULL then
         return 0ULL
@@ -482,7 +505,7 @@ end
 
 -- A root frame is initialized by its entry owner. This helper checks only the
 -- metadata needed by transfer, not arbitrary pointer provenance or heap tags.
-local function validFrame(state: voidptr, frame: voidptr): uint64
+export function validFrame(state: voidptr, frame: voidptr): uint64
     local address = native.address(frame)
     if range(address, native.sizeOf<Frame>(), 16ULL) == 0ULL then
         return 0ULL
@@ -869,6 +892,104 @@ export function prepareFixed(
     return payload
 end
 
+-- One class's `count` words from `from` to `to`, eight bytes each.
+local function copyWords(to: voidptr, from: voidptr, count: uint64): nil
+    local i: uint64 = 0ULL
+    while i < count do
+        native.store64(to, native.index(i * 8ULL), native.load64(from, native.index(i * 8ULL)))
+        i = i + 1ULL
+    end
+end
+
+-- Slot `slot` of `window`, whose slots take `bytes` each.
+local function slotAt(window: voidptr, slot: uint64, bytes: uint64): voidptr
+    return native.offset(window, native.index(slot * bytes))
+end
+
+const VECTOR_BYTES: uint64 = 16ULL
+const BYTE: uint64 = 0xffULL
+-- Where in an instruction a typed call names its value, integer, float and
+-- vector slots, and what each instruction takes.
+const FIELD_A: uint64 = 1ULL
+const FIELD_B: uint64 = 2ULL
+const FIELD_C: uint64 = 3ULL
+const FIELD_D: uint64 = 4ULL
+const INSTRUCTION_BYTES: uint64 = 16ULL
+
+local function byteAt(pc: voidptr, field: uint64): uint64
+    return native.word(native.load8(pc, native.index(field))) & BYTE
+end
+
+-- The child a typed call at `pc` in `caller` starts: a frame of the function
+-- `info` and `plan` describe, with the call's arguments in the slots its
+-- typed entry reads and its first instruction the typed entry `entry`.
+-- Admission has held the call's runs to the caller's windows and the callee's
+-- counts to its own. Answers the unpublished child, or 0 with nothing kept.
+export function prepareTyped(
+    state: voidptr,
+    caller: voidptr,
+    info: voidptr,
+    plan: voidptr,
+    closure: uint64,
+    pc: voidptr,
+    entry: uint64
+): uint64
+    if native.load64(state, native.fieldOffset<State>("active")) ~= native.address(caller)
+        or native.load64(caller, native.fieldOffset<Frame>("phase")) ~= ACTIVE
+        or native.load64(caller, native.fieldOffset<Frame>("child")) ~= 0ULL
+        or native.load64(
+            state,
+            native.fieldOffset<State>("depth")
+        ) >= native.load64(state, native.fieldOffset<State>("limit"))
+    then
+        return 0ULL
+    end
+    local mark = native.offset(caller, native.fieldOffset<Frame>("childMark"))
+    if reserveChild(state, native.load64(plan, native.fieldOffset<WindowPlan>("bytes")), mark) == 0ULL then
+        return 0ULL
+    end
+    local base = byteAt(pc, FIELD_A)
+    local payload = initializeFrame(caller, info, plan, mark, closure, base + 1ULL)
+    local child = native.pointer(payload)
+    local parameters = native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass"))
+    copyWords(
+        slotAt(native.loadPointer(child, native.fieldOffset<Frame>("values")), 1ULL, 8ULL),
+        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("values")), base + 1ULL, 8ULL),
+        parameters & BYTE
+    )
+    copyWords(
+        native.loadPointer(child, native.fieldOffset<Frame>("integers")),
+        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("integers")), byteAt(pc, FIELD_B), 8ULL),
+        (parameters >> 8ULL) & BYTE
+    )
+    copyWords(
+        native.loadPointer(child, native.fieldOffset<Frame>("floats")),
+        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("floats")), byteAt(pc, FIELD_C), 8ULL),
+        (parameters >> 16ULL) & BYTE
+    )
+    copyWords(
+        native.loadPointer(child, native.fieldOffset<Frame>("vectors")),
+        slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("vectors")), byteAt(pc, FIELD_D), VECTOR_BYTES),
+        (parameters >> 24ULL) * 2ULL
+    )
+    native.store64(child, native.fieldOffset<Frame>("resumePC"), entry)
+    native.store64(child, native.fieldOffset<Frame>("resultKind"), TYPED_DESTINATION)
+    -- What an error landing in the caller clears (`land`): a value slot for
+    -- each result, as today's call of the function would have.
+    local results = native.load64(info, native.fieldOffset<FunctionInfo>("resultClass")) & RESULT_COUNT
+    native.store64(child, native.fieldOffset<Frame>("resultCount"), native.chooseWord(results == 0ULL, 1ULL, results))
+    native.store64(
+        child,
+        native.fieldOffset<Frame>("liveValues"),
+        native.load64(child, native.fieldOffset<Frame>("valueCount"))
+    )
+    native.store64(child, native.fieldOffset<Frame>("dataMark"), dataMark(state))
+    native.store64(child, native.fieldOffset<Frame>("phase"), PREPARED)
+    native.store64(caller, native.fieldOffset<Frame>("child"), payload)
+
+    return payload
+end
+
 -- Frames are made only by these services from admitted catalog rows, so a
 -- transition checks how they are linked, not their layout.
 local function linked(state: voidptr, parent: voidptr, child: voidptr): uint64
@@ -1055,7 +1176,7 @@ end
 -- A caller that wanted more results gets nil for the rest.
 export function returnScalar(state: voidptr, callee: voidptr, value: uint64): uint64
     local parent = returnTarget(state, callee)
-    if parent == 0ULL then
+    if parent == 0ULL or native.load64(callee, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION then
         return 0ULL
     end
     -- All fallible metadata/mark checks precede the caller's observable result.
@@ -1090,7 +1211,10 @@ end
 -- missing ones are nil.
 export function returnValues(state: voidptr, callee: voidptr, source: voidptr, count: uint64): uint64
     local parent = returnTarget(state, callee)
-    if parent == 0ULL or count > MAX_RESULTS then
+    if parent == 0ULL
+        or count > MAX_RESULTS
+        or native.load64(callee, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
+    then
         return 0ULL
     end
     local slots = native.loadPointer(native.pointer(parent), native.fieldOffset<Frame>("values"))
@@ -1118,6 +1242,80 @@ export function returnValues(state: voidptr, callee: voidptr, source: voidptr, c
     return retire(state, native.pointer(parent), count)
 end
 
+-- Whether a typed call made `frame`, whose results it returns unboxed.
+export function istyped(frame: voidptr): boolean
+    return native.load64(frame, native.fieldOffset<Frame>("resultKind")) == TYPED_DESTINATION
+end
+
+-- Returns `callee`'s results to the typed call that made it: each class's
+-- from its slot of `callee`'s window given here, consecutive from there, into
+-- the caller's window of that class at the slot the call names. Answers 1, or
+-- 0 with nothing written when the frames are not as expected.
+export function returnTyped(
+    state: voidptr,
+    callee: voidptr,
+    value: uint64,
+    integer: uint64,
+    float: uint64,
+    vector: uint64
+): uint64
+    local target = returnTarget(state, callee)
+    if target == 0ULL or not istyped(callee) then
+        return 0ULL
+    end
+    local parent = native.pointer(target)
+    local call = native.pointer(
+        native.load64(
+            parent,
+            native.fieldOffset<Frame>("code")
+        ) + (native.load64(parent, native.fieldOffset<Frame>("resumePC")) - 1ULL) * INSTRUCTION_BYTES
+    )
+    local info = native.loadPointer(callee, native.fieldOffset<Frame>("functionInfo"))
+    local results = native.load64(info, native.fieldOffset<FunctionInfo>("resultClass"))
+    local count = results & RESULT_COUNT
+    local classes = results >> RESULT_FIRST
+    local vs: uint64, is: uint64, fs: uint64, xs: uint64 = value, integer, float, vector
+    local toValue, toInteger = byteAt(call, FIELD_A) + 1ULL, byteAt(call, FIELD_B)
+    local toFloat, toVector = byteAt(call, FIELD_C), byteAt(call, FIELD_D)
+    local i: uint64 = 0ULL
+    while i < count do
+        local class = classes & RESULT_CLASS
+        if class == INTEGER_RESULT then
+            copyWords(
+                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("integers")), toInteger, 8ULL),
+                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("integers")), is, 8ULL),
+                1ULL
+            )
+            toInteger, is = toInteger + 1ULL, is + 1ULL
+        elseif class == FLOAT_RESULT then
+            copyWords(
+                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("floats")), toFloat, 8ULL),
+                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("floats")), fs, 8ULL),
+                1ULL
+            )
+            toFloat, fs = toFloat + 1ULL, fs + 1ULL
+        elseif class == VECTOR_RESULT then
+            copyWords(
+                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("vectors")), toVector, VECTOR_BYTES),
+                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("vectors")), xs, VECTOR_BYTES),
+                2ULL
+            )
+            toVector, xs = toVector + 1ULL, xs + 1ULL
+        else
+            copyWords(
+                slotAt(native.loadPointer(parent, native.fieldOffset<Frame>("values")), toValue, 8ULL),
+                slotAt(native.loadPointer(callee, native.fieldOffset<Frame>("values")), vs, 8ULL),
+                1ULL
+            )
+            toValue, vs = toValue + 1ULL, vs + 1ULL
+        end
+        classes = classes >> RESULT_BITS
+        i = i + 1ULL
+    end
+
+    return retire(state, parent, count)
+end
+
 -- How many results a prepared child's caller wants; one unless set.
 export function wantResults(state: voidptr, child: voidptr, count: uint64): uint64
     if prepared(state, child) == 0ULL then
@@ -1139,7 +1337,7 @@ export function wantResults(state: voidptr, child: voidptr, count: uint64): uint
 end
 
 -- These checks validate borrowed mapped extents, not arbitrary pointer ownership.
-local function rootStorage(state: voidptr, control: voidptr, info: voidptr, plan: voidptr): uint64
+export function rootStorage(state: voidptr, control: voidptr, info: voidptr, plan: voidptr): uint64
     if validStorage(state) == 0ULL
         or describe(info, plan, 0ULL) == 0ULL
         or stableMetadata(state, info, plan) == 0ULL
@@ -1441,255 +1639,6 @@ export function abortRoot(state: voidptr, control: voidptr, frame: voidptr, seri
     return 1ULL
 end
 
--- Read-only admission for an external root-publication buffer. State, control,
--- metadata and the complete initialized frame chain are immutable borrows for
--- this call. The caller supplies mapped storage, never forged integer pointers.
--- A live publication additionally forbids frame transitions and suspension;
--- these checks alone cannot establish that temporal effect/borrow contract.
-export function rootRangeCount(
-    state: voidptr,
-    control: voidptr,
-    serial: uint64,
-    external: uint64,
-    bytes: uint64
-): uint64
-    if validStorage(state) == 0ULL
-        or range(native.address(control), native.sizeOf<RootControl>(), 8ULL) == 0ULL
-        or range(external, bytes, 8ULL) == 0ULL
-        or serial == 0ULL
-    then
-        return 0ULL
-    end
-    local segment = native.loadPointer(state, native.fieldOffset<State>("segment"))
-    local base = native.load64(segment, native.fieldOffset<arena.Segment>("base"))
-    local limit = native.load64(segment, native.fieldOffset<arena.Segment>("limit"))
-    local controlAddress = native.address(control)
-    local controlBytes = native.sizeOf<RootControl>()
-    if overlaps(controlAddress, controlBytes, base, limit - base)
-        or overlaps(controlAddress, controlBytes, native.address(state), native.sizeOf<State>())
-        or overlaps(controlAddress, controlBytes, native.address(segment), native.sizeOf<arena.Segment>())
-        or overlaps(
-            controlAddress,
-            controlBytes,
-            native.load64(state, native.fieldOffset<State>("helperBase")),
-            native.load64(state, native.fieldOffset<State>("helperBytes"))
-        )
-        or overlaps(external, bytes, base, limit - base)
-        or overlaps(external, bytes, controlAddress, controlBytes)
-        or overlaps(external, bytes, native.address(state), native.sizeOf<State>())
-        or overlaps(external, bytes, native.address(segment), native.sizeOf<arena.Segment>())
-        or overlaps(
-            external,
-            bytes,
-            native.load64(state, native.fieldOffset<State>("helperBase")),
-            native.load64(state, native.fieldOffset<State>("helperBytes"))
-        )
-    then
-        return 0ULL
-    end
-    local rootMark = native.offset(control, native.fieldOffset<RootControl>("mark"))
-    if native.load64(control, native.fieldOffset<RootControl>("state")) ~= native.address(state)
-        or native.load64(rootMark, native.fieldOffset<arena.Mark>("owner")) ~= native.address(segment)
-        or native.load64(rootMark, native.fieldOffset<arena.Mark>("serial")) ~= serial
-        or serial > native.load64(segment, native.fieldOffset<arena.Segment>("issued"))
-    then
-        return 0ULL
-    end
-    local phase = native.load64(control, native.fieldOffset<RootControl>("phase"))
-    local count = native.load64(control, native.fieldOffset<RootControl>("count"))
-    local depth = native.load64(state, native.fieldOffset<State>("depth"))
-    local active = native.load64(state, native.fieldOffset<State>("active"))
-    if count > 1ULL
-        or (count == 0ULL and native.load64(control, native.fieldOffset<RootControl>("value")) ~= values.NIL)
-    then
-        return 0ULL
-    end
-    if phase == ROOT_RETIRED then
-        if active ~= 0ULL
-            or depth ~= 0ULL
-            or native.load64(control, native.fieldOffset<RootControl>("frame")) ~= 0ULL
-        then
-            return 0ULL
-        end
-        -- Retained result only: never dereference the retired frame address.
-        return 1ULL
-    end
-    if (phase ~= ROOT_ACTIVE and phase ~= ROOT_COMPLETE)
-        or (phase == ROOT_ACTIVE and count ~= 0ULL)
-        or (phase == ROOT_COMPLETE and count ~= 1ULL)
-        or depth == 0ULL
-        or depth > native.load64(state, native.fieldOffset<State>("limit"))
-        or depth > 65536ULL
-        or depth > (limit - base) // native.sizeOf<Frame>()
-    then
-        return 0ULL
-    end
-    local cursor = native.load64(segment, native.fieldOffset<arena.Segment>("cursor"))
-    if active < base or active > cursor or native.sizeOf<Frame>() > cursor - active then
-        return 0ULL
-    end
-    local frame = native.pointer(active)
-    local prepared = native.load64(frame, native.fieldOffset<Frame>("child"))
-    local total = depth
-    if prepared ~= 0ULL then
-        total = total + 1ULL
-        frame = native.pointer(prepared)
-    end
-    if phase == ROOT_COMPLETE and (depth ~= 1ULL or prepared ~= 0ULL) then
-        return 0ULL
-    end
-    local top = native.load64(segment, native.fieldOffset<arena.Segment>("top"))
-    if top > native.load64(segment, native.fieldOffset<arena.Segment>("issued")) then
-        return 0ULL
-    end
-    local below: uint64 = 0ULL
-    local visited: uint64 = 0ULL
-    while visited < total do
-        local address = native.address(frame)
-        if address < base
-            or address > cursor
-            or native.sizeOf<Frame>() > cursor - address
-            or validFrame(state, frame) == 0ULL
-        then
-            return 0ULL
-        end
-        if prepared ~= 0ULL and visited == 1ULL and address ~= active then
-            return 0ULL
-        end
-        local expectedPhase = WAITING
-        if visited == 0ULL and prepared ~= 0ULL then
-            expectedPhase = PREPARED
-        elseif address == active then
-            expectedPhase = ACTIVE
-        end
-        if native.load64(frame, native.fieldOffset<Frame>("phase")) ~= expectedPhase
-            or native.load64(frame, native.fieldOffset<Frame>("child")) ~= below
-        then
-            return 0ULL
-        end
-        local info = native.loadPointer(frame, native.fieldOffset<Frame>("functionInfo"))
-        local plan = native.loadPointer(frame, native.fieldOffset<Frame>("windowPlan"))
-        if rootStorage(state, control, info, plan) == 0ULL
-            or overlaps(external, bytes, native.address(info), native.sizeOf<FunctionInfo>())
-            or overlaps(external, bytes, native.address(plan), native.sizeOf<WindowPlan>())
-            or overlaps(
-                external,
-                bytes,
-                native.load64(info, native.fieldOffset<FunctionInfo>("code")),
-                native.load64(info, native.fieldOffset<FunctionInfo>("instructionCount")) * 16ULL
-            )
-        then
-            return 0ULL
-        end
-        local previous = native.load64(frame, native.fieldOffset<Frame>("previous"))
-        local mark = rootMark
-        if previous ~= 0ULL then
-            if previous < base or previous > address or native.sizeOf<Frame>() > address - previous then
-                return 0ULL
-            end
-            local parent = native.pointer(previous)
-            mark = native.offset(parent, native.fieldOffset<Frame>("childMark"))
-            if native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= CALLER_DESTINATION
-                and native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= PROTECTED_DESTINATION
-                and native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= PROTECTED_PACK_DESTINATION
-                and native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= TRUTH_DESTINATION
-                and native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= PACK_DESTINATION
-                and native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= MODULE_DESTINATION
-                and native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= LIBRARY_DESTINATION
-                and native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= REPORT_DESTINATION
-                and native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= HANDLER_DESTINATION
-                or native.load64(frame, native.fieldOffset<Frame>("resultOwner")) ~= previous
-                or native.load64(
-                    frame,
-                    native.fieldOffset<Frame>("resultSlot")
-                ) >= native.load64(parent, native.fieldOffset<Frame>("valueCount"))
-            then
-                return 0ULL
-            end
-        elseif visited + 1ULL ~= total
-            or address ~= native.load64(control, native.fieldOffset<RootControl>("frame"))
-            or native.load64(frame, native.fieldOffset<Frame>("resultKind")) ~= ROOT_DESTINATION
-            or native.load64(frame, native.fieldOffset<Frame>("resultOwner")) ~= controlAddress
-            or native.load64(frame, native.fieldOffset<Frame>("resultSlot")) ~= 0ULL
-        then
-            return 0ULL
-        end
-        local before = native.load64(mark, native.fieldOffset<arena.Mark>("before"))
-        local older = native.load64(mark, native.fieldOffset<arena.Mark>("previous"))
-        if native.load64(frame, native.fieldOffset<Frame>("resultCount")) ~= 1ULL
-            or native.load64(frame, native.fieldOffset<Frame>("frameMark")) ~= native.address(mark)
-            or native.load64(mark, native.fieldOffset<arena.Mark>("owner")) ~= native.address(segment)
-            or native.load64(mark, native.fieldOffset<arena.Mark>("serial")) ~= top
-            or top == 0ULL
-            or older >= top
-            or native.load64(mark, native.fieldOffset<arena.Mark>("finish")) ~= cursor
-            or native.load64(mark, native.fieldOffset<arena.Mark>("payload")) ~= address
-            or before < base
-            or before > address
-            or address >= cursor
-            or native.load64(mark, native.fieldOffset<arena.Mark>("bytes")) ~= cursor - address
-            or native.load64(frame, native.fieldOffset<Frame>("reservationBytes")) ~= cursor - address
-            or (older == 0ULL and before ~= base)
-        then
-            return 0ULL
-        end
-        if previous ~= 0ULL then
-            local parent = native.pointer(previous)
-            if previous > before
-                or native.load64(parent, native.fieldOffset<Frame>("reservationBytes")) > before - previous
-            then
-                return 0ULL
-            end
-        end
-        below = address
-        frame = native.pointer(previous)
-        top, cursor = older, before
-        visited = visited + 1ULL
-    end
-    if native.address(frame) ~= 0ULL then
-        return 0ULL
-    end
-
-    return total * 2ULL + 1ULL
-end
-
--- Writes only after full admission. The output is disjoint caller-owned mapped
--- storage; no callback, allocation, safepoint or frame mutation may intervene.
--- Each pair is a base address and a tagged-word count, not a legacy frame word.
-export function rootRanges(state: voidptr, control: voidptr, serial: uint64, output: voidptr, capacity: uint64): uint64
-    if capacity == 0ULL or capacity > 0x0fffffffffffffffULL then
-        return 0ULL
-    end
-    local count = rootRangeCount(state, control, serial, native.address(output), capacity * 16ULL)
-    if count == 0ULL or count > capacity then
-        return 0ULL
-    end
-    native.store64(output, 0, native.address(control) + native.word(native.fieldOffset<RootControl>("value")))
-    native.store64(output, 8, native.load64(control, native.fieldOffset<RootControl>("count")))
-    local frame = native.loadPointer(state, native.fieldOffset<State>("active"))
-    if native.address(frame) ~= 0ULL then
-        local child = native.loadPointer(frame, native.fieldOffset<Frame>("child"))
-        if native.address(child) ~= 0ULL then
-            frame = child
-        end
-    end
-    local at: uint64 = 16ULL
-    while native.address(frame) ~= 0ULL do
-        native.store64(output, native.index(at), native.load64(frame, native.fieldOffset<Frame>("values")))
-        native.store64(output, native.index(at + 8ULL), native.load64(frame, native.fieldOffset<Frame>("liveValues")))
-        native.store64(
-            output,
-            native.index(at + 16ULL),
-            native.address(frame) + native.word(native.fieldOffset<Frame>("closureRoot"))
-        )
-        native.store64(output, native.index(at + 24ULL), 1ULL)
-        at = at + 32ULL
-        frame = native.loadPointer(frame, native.fieldOffset<Frame>("previous"))
-    end
-
-    return count
-end
-
 -- Marks a prepared child as a protected call's (pcall).
 -- Marks a prepared child as a comparison metamethod's (TRUTH_DESTINATION).
 export function truth(state: voidptr, child: voidptr): uint64
@@ -1747,6 +1696,16 @@ export function packResults(state: voidptr, child: voidptr): uint64
         return 0ULL
     end
     native.store64(child, native.fieldOffset<Frame>("resultKind"), PACK_DESTINATION)
+
+    return 1ULL
+end
+
+-- Marks a prepared child as a typed call's, as its checkpoint kept it.
+export function typedresult(state: voidptr, child: voidptr): uint64
+    if prepared(state, child) == 0ULL then
+        return 0ULL
+    end
+    native.store64(child, native.fieldOffset<Frame>("resultKind"), TYPED_DESTINATION)
 
     return 1ULL
 end

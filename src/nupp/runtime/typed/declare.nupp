@@ -51,6 +51,11 @@ export type Family = {
     --- nupp.build.declarations.ROLES: `plain` when it is left out.
     role: string?,
 
+    --- The operand field that holds a function of the running program, which
+    --- a chunk's loader renumbers. It is declared `n` in `operands`, which
+    --- the generator of a compiler built before typed calls still reads.
+    target: string?,
+
     --- The kind of constant pool entry its `k` operand names, which a call's
     --- role fixes and any other family with a `k` operand states.
     pool: string?

@@ -1,0 +1,266 @@
+@!internal
+
+--[[
+Literal facts read from a program's states.
+
+`prefixes` answers byte strings at least one of which starts every match, so
+a search can jump between their occurrences instead of running the program
+over every byte. `firstbytes` answers the bytes a match can start with, for
+when no short list of prefixes covers every match. `exact` answers, for a
+pattern that is nothing but a short list of strings, that list in the order
+the pattern prefers them, which is all a search for it needs.
+
+All three walk the program as it runs: a `SPLIT`, a `SAVE` and an `EMPTY`
+are followed without reading, and a `TRANS` state reads one byte.
+`prefixes` and `firstbytes` follow a `LOOK` as though it held, which can
+only add candidates the program then refuses.
+]]
+module regex.internal.literals
+
+const {type Program} = require("regex.internal.program")
+const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
+
+--- The most prefixes `prefixes` answers.
+export const MAXPREFIXES = 64
+
+--- The longest prefix `prefixes` answers, in bytes.
+export const MAXPREFIX = 16
+
+--- The longest string `exact` answers, in bytes.
+export const MAXEXACT = 256
+
+-- How many states `exact` may visit before it gives up.
+local EXACTSTEPS = 20000
+
+-- Adds the `TRANS` states reachable from `entry` without reading a byte to
+-- `into`, each once across calls sharing `seen`, and answers whether `MATCH`
+-- is reachable.
+local function close(prog: Program, entry: integer, into: {integer}, seen: {[integer]: boolean}): boolean
+    local op = prog.op
+    local stack: {integer} = {entry}
+    local depth: integer = 1
+    local matches = false
+    while depth > 0 do
+        local pc = stack[depth]
+        depth -= 1
+        if seen[pc] == true then
+            continue
+        end
+        seen[pc] = true
+        local kind = op[pc]
+        if kind == SPLIT then
+            stack[depth + 1] = prog.b[pc]
+            stack[depth + 2] = prog.a[pc]
+            depth += 2
+        elseif kind == SAVE or kind == EMPTY or kind == LOOK then
+            depth += 1
+            stack[depth] = prog.a[pc]
+        elseif kind == TRANS then
+            into[#into + 1] = pc
+        elseif kind == MATCH then
+            matches = true
+        end
+    end
+
+    return matches
+end
+
+--- The bytes a match can start with, indexed by byte plus one, or nil when
+--- a match can be empty or start with any byte.
+export function firstbytes(prog: Program): {boolean}?
+    local states: {integer} = {}
+    if close(prog, prog.start, states, {}) then
+        return nil
+    end
+    local starts: {boolean} = {}
+    for index = 1, 256 do
+        starts[index] = false
+    end
+    local count: integer = 0
+    for _, pc in ipairs(states) do
+        local first = prog.first[pc]
+        for position = first, first + prog.count[pc] - 1 do
+            for byte = prog.lo[position], prog.hi[position] do
+                if not starts[byte + 1] then
+                    starts[byte + 1] = true
+                    count += 1
+                end
+            end
+        end
+    end
+    if count == 256 then
+        return nil
+    end
+
+    return starts
+end
+
+-- One level of the prefix trie: each prefix, the states it leaves the
+-- program in, and whether the program can match right after it.
+local record Level
+    prefixes: {string}
+    states: {{integer}}
+    done: {boolean}
+end
+
+local function add(level: Level, prefix: string, states: {integer}, done: boolean): nil
+    local count = #level.prefixes + 1
+    level.prefixes[count] = prefix
+    level.states[count] = states
+    level.done[count] = done
+end
+
+-- The level after `level`, one byte longer wherever a prefix can grow, or
+-- nil when it would hold too many prefixes or none can grow.
+local function grow(prog: Program, level: Level): Level?
+    local nextlevel = Level(prefixes = {}, states = {}, done = {})
+    local grown = false
+    for index, prefix in ipairs(level.prefixes) do
+        if level.done[index] then
+            add(nextlevel, prefix, level.states[index], true)
+            continue
+        end
+        local targets: {[integer]: {integer}} = {}
+        for _, pc in ipairs(level.states[index]) do
+            local first = prog.first[pc]
+            for position = first, first + prog.count[pc] - 1 do
+                for byte = prog.lo[position], prog.hi[position] do
+                    local list = targets[byte]
+                    if list == nil then
+                        list = {}
+                        targets[byte] = list
+                    end
+                    list[#list + 1] = prog.to[position]
+                end
+            end
+        end
+        for byte = 0, 255 do
+            local list = targets[byte]
+            if list == nil then
+                continue
+            end
+            local states: {integer} = {}
+            local seen: {[integer]: boolean} = {}
+            local matches = false
+            for _, target in ipairs(list) do
+                if close(prog, target, states, seen) then
+                    matches = true
+                end
+            end
+            if matches or #states > 0 then
+                add(nextlevel, prefix .. string.char(byte), states, matches)
+                grown = true
+                if #nextlevel.prefixes > MAXPREFIXES then
+                    return nil
+                end
+            end
+        end
+    end
+    if not grown then
+        return nil
+    end
+
+    return nextlevel
+end
+
+--- Strings of at most `MAXPREFIX` bytes, at most `MAXPREFIXES` of them, at
+--- least one of which starts every match, none a prefix of another. An empty
+--- list means the program can never match. Nil means no such list helps: a
+--- match can be empty or start with too many different bytes.
+export function prefixes(prog: Program): {string}?
+    local states: {integer} = {}
+    if close(prog, prog.start, states, {}) then
+        return nil
+    end
+    if #states == 0 then
+        return {}
+    end
+    local level = Level(prefixes = {""}, states = {states}, done = {false})
+    for _ = 1, MAXPREFIX do
+        local nextlevel = grow(prog, level)
+        if nextlevel == nil then
+            break
+        end
+        level = nextlevel
+    end
+    if #level.prefixes == 1 and level.prefixes[1] == "" then
+        return nil
+    end
+
+    return level.prefixes
+end
+
+local record Walk
+    prog: Program
+    out: {string}
+    seen: {[string]: boolean}
+    bytes: {integer}
+    length: integer = 0
+    limit: integer
+    steps: integer = 0
+    path: {[integer]: integer}
+    failed: boolean = false
+end
+
+local function walk(w: Walk, pc: integer): nil
+    if w.failed then
+        return
+    end
+    w.steps += 1
+    local previous = w.path[pc] ?? -1
+    if w.steps > EXACTSTEPS or previous == w.length then
+        w.failed = true
+        return
+    end
+    local prog = w.prog
+    local kind = prog.op[pc]
+    w.path[pc] = w.length
+    if kind == MATCH then
+        local found = string.char(table.unpack(w.bytes, 1, w.length))
+        if w.seen[found] ~= true then
+            w.seen[found] = true
+            w.out[#w.out + 1] = found
+            if #w.out > w.limit then
+                w.failed = true
+            end
+        end
+    elseif kind == TRANS then
+        if w.length >= MAXEXACT then
+            w.failed = true
+        else
+            local first = prog.first[pc]
+            w.length += 1
+            for position = first, first + prog.count[pc] - 1 do
+                for byte = prog.lo[position], prog.hi[position] do
+                    w.bytes[w.length] = byte
+                    walk(w, prog.to[position])
+                    if w.failed then
+                        break
+                    end
+                end
+            end
+            w.length -= 1
+        end
+    elseif kind == SPLIT then
+        walk(w, prog.a[pc])
+        walk(w, prog.b[pc])
+    elseif kind == EMPTY then
+        walk(w, prog.a[pc])
+    elseif kind == SAVE or kind == LOOK then
+        w.failed = true
+    end
+    w.path[pc] = previous
+end
+
+--- Every string the program matches, in the order it prefers them, when
+--- there are at most `limit` and the program has no captures and no
+--- assertions, or nil. An empty list means it matches nothing.
+export function exact(prog: Program, limit: integer): {string}?
+    local w = Walk(prog = prog, out = {}, seen = {}, bytes = {}, limit = limit, path = {})
+    walk(w, prog.start)
+    if w.failed then
+        return nil
+    end
+
+    return w.out
+end

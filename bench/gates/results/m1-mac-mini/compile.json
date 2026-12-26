@@ -1,0 +1,36 @@
+{
+  "revision": "b932b5e9efb965a6d68fc85cdaa5f46c19059427",
+  "builder": "2e24f48ffc8db355104d19513b86967d89f4d7a38d190a924e0c59c7ce3750bb",
+  "measures": [
+    {
+      "name": "cold-self-build",
+      "value": 213.82935658295173,
+      "unit": "s"
+    },
+    {
+      "name": "body-self-build",
+      "value": 77.59159162500873,
+      "unit": "s"
+    },
+    {
+      "name": "layout-self-build",
+      "value": 95.31069675006438,
+      "unit": "s"
+    },
+    {
+      "name": "first-diagnostic",
+      "value": 9.229061749996617,
+      "unit": "s"
+    },
+    {
+      "name": "dev-binary",
+      "value": 82.26445575000253,
+      "unit": "s"
+    },
+    {
+      "name": "peak-rss",
+      "value": 2.29925537109375,
+      "unit": "GiB"
+    }
+  ]
+}
