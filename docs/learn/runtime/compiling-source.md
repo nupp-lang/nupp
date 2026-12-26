@@ -23,7 +23,9 @@ first two. Both return a unit, or `nil` and a `CompileError`.
 
 - An expression, such as `10 + i`.
 - Statements that end in a `return`.
-- A module, whose exports are the value.
+- A module, whose exports are the value. They are read-only, so ask for
+  `{@readonly area: function(integer, integer): integer}` rather than a table the
+  program could write to.
 
 The value must be a `T`. Without a type argument, the unit gives `unknown`, which
 the caller narrows before using.

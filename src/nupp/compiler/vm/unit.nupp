@@ -13,6 +13,7 @@ pieces before it is reported.
 ]]
 module nupp.compiler.vm.unit
 
+local bundled = require("nupp.compiler.bundled")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local contracts = require("nupp.compiler.vm.unitcontracts")
 local cst = require("nupp.compiler.syntax.cst")
@@ -373,8 +374,29 @@ export function mismatch(value: any, expected: any, where: string, seen: Seen?):
     return nil
 end
 
+-- A declaration every compiler reads, wherever it keeps them.
+const DECLARATION = "/prelude/globals.nupp"
+local declarationsFound = false
+
+-- Points the compiler at its declarations. A packaged program carries them in its
+-- own resources, which only a program whose compiler has none is asked for: the
+-- command line has bound its own, and a program it runs may carry other files.
+local function findDeclarations(): nil
+    if declarationsFound then
+        return
+    end
+    declarationsFound = true
+    if bundled.source(DECLARATION) == nil then
+        local found, files = pcall(require, "nupp.embedded")
+        if found and type(files) == "table" then
+            bundled.bind(files as {[string]: string})
+        end
+    end
+end
+
 --- Compiles one source. Nothing in it runs.
 export function compile(source: Source): Compiled
+    findDeclarations()
     local path = source.name
     -- The checker reads the language's rules off the suffix.
     local filename = path:sub(-#SUFFIX) == SUFFIX and path or path .. SUFFIX
