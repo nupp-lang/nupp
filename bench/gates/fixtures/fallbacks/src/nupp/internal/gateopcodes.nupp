@@ -1,0 +1,125 @@
+--[[
+Counts the instructions the typed lowering writes for the idiomatic fixtures.
+
+    nupp run src/nupp/internal/gateopcodes.nupp
+
+Run it in this fixture's directory. It lists each program's typed functions and
+prints the share of each opcode, once with every instruction counted the same and
+once with each counted `LOOP` times for every loop around it, and marks those with
+no typed form. A tier that compiles typed bytecode leaves its code at each of
+those, so the list says which typed form to write next.
+]]
+module nupp.internal.gateopcodes
+
+-- The compiler's own modules, which a project of its own sees without their types.
+local bytecode: any = require("nupp.compiler.vm.corebytecode")
+local coreinspect: any = require("nupp.compiler.vm.coreinspect")
+
+const LOOP: integer = 8
+
+--- The most loops around an instruction that count.
+const DEEPEST: integer = 4
+
+const AWFY = "../../../awfy/nupp/awfy/"
+const GAME = "../../../benchmarks-game/nupp/src/bgame/"
+const FRAME = "../frame/src/frame/"
+
+const PROGRAMS: {
+    {string}
+} = {
+    {AWFY, "bounce cd deltablue havlak json list mandelbrot nbody permute queens richards sieve som storage towers"},
+    {GAME, "binarytrees fannkuchredux fasta knucleotide mandelbrot nbody revcomp spectralnorm"},
+    {FRAME, "latency world"}
+}
+
+--- What was counted of one opcode.
+local record Count
+    plain: integer
+    weighted: integer
+end
+
+local counts: {[string]: Count} = {}
+local functions: integer, instructions: integer, weight: integer = 0, 0, 0
+
+-- The first instruction the jump at `index` lands on, when that is behind it.
+local function loops(index: integer, op: string, text: string): integer?
+    if op ~= "Jmp" and op ~= "JmpIf" and op ~= "JmpIfNot" then
+        return nil
+    end
+    local distance = math.tointeger(tonumber((text:gsub("  ;.*", ""):match("(%-?%d+)$"))) or 0) or 0
+
+    return distance < 0 and index + 1 + distance or nil
+end
+
+local function count(listed: any): nil
+    local depth: {[integer]: integer} = {}
+    for index, instruction in ipairs(listed.instructions) do
+        local header = loops(index, instruction.op, instruction.text)
+        if header ~= nil then
+            for inside = header as integer, index do
+                depth[inside] = (depth[inside] or 0) + 1
+            end
+        end
+    end
+    functions += 1
+    for index, instruction in ipairs(listed.instructions) do
+        local times: integer = 1
+        for _ = 1, math.min(depth[index] or 0, DEEPEST) do
+            times = times * LOOP
+        end
+        local found = counts[instruction.op] or Count(plain = 0, weighted = 0)
+        counts[instruction.op] = found
+        found.plain += 1
+        found.weighted += times
+        instructions += 1
+        weight += times
+    end
+end
+
+for _, group in ipairs(PROGRAMS) do
+    for name in (group[2] as string):gmatch("%S+") do
+        local path = group[1] .. name .. ".nupp"
+        local listing, problem = coreinspect.inspect(".", path, nil, true)
+        if listing == nil then
+            error(path .. ": " .. (problem ~= nil and problem.message or "is not listed"), 0)
+        end
+        for _, listed in ipairs(listing.functions) do
+            -- Only a function with typed values opens with `ENTER`.
+            if listed.slots ~= nil then
+                count(listed)
+            end
+        end
+    end
+end
+
+local typed = bytecode.typedIds()
+local names: {string} = {}
+local plain: integer, weighted: integer = 0, 0
+for name, found in pairs(counts) do
+    names[#names + 1] = name
+    if typed[name] == nil then
+        plain += found.plain
+        weighted += found.weighted
+    end
+end
+table.sort(names, function(a: string, b: string): boolean
+    local first, second = counts[a] as Count, counts[b] as Count
+
+    return first.weighted > second.weighted or first.weighted == second.weighted and a < b
+end)
+
+print(("%d functions, %d instructions"):format(functions, instructions))
+print(("no typed form: %.1f%%, weighted %.1f%%"):format(100 * plain / instructions, 100 * weighted / weight))
+for _, name in ipairs(names) do
+    local found = counts[name] as Count
+    print(
+        (
+            "%s %-14s %6.2f%% %6.2f%%"
+        ):format(
+            typed[name] == nil and "-" or " ",
+            name,
+            100 * found.plain / instructions,
+            100 * found.weighted / weight
+        )
+    )
+end

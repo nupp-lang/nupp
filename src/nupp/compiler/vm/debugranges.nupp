@@ -68,7 +68,19 @@ const QUIET: {[string]: boolean} = {
     MathFloor = true,
     Jmp = true,
     JmpIf = true,
-    JmpIfNot = true
+    JmpIfNot = true,
+    -- Their typed forms (nupp.compiler.vm.typedvalues).
+    KV = true,
+    KSTR = true,
+    JMP = true,
+    ["MOV.V"] = true,
+    ["NOT.V"] = true,
+    ["ISNIL.V"] = true,
+    ["GETUPVAL.V"] = true,
+    ["GETCELL.V"] = true,
+    ["SETCELL.V"] = true,
+    ["JT.V"] = true,
+    ["JF.V"] = true
 }
 
 const WINDOWS: {[string]: string} = {v = "value", i = "integer", f = "float"}
