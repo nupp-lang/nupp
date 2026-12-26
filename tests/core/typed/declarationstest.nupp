@@ -135,7 +135,12 @@ function M.handlersKeepTheBindingTimeRules(): nil
         {"native.assume(regs)", "`assume` applies only"},
         {"heap.allocate(ctx, 16)", "its family does not allocate, and it calls heap.allocate"},
         {"slots.read(regs, 0, native.load(ints))", "slot operands are static"},
-        {"local taken = chosen(pc, true)", "a dynamic value reaches Static parameter 1 of chosen"}
+        {"local taken = chosen(pc, true)", "a dynamic value reaches Static parameter 1 of chosen"},
+        {
+            "if ints == nil then\n        do\n            local n = (1 + (2 * (native.load(heap.allocate(ctx, 16)) + 3)))\n"
+                .. "        end\n    end",
+            "it calls heap.allocate"
+        }
     }
     for _, case in ipairs(refusals) do
         local problem = handlerRefusal(case[1])
