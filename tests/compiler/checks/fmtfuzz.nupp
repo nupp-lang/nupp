@@ -229,14 +229,14 @@ local function failure(source: any): any
     end
     local parsed = parser.parse(source, "fuzz.nupp")
     if #parsed.errors > 0 then
-        return "the generated input does not parse: " .. tostring(parsed.errors[1].msg)
+        return "the generated input does not parse: " .. tostring(parsed.errors[1].message)
     end
     if cst.textOf(parsed.root) ~= source then
         return "the parser did not round-trip the input"
     end
     local once, problems = formatter:format(source, "fuzz.nupp")
     if #problems > 0 then
-        return "the formatter refused it: " .. tostring(problems[1].msg)
+        return "the formatter refused it: " .. tostring(problems[1].message)
     end
     local outputTokens, outputTokenText = lexed(once)
     if lexer.textOf(outputTokens) ~= once then
@@ -251,7 +251,7 @@ local function failure(source: any): any
     end
     local reparsed = parser.parse(once, "fuzz.nupp")
     if #reparsed.errors > 0 then
-        return "the output does not parse: " .. tostring(reparsed.errors[1].msg)
+        return "the output does not parse: " .. tostring(reparsed.errors[1].message)
     end
     if cst.textOf(reparsed.root) ~= once then
         return "the parser did not round-trip the formatted output"

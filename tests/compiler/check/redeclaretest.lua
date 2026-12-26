@@ -1,3 +1,4 @@
+local places = require("helpers.places")
 local test = require("assert")
 -- One scope declares a name once: a second `local` of it in the same block, or one
 -- in a function's body that repeats a parameter, is refused.
@@ -9,11 +10,11 @@ local M = {}
 
 local function reports(src, filename)
     local result = parser.parse(src, filename or "test.nupp")
-    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message)
     local found = {}
     for _, diagnostic in ipairs(check.check(result, filename or "test.nupp", env, {})) do
         if diagnostic.code == "NUPP2159" then
-            found[#found + 1] = diagnostic.line .. ":" .. diagnostic.msg:match("^%S+")
+            found[#found + 1] = places.line(diagnostic, src) .. ":" .. diagnostic.message:match("^%S+")
         end
     end
 
@@ -65,7 +66,7 @@ function M.aTreeCheckedTwiceReportsTheSame()
         for _, diagnostic in ipairs(check.check(result, "test.nupp", env, {})) do
             if diagnostic.code == "NUPP2159" then
                 count = count + 1
-                test.eq(diagnostic.line, 6)
+                test.eq(places.line(diagnostic, result.source), 6)
                 assert(diagnostic.related and #diagnostic.related == 1, "names the first declaration")
             end
         end

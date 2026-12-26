@@ -33,7 +33,7 @@ local function checkedModule(fn, parameters, result, body, imports)
         .. body
         .. "\nend\n"
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics, moduleType = checker.check(
         parsed,
         path,
@@ -56,7 +56,7 @@ end
 
 local function noErrors(diagnostics)
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 end
 
@@ -107,7 +107,7 @@ local function lengthFixture(typeName, expectedCode)
     local matched = false
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            assert(expectedCode == diagnostic.code, diagnostic.msg)
+            assert(expectedCode == diagnostic.code, diagnostic.message)
             matched = true
         end
     end
@@ -792,7 +792,7 @@ function M.directBuiltinErrorKeepsThePhysicalNeverStoreRefusal()
     for _, diagnostic in ipairs(diagnostics) do
         matched = matched
             or diagnostic.code == "NUPP2001"
-            and diagnostic.msg:find("never is not numeric storage for uint8", 1, true) ~= nil
+            and diagnostic.message:find("never is not numeric storage for uint8", 1, true) ~= nil
     end
     assert(matched, "direct error RHS must preserve the current physical-store checker boundary")
 end

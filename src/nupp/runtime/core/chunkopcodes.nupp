@@ -98,6 +98,8 @@ export const TYPED_RET_V: uint64 = 189ULL
 export const TYPED_RET_X: uint64 = 190ULL
 export const TYPED_RET_0: uint64 = 191ULL
 export const TYPED_RET_N: uint64 = 192ULL
+export const TYPED_GETUPVAL_V: uint64 = 196ULL
+export const TYPED_KV: uint64 = 197ULL
 export const DATA_GET: uint64 = 244ULL
 export const DATA_PUT: uint64 = 245ULL
 export const DATA_NEW: uint64 = 246ULL
@@ -501,6 +503,34 @@ export function shape(op: uint64): uint64
         return 0x7000ULL
     elseif op == 193ULL then -- TYPED_NEW_RESULT
         return 0x40000007002ULL
+    elseif op == 194ULL then -- TYPED_GETCELL_V
+        return 0x7006ULL
+    elseif op == 195ULL then -- TYPED_SETCELL_V
+        return 0x7006ULL
+    elseif op == TYPED_GETUPVAL_V then
+        return 0x7002ULL
+    elseif op == TYPED_KV then
+        return 0x7002ULL
+    elseif op == 198ULL then -- TYPED_KSTR
+        return 0x30000007002ULL
+    elseif op == 199ULL then -- TYPED_JT_V
+        return 0x7802ULL
+    elseif op == 200ULL then -- TYPED_JF_V
+        return 0x7802ULL
+    elseif op == 201ULL then -- TYPED_NOT_V
+        return 0x7006ULL
+    elseif op == 202ULL then -- TYPED_ISNIL_V
+        return 0x7006ULL
+    elseif op == 203ULL then -- TYPED_GETKEY_V
+        return 0x30000007006ULL
+    elseif op == 204ULL then -- TYPED_SETKEY_V
+        return 0x30000007006ULL
+    elseif op == 205ULL then -- TYPED_GETIDX_V
+        return 0x700EULL
+    elseif op == 206ULL then -- TYPED_SETIDX_V
+        return 0x700EULL
+    elseif op == 207ULL then -- TYPED_EQ_V
+        return 0x700EULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -921,6 +951,34 @@ export function objects(op: uint64): uint64
         return 0x103ULL
     elseif op == 193ULL then -- TYPED_NEW_RESULT
         return 0x200040007ULL
+    elseif op == 194ULL then -- TYPED_GETCELL_V
+        return 0x200000001ULL
+    elseif op == 195ULL then -- TYPED_SETCELL_V
+        return 0x1ULL
+    elseif op == TYPED_GETUPVAL_V then
+        return 0x200000001ULL
+    elseif op == TYPED_KV then
+        return 0x200000001ULL
+    elseif op == 198ULL then -- TYPED_KSTR
+        return 0x200000001ULL
+    elseif op == 199ULL then -- TYPED_JT_V
+        return 0x1ULL
+    elseif op == 200ULL then -- TYPED_JF_V
+        return 0x1ULL
+    elseif op == 201ULL then -- TYPED_NOT_V
+        return 0x200000001ULL
+    elseif op == 202ULL then -- TYPED_ISNIL_V
+        return 0x200000001ULL
+    elseif op == 203ULL then -- TYPED_GETKEY_V
+        return 0x200000002ULL
+    elseif op == 204ULL then -- TYPED_SETKEY_V
+        return 0x2ULL
+    elseif op == 205ULL then -- TYPED_GETIDX_V
+        return 0x200000002ULL
+    elseif op == 206ULL then -- TYPED_SETIDX_V
+        return 0x2ULL
+    elseif op == 207ULL then -- TYPED_EQ_V
+        return 0x200000002ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then

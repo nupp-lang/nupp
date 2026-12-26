@@ -4,6 +4,7 @@
 -- evaluator, the program verifies whole, and interpretation of the
 -- core form answers what the core runs (tests/core/guests/run.lua, case
 -- peOrExits), whose result records the order the owners closed in.
+local places = require("helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -30,14 +31,14 @@ local function checked()
         local text = file:read("a")
         file:close()
         local parsed = parser.parse(text, source.path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
         local diagnostics, moduleType = checker.check(parsed, source.path, env, {
             moduleName = source.name,
             strict = false,
             lints = {["unused-binding"] = "off"}
         })
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
         end
         declared[source.name] = true
         env.loaded[source.name] = {type = moduleType, exports = parsed.moduleExports}

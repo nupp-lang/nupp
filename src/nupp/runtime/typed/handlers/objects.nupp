@@ -20,6 +20,9 @@ const WORD_BYTES: int64 = 8
 --- The bytes from a span's address to its count, past its header.
 export const SPAN_COUNT: int64 = 32
 
+-- What one of nil, false and true is past the one before it.
+const PLAIN_STEP: uint64 = 0x0001000000000000ULL
+
 -- The bytes from a span's address to its first element, past its count.
 const SPAN_ELEMENTS: int64 = 40
 
@@ -48,6 +51,17 @@ end
 --- class's header is a layout word whose kind byte reads as freed.
 export function collected(span: voidptr): boolean
     return native.load8(span, 0) == native.index(heap.KIND_CELL)
+end
+
+--- Whether `value` is false or nil, which a test takes as false.
+export function isFalse(value: uint64): boolean
+    return native.either(value == values.FALSE, value == values.NIL)
+end
+
+--- The value `KV`'s operand `choice` names: nil, false or true for 0, 1 or 2,
+--- whose tags follow each other (nupp.runtime.vm.values).
+export function plainValue(choice: int64): uint64
+    return values.NIL + native.word(choice) * PLAIN_STEP
 end
 
 --- Whether value bits `value` are a float's: no NaN tag, or the one NaN.

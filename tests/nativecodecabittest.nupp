@@ -42,7 +42,7 @@ function M.checkedDeclarationsMatchTheMeasuredDarwinCLayouts(): nil
         assert(#parsed.errors == 0, "codec source must parse")
         local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
         for _, diagnostic in ipairs(checker.check(parsed, path, env, {moduleName = name})) do
-            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
         end
         local declaration = declared(parsed, spec[2])
         assert(declaration, "missing checked C declaration: " .. spec[2])

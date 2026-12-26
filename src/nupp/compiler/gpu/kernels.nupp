@@ -1,6 +1,7 @@
 -- Compiles authored GPU declarations as checked WGSL artifacts.
 module nupp.compiler.gpu.kernels
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local cst = require("nupp.compiler.syntax.cst")
 local coreform = require("nupp.compiler.pe.coreform")
 local limits = require("nupp.gpu.limits")
@@ -26,7 +27,23 @@ local function declarations(root: any): {any}
     return found
 end
 
-local function refusal(filename: string, token: any, problem: any): any
+-- Where the token at `line` and `col` starts, or nil. The tree is asked rather than
+-- the file, which source held only in memory does not have.
+local function offsetOf(x: any, line: any, col: any): integer?
+    if cst.isToken(x) then
+        return x.line == line and x.col == col and x.offset or nil
+    end
+    for _, child in ipairs(x) do
+        local offset = offsetOf(child, line, col)
+        if offset ~= nil then
+            return offset
+        end
+    end
+
+    return nil
+end
+
+local function refusal(root: any, filename: string, token: any, problem: any): diagnosticMod.Diagnostic
     local line, col, message = token.line, token.col, tostring(problem)
     if type(problem) == "table" and type(problem.message) == "string" then
         line, col, message = problem.line, problem.column, problem.message
@@ -39,7 +56,10 @@ local function refusal(filename: string, token: any, problem: any): any
         error(problem, 0)
     end
 
-    return {filename = filename, line = line, col = col, severity = "error", code = "NUPP2904", msg = message}
+    -- Lowering names the line and column of a token of this tree.
+    local offset = offsetOf(root, line, col) or token.offset
+
+    return diagnosticMod.at(filename, offset, 0, "NUPP2904", message)
 end
 
 local function compile(core: any, name: string): any
@@ -67,7 +87,7 @@ export function checked(root: any, filename: string): ({any}, {any})
         local reasons = refusals[item.body]
         if reasons ~= nil then
             for _, reason in ipairs(reasons) do
-                diagnostics[#diagnostics + 1] = refusal(filename, item.name, reason)
+                diagnostics[#diagnostics + 1] = refusal(root, filename, item.name, reason)
             end
         else
             local ok, result = pcall(compile, core, item.name.text)
@@ -76,7 +96,7 @@ export function checked(root: any, filename: string): ({any}, {any})
                 result.after = tail.offset + #tail.text
                 artifacts[#artifacts + 1] = result
             else
-                diagnostics[#diagnostics + 1] = refusal(filename, item.name, result)
+                diagnostics[#diagnostics + 1] = refusal(root, filename, item.name, result)
             end
         end
     end

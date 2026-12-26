@@ -19,6 +19,7 @@
 -- ```nupp:fragment
 -- ```nupp:refused
 local loader: any = require
+local places: any = loader("helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -229,9 +230,9 @@ local function examine(env: any, where: any, blocks: any, problems: any, counts:
                     "%s:%d: %s %s"
                 ):format(
                     where,
-                    block.line + (first.line or 0),
+                    block.line + places.line(first, block.text),
                     first.code or "?",
-                    (tostring(first.msg):gsub("\n.*", ""))
+                    (tostring(first.message):gsub("\n.*", ""))
                 )
             end
         end
@@ -280,7 +281,7 @@ function M.tourExamplesCheckWithTheirEarlierDeclarations(): nil
     local errors = errorsOf(environment(), "/nupp-examples/tour.nupp", table.concat(pieces, "\n"))
     local messages = {}
     for _, diagnostic in ipairs(errors) do
-        messages[#messages + 1] = diagnostic.code .. ": " .. diagnostic.msg
+        messages[#messages + 1] = diagnostic.code .. ": " .. diagnostic.message
     end
     assert(#errors == 0, table.concat(messages, "\n"))
 end

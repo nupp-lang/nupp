@@ -17,6 +17,7 @@ module nupp.compiler.syntax.parser
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
 local fileDirectives = require("nupp.compiler.syntax.filedirectives")
+local diagnostic = require("nupp.compiler.diagnostic")
 
 --- A token, as the lexer produced it or the parser inserted it.
 local type Token = lexer.Token
@@ -274,19 +275,10 @@ export function parse(source: string, filename: string?): ParseResult
         elseif msg == "unexpected symbol" then
             msg = msg .. "; found " .. found(tok)
         end
-        errors[
-            #errors + 1
-        ] = {
-            code = code or "NUPP1005",
-            offset = tok.offset,
-            length = #tok.text,
-            line = tok.line,
-            col = tok.col,
-            msg = msg,
-            filename = filename,
+        errors[#errors + 1] = diagnostic.at(filename, tok.offset, #tok.text, code or "NUPP1005", msg, {
             help = help,
-            fixes = fixes,
-        }
+            fixes = fixes
+        })
     end
 
     --- Whether `tok` spells `word`: a name in plain Lua, or the reserved word itself in

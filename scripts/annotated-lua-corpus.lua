@@ -37,7 +37,7 @@ for _, path in ipairs(paths) do
          path .. ": annotation scan changed while importing")
       warnings = warnings + #imported
       for _, item in ipairs(imported) do
-         warningTags[item.msg] = (warningTags[item.msg] or 0) + 1
+         warningTags[item.message] = (warningTags[item.message] or 0) + 1
       end
       if #result.errors == 0 then
          local checked, diagnostics = pcall(check.check, result, path)
