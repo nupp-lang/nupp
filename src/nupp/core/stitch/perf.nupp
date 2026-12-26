@@ -1,0 +1,159 @@
+--[[
+Stitched code as Linux's `perf` names it (specs/todo/compiler/stencil-tier.md,
+"Debugging"). NUPP_CORE_PERF=map appends a line for each function to
+/tmp/perf-PID.map, which `perf report` reads by itself. NUPP_CORE_PERF=jitdump
+writes /tmp/jit-PID.dump, which holds the code too, for `perf inject --jit`.
+Neither is written by default, nor anywhere but on Linux.
+]]
+module nupp.core.stitch.perf
+
+const patch = require("nupp.core.stitch.patch")
+const hostpid = require("nupp.compiler.hostpid")
+const system = require("nupp.runtime.system")
+
+cdef function open(path: string, flags: int32, ...): int32
+cdef function close(descriptor: int32): int32
+cdef function mmap(
+    address: voidptr?,
+    bytes: uint64,
+    protection: int32,
+    flags: int32,
+    descriptor: int32,
+    offset: int64
+): voidptr?
+
+const VARIABLE = "NUPP_CORE_PERF"
+const MAP = "map"
+const JITDUMP = "jitdump"
+
+-- The jitdump format (tools/perf/Documentation/jitdump-specification.txt):
+-- "JiTD" as a word in this machine's order, so a reader sees which that is.
+const MAGIC: integer = 0x4A695444
+const VERSION: integer = 1
+const HEADER_BYTES: integer = 40
+
+-- Each architecture's ELF machine.
+const ELF_MACHINES: {[string]: integer} = {aarch64 = 183, x86_64 = 62}
+
+-- A record that a function's code was made, and its bytes before the name.
+const CODE_LOAD: integer = 0
+const LOAD_BYTES: integer = 56
+
+const WORD: integer = 8
+const HALF: integer = 4
+const NANOSECONDS: float64 = 1000000.0
+
+const PAGE_BYTES: integer = 4096
+const O_RDONLY: integer = 0
+const PROT_READ_EXEC: integer = 5
+const MAP_PRIVATE: integer = 2
+
+--- Whether this process is asked for `map` or `jitdump`: nil for neither.
+local function asked(): string?
+    local value = os.getenv(VARIABLE)
+    if system.platform ~= "linux" or value ~= MAP and value ~= JITDUMP then
+        return nil
+    end
+
+    return value
+end
+
+local pid: integer = 0
+local made: integer = 0
+
+-- What `record` writes to, once it has written: the jitdump's header is in
+-- it.
+local opened = false
+
+local function append(path: string, mode: string, text: string): nil
+    local file, problem = io.open(path, mode)
+    if file == nil then
+        error("cannot write " .. path .. ": " .. tostring(problem), 0)
+    end
+    file:write(text)
+    file:close()
+end
+
+local function now(): string
+    return patch.bytes((os.monotonic() * NANOSECONDS) // 1 as integer, WORD)
+end
+
+local function header(): string
+    return table.concat({
+        patch.bytes(MAGIC, HALF),
+        patch.bytes(VERSION, HALF),
+        patch.bytes(HEADER_BYTES, HALF),
+        patch.bytes(ELF_MACHINES[system.architecture] as integer, HALF),
+        patch.bytes(0, HALF),
+        patch.bytes(pid, HALF),
+        now(),
+        patch.bytes(0, WORD)
+    })
+end
+
+-- Maps the dump as code, which is how `perf record` learns of the file.
+local function announce(path: string): nil
+    local descriptor = open(path, O_RDONLY as int32)
+    if descriptor < 0 then
+        error("cannot open " .. path, 0)
+    end
+    mmap(nil, PAGE_BYTES as uint64, PROT_READ_EXEC as int32, MAP_PRIVATE as int32, descriptor, 0 as int64)
+    close(descriptor)
+end
+
+--- The file this process's functions are written to: nil when it is asked for
+--- none.
+export function path(): string?
+    local kind = asked()
+    if kind == nil then
+        return nil
+    end
+    if pid == 0 then
+        pid = hostpid.get() as integer
+    end
+
+    return kind == MAP and ("/tmp/perf-%d.map"):format(pid) or ("/tmp/jit-%d.dump"):format(pid)
+end
+
+--- Writes that `code`, at `address`, is the function `name`.
+export function record(name: string, address: integer, code: string): nil
+    local to = path()
+    if to == nil then
+        return
+    end
+    if asked() == MAP then
+        append(to as string, opened and "ab" or "wb", ("%x %x %s\n"):format(address, #code, name))
+        opened = true
+        return
+    end
+    if not opened then
+        append(to as string, "wb", header())
+        announce(to as string)
+        opened = true
+    end
+    made += 1
+    append(
+        to as string,
+        "ab",
+        table.concat({
+            patch.bytes(CODE_LOAD, HALF),
+            patch.bytes(LOAD_BYTES + #name + 1 + #code, HALF),
+            now(),
+            patch.bytes(pid, HALF),
+            patch.bytes(pid, HALF),
+            patch.bytes(address, WORD),
+            patch.bytes(address, WORD),
+            patch.bytes(#code, WORD),
+            patch.bytes(made, WORD),
+            name,
+            "\0",
+            code
+        })
+    )
+end
+
+--- Starts over: the next function begins a new file.
+export function reset(): nil
+    opened = false
+    made = 0
+end
