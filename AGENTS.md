@@ -142,6 +142,10 @@ whenever output is not a terminal, so piped output never carries escapes.
   carries a `docs` anchor pointing at the same reference.
 - `./bin/nupp bc FILE` prints the core bytecode a file compiles to, beside the
   source line each instruction came from.
+- `./bin/nupp grep NAME` finds a definition and every use of it, by type
+  rather than by text: `./bin/nupp grep File.close`. `--callers` lists the
+  functions that call it, `--show` prints the definition and `--outline` a
+  type's members. Reach for it before `rg` when you know a name.
 - `./bin/nupp lsp inspect --json FILE LINE COLUMN` describes the symbol at a
   position.
 - `./bin/nupp lsp definition --json FILE LINE COLUMN` finds its definition.

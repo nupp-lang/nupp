@@ -242,7 +242,7 @@ offers one fix per candidate module rather than guessing between them.
 
 ## Custom requests
 
-Beyond the protocol, the server answers four requests of its own. Each is named
+Beyond the protocol, the server answers five requests of its own. Each is named
 `nupp/<method>`, the `<tool>/<method>` convention rust-analyzer uses, rather
 than under the `$/` prefix LSP reserves for messages a peer may drop, and each
 has a command-line twin that runs the same handler:
@@ -252,6 +252,7 @@ has a command-line twin that runs the same handler:
 | `nupp/inspect` | `nupp lsp inspect` | The symbol at a position, and which project answered |
 | `nupp/artifacts` | `nupp lsp artifacts` | What the buffer compiles to, without compiling it |
 | `nupp/artifact` | `nupp lsp artifact` | One compiled artifact of the buffer |
+| `nupp/search` | `nupp grep`, `nupp lsp references --symbol` | Where a name is defined, and its uses |
 | `nupp/migrate` | `nupp migrate --dry-run` | The plan for migrating an annotated Lua buffer to Nupp |
 
 `nupp/migrate` takes a document, its current `text`, and an optional `dialect`
@@ -324,6 +325,7 @@ usable from a script or an agent:
 nupp lsp inspect     --json FILE LINE COLUMN
 nupp lsp definition  --json FILE LINE COLUMN
 nupp lsp references  --json [--include-declaration] FILE LINE COLUMN
+nupp lsp references  --json --symbol NAME
 nupp lsp symbols     --json [--file FILE] [PATTERN]
 nupp lsp rename            FILE LINE COLUMN NEW_NAME
 nupp lsp actions     --json [--only quickfix] FILE LINE COLUMN
@@ -359,6 +361,7 @@ operations only where a diagnostic does not say enough:
    the intended repair, rather than selecting individual edits from it.
 3. Read `related` before changing a cross-file declaration or an ownership
    transfer.
-4. Use `nupp lsp inspect`, `definition`, and `references` when more semantic
-   context is needed.
+4. Use [`nupp grep NAME`](../../reference/cli.md#grep) to find a definition and
+   its callers by name, and `nupp lsp inspect`, `definition`, and `references`
+   for a symbol at a position.
 5. Re-check after each edit group, and run `nupp test` before committing.
