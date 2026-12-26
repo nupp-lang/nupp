@@ -102,9 +102,7 @@ export function render(
             #out + 1
         ] = style.path(
             ("%s:%d:%d:"):format(file ~= "" and file or "?", at.line, at.column)
-        ) .. " " .. paint(
-            severity
-        ) .. ": " .. code .. style.strong(diagnostic.message) .. "\n"
+        ) .. " " .. paint(severity) .. ": " .. code .. style.strong(diagnostic.message) .. "\n"
         writeSourceMark(out, style, paint, source, at.line, at.column, diagnostic.span.length)
         local notePaint = terminal.severity(style, "note")
         for _, related in ipairs(diagnostic.related or {}) do

@@ -1470,7 +1470,10 @@ local record Value end
                 dir .. "/src/consumer.nupp"
             )
             local diags = check.check(parsedConsumer, dir .. "/src/consumer.nupp", projectEnv(dir))
-            assert(diagnosticContaining(diags, "not an exported comptime derive provider"), diags[1] and diags[1].message)
+            assert(
+                diagnosticContaining(diags, "not an exported comptime derive provider"),
+                diags[1] and diags[1].message
+            )
         end)
     end
 end

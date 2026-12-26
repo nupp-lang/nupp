@@ -336,9 +336,7 @@ local function run(options: any): integer
                 io.write(plan.source .. " -> " .. plan.destination .. (asking and " (planned)\n" or "\n"))
                 for _, item in ipairs(plan.warnings) do
                     io.stderr:write(
-                        (
-                            "%s: warning: %s: %s\n"
-                        ):format(diagnostics.where(item, plan.input), item.code, item.message)
+                        ("%s: warning: %s: %s\n"):format(diagnostics.where(item, plan.input), item.code, item.message)
                     )
                 end
             end

@@ -119,7 +119,11 @@ function M.unknownNamesAreReported(): nil
     -- plain Lua is not held to it: an unknown name there is a global read
     local lua = parser.parse(src, "test.lua")
     local luaDiags = check.check(lua, "test.lua", env)
-    testAssert.eq(#luaDiags, 0, "plain Lua reads unknown names silently: " .. (luaDiags[1] and luaDiags[1].message or ""))
+    testAssert.eq(
+        #luaDiags,
+        0,
+        "plain Lua reads unknown names silently: " .. (luaDiags[1] and luaDiags[1].message or "")
+    )
 end
 
 function M.declaredAndStdlibNamesAreKnown(): nil

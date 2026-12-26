@@ -7,7 +7,6 @@ const fs = require("nupp.compiler.fs")
 const paths = require("io.internal.path")
 
 export type Failure = diagnosticMod.Diagnostic
-}
 export type Project<Config> = {
     root: string,
     label: string,
@@ -41,10 +40,7 @@ local function missing<Config>(
         fs.join(display(root, project.root), "nupp.lua"),
         "NUPP0007",
         ("dependency %q names %s%s"):format(key, display(root, target), detail),
-        {
-            help = "point dependencies." .. key .. ".path at a directory that holds a usable nupp.lua",
-            notes = notes,
-        }
+        {help = "point dependencies." .. key .. ".path at a directory that holds a usable nupp.lua", notes = notes,}
     )
 end
 

@@ -249,10 +249,7 @@ end
 --- @param diagnostics what a check reported
 --- @param denied lint names, codes or categories, or nil
 --- @return the diagnostics, with each denied lint's severity raised to error
-export function deny(
-    diagnostics: {diagnosticMod.Diagnostic},
-    denied: {string}?
-): {diagnosticMod.Diagnostic}
+export function deny(diagnostics: {diagnosticMod.Diagnostic}, denied: {string}?): {diagnosticMod.Diagnostic}
     if not denied or #denied == 0 then
         return diagnostics
     end

@@ -99,7 +99,11 @@ function M.aNameDeclaredAgainIsCounted(): nil
     testAssert.eq(#list, 3, "a call declares nothing")
     testAssert.eq(list[1].key, "a")
     testAssert.eq(list[2].key, "b")
-    testAssert.eq(list[2].start, assert(source:find("@inline", 1, true)), "it starts at its annotation, not its comment")
+    testAssert.eq(
+        list[2].start,
+        assert(source:find("@inline", 1, true)),
+        "it starts at its annotation, not its comment"
+    )
     testAssert.eq(list[3].key, "a#2")
 end
 
@@ -186,7 +190,7 @@ function M.aCachedDiagnosticIsReadBackUnchanged(): nil
         [
             "src/main.nupp"
         ] = "local p: {horizontal: number} = {horizontal = 1}\nlocal function one(n: number): number\n"
-            .. "    return n\nend\nreturn p.horizonal, one(1, 2)\n",
+        .. "    return n\nend\nreturn p.horizonal, one(1, 2)\n",
     })
     local cold = answer(dir)
     local warm = answer(dir)
@@ -195,4 +199,4 @@ function M.aCachedDiagnosticIsReadBackUnchanged(): nil
     testAssert.eq(warm, cold)
 end
 
-export = M
+return M

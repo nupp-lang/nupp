@@ -217,7 +217,10 @@ function M.sessionRefusesRecordLayoutChanges(): nil
         local result = session:prepare({path})
         testAssert.eq(result.kind, "restart-required", case[1])
         testAssert.eq(result.reason.kind, "record-layout", case[1])
-        assert(result.diagnostics[1].message:find("record layout changed in main", 1, true), result.diagnostics[1].message)
+        assert(
+            result.diagnostics[1].message:find("record layout changed in main", 1, true),
+            result.diagnostics[1].message
+        )
         testAssert.eq(session.generation, 1, case[1])
     end
 

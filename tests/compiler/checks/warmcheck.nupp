@@ -132,7 +132,9 @@ local function verdict(session: any, file: string): string
     for _, diagnostic in ipairs(session.checkFile(ROOT .. "/" .. file .. ".nupp").diags) do
         lines[
             #lines + 1
-        ] = ("%s:%d:%d %s %s"):format(file, diagnostic.span.offset, diagnostic.span.length, diagnostic.code, diagnostic.message)
+        ] = (
+            "%s:%d:%d %s %s"
+        ):format(file, diagnostic.span.offset, diagnostic.span.length, diagnostic.code, diagnostic.message)
     end
 
     return table.concat(lines, "\n")

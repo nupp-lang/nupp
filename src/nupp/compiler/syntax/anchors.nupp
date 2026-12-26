@@ -55,9 +55,7 @@ export function of(root: any): diagnostic.Anchors
             local name = declaredName(stat)
             local first, last = cst.firstToken(stat), cst.lastToken(stat)
             if name ~= nil and first ~= nil and last ~= nil and first.offset > 0 then
-                found[
-                    #found + 1
-                ] = {name = name, start = first.offset, stop = last.offset + #last.text}
+                found[#found + 1] = {name = name, start = first.offset, stop = last.offset + #last.text}
             end
         end
     end

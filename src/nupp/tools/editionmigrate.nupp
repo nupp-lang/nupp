@@ -1012,14 +1012,10 @@ local function flagAt(
         rule = rule,
         line = line,
         col = col,
-        diagnostic = diagnosticMod.at(
-            path,
-            offset or 0,
-            offset and length or 0,
-            FLAGGED,
-            reason,
-            {severity = "warning", notes = notes}
-        )
+        diagnostic = diagnosticMod.at(path, offset or 0, offset and length or 0, FLAGGED, reason, {
+            severity = "warning",
+            notes = notes
+        })
     )
 end
 
@@ -1197,9 +1193,7 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
         if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
             local source, readErr = fs.readFile(path)
             if not source then
-                return nil, path .. ": " .. tostring(
-                    readErr
-                ), diagnosticMod.about(path, "NUPP0001", tostring(readErr))
+                return nil, path .. ": " .. tostring(readErr), diagnosticMod.about(path, "NUPP0001", tostring(readErr))
             end
             local plan, why, diagnostic = planSource(source as string, path, env)
             if not plan then

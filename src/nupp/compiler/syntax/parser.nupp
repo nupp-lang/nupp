@@ -275,9 +275,10 @@ export function parse(source: string, filename: string?): ParseResult
         elseif msg == "unexpected symbol" then
             msg = msg .. "; found " .. found(tok)
         end
-        errors[
-            #errors + 1
-        ] = diagnostic.at(filename, tok.offset, #tok.text, code or "NUPP1005", msg, {help = help, fixes = fixes})
+        errors[#errors + 1] = diagnostic.at(filename, tok.offset, #tok.text, code or "NUPP1005", msg, {
+            help = help,
+            fixes = fixes
+        })
     end
 
     --- Whether `tok` spells `word`: a name in plain Lua, or the reserved word itself in

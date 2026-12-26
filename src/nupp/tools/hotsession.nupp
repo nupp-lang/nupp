@@ -228,9 +228,7 @@ local function restart(path, message, reason)
     return Restart(
         kind = "restart-required",
         reason = reason,
-        diagnostics = {
-            diagnosticMod.at(path, 1, 0, "NUPP5001", message, {help = help})
-        }
+        diagnostics = {diagnosticMod.at(path, 1, 0, "NUPP5001", message, {help = help})}
     )
 end
 
@@ -966,14 +964,9 @@ function SessionMethods:compile(path, module)
     -- session has to answer anyway, and a host driving it has only what it answers.
     if not checked.result then
         return nil, diagnosticsFailure({
-            diagnosticMod.at(
-                path,
-                1,
-                0,
-                "NUPP0001",
-                "cannot read " .. path,
-                {help = "check the path, and that the file is readable from the project root"}
-            )
+            diagnosticMod.at(path, 1, 0, "NUPP0001", "cannot read " .. path, {
+                help = "check the path, and that the file is readable from the project root"
+            })
         })
     end
     local abi, abiFailure = self:semanticSnapshot(path, checked, module)
@@ -989,9 +982,7 @@ function SessionMethods:compile(path, module)
     end
     local built, problem = self.lowerChunk(path, module, pin)
     if built == nil then
-        return nil, diagnosticsFailure({
-            diagnosticMod.at(path, 1, 0, "NUPP0001", tostring(problem))
-        })
+        return nil, diagnosticsFailure({diagnosticMod.at(path, 1, 0, "NUPP0001", tostring(problem))})
     end
     built.manifest.schema = 2
     built.manifest.module = module

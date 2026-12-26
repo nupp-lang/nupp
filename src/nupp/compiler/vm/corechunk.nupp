@@ -660,11 +660,7 @@ export function describeModule(
     assert(type(callableruntime.create) == "function", "owned callable factory implementation missing")
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            return nil, positioned(
-                display,
-                (lineAndColumn(tree.source, diagnostic.span.offset)),
-                diagnostic.message
-            )
+            return nil, positioned(display, (lineAndColumn(tree.source, diagnostic.span.offset)), diagnostic.message)
         end
     end
     if pinLibraries ~= nil then

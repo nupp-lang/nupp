@@ -929,7 +929,9 @@ function M.selfParseClean(): nil
             #result.errors,
             0,
             "self-parse errors in " .. rel .. (
-                result.errors[1] and (": line " .. places.line(result.errors[1], src) .. ": " .. result.errors[1].message) or ""
+                result.errors[1]
+                and (": line " .. places.line(result.errors[1], src) .. ": " .. result.errors[1].message)
+                or ""
             )
         )
         testAssert.eq(cst.textOf(result.root), src, "self round-trip: " .. rel)

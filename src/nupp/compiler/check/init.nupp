@@ -1454,11 +1454,7 @@ export function check(
         end
 
         return diagnosticMod.Related(
-            span = diagnosticMod.Span(
-                file = relatedFilename or filename or "",
-                offset = at.offset,
-                length = #at.text
-            ),
+            span = diagnosticMod.Span(file = relatedFilename or filename or "", offset = at.offset, length = #at.text),
             message = message
         )
     end
@@ -1503,21 +1499,14 @@ export function check(
         end
         local at = cst.firstToken(nodeOrTok)
         c.keep(
-            diagnosticMod.at(
-                filename,
-                at and at.offset or 0,
-                at and #at.text or 0,
-                lint and lint.code or code,
-                msg,
-                {
-                    lint = lint and S.field(view, lint, "name") or nil,
-                    severity = severity,
-                    fixes = fixes,
-                    help = details and details.help or nil,
-                    notes = details and details.notes or nil,
-                    related = details and details.related or nil,
-                }
-            )
+            diagnosticMod.at(filename, at and at.offset or 0, at and #at.text or 0, lint and lint.code or code, msg, {
+                lint = lint and S.field(view, lint, "name") or nil,
+                severity = severity,
+                fixes = fixes,
+                help = details and details.help or nil,
+                notes = details and details.notes or nil,
+                related = details and details.related or nil,
+            })
         )
     end
 

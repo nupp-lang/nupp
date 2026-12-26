@@ -11,7 +11,9 @@ local function lint(src: any, level: any): (any, any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = places.seen(
-        check.check(result, "test.nupp", envMod.new("."), {lints = {["reifiable-record"] = level or "warning"}}),
+        check.check(result, "test.nupp", envMod.new("."), {
+            lints = {["reifiable-record"] = level or "warning"}
+        }),
         src
     )
     local found = {}

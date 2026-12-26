@@ -347,7 +347,10 @@ function M.sessionRejectsChangedCLayoutsBeforePatching(): nil
     testAssert.eq(result.reason.dependency, "hot_point")
     testAssert.eq(result.reason.path, nativePath)
     testAssert.eq(result.reason.consumer, "main")
-    assert(result.diagnostics[1].message:find("C declarations in module hot_point", 1, true), result.diagnostics[1].message)
+    assert(
+        result.diagnostics[1].message:find("C declarations in module hot_point", 1, true),
+        result.diagnostics[1].message
+    )
     assert(result.diagnostics[1].message:find(nativePath, 1, true), result.diagnostics[1].message)
 end
 

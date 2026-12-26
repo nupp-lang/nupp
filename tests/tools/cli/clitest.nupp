@@ -1185,23 +1185,13 @@ function M.textAndJsonResolveByteOffsetsInEachSource(): nil
     local dir = scratchdir.holding({["first.nupp"] = "one\r\nπ = x\r\n", ["other.nupp"] = "a\n\tdef"})
     local first, other = dir .. "/first.nupp", dir .. "/other.nupp"
     local diagnostic = loader("nupp.compiler.diagnostic")
-    local note = diagnostic.at(
-        first,
-        11,
-        1,
-        "NUPP2107",
-        "missing branch",
-        {
-            lint = "exhaustiveness",
-            severity = "note",
-            related = {
-                diagnostic.Related(
-                    span = diagnostic.Span(file = other, offset = 4, length = 3),
-                    message = "defined here"
-                )
-            }
+    local note = diagnostic.at(first, 11, 1, "NUPP2107", "missing branch", {
+        lint = "exhaustiveness",
+        severity = "note",
+        related = {
+            diagnostic.Related(span = diagnostic.Span(file = other, offset = 4, length = 3), message = "defined here")
         }
-    )
+    })
     local text: any, failed: any
     terminal.withcolormode("never", function()
         text, failed = diagnostics.render({note}, terminal.style(io.stderr))

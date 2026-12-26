@@ -795,7 +795,11 @@ return res
                     found = d
                 end
             end
-            testAssert.eq(found and places.line(found), 3, "an unresolvable cleanup is still caught where it is written")
+            testAssert.eq(
+                found and places.line(found),
+                3,
+                "an unresolvable cleanup is still caught where it is written"
+            )
         end
     )
 end
@@ -1155,8 +1159,14 @@ end
                 diags[1].message:find("argument 1.hook is a function", 1, true),
                 "the nested field is named: " .. diags[1].message
             )
-            assert(diags[2].message:find("argument 1 is a thread", 1, true), "the thread is named: " .. diags[2].message)
-            assert(diags[3].message:find("result 1 is a function", 1, true), "the result is named: " .. diags[3].message)
+            assert(
+                diags[2].message:find("argument 1 is a thread", 1, true),
+                "the thread is named: " .. diags[2].message
+            )
+            assert(
+                diags[3].message:find("result 1 is a function", 1, true),
+                "the result is named: " .. diags[3].message
+            )
         end
     )
 end

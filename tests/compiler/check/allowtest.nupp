@@ -269,14 +269,11 @@ local function environmentWithPreludeDiagnostic(severity: any): (any, any, any)
         if opts and opts.declareGlobals then
             diags[
                 #diags + 1
-            ] = loader("nupp.compiler.diagnostic").at(
-                "nupp:globals.nupp",
-                1,
-                1,
-                "TEST",
-                "injected prelude diagnostic",
-                {severity = severity == "warning" and "warning" or "error"}
-            )
+            ] = loader(
+                "nupp.compiler.diagnostic"
+            ).at("nupp:globals.nupp", 1, 1, "TEST", "injected prelude diagnostic", {
+                severity = severity == "warning" and "warning" or "error"
+            })
         end
 
         return diags, moduleType, exports

@@ -41,11 +41,9 @@ local REPORT_SCHEMA = {
 --- it names one.
 local function warningDiagnostic(header: string, warning: string): diagnosticMod.Diagnostic
     local line, message = warning:match("^[^:]+:(%d+): (.*)$")
-    local offset = line and diagnosticsource.offsetAt(
-        diagnosticsource.sourceReader()(header),
-        tonumber(line) as integer,
-        1
-    ) or 0
+    local offset = line
+        and diagnosticsource.offsetAt(diagnosticsource.sourceReader()(header), tonumber(line) as integer, 1)
+        or 0
 
     return diagnosticMod.at(header, offset, 0, "", message or warning, {severity = "warning"})
 end

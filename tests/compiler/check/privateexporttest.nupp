@@ -16,10 +16,7 @@ local function reports(source: any, opts: any): any
     local filename = "geom/shapes.nupp"
     local result = parser.parse(source, filename)
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
-    local diags = places.seen(
-        check.check(result, filename, sharedEnv, opts or {moduleName = "geom.shapes"}),
-        source
-    )
+    local diags = places.seen(check.check(result, filename, sharedEnv, opts or {moduleName = "geom.shapes"}), source)
     local found = {}
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2516" then

@@ -242,7 +242,9 @@ end
 
 function M.anInterfaceCarriesTheFact(): nil
     local interfaceimage = loader("nupp.compiler.project.interfaceimage")
-    local library = checked("heaplibrary", [[
+    local library = checked(
+        "heaplibrary",
+        [[
 module heaplibrary
 export record Item
     n: integer
@@ -256,10 +258,9 @@ end
 export function push(out: {integer}, n: integer): nil
     out[#out + 1] = n
 end
-]])
-    local image = assert(
-        interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}})
+]]
     )
+    local image = assert(interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}}))
     local restored = assert(interfaceimage.decode(image)).heaplibrary
     local worker = loader("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
     worker.importModules({heaplibrary = restored})

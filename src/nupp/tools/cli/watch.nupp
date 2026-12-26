@@ -126,12 +126,9 @@ export function driver(watchSession: any, settle: (function(): nil)?, stage: Sta
                 result = {
                     kind = "restart-required",
                     diagnostics = {
-                        diagnosticMod.about(
-                            nil,
-                            "NUPP5001",
-                            tostring(reason),
-                            {help = "restart the program to apply this structural change"}
-                        )
+                        diagnosticMod.about(nil, "NUPP5001", tostring(reason), {
+                            help = "restart the program to apply this structural change"
+                        })
                     },
                 }
             end

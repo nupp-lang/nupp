@@ -121,14 +121,9 @@ local function run(options: any): integer
             -- as an error of its own; a run that rewrote them has nothing to report.
             if not write then
                 for _, path in ipairs(unformatted) do
-                    problems[
-                        #problems + 1
-                    ] = diagnosticValue.about(
-                        path,
-                        "NUPP4002",
-                        path .. " is not formatted",
-                        {help = "run nupp fmt --write " .. path}
-                    )
+                    problems[#problems + 1] = diagnosticValue.about(path, "NUPP4002", path .. " is not formatted", {
+                        help = "run nupp fmt --write " .. path
+                    })
                 end
             end
             for _, value in ipairs(reportMod.diagnosticValues(problems)) do

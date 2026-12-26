@@ -34,14 +34,9 @@ end
 
 local function diagnostic(path: string, node: any, code: string, message: string, help: string?): any
     local token = node and (node.name or node[1]) or nil
-    return diagnosticMod.at(
-        path,
-        token and token.offset or 1,
-        token and #(token.text or "") or 1,
-        code,
-        message,
-        {help = help}
-    )
+    return diagnosticMod.at(path, token and token.offset or 1, token and #(token.text or "") or 1, code, message, {
+        help = help
+    })
 end
 
 local function run(options: any): integer

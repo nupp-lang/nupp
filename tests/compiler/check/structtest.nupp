@@ -57,7 +57,10 @@ function M.groupedFieldsRejected(): nil
     -- every field states its own type; "x, y: float32" is not grammar
     local result = loader("nupp.compiler.syntax.parser").parse("local struct V\n   x, y: float32\nend", "test")
     assert(#result.errors > 0, "grouped fields must be a syntax error")
-    assert(result.errors[1].message:find("own explicit type", 1, true), "targeted message: " .. result.errors[1].message)
+    assert(
+        result.errors[1].message:find("own explicit type", 1, true),
+        "targeted message: " .. result.errors[1].message
+    )
 end
 
 function M.fieldValidation(): nil

@@ -356,10 +356,7 @@ export function session(projectRoot: string, requested: any, target: string, inc
         snapshot(path)
         local result = project.checkFile(path)
         for _, diagnostic in ipairs(result.diags or {}) do
-            need(
-                diagnostic.severity ~= "error",
-                path .. ": " .. diagnostic.code .. ": " .. diagnostic.message
-            )
+            need(diagnostic.severity ~= "error", path .. ": " .. diagnostic.code .. ": " .. diagnostic.message)
         end
         need(
             result.result and result.exports and not result.syntax and not result.missing,

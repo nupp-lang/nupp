@@ -18,10 +18,7 @@ local function checkedDiags(src: any, env: any, moduleName: string?): (any, any)
         0,
         "syntax errors in test source: " .. (result.errors[1] and result.errors[1].message or "")
     )
-    local diags = places.seen(
-        check.check(result, "test.nupp", env, {strict = false, moduleName = moduleName}),
-        src
-    )
+    local diags = places.seen(check.check(result, "test.nupp", env, {strict = false, moduleName = moduleName}), src)
     local out = {}
     for j, d in ipairs(diags) do
         out[j] = d.code .. ":" .. d.line

@@ -38,7 +38,11 @@ local function refuses(source: any, code: any): any
             return
         end
     end
-    error("expected " .. code .. ", got " .. (errors[1] and errors[1].code .. ": " .. errors[1].message or "no diagnostic"))
+    error(
+        "expected " .. code .. ", got " .. (
+            errors[1] and errors[1].code .. ": " .. errors[1].message or "no diagnostic"
+        )
+    )
 end
 
 local M = {}

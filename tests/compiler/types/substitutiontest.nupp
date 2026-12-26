@@ -721,7 +721,11 @@ end
         retained[index] = parsed
         testAssert.eq(#parsed.errors, 0, "revision syntax")
         local diagnostics = check.check(parsed, "generic-bound-edit.nupp", revisionEnv)
-        testAssert.eq(#diagnostics, 0, "revision " .. index .. ": " .. (diagnostics[1] and diagnostics[1].message or ""))
+        testAssert.eq(
+            #diagnostics,
+            0,
+            "revision " .. index .. ": " .. (diagnostics[1] and diagnostics[1].message or "")
+        )
     end
     testAssert.eq(#retained, 2, "both checked revisions remain live")
 end

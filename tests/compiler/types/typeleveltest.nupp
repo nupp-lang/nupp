@@ -53,7 +53,9 @@ local function oneDiagnostic(source: any, code: any, message: any): any
     local found = diagnostics(source)
     testAssert.eq(#found, 1, "one diagnostic for:\n" .. source)
     testAssert.eq(found[1].code, code)
-    if found[1].message ~= message and not found[1].message:match("^" .. message:gsub("([^%w])", "%%%1") .. "\n  called ") then
+    if found[1].message ~= message
+        and not found[1].message:match("^" .. message:gsub("([^%w])", "%%%1") .. "\n  called ")
+    then
         testAssert.eq(found[1].message, message)
     end
 end

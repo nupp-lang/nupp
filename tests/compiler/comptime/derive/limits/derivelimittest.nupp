@@ -38,7 +38,8 @@ function M.boundsFieldsAndSemanticRecipeNodesAtTheirExactLimits(): nil
     local _, beyondNode = compileAt(fixture(8, 8), "bounded.nupp", {deriveLimits = limits})
     local nodeLimited = false
     for _, diagnostic in ipairs(beyondNode) do
-        nodeLimited = nodeLimited or diagnostic.code == "NUPP2808" and diagnostic.message:find("semantic nodes", 1, true)
+        nodeLimited = nodeLimited
+            or diagnostic.code == "NUPP2808" and diagnostic.message:find("semantic nodes", 1, true)
     end
     assert(nodeLimited, "the semantic-node boundary has no direct NUPP2808 fixture")
 
