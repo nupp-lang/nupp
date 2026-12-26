@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 -- Files open through an untyped call: the suites hand them to dynamic
 -- callers, as Lua code does.
 local open: any = io.open
@@ -807,7 +808,7 @@ end
 
 function M.aPathObjectIsAcceptedWhereverAStringIs(): nil
     local files = ready()
-    local asPath: any = setmetatable({_text = inRoot("viapath")}, {
+    local asPath: any = legacy.set({_text = inRoot("viapath")}, {
         __index = {
             tostring = function(self: any)
                 return self._text
@@ -871,11 +872,11 @@ function M.appPathsAreScopedPortableAndStable(): nil
     test.eq(apppaths.encodeid("COM¹"), "%43OM¹")
     assert(apppaths.encodeid("/") ~= apppaths.encodeid("%2F"), "identity escaping remains reversible")
     local returned = assert(files.appdir("cache"))
-    assert(getmetatable(returned) == loader("io.internal.pathtypes").Path)
+    assert(legacy.get(returned) == loader("io.internal.pathtypes").Path)
     assert(files.remove(returned, true))
     local data = apppaths.native(root, "nupp", app)
 
-    assert(getmetatable(data) == loader("io.internal.pathtypes").Path)
+    assert(legacy.get(data) == loader("io.internal.pathtypes").Path)
     assert(files.mkdir(data))
     local note = assert(data:resolve("notes.txt"))
     do
@@ -944,7 +945,7 @@ function M.nativeCapabilitiesAreReportedOnce(): nil
     ) do
         test.eq((caps as any)[name], true, "native capability " .. name)
     end
-    assert(rawequal(os.info().fs, caps), "the report is built once and shared")
+    assert(legacy.rawequal(os.info().fs, caps), "the report is built once and shared")
     assert(files.persiststorage())
 end
 

@@ -10,7 +10,9 @@ written into the checked tree.
 ]]
 module nupp.compiler.vm.construction
 
-local wrappers: any = setmetatable({}, {__mode = "k"})
+local metatable = require("nupp.internal.metatable")
+
+local wrappers: any = metatable.weak("k")
 
 -- A nested record publishes its callable constructor in its parent's table.
 export function nestedRecord(node: any): boolean

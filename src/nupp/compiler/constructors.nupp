@@ -3,8 +3,6 @@ module nupp.compiler.constructors
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 
-local api = {}
-
 -- Runtime domains deliberately erase generic arguments and function signatures.
 -- Two overloads need a disjoint domain or arity; static differences alone cannot
 -- select the same body when a declaration is called from Lua.
@@ -81,7 +79,7 @@ local function arity(signature: any): (integer, integer)
     return minimum, signature.paramPack.tail and 2147483647 or #signature.params
 end
 
-function api.distinguishable(left: any, right: any): boolean
+export function distinguishable(left: any, right: any): boolean
     local lmin, lmax = arity(left)
     local rmin, rmax = arity(right)
     if lmax < rmin or rmax < lmin then
@@ -98,7 +96,7 @@ end
 
 -- Public callable signatures keep the same constructor policy and generic
 -- binders as a direct construction. A generic interface is not a signature.
-function api.signatures(nominal: any): {any}
+local function constructorSignatures(nominal: any): {any}
     local generic = require("nupp.compiler.types.generics")
     local instance = generic.ownInstance(nominal)
     local signatures = {}
@@ -135,7 +133,7 @@ end
 
 -- Signature help is requested far less often than a source file is checked.
 -- Build field signatures on demand rather than allocating one at every call.
-function api.signatureAt(call: any): any
+export function signatureAt(call: any): any
     if not call.construction or call.constructorCall then
         return call.signatureType
     end
@@ -177,9 +175,7 @@ local function predicate(t: any, expression: string, moduleName: string?): strin
             if domain.nominal.declKind == "struct" then
                 test = ("require(\"ffi\").istype(%s,%s)"):format(name, expression)
             else
-                test = (
-                    "_G.type(%s)==\"table\" and _G.getmetatable(%s) and _G.getmetatable(%s).__index==%s"
-                ):format(expression, expression, expression, name)
+                test = ("_G.type(%s)==\"table\" and _G.getmetatable(%s)==%s"):format(expression, expression, name)
             end
         elseif domain.kind ~= "any" then
             test = ("_G.type(%s)==%q"):format(expression, domain.kind)
@@ -193,7 +189,7 @@ end
 -- What a runtime call must match to reach each constructor: its arity bounds
 -- and, per parameter, the domains a value may fall in. A backend renders the
 -- tests; `dispatch` is the Lua one.
-function api.plan(nominal: any): {any}
+export function plan(nominal: any): {any}
     local plan = {}
     for index, signature in ipairs(nominal.constructors or {}) do
         local minimum, maximum = arity(signature)
@@ -207,7 +203,7 @@ function api.plan(nominal: any): {any}
     return plan
 end
 
-function api.dispatch(nominal: any, owner: string, moduleName: string?): string
+export function dispatch(nominal: any, owner: string, moduleName: string?): string
     local signatures = nominal.constructors or {}
     if #signatures == 1 then
         return "function(_,...) return " .. owner .. ".__nuppCtor1(...) end"
@@ -231,4 +227,4 @@ function api.dispatch(nominal: any, owner: string, moduleName: string?): string
     return table.concat(out)
 end
 
-export = api
+export const signatures = constructorSignatures

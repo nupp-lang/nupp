@@ -2148,6 +2148,8 @@ local function discoverCold(
             local record = assert(byPath[path], "cold catalog did not describe " .. path)
             local module = stubmodules.forModule(record)
             module.source = record.source
+            -- For a lane that lowers the module without having checked it.
+            module["interface"] = checkinputs.named(record.keyFacts and record.keyFacts["interface"])
 
             return module, record.reached
         end)
@@ -2400,11 +2402,8 @@ local function programCatalog(
             interfaceReaders[checking] = digestOf
         end
         local read, digest = pcall(digestOf, name)
-        if not read or type(digest) ~= "string" or (digest as string):sub(1, 12) == "unencodable:" then
-            return ""
-        end
 
-        return digest as string
+        return read and checkinputs.named(digest) or ""
     end
 
     -- The module request `name` names, checked: its catalog input, and the

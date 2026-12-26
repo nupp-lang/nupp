@@ -1,0 +1,265 @@
+--[[
+Refuses metatables in Nupp programs.
+
+A type's behavior is its protocol methods, so a `.nupp` module outside the
+standard library has no use for `setmetatable`, `getmetatable`, the `raw*`
+functions or a `metamethod` declaration. The standard library keeps them until
+the seed that builds it knows the protocol, and `.lua` files are legacy input
+that this never reads.
+
+This runs once a module is typed, when each name says which global it means.
+]]
+module nupp.compiler.check.protocolrefusals
+
+local cst = require("nupp.compiler.syntax.cst")
+local state = require("nupp.compiler.check.state")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
+
+const METATABLE_CALL, RAW_CALL, METAMETHOD = "NUPP2161", "NUPP2162", "NUPP2160"
+
+--- What takes the place of each global, as the diagnostic's help says it.
+local REPLACED: {
+    [string]: {string}
+} = {
+    setmetatable = {METATABLE_CALL, "declare a record, and define its operators as methods in its body"},
+    getmetatable = {METATABLE_CALL, "test a value's type with `is`"},
+    rawget = {RAW_CALL, "index the value, `t[k]`"},
+    rawset = {RAW_CALL, "assign to the index, `t[k] = v`"},
+    rawequal = {RAW_CALL, "compare with `==`"},
+    rawlen = {RAW_CALL, "take the length with `#`"},
+}
+
+--- What to do about a retired metamethod that no method replaces.
+local RETIRED: {
+    [string]: string
+} = {
+    __lt = "define a __cmp method, which all four comparisons use",
+    __le = "define a __cmp method, which all four comparisons use",
+    __gc = "define a __drop method, which its owner calls once",
+    __mode = "there is no weak table; remove entries when their owner is done with them",
+    __pairs = "define an __iter method, which a loop calls",
+}
+
+--- The expressions that keep their meaning before an index or an operator.
+local SUFFIXED: {
+    [string]: boolean
+} = {name = true, dotIndex = true, bracketIndex = true, call = true, methodCall = true, paren = true,}
+
+local isToken = cst.isToken
+
+--- Where `node` starts in the source, and how long it is.
+local function extent(node: any): (integer, integer)
+    local first: any, last: any = cst.firstToken(node), cst.lastToken(node)
+
+    return first.offset, (last.offset + #last.text - first.offset) as integer
+end
+
+--- The source `node` was written as.
+local function written(c: state.Checker, node: any): string
+    local offset, length = extent(node)
+
+    return c.result.source:sub(offset, offset + length - 1)
+end
+
+--- `node`'s source, parenthesized when what follows or precedes it could take
+--- part of it.
+local function operand(c: state.Checker, node: any): string
+    local text = written(c, node)
+
+    return SUFFIXED[node.kind] and text or "(" .. text .. ")"
+end
+
+--- The plain Nupp for the `raw*` call `call`, or nil when it has none there.
+local function plain(c: state.Checker, name: string, call: any, statement: boolean): string?
+    local args = call.args and call.args.kind == "args" and call.args.exprs or {}
+    if name == "rawget" and #args == 2 and not statement then
+        return ("%s[%s]"):format(operand(c, args[1]), written(c, args[2]))
+    elseif name == "rawset" and #args == 3 and statement then
+        local base = operand(c, args[1])
+        -- A statement that starts with a parenthesis can read as a call of the
+        -- line before it.
+        if base:sub(1, 1) == "(" then
+            return nil
+        end
+
+        return ("%s[%s] = %s"):format(base, written(c, args[2]), written(c, args[3]))
+    elseif name == "rawequal" and #args == 2 and not statement then
+        return ("(%s == %s)"):format(operand(c, args[1]), operand(c, args[2]))
+    elseif name == "rawlen" and #args == 1 and not statement then
+        return "#" .. operand(c, args[1])
+    end
+
+    return nil
+end
+
+--- An edit that puts `text` where `node` stands.
+local function replacement(node: any, text: string): any
+    local offset, length = extent(node)
+
+    return {offset = offset, length = length, newText = text}
+end
+
+--- The refused global that the name or `_G` member `node` is, or nil.
+local function refused(c: state.Checker, node: any): string?
+    local token: any = nil
+    if node.kind == "name" then
+        token = node.token
+    elseif node.kind == "dotIndex" and node.obj and node.obj.kind == "name" and node.obj.token.text == "_G" then
+        return node.name and REPLACED[node.name.text] and node.name.text or nil
+    end
+    if token == nil or REPLACED[token.text] == nil then
+        return nil
+    end
+    local known = c.env and c.env.globals and c.env.globals[token.text]
+
+    return known ~= nil and token.definition ~= nil and token.definition == known.definition and token.text or nil
+end
+
+--- Every token of `node`, in source order.
+local function tokensOf(node: any, out: {any}): {any}
+    if isToken(node) then
+        out[#out + 1] = node
+        return out
+    end
+    for _, child in ipairs(node) do
+        tokensOf(child, out)
+    end
+
+    return out
+end
+
+--- The installed function `body` as a method named `name`: its first parameter
+--- becomes `self`, and one with no annotation takes the declared type's.
+local function asMethod(c: state.Checker, name: string, declaration: any, body: any): string?
+    local receiver = body.params and body.params[1]
+    if not receiver or receiver.vararg or not receiver.name then
+        return nil
+    end
+    local wanted = declaration.type and declaration.type.params or {}
+    local edits: {any} = {}
+    local base = extent(body)
+    local start, length = extent(receiver)
+    for index = 2, #body.params do
+        local param = body.params[index]
+        if not param.type and not param.vararg then
+            local declared = wanted[index]
+            if not declared then
+                return nil
+            end
+            local type_ = declared.type or declared
+            edits[
+                #edits + 1
+            ] = {offset = param.name.offset + #param.name.text, length = 0, newText = ": " .. written(c, type_)}
+        end
+    end
+    for _, token in ipairs(tokensOf(body, {})) do
+        local inside = token.offset >= start and token.offset < start + length
+        if not inside
+            and token.kind == "name"
+            and token.definition ~= nil
+            and token.definition == receiver.name.definition
+        then
+            edits[#edits + 1] = {offset = token.offset, length = #token.text, newText = "self"}
+        end
+    end
+    edits[
+        #edits + 1
+    ] = {offset = start, length = length, newText = receiver.modeTok and receiver.modeTok.text .. " self" or "self"}
+    table.sort(edits, function(a: any, b: any): boolean
+        return a.offset > b.offset
+    end)
+    local text = written(c, body)
+    for _, edit in ipairs(edits) do
+        local at = (edit.offset - base) as integer
+        text = text:sub(1, at) .. edit.newText .. text:sub(at + edit.length + 1)
+    end
+
+    return ("function %s%s"):format(name, text)
+end
+
+--- The statement among `stats` that installs `record.name`, and its function.
+local function installation(stats: {any}, record: string, name: string): (any, any)
+    for _, stat in ipairs(stats) do
+        if stat.kind == "funcStmt" and not stat.name.method then
+            local path: {string} = {}
+            for _, token in ipairs(tokensOf(stat.name, {})) do
+                path[#path + 1] = token.text
+            end
+            if table.concat(path) == record .. "." .. name then
+                return stat, stat.body
+            end
+        elseif stat.kind == "assignStmt" and #stat.targets == 1 and #(stat.exprs or {}) == 1 then
+            local target, value = stat.targets[1], stat.exprs[1]
+            if target.kind == "dotIndex"
+                and target.name
+                and target.name.text == name
+                and target.obj.kind == "name"
+                and target.obj.token.text == record
+                and value.kind == "funcExpr"
+            then
+                return stat, value.body
+            end
+        end
+    end
+
+    return nil, nil
+end
+
+--- Refuses the `metamethod` declaration `entry` of the record `declaration`,
+--- whose block holds `stats`.
+local function refuseMetamethod(c: state.Checker, entry: any, declaration: any, stats: {any}): nil
+    local name = entry.name.text
+    local fixes: {any} = {}
+    if protocolmethods.isProtocol(name) and declaration.name then
+        local stat, body = installation(stats, declaration.name.text, name)
+        local method = stat ~= nil and body ~= nil and asMethod(c, name, entry, body) or nil
+        if method ~= nil then
+            fixes[1] = c.edits.fix("define it as a method", replacement(entry, method), replacement(stat, ""))
+        end
+    end
+    c.diag(METAMETHOD, entry, ("metamethod %s is not a declaration in Nupp"):format(name), fixes, {
+        help = RETIRED[name] or ("define a method named %s in the body"):format(name)
+    })
+end
+
+local visit: function(state.Checker, any, any, {any}): nil
+
+--- Refuses each retired use under `node`. `parent` is the node it stands in and
+--- `stats` the statements of the block around it.
+visit = function(c: state.Checker, node: any, parent: any, stats: {any}): nil
+    if node.kind == "block" then
+        stats = node.stats or stats
+    elseif node.kind == "metamethodDecl" and node.name and parent then
+        refuseMetamethod(c, node, parent, stats)
+    end
+    local name = refused(c, node)
+    if name ~= nil then
+        local replaced = REPLACED[name] as {string}
+        local fixes: {any} = {}
+        if parent and parent.kind == "call" and parent.obj == node then
+            local statement = parent.refusedStatement == true
+            local text = plain(c, name as string, parent, statement)
+            if text ~= nil then
+                fixes[1] = c.edits.fix("write it as plain Nupp", replacement(parent, text))
+            end
+        end
+        c.diag(replaced[1], node, ("%s is not part of Nupp"):format(name), fixes, {help = replaced[2]})
+        return
+    end
+    if node.kind == "callStmt" and node.expr then
+        node.expr.refusedStatement = true
+    end
+    for _, child in ipairs(node) do
+        if not isToken(child) then
+            visit(c, child, node, stats)
+        end
+    end
+end
+
+--- Reports what the checked module uses of metatables.
+export function report(c: state.Checker): nil
+    if c.standardLibrary or c.filename and c.filename:match("%.lua$") then
+        return
+    end
+    visit(c, c.result.root, nil, {})
+end

@@ -1,0 +1,129 @@
+--[[
+Hashing and ordering for any value.
+
+The method protocol's interfaces, such as `Hash` and `Ord`, are root types. A
+number, a string and a boolean satisfy them without methods, so generic code
+asks these functions rather than calling `__hash` or `__cmp` itself.
+]]
+module nupp.protocol
+
+local protocol = require("nupp.runtime.protocol")
+local metatable = require("nupp.internal.metatable")
+
+const FNV_OFFSET: uint64 = 0xcbf29ce484222325ULL
+const FNV_PRIME: uint64 = 0x100000001b3ULL
+const GOLDEN: uint64 = 0x9e3779b97f4a7c15ULL
+const FIRST_MIX: uint64 = 0xbf58476d1ce4e5b9ULL
+const SECOND_MIX: uint64 = 0x94d049bb133111ebULL
+const HASH_TRUE: uint64 = 1ULL
+const HASH_FALSE: uint64 = 2ULL
+
+-- The number each identity hash was given, by the value it was given to.
+-- Counting keeps a hash the same however the value moves in memory.
+local identities: {[any]: integer} = metatable.weak("k") as {[any]: integer}
+local lastIdentity: integer = 0
+
+-- SplitMix64's finalizer: every bit of the input reaches every bit of the hash.
+local function mix(value: uint64): uint64
+    local bits = value + GOLDEN
+    bits = (bits ~ (bits >> 30)) * FIRST_MIX
+    bits = (bits ~ (bits >> 27)) * SECOND_MIX
+
+    return bits ~ (bits >> 31)
+end
+
+local function hashText(text: string): uint64
+    local bits = FNV_OFFSET
+    for index = 1, #text do
+        bits = (bits ~ ((string.byte(text, index) as integer) as uint64)) * FNV_PRIME
+    end
+
+    return mix(bits)
+end
+
+local function hashNumber(value: any): uint64
+    if value ~= value then
+        error("NaN has no hash", 3)
+    end
+    -- Equal numbers hash alike, so a whole float is hashed as its integer.
+    local whole = math.tointeger(value)
+    if whole ~= nil then
+        return mix(whole as uint64)
+    end
+
+    -- Seventeen digits tell any two floats apart.
+
+    return hashText(("%.17g"):format(value))
+end
+
+local function hashIdentity(value: any): uint64
+    local identity = identities[value]
+    if identity == nil then
+        lastIdentity = lastIdentity + 1
+        identity = lastIdentity
+        identities[value] = identity
+    end
+
+    return mix(identity as uint64)
+end
+
+--- Returns the hash of `value`: its `__hash` method's, a number's, string's or
+--- boolean's own, or one of its identity when it has no `__eq`.
+---
+--- Values that compare equal have equal hashes. A hash does not depend on where
+--- a value is in memory.
+---
+--- @typearg K the value's type
+--- @param value the value to hash
+--- @return its hash
+--- @raises string when `value` is NaN
+export function hash<K is Hash>(value: K): uint64
+    local kind = type(value)
+    if kind == "string" then
+        return hashText(value as string)
+    elseif kind == "boolean" then
+        return mix(value == true and HASH_TRUE or HASH_FALSE)
+    elseif math.type(value) ~= nil then
+        return hashNumber(value)
+    end
+    local method: any = protocol.methodOf(value, "__hash")
+    if method ~= nil then
+        return method(value) as uint64
+    end
+
+    return hashIdentity(value)
+end
+
+--- Mixes the hash `added` into `seed`. The result depends on the order of the two, so a
+--- type hashes its fields one after another.
+---
+--- @param seed the hash so far
+--- @param added the hash to add
+--- @return the combined hash
+export function combine(seed: uint64, added: uint64): uint64
+    return mix(seed * FNV_PRIME ~ added)
+end
+
+--- Orders two values: by their `__cmp` method, or as numbers and strings
+--- compare, with `false` before `true`.
+---
+--- @typearg T the values' type
+--- @param left the first value
+--- @param right the second value
+--- @return a negative number, zero or a positive one
+--- @raises string when either value is NaN
+export function compare<T is Ord>(left: T, right: T): integer
+    local method: any = protocol.methodOf(left, "__cmp") or protocol.methodOf(right, "__cmp")
+    if method ~= nil then
+        return method(left, right) as integer
+    end
+    local a: any, b: any = left, right
+    if type(a) == "boolean" and type(b) == "boolean" then
+        a, b = a and 1 or 0, b and 1 or 0
+    end
+    if a ~= a or b ~= b then
+        error("NaN has no order", 2)
+    end
+
+    return a < b and -1 or b < a and 1 or 0
+end

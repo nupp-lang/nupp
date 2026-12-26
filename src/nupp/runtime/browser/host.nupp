@@ -34,8 +34,6 @@ local ffi = require("ffi")
 
 local unpackValues: any = rawget(_G, "unpack") or (table as any).unpack
 
-local provider = {}
-
 --- The guest memory committed to byte results being fetched, at most. The
 --- application guest has about 44 MiB in all, so this stays a fifth of it.
 const RESULT_BUDGET_BYTES = 8 * 1024 * 1024
@@ -662,11 +660,11 @@ end
 -- Requests
 ----------------------------------------------------------------------------
 
-function provider.attached(): boolean
+export function attached(): boolean
     return true
 end
 
-function provider.call(kind: string, late: any, ...: any): ...any
+export function call(kind: string, late: any, ...: any): ...any
     local list, size, uploads = argumentList(kind, false, ...)
     local record = newRecord(wire.CALL, kind)
     record.values = list
@@ -748,7 +746,7 @@ function provider.call(kind: string, late: any, ...: any): ...any
     return unpackValues(decoded, 1, answer.count)
 end
 
-function provider.post(kind: string, ...: any): nil
+export function post(kind: string, ...: any): nil
     if pendingPosts >= MAX_PENDING_POSTS then
         error("nupp: host " .. kind .. " cannot be posted: 1024 posts are already waiting to ship", 0)
     end
@@ -765,7 +763,7 @@ end
 -- Streams
 ----------------------------------------------------------------------------
 
-function provider.send(kind: string, policy: string, limit: integer, ...: any): nil
+export function send(kind: string, policy: string, limit: integer, ...: any): nil
     local held: integer = 0
     local oldest: integer? = nil
     for index, record in ipairs(pending) do
@@ -790,7 +788,7 @@ function provider.send(kind: string, policy: string, limit: integer, ...: any): 
                     end
                 end
             end)
-            provider.send(kind, policy, limit, ...)
+            send(kind, policy, limit, ...)
             return
         end
     end
@@ -815,7 +813,7 @@ local function routesRecord(): any
     return record
 end
 
-function provider.route(kind: string, policy: string, limit: integer, deliver: any): (any, any)
+local function addRoute(kind: string, policy: string, limit: integer, deliver: any): (any, any)
     if routes[kind] ~= nil then
         error("nupp: host stream " .. kind .. " is already routed; close that route first", 0)
     end
@@ -841,4 +839,4 @@ function provider.route(kind: string, policy: string, limit: integer, deliver: a
     return stop, dropped
 end
 
-export = provider
+export const route = addRoute

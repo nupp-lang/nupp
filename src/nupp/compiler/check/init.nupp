@@ -29,15 +29,19 @@ local T = require("nupp.compiler.types")
 local moduleSurface = require("nupp.compiler.check.modulesurface")
 local relations = require("nupp.compiler.types.relations")
 local consteval = require("nupp.compiler.types.consteval")
-local lints = require("nupp.compiler.lints")
+local lintRegistry = require("nupp.compiler.lints")
 local fixits = require("nupp.compiler.check.fixits")
 local annotate = require("nupp.compiler.check.annotate")
 local ownership = require("nupp.compiler.check.ownership")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
+local protocolrefusals = require("nupp.compiler.check.protocolrefusals")
 local undocumentedraise = require("nupp.compiler.check.undocumentedraise")
 local unused = require("nupp.compiler.check.unused")
 local discard = require("nupp.compiler.check.discard")
 local privateexport = require("nupp.compiler.check.privateexport")
 local inlinepath = require("nupp.compiler.check.inlinepath")
+local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
+local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local editions = require("nupp.compiler.check.editions")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
@@ -67,6 +71,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local annotationMod = require("nupp.compiler.annotations")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
+local metatables = require("nupp.internal.metatable")
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -82,8 +87,6 @@ local stable = require("nupp.compiler.stable")
 local S = require("nupp.compiler.check.syntaxreads")
 
 local type View = syntaxview.View
-
-local checkMod = {}
 
 --- A type, as nupp.compiler.types builds them.
 local type Type = T.Type
@@ -104,13 +107,13 @@ local type Child = cst.Child
 ----------------------------------------------------------------------------
 
 --- A thing to report about a file.
-type checkMod.Diagnostic = state.Diagnostic
+export type Diagnostic = state.Diagnostic
 
 --- What a condition proves, on each side of it.
-type checkMod.Facts = state.Facts
+export type Facts = state.Facts
 
 --- Everything a
-type checkMod.Checker = state.Checker
+export type Checker = state.Checker
 
 -- The type algebra and the generic machinery moved out of this file; the names the
 -- checker calls them by are kept, since they read as vocabulary here.
@@ -118,12 +121,12 @@ type checkMod.Checker = state.Checker
 -- The lint registry lives in nupp.compiler.lints, which `nupp lints` reads too. The
 -- checker
 -- keeps the re-exports so a caller that already had them still works.
-checkMod.lints = lints.all
-checkMod.lintCategories = lints.categories
-checkMod.lintLevels = lints.levels
-checkMod.lintOptIn = lints.optIn
-checkMod.lintLevel = lints.level
-checkMod.lintFor = lints.get
+export const lints = lintRegistry.all
+export const lintCategories = lintRegistry.categories
+export const lintLevels = lintRegistry.levels
+export const lintOptIn = lintRegistry.optIn
+export const lintLevel = lintRegistry.level
+export const lintFor = lintRegistry.get
 
 ----------------------------------------------------------------------------
 -- Reifiable fields
@@ -256,11 +259,23 @@ end
 --- Whether a file is checked strictly when its caller did not say.
 ---
 --- Only legacy Lua files opt out of strict checking by default.
-function checkMod.strictByDefault(filename: string?): boolean
+export function strictByDefault(filename: string?): boolean
     if not filename then
         return true
     end
     return not filename:match("%.lua$")
+end
+
+--- Whether the module `name` is the standard library's own, which the compiler
+--- carries: it reaches the runtime in ways a program cannot.
+local function shipsWithCompiler(env: any, name: string?): boolean
+    if name == nil then
+        return false
+    end
+
+    return name == "nupp"
+        or name:sub(1, 5) == "nupp."
+        or env ~= nil and env.bundledImplementation ~= nil and env.bundledImplementation(name) ~= nil
 end
 
 --- Every node the typed layer is written with: the type productions themselves, the
@@ -1073,12 +1088,12 @@ end
 
 -- Returns diags, moduleType (top-level return plus runtime declaration exports), and
 -- the module's exported type/value interface.
-function checkMod.check(
+export function check(
     result: state.Parse,
     filename: string?,
     env: state.Env?,
     opts: state.Options?
-): {checkMod.Diagnostic}, Type?, state.ModuleExports
+): {Diagnostic}, Type?, state.ModuleExports
     local checkedState: any = result
     checkpoint.restore(checkedState)
     checkpoint.withdrawSpecialized(checkedState)
@@ -1090,7 +1105,7 @@ function checkMod.check(
     if opts.strict == nil then
         -- A bundled declaration is checked under its module name rather than a path, so
         -- the flag rather than the extension is what identifies one here.
-        opts.strict = not opts.declarationFile and checkMod.strictByDefault(filename)
+        opts.strict = not opts.declarationFile and strictByDefault(filename)
     end
     result.symbols = {}
     -- Effects are compiler-recognized runtime requirements. They are not manifest
@@ -1107,6 +1122,7 @@ function checkMod.check(
         or 1
     local declaredModuleName, declaredModuleNode = cst.declaredModule(result.root, result.moduleName or "<anonymous>")
     result.declaredModuleName = declaredModuleName
+    local standardLibrary = shipsWithCompiler(env, result.moduleName or declaredModuleName)
     local registry = opts and opts.annotations or env and env.annotations or annotationMod.default()
     annotationMod.hydrateBuiltins(registry, T)
     if env then
@@ -1127,6 +1143,7 @@ function checkMod.check(
         env = env,
         opts = opts,
         edition = result.edition,
+        standardLibrary = standardLibrary,
         retiredNumbers = {},
         untypedTables = {},
         editionConstants = {},
@@ -1182,6 +1199,7 @@ function checkMod.check(
         validatedCleanupContracts = {},
         unsafeDepth = 0,
         noSuspendDepth = 0,
+        settledTypes = {},
         cleanupBindings = {},
         effectRegionDepths = {allocates = 0, raises = 0},
         functionDepth = 0,
@@ -1416,7 +1434,7 @@ function checkMod.check(
         -- `isAllowed` matches the lint's name and whichever spelling it is handed, so
         -- asking with the registry's own code is what makes an `@allow` written either
         -- way reach a lint raised by either.
-        local lint = lints.get(code)
+        local lint = lintRegistry.get(code)
         return isAllowed(lint, lint and lint.code or code)
     end
 
@@ -1444,10 +1462,10 @@ function checkMod.check(
     end
 
     c.diag = function(code, nodeOrTok, msg, fixes, details)
-        local lint = lints.get(code)
+        local lint = lintRegistry.get(code)
         local severity = "error"
         if lint then
-            severity = lints.level(lint, c.lintConfig)
+            severity = lintRegistry.level(lint, c.lintConfig)
             if severity == "off" then
                 return
             end
@@ -2478,6 +2496,8 @@ function checkMod.check(
 
     c.derives = derive.install(c)
     c.privateExport = privateexport.install(c)
+    c.snapshotPolicy = snapshotpolicy.install(c)
+    c.snapshotCapture = snapshotcapture.install(c, c.snapshotPolicy)
     c.nativeOnly = nativeonly.install(c)
 
     -- Checking a declaration and publishing what it declares. See
@@ -2837,6 +2857,7 @@ function checkMod.check(
                 end
                 exportValue(nameTok, entry and entry.t, entry and entry.definition, nil, true, not helper)
                 c.privateExport.exported(nameTok, "values")
+                c.snapshotPolicy.exported(nameTok, stat.exprs and stat.exprs[index])
             end
             return
         end
@@ -2865,6 +2886,7 @@ function checkMod.check(
         end
         c.temporaryOwners[#c.temporaryOwners] = nil
         for _, node in ipairs(S.items(view, temporaries)) do
+            c.own.releaseSourceTemporary(node)
             if not node.temporaryConsumed and not node.temporaryReported then
                 local inferred = node.inferredType
                 local cleanups = inferred and inferred.cleanups or {}
@@ -3115,7 +3137,7 @@ function checkMod.check(
             local changed = false
             for _, hoisted in ipairs(S.items(view, hoistedNominals)) do
                 local decl = hoisted.decl
-                if S.field(view, decl, "supertypes") then
+                if S.field(view, decl, "supertypes") or protocolmethods.cleanup(decl) then
                     local aliased = next(S.field(view, hoisted, "bound")) ~= nil
                     if aliased then
                         c.pushScope()
@@ -3193,8 +3215,8 @@ function checkMod.check(
             for name, module in pairs(earlier) do
                 vars[name] = state.Binding(t = T.any, requiredModule = module or nil)
             end
-            local types: {[string]: Type} = setmetatable({}, {__index = selectedField("types")})
-            local typeDefs: {[string]: any} = setmetatable({}, {__index = selectedField("typeDefs")})
+            local types: {[string]: Type} = metatables.set({}, {__index = selectedField("types")})
+            local typeDefs: {[string]: any} = metatables.set({}, {__index = selectedField("typeDefs")})
             c.scope = state.Scope(
                 vars = vars,
                 types = types,
@@ -3494,12 +3516,15 @@ function checkMod.check(
             reportTypedLayer(c, block)
         end
     elseif not opts.declarationFile then
-        redeclare.check(c, result.root)
+        redeclare.find(result.root)
     end
 
     -- Bind top-level statements in the root scope for module returns.
     for _, block in ipairs(result.root.blocks) do
         c.checkBlock(block, true)
+    end
+    if result.root.redeclarations then
+        redeclare.report(c, result.root)
     end
     if not opts.declarationFile then
         reportModuleLocals(c, result.root, declaredModuleName ~= nil)
@@ -3717,6 +3742,8 @@ function checkMod.check(
     finalizeCallGuarantees(c, effectQueries, constantCallables)
     finalizeBoundary(c)
     c.privateExport.sweep()
+    c.snapshotPolicy.sweep(effectQueries)
+    c.snapshotCapture.sweep(result.root)
     c.nativeOnly.sweep(result.root)
     inlinepath.sweep(c)
     c.falseDefault.sweep(result.root)
@@ -3777,6 +3804,7 @@ function checkMod.check(
     end
     c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
     editions.report(c)
+    protocolrefusals.report(c)
     -- By position, and at one position in the order they were reported: a sort
     -- that is not stable answered differently on LuaJIT and the VM.
     local reported: {[any]: integer} = {}
@@ -3795,5 +3823,3 @@ function checkMod.check(
 
     return c.diags, c.moduleType, c.moduleExports
 end
-
-export = checkMod

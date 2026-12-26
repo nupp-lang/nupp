@@ -386,6 +386,9 @@ export record Checker
     --- The language edition the file is checked by, its package's: 1 or 2.
     edition: integer
 
+    --- Whether the file is one of the standard library's own modules.
+    standardLibrary: boolean
+
     --- The `number` annotations an edition 2 file wrote, reported once the
     --- bindings they annotate have been typed, so the fix can name the type the
     --- initializer implies.
@@ -436,6 +439,12 @@ export record Checker
 
     --- The type of the file's top-level return, plus its runtime declarations.
     moduleType: Type?
+
+    --- Restore policies the file declares, judged once the whole file is checked.
+    snapshotPolicy: any
+
+    --- Snapshot captures the file makes, checked against restore policies.
+    snapshotCapture: any
 
     --- The types and values this file publishes to the project.
     moduleExports: any
@@ -673,6 +682,10 @@ export record Checker
 
     --- The type an expression has, with what narrowing knows applied.
     infer: function(node: Node): Type
+
+    --- The types `infer` answers for expressions a statement has already checked and
+    --- names again, so that what checking one does, such as a move, happens once.
+    settledTypes: {[Node]: Type?}
 
     --- The type a plain name currently holds, narrowing included.
     lookupVar: function(name: string): Type?

@@ -14,6 +14,139 @@ end
 --- @internal
 type nupp.__SetContract<T> = Set<T>
 
+-- The method protocol's interfaces (docs/learn/language/metamethods.md). A type
+-- satisfies one by having its methods. Numbers, strings and booleans satisfy
+-- `Eq`, `Hash` and `Ord` without any, and `nupp.protocol` answers for both.
+
+--- Values `==` compares: by `__eq`, or by identity without one.
+local interface Eq
+    __eq: function(self, other: self): boolean
+end
+
+--- Values that can key a hashed collection. Equal values have equal hashes.
+local interface Hash is Eq
+    __hash: function(self): uint64
+end
+
+--- Values with an order. `__cmp` answers a negative number, zero or a positive one.
+local interface Ord is Eq
+    __cmp: function(self, other: self): integer
+end
+
+--- Values `+` takes on the left of an `R`, giving an `O`.
+local interface Add<R, O>
+    __add: function(self, other: R): O
+end
+
+--- Values `-` takes on the left of an `R`, giving an `O`.
+local interface Sub<R, O>
+    __sub: function(self, other: R): O
+end
+
+--- Values `*` takes on the left of an `R`, giving an `O`.
+local interface Mul<R, O>
+    __mul: function(self, other: R): O
+end
+
+--- Values `/` takes on the left of an `R`, giving an `O`.
+local interface Div<R, O>
+    __div: function(self, other: R): O
+end
+
+--- Values `//` takes on the left of an `R`, giving an `O`.
+local interface IDiv<R, O>
+    __idiv: function(self, other: R): O
+end
+
+--- Values `%` takes on the left of an `R`, giving an `O`.
+local interface Mod<R, O>
+    __mod: function(self, other: R): O
+end
+
+--- Values `^` takes on the left of an `R`, giving an `O`.
+local interface Pow<R, O>
+    __pow: function(self, other: R): O
+end
+
+--- Values unary `-` negates, giving an `O`.
+local interface Neg<O>
+    __unm: function(self): O
+end
+
+--- Values with the arithmetic of a number.
+local interface Numeric
+    __add: function(self, other: self): self
+    __sub: function(self, other: self): self
+    __mul: function(self, other: self): self
+    __div: function(self, other: self): self
+    __unm: function(self): self
+end
+
+--- Values with the bitwise operators of an integer.
+local interface Bits
+    __band: function(self, other: self): self
+    __bor: function(self, other: self): self
+    __bxor: function(self, other: self): self
+    __shl: function(self, count: integer): self
+    __shr: function(self, count: integer): self
+    __bnot: function(self): self
+end
+
+--- Values `..` joins to an `R`, giving an `O`.
+local interface Concat<R, O>
+    __concat: function(self, other: R): O
+end
+
+--- Values with a length.
+local interface Len
+    __len: function(self): integer
+end
+
+--- Values read by key, as `x[k]`.
+local interface Index<K, V>
+    __index: function(self, key: K): V
+end
+
+--- Values read and written by key.
+local interface IndexMut<K, V> is Index<K, V>
+    __newindex: function(self, key: K, value: V): nil
+end
+
+--- What a loop steps. The loop ends when the first result is nil.
+local interface Iterator<A, B>
+    __next: function(self): (A?, B?)
+end
+
+--- Values a `for` loop walks.
+local interface Iterable<A, B>
+    __iter: function(self): Iterator<A, B>
+end
+
+--- Values with their own text for `tostring` and `print`.
+local interface ToString
+    __tostring: function(self): string
+end
+
+--- Values a table literal of `T`s builds. The type also has a static `__literal`.
+local interface FromLiteral<T>
+    __push: function(self, value: T): nil
+end
+
+--- Values a keyed table literal builds. The type also has a static `__literal`.
+local interface FromMapLiteral<K, V>
+    __newindex: function(self, key: K, value: V): nil
+end
+
+--- Values their owner's scope closes as it ends.
+local interface Close
+    __close: function(takes value: self): nil
+end
+
+--- Values released once, when their owner is done with them.
+local interface Drop
+    __drop: function(takes value: self): nil
+end
+
 --- Callable assertions and test-suite operations.
 --- @internal
 interface assert.Assertion

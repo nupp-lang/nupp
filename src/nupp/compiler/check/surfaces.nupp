@@ -48,7 +48,7 @@ local workerSurface: CompilerSurface = {
 --- module, nominal, and member. The member names here are the only ones lowering ever
 --- interpolates into emitted Lua for a rotated call, so nothing user-written reaches
 --- that path.
-local COMPILER_SURFACES: {
+export const COMPILER_SURFACES: {
     [string]: {[string]: {[string]: CompilerSurface}}
 } = {
     ["nupp.workers.contracts"] = {Scope = {spawn = {rotate = true, sendableLast = true,},},},
@@ -66,12 +66,10 @@ local COMPILER_SURFACES: {
 
 --- Whether `nominal.member` of `moduleName` is written with its callable last while
 --- its declaration keeps it first.
-local function rotates(moduleName: string, nominal: string, member: string): boolean
+export function rotates(moduleName: string, nominal: string, member: string): boolean
     local byNominal = COMPILER_SURFACES[moduleName]
     local members = byNominal and byNominal[nominal] or nil
     local surface = members and members[member] or nil
 
     return surface ~= nil and surface.rotate == true
 end
-
-export = {COMPILER_SURFACES = COMPILER_SURFACES, rotates = rotates}

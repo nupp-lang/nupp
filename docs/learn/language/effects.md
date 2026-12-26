@@ -167,7 +167,7 @@ noncanonical path, so use the forms above: consumers compare paths exactly, and
 `"value"` and `"value[*]"` are distinct facts that do not imply each other.
 
 That exactness matters for a visible body. Evaluating a parameter is a root
-read, while a recognized operation such as `rawget(value, key)` may
+read, while a recognized operation such as `next(value)` may
 additionally produce an element read. When the checker names a missing path, add
 that exact fact only if it belongs in the intended public contract.
 
@@ -378,8 +378,8 @@ finite contract.
 The analysis recognizes a deliberately small set of builtins rather than
 treating every prelude function as unknown:
 
-- `type`, `tonumber`, `select`, and `rawequal`;
-- `rawget`, `rawlen`, `ipairs`, `pairs`, and `next`;
+- `type`, `tonumber`, and `select`;
+- `ipairs`, `pairs`, and `next`;
 - `error` and `assert` as raising;
 - `coroutine.yield` as yielding.
 

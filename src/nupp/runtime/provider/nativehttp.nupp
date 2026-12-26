@@ -28,6 +28,7 @@ local tasks = require("coroutine")
 local io = require("io")
 local privateIo = require("nupp.io")
 local span = require("bytes.span")
+local metatable = require("nupp.internal.metatable")
 local spanText: function(
     borrows source: const uint8[?],
     count: integer
@@ -36,7 +37,7 @@ local uri = require("io.internal.uri")
 const messages = require("nupp.io.http.messages")
 local contracts = require("nupp.io.http.contracts")
 local http = {}
-local redirectState: any = setmetatable({}, {__mode = "k"})
+local redirectState: any = metatable.weak("k")
 
 const transport = require("nupp.io.http.internal.transport")
 local type NativeTransfer = transport.NativeTransfer
@@ -1309,4 +1310,5 @@ local function openClient(options: messages.Options?): contracts.Client
     return http.Client(options)
 end
 
-export = {newclient = openClient, capabilities = http.capabilities}
+export const newclient = openClient
+export const capabilities = http.capabilities

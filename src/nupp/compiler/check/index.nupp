@@ -30,6 +30,7 @@ local builtinExtensions = require("nupp.compiler.builtinextensions")
 local standardSurface = require("nupp.compiler.standardsurface")
 local narrowing = require("nupp.compiler.types.narrowing")
 local editionindex = require("nupp.compiler.check.editionindex")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -1063,6 +1064,9 @@ export function install(c: state.Checker): state.ExprHandlers
             elseif access.adapter == "span" and writing then
                 node.fixedWidthPhysicalStore = true
             end
+            c.own.checkSourceLoanAccess(node, node, writing)
+        elseif base.tag == "ptr" or aggregateValue(base) then
+            c.own.checkSourceLoanAccess(target, node, writing)
         end
         if not writing and fixedWidth.isValue(out) then
             if not (base.tag == "nominal" and base.declKind == "record") or target.fixedWidthTrusted == true then
@@ -1119,6 +1123,9 @@ export function install(c: state.Checker): state.ExprHandlers
     --- A read through a const view yields a const view of a table-shaped element,
     --- so the promise reaches `xs[1].n = 5` through a `const {Inner}` too.
     handlers.bracketIndex = function(node: cst.BracketIndex | cst.SafeBracket): Type
+        if node.obj and node.expr and protocolrewrite.read(c, node, c.infer(node.obj)) then
+            return c.infer(node)
+        end
         local out = bracketIndex(node)
         local target = syntaxview.field(c.view, node, "obj")
         if node.writeContext or not target then
@@ -1198,6 +1205,8 @@ export function install(c: state.Checker): state.ExprHandlers
                 })
             elseif writing then
                 c.own.checkExclusiveReceiver(target, node)
+            elseif view.adapter == "span" then
+                c.own.checkSourceLoanAccess(target, node, false)
             end
             local receiverDefinition = F.NameExpr.is(c.view, target)
                 and F.NameExpr.token(c.view, target)
@@ -1369,6 +1378,7 @@ export function install(c: state.Checker): state.ExprHandlers
         if ot.tag == "ptr" then
             -- The unsafe gate above is what admits this; what is left is the element
             -- the pointer names, loaded or stored the way a C array slot is.
+            c.own.checkSourceLoanAccess(target, node, writing)
             if not (it == T.any or isA(it, T.number) or isA(it, T.int64) or isA(it, T.uint64)) then
                 c.diag("NUPP2004", key, ("pointer index must be numeric, got %s"):format(T.tostring(it)))
             end
@@ -1395,6 +1405,8 @@ export function install(c: state.Checker): state.ExprHandlers
             return referenceRead(node, target, loaded)
         end
         if ot.tag == "carray" then
+            -- A raw index cannot identify a sibling issued by splitat.
+            c.own.checkSourceLoanAccess(target, node, writing)
             -- numeric, not strictly integer: `integer` here is advisory, and ordinary
             -- arithmetic on an index yields `number`; a 64-bit box indexes as well,
             -- since native code counts in them

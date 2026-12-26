@@ -152,7 +152,8 @@ local function target(pc: voidptr, displacement: int64): voidptr
     )
 end
 
--- The header of a table value, or zero.
+-- The header of a table value, or zero. Admission cannot tell what a register
+-- holds, so a chunk may spread a value that is no pack: a guest error.
 local function tableHeader(value: uint64): uint64
     if value & values.TAG_MASK ~= values.TAG_OBJ then
         return 0ULL
@@ -701,17 +702,28 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         -- Admission keeps every register operand in the window (chunkadmission).
         local left, right = slots.readValue(frame, regs, lhs), slots.readValue(frame, regs, rhs)
         local result = guestarith.equal(left, right)
-        -- Two distinct tables are equal when an __eq of theirs says so.
-        if result ~= 1ULL and tableHeader(left) ~= 0ULL and tableHeader(right) ~= 0ULL then
+        -- Two distinct tables are equal when an __eq of theirs says so, and
+        -- two structs of one type when their declaration's does.
+        local tabled = tableHeader(left) ~= 0ULL and tableHeader(right) ~= 0ULL
+        local structured: uint64 = 0ULL
+        if result ~= 1ULL and not tabled then
+            structured = guestmeta.structequality(ctx, left, right)
+        end
+        if result ~= 1ULL and (tabled or structured ~= 0ULL) then
             -- Two Sets are equal when they hold the same members, or as their
             -- metatable's route says.
-            local route = guestsetops.route(ctx, setoperations.EQUAL, left, right)
+            local route = values.NIL
+            if tabled then
+                route = guestsetops.route(ctx, setoperations.EQUAL, left, right)
+            end
             if route == values.TRUE then
                 slots.writeValue(frame, regs, dst, guestsetops.operate(ctx, setoperations.EQUAL, left, right))
                 return native.dispatch(following(pc), regs, ints, floats, ctx, frame)
             end
             local callee = route
-            if callee == values.NIL then
+            if structured ~= 0ULL then
+                callee = structured
+            elseif callee == values.NIL then
                 callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, left, right)
             end
             if callee ~= 0ULL then
@@ -1311,6 +1323,18 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             which = guestmeta.META_TOSTRING
         elseif word == librarycalls.UNM then
             which = guestmeta.META_UNM
+        elseif word == bitlibrary.BAND then
+            which = guestmeta.META_BAND
+        elseif word == bitlibrary.BOR then
+            which = guestmeta.META_BOR
+        elseif word == bitlibrary.BXOR then
+            which = guestmeta.META_BXOR
+        elseif word == bitlibrary.SHL then
+            which = guestmeta.META_SHL
+        elseif word == bitlibrary.SHR then
+            which = guestmeta.META_SHR
+        elseif word == bitlibrary.BNOT then
+            which = guestmeta.META_BNOT
         elseif word == tablelibrary.TABLE_CONTAINS then
             local receiver = tableHeader(a)
             if receiver == 0ULL then
@@ -1322,7 +1346,7 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         if which ~= 0ULL or setRoute ~= values.NIL then
             local second = b
-            if word == librarycalls.TOSTRING or word == librarycalls.UNM then
+            if word == librarycalls.TOSTRING or word == librarycalls.UNM or word == bitlibrary.BNOT then
                 second = a
             end
             local other = second
@@ -2157,7 +2181,13 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             ops.fail(ctx, frame, pc, ops.INVALID)
             return native.fail()
         end
-        local pack = slots.readValue(frame, regs, packSlot) & values.PAYLOAD
+        local spread = slots.readValue(frame, regs, packSlot)
+        local pack = tableHeader(spread)
+        if pack == 0ULL then
+            guesterrors.fault(ctx, guestscope.FAULT_INDEX, spread, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
         local extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
         -- A spread past what a call stages stages its first values, and its
         -- callee's `...` takes the rest from the pack, which this frame roots
@@ -2351,7 +2381,13 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             ops.fail(ctx, frame, pc, ops.INVALID)
             return native.fail()
         end
-        local pack = slots.readValue(frame, regs, packSlot) & values.PAYLOAD
+        local spread = slots.readValue(frame, regs, packSlot)
+        local pack = tableHeader(spread)
+        if pack == 0ULL then
+            guesterrors.fault(ctx, guestscope.FAULT_INDEX, spread, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return native.fail()
+        end
         -- A caller taking every result as one pack gets them all, past sixteen,
         -- as does a coroutine's resumer.
         local kind = native.load64(frame, native.fieldOffset<frames.Frame>("resultKind"))
@@ -2536,7 +2572,13 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
                 ops.fail(ctx, frame, pc, ops.INVALID)
                 return native.fail()
             end
-            local pack = slots.readValue(frame, regs, packed - 1) & values.PAYLOAD
+            local spread = slots.readValue(frame, regs, packed - 1)
+            local pack = tableHeader(spread)
+            if pack == 0ULL then
+                guesterrors.fault(ctx, guestscope.FAULT_INDEX, spread, values.NIL)
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return native.fail()
+            end
             local extra = wide.bitsOf(tables.get(pack, values.TAG_INTEGER))
             if native.word(nargs) + extra > 63ULL then
                 ops.fail(ctx, frame, pc, ops.RESOURCE)

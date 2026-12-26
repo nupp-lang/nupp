@@ -19,9 +19,9 @@ function M.publicPoolPreservesTheHostTableAndRecordIdentity(): nil
     local tables = require("table")
     local events: Pool<Event> = tables.Pool(Event, 1)
     test.eq(tables, table)
-    test.eq(getmetatable(events), tables.Pool)
+    test((events as any) is Pool<Event>)
     local event = events:acquire()
-    test.eq(getmetatable(event), Event)
+    test((event as any) is Event)
     event.x = 17
     events:release(event)
     local reused = events:acquire()

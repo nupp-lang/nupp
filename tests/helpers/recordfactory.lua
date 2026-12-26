@@ -3,6 +3,7 @@ local checked = {}
 local M = setmetatable({}, {__index = program})
 local factoryName = "nupp.runtime.provider.corerecord"
 local providers = {
+    "nupp.internal.metatable",
     "nupp.compiler.floatparts",
     "nupp.compiler.vm.imagebytes",
     "nupp.compiler.project.plaincodec",
@@ -35,8 +36,8 @@ end
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local managedcalls = require("nupp.compiler.vm.managedcalls")
 local ownershipProviders = {
-    callable = {ownedcallables.MODULE},
-    managed = {"nupp.runtime.managed", managedcalls.MODULE},
+    callable = {"nupp.internal.metatable", ownedcallables.MODULE},
+    managed = {"nupp.internal.metatable", "nupp.runtime.managed", managedcalls.MODULE},
 }
 
 -- Adds the checked factory without moving existing inputs. Piece fixtures

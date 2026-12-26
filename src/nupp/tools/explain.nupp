@@ -17,10 +17,8 @@ result states what is known instead of inventing a program to fit a code.
 ]]
 module nupp.tools.explain
 
-local explain = {}
-
 --- What is known about one diagnostic code.
-record explain.Entry
+export record Entry
     code: string
 
     --- A line: what the diagnostic is about.
@@ -536,7 +534,8 @@ local ENTRIES: {any} = {
         summary = "A declaration contains an invalid or conflicting member",
         rule = "A declaration has one member of a given name and capability. "
         .. "Duplicate fields, methods with the same parameter pack, conflicting "
-        .. "static and instance members, unknown metamethods, and incompatible "
+        .. "static and instance members, a protocol method such as `__add` with the "
+        .. "wrong signature or without the method it needs, and incompatible "
         .. "interface overrides cannot describe one coherent contract. A method "
         .. "overriding a child interface's inherited slot must say @override; a "
         .. "concrete implementor needs it when replacing inherited default behavior.\n\n"
@@ -627,18 +626,11 @@ local ENTRIES: {any} = {
         .. "`__index` and `__newindex` are a table to defer to or a function "
         .. "to run, and everything else it knows is called.\n\n"
         .. "Only a literal is checked. What a function returns cannot be "
-        .. "seen from here, so a computed metatable stays unchecked.",
-        wrong = "local record I64\n    v: integer\n"
-        .. "    metamethod __add: function(self: I64, other: I64): I64\n"
-        .. "end\n\nlocal x = I64(v = 1)\n"
-        .. "setmetatable(x, {__add = \"not a function\"})\n\nreturn x\n",
-        right = "local record I64\n    v: integer\n"
-        .. "    metamethod __add: function(self: I64, other: I64): I64\n"
-        .. "end\n\nlocal x = I64(v = 1)\n"
-        .. "setmetatable(x, {__add = function(a: I64, b: I64): I64\n"
-        .. "    return I64(v = a.v + b.v)\nend})\n\nreturn x\n",
+        .. "seen from here, so a computed metatable stays unchecked.\n\n"
+        .. "Only the standard library's own modules can report this: a program "
+        .. "has no metatables, and gets NUPP2161 instead.",
         related = {"NUPP2118", "NUPP2006"},
-        docs = "docs/learn/language/metamethods.md#checking-a-metatable-literal",
+        docs = "docs/learn/language/metamethods.md#retired-names",
     },
     {
         code = "NUPP2124",
@@ -856,6 +848,44 @@ return use
         docs = "docs/learn/projects/build.md#migrating-to-edition-2",
     },
     {
+        code = "NUPP2161",
+        summary = "A module uses a metatable function",
+        rule = "Nupp has no metatables: a type's behavior is the methods with reserved names in "
+        .. "its declaration. Where a program called `setmetatable`, declare a record and define "
+        .. "its operators, indexing or call as methods. Where it called `getmetatable`, test the "
+        .. "value's type with `is`. `.lua` files keep both functions.",
+        wrong = "local point = setmetatable({x = 1}, {\n    __len = function(): integer\n"
+        .. "        return 1\n    end\n})\nreturn #point\n",
+        right = "local record Point\n    x: integer\n\n    function __len(self): integer\n"
+        .. "        return self.x\n    end\nend\n\nlocal point = Point(x = 1)\nreturn #point\n",
+        related = {"NUPP2162", "NUPP2160"},
+        docs = "docs/learn/language/metamethods.md#retired-names",
+    },
+    {
+        code = "NUPP2162",
+        summary = "A module calls a `raw` table function",
+        rule = "Without metatables, indexing a table is what `rawget` and `rawset` did, `==` is "
+        .. "what `rawequal` did, and `#` is what `rawlen` did. The fix writes the operation. "
+        .. "`.lua` files keep the four functions.",
+        wrong = "local names: {[string]: string} = {}\nrawset(names, \"a\", \"Ada\")\nreturn names\n",
+        right = "local names: {[string]: string} = {}\nnames[\"a\"] = \"Ada\"\nreturn names\n",
+        related = {"NUPP2161"},
+        docs = "docs/learn/language/metamethods.md#retired-names",
+    },
+    {
+        code = "NUPP2160",
+        summary = "A type declares a `metamethod`",
+        rule = "A type defines what an operator does with a method of that name in its body, so "
+        .. "there is no separate declaration to install a function for. When the module installs "
+        .. "the function, the fix moves it into the body as the method.",
+        wrong = "local record Span\n    size: integer\n    metamethod __len: function(self): integer\n"
+        .. "end\n\nSpan.__len = function(self: Span): integer\n    return self.size\nend\nreturn Span\n",
+        right = "local record Span\n    size: integer\n\n    function __len(self): integer\n"
+        .. "        return self.size\n    end\nend\nreturn Span\n",
+        related = {"NUPP2118", "NUPP2161"},
+        docs = "docs/learn/language/metamethods.md#retired-names",
+    },
+    {
         code = "NUPP2154",
         summary = "An empty `{}` in an edition 2 package has no type to take",
         rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
@@ -1062,9 +1092,9 @@ return use
         .. "nothing past the last parameter may be written, and a bare name is an "
         .. "application with none. Left unchecked the result was a type whose parameters "
         .. "nothing had bound, which fits no value the program can build and surfaces "
-        .. "instead as a mismatch between two types that print the same. `Type<Box>` and "
-        .. "`metatable<Box>` name the declaration rather than one of its values and so "
-        .. "take no arguments, and inside its own body a declaration means itself "
+        .. "instead as a mismatch between two types that print the same. `Type<Box>` names "
+        .. "the declaration rather than one of its values and so "
+        .. "takes no arguments, and inside its own body a declaration means itself "
         .. "applied to its own parameters.",
         wrong = "local record Pair<A, B>\n    a: A\n    b: B\nend\n\n"
         .. "local half: Pair<integer> = nil as any\n\nreturn half\n",
@@ -1451,6 +1481,139 @@ return use
         .. "requirement, and it may not suspend where the requirement cannot.",
         related = {"NUPP2001", "NUPP2701", "NUPP2812"},
         docs = "docs/reference/derives.md#runtime-helpers",
+    },
+    {
+        code = "NUPP2830",
+        summary = "A restore policy is not declared as an exported constant",
+        rule = "The checker finds a type's restore policy by the type, among the constants "
+        .. "its package exports, so `nupp.snapshot.policy<T, D>(...)` is the initializer "
+        .. "of an exported module constant, calls `policy` by that name and writes both its "
+        .. "type and its descriptor.",
+        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "local function make()\n    return snapshot.policy<Channel, string>({\n"
+        .. "        capture = function(value: Channel): string\n            return value.name\n        end,\n"
+        .. "        prepare = function(state: string, _: snapshot.RestoreContext): Channel\n"
+        .. "            return Channel(name = state)\n        end,\n    })\nend\n\nexport const made = make\n",
+        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        related = {"NUPP2831", "NUPP2833"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#where-a-policy-lives",
+    },
+    {
+        code = "NUPP2831",
+        summary = "A restore policy covers something that is not a declared type",
+        rule = "A policy is found by the identity of the type it covers, so it covers a "
+        .. "record, struct, interface or cdef type rather than a primitive, a union or a "
+        .. "structural table type.",
+        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export const policy = snapshot.policy<integer, string>({\n"
+        .. "    capture = function(value: integer): string\n        return tostring(value)\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): integer\n        return 0\n    end,\n})\n",
+        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        related = {"NUPP2830"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#where-a-policy-lives",
+    },
+    {
+        code = "NUPP2832",
+        summary = "A restore policy is declared outside the package of its type",
+        rule = "Only the package that declares a type, or binds a cdef handle, says how it "
+        .. "is restored. Another package cannot supply or replace the policy, so two "
+        .. "libraries never disagree about one type.",
+        wrong = "module demo.random\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export const policy = snapshot.policy<math.Random, integer>({\n"
+        .. "    capture = function(value: math.Random): integer\n        return value:integer(1, 10)\n    end,\n"
+        .. "    prepare = function(state: integer, _: snapshot.RestoreContext): math.Random\n        return math.Random(state)\n    end,\n})\n",
+        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        related = {"NUPP2833"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#where-a-policy-lives",
+    },
+    {
+        code = "NUPP2833",
+        summary = "A type has a second restore policy",
+        rule = "A type has one restore policy, so a capture and a restore always agree "
+        .. "about it. Remove one of the two declarations.",
+        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n"
+        .. "\n"
+        .. "export const again = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Channel\n    name: string\nend\n\n"
+        .. "export const policy = snapshot.policy<Channel, string>({\n"
+        .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
+        .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
+        related = {"NUPP2832"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#where-a-policy-lives",
+    },
+    {
+        code = "NUPP2834",
+        summary = "Two restore policies' descriptors reach each other",
+        rule = "A resource is prepared after every resource its descriptor holds. Two "
+        .. "descriptors that hold each other's types have no such order; keep the "
+        .. "reference on one side only.",
+        wrong = "module demo.pair\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Left\n    id: integer\nend\n\nexport record Right\n    id: integer\nend\n\n"
+        .. "export const left = snapshot.policy<Left, Right>({\n"
+        .. "    capture = function(value: Left): Right\n        return Right(id = value.id)\n    end,\n"
+        .. "    prepare = function(state: Right, _: snapshot.RestoreContext): Left\n        return Left(id = state.id)\n    end,\n})\n"
+        .. "\n"
+        .. "export const right = snapshot.policy<Right, Left>({\n"
+        .. "    capture = function(value: Right): Left\n        return Left(id = value.id)\n    end,\n"
+        .. "    prepare = function(state: Left, _: snapshot.RestoreContext): Right\n        return Right(id = state.id)\n    end,\n})\n",
+        right = "module demo.pair\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        .. "export record Left\n    id: integer\nend\n\nexport record Right\n    id: integer\nend\n\n"
+        .. "export const left = snapshot.policy<Left, Right>({\n"
+        .. "    capture = function(value: Left): Right\n        return Right(id = value.id)\n    end,\n"
+        .. "    prepare = function(state: Right, _: snapshot.RestoreContext): Left\n        return Left(id = state.id)\n    end,\n})\n"
+        .. "\n"
+        .. "export const right = snapshot.policy<Right, integer>({\n"
+        .. "    capture = function(value: Right): integer\n        return value.id\n    end,\n"
+        .. "    prepare = function(state: integer, _: snapshot.RestoreContext): Right\n        return Right(id = state)\n    end,\n})\n",
+        related = {"NUPP2830"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#preparation-order",
+    },
+    {
+        code = "NUPP2835",
+        summary = "A capture reaches a type no restore policy covers",
+        rule = "Whether a value can be captured follows from its type. A capture whose root "
+        .. "can reach a value outside the heap, such as a raw pointer or a userdata, is "
+        .. "refused at the field path, naming the declared type around it and the package "
+        .. "that would own its restore policy. Give that type a policy, or keep the value "
+        .. "out of the capture. A value reached only through `any` is checked when it is "
+        .. "saved, and the save names the same path.",
+        wrong = "module demo.net\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
+        right = "module demo.net\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nlocal record SocketState\n    open: boolean\nend\n\nexport const socket = snapshot.policy<Socket, SocketState>({\n    capture = function(_: Socket): SocketState\n        return SocketState(open = false)\n    end,\n    prepare = function(_: SocketState, _: snapshot.RestoreContext): Socket\n        error(\"a socket is not restored\")\n    end,\n})\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
+        related = {"NUPP2830", "NUPP2832"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#capturability",
+    },
+    {
+        code = "NUPP2836",
+        summary = "A restore policy's prepare has an effect an abandoned restore cannot undo",
+        rule = "A restore prepares every resource before it publishes anything, and abandons "
+        .. "the candidate when any step fails. `prepare` may therefore only reopen in a read "
+        .. "mode, read and allocate. A file write, a request, a spawned process, an open in "
+        .. "any other mode, a call whose external effects nothing proves and a `prepare` the "
+        .. "checker cannot see are refused; do them once the restore is published.",
+        wrong = "module demo.log\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"w\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
+        right = "module demo.log\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"r\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
+        related = {"NUPP2830"},
+        docs = "docs/learn/runtime/data/snapshot-policies.md#preparation",
     },
     {
         code = "NUPP2701",
@@ -1894,7 +2057,7 @@ ENTRIES[
     code = "NUPP2003",
     summary = "An operator's operand types cannot support what it does",
     rule = "Each operator accepts specific operand types or an applicable "
-    .. "metamethod contract. A set operator requires two sets with the same "
+    .. "operator method. A set operator requires two sets with the same "
     .. "element type.",
     wrong = "local left = table.createset(\"red\")\nlocal right = table.createset(1)\n"
     .. "local result: table.Set<string> = left | right\nreturn result\n",
@@ -2410,6 +2573,18 @@ ENTRIES[
 ENTRIES[
     #ENTRIES + 1
 ] = {
+    code = "NUPP2522",
+    summary = "A save policy overrides what fields of a record save",
+    rule = "What a field saves follows from its type: plain data saves as it is, and a resource saves through its type's restore policy. The `snapshot-field-override` lint reports a `transient` list in a per-shape save policy, which overrides that for named fields of one shape. Give the resource type a restore policy instead, or suppress the lint where the override is deliberate. Default level is `warning`.",
+    wrong = "module demo.cache\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache, {policies = {{shape = \"Cache\", transient = {\"scratch\"}}}})\nend\n",
+    right = "module demo.cache\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache)\nend\n",
+    related = {"NUPP2835"},
+    docs = "docs/reference/lints.md#snapshot-field-override",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
     code = "NUPP2601",
     summary = "A moved-from owner is used again",
     rule = "An affine binding or affine field is discharged by exactly one move, drop, or return. The name stays in scope after that, but its value is gone: reading it, moving it a second time, or dropping it again all reuse a transfer that already happened.",
@@ -2611,7 +2786,7 @@ end
 --- Where the reference covers a code, for the `docs` field on a diagnostic. Returns nil
 --- for a code from no family at all, which should not happen and is not worth inventing
 --- an answer for.
-function explain.anchor(code: string?): string?
+export function anchor(code: string?): string?
     if not code then
         return nil
     end
@@ -2625,7 +2800,7 @@ function explain.anchor(code: string?): string?
 end
 
 --- Everything known about a code, or nil when it belongs to no family.
-function explain.lookup(code: string): explain.Entry?
+export function lookup(code: string): Entry?
     local entry = byCode[code]
     local family = familyFor(code)
     if not entry and not family then
@@ -2635,7 +2810,7 @@ function explain.lookup(code: string): explain.Entry?
     -- so a lint's entry is filled in from there rather than said twice.
     local lint = require("nupp.compiler.lints").get(code)
     if entry then
-        return explain.Entry(
+        return Entry(
             code = code,
             summary = entry.summary,
             rule = entry.rule,
@@ -2649,7 +2824,7 @@ function explain.lookup(code: string): explain.Entry?
         )
     end
 
-    return explain.Entry(
+    return Entry(
         code = code,
         summary = lint and lint.summary or family.summary,
         rule = lint
@@ -2672,7 +2847,7 @@ end
 
 --- What the family a code belongs to is called, for grouping codes under a heading.
 --- Returns nil for a code from no family at all.
-function explain.familyTitle(code: string): string?
+export function familyTitle(code: string): string?
     local family = familyFor(code)
 
     return family and family.title or nil
@@ -2682,7 +2857,7 @@ end
 --- and every lint's code. A code that resolves only through its family is left out,
 --- because the family answers for all of them at once and a page would repeat it under
 --- a number that adds nothing.
-function explain.documented(): {string}
+export function documented(): {string}
     local codes: {string} = {}
     local seen: {[string]: boolean} = {}
     for _, entry in ipairs(ENTRIES) do
@@ -2703,7 +2878,7 @@ end
 
 --- Every code with an entry of its own, sorted. What `nupp explain` lists when it is
 --- not given a code.
-function explain.codes(): {string}
+export function codes(): {string}
     local codes: {string} = {}
     for _, entry in ipairs(ENTRIES) do
         codes[#codes + 1] = entry.code
@@ -2714,6 +2889,4 @@ function explain.codes(): {string}
 end
 
 --- The entries with examples, for the test that compiles each one.
-explain.entries = ENTRIES
-
-export = explain
+export const entries = ENTRIES

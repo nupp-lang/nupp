@@ -3,7 +3,7 @@ Shared classification and signature formatting for generated API Markdown.
 ]]
 module nupp.tools.doc.api
 
-local extractMod = require("nupp.tools.doc.extract")
+local extractMod = require("nupp.tools.doc.internal.extract")
 local lexer = require("nupp.compiler.syntax.lexer")
 local formatter = require("nupp.tools.fmt")
 local parser = require("nupp.compiler.syntax.parser")

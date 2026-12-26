@@ -8,16 +8,11 @@ module nupp.tools.doc.files
 
 local fs = require("nupp.compiler.fs")
 
-local files = {}
-
-local normalize: (
-    function(path: string): string
-), join: (
-    function(left: string?, right: string): string
-), dirname: (function(path: string): string) = fs.normalize, fs.join, fs.dirname
-local readFile: (
-    function(path: string): (string?, string?)
-), exists: (function(path: string): boolean) = fs.readFile, fs.exists
+export const normalize: function(path: string): string = fs.normalize
+export const join: function(left: string?, right: string): string = fs.join
+export const dirname: function(path: string): string = fs.dirname
+export const readFile: function(path: string): (string?, string?) = fs.readFile
+export const exists: function(path: string): boolean = fs.exists
 
 -- `nupp doc --json` reports the paths a run wrote, and a site is written from a dozen
 -- places: pages, assets, redirects, the copied public tree. Recording at the one
@@ -25,7 +20,7 @@ local readFile: (
 -- back out through every renderer.
 local collector: {string}? = nil
 
-local function writeFile(path: string, contents: string): boolean?, string?
+export function writeFile(path: string, contents: string): boolean?, string?
     local ok, err = fs.writeFileIfChanged(path, contents)
     if ok and collector then
         collector[#collector + 1] = normalize(path)
@@ -35,7 +30,7 @@ local function writeFile(path: string, contents: string): boolean?, string?
 end
 
 --- Records every path `writeFile` writes into `into`, until `collect(nil)`.
-function files.collect(into: {string}?): nil
+export function collect(into: {string}?): nil
     collector = into
 end
 
@@ -56,7 +51,7 @@ end
 -- `internal.nupp` is hidden on the same rule as `internal/`. Both say the same thing
 -- about the module they produce, and which one a namespace is written as is a question
 -- of how many files it grew to need.
-local function privateSource(root: string, candidate: string): boolean
+export function privateSource(root: string, candidate: string): boolean
     local relative = candidate
     if candidate:sub(1, #root + 1) == root .. "/" then
         relative = candidate:sub(#root + 2)
@@ -82,7 +77,7 @@ local function listDirectoryFiles(path)
     return paths
 end
 
-local function listFiles(path: string): {string}
+export function listFiles(path: string): {string}
     local paths = {}
     for _, candidate in ipairs(listDirectoryFiles(path)) do
         if candidate:match("%.nupp$") then
@@ -95,7 +90,7 @@ end
 
 -- Sorted, because a directory of documents is read in the order its names give. The
 -- listing below it is already sorted; this only narrows it to the markdown.
-local function listMarkdown(path: string): {string}
+export function listMarkdown(path: string): {string}
     local paths = {}
     for _, candidate in ipairs(listDirectoryFiles(path)) do
         if candidate:match("%.md$") then
@@ -106,7 +101,7 @@ local function listMarkdown(path: string): {string}
     return paths
 end
 
-local function copyPublicFiles(root: string, outDir: string, public: string?): boolean?, string?
+export function copyPublicFiles(root: string, outDir: string, public: string?): boolean?, string?
     if not public or public == "" then
         return true
     end
@@ -126,16 +121,3 @@ local function copyPublicFiles(root: string, outDir: string, public: string?): b
 
     return true
 end
-
-files.normalize = normalize
-files.join = join
-files.dirname = dirname
-files.readFile = readFile
-files.exists = exists
-files.writeFile = writeFile
-files.privateSource = privateSource
-files.listFiles = listFiles
-files.listMarkdown = listMarkdown
-files.copyPublicFiles = copyPublicFiles
-
-export = files

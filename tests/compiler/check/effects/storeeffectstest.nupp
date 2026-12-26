@@ -1,0 +1,412 @@
+-- Where a function stores its parameters, as its callers and importers read it.
+local M = {}
+
+local loader: any = require
+local parser = loader("nupp.compiler.syntax.parser")
+local check = loader("helpers.fragment")
+local testAssert = loader("assert")
+local HERE: string = loader("helpers.paths").tests
+
+local environment: any
+
+local function env(): any
+    environment = environment or loader("nupp.compiler.project.env").new(HERE .. "/..", {
+        cache = false,
+        memoryOnly = true
+    })
+
+    return environment
+end
+
+local function checked(name: string, source: string): any
+    local filename = "/project/" .. name .. ".nupp"
+    local parsed = parser.parse(source, filename)
+    testAssert.eq(#parsed.errors, 0, "syntax errors")
+    local diagnostics, moduleType, exports = check.check(parsed, filename, env(), {moduleName = name})
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+
+    return {["interface"] = {type = moduleType}, exports = exports, path = filename, result = parsed}
+end
+
+local PRELUDE = [[
+local record Cell
+    n: integer
+    inside: Cell?
+end
+local kept: {[integer]: Cell} = {}
+]]
+
+-- Spells one function's facts, such as `1>2 kept 3 given 2 returns 1=1 other 2`:
+-- parameter 1 went into 2, 3 was kept elsewhere, 2 was given something from
+-- elsewhere, result 1 may be parameter 1 and result 2 may be from elsewhere.
+local function spell(stores: any): string
+    if stores.top then
+        return "unknown"
+    end
+    local out: {string} = {}
+
+    local function positions(mask: integer): string
+        local found: {string} = {}
+        for index = 1, 30 do
+            if mask & (1 << (index - 1)) ~= 0 then
+                found[#found + 1] = tostring(index)
+            end
+        end
+
+        return table.concat(found, ",")
+    end
+
+    for index = 1, 30 do
+        local into: integer = stores.into[index] or 0
+        if into ~= 0 then
+            out[#out + 1] = index .. ">" .. positions(into)
+        end
+    end
+    if stores.escapes ~= 0 then
+        out[#out + 1] = "kept " .. positions(stores.escapes)
+    end
+    if stores.receives ~= 0 then
+        out[#out + 1] = "given " .. positions(stores.receives)
+    end
+    for index = 1, 4 do
+        local from: integer = stores.returns[index] or 0
+        if from ~= 0 then
+            out[#out + 1] = "returns " .. index .. "=" .. positions(from)
+        end
+    end
+    if stores.elsewhere & 15 ~= 0 then
+        out[#out + 1] = "other " .. positions(stores.elsewhere & 15)
+    end
+
+    return table.concat(out, " ")
+end
+
+-- Checks `source` and compares each function of `expected` with its facts.
+local function expect(source: string, expected: {[string]: string}): nil
+    local module = checked("stores", PRELUDE .. source)
+    local found: {[string]: string} = {}
+    for _, info in ipairs(module.result.analysis.functions) do
+        local name = info.definition and info.definition.name
+        if name and expected[name] then
+            found[name] = spell(info.summary.stores)
+        end
+    end
+    for name, facts in pairs(expected) do
+        testAssert.eq(found[name], facts, name)
+    end
+end
+
+-- A callee that drops what it builds keeps nothing, but the value was in it.
+function M.aValueInsideSomethingBuiltIsHeld(): nil
+    const module = checked(
+        "held",
+        PRELUDE
+        .. [[
+local function reads(a: Cell): integer
+    local other = Cell(n = a.n)
+    return other.n
+end
+local function wraps(a: Cell): integer
+    local items = {a}
+    return #items
+end
+local function puts(a: Cell): integer
+    local other = Cell(n = 1)
+    other.inside = a
+    return other.n
+end
+local function passes(a: Cell): integer
+    return wraps(a)
+end
+local record Watcher
+    function look(self, a: Cell): integer
+        return a.n
+    end
+end
+local interface Viewer
+    view: function(borrows self: Viewer, borrows a: Cell): integer
+end
+local function looks(watcher: Watcher, a: Cell): integer
+    return watcher:look(a)
+end
+local function views(viewer: Viewer, borrows a: Cell): integer
+    return viewer:view(a)
+end
+]]
+    )
+    const expected: {[string]: integer} = {reads = 0, wraps = 1, puts = 1, passes = 1, looks = 0, views = 3}
+    const found: {[string]: integer} = {}
+    for _, info in ipairs(module.result.analysis.functions) do
+        const name = info.definition and info.definition.name
+        if name then
+            found[name] = info.summary.stores.held
+        end
+    end
+    for name, held in pairs(expected) do
+        testAssert.eq(found[name], held, name)
+    end
+end
+
+function M.aStoreNamesTheParameterItWentInto(): nil
+    expect(
+        [[
+local function link(owner: Cell, child: Cell): nil
+    owner.inside = child
+end
+local function through(owner: Cell, child: Cell): nil
+    local target = owner.inside
+    if target then
+        target.inside = child
+    end
+end
+local function append(items: {Cell}, value: Cell): nil
+    items[#items + 1] = value
+end
+local function either(a: Cell, b: Cell, child: Cell, first: boolean): nil
+    local target = a
+    if not first then
+        target = b
+    end
+    target.inside = child
+end
+local function count(owner: Cell, child: Cell): nil
+    owner.n = child.n
+end
+]],
+        {link = "2>1", through = "2>1", append = "2>1", either = "3>1,2", count = ""}
+    )
+end
+
+function M.aReturnNamesTheParameterItCameFrom(): nil
+    expect(
+        [[
+local function same(value: Cell): Cell
+    return value
+end
+local function part(value: Cell): Cell?
+    return value.inside
+end
+local function wrap(value: Cell): Cell
+    local made = Cell(n = 1)
+    made.inside = value
+    return made
+end
+local function pair(a: Cell, b: Cell): (Cell, Cell, integer)
+    return b, a, a.n
+end
+local function fresh(value: Cell): Cell
+    return Cell(n = value.n)
+end
+]],
+        {same = "returns 1=1", part = "returns 1=1", wrap = "returns 1=1", pair = "returns 1=2 returns 2=1", fresh = ""}
+    )
+end
+
+function M.aStoreAnywhereElseIsKept(): nil
+    expect(
+        [[
+local function keep(value: Cell): nil
+    kept[1] = value
+end
+local function keepWrapped(value: Cell): nil
+    local made = Cell(n = 1)
+    kept[1] = made
+    made.inside = value
+end
+local function keepPart(value: Cell): nil
+    kept[1] = value.inside as Cell
+end
+local function capture(value: Cell): function(): Cell
+    return function(): Cell
+        return value
+    end
+end
+local function hand(value: Cell, callback: any): nil
+    callback(value)
+end
+]],
+        {
+            keep = "kept 1",
+            keepWrapped = "kept 1",
+            keepPart = "kept 1",
+            capture = "kept 1 given 1 returns 1=1 other 1",
+            hand = "kept 1,2 given 1,2"
+        }
+    )
+end
+
+function M.aValueFromElsewhereIsFollowed(): nil
+    expect(
+        [[
+local function fill(owner: Cell): nil
+    owner.inside = kept[1]
+end
+local function read(owner: Cell): Cell?
+    owner.inside = kept[1]
+    return owner.inside
+end
+local function storeRead(owner: Cell, other: Cell, child: Cell): nil
+    owner.inside = kept[1]
+    local found = owner.inside
+    if found then
+        found.inside = child
+    end
+end
+local function give(): Cell?
+    return kept[1]
+end
+]],
+        {fill = "given 1", read = "given 1 returns 1=1 other 1", storeRead = "3>1 kept 3 given 1", give = "other 1"}
+    )
+end
+
+function M.callsPlaceTheirArguments(): nil
+    expect(
+        [[
+local function link(owner: Cell, child: Cell): nil
+    owner.inside = child
+end
+local function flipped(child: Cell, owner: Cell): nil
+    link(owner, child)
+end
+local function keep(value: Cell): nil
+    kept[1] = value
+end
+local function forward(value: Cell): Cell
+    keep(value)
+    return value
+end
+local function build(value: Cell): Cell
+    local made = Cell(n = 1)
+    link(made, value)
+    return made
+end
+local function visit(items: {Cell}, owner: Cell): nil
+    for _, item in ipairs(items) do
+        link(owner, item)
+    end
+end
+local function down(owner: Cell, child: Cell, left: integer): Cell
+    if left == 0 then
+        owner.inside = child
+        return owner
+    end
+    return down(child, owner, left - 1)
+end
+]],
+        {
+            flipped = "1>2",
+            forward = "kept 1 returns 1=1",
+            build = "returns 1=1",
+            visit = "1>2",
+            down = "1>2 2>1 returns 1=1,2"
+        }
+    )
+end
+
+function M.methodsPlaceTheirReceiver(): nil
+    expect(
+        [[
+local record Bag
+    first: Cell?
+
+    function put(self, value: Cell): nil
+        self.first = value
+    end
+
+    function get(self): Cell?
+        return self.first
+    end
+end
+local function add(bag: Bag, value: Cell): nil
+    bag:put(value)
+end
+local function take(bag: Bag): Cell?
+    return bag:get()
+end
+]],
+        {put = "2>1", get = "returns 1=1", add = "2>1", take = "returns 1=1"}
+    )
+end
+
+function M.anInterfaceMethodStatesItsFacts(): nil
+    expect(
+        [[
+local interface Sink
+    look: function(borrows self: Sink, borrows value: Cell): integer
+    keep: function(borrows self: Sink, value: Cell): nil
+
+    function inspect(self, value: Cell): integer
+        return value.n
+    end
+end
+local function look(sink: Sink, value: Cell): nil
+    sink:look(value)
+end
+local function keep(sink: Sink, value: Cell): nil
+    sink:keep(value)
+end
+local function useDefault(sink: Sink, value: Cell): nil
+    sink:inspect(value)
+end
+]],
+        {
+            look = "given 1,2",
+            keep = "kept 2 given 1,2",
+            -- Another implementation may keep what the default only reads.
+            useDefault = "kept 1,2 given 1,2"
+        }
+    )
+end
+
+function M.factsCrossAnImport(): nil
+    local interfaceimage = loader("nupp.compiler.project.interfaceimage")
+    local producer = checked(
+        "producer",
+        [[
+module producer
+export record Cell
+    n: integer
+    inside: Cell?
+end
+local kept: {[integer]: Cell} = {}
+export function link(owner: Cell, child: Cell): nil
+    owner.inside = child
+end
+export function keep(value: Cell): Cell
+    kept[1] = value
+    return value
+end
+]]
+    )
+    local image = assert(interfaceimage.encode({producer = producer}, {projectPaths = {"/project/producer.nupp"}}))
+    local restored = assert(interfaceimage.decode(image)).producer
+    testAssert.eq(spell(restored.exports.callGuarantees.link.callableEffects.summary.stores), "2>1")
+    local worker = loader("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
+    worker.importModules({producer = restored})
+    local path = HERE .. "/fixtures/storeconsumer.nupp"
+    worker.openDocument(
+        path,
+        [[
+module storeconsumer
+local producer = require("producer")
+export function attach(child: producer.Cell, owner: producer.Cell): nil
+    producer.link(owner, child)
+end
+export function pass(value: producer.Cell): producer.Cell
+    return producer.keep(value)
+end
+]]
+    )
+    local consumer = worker.checkFile(path)
+    for _, diagnostic in ipairs(consumer.diags) do
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+    local guarantees = consumer.exports.callGuarantees
+    testAssert.eq(spell(guarantees.attach.callableEffects.summary.stores), "1>2")
+    testAssert.eq(spell(guarantees.pass.callableEffects.summary.stores), "kept 1 returns 1=1")
+end
+
+return M

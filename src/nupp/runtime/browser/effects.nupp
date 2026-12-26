@@ -12,19 +12,19 @@ module nupp.runtime.browser.effects
 -- the coroutines relaying to it may park.
 
 local json = require("nupp.runtime.provider.lunajson")
-local effects = {}
+local metatable = require("nupp.internal.metatable")
 local nextId: integer = 1
 local queued: {any} = {}
 local waiting: {[integer]: any} = {}
 local hostTurns: integer = 0
 local browserHost: any = rawget(_G, "__nuppBrowser")
-local relays: any = setmetatable({}, {__mode = "k"})
+local relays: any = metatable.weak("k")
 -- The text of a request its provider will not change once queued, so the frame
 -- reuses it instead of encoding the request a second time. Under emulation that
 -- second encode cost as much as the rest of the guest's work for the request.
 -- A provider that adds to a queued request (the worker pool batches submissions
 -- into one until it ships) leaves it out.
-local frozenText: any = setmetatable({}, {__mode = "k"})
+local frozenText: any = metatable.weak("k")
 
 -- One frame carries at most this much: the guest's text slot is one MiB and the
 -- bridge adds lease descriptors beside the requests, the lent bytes share a
@@ -79,7 +79,7 @@ local function decodedResponse(text: any): (any, {any})
     return response, responses
 end
 
-function effects.request(
+local function requestEffect(
     kind: string,
     payload: any,
     resume: function(any): nil,
@@ -218,14 +218,14 @@ local preparers: {function(): boolean} = {}
 --- For a provider that keeps one request it adds to until the frame ships and
 --- writes its final form, leases included, only then. `prepare` returns whether
 --- it made something runnable, in which case the frame must not wait.
-function effects.beforePark(prepare: function(): boolean): nil
+export function beforePark(prepare: function(): boolean): nil
     preparers[#preparers + 1] = prepare
 end
 
 --- Whether `thread` can wait on the page, or the main thread where it is nil.
 ---
 --- True where no root has been recorded, which is every host but the guest bridge.
-function effects.canParkFrom(thread: thread?): boolean
+export function canParkFrom(thread: thread?): boolean
     local root = browserHost ~= nil and browserHost.root or nil
     if root == nil then
         return true
@@ -242,15 +242,15 @@ function effects.canParkFrom(thread: thread?): boolean
 end
 
 --- Whether the running coroutine can wait on the page.
-function effects.canPark(): boolean
-    return effects.canParkFrom((coroutine.running()))
+export function canPark(): boolean
+    return canParkFrom((coroutine.running()))
 end
 
 --- Records that the running coroutine forwards `thread`'s parks to its own resumer.
 ---
 --- For a driver that resumes a nested coroutine and yields whatever it yields, which
 --- is what makes a park there a park on the page.
-function effects.relay(thread: thread): nil
+export function relay(thread: thread): nil
     relays[thread] = coroutine.running()
 end
 
@@ -258,12 +258,12 @@ end
 ---
 --- Counts what is queued and what has shipped, including a cancelled request whose
 --- answer still has a resource to hand back.
-function effects.outstanding(): boolean
+export function outstanding(): boolean
     return next(waiting) ~= nil
 end
 
 --- How many times the page has answered a park, which is what a turn is here.
-function effects.turns(): integer
+export function turns(): integer
     return hostTurns
 end
 
@@ -278,8 +278,8 @@ end
 --- @raises string where the running coroutine is not the application's root, where
 ---     the host answers malformed or cancels the application, or where a
 ---     dispatched callback raises
-function effects.park(operation: string, turn: boolean?): nil
-    if not effects.canPark() then
+export function park(operation: string, turn: boolean?): nil
+    if not canPark() then
         error("nupp: " .. operation .. " cannot suspend here: only the browser application's root can wait", 0)
     end
     local runnable = false
@@ -323,4 +323,4 @@ function effects.park(operation: string, turn: boolean?): nil
     end
 end
 
-export = effects
+export const request = requestEffect

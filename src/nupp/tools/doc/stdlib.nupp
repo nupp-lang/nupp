@@ -8,8 +8,8 @@ those shared pages.
 module nupp.tools.doc.stdlib
 
 local bundledMod = require("nupp.compiler.bundled")
-local extractMod = require("nupp.tools.doc.extract")
-local markdownMod = require("nupp.tools.doc.markdown")
+local extractMod = require("nupp.tools.doc.internal.extract")
+local markdownMod = require("nupp.tools.doc.internal.markdown")
 local stringsMod = require("nupp.tools.doc.strings")
 local urlsMod = require("nupp.tools.doc.urls")
 local annotationapi = require("nupp.tools.doc.annotationapi")

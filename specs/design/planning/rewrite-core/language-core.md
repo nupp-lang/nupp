@@ -33,7 +33,7 @@ This contract sets the language rules the
 follows. It folds in
 [byte types](../../runtime/nupp-native-runtime/byte-types.md#design), gives
 structs value semantics, and absorbs the method protocol of the
-`retire-metatables` spec on the `retire-metatables` branch.
+[`retire-metatables`](../../../todo/language/retire-metatables.md#design) spec.
 
 Nupp defines these semantics on its own terms. A difference from Lua is
 never a bug, and `.lua` input is retired with the old edition.
@@ -252,8 +252,9 @@ a call through a known type is a direct call.
 | `__close` | End of the owning scope | `(takes self)`. The value is affine with `__close` as its cleanup |
 | `__drop` | Release by the owner | `(takes self)`, exactly once |
 
-An operator tries the left operand's method, then the right operand's, so
-`2 * v` uses `v`'s `__mul`. Each method is published as a structural
+An operator uses the left operand's method. `+`, `*`, `&`, `|` and `~` then try
+the right operand's, given the left, so `2 * v` uses `v`'s `__mul`. The others
+don't, since the method could not tell `2 - v` from `v - 2`. Each method is published as a structural
 interface at the root, beside `Array` and `Map`, since these are the language's
 own vocabulary: `Eq`, `Hash`, `Ord`, `Add<R, O>` and its siblings, `Neg<O>`,
 `Numeric`, `Bits`, `Concat<R, O>`, `Len`, `Index<K, V>`, `IndexMut<K, V>`,

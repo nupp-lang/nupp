@@ -157,7 +157,7 @@ tasksfamilytest taskslifecycletest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
 processlifecycletest processdrivingtest processteardowntest
-jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest flattypestest
+jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest flattypestest weakmetatabletest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "unit"
@@ -170,10 +170,10 @@ associatedcompletetest associatedcomposetest associatedconformancetest associate
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
 bindingpatterntest callableconstructiontest checktest declarationwitnessestest discardtest editiontest
 editionmigratetest
-doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest
+doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
-methodtest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
-packtest privateexporttest reifiablerecordtest structtest unusedtest
+methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
+packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
 materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
@@ -190,7 +190,7 @@ stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelisting
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest bytecodeverifytest
-framerootstest placementtest typedrecordstest unwindtest instantiationstest flattokenstest syntaxtreetest
+framerootstest allocationsitestest placementtest typedrecordstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -267,9 +267,11 @@ scopes.suitebudgetstest = "component"
 scopes.testprocesslinttest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
+scopes.partitionworkloadtest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
 scopes.snapshotstoragetest = "integration"
+scopes.checkpointencodertest = "integration"
 scopes.unsignedtexttest = "integration"
 scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
@@ -888,10 +890,16 @@ handlerordertest/theHandlerSeesTheFailingFrame
 unsignedtexttest
 ]]
 )
-requires("core", "worker threads in the core's C bridge (native/corebridge/worker.h)", [[
+requires(
+    "core",
+    "worker threads in the core's C bridge (native/corebridge/worker.h)",
+    [[
 bundlethreadtest
-]])
+partitionworkloadtest
+]]
+)
 requires("core", "the core storage adapter", "snapshotstoragetest")
+requires("core", "the core's native checkpoint walk", "checkpointencodertest")
 requires("core", "serde.yaml's libyaml codec, which writes through the core's C bridge", [[
 yamlbindingtest
 ]])

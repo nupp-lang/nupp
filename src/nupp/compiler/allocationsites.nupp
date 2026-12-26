@@ -1,0 +1,273 @@
+--[[
+Every expression that allocates, for placement to give a storage class
+(nupp.compiler.placement, specs/todo/compiler/nogc.md#every-kind-of-allocation).
+
+| Kind | Where it allocates |
+| --- | --- |
+| record | a construction |
+| array, map, set, table | a table literal, by the type it is built as |
+| string | a concatenation, once for a whole chain, or an interpolated string |
+| closure | a function, with the locals around it that it captures |
+| any | a typed value that becomes an `any` |
+
+One expression can allocate twice: a string built for an `any` has a site of each
+kind. What a callee allocates is the callee's own site.
+]]
+module nupp.compiler.allocationsites
+
+const cst = require("nupp.compiler.syntax.cst")
+const T = require("nupp.compiler.types")
+
+--- One allocation. `body` is the function that runs it, or the module at the top
+--- level. `definition` is the binding a `local` gives the value, when it is the only
+--- one that statement gives that name.
+export record Site
+    node: any
+    kind: string
+    body: any
+    definition: any?
+
+    --- For a closure, whether it captures a local that is made again: one of an
+    --- enclosing function or loop. A module's other locals live in the module.
+    captures: boolean?
+
+    --- For an `any`, whether its value is a literal.
+    constant: boolean?
+end
+
+--- A name in an expression, and the function that runs it.
+export record Use
+    node: any
+    body: any
+end
+
+--- The allocations of a module, with what placement asks about each: the node around
+--- every node, and every use of a binding.
+export record Found
+    sites: {Site}
+    parents: {[any]: any}
+    uses: {[any]: {Use}}
+end
+
+const FUNCTIONS: {
+    [string]: boolean
+} = {
+    localFuncStmt = true,
+    funcStmt = true,
+    inlineMethod = true,
+    constructorDecl = true,
+    funcExpr = true,
+    shortfn = true
+}
+-- A loop makes its locals again each time around, so a closure over one is new too.
+const LOOPS: {[string]: boolean} = {forinStmt = true, fornumStmt = true, whileStmt = true, repeatStmt = true}
+const COLLECTIONS: {[string]: string} = {Array = "array", Map = "map", Set = "set"}
+
+-- A type without the ownership and constness written around it.
+local function plain(t: any): any
+    local raw = t and T.unwrapOwnership(t)
+    while raw and raw.tag == "const" do
+        raw = T.unwrapOwnership(raw.inner)
+    end
+
+    return raw
+end
+
+-- What a table literal builds. The type it is built as wins over its own, because a
+-- literal alone reads as a shape.
+local function literalKind(node: any, target: any): string
+    for _, t in ipairs({plain(target) or false, plain(node.inferredType) or false}) do
+        if t then
+            local collection = t.tag == "nominal" and COLLECTIONS[t.name] or nil
+            if t.tag == "array" or t.tag == "map" then
+                return t.tag
+            elseif collection then
+                return collection
+            end
+        end
+    end
+
+    return "table"
+end
+
+local function isConcat(node: any): boolean
+    return node ~= nil and node.kind == "binop" and node.op ~= nil and node.op.kind == ".."
+end
+
+-- Whether a value of type `from` is wrapped to become a `to`.
+local function boxes(from: any, to: any): boolean
+    local source, target = plain(from), plain(to)
+
+    return source ~= nil and target ~= nil and target.tag == "any" and source.tag ~= "any" and source.tag ~= "nil"
+end
+
+-- The types each value of `node` becomes, for a statement or a call that gives them
+-- somewhere to go: pairs of a value and its target type.
+local function conversions(node: any, body: any, give: function(any, any)): nil
+    local kind = node.kind
+    if kind == "localStmt" then
+        for index, value in ipairs(node.exprs or {}) do
+            local name = node.names and node.names[index]
+            give(value, name and name.inferredType)
+        end
+    elseif kind == "assignStmt" then
+        for index, value in ipairs(node.exprs or {}) do
+            local target = node.targets and node.targets[index]
+            local binding = target and target.token and target.token.definition
+            give(value, target and (target.inferredType or binding and binding.type))
+        end
+    elseif kind == "returnStmt" then
+        local signature = plain(body.body and body.body.signatureType or body.signatureType or body.inferredType)
+        for index, value in ipairs(node.exprs or {}) do
+            give(value, signature and signature.tag == "func" and signature.rets and signature.rets[index])
+        end
+    elseif kind == "call" or kind == "methodCall" or kind == "safeCall" then
+        local signature = plain(kind == "methodCall" and node.signatureType or node.calleeType or node.signatureType)
+        local args = node.args
+        if signature and signature.tag == "func" and args and args.kind == "args" then
+            for index, value in ipairs(args.exprs or {}) do
+                give(value, signature.params and signature.params[index] or signature.varargType)
+            end
+        end
+    end
+end
+
+-- Whether a function names a local that neither it nor the module makes.
+local function capturing(node: any, moduleBindings: {[any]: boolean}): boolean
+    local own: {[any]: boolean} = {}
+    local method = node.kind == "inlineMethod"
+        or node.kind == "constructorDecl"
+        or node.kind == "funcStmt" and node.name ~= nil and node.name.method ~= nil
+
+    local function bind(inner: any): nil
+        if cst.isToken(inner) then
+            if inner.definition and inner.definition.token == inner then
+                own[inner.definition] = true
+            end
+            return
+        end
+        for _, child in ipairs(inner) do
+            bind(child)
+        end
+    end
+
+    bind(node)
+
+    local function names(inner: any): boolean
+        if cst.isToken(inner) then
+            return false
+        end
+        if inner.kind == "name" and inner.token ~= nil then
+            local binding = inner.token.definition
+            if binding and not own[binding] and not moduleBindings[binding] then
+                return not (method and inner.token.text == "self")
+            end
+            return false
+        end
+        for _, child in ipairs(inner) do
+            if names(child) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    return names(node)
+end
+
+--- Every allocation in `root`, a checked module's tree, in source order.
+export function of(root: any): Found
+    local found: {Site} = {}
+    local parents: {[any]: any} = {}
+    local uses: {[any]: {Use}} = {}
+    -- What the checker says each value becomes, and the binding each is given.
+    local becomes: {[any]: any} = {}
+    local bound: {[any]: any} = {}
+    local moduleBindings: {[any]: boolean} = {}
+
+    local function bindModule(node: any): nil
+        for _, child in ipairs(node) do
+            if cst.isToken(child) then
+                if child.definition and child.definition.token == child then
+                    moduleBindings[child.definition] = true
+                end
+            elseif FUNCTIONS[child.kind] then
+                if child.kind == "localFuncStmt" and child.name and child.name.definition then
+                    moduleBindings[child.name.definition] = true
+                end
+            elseif not LOOPS[child.kind] then
+                bindModule(child)
+            end
+        end
+    end
+
+    bindModule(root)
+
+    local function add(node: any, kind: string, body: any): Site
+        local site = Site(node = node, kind = kind, body = body, definition = bound[node])
+        found[#found + 1] = site
+
+        return site
+    end
+
+    local function visit(node: any, body: any): nil
+        local parent = parents[node]
+        if node.construction then
+            local t = plain(node.inferredType)
+            add(node, t and t.tag == "nominal" and t.name == "Set" and "set" or "record", body)
+        elseif node.kind == "tableExpr" then
+            -- A construction's braces are its arguments rather than a table.
+            local call = parent and parent.kind == "args" and parents[parent] or nil
+            if not (call and call.construction and parent.table == node) then
+                add(node, literalKind(node, becomes[node]), body)
+            end
+        elseif node.kind == "istring" and #(node.parts or {}) > 0 or isConcat(node) and not isConcat(parent) then
+            add(node, "string", body)
+        elseif node.kind == "compoundAssign" and node.op and node.op.kind == "..=" then
+            add(node, "string", body)
+        elseif FUNCTIONS[node.kind] then
+            if node.kind == "localFuncStmt" and node.name then
+                bound[node] = node.name.definition
+            end
+            add(node, "closure", body).captures = capturing(node, moduleBindings)
+        end
+        if becomes[node] and boxes(node.inferredType, becomes[node]) then
+            local constant = node.kind == "string"
+                or node.kind == "number"
+                or node.kind == "true"
+                or node.kind == "false"
+            add(node, "any", body).constant = constant
+        end
+    end
+
+    local function walk(node: any, body: any): nil
+        if node == nil or cst.isToken(node) then
+            return
+        end
+        conversions(node, body, |value, target| -> do
+            becomes[value] = target
+        end)
+        if node.kind == "localStmt" and #(node.names or {}) == #(node.exprs or {}) then
+            for index, value in ipairs(node.exprs or {}) do
+                bound[value] = node.names[index].definition
+            end
+        end
+        local binding = node.kind == "name" and node.token and node.token.definition
+        if binding then
+            local known = uses[binding] or {}
+            uses[binding] = known
+            known[#known + 1] = Use(node = node, body = body)
+        end
+        visit(node, body)
+        local inner = FUNCTIONS[node.kind] and node or body
+        for _, child in ipairs(node) do
+            parents[child] = node
+            walk(child, inner)
+        end
+    end
+
+    walk(root, root)
+
+    return Found(sites = found, parents = parents, uses = uses)
+end

@@ -1,0 +1,412 @@
+--[[
+Protocol methods: a record method with a reserved name defines builtin behavior.
+
+A method in a record's body named `__add`, `__eq`, `__index` and so on says what
+the operator, the lookup or the loop of that name does for every value of the
+record. This module holds each one to the signature its use gives it, and
+answers the contract the checker resolves that use through. The runtime finds
+the methods on the record's table, its values' metatable, where
+`nupp.runtime.protocol` also installs what the protocol derives, such as `<`
+from `__cmp`.
+
+The rules are the language core's method protocol
+(specs/design/planning/rewrite-core/language-core.md#method-protocol).
+]]
+module nupp.compiler.check.protocolmethods
+
+local T = require("nupp.compiler.types")
+local cst = require("nupp.compiler.syntax.cst")
+local relations = require("nupp.compiler.types.relations")
+
+--- How each method's signature is held, after its receiver.
+local SHAPES: {
+    [string]: string
+} = {
+    __add = "binary",
+    __sub = "binary",
+    __mul = "binary",
+    __div = "binary",
+    __mod = "binary",
+    __idiv = "binary",
+    __pow = "binary",
+    __band = "binary",
+    __bor = "binary",
+    __bxor = "binary",
+    __shl = "binary",
+    __shr = "binary",
+    __concat = "binary",
+    __unm = "unary",
+    __bnot = "unary",
+    __len = "length",
+    __eq = "equal",
+    __hash = "hash",
+    __cmp = "order",
+    __call = "call",
+    __tostring = "text",
+    __index = "read",
+    __newindex = "write",
+    __iter = "iterate",
+    __next = "step",
+    __push = "push",
+    __close = "cleanup",
+    __drop = "cleanup",
+}
+
+--- What each shape asks for, as a diagnostic says it. `%s` is the record.
+local WANTED: {
+    [string]: string
+} = {
+    binary = "take one operand and return one value",
+    unary = "take no operand and return one value",
+    length = "take no operand and return integer",
+    equal = "take another %s and return boolean",
+    hash = "take no operand and return uint64",
+    order = "take another %s and return int32",
+    text = "take no operand and return string",
+    read = "take one key and return one value",
+    write = "take a key and a value and return nothing",
+    iterate = "take no operand and return a value with a __next method",
+    step = "take no operand and return the loop's values",
+    push = "take one value and return nothing",
+    cleanup = "take only `takes self` and return nothing",
+}
+
+--- The method behind each binary operator.
+local OPERATORS: {
+    [string]: string
+} = {
+    ["+"] = "__add",
+    ["-"] = "__sub",
+    ["*"] = "__mul",
+    ["/"] = "__div",
+    ["%"] = "__mod",
+    ["//"] = "__idiv",
+    ["^"] = "__pow",
+    ["&"] = "__band",
+    ["|"] = "__bor",
+    ["~"] = "__bxor",
+    ["<<"] = "__shl",
+    [">>"] = "__shr",
+    [".."] = "__concat",
+}
+
+--- The methods that replace what a struct has without them.
+local STRUCT: {[string]: boolean} = {__eq = true, __hash = true}
+
+--- The binary methods a value answers from the right of its operator, where the
+--- operands' order does not matter: `2 * v` is `v:__mul(2)`.
+export const COMMUTATIVE: {[string]: boolean} = {__add = true, __mul = true, __band = true, __bor = true, __bxor = true}
+
+--- The two orderings `__cmp` answers in place of.
+local DERIVED: {[string]: boolean} = {__lt = true, __le = true}
+
+--- The methods that need another beside them, and which.
+local PAIRED: {{string}} = {{"__hash", "__eq"}, {"__eq", "__hash"}, {"__cmp", "__eq"}}
+
+--- The method the binary operator `op` calls, or nil.
+export function operator(op: string): string?
+    return OPERATORS[op]
+end
+
+--- Whether a table literal builds a value of the record `n`.
+export function buildsLiteral(n: any): boolean
+    local origin = n.origin or n
+
+    return origin.staticByname ~= nil
+        and origin.staticByname.__literal ~= nil
+        and origin.byname ~= nil
+        and (origin.byname.__push ~= nil or origin.byname.__newindex ~= nil)
+end
+
+--- Whether `name` is a protocol method's name.
+export function isProtocol(name: string): boolean
+    return SHAPES[name] ~= nil or name == "__literal"
+end
+
+local function functionOf(t: T.Type?): T.Func?
+    if t == nil then
+        return nil
+    end
+    local bare = T.unwrapOwnership(t as T.Type)
+
+    return bare.tag == "func" and (bare as T.Func) or nil
+end
+
+local function returnsNothing(ft: T.Func): boolean
+    return ft.retPack.tail == nil and (#ft.rets == 0 or #ft.rets == 1 and ft.rets[1] == T.nil_)
+end
+
+local function accepts(t: T.Type, wanted: T.Type): boolean
+    return relations.isA(t, wanted) and t ~= T.any
+end
+
+local function signed(t: T.Type): boolean
+    return accepts(t, T.integer) or t.tag == "int64" or t.tag == "int32"
+end
+
+--- Whether `ft`, a method of the record whose values are `self`, fits the
+--- protocol method `name`.
+local function fits(name: string, ft: T.Func, self: T.Type): boolean
+    local shape = SHAPES[name] as string
+    if shape == "call" then
+        return true
+    elseif ft.paramPack.tail ~= nil then
+        return false
+    end
+    local operands = #ft.params - 1
+    local nothing = returnsNothing(ft)
+    local answers = not nothing and #ft.rets == 1 and ft.retPack.tail == nil
+    local answer = answers and ft.rets[1] or T.nil_
+    local like = operands == 1 and relations.isA(self, ft.params[2])
+
+    return switch shape do
+        case "write" -> operands == 2 and nothing
+        case "push" -> operands == 1 and nothing
+        case "cleanup" -> operands == 0 and nothing and ft.paramModes[1] == "takes"
+        case "step" -> operands == 0 and not nothing
+        case "binary", "read" -> operands == 1 and answers
+        case "unary", "iterate" -> operands == 0 and answers
+        case "equal" -> like and accepts(answer, T.boolean)
+        case "order" -> like and signed(answer)
+        case "length" -> operands == 0 and signed(answer)
+        case "hash" -> operands == 0 and answer.tag == "uint64"
+        else -> operands == 0 and accepts(answer, T.string)
+    end
+end
+
+--- The contract the use named `name` resolves through for a value of `n`, a
+--- record with protocol methods or an interface that asks for them, or nil.
+--- `<` and `<=` are `__cmp`'s.
+export function contract(n: T.Nominal, name: string): T.Type?
+    local source = DERIVED[name] and "__cmp" or name
+    if SHAPES[source] == nil or n.byname == nil then
+        return nil
+    end
+    local method = n.byname[source]
+    local ft = functionOf(method)
+    if ft == nil then
+        return nil
+    elseif source == name then
+        return method
+    end
+    local found = ft as T.Func
+    if #found.params ~= 2 then
+        return nil
+    end
+
+    return T.func({found.params[1], found.params[2]}, {T.boolean})
+end
+
+--- The method `name` that the binary operator's right operand, of type `t`, has
+--- from its declaration or its bound, or nil. A `metamethod` contract takes its
+--- operands in the order written, and is not one.
+export function method(t: T.Type, name: string): T.Type?
+    local bare: any = T.unwrapOwnership(t)
+    if bare.tag == "const" then
+        return method(bare.inner, name)
+    elseif bare.tag == "typevar" then
+        return bare.bound and method(bare.bound, name) or nil
+    elseif bare.tag == "intersection" then
+        for _, member in ipairs(bare.members) do
+            local found = method(member, name)
+            if found ~= nil then
+                return found
+            end
+        end
+    elseif bare.tag == "nominal" and bare.byname ~= nil then
+        return functionOf(bare.byname[name]) ~= nil and bare.byname[name] or nil
+    end
+
+    return nil
+end
+
+--- The binary methods of the record `n` whose other operand can be of another
+--- type, sorted: the ones that can be asked from the right.
+export function mixed(n: any): {string}
+    local names: {string} = {}
+    for _, name in pairs(OPERATORS) do
+        local ft: any = functionOf(n.byname and n.byname[name])
+        local other: any = ft and ft.params[2] and T.unwrapOwnership(ft.params[2]) or nil
+        if other ~= nil and (other.origin or other) ~= (n.origin or n) then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+
+    return names
+end
+
+local function sameType(a: T.Type, b: T.Type): boolean
+    return relations.isA(a, b) and relations.isA(b, a)
+end
+
+--- The `__cmp` a `__lt` or `__le` method becomes: the old method keeps its body
+--- under the ordinary name `renamed`, and `__cmp` asks it both ways round.
+local function comparison(name: string, renamed: string, record: string): string
+    local before, after = "self:%s(other)", "other:%s(self)"
+    if name == "__le" then
+        before, after = "not other:%s(self)", "not self:%s(other)"
+    end
+
+    return table.concat(
+        {
+            ("function __cmp(self, other: %s): int32"):format(record),
+            ("        if %s then"):format(before:format(renamed)),
+            "            return -1",
+            "        end",
+            "",
+            ("        return %s and 1 or 0"):format(after:format(renamed)),
+            "    end",
+            "",
+            "    ",
+        },
+        "\n"
+    )
+end
+
+--- Refuses a `__lt` or `__le` method, with the rewrite into `__cmp`. A record
+--- with both takes `__cmp` from its `__lt`.
+local function refuseDerived(c: any, stat: any, name: string, declaration: any, withLess: boolean): nil
+    local renamed = name == "__lt" and "precedes" or "atmost"
+    local rename = c.edits.replaceToken(declaration.name, renamed)
+    local fix: any
+    if name == "__le" and withLess then
+        fix = c.edits.fix("rename it, since __cmp answers it", rename)
+    else
+        fix = c.edits.fix(
+            "define __cmp from this comparison",
+            c.edits.insertBefore(cst.firstToken(declaration), comparison(name, renamed, stat.name.text)),
+            rename
+        )
+    end
+    c.diag("NUPP2118", declaration.name, ("%s is not a protocol method; __cmp orders values"):format(name), {fix}, {
+        help = "define __cmp, which answers a negative number, zero or a positive one"
+    })
+end
+
+--- `ft` taking `self` as its receiver, which an inline method names as the bare
+--- declaration. An application of a generic declaration then substitutes it.
+local function received(ft: T.Func, self: T.Type): T.Type
+    if self.tag ~= "nominal" or (self as T.Nominal).origin == nil then
+        return ft
+    end
+    local params: {T.Type} = {ft.params[1].tag == "const" and T.constOf(self) or self}
+    for index = 2, #ft.params do
+        params[index] = ft.params[index]
+    end
+
+    return T.funcWith(ft, {params = params, paramPack = T.pack(params, ft.paramPack.tail, ft.paramModes)})
+end
+
+--- Holds a record's protocol methods to the protocol, and publishes them as its
+--- operator contracts.
+---
+--- `signatures` holds each instance method's signatures by name and
+--- `declarations` its first entry, `statics` the static functions' signatures,
+--- `declared` the names a `metamethod` in the same body contracts for, and
+--- `skip` names another rule publishes. A struct has only equality and hashing
+--- by method. `self` is the record's own instance.
+export function publish(
+    c: any,
+    stat: any,
+    n: any,
+    self: T.Type,
+    signatures: {[string]: {any}},
+    declarations: {[string]: any},
+    statics: {[string]: {any}},
+    declared: {[string]: any},
+    skip: {[string]: boolean}
+): nil
+    if stat.declKind ~= "record" and stat.declKind ~= "struct" then
+        return
+    end
+    local names: {string} = {}
+    for name in pairs(signatures) do
+        if (stat.declKind == "record" or STRUCT[name])
+            and (SHAPES[name] ~= nil or DERIVED[name])
+            and declared[name] == nil
+            and not skip[name]
+        then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local group = signatures[name] as {any}
+        local at = declarations[name].name
+        if DERIVED[name] and c.standardLibrary then
+            -- A set's `<` is proper inclusion, which is no total order.
+            n.metamethods[name] = group[1]
+        elseif DERIVED[name] then
+            refuseDerived(c, stat, name, declarations[name], signatures.__lt ~= nil)
+        elseif #group ~= 1 then
+            c.diag("NUPP2118", at, ("protocol method %s cannot be overloaded"):format(name))
+        else
+            local ft = functionOf(group[1])
+            if ft ~= nil and fits(name, ft as T.Func, self) then
+                n.metamethods[name] = received(ft as T.Func, self)
+            else
+                local wanted = WANTED[SHAPES[name] as string] as string
+                c.diag("NUPP2118", at, (("protocol method %s must " .. wanted):format(name, T.tostring(self))))
+            end
+        end
+    end
+    for _, pair in ipairs(PAIRED) do
+        local name, needed = pair[1], pair[2]
+        if signatures[name] ~= nil and signatures[needed] == nil and not skip[name] and not c.standardLibrary then
+            c.diag("NUPP2118", declarations[name].name, ("%s needs %s beside it"):format(name, needed))
+        end
+    end
+    local read, write = functionOf(n.metamethods.__index), functionOf(n.metamethods.__newindex)
+    if read ~= nil
+        and write ~= nil
+        and signatures.__index ~= nil
+        and signatures.__newindex ~= nil
+        and (
+            not sameType((read as T.Func).params[2], (write as T.Func).params[2])
+            or not sameType((read as T.Func).rets[1], (write as T.Func).params[3])
+            and not sameType((read as T.Func).rets[1], T.optional((write as T.Func).params[3]))
+        )
+    then
+        c.diag("NUPP2118", declarations.__newindex.name, "__newindex must take the key and value types __index has")
+    end
+    if signatures.__close ~= nil and signatures.__drop ~= nil then
+        c.diag("NUPP2118", declarations.__drop.name, "a type has one cleanup: define __close or __drop, not both")
+    end
+    for _, entry in ipairs(stat.entries or {}) do
+        if entry.kind == "inlineMethod" and entry.name and entry.name.text == "__literal" then
+            local literal = functionOf(statics.__literal and statics.__literal[1])
+            if literal == nil
+                or #(literal as T.Func).params ~= 1
+                or not signed((literal as T.Func).params[1])
+                or #(literal as T.Func).rets ~= 1
+                or not relations.isA((literal as T.Func).rets[1], self)
+            then
+                c.diag(
+                    "NUPP2118",
+                    entry.name,
+                    ("protocol method __literal must be static, take a count and return %s"):format(T.tostring(self))
+                )
+            elseif signatures.__push == nil and signatures.__newindex == nil then
+                c.diag("NUPP2118", entry.name, "__literal needs __push or __newindex to take the literal's entries")
+            end
+        end
+    end
+end
+
+--- The cleanup a record's own `__close` or `__drop` gives its values, or nil.
+export function cleanup(stat: any): string?
+    if stat.declKind ~= "record" then
+        return nil
+    end
+    for _, entry in ipairs(stat.entries or {}) do
+        if entry.kind == "inlineMethod"
+            and entry.name
+            and (entry.name.text == "__close" or entry.name.text == "__drop")
+        then
+            return entry.name.text
+        end
+    end
+
+    return nil
+end

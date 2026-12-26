@@ -6,6 +6,7 @@
 local test = require("assert")
 local paths = require("helpers.paths")
 local bytecode = require("nupp.compiler.vm.corebytecode")
+local corechunk = require("nupp.compiler.vm.corechunk")
 local guestlayout = require("nupp.core.guestlayout")
 local closure = require("nupp.compiler.cemit.closure")
 
@@ -109,6 +110,76 @@ function M.admissionNamesTheShippedIds()
     for index, row in ipairs(SHIPPED) do
         test.eq(constants[row[2]], row[3], row[2])
         test.eq(shaped[index], row[2])
+    end
+end
+
+-- The little-endian word at byte `at` (from zero) of `chunk`.
+local function word(chunk, at)
+    local value = 0
+    for index = 8, 1, -1 do
+        value = (value << 8) | chunk:byte(at + index)
+    end
+
+    return value
+end
+
+-- The bytes of a chunk's header, before its artifact, and a function record's
+-- words.
+local HEADER = 24
+local RECORD_WORDS = 15
+
+-- Where the first instruction of opcode `op` past its function's first is in
+-- `chunk`, by the code and instruction count of each function record
+-- (guestcatalog).
+local function instruction(chunk, op)
+    for owner = 0, word(chunk, HEADER + 2 * 8) - 1 do
+        local record = HEADER + word(chunk, HEADER + 4 * 8) + owner * RECORD_WORDS * 8
+        for pc = 1, word(chunk, record + 6 * 8) - 1 do
+            local at = HEADER + word(chunk, record + 5 * 8) + pc * 16 + 1
+            if chunk:byte(at) == op then
+                return at
+            end
+        end
+    end
+end
+
+-- A chunk whose untyped function holds an opcode the core gives another
+-- interpreter, or none, is refused before any of it runs.
+function M.anUntypedFunctionAdmitsOnlyTheShippedIds()
+    local shipped = {}
+    for _, row in ipairs(SHIPPED) do
+        shipped[row[3]] = true
+    end
+    local chunk = assert(corechunk.compile("local a = ...\nreturn a, 7123", "ids", "=ids"))
+    assert(load(chunk, "=ids", "b"))
+    local at = assert(instruction(chunk, 0), "no constant to alter")
+    for id = 0, 255 do
+        if not shipped[id] then
+            local made, reason = load(chunk:sub(1, at - 1) .. string.char(id) .. chunk:sub(at + 1), "=ids", "b")
+            test.eq(made, nil, "opcode " .. id)
+            assert(tostring(reason):find("bad binary format", 1, true), "opcode " .. id .. ": " .. tostring(reason))
+        end
+    end
+end
+
+-- A chunk may name any register of its window as the pack an instruction
+-- spreads: one that holds no pack is an error its caller catches.
+function M.aSpreadOfNoPackIsAnError()
+    local spreads = {
+        [254] = {"local a = 7123\nreturn a, ...", 3},
+        [253] = {"local f, a = ...\nlocal b = f(a, ...)\nreturn b", 5}
+    }
+    for op, case in pairs(spreads) do
+        local chunk = assert(corechunk.compile(case[1], "spread", "=spread"))
+        local at = assert(instruction(chunk, op), "no spread to alter")
+        assert(pcall(assert(load(chunk, "=spread", "b")), tostring, 1))
+        -- The pack read from the register of the first value beside it.
+        local register = chunk:byte(at + 1) + (op == 253 and 1 or 0)
+        local pack = at + case[2]
+        local altered = chunk:sub(1, pack - 1) .. string.char(register) .. chunk:sub(pack + 1)
+        local ok, problem = pcall(assert(load(altered, "=spread", "b")), tostring, 1)
+        test.eq(ok, false, "opcode " .. op)
+        assert(tostring(problem):find("attempt to index a number value", 1, true), tostring(problem))
     end
 end
 

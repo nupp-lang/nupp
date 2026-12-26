@@ -80,6 +80,7 @@ local nativegraph = require("nupp.compiler.vm.nativegraph")
 local physical = require("nupp.compiler.vm.nativephysical")
 local service = require("nupp.compiler.vm.nativeservice")
 local unit = require("nupp.compiler.vm.nativeunit")
+local metatable = require("nupp.internal.metatable")
 
 local function need(ok: any, message: string): any
     if not ok then
@@ -772,7 +773,7 @@ end
 
 -- Per unit session, each module's core form, the refusals of each function
 -- by checked body, the constants it reads and its checked owners by name.
-local sessions: any = setmetatable({}, {__mode = "k"})
+local sessions: any = metatable.weak("k")
 
 local function moduleOf(session: any, name: string): any
     local modules = sessions[session]

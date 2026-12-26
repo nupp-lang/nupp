@@ -247,6 +247,16 @@ local lintFixtures = {
         ),
         quiet = source("local function f(enabled: boolean?): boolean", "    return enabled ?? true", "end", "return f"),
     },
+    NUPP2522 = {
+        reports = source(
+            [[local snapshot = require("nupp.snapshot")]],
+            [[return snapshot.save({}, {policies = {{shape = "Cache", transient = {"scratch"}}}})]]
+        ),
+        quiet = source(
+            [[local snapshot = require("nupp.snapshot")]],
+            [[return snapshot.save({}, {policies = {{shape = "Cache"}}})]]
+        ),
+    },
 }
 
 local M = {}
