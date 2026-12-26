@@ -154,14 +154,16 @@ end
 ---
 --- The core carries no debug library, so the compiler cannot name its own
 --- bundle the way a module tree names its files. What can is the directory
---- scripts/core-cli and scripts/toolchain keep it in: a generation or a seed
---- directory is named by the digest of what it holds and never changes, and
---- the launcher names the bundle it runs in NUPP_CORE_COMPILER. A bundle kept
---- anywhere else is unidentified, which costs every store and no answer.
+--- scripts/core-cli, scripts/toolchain and a packaged compiler
+--- (`nupp.tools.build.package`) keep it in: a generation or a seed directory is
+--- named by the digest of what it holds and never changes, and the launcher names
+--- the bundle it runs in NUPP_CORE_COMPILER. A bundle kept anywhere else is
+--- unidentified, which costs every store and no answer.
 local function coreBundleIdentity(): string?
     local bundle = os.getenv("NUPP_CORE_COMPILER") or ""
     local kept = bundle:match("/%.nupp/core%-cli/(%x+)/compiler%.bundle$")
         or bundle:match("/core%-seed/(%x+)/compiler%.bundle$")
+        or bundle:match("%.core/(%x+)/[^/]+%.bundle$")
     if kept == nil or #kept ~= 64 then
         return nil
     end

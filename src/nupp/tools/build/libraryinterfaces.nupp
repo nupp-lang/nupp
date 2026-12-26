@@ -11,6 +11,7 @@ module nupp.tools.build.libraryinterfaces
 
 local carried = require("nupp.compiler.project.carried")
 local envMod = require("nupp.compiler.project.env")
+local fingerprint = require("nupp.compiler.project.fingerprint")
 local fs = require("nupp.compiler.fs")
 local hash = require("nupp.compiler.hash")
 local libraryimages = require("nupp.compiler.project.libraryimages")
@@ -127,13 +128,19 @@ export function bytes(root: string, wanted: {string}?): (string?, string?)
     return libraryimages.encode(envMod.libraryIdentity(env), grouped(checked, needs), semantics, needs)
 end
 
---- Writes the whole library's file at `path`. Answers whether it did, and why not.
-export function write(root: string, path: string): (boolean, string?)
+--- Writes the whole library's file at `path`, or beside the running compiler, where it
+--- is read from. Answers whether it did, and why not.
+export function write(root: string, path: string?): (boolean, string?)
+    local compiler = os.getenv("NUPP_CORE_COMPILER")
+    if compiler == nil or fingerprint.coreCompilerIdentity() == nil then
+        return false, "this compiler cannot tell itself from another, so it would refuse the file"
+    end
     local made, problem = bytes(root)
     if made == nil then
         return false, problem
     end
-    local written, why = fs.writeFile(path, made)
+    local destination = path ?? fs.join(fs.dirname(compiler), envMod.LIBRARY_FILE)
+    local written, why = fs.writeFile(destination, made)
 
     return written == true, why
 end

@@ -180,13 +180,8 @@ export function main(argv: {string}): integer
 
         return emitter.main(rest)
     elseif name == "__library-interfaces" then
-        -- Writes the checked library beside a packaged compiler, by that compiler.
-        local output = argv[2]
-        if output == nil then
-            io.stderr:write("nupp: __library-interfaces needs an output path\n")
-            return 2
-        end
-        local written, problem = require("nupp.tools.build.libraryinterfaces").write(".", output)
+        -- A packaged compiler writes the checked library beside itself, or where told.
+        local written, problem = require("nupp.tools.build.libraryinterfaces").write(".", argv[2])
         if not written then
             io.stderr:write("nupp: cannot write the library's interfaces: " .. tostring(problem) .. "\n")
         end

@@ -114,6 +114,10 @@ jobs:
         run: |
           set -euo pipefail
           ./bin/nupp build --target dist
+          # The library's interfaces, checked once here rather than by every first
+          # command. Windows starts no launcher to name the compiler it runs, which
+          # both writing and reading the file need.
+          [ "$RUNNER_OS" = Windows ] || build/dist/nupp __library-interfaces
           executable=nupp
           [ "$RUNNER_OS" = Windows ] && executable=nupp.exe
           package="release/package-$PLATFORM"

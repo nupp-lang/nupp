@@ -154,6 +154,24 @@ function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()
     test.eq(edges.recordOf(session, "consumer.nupp", "source", reads), nil)
 end
 
+-- A released compiler is a package's generation. Unnamed there, it matched none of its
+-- own caches, and every command it ran started cold.
+function M.aCompilerIsNamedByTheDirectoryItIsKeptIn()
+    local identity = require("nupp.compiler.project.fingerprint").coreCompilerIdentity
+    local generation = ("0a"):rep(32)
+    for _, directory in ipairs({"/p/.nupp/core-cli/", "/home/core-seed/"}) do
+        withVariables({NUPP_CORE_COMPILER = directory .. generation .. "/compiler.bundle"}, function()
+            test.eq(identity(), "core\0" .. generation)
+        end)
+    end
+    withVariables({NUPP_CORE_COMPILER = "/opt/nupp/nupp.core/" .. generation .. "/nupp.bundle"}, function()
+        test.eq(identity(), "core\0" .. generation, "a packaged compiler")
+    end)
+    withVariables({NUPP_CORE_COMPILER = "/opt/nupp/build/nupp.bundle"}, function()
+        test.eq(identity(), nil, "a bundle no digest names")
+    end)
+end
+
 function M.aKeptChunkAnswersWhileItsRecordHolds()
     keptFixture(function(corechunk, directory, path, key, text, chunk)
         local answered = corechunk.keptModule(directory, path, key, text)
