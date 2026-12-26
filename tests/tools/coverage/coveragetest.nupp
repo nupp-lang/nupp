@@ -1,6 +1,7 @@
 -- The report is deliberately static: exercise it as a user does, through the public
 -- command, and inspect the artifacts rather than reaching into its implementation.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local test = require("assert")
 local json: any = loader("testjson")
 local highlight: any = loader("nupp.tools.doc.internal.highlight")
@@ -309,36 +310,36 @@ end
 -- more hit of it where the runner flushes counts from.
 function M.theCountersModuleCountsWhereTheRunnerReads(): nil
     local counters = loader("nupp.runtime.coveragecounter")
-    local outer = rawget(_G, "__nuppCoverage")
-    rawset(_G, "__nuppCoverage", nil)
+    local outer = legacy.rawget(_G, "__nuppCoverage")
+    legacy.rawset(_G, "__nuppCoverage", nil)
     local ok, problem = pcall(function()
         local file = counters["src/a.nupp"]
         file["3"] = "3"
         file["3"] = "3"
         file["7:true"] = "7:true"
-        test.eq(rawget(file, "3"), nil, "a file's counts stay empty, so every store counts")
-        local hits = rawget(_G, "__nuppCoverage").hits["src/a.nupp"]
+        test.eq(legacy.rawget(file, "3"), nil, "a file's counts stay empty, so every store counts")
+        local hits = legacy.rawget(_G, "__nuppCoverage").hits["src/a.nupp"]
         test.eq(hits["3"], 2, "each store of a key counts it")
         test.eq(hits["7:true"], 1, "a branch outcome counts under its own key")
         -- A harness that swaps the global counts into its own.
         local own = {hits = {}}
-        rawset(_G, "__nuppCoverage", own)
+        legacy.rawset(_G, "__nuppCoverage", own)
         file["3"] = "3"
         test.eq(own.hits["src/a.nupp"]["3"], 1, "counts go where the global is now")
     end)
-    rawset(_G, "__nuppCoverage", outer)
+    legacy.rawset(_G, "__nuppCoverage", outer)
     assert(ok, problem)
 end
 
 -- The counts of one run of `run`, filed under `path`, with the process's own
 -- counters, if it has any, left as they were.
 local function countedRun(path: any, run: any): (any, any)
-    local outer = rawget(_G, "__nuppCoverage")
-    rawset(_G, "__nuppCoverage", nil)
+    local outer = legacy.rawget(_G, "__nuppCoverage")
+    legacy.rawset(_G, "__nuppCoverage", nil)
     local ok, result = pcall(run)
-    local counters = rawget(_G, "__nuppCoverage")
+    local counters = legacy.rawget(_G, "__nuppCoverage")
     local hits = counters and counters.hits[path] or {}
-    rawset(_G, "__nuppCoverage", outer)
+    legacy.rawset(_G, "__nuppCoverage", outer)
     if not ok then
         error(result, 0)
     end

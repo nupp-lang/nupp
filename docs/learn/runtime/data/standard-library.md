@@ -111,7 +111,7 @@ you supply must be a positive integer. A nonempty range covers
 checks the bounds and the range size before writing any keys.
 
 Passing nil clears the selected keys. Reference values remain shared. The
-operation uses raw entries and skips indexing and length metamethods. Sets,
+operation never calls `__index`, `__newindex` or `__len`. Sets,
 closed records, and packed storage require their own operations.
 
 ```nupp

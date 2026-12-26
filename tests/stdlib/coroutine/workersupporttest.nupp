@@ -2,6 +2,7 @@
 -- and the registration list.
 local check = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local support: any = loader("nupp.workers.internal.support")
 local M = {}
 
@@ -20,7 +21,7 @@ end
 function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases(): nil
     local fn = function()
     end
-    local descriptors, scanned, loaded = {}, setmetatable({}, {__mode = "k"}), {}
+    local descriptors, scanned, loaded = {}, legacy.set({}, {__mode = "k"}), {}
     check.eq(support.callableAddress(fn, descriptors, scanned, loaded), nil)
     check.eq(scanned[fn], nil)
     local first, second = "__nupp_worker_support_a", "__nupp_worker_support_z"

@@ -1,0 +1,253 @@
+--[[
+What the method protocol does at run time.
+
+A record's method table is its values' metatable, so an operator method is
+where the runtime looks for it. This module installs what the protocol derives
+from the methods a record declares, and holds the operations the checker writes
+for a loop, a literal or a comparison. The checked rules are
+`nupp.compiler.check.protocolmethods`'s.
+]] @!internal
+module nupp.runtime.protocol
+
+local hostcalls = require("nupp.runtime.hostcalls")
+local metatable = require("nupp.internal.metatable")
+
+--- How many records deep a printed record shows the fields of.
+const SHOWN_DEPTH = 4
+
+-- What comes before the name of a method that this module stands another
+-- function in for. `nupp.compiler.vm.taggedcalls` reads a method by this name.
+const DECLARED = "method:"
+
+--- The method `name` a value's declaration gives it, or nil.
+export function methodOf(value: any, name: string): any
+    local declaration: any = nil
+    if type(value) == "table" then
+        declaration = hostcalls.snapshotmetatable(value)
+    elseif type(value) ~= "string" then
+        -- A struct's bytes find their declaration's methods the same way.
+        declaration = metatable.get(value)
+    end
+    if type(declaration) ~= "table" then
+        return nil
+    end
+
+    return rawget(declaration, name)
+end
+
+local function installOrder(owner: any): nil
+    local compare: any = rawget(owner, "__cmp")
+    if compare == nil then
+        return
+    end
+    rawset(owner, "__lt", function(left: any, right: any): boolean
+        return compare(left, right) < 0
+    end)
+    rawset(owner, "__le", function(left: any, right: any): boolean
+        return compare(left, right) <= 0
+    end)
+end
+
+-- A name after a dot or a colon is a member, and the runtime reads one and a
+-- key alike. So a string that names a member reads or writes the member, and
+-- any other key goes to the method. `x[k]` on a typed value calls the method.
+local function installIndexing(owner: any, fields: {string}): nil
+    local read: any, write: any = rawget(owner, "__index"), rawget(owner, "__newindex")
+    if rawequal(read, owner) then
+        read = nil
+    end
+    if read == nil and write == nil then
+        return
+    end
+    local stored: {[any]: boolean} = {}
+    for _, name in ipairs(fields) do
+        stored[name] = true
+    end
+    -- A call the checker resolved to a method reads it by the names below.
+    rawset(owner, DECLARED .. "__index", read)
+    rawset(owner, DECLARED .. "__newindex", write)
+    rawset(owner, "__index", function(value: any, key: any): any
+        if type(key) == "string" then
+            -- The two methods are members too, and the table holds what stands
+            -- in for them.
+            if key == "__index" then
+                return read
+            elseif key == "__newindex" then
+                return write
+            end
+            local member: any = rawget(owner, key)
+            if member ~= nil or stored[key] then
+                return member
+            end
+        end
+        if read == nil then
+            return nil
+        end
+
+        return read(value, key)
+    end)
+    if write == nil then
+        return
+    end
+    rawset(owner, "__newindex", function(value: any, key: any, item: any): nil
+        if stored[key] then
+            rawset(value, key, item)
+        else
+            write(value, key, item)
+        end
+    end)
+end
+
+--- Installs on record table `owner`, whose declared fields are `fields`, what
+--- its protocol methods derive.
+export function install(owner: any, fields: {string}): nil
+    installOrder(owner)
+    installIndexing(owner, fields)
+end
+
+--- The operators whose operands can change places.
+local COMMUTATIVE: {[string]: boolean} = {__add = true, __mul = true, __band = true, __bor = true, __bxor = true}
+
+--- Installs on record table `owner` the operators `names`, whose methods take
+--- an operand of another type. The runtime asks the right operand when the left
+--- has no method, and gives both in the order written. The method's `self` is its
+--- own value, so the operands change places, and an operator whose order matters
+--- raises.
+export function installMixed(owner: any, names: {string}): nil
+    for _, name in ipairs(names) do
+        local method: any = rawget(owner, name)
+        if method ~= nil then
+            rawset(owner, DECLARED .. name, method)
+            rawset(owner, name, function(left: any, right: any): any
+                if type(left) == "table" and rawequal(hostcalls.snapshotmetatable(left), owner) then
+                    return method(left, right)
+                elseif COMMUTATIVE[name] then
+                    return method(right, left)
+                end
+                error(("%s takes its own value on the left"):format(name), 2)
+            end)
+        end
+    end
+end
+
+-- The records being printed, outermost first, so one that holds itself ends.
+local printing: {any} = {}
+
+local function shown(value: any): string
+    if type(value) == "string" then
+        return ("%q"):format(value)
+    end
+
+    return tostring(value)
+end
+
+--- Gives record table `owner`, named `name` with stored fields `fields`, the
+--- text `tostring` gives its values when it defines no `__tostring`: the name and
+--- the fields, as its construction is written.
+export function describe(owner: any, name: string, fields: {string}): nil
+    if rawget(owner, "__tostring") ~= nil then
+        return
+    end
+    rawset(owner, "__tostring", function(value: any): string
+        local nested = #printing >= SHOWN_DEPTH
+        for _, outer in ipairs(printing) do
+            nested = nested or rawequal(outer, value)
+        end
+        if nested then
+            return name .. "(...)"
+        end
+        printing[#printing + 1] = value
+        local parts: {string} = {}
+        local fine, problem = pcall(function(): nil
+            for index, field in ipairs(fields) do
+                parts[index] = field .. " = " .. shown(rawget(value, field))
+            end
+        end)
+        printing[#printing] = nil
+        if not fine then
+            error(problem, 0)
+        end
+
+        return name .. "(" .. table.concat(parts, ", ") .. ")"
+    end)
+end
+
+--- What a generic `for` over `source` calls each step, its state and its first
+--- control: `source`'s iterator when it has an `__iter` method, and otherwise
+--- the three values as written.
+export function iterate(source: any, state: any, control: any): (any, any, any)
+    local start: any = methodOf(source, "__iter")
+    if start == nil then
+        return source, state, control
+    end
+    local iterator: any = start(source)
+
+    return iterator.__next, iterator, nil
+end
+
+--- Compares two values of one ordered type by `operator`. Booleans have an
+--- order, `false` first, that the operators themselves do not give them.
+export function ordered(operator: string, left: any, right: any): boolean
+    if type(left) == "boolean" and type(right) == "boolean" then
+        left, right = left and 1 or 0, right and 1 or 0
+    end
+    if operator == "<" then
+        return left < right
+    elseif operator == "<=" then
+        return left <= right
+    elseif operator == ">" then
+        return left > right
+    end
+
+    return left >= right
+end
+
+--- Whether `left` is before `right`: `table.sort`'s own order, asked for by a
+--- call, so that a record's `__cmp` can answer. The core's sort of a list with
+--- no comparator orders numbers and strings.
+export function before(left: any, right: any): boolean
+    return left < right
+end
+
+--- The text a `%s` in a format shows `value` as, which a record's
+--- `__tostring` gives.
+export function text(value: any): string
+    return tostring(value)
+end
+
+--- Builds a value of `owner` from a table literal's entries, in the order they
+--- were written. `shape` has a letter for each: `p` for a positional entry,
+--- one value; `k` for a keyed one, its key and its value; and `r`, last, for
+--- every value that is left, each a positional entry.
+export function build(owner: any, shape: string, ...: any): any
+    local count = #shape
+    local keyed = 0
+    for index = 1, #shape do
+        local letter = shape:sub(index, index)
+        if letter == "k" then
+            keyed = keyed + 1
+        elseif letter == "r" then
+            count = count - 1 + math.max(0, select("#", ...) - (index - 1) - keyed)
+        end
+    end
+    local value: any = owner.__literal(count)
+    local at = 1
+    for index = 1, #shape do
+        local letter = shape:sub(index, index)
+        if letter == "k" then
+            local key: any, item: any = select(at, ...)
+            value:__newindex(key, item)
+            at = at + 2
+        elseif letter == "p" then
+            value:__push((select(at, ...)))
+            at = at + 1
+        else
+            while at <= select("#", ...) do
+                value:__push((select(at, ...)))
+                at = at + 1
+            end
+        end
+    end
+
+    return value
+end

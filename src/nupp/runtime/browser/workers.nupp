@@ -33,6 +33,7 @@ local workers = {}
 
 local contracts = require("nupp.workers.contracts")
 local inspection = require("nupp.workers.inspection")
+local metatable = require("nupp.internal.metatable")
 local type Callable = function(...: any): any
 type workers.Worker = contracts.Worker
 type workers.Task<F is Callable> = contracts.Task<F>
@@ -48,7 +49,7 @@ local type SendableDescriptor = {
 
 local registeredSendables = rawget(_G.nupp, "__workerSendables")
 if type(registeredSendables) ~= "table" then
-    registeredSendables = setmetatable({}, {__mode = "k"})
+    registeredSendables = metatable.weak("k")
     rawset(_G.nupp, "__workerSendables", registeredSendables)
 end
 local sendableDescriptors = registeredSendables as {[any]: SendableDescriptor}
@@ -73,7 +74,7 @@ workers.describesendable = describeSendable
 -- A function with no compiler descriptor is located by scanning every loaded module
 -- once; the answer is a property of the function value, so it is kept. Failures are
 -- not, because the module that will publish the function may not have loaded yet.
-local scannedAddresses: {[any]: {string}} = setmetatable({}, {__mode = "k"}) as {[any]: {string}}
+local scannedAddresses: {[any]: {string}} = metatable.weak("k") as {[any]: {string}}
 
 local function callableAddress(fn: any): (string?, string?)
     return common.callableAddress(fn, sendableDescriptors, scannedAddresses, package.loaded)
@@ -491,7 +492,7 @@ local function submitImpl(self: workers.Scope, dedicated: boolean, fn: any, ...:
     end
     local id = nextTaskId
     nextTaskId = id + 1
-    local task = setmetatable(
+    local task = metatable.set(
         {
             _id = id,
             _state = "queued",
@@ -673,7 +674,7 @@ local function openScope(deadline: number?, observer: any): workers.Scope
         error("nupp: a worker task cannot open another worker scope", 3)
     end
 
-    return setmetatable(
+    return metatable.set(
         {
             spawn = spawnSurface,
             worker = dedicatedSurface,

@@ -3,6 +3,7 @@ module nupp.serde.internal.scalar
 const assert2 = require("assert")
 
 local core = require("nupp.serde.internal.value")
+local metatable = require("nupp.internal.metatable")
 
 local record Description<M is core.Member> is core.Description<M>
     @readonly member: M
@@ -251,7 +252,7 @@ end
 
 -- Only these adapters return the native parser's scalar carrier unchanged.
 export function nativeScalar<T, M is core.Member>(adapter: core.Adapter<T, M>): string?
-    local identity = getmetatable(adapter)
+    local identity = metatable.get(adapter)
     if identity == Text then
         return "string"
     elseif identity == Boolean then

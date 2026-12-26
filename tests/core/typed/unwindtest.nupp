@@ -6,6 +6,7 @@ local test = require("assert")
 -- The format is internal to the `nupp` namespace, so the suite reaches it by
 -- name when it runs.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local layout: any = loader("nupp.core.bytecode.layout")
 local unwind: any = loader("nupp.core.bytecode.unwind")
 
@@ -106,7 +107,7 @@ function M.aPanicThatIsNoStringKeepsItsIdentity(): nil
     local outcome = unwind.run(stack(), raised, function(_: any): nil
         error("cleanup failed", 0)
     end)
-    test(rawequal(outcome.error, raised), "the panic's value is what the boundary is given")
+    test(legacy.rawequal(outcome.error, raised), "the panic's value is what the boundary is given")
 end
 
 function M.aRecordMustReleaseASlotItCanRelease(): nil

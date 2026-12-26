@@ -157,7 +157,7 @@ tasksfamilytest taskslifecycletest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
 processlifecycletest processdrivingtest processteardowntest
-jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest flattypestest
+jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest flattypestest weakmetatabletest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "unit"
@@ -172,7 +172,7 @@ bindingpatterntest callableconstructiontest checktest declarationwitnessestest d
 editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
-methodtest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
+methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
 packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
 materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest

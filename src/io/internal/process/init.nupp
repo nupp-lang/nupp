@@ -37,6 +37,7 @@ local span = require("bytes.span")
 local spanStringValue: function(borrows source: const uint8[?], count: integer): string = physical.string as any
 
 const contract = require("io.internal.process.contracts")
+local metatable = require("nupp.internal.metatable")
 local provider: contract.Provider = do
     assert2(target.host == "native", "io.popen: no implementation is available")
     yield _G.require("nupp.runtime.provider.nativeprocess") as contract.Provider
@@ -1303,7 +1304,7 @@ local function ensurePump(self: any): nil
     end
     -- A registration must not keep an abandoned Lua file owner alive. Active
     -- waits and exposed streams retain the child; the global pump does not.
-    local owner: any = setmetatable({self}, {__mode = "v"})
+    local owner: any = metatable.set({self}, {__mode = "v"})
     local source: any = nil
     source = suspension.source("io.internal.process", 50, function(): integer
         local child = owner[1]
@@ -1655,7 +1656,7 @@ end
 
 local processHandles: any = rawget(_G, "__nuppProcessHandles")
 if processHandles == nil then
-    processHandles = setmetatable({}, {__mode = "kv"})
+    processHandles = metatable.weak("kv")
     rawset(_G, "__nuppProcessHandles", processHandles)
 end
 
@@ -1667,8 +1668,8 @@ local function fileHandle(takes child: Process): Process
         return data as Process
     end
     local proxy: any = makeProxy(true)
-    local meta: any = assert(getmetatable(proxy))
-    for key, value in pairs(getmetatable(data) as any) do
+    local meta: any = assert(metatable.get(proxy))
+    for key, value in pairs(metatable.get(data) as any) do
         meta[key] = value
     end
     meta.__index = function(_self: any, key: any): any

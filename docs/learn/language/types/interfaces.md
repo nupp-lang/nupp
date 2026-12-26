@@ -92,7 +92,7 @@ local record Tagged is Named
 end
 ```
 
-`is` does two things. It inherits the parent's members and metamethods, with
+`is` does two things. It inherits the parent's members, with
 `self` rebound from the parent to the child. And it declares satisfaction.
 
 What that declaration is trusted for is exactly the members the record does not
@@ -150,7 +150,7 @@ local function start<T is Callable>(task: T): T
 end
 ```
 
-Inside the body, fields, methods, and metamethods are read from the bound, and
+Inside the body, fields and methods are read from the bound, and
 `self` specializes back to the type parameter. Bounds are checked where a
 generic is instantiated, not inside the subtyping relation. See
 [generics.md](generics.md#constraints-use-is) for inference and the rest of the
@@ -293,38 +293,33 @@ See [overloads.md](overloads.md#default-implementations-and-override) for
 complete examples, including bodyless contracts and defaults contributed by
 separate interfaces.
 
-## Metamethod contracts
+## Protocol methods
 
-An interface or record may declare how an operator behaves on it:
+An interface asks for an operator by its method. The names are reserved, and
+[The method protocol](../metamethods.md) lists each with its signature:
 
 ```nupp
-local interface Component
-    componentname: string
-    metamethod __call: function(self, ...: any): self
+local interface Doubling
+    __add: function(self, other: self): self
 end
 
-local record Position is Component
-    x: number
-    y: number
+local record Meters
+    value: float
+
+    function __add(self, other: Meters): Meters
+        return Meters(value = self.value + other.value)
+    end
 end
+
+local function twice<T is Doubling>(item: T): T
+    return item + item
+end
+
+assert(twice(Meters(value = 2)).value == 4)
 ```
 
-The metamethod declaration is a static contract. It emits no function; install
-`Position.__call` before calling a `Position` instance. Inheriting the contract
-rebinds `self`, so that instance call returns `Position`. Calling the
-`Position` declaration uses its constructor independently of this contract.
+`self` is rebound to the type that satisfies the interface, so `twice` of a
+`Meters` is a `Meters`.
 
-`__eq` and `__tostring` participate in conformance but do not change a result
-type: `==` is always `boolean` and `tostring` is always `string`. When the left
-operand has no contract, the checker consults the right one. The declared
-parameters still describe the actual left
-and right values, so a right-hand-only contract has to type both positions. See
-[metamethods.md](../metamethods.md#supported-contracts) for the
-declarable set and the parameters each one takes.
-
-Structs cannot declare metamethod contracts: a struct's metamethods are
-installed with its type, and a declaration-only promise would leave no later
-point to fulfill it. The bit-operator contracts (`__band`, `__bor`, `__bxor`,
-`__bnot`, `__shl`, `__shr`, `__sar`) and `__idiv` are not declarable either. `__gc` and `__close` are not
-contracts either, since deterministic cleanup is
-[ownership](../../runtime/ownership/borrowing.md).
+The root types already have an interface for each operator, such as `Add<R, O>`
+and `Ord`. See [Interfaces](../metamethods.md#interfaces).

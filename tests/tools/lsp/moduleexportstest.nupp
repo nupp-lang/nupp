@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local refactor: any = loader("nupp.tools.moduleexports")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local test = require("assert")
@@ -199,7 +200,7 @@ export = api
         local direct = module.Point(7)
         test.eq(module.readPoint(point), 42)
         test.eq(module.readPoint(direct), 7)
-        assert(getmetatable(point) and getmetatable(point) == getmetatable(direct))
+        assert(legacy.get(point) and legacy.get(point) == legacy.get(direct))
     end
     package.loaded.sample = saved
 end
@@ -281,7 +282,7 @@ function M.namespaceMarkersRetainTheirTableIdentity(): nil
     for _, name in ipairs({"nupp.tools", "nupp.compiler"}) do
         local marker = require(name)
         assert(type(marker) == "table" and next(marker) == nil, name)
-        assert(rawequal(marker, require(name)), name)
+        assert(legacy.rawequal(marker, require(name)), name)
     end
 end
 
@@ -291,7 +292,7 @@ function M.annotationProseRetainsItsDynamicallyKeyedTable(): nil
     for _, name in ipairs({"gpu", "!internal"}) do
         assert(type(prose[name]) == "string", name)
     end
-    assert(rawequal(prose, loader("nupp.tools.doc.annotationprose")))
+    assert(legacy.rawequal(prose, loader("nupp.tools.doc.annotationprose")))
 end
 
 return M

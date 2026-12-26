@@ -269,6 +269,7 @@ materializeirtest             | keep        | -                     | comptime a
 materializeobservetest        | keep        | -                     | comptime and derive: collections keep their own source context; public records omit cache payloads
 mathnamespacetest             | keep        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
 memberstest                   | keep        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
+methodprotocoltest            | keep        | -                     | the checker and runtime: equality, hashing, order, indexing, iteration, literals and cleanup by method, on a map and an array built only from the protocol
 methodtest                    | keep        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | stencil-tier          | keeps the current core's module chunks across processes, which stencil-tier deletes
 moduleexportstest             | keep        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
@@ -302,6 +303,7 @@ normalizetest                 | keep        | -                     | the type s
 nosuspendlooptest             | keep        | -                     | the checker: numeric header and body; generic iterator step
 nosuspendtest                 | keep        | -                     | the checker: refuses a call that suspends; direct suspend is refused in a nonsuspending region
 nuppsuitetest                 | keep        | -                     | A real Nupp suite keeps the runner's Nupp discovery, compilation, and runtime-loading paths covered by the normal test run
+operatormethodstest           | keep        | -                     | the checker and runtime: each operator calls its method, typed and through `any`
 operatortest                  | keep        | -                     | the type system: bare literal bit operations use lua integers; integral remainder and floor quotient stay integral
 orexittest                    | keep        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
 overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
@@ -520,6 +522,7 @@ vmopcodetabletest             | retire-with | stencil-tier          | checks the
 vmqualifiedcleanuptest        | keep        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
 vmspanaccesstest              | retire-with | stencil-tier          | checks span access in the current core's graphs, which stencil-tier deletes
 warntest                      | keep        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
+weakmetatabletest             | keep        | -                     | the standard library: a weak table drops entries nothing else holds and keeps the rest
 windowtest                    | keep        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames
 workerreporttest              | keep        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr
 workersupporttest             | keep        | -                     | the standard library: concatenation keeps nil positions and avoids copying uncaptured arguments; callable addresses prefer descriptors then deterministic loaded aliases

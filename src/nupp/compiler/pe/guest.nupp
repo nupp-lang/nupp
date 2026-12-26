@@ -24,6 +24,7 @@ local namedarguments = require("nupp.compiler.vm.namedarguments")
 local taggedcalls = require("nupp.compiler.vm.taggedcalls")
 local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local taggedprofile = require("nupp.compiler.vm.taggedprofile")
+local metatable = require("nupp.internal.metatable")
 
 -- The checked-source graph version the evaluator emits.
 export const VERSION = 8
@@ -302,7 +303,7 @@ export function context(ev: any, p: any, owner: any, operand: any): any
         return refuse("call continuation outside a function that acquires cleanups")
     end
 
-    return setmetatable(ctx, {
+    return metatable.set(ctx, {
         __index = function(_: any, key: any): any
             if key == "block" then
                 local at = builder.block(b)

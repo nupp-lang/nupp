@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local test = require("assert")
@@ -176,10 +177,10 @@ function M.environmentAndRuntimeArtifactChangesInvalidateResults(): nil
                 messages[#messages + 1] = message
             end
         }
-        local active = rawget(_G, "__NUPP_TEST_AUDIT_ACTIVE")
-        rawset(_G, "__NUPP_TEST_AUDIT_ACTIVE", true)
+        local active = legacy.rawget(_G, "__NUPP_TEST_AUDIT_ACTIVE")
+        legacy.rawset(_G, "__NUPP_TEST_AUDIT_ACTIVE", true)
         os.getenv("CODEX_TOOL_CALL_ID")
-        rawset(_G, "__NUPP_TEST_AUDIT_ACTIVE", active)
+        legacy.rawset(_G, "__NUPP_TEST_AUDIT_ACTIVE", active)
         restore()
         io.stderr = stderr
         assert(table.concat(messages):find("audit: environment lookup CODEX_TOOL_CALL_ID", 1, true))

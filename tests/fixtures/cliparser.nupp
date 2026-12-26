@@ -158,8 +158,8 @@ end
 local record Names is cliModule.Completer
     function complete(self, request: cliModule.CompletionRequest): {cliModule.CompletionCandidate}
         assert(request.field == "name" and request.commandpath[1] == "hello")
-        assert(rawget(request as any, "wordIndex") == nil)
-        assert(rawget(request as any, "commandPath") == nil)
+        assert((request as any)["wordIndex"] == nil)
+        assert((request as any)["commandPath"] == nil)
         assert(request.cwd == "." and request.environment.mode == "test")
 
         return {cliModule.CompletionCandidate(value = request.prefix .. "Ada")}
@@ -203,8 +203,8 @@ local app = cliModule.application(Greet, {name = "greeter", version = "1.0.0"})
 local invocation, invocationProblem = app:resolve({"hi", "Ada"})
 assert(invocation ~= nil, invocationProblem and invocationProblem.message)
 assert(invocation.commandtype == Hello and invocation.options.name == "Ada")
-assert(rawget(invocation as any, "commandType") == nil)
-assert(rawget(invocation as any, "commandPath") == nil)
+assert((invocation as any)["commandType"] == nil)
+assert((invocation as any)["commandPath"] == nil)
 assert((app as any).commandHelp == nil)
 assert(type(app.commandhelp) == "function")
 local help = assert(app:commandhelp({"hello"}))

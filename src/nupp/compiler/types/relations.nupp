@@ -16,9 +16,10 @@ local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local equalities = require("nupp.compiler.types.equalities")
+local metatable = require("nupp.internal.metatable")
 local flatTypes = require("nupp.compiler.types.flat")
 
-local rigidBinders: {[T.Type]: boolean} = setmetatable({}, {__mode = "k"}) as {[T.Type]: boolean}
+local rigidBinders: {[T.Type]: boolean} = metatable.weak("k") as {[T.Type]: boolean}
 
 --- A type, as nupp.compiler.types builds them.
 local type Type = T.Type
@@ -262,7 +263,7 @@ local isAssignable: function(a: Type, b: Type): (boolean, string?)
 -- The subtype pairs a comparison already has under way, so a recursive type does not
 -- unroll forever. Weakly keyed like the answer cache beside it, and emptied by the
 -- comparison that filled it rather than by a generation.
-local assuming: {[any]: {[any]: integer}} = setmetatable({}, {__mode = "k"}) as {[any]: {[any]: integer}}
+local assuming: {[any]: {[any]: integer}} = metatable.weak("k") as {[any]: {[any]: integer}}
 local assumptionDepth: integer = 0
 -- Deeper than any comparison nests: the comparison under way leaned on no pair.
 local UNASSUMED: integer = 1073741824
@@ -449,7 +450,7 @@ end
 
 --- The intersection whose composed surface a shape is, so the surface's members
 --- can still recognise their own receivers.
-local surfaceOwner: {[Type]: Type} = setmetatable({}, {__mode = "k"}) as {[Type]: Type}
+local surfaceOwner: {[Type]: Type} = metatable.weak("k") as {[Type]: Type}
 
 --- Whether a callable member's first parameter is its receiver: labeled `self`, or
 --- typed as the declaration that owns the member (which is what a bare `self` in a
@@ -618,10 +619,35 @@ export function memberIsA(have: Type, want: Type, haveOwner: Type?, wantOwner: T
     return (isAssignable(have, want))
 end
 
+--- The prelude's module, whose `Eq`, `Hash` and `Ord` values satisfy without
+--- methods.
+const PRELUDE = "nupp.globals"
+
+--- What the method protocol answers for without a method: every primitive has
+--- equality, a hash and an order, and a record or struct that defines no `__eq`
+--- has the first two.
+local function satisfiesUnaided(a: any, b: any): boolean
+    local wanted = (b.origin or b) as T.Nominal
+    local name = wanted.name
+    if wanted.moduleName ~= PRELUDE or (name ~= "Eq" and name ~= "Hash" and name ~= "Ord") then
+        return false
+    end
+    if a == T.string or a == T.boolean or a == T.number or WIDENS[a.tag] ~= nil or CDATA_NUM[a.tag] or BOXED[a.tag] then
+        return true
+    end
+
+    return name ~= "Ord"
+        and a.tag == "nominal"
+        and (a.declKind == "record" or a.declKind == "struct")
+        and (a.byname == nil or a.byname.__eq == nil)
+end
+
 local function metamethodsFit(source: Type, target: T.Nominal): (boolean, string?)
     local methods = target.metamethods or {}
     for name, want in pairs(methods) do
-        local have = source.tag == "nominal" and source.metamethods and source.metamethods[name] or nil
+        local have = source.tag == "nominal"
+            and (source.metamethods and source.metamethods[name] or source.byname and source.byname[name])
+            or nil
         local matches = false
         if have then
             if methods.__contains then
@@ -820,6 +846,19 @@ local function mayOmit(a: PropertyType, owner: Type, fresh: boolean, want: Type)
     return a.indexReadValue ~= nil and optionalIsA(T.string, a.indexReadKey) and optionalIsA(a.indexReadValue, want)
 end
 
+--- Whether a member answers an interface's own with the interface's `self` read as
+--- the type that satisfies it, as `is` reads it in a declaration. `self` past the
+--- receiver, as in `Eq`'s `other: self`, names that type.
+local function memberFitsSelf(have: Type, want: Type, source: PropertyType, owner: Type?, target: Type): boolean
+    if target.tag ~= "nominal" or (target as T.Nominal).selfType == nil then
+        return false
+    end
+    local generic = require("nupp.compiler.types.generics")
+    local specialized = generic.specializeSelf(target, want, source)
+
+    return specialized ~= want and memberIsA(have, specialized, owner, target)
+end
+
 --- Read capabilities compare covariantly; write capabilities compare contravariantly.
 --- Requiring both therefore makes an ordinary property invariant. An absent member
 --- satisfies an optional one only where `mayOmit` says the source vouches for it.
@@ -839,12 +878,15 @@ local function propertiesFit(a: PropertyType, b: PropertyType): boolean, string?
                     "%s is not a %s (no readable member %q; only a fresh table, a record or a struct may omit an optional member)"
                 ):format(T.tostring(a), T.tostring(b), name)
             end
-        elseif not memberIsA(have, want, aOwner, bOwner) then
+        elseif not memberIsA(have, want, aOwner, bOwner) and not memberFitsSelf(have, want, a, aOwner, bOwner) then
             return false, ("%s is not a %s (read member %q does not match)"):format(T.tostring(a), T.tostring(b), name)
         end
     end
     for name, want in pairs(b.writeByname or {}) do
-        if not fresh then
+        -- A protocol method is set by its declaration and never assigned, so it is
+        -- compared only as it is read: an `int32` answer fits `Ord`'s `integer`.
+        local declared = name:sub(1, 2) == "__" and want.tag == "func" and aReads[name] ~= nil
+        if not fresh and not declared then
             local have = aWrites[name]
             if not have then
                 return false, ("%s is not a %s (no writable member %q)"):format(T.tostring(a), T.tostring(b), name)
@@ -1412,6 +1454,15 @@ local function check(a: Type, b: Type): boolean, string?
         return true
     end
 
+    -- A generic declaration's own `self` is the bare declaration, and is the
+    -- application to its own binders that its body writes out.
+    if atag == "nominal" and btag == "nominal" and (a.origin == b or b.origin == a) then
+        local generic = require("nupp.compiler.types.generics")
+        if a.origin == b and generic.ownInstance(b) == a or b.origin == a and generic.ownInstance(a) == b then
+            return true
+        end
+    end
+
     -- Two applications of the same generic declaration. Const arguments must agree
     -- exactly. An application that carries members compares them property by
     -- property, so Box<integer> fits Box<number> only as far as a writable `value`
@@ -1578,6 +1629,9 @@ local function check(a: Type, b: Type): boolean, string?
     -- member function's receiver is not compared, since each implementation names
     -- itself there.
     if btag == "nominal" and b.declKind == "interface" and b.byname then
+        if satisfiesUnaided(a, b) then
+            return true
+        end
         -- Compiler-owned SIMD families are invariant in every type and const
         -- argument. Their public interfaces intentionally carry no runtime
         -- witness, so structural conformance must not erase species identity.

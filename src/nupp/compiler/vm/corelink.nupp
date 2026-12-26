@@ -14,6 +14,7 @@ module nupp.compiler.vm.corelink
 -- that module names are unique and the entry initializes last; that what a
 -- piece read of another module's initializer result holds; and the program's
 -- resource bounds, instance budget and frame depth (`executable.bound`).
+local metatable = require("nupp.internal.metatable")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local schema = require("nupp.compiler.vm.coregraphschema")
@@ -254,7 +255,7 @@ local function place(
     return placed
 end
 
-local profiles: {[any]: {[string]: integer}} = setmetatable({}, {__mode = "k"})
+local profiles: {[any]: {[string]: integer}} = metatable.weak("k")
 
 --- The profile's definition labels belong to the linker session.
 export function profileOwners(linked: any): {[string]: integer}?

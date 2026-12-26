@@ -5,6 +5,7 @@ local uriTypes = require("io.internal.uritypes")
 local provider = require("nupp.io.uri.provider")
 
 local bounded = require("io.internal.boundedcache")
+local metatable = require("nupp.internal.metatable")
 
 export type URI = uriTypes.URI
 export const URI = uriTypes.URI
@@ -111,7 +112,7 @@ export function newuri(value: string | URI.Components): (URI?, string?)
     end
 
     return adopt(
-        setmetatable(
+        metatable.set(
             {
                 _text = parts.text,
                 _scheme = parts.scheme,

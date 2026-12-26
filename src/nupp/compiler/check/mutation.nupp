@@ -24,6 +24,7 @@ is the binding itself, which only a captured name can be rebound by.
 module nupp.compiler.check.mutation
 
 local cst = require("nupp.compiler.syntax.cst")
+local metatable = require("nupp.internal.metatable")
 local S = require("nupp.compiler.check.syntaxreads")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
@@ -280,7 +281,7 @@ export const INDEXED_FROM = 32
 
 --- The index of each set already asked about, by the set and then by the
 --- path it was joined onto. Only sets a finished scan holds are asked about.
-local indexes: {[any]: {[string]: WriteIndex}} = setmetatable({}, {__mode = "k"}) as {[any]: {[string]: WriteIndex}}
+local indexes: {[any]: {[string]: WriteIndex}} = metatable.weak("k") as {[any]: {[string]: WriteIndex}}
 
 local function noteAbove(above: {[string]: boolean}, path: string): nil
     local position = path:find(".", 2, true)

@@ -102,6 +102,7 @@ module nupp.compiler.project.preludecache
 local hash = require("nupp.compiler.hash")
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local types = require("nupp.compiler.types")
+local metatables = require("nupp.internal.metatable")
 
 --- The roots `nupp.compiler.project.env` restores, in the order they are written.
 local ROOT_NAMES = {
@@ -483,7 +484,7 @@ export function encode(roots: any, origin: Origin?): any?
                 identify(value)
             end
         end
-        local meta = getmetatable(owner)
+        local meta = metatables.get(owner)
         if meta ~= nil then
             if type(meta) ~= "table" then
                 return nil
@@ -819,7 +820,7 @@ export function decode(image: any, origin: Origin?): any?
             return nil
         end
         if owner ~= nil then
-            setmetatable(owner, metatable)
+            metatables.set(owner, metatable)
         end
     end
     for id, extern in pairs(image.metaExterns) do
@@ -829,7 +830,7 @@ export function decode(image: any, origin: Origin?): any?
             return nil
         end
         if owner ~= nil then
-            setmetatable(owner, metatable)
+            metatables.set(owner, metatable)
         end
     end
 
