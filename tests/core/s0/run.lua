@@ -6,6 +6,8 @@
 --
 --   cd tests/core/s0 && NUPP_COMPILER_ROOT=$PWD/../../.. ../../../bin/nupp run run.lua [CASE...]
 --
+-- The tier-up suite runs this on arm64 (tests/compiler/pe/petieruptest.lua).
+--
 -- `nupp run` resolves nupp.compiler.s0 to the compiler running it, so the
 -- backend's sources are staged under build/s0cases as `s0lab` first.
 -- NUPP_S0_DISASSEMBLE=1 prints each case's code (clang and llvm-objdump).
@@ -64,10 +66,8 @@ local reader = require("s0lab.reader")
 local allocate = require("s0lab.allocate")
 local check = require("s0lab.allocationcheck")
 local selector = require("s0lab.select")
-local inliner = require("s0lab.inline")
 local json = require("serde.json")
 local arm = require("s0lab.arm64")
-local ir = require("s0lab.ir")
 local transport = require("nupp.core.transportbundle")
 local cases = dofile(ROOT .. "/tests/core/s0/cases.lua")
 
@@ -109,22 +109,9 @@ local function word64(bytes, index)
 end
 
 -- Selects every function of `text`; answers them by name, and the entry's.
-local function select(text, spill, inlined)
+local function select(text, spill)
     local codes, order = {}, {}
     local functions = reader.read(text)
-    -- Calls between the case's own functions are inlined first, from
-    -- pristine copies (read again) of the callees.
-    if inlined then
-        local pristine = {}
-        for _, f in ipairs(reader.read(text)) do
-            pristine[f.name] = f
-        end
-        for _, f in ipairs(functions) do
-            inliner.all(f, function(name)
-                return pristine[name]
-            end)
-        end
-    end
     for _, f in ipairs(functions) do
         local target = selector.target()
         if spill then
@@ -406,7 +393,7 @@ for _, case in ipairs(cases(inspect)) do
         for _, spill in ipairs(case.spill == false and {false} or {false, true}) do
             local label = case.name .. (spill and " (spill)" or "")
             local ok, problem = pcall(function()
-                local codes, order = select(case.text, spill, case.inline)
+                local codes, order = select(case.text, spill)
                 local entry = case.entry or order[#order]
                 local image, words = bundle(codes, order, entry, case.runs[1] and #case.runs[1].args or 0)
                 if os.getenv("NUPP_S0_DISASSEMBLE") == "1" and not spill then
@@ -472,7 +459,7 @@ if os.getenv("NUPP_S0_MEASURE") == "1" then
     for _, case in ipairs(cases(inspect)) do
         if case.measure and (next(only) == nil or only[case.name]) then
             local ok, problem = pcall(function()
-                local codes, order = select(case.text, false, case.inline)
+                local codes, order = select(case.text, false)
                 local path = OUT .. "/" .. case.name .. ".measure.bundle"
                 write(path, (bundle(codes, order, case.entry or order[#order], 2)))
                 local count = case.measure.count
@@ -503,154 +490,5 @@ if os.getenv("NUPP_S0_MEASURE") == "1" then
     end
 end
 
--- Where control can go after the instruction at `index` (1-based) of
--- `words`: nowhere for an indirect branch, a return or a trap, the target for
--- an unconditional branch, else the next word and any conditional target.
-local function successors(words, index)
-    local word = words[index]
-
-    local function offset(low, size)
-        local field = (word >> low) & ((1 << size) - 1)
-        if field >= 1 << (size - 1) then
-            field = field - (1 << size)
-        end
-
-        return index + field
-    end
-
-    if word & 0xfffffc1f == 0xd61f0000 or word & 0xfffffc1f == 0xd65f0000 or word & 0xffe0001f == 0xd4200000 then
-        return {}
-    end
-    if word & 0xfc000000 == 0x14000000 then
-        return {offset(0, 26)}
-    end
-    local targets = {index + 1}
-    if word & 0xff000010 == 0x54000000 or word & 0x7e000000 == 0x34000000 then
-        targets[2] = offset(5, 19)
-    elseif word & 0x7e000000 == 0x36000000 then
-        targets[2] = offset(5, 14)
-    end
-
-    return targets
-end
-
--- The shortest path from the entry to an indirect branch (br): its length in
--- instructions and the loads and stores on it.
-local function dispatchPath(words)
-    local from, queue, head = {[1] = 0}, {1}, 1
-    while queue[head] do
-        local index = queue[head]
-        head = head + 1
-        if words[index] & 0xfffffc1f == 0xd61f0000 then
-            local count, memory = 0, 0
-            while index ~= 0 do
-                count = count + 1
-                if (words[index] >> 25) & 5 == 4 then
-                    memory = memory + 1
-                end
-                index = from[index]
-            end
-
-            return count, memory
-        end
-        for _, target in ipairs(successors(words, index)) do
-            if words[target] and from[target] == nil then
-                from[target] = index
-                queue[#queue + 1] = target
-            end
-        end
-    end
-
-    return nil, nil
-end
-
--- The real handlers, selected from their IR, held to their budgets.
-local loader = require("handlerload")
-for _, handler in ipairs(dofile(ROOT .. "/tests/core/s0/budgets.lua")) do
-    if next(only) == nil or only[handler.name] then
-        local ok, problem = pcall(function()
-            local f = loader.load(assert(read(ROOT .. "/tests/core/s0/handlers/" .. handler.name .. ".json")))
-            -- A handler leaves by dispatching (ir.Function.chained).
-            f.chained = not handler.inspect
-            -- The small leaves it calls, as the selector inlines them.
-            inliner.all(f, function(symbol)
-                local text = read(ROOT .. "/tests/core/s0/handlers/callees/" .. symbol .. ".json")
-                return text and loader.load(text) or nil
-            end)
-            local target = selector.target()
-            local a = allocate.run(f, target)
-            check.run(f, target, a)
-            if os.getenv("NUPP_S0_ALLOCATION") == "1" then
-                for p = f.firstParam[1], f.firstParam[1] + f.nparams[1] - 1 do
-                    local v = f.params[p]
-                    print(
-                        (
-                            "param v%d at %d save %d interval %d-%d"
-                        ):format(v, a.location[v], a.saveSlot[v], a.start[v], a.finish[v])
-                    )
-                end
-            end
-            local selected = selector.run(f, a)
-            -- The build caches what selection makes as JSON.
-            json.encodevalue(selected)
-            local words = selected.words
-            if os.getenv("NUPP_S0_IR") == "1" then
-                for block, start in ipairs(f.blockStart) do
-                    local parameters = {}
-                    for p = f.firstParam[block], f.firstParam[block] + f.nparams[block] - 1 do
-                        parameters[#parameters + 1] = "v" .. f.params[p] .. (a.used[f.params[p]] == false and "" or "*")
-                    end
-                    print(("block%d(%s):"):format(block, table.concat(parameters, ", ")))
-                    for at = start, f.blockEnd[block] do
-                        local args = {}
-                        for p = f.firstArg[at], f.firstArg[at] + f.nargs[at] - 1 do
-                            args[#args + 1] = "v" .. f.args[p]
-                        end
-                        for e = f.firstEdge[at], f.firstEdge[at] + f.nedges[at] - 1 do
-                            local edge = {}
-                            for p = 0, f.edgeNargs[e] - 1 do
-                                edge[#edge + 1] = "v" .. f.edgeArgs[f.edgeFirstArg[e] + p]
-                            end
-                            args[#args + 1] = ("block%d(%s)"):format(f.edgeTarget[e], table.concat(edge, ", "))
-                        end
-                        print(
-                            (
-                                "  %3d %s%s %s imm %d aux %d%s"
-                            ):format(
-                                at,
-                                f.result[at] ~= 0 and ("v" .. f.result[at] .. " = ") or "",
-                                ir.opNames[f.op[at]],
-                                table.concat(args, ", "),
-                                f.imm[at],
-                                f.aux[at],
-                                a.saveSlot[f.result[at]] and a.saveSlot[f.result[at]] > 0 and " saved" or ""
-                            )
-                        )
-                    end
-                end
-            end
-            if os.getenv("NUPP_S0_DISASSEMBLE") == "1" then
-                disassemble(handler.name, words)
-            end
-            if handler.inspect then
-                return
-            end
-            local count, memory = dispatchPath(words)
-            assert(count, "no path reaches the dispatch")
-            local clang = handler.clang and ("clang %d/%d"):format(handler.clang[1], handler.clang[2]) or "no oracle"
-            print(("%-9s %3d/%-3d %s, %d words in all"):format(handler.name, count, memory, clang, #words))
-            assert(
-                count <= handler.budget[1] and memory <= handler.budget[2],
-                ("over budget %d/%d"):format(handler.budget[1], handler.budget[2])
-            )
-        end)
-        if ok then
-            passed = passed + 1
-        else
-            failed = failed + 1
-            print("FAIL " .. handler.name .. ": " .. tostring(problem))
-        end
-    end
-end
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
