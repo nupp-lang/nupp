@@ -435,14 +435,14 @@ The checker learns the new rules first. `src/` may use them only once a
 seed that understands them is published and pinned, so the library port
 follows a seed release, and `pcall` is deleted after the port. These are
 language features, which
-[rewrite-core](../planning/rewrite-core.md#gates) holds until its
-throughput gate passes, so the first task waits on that gate.
+[rewrite-core](../planning/rewrite-core.md#correct-first) holds until the
+conformance suite passes on the new interpreter, so the first task waits on
+[core-interpreter](../compiler/core-interpreter.md#tasks).
 
 <!-- task-graph -->
 ```mermaid
 graph TD
   subgraph phase_errors_checker["errors-checker Teach the checker typed errors"]
-    errors_gate["errors-gate Wait for the throughput gate"]
     errors_interface["errors-interface Declare Error and its defaults (R1, R2)"]
     errors_correlated["errors-correlated Correlate a trailing error result (R3, R4)"]
     errors_dropped["errors-dropped Refuse a dropped error (R5)"]
@@ -468,7 +468,7 @@ graph TD
   subgraph phase_errors_retire["errors-retire Delete pcall and xpcall"]
     errors_protected_removed["errors-protected-removed Delete the protected call functions (R9)"]
   end
-  errors_gate --> errors_interface
+  spec_core_interpreter[["spec core-interpreter"]]
   errors_interface --> errors_correlated
   errors_correlated --> errors_dropped
   errors_dropped --> errors_assert
@@ -484,17 +484,15 @@ graph TD
   errors_port_protected --> errors_escalation_lint
   errors_escalation_lint --> errors_raises_text
   errors_raises_text --> errors_protected_removed
+  spec_core_interpreter --> errors_interface
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `errors-checker` Teach the checker typed errors (**PHASE**)
-  - [ ] `errors-gate` Wait for the throughput gate (**MANUAL**)
-    - `core-throughput-measured` is ticked in
-      `specs/todo/planning/rewrite-core.md` on `main`, or that spec is
-      under `specs/done/`.
   - [ ] `errors-interface` Declare `Error` and its defaults (R1, R2)
+    - Depends on spec: `core-interpreter`
     - Door: one-way: `Error`, `types.nameof` and the default method names become public names every error record inherits.
     - `Error` is a root name, and `record E is Error end` satisfies it,
       prints its name through `tostring`, and walks `chain` and `find`

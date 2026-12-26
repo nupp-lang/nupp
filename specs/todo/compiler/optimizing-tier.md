@@ -9,9 +9,9 @@ each instruction's handler, over the function's typed bytecode. It speculates
 only through `assume`, recovers at every failed guard into tier 1 or the
 interpreter, and runs the optimizations the throughput gates need. Release
 builds run the same tier with facts from types alone, or from recorded
-profiles, and store its code in the image. This spec builds that tier, passes
-the throughput checkpoint with it, and deletes the core-form route and
-generated C once it matches their speed. It is phase 5 of the
+profiles, and store its code in the image. This spec builds that tier and
+deletes the core-form route and generated C once the conformance suite and
+fixpoint pass without them. It is phase 5 of the
 [core rewrite](../planning/rewrite-core.md#phases), beside the
 [arm64 owned backend](owned-backend-arm64.md#design), and it builds what
 [handlers and staging](../../design/planning/rewrite-core/handlers-and-staging.md#tier-2)
@@ -64,10 +64,10 @@ typed bytecode, profiles
   pattern is specialized ahead of time, as
   [text matching](../standard-library/nupp-text-patterns.md#tasks)'
   `text-regex-specialized` asks.
-- R8. The throughput checkpoint passes on both machines before partial escape
-  analysis, vectorization and ahead-of-time code land, and the tier matches
-  today's route on Are We Fast Yet and the Benchmarks Game subset before that
-  route is deleted.
+- R8. The old route is deleted once the conformance suite and fixpoint pass
+  without it. The tier's speed is measured and improved by
+  [performance tuning](../performance/performance-tuning.md#design), and no task
+  here waits on a number.
 - R9. Compiled code is visible to `perf` through its map and jitdump
   interfaces on Linux, and a tier 2 frame being debugged deoptimizes to tier 1
   first.
@@ -322,42 +322,16 @@ tables. Neither is written by default.
 spec. Once tier 2's graph and the `Backend` record exist, `opt-retarget-specs`
 rewrites their tasks against that graph and its selection files, and
 re-scopes register allocation as the release allocator on both architectures.
-This spec carries only what its own gates need: loop vectorization of the
+This spec carries only loop vectorization of the
 shapes that already exist, superword vectorization, and linear scan.
 
 ### Measurement
 
-`bench/gates/run --gate throughput-checkpoint` runs with tier 2 enabled once
-tier-up lands, on both machines, and the phase PR records both reports.
-`opt-route-speed` compares `throughput` and `native-throughput` reports with
-the baseline that [`core-baselines`](../planning/rewrite-core.md#tasks)
-recorded for today's route. The throughput and native throughput gates
-themselves belong to the core rewrite's `core-throughput-measured`. Compile
-latency per function and per machine instruction, split by pass, is reported
-beside each run.
-
-### Agent optimization loop
-
-Once tier 2 runs, agents tune it in a loop. An agent profiles the gate
-fixtures, changes one pass, selection rule or runtime routine, and runs
-`bench/optimize/judge BASE`, which prints keep or reject with the reason. It
-keeps a change only when all of these hold:
-
-- the graph differential, `opt-pass-check` and the conformance suite pass, and
-  the checker refuses no function it accepted on BASE;
-- the change edits none of the tests, checkers, fixtures or `judge` itself;
-- the target benchmark runs fewer instructions, its time is no worse, and
-  neither gets worse on any other fixture or in tier 2's compile time, beyond
-  the noise of BASE measured against itself.
-
-Instruction counts pick out small changes that time cannot, and time stops a
-change that runs fewer but slower instructions. Where the machine has no
-instruction counter, time decides alone. Each kept change is one commit with
-its numbers, and a run lands as one PR.
-
-[Doppio](https://leanprover.github.io/doppio/) worked this way: its agents
-kept a change only when its proof checked and it ran fewer instructions, which
-cut the count by 43.9% in 40 hours.
+[Performance tuning](../performance/performance-tuning.md#tasks) measures this
+tier once it lands: the throughput gates, the old route's recorded baseline,
+the backends against `clang -O2`, and compile latency per function and per
+machine instruction, split by pass. Its agents then improve the tier one
+measured change at a time.
 
 ### Deleted
 
@@ -431,20 +405,14 @@ graph TD
     opt_licm["opt-licm Hoist loop-invariant code (R4)"]
     opt_rce["opt-rce Eliminate the range checks refinements leave and check each removal (R4, R12)"]
   end
-  subgraph phase_opt_checkpoint["opt-checkpoint Pass the throughput checkpoint"]
+  subgraph phase_opt_checkpoint["opt-checkpoint Decide where checking runs"]
     opt_check_cost["opt-check-cost Hold checking to 10% of compile time (R12)"]
-    opt_agent_loop["opt-agent-loop Tune tier 2 in a gated agent loop"]
-    opt_checkpoint_measured["opt-checkpoint-measured Measure tier 2 against HotSpot limited to C1 (R8)"]
   end
   subgraph phase_opt_escape_and_vectors["opt-escape-and-vectors Remove allocations and vectorize"]
     opt_escape["opt-escape Analyze escape partially and replace scalars (R4)"]
     opt_slp["opt-slp Vectorize straight-line code by superwords (R4)"]
     opt_loop_vectorize["opt-loop-vectorize Run the loop vectorizer on tier 2 graphs (R4)"]
     opt_retarget_specs["opt-retarget-specs Rewrite the vectorization and register allocation specs against tier 2's graph"]
-  end
-  subgraph phase_opt_measured["opt-measured Measure what the passes and the backends do"]
-    opt_graph_optimizations["opt-graph-optimizations Measure frame write-back, typed calls and grouped exits"]
-    opt_backend_quality["opt-backend-quality Measure tier 2 code against clang -O2 on the same graph"]
   end
   subgraph phase_opt_aot["opt-aot Build ahead of time"]
     opt_native_section["opt-native-section Store release code in the image's native code section (R6)"]
@@ -456,7 +424,6 @@ graph TD
     opt_regex_constant["opt-regex-constant Specialize a regex with a constant pattern (R7)"]
   end
   subgraph phase_opt_deletions["opt-deletions Delete the core-form route and generated C"]
-    opt_route_speed["opt-route-speed Match today's route before deleting it (R8)"]
     opt_runtime_owned["opt-runtime-owned Build the runtime with the owned backends alone (R10)"]
     opt_delete_route["opt-delete-route Delete the core-form route (R10)"]
     opt_delete_cemit["opt-delete-cemit Delete generated C (R10)"]
@@ -486,28 +453,19 @@ graph TD
   opt_gvn --> opt_check_cost
   opt_licm --> opt_check_cost
   opt_rce --> opt_check_cost
-  opt_check_cost --> opt_agent_loop
-  opt_agent_loop --> opt_checkpoint_measured
-  opt_checkpoint_measured --> opt_escape
-  opt_checkpoint_measured --> opt_slp
-  opt_checkpoint_measured --> opt_loop_vectorize
-  opt_checkpoint_measured --> opt_retarget_specs
-  opt_escape --> opt_graph_optimizations
-  opt_slp --> opt_graph_optimizations
-  opt_loop_vectorize --> opt_graph_optimizations
-  opt_retarget_specs --> opt_graph_optimizations
-  opt_escape --> opt_backend_quality
-  opt_slp --> opt_backend_quality
-  opt_loop_vectorize --> opt_backend_quality
-  opt_retarget_specs --> opt_backend_quality
-  opt_graph_optimizations --> opt_native_section
-  opt_backend_quality --> opt_native_section
+  opt_check_cost --> opt_escape
+  opt_check_cost --> opt_slp
+  opt_check_cost --> opt_loop_vectorize
+  opt_check_cost --> opt_retarget_specs
+  opt_escape --> opt_native_section
+  opt_slp --> opt_native_section
+  opt_loop_vectorize --> opt_native_section
+  opt_retarget_specs --> opt_native_section
   opt_native_section --> opt_profile_guided
   opt_profile_guided --> opt_jit_free
   opt_jit_free --> opt_static_parameters
   opt_static_parameters --> opt_regex_constant
-  opt_regex_constant --> opt_route_speed
-  opt_route_speed --> opt_runtime_owned
+  opt_regex_constant --> opt_runtime_owned
   opt_runtime_owned --> opt_delete_route
   opt_delete_route --> opt_delete_cemit
   spec_owned_backend_arm64 --> opt_guards
@@ -573,14 +531,9 @@ graph TD
   - [ ] `opt-rce` Eliminate the range checks refinements leave and check each removal (R4, R12)
     - A counted loop over a `Span<T>` indexed by its induction variable has no bounds check in its graph, and an index that leaves the span still panics at the same iteration, each in an in-process test.
     - Every access without a bounds check cites its fact, and the checker re-derives each one from the final graph of every conformance function and random graph. In-process tests move an access above its compare, widen its index and swap its span, and the checker refuses each.
-- [ ] `opt-checkpoint` Pass the throughput checkpoint (**PHASE**)
+- [ ] `opt-checkpoint` Decide where checking runs (**PHASE**)
   - [ ] `opt-check-cost` Hold checking to 10% of compile time (R12)
     - Checking is a pass of its own in the compile latency report. Over the Are We Fast Yet functions it takes at most 10% of tier 2's compile time on both machines, or code compiled at run time skips it by default and the PR body says so with the numbers. No function in the fixtures is refused.
-  - [ ] `opt-agent-loop` Tune tier 2 in a gated agent loop
-    - `bench/optimize/judge BASE` applies the rules in [Agent optimization loop](#agent-optimization-loop). It rejects a planted wrong removed check, a change that runs fewer instructions in more time, a slower compile and an edit to a test, each shown once in the PR body.
-    - One run of at most 8 hours, on a machine and at a time no gate is running, records every change tried under `docs/evidence/agent-loop/` with its counts, times and verdict, and lands the kept ones.
-  - [ ] `opt-checkpoint-measured` Measure tier 2 against HotSpot limited to C1 (R8)
-    - `bench/gates/run --gate throughput-checkpoint` with tier 2 enabled reports a geometric mean at or below 1.0 on the M5 Pro and the x86-64 Linux host, and the phase PR records both reports with compile latency per machine instruction.
 - [ ] `opt-escape-and-vectors` Remove allocations and vectorize (**PHASE**) (**PARALLEL**)
   - [ ] `opt-escape` Analyze escape partially and replace scalars (R4)
     - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that collects at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
@@ -588,14 +541,9 @@ graph TD
   - [ ] `opt-slp` Vectorize straight-line code by superwords (R4)
     - Isomorphic independent operations on adjacent memory become the graph's vector operations where the backend selects them, and the scalar corpus and generated programs give bit-identical results with the pass on and off, with NaN and signed zero among the cases.
   - [ ] `opt-loop-vectorize` Run the loop vectorizer on tier 2 graphs (R4)
-    - `pe/vectorize.nupp`'s reduction rewrite runs on tier 2's graph from `src/nupp/core/optimize/`, and `pegraphstagetest`'s `wsum` stays no slower than the pinned `clang -O2` on the same graph on both architectures.
+    - `pe/vectorize.nupp`'s reduction rewrite runs on tier 2's graph from `src/nupp/core/optimize/`, and `pegraphstagetest`'s `wsum` gives the scalar loop's result on both architectures.
   - [ ] `opt-retarget-specs` Rewrite the vectorization and register allocation specs against tier 2's graph
-    - Vectorization's `vector-loop-shapes` and `simd-native-route` and every open phase of x64-register-allocation name tier 2's graph operations and the `Backend` record's selection files, x64-register-allocation is re-scoped as the release allocator on both architectures held to `clang -O2` on the same graph, and the graph lint passes on both specs.
-- [ ] `opt-measured` Measure what the passes and the backends do (**PHASE**) (**PARALLEL**)
-  - [ ] `opt-graph-optimizations` Measure frame write-back, typed calls and grouped exits
-    - Paired runs with each optimization on and off, in code built ahead of time and at run time, are recorded with host and settings under `docs/evidence/graph-optimizations/`, and the recovery tests pass with each one on.
-  - [ ] `opt-backend-quality` Measure tier 2 code against `clang -O2` on the same graph
-    - The hot functions of the Are We Fast Yet and Benchmarks Game fixtures, rendered through `clang-comparison` and compiled by the pinned `clang -O2`, are timed against the owned backends' code on both architectures, with compile time per function, under `docs/evidence/backend-quality/`, and each function slower than clang's is recorded as a defect with its cause.
+    - Vectorization's `vector-loop-shapes` and `simd-native-route` and every open phase of x64-register-allocation name tier 2's graph operations and the `Backend` record's selection files, x64-register-allocation is re-scoped as the release allocator on both architectures, compared with `clang -O2` on the same graph, and the graph lint passes on both specs.
 - [ ] `opt-aot` Build ahead of time (**PHASE**)
   - [ ] `opt-native-section` Store release code in the image's native code section (R6)
     - Door: one-way: images persist the section's layout, and the runtime keeps decoding it until the pin moves past it.
@@ -613,8 +561,6 @@ graph TD
   - [ ] `opt-regex-constant` Specialize a regex with a constant pattern (R7)
     - A search on a `regex` built from a constant pattern compiles ahead of time to code whose graph reads no instruction of the pattern's program, and gives the unspecialized search's matches, captures, errors and offsets over the corpus under `tests/stdlib/regex/`.
 - [ ] `opt-deletions` Delete the core-form route and generated C (**PHASE**)
-  - [ ] `opt-route-speed` Match today's route before deleting it (R8)
-    - `bench/gates/run --report throughput` and `--report native-throughput` on both machines show tier 2 at or below the baseline `core-baselines` recorded for today's route by geometric mean, and the phase PR records the reports.
   - [ ] `opt-runtime-owned` Build the runtime with the owned backends alone (R10)
     - With generated C absent, the runtime and every bundle build through release code on the owned backends for Linux x64, Linux arm64, macOS arm64, Windows x64 and Windows arm64, and `nupp fixpoint --runtime core` passes.
   - [ ] `opt-delete-route` Delete the core-form route (R10)
