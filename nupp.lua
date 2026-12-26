@@ -718,6 +718,7 @@ for _, tree in ipairs({
     "src/nupp/gamepad",
     "src/nupp/gpu",
     "src/nupp/host",
+    "src/nupp/internal",
     "src/nupp/io",
     "src/nupp/mem",
     "src/nupp/serde",
