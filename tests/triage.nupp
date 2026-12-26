@@ -404,6 +404,7 @@ publicclitest                 | keep        | -                     | the standa
 queryenginetest               | keep        | -                     | the query engine: unchanged inputs rerun nothing, equal results cut off, recursive groups reach one fixed point, records match across worker counts
 quaterniontest                | keep        | -                     | the standard library: The rotation half of `math`, checked against references that are not the implementation written a second time
 raisestest                    | keep        | -                     | the checker: rejects docblocks naming missing parameters; accepts the contextual self parameter in function types
+randomprogramstest            | keep        | -                     | the compiler checks: the random program check's own arithmetic and cleanup order, held to fixtures
 randomtest                    | keep        | -                     | reproduces the tecs sequence and state; reproduces the tecs integer sequence
 rangeloopchecktest            | port        | -                     | the checker: `for i in range(n)` is the numeric loop; a misused count is reported
 rangelooptest                 | port        | -                     | the compiler: `for i in range(n)` counts from zero, reads its count once and gives way to a `range` in scope
@@ -412,6 +413,11 @@ redeclaretest                 | port        | -                     | the checke
 referencetest                 | keep        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples
 reflectionnamestest           | keep        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | keep        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
+regexapitest                  | keep        | -                     | the standard library: compiling, searching, groups, replacement templates, splitting and escaping
+regexcorpustest               | port        | -                     | the standard library: the Rust regex crate's own cases, run through the public API
+regexenginetest               | port        | -                     | the standard library: every search strategy finds what the plain Pike VM finds on random patterns
+regexparsertest               | port        | -                     | the standard library: the IR the regex parser builds, its character sets and the span of each refusal
+regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables, held to their counts and hashes, and case folding
 reifiablerecordtest           | keep        | -                     | the checker: its cases
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
@@ -464,11 +470,13 @@ stdlibiotest                  | keep        | -                     | integratio
 stdlibsurfacestest            | keep        | -                     | integration: bundled standard surfaces, pure libraries, bitsets, keysets, open files, buffers and UTF-8
 stdlibtest                    | keep        | -                     | integration: owners close through own drop alone, readers take their cursor, and the string, math, select, pairs, table and require typing hold
 stencilstest                  | keep        | -                     | the first compiled tier's stencils: variants, refusals, object files, layout and the checked-in tables
+firstcalltest                 | keep        | -                     | the first compiled tier in a running program: the first call, the hot loop and the no-JIT gate
 stitchtest                    | keep        | -                     | the first compiled tier's stitcher: registers, write-backs, the position map and the holes
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
+stringhelperstest             | keep        | -                     | the standard library: the plain-text string helpers, their results and their refusals
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
@@ -508,6 +516,7 @@ tlstest                       | keep        | -                     | the standa
 toollayeringtest              | keep        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
 typedrecordstest              | keep        | -                     | the record constructions the typed interpreter builds as typed objects, and the field accesses each lowers to
+typedsectionstest             | keep        | -                     | the typed tables of a program artifact: its one type-id table, each function's typed pool and its frame layout
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
 typedtest                     | keep        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references

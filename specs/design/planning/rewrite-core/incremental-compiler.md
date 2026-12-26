@@ -165,17 +165,15 @@ slowest queries, so a slow command names the edit that invalidated it.
 
 | Budget | Target |
 | --- | --- |
-| Rebuild after a private body edit, to the first diagnostic | About 100 ms, proposed |
-| Rebuild after a private body edit, to a runnable dev binary | About 500 ms, proposed |
+| Rebuild after a private body edit, to the first diagnostic | 0.1 s |
+| Rebuild after a private body edit, to a runnable dev binary | 0.5 s |
 | Rebuild after an exported signature edit | Proportional to the declarations that read it |
-| Cold self-build | A ratio against the baseline [performance gates](../../../todo/performance/performance-gates.md) record |
-| Peak memory during a cold self-build | A ratio against the same baseline |
+| Cold self-build | 120 s |
+| Peak memory during a cold self-build | 2.5 GiB |
 
-CI holds these budgets on the self-build, and a regression fails the run. The
-rebuild targets are part of the rebuild-time gate in
-[the rewrite plan](../../../todo/planning/rewrite-core.md#gates), and
-incremental core builds this
-record.
+These are eventual [targets](../../../todo/performance/performance-gates.md#targets).
+The rebuild gate reports the distance to them, and no run or phase fails on one.
+Incremental core builds this record.
 
 ### First workload
 

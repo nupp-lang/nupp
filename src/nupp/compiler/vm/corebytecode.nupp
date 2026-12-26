@@ -293,7 +293,7 @@ export function functionOperands(): {[integer]: {
     for name, fields in pairs(recipes) do
         for _, field in ipairs(fields) do
             if field[1] == "fn" or name == "Require" and field[1] == "k" then
-                result[ids[name] as integer] = {offset = field[3], bytes = field[4]}
+                result[(ids[name] or typedIdsByName[name]) as integer] = {offset = field[3], bytes = field[4]}
             end
         end
     end

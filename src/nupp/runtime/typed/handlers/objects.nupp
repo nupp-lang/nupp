@@ -1,0 +1,56 @@
+module nupp.runtime.typed.handlers.objects
+
+--[[
+Where a typed object's and a span's words are, and what a value's bits say of
+it. This file declares no instructions: the generator writes each of these
+functions in place where a handler calls it (nupp.build.declarations), so they
+take none of the step module's top-level names, of which it may have 200 and
+the opcodes take most. Keep each to one returned expression.
+]]
+
+const heap = require("nupp.runtime.vm.heap")
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+
+-- The bytes from an object's address to its first field, past its header
+-- (heap.HEADER_BYTES), and from one field or span element to the next.
+const FIRST_FIELD: int64 = 32
+const WORD_BYTES: int64 = 8
+
+--- The bytes from a span's address to its count, past its header.
+export const SPAN_COUNT: int64 = 32
+
+-- The bytes from a span's address to its first element, past its count.
+const SPAN_ELEMENTS: int64 = 40
+
+--- The address of the object or span `value` refers to.
+export function objectAt(value: uint64): voidptr
+    return native.pointer(value & values.PAYLOAD)
+end
+
+--- The offset of field word `word` from its object's address.
+export function wordOffset(word: int64): int64
+    return FIRST_FIELD + word * WORD_BYTES
+end
+
+--- The offset of element `index` from its span's address.
+export function elementOffset(index: int64): int64
+    return SPAN_ELEMENTS + index * WORD_BYTES
+end
+
+--- Whether `index` is outside the span at `span`: below zero, which reads as
+--- a word above every count, or at its count or past it.
+export function outside(span: voidptr, index: int64): boolean
+    return native.word(index) >= native.load64(span, SPAN_COUNT)
+end
+
+--- Whether the span at `span` is collected: a cell, where every other
+--- class's header is a layout word whose kind byte reads as freed.
+export function collected(span: voidptr): boolean
+    return native.load8(span, 0) == native.index(heap.KIND_CELL)
+end
+
+--- Whether value bits `value` are a float's: no NaN tag, or the one NaN.
+export function floatBits(value: uint64): boolean
+    return value & values.QNAN ~= values.QNAN or value == values.QNAN
+end

@@ -4,42 +4,65 @@
 -- (src/nupp/runtime/typed/handlers), each a program the lowering writes that
 -- opcode for and the answer it gives. They are pending until the lowering
 -- writes typed calls (`interp-conformance-run`).
-local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
 local INTERPRETER = {pending = "core-interpreter"}
-
--- Raises unless `source` answers `expected` and its lowering holds `op`.
-local function lowersTo(op: string, source: string, expected: any): nil
-    test.eq(conformance.run(source), expected)
-    test((conformance.opcodes(source)[op] or 0) > 0, source .. " lowers to " .. op)
-end
-
--- Raises unless `source` traps with `needle` and its lowering holds `op`.
-local function trapsIn(op: string, source: string, needle: string): nil
-    conformance.traps(source, needle)
-    test((conformance.opcodes(source)[op] or 0) > 0, source .. " lowers to " .. op)
-end
 
 conformance.case(
     "typed-bytecode#typed-opcodes",
     "CALL a function of the module is called by its id",
     function(): nil
-        lowersTo("CALL", [[
+        conformance.lowersTo(
+            "CALL",
+            [[
 local function add(a: int64, b: int64): int64
     return a + b
 end
 return add(2, 3)
-]], 5)
+]],
+            5
+        )
     end,
     INTERPRETER
 )
+
+conformance.case("typed-bytecode#typed-opcodes", "CALLT and RET.I pass and answer integers unboxed", function(): nil
+    local source = [[
+local function fib(n: integer): integer
+    if n < 2 then
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+return fib(15)
+]]
+    conformance.lowersTo("CALLT", source, 610)
+    conformance.lowersTo("RET.I", source, 610)
+end)
+
+conformance.case("typed-bytecode#typed-opcodes", "RET.F and RET.V answer a float and a value", function(): nil
+    local source = [[
+local function half(x: float64): float64
+    return x * 0.5
+end
+local function named(n: integer): string
+    local next = n + 1
+    return "n" .. next
+end
+local function both(n: integer): string
+    return named(n * 2) .. tostring(half(3.0))
+end
+return both(2)
+]]
+    conformance.lowersTo("RET.F", source, "n51.5")
+    conformance.lowersTo("RET.V", source, "n51.5")
+end)
 
 conformance.case(
     "typed-bytecode#typed-opcodes",
     "CALLIMPORT a function another module exports is called as an import",
     function(): nil
-        lowersTo(
+        conformance.lowersTo(
             "CALLIMPORT",
             [[
 local utf8 = require("utf8")
@@ -58,7 +81,7 @@ conformance.case(
     "typed-bytecode#typed-opcodes",
     "CALLF a function value is called through its type",
     function(): nil
-        lowersTo(
+        conformance.lowersTo(
             "CALLF",
             [[
 local function apply(f: function(n: int64): int64, x: int64): int64
@@ -78,7 +101,7 @@ conformance.case(
     "typed-bytecode#typed-opcodes",
     "CALLI an interface's method is called through its method table",
     function(): nil
-        lowersTo(
+        conformance.lowersTo(
             "CALLI",
             [[
 local interface Greeter
@@ -108,7 +131,7 @@ conformance.case(
     "typed-bytecode#typed-opcodes",
     "CALLC a C function is called through its signature",
     function(): nil
-        lowersTo(
+        conformance.lowersTo(
             "CALLC",
             [[
 cdef function labs(n: int64): int64
@@ -127,7 +150,7 @@ conformance.case(
     "typed-bytecode#typed-opcodes",
     "PANIC a broken invariant unwinds with its message",
     function(): nil
-        trapsIn(
+        conformance.trapsIn(
             "PANIC",
             [[
 local function checked(n: int64): int64
@@ -148,7 +171,7 @@ conformance.case(
     "typed-bytecode#typed-opcodes",
     "ANYCAST.I64 an any narrows to an integer",
     function(): nil
-        lowersTo(
+        conformance.lowersTo(
             "ANYCAST.I64",
             [[
 local function narrow(v: any): int64
@@ -169,7 +192,7 @@ conformance.case(
     "typed-bytecode#typed-opcodes",
     "ANYCAST.F64 an any narrows to a float, and a string does not",
     function(): nil
-        lowersTo(
+        conformance.lowersTo(
             "ANYCAST.F64",
             [[
 local function narrow(v: any): float64
@@ -179,7 +202,7 @@ return narrow(1.25)
 ]],
             2.5
         )
-        trapsIn(
+        conformance.trapsIn(
             "ANYCAST.F64",
             [[
 local function narrow(v: any): float64

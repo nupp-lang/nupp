@@ -1,0 +1,1136 @@
+--[[
+Random programs and what each logs, for the random program check
+(`tests/compiler/checks/randomprograms.nupp`).
+
+A program is a list of scenarios, each a function of statements in a form both
+`source` and `expected` read: `source` writes them as Nupp, and `expected`
+works out the lines they log from the statements alone, with cleanup order from
+the owners in scope and their moves, and 64-bit arithmetic from
+`tests.compiler.checks.random.words`. The compiler has no part in either, and
+a shrunk program's expected lines are worked out afresh.
+
+There are three families:
+
+- `owners`: records that own and log their `close`, bound in blocks, loops and
+  arms, by constructors and by a call's first, second or only result, moved,
+  taken, dropped and refilled, with `break`, `continue`, early returns and
+  raised errors leaving their scopes;
+- `words`: `uint64` or `uint32` locals and literals up to the largest of
+  either, their arithmetic, division, bits, order, text and conversion to
+  `integer`;
+- `fields`: structs of 8 to 64 bit signed and unsigned fields, each written
+  from more than one width, or through `and` and `or`.
+]]
+module tests.compiler.checks.random.programs
+
+const words = require("tests.compiler.checks.random.words")
+
+export type Draw = function(integer): integer
+
+--- A value a `words` or `fields` statement computes: a literal, a local, a
+--- field, or `op` over two operands.
+export record Expression
+    kind: "literal" | "local" | "field" | "binary" | "shift" | "not" | "choice"
+    word: words.Word?
+    name: string?
+    op: string?
+    count: integer?
+    left: Expression?
+    right: Expression?
+
+    --- How a literal is written: `uint64` or `hex` as an unsigned one,
+    --- `uint32` and `integer` as plain ones, and `word`, `half` or `whole` as
+    --- one of the three passed through a call the compiler does not see
+    --- through.
+    style: string?
+end
+
+--- One statement. Which fields it reads depends on `kind`; `render` and `run`
+--- have a case for each.
+export record Statement
+    kind: string
+    name: string?
+    other: string?
+    id: integer?
+    count: integer?
+    at: integer?
+    body: {Statement}?
+    value: Expression?
+    right: Expression?
+end
+
+--- A field of a scenario's struct.
+export record Field
+    name: string
+    bits: integer
+    signed: boolean
+end
+
+export record Scenario
+    family: "owners" | "words" | "fields"
+    name: string
+    argument: integer
+    fields: {Field}
+    body: {Statement}
+
+    --- How many bits the words of a `words` scenario have, 64 or 32.
+    bits: integer = 64
+end
+
+export record Program
+    scenarios: {Scenario}
+end
+
+---------------------------------------------------------------------------
+-- What a program logs
+---------------------------------------------------------------------------
+
+-- How a statement left: on to the `next`, or out of its loop or function by
+-- `break`, `continue`, `return` or `raise`.
+local type Exit = string
+
+-- The owners and words of one lexical scope, in declaration order. An owner
+-- that moved out has no id.
+local record Scope
+    order: {string}
+    owners: {[string]: integer}
+    numbers: {[string]: integer}
+    values: {[string]: words.Word}
+end
+
+local record State
+    log: {string}
+    scopes: {Scope}
+    fields: {[string]: Field}
+    stored: {[string]: words.Word}
+    returned: integer
+    scenario: Scenario
+end
+
+--- Raised for a program its own model says has no answer: a shrink dropped a
+--- declaration a statement needs, or arithmetic left 64 bits or divided by
+--- zero. The generator draws another and the shrinker keeps what it had.
+const INVALID = "the program has no expected answer"
+
+local function invalid(): never
+    error(INVALID, 0)
+end
+
+local function scopeOf(state: State, name: string): Scope
+    for index = #state.scopes, 1, -1 do
+        local scope = state.scopes[index]
+        if scope.owners[name] ~= nil or scope.numbers[name] ~= nil or scope.values[name] ~= nil then
+            return scope
+        end
+    end
+    invalid()
+end
+
+local function say(state: State, text: string): nil
+    state.log[#state.log + 1] = text
+end
+
+-- A moved owner's slot keeps its place in its scope, where a refill closes.
+const MOVED = -1
+
+local function own(state: State, name: string, id: integer): nil
+    local scope = state.scopes[#state.scopes]
+    if scope.owners[name] ~= nil then
+        invalid()
+    end
+    scope.order[#scope.order + 1] = name
+    scope.owners[name] = id
+end
+
+local function moveOut(state: State, name: string): integer
+    local scope = scopeOf(state, name)
+    local id = scope.owners[name]
+    if id == nil or id == MOVED then
+        invalid()
+    end
+    scope.owners[name] = MOVED
+
+    return id
+end
+
+local function open(state: State): nil
+    state.scopes[#state.scopes + 1] = Scope(order = {}, owners = {}, numbers = {}, values = {})
+end
+
+local function close(state: State): nil
+    local scope = table.remove(state.scopes) as Scope
+    for index = #scope.order, 1, -1 do
+        local id = scope.owners[scope.order[index]]
+        if id ~= nil and id ~= MOVED then
+            say(state, "close " .. tostring(id))
+        end
+    end
+end
+
+local function idOf(state: State, statement: Statement): integer
+    local base = assert(statement.id)
+    if statement.other == nil then
+        return base
+    end
+    local number = scopeOf(state, statement.other).numbers[statement.other]
+
+    return base + (number ?? invalid())
+end
+
+-- `value`, which has no answer where it left the 32 bits it should fit.
+local function within(value: words.Word, half: boolean): words.Word
+    if half and value[3] + value[4] ~= 0 then
+        invalid()
+    end
+
+    return value
+end
+
+local function evaluate(state: State, value: Expression): words.Word
+    local kind = value.kind
+    if kind == "literal" then
+        return assert(value.word)
+    elseif kind == "local" then
+        local name = assert(value.name)
+
+        return scopeOf(state, name).values[name] ?? invalid()
+    elseif kind == "field" then
+        return state.stored[assert(value.name)] ?? invalid()
+    end
+    local left = evaluate(state, assert(value.left))
+    local half = state.scenario.bits == 32
+    if kind == "shift" then
+        local count = assert(value.count)
+        if value.op == ">>" then
+            return words.shr(left, count)
+        end
+
+        return within(words.shl(left, count), half)
+    elseif kind == "not" then
+        return words.bxor(left, half and words.of(65535, 65535, 0, 0) or words.from(-1))
+    end
+    local right = evaluate(state, assert(value.right))
+    if kind == "choice" then
+        return value.count == state.scenario.argument and left or right
+    end
+    local op = value.op
+    local out: words.Word = left
+    local left64 = false
+    if op == "+" then
+        out, left64 = words.add(left, right)
+    elseif op == "-" then
+        out, left64 = words.sub(left, right)
+    elseif op == "*" then
+        out, left64 = words.mul(left, right)
+    elseif op == "&" then
+        out = words.band(left, right)
+    elseif op == "|" then
+        out = words.bor(left, right)
+    elseif op == "~" then
+        out = words.bxor(left, right)
+    else
+        if words.text(right) == "0" then
+            invalid()
+        end
+        local quotient, rest = words.divide(left, right)
+        out = op == "//" and quotient or rest
+    end
+    if left64 then
+        invalid()
+    end
+
+    return within(out, half)
+end
+
+local function compared(op: string, order: integer): boolean
+    return switch op do
+        case "<" -> order < 0
+        case "<=" -> order <= 0
+        case ">" -> order > 0
+        case ">=" -> order >= 0
+        case "==" -> order == 0
+        else -> order ~= 0
+    end
+end
+
+local runAll: function(State, {Statement}): Exit
+
+local function scoped(state: State, body: {Statement}): Exit
+    open(state)
+    local exit = runAll(state, body)
+    close(state)
+
+    return exit
+end
+
+local function numberOf(state: State, name: string): integer
+    if name == "p" then
+        return state.scenario.argument
+    end
+
+    return scopeOf(state, name).numbers[name] ?? invalid()
+end
+
+local function run(state: State, statement: Statement): Exit
+    local kind = statement.kind
+    if kind == "own" or kind == "make" then
+        own(state, assert(statement.name), idOf(state, statement))
+    elseif kind == "pair" then
+        local id = idOf(state, statement)
+        own(state, assert(statement.name), id)
+        own(state, assert(statement.name) .. "b", id + 1)
+    elseif kind == "counted" then
+        local id = idOf(state, statement)
+        say(state, "counted " .. tostring(id * 2))
+        own(state, assert(statement.name), id)
+    elseif kind == "move" then
+        own(state, assert(statement.name), moveOut(state, assert(statement.other)))
+    elseif kind == "take" then
+        local id = moveOut(state, assert(statement.name))
+        say(state, "take " .. tostring(id))
+        say(state, "close " .. tostring(id))
+    elseif kind == "drop" then
+        say(state, "close " .. tostring(moveOut(state, assert(statement.name))))
+    elseif kind == "refill" then
+        local name = assert(statement.name)
+        local scope = scopeOf(state, name)
+        if scope.owners[name] ~= MOVED then
+            invalid()
+        end
+        scope.owners[name] = idOf(state, statement)
+    elseif kind == "lend" then
+        local name = assert(statement.name)
+        local id = scopeOf(state, name).owners[name]
+        if id == nil or id == MOVED then
+            invalid()
+        end
+        say(state, "lend " .. tostring(id))
+    elseif kind == "temporary" then
+        local id = idOf(state, statement)
+        say(state, "lend " .. tostring(id))
+        say(state, "close " .. tostring(id))
+    elseif kind == "block" then
+        return scoped(state, assert(statement.body))
+    elseif kind == "if" then
+        if numberOf(state, assert(statement.name)) == statement.at then
+            return scoped(state, assert(statement.body))
+        end
+    elseif kind == "for" or kind == "while" or kind == "repeat" then
+        for index = 1, assert(statement.count) do
+            open(state)
+            state.scopes[#state.scopes].numbers[assert(statement.name)] = index
+            local exit = runAll(state, assert(statement.body))
+            close(state)
+            if exit == "break" then
+                break
+            elseif exit == "return" or exit == "raise" then
+                return exit
+            end
+        end
+    elseif kind == "break" or kind == "continue" or kind == "raise" then
+        return kind
+    elseif kind == "return" then
+        state.returned = assert(statement.at)
+
+        return "return"
+    elseif kind == "word" then
+        local value = evaluate(state, assert(statement.value))
+        state.scopes[#state.scopes].values[assert(statement.name)] = value
+    elseif kind == "assign" then
+        local name = assert(statement.name)
+        scopeOf(state, name).values[name] = evaluate(state, assert(statement.value))
+    elseif kind == "text" then
+        say(state, words.text(evaluate(state, assert(statement.value))))
+    elseif kind == "signed" then
+        say(state, words.signedText(evaluate(state, assert(statement.value))))
+    elseif kind == "compare" then
+        local order = words.compare(evaluate(state, assert(statement.value)), evaluate(state, assert(statement.right)))
+        say(state, tostring(compared(assert(statement.other), order)))
+    elseif kind == "store" then
+        local field = assert(state.fields[assert(statement.name)])
+        state.stored[field.name] = words.narrow(evaluate(state, assert(statement.value)), field.bits, field.signed)
+    elseif kind == "load" then
+        local field = assert(state.fields[assert(statement.name)])
+        local value = assert(state.stored[field.name])
+        say(state, field.name .. "=" .. (field.signed and words.signedText(value) or words.text(value)))
+    else
+        error("no such statement: " .. kind)
+    end
+
+    return "next"
+end
+
+runAll = function(state: State, body: {Statement}): Exit
+    for _, statement in ipairs(body) do
+        local exit = run(state, statement)
+        if exit ~= "next" then
+            return exit
+        end
+    end
+
+    return "next"
+end
+
+--- The lines `program` logs, or nil when it has no expected answer.
+export function expected(program: Program): {string}?
+    local log: {string} = {}
+    local ok, failure = pcall(function(): nil
+        for _, scenario in ipairs(program.scenarios) do
+            local state = State(log = log, scopes = {}, fields = {}, stored = {}, returned = 0, scenario = scenario)
+            for _, field in ipairs(scenario.fields) do
+                state.fields[field.name] = field
+                state.stored[field.name] = words.from(0)
+            end
+            local exit = scoped(state, scenario.body)
+            say(
+                state,
+                scenario.name .. (exit == "raise" and " raised boom" or " returned " .. tostring(state.returned))
+            )
+        end
+    end)
+    if ok then
+        return log
+    end
+    if failure ~= INVALID then
+        error(failure, 0)
+    end
+
+    return nil
+end
+
+---------------------------------------------------------------------------
+-- What a program says
+---------------------------------------------------------------------------
+
+const PROLOGUE = [[
+local log: {string} = {}
+
+local function say(text: string): nil
+    log[#log + 1] = text
+end
+
+-- A value the compiler cannot see through, so a store narrows it as it runs.
+local function whole(n: integer): integer
+    return #log < 0 and 0 or n
+end
+
+local function word(n: uint64): uint64
+    return #log < 0 and 0ULL or n
+end
+
+local function half(n: uint32): uint32
+    return #log < 0 and 0 or n
+end
+
+local function report(name: string, run: function(integer): integer, argument: integer): nil
+    local ok, answer = pcall(run, argument)
+    if ok then
+        say(name .. " returned " .. tostring(answer))
+    else
+        say(name .. " raised " .. tostring(answer))
+    end
+end
+]]
+
+-- Only a program with an `owners` scenario declares these: a record costs a
+-- compile half a second.
+const OWNERS = [[
+
+local record Owner is own.Closeable
+    id: integer
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
+        say("close " .. tostring(state.id))
+    end
+end
+
+local function make(id: integer): Owner
+    return Owner(id = id)
+end
+
+local function pair(id: integer): Owner, Owner
+    return Owner(id = id), Owner(id = id + 1)
+end
+
+local function counted(id: integer): integer, Owner
+    return id * 2, Owner(id = id)
+end
+
+local function take(takes held: Owner): nil
+    say("take " .. tostring(held.id))
+    held:close()
+end
+
+local function lend(borrows held: Owner): nil
+    say("lend " .. tostring(held.id))
+end
+]]
+
+const EPILOGUE = [[
+
+return table.concat(log, "\n")
+]]
+
+local function writeId(statement: Statement): string
+    local base = tostring(statement.id)
+
+    return statement.other == nil and base or statement.other .. " + " .. base
+end
+
+local function writeValue(value: Expression): string
+    local kind = value.kind
+    if kind == "literal" then
+        local word = assert(value.word)
+        if value.style == "hex" then
+            return words.hex(word) .. "ULL"
+        elseif value.style == "integer" then
+            return words.signedText(word)
+        elseif value.style == "whole" then
+            return "whole(" .. words.signedText(word) .. ")"
+        elseif value.style == "word" then
+            return "word(" .. words.text(word) .. "ULL)"
+        elseif value.style == "half" then
+            return "half(" .. words.text(word) .. ")"
+        elseif value.style == "uint32" then
+            return words.text(word)
+        end
+
+        return words.text(word) .. "ULL"
+    elseif kind == "local" then
+        return assert(value.name)
+    elseif kind == "field" then
+        return "held." .. assert(value.name)
+    end
+    local left = writeValue(assert(value.left))
+    if kind == "not" then
+        return "(~" .. left .. ")"
+    elseif kind == "shift" then
+        return ("(%s %s %d)"):format(left, assert(value.op), assert(value.count))
+    end
+    local right = writeValue(assert(value.right))
+    if kind == "choice" then
+        return ("(p == %d and %s or %s)"):format(assert(value.count), left, right)
+    end
+
+    return ("(%s %s %s)"):format(left, assert(value.op), right)
+end
+
+local record Writer
+    lines: {string}
+    word: string
+end
+
+local write: function(Writer, {Statement}, string): nil
+
+local function line(writer: Writer, indent: string, text: string): nil
+    writer.lines[#writer.lines + 1] = indent .. text
+end
+
+local function writeOne(writer: Writer, statement: Statement, indent: string): nil
+    local kind = statement.kind
+    local name = statement.name ?? ""
+    local inner = indent .. "    "
+    if kind == "own" then
+        line(writer, indent, ("local %s = Owner(id = %s)"):format(name, writeId(statement)))
+    elseif kind == "make" then
+        line(writer, indent, ("local %s = make(%s)"):format(name, writeId(statement)))
+    elseif kind == "pair" then
+        line(writer, indent, ("local %s, %sb = pair(%s)"):format(name, name, writeId(statement)))
+    elseif kind == "counted" then
+        line(writer, indent, ("local %sn, %s = counted(%s)"):format(name, name, writeId(statement)))
+        line(writer, indent, ("say(\"counted \" .. tostring(%sn))"):format(name))
+    elseif kind == "move" then
+        line(writer, indent, ("local %s = %s"):format(name, assert(statement.other)))
+    elseif kind == "take" or kind == "lend" then
+        line(writer, indent, ("%s(%s)"):format(kind, name))
+    elseif kind == "drop" then
+        line(writer, indent, ("own.drop(%s)"):format(name))
+    elseif kind == "refill" then
+        line(writer, indent, ("%s = make(%s)"):format(name, writeId(statement)))
+    elseif kind == "temporary" then
+        line(writer, indent, ("lend(make(%s))"):format(writeId(statement)))
+    elseif kind == "block" then
+        line(writer, indent, "do")
+        write(writer, assert(statement.body), inner)
+        line(writer, indent, "end")
+    elseif kind == "if" then
+        line(writer, indent, ("if %s == %d then"):format(name, assert(statement.at)))
+        write(writer, assert(statement.body), inner)
+        line(writer, indent, "end")
+    elseif kind == "for" then
+        line(writer, indent, ("for %s = 1, %d do"):format(name, assert(statement.count)))
+        write(writer, assert(statement.body), inner)
+        line(writer, indent, "end")
+    elseif kind == "while" then
+        line(writer, indent, ("local %s: integer = 0"):format(name))
+        line(writer, indent, ("while %s < %d do"):format(name, assert(statement.count)))
+        line(writer, inner, ("%s = %s + 1"):format(name, name))
+        write(writer, assert(statement.body), inner)
+        line(writer, indent, "end")
+    elseif kind == "repeat" then
+        line(writer, indent, ("local %s: integer = 0"):format(name))
+        line(writer, indent, "repeat")
+        line(writer, inner, ("%s = %s + 1"):format(name, name))
+        write(writer, assert(statement.body), inner)
+        line(writer, indent, ("until %s >= %d"):format(name, assert(statement.count)))
+    elseif kind == "break" or kind == "continue" then
+        line(writer, indent, kind)
+    elseif kind == "return" then
+        line(writer, indent, "return " .. tostring(statement.at))
+    elseif kind == "raise" then
+        line(writer, indent, "error(\"boom\", 0)")
+    elseif kind == "word" then
+        line(writer, indent, ("local %s: %s = %s"):format(name, writer.word, writeValue(assert(statement.value))))
+    elseif kind == "assign" then
+        line(writer, indent, ("%s = %s"):format(name, writeValue(assert(statement.value))))
+    elseif kind == "text" then
+        line(writer, indent, ("say(tostring(%s))"):format(writeValue(assert(statement.value))))
+    elseif kind == "signed" then
+        line(writer, indent, ("say(tostring(%s as integer))"):format(writeValue(assert(statement.value))))
+    elseif kind == "compare" then
+        line(
+            writer,
+            indent,
+            (
+                "say(tostring(%s %s %s))"
+            ):format(writeValue(assert(statement.value)), assert(statement.other), writeValue(assert(statement.right)))
+        )
+    elseif kind == "store" then
+        line(writer, indent, ("held.%s = %s"):format(name, writeValue(assert(statement.value))))
+    elseif kind == "load" then
+        line(writer, indent, ("say(\"%s=\" .. tostring(held.%s))"):format(name, name))
+    else
+        error("no such statement: " .. kind)
+    end
+end
+
+write = function(writer: Writer, body: {Statement}, indent: string): nil
+    for _, statement in ipairs(body) do
+        writeOne(writer, statement, indent)
+    end
+end
+
+local function writeScenario(writer: Writer, scenario: Scenario): nil
+    if #scenario.fields > 0 then
+        line(writer, "", "")
+        line(writer, "", ("local struct %sHeld"):format(scenario.name))
+        for _, field in ipairs(scenario.fields) do
+            line(writer, "    ", ("%s: %sint%d"):format(field.name, field.signed and "" or "u", field.bits))
+        end
+        line(writer, "", "end")
+    end
+    line(writer, "", "")
+    line(writer, "", ("local function %s(p: integer): integer"):format(scenario.name))
+    if #scenario.fields > 0 then
+        line(writer, "    ", ("local held = %sHeld()"):format(scenario.name))
+    end
+    writer.word = "uint" .. tostring(scenario.bits)
+    write(writer, scenario.body, "    ")
+    local last = scenario.body[#scenario.body]
+    if last == nil or (last.kind ~= "return" and last.kind ~= "raise") then
+        line(writer, "    ", "return 0")
+    end
+    line(writer, "", "end")
+    line(writer, "", "")
+    line(writer, "", ("report(\"%s\", %s, %d)"):format(scenario.name, scenario.name, scenario.argument))
+end
+
+--- `program` as a Nupp program that returns what it logged, a line each.
+export function source(program: Program): string
+    local writer = Writer(lines = {}, word = "uint64")
+    for _, scenario in ipairs(program.scenarios) do
+        writeScenario(writer, scenario)
+    end
+
+    local owning = false
+    for _, scenario in ipairs(program.scenarios) do
+        owning = owning or scenario.family == "owners"
+    end
+
+    return PROLOGUE .. (owning and OWNERS or "") .. table.concat(writer.lines, "\n") .. "\n" .. EPILOGUE
+end
+
+--- The statement kinds and operators `program` holds, by name: what the
+--- check's list of refused constructs names.
+export function constructs(program: Program): {[string]: boolean}
+    local held: {[string]: boolean} = {}
+
+    local function valueOf(value: Expression?): nil
+        if value ~= nil then
+            held[value.kind] = true
+            if value.op ~= nil then
+                held[value.op] = true
+            end
+            valueOf(value.left)
+            valueOf(value.right)
+        end
+    end
+
+    local function each(body: {Statement}): nil
+        for _, statement in ipairs(body) do
+            held[statement.kind] = true
+            valueOf(statement.value)
+            valueOf(statement.right)
+            each(statement.body ?? {})
+        end
+    end
+
+    for _, scenario in ipairs(program.scenarios) do
+        each(scenario.body)
+    end
+
+    return held
+end
+
+---------------------------------------------------------------------------
+-- Drawing a program
+---------------------------------------------------------------------------
+
+--- A generator of its own rather than `math.random`, so a seed means the same
+--- program in every process. `stream` separates the programs of one run.
+export function draws(seed: integer): Draw
+    local state = seed % 2147483647
+    if state <= 0 then
+        state = state + 2147483646
+    end
+
+    return function(bound: integer): integer
+        state = state * 48271 % 2147483647
+
+        return state % bound + 1
+    end
+end
+
+-- What a body being drawn can name.
+local record Names
+    draw: Draw
+
+    --- Owners a statement may move, use or drop here, and those moved out
+    --- that a refill may give another.
+    live: {string}
+
+    moved: {string}
+
+    --- The innermost loop's counter, or nil outside one.
+    loop: string?
+
+    serial: integer
+    argument: integer
+end
+
+local function fresh(names: Names, prefix: string): string
+    names.serial = names.serial + 1
+
+    return prefix .. tostring(names.serial)
+end
+
+local function takeAt(list: {string}, index: integer): string
+    return table.remove(list, index) as string
+end
+
+-- An owner statement's id: a constant, or one an iteration changes.
+local function identified(names: Names, statement: Statement): Statement
+    names.serial = names.serial + 1
+    statement.id = names.serial * 10
+    if names.loop ~= nil and names.draw(2) == 1 then
+        statement.other = names.loop
+    end
+
+    return statement
+end
+
+local function copied(list: {string}): {string}
+    local out: {string} = {}
+    for index, item in ipairs(list) do
+        out[index] = item
+    end
+
+    return out
+end
+
+local ownerBody: function(Names, integer, integer): {Statement}
+
+-- An arm that may leave its loop or function, on the counter or the argument.
+local function arm(names: Names, depth: integer): Statement
+    local draw = names.draw
+    local onLoop = names.loop ~= nil and draw(3) > 1
+    local name = onLoop and (names.loop as string) or "p"
+    local at = onLoop and draw(3) or draw(2)
+    -- What an arm moves is moved only maybe after it, so an arm that goes on
+    -- moves nothing of the scopes around it.
+    local live, moved = names.live, names.moved
+    local choice = draw(names.loop ~= nil and 6 or 4)
+    names.live, names.moved = choice == 1 and {} or copied(live), {}
+    local body = ownerBody(names, draw(3) - 1, depth + 1)
+    if choice == 2 then
+        body[#body + 1] = Statement(kind = "raise")
+    elseif choice == 3 or choice == 4 then
+        body[#body + 1] = Statement(kind = "return", at = draw(90))
+    elseif choice == 5 then
+        body[#body + 1] = Statement(kind = "break")
+    elseif choice == 6 then
+        body[#body + 1] = Statement(kind = "continue")
+    end
+    names.live, names.moved = live, moved
+
+    return Statement(kind = "if", name = name, at = at, body = body)
+end
+
+local function loop(names: Names, depth: integer): Statement
+    local draw = names.draw
+    local kinds = {"for", "while", "repeat"}
+    local kind = kinds[draw(3)]
+    local live, moved, outer = names.live, names.moved, names.loop
+    -- A second iteration would move an outer owner again.
+    names.live, names.moved = {}, {}
+    names.loop = fresh(names, "i")
+    local counter = names.loop
+    local body = ownerBody(names, draw(4), depth + 1)
+    names.live, names.moved, names.loop = live, moved, outer
+
+    return Statement(kind = kind, name = counter, count = draw(3), body = body)
+end
+
+local function ownerStatement(names: Names, depth: integer): Statement
+    local draw = names.draw
+    local choice = draw(depth >= 3 and 11 or 16)
+    if choice >= 5 and choice <= 9 and #names.live == 0 or choice == 10 and #names.moved == 0 then
+        choice = draw(4)
+    end
+    if choice <= 3 then
+        local kinds = {"own", "make", "counted"}
+        local name = fresh(names, "o")
+        names.live[#names.live + 1] = name
+
+        return identified(names, Statement(kind = kinds[choice], name = name))
+    elseif choice == 4 then
+        local name = fresh(names, "o")
+        names.live[#names.live + 1] = name
+        names.live[#names.live + 1] = name .. "b"
+
+        return identified(names, Statement(kind = "pair", name = name))
+    elseif choice == 5 then
+        local from = takeAt(names.live, draw(#names.live))
+        local name = fresh(names, "o")
+        names.live[#names.live + 1] = name
+        names.moved[#names.moved + 1] = from
+
+        return Statement(kind = "move", name = name, other = from)
+    elseif choice == 6 or choice == 7 then
+        local name = takeAt(names.live, draw(#names.live))
+        names.moved[#names.moved + 1] = name
+
+        return Statement(kind = choice == 6 and "take" or "drop", name = name)
+    elseif choice <= 9 then
+        return Statement(kind = "lend", name = names.live[draw(#names.live)])
+    elseif choice == 10 then
+        local name = takeAt(names.moved, draw(#names.moved))
+        names.live[#names.live + 1] = name
+
+        return identified(names, Statement(kind = "refill", name = name))
+    elseif choice == 11 then
+        return identified(names, Statement(kind = "temporary"))
+    elseif choice == 12 then
+        -- A block may move what the scopes around it own, and what it
+        -- declares ends with it.
+        local live, moved = copied(names.live), copied(names.moved)
+        local body = ownerBody(names, draw(4), depth + 1)
+        local still: {[string]: boolean} = {}
+        for _, name in ipairs(names.live) do
+            still[name] = true
+        end
+        names.live, names.moved = {}, {}
+        for _, list in ipairs({live, moved}) do
+            for _, name in ipairs(list) do
+                local into = still[name] and names.live or names.moved
+                into[#into + 1] = name
+            end
+        end
+
+        return Statement(kind = "block", body = body)
+    elseif choice <= 14 then
+        return arm(names, depth)
+    end
+
+    return loop(names, depth)
+end
+
+ownerBody = function(names: Names, count: integer, depth: integer): {Statement}
+    local body: {Statement} = {}
+    for _ = 1, count do
+        body[#body + 1] = ownerStatement(names, depth)
+    end
+
+    return body
+end
+
+local function owners(draw: Draw, name: string): Scenario
+    local argument = draw(2)
+    local names = Names(draw = draw, live = {}, moved = {}, serial = 0, argument = argument)
+    local body = ownerBody(names, 3 + draw(6), 1)
+
+    return Scenario(family = "owners", name = name, argument = argument, fields = {}, body = body)
+end
+
+-- A word near one of the places unsigned arithmetic goes wrong, or anywhere.
+local function anyWord(draw: Draw): words.Word
+    local choice = draw(6)
+    if choice == 1 then
+        return words.from(draw(20) - 1)
+    elseif choice == 2 then
+        return (words.sub(words.from(-1), words.from(draw(20) - 1)))
+    elseif choice == 3 then
+        return (words.add(words.of(0, 0, 0, 32768), words.from(draw(9) - 5)))
+    elseif choice == 4 then
+        return (words.add(words.of(0, 0, 1, 0), words.from(draw(9) - 5)))
+    elseif choice == 5 then
+        return (words.add(words.shl(words.from(1), draw(64) - 1), words.from(draw(3) - 2)))
+    end
+
+    return words.of(draw(65536) - 1, draw(65536) - 1, draw(65536) - 1, draw(65536) - 1)
+end
+
+-- What a `words` scenario draws from: its locals and their width.
+local record Words
+    draw: Draw
+    bits: integer
+    locals: {string}
+end
+
+-- A 32-bit literal is an `integer` until something says it is a uint32, so one
+-- stands on its own only where a local is `declared`.
+local function literal(from: Words, declared: boolean?): Expression
+    local draw = from.draw
+    local word = anyWord(draw)
+    if from.bits == 32 then
+        return Expression(
+            kind = "literal",
+            word = words.narrow(word, 32, false),
+            style = declared and draw(2) == 1 and "uint32" or "half"
+        )
+    end
+    local styles = {"hex", "uint64", "word"}
+
+    return Expression(kind = "literal", word = word, style = styles[draw(3)])
+end
+
+const ARITHMETIC = {"+", "-", "*", "&", "|", "~", "//", "%"}
+
+-- A value of the scenario's own type. A uint32's quotient and remainder are
+-- integers, so they stand only where any integer may: at `root`.
+local function unsigned(from: Words, depth: integer, root: boolean?): Expression
+    local draw = from.draw
+    local choice = depth >= 3 and draw(3) or draw(9)
+    if choice == 1 then
+        return literal(from)
+    elseif choice <= 3 then
+        return Expression(kind = "local", name = from.locals[draw(#from.locals)])
+    elseif choice == 4 then
+        return Expression(
+            kind = "shift",
+            op = draw(2) == 1 and "<<" or ">>",
+            count = draw(from.bits) - 1,
+            left = unsigned(from, depth + 1)
+        )
+    elseif choice == 5 then
+        return Expression(kind = "not", left = unsigned(from, depth + 1))
+    end
+
+    return Expression(
+        kind = "binary",
+        op = ARITHMETIC[draw((from.bits == 64 or root) and 8 or 6)],
+        left = unsigned(from, depth + 1),
+        right = unsigned(from, depth + 1)
+    )
+end
+
+const ORDERS = {"<", "<=", ">", ">=", "==", "~="}
+
+local function wordStatement(from: Words, depth: integer): Statement
+    local draw = from.draw
+    local choice = draw(depth >= 2 and 6 or 7)
+    if choice == 1 then
+        return Statement(kind = "assign", name = from.locals[draw(#from.locals)], value = unsigned(from, 1))
+    elseif choice <= 3 then
+        return Statement(kind = "text", value = unsigned(from, 1, true))
+    elseif choice == 4 and from.bits == 32 then
+        return Statement(kind = "signed", value = unsigned(from, 1, true))
+    elseif choice <= 6 then
+        return Statement(
+            kind = "compare",
+            other = ORDERS[draw(#ORDERS)],
+            value = unsigned(from, 2, true),
+            right = unsigned(from, 2, true)
+        )
+    end
+    local body: {Statement} = {}
+    for _ = 1, draw(3) do
+        body[#body + 1] = wordStatement(from, depth + 1)
+    end
+
+    return Statement(kind = "for", name = "i", count = draw(3), body = body)
+end
+
+local function wordScenario(draw: Draw, name: string): Scenario
+    local from = Words(draw = draw, bits = draw(3) == 1 and 32 or 64, locals = {})
+    local body: {Statement} = {}
+    for index = 1, 1 + draw(3) do
+        body[#body + 1] = Statement(kind = "word", name = "w" .. tostring(index), value = literal(from, true))
+        from.locals[index] = "w" .. tostring(index)
+    end
+    for _ = 1, 3 + draw(5) do
+        body[#body + 1] = wordStatement(from, 1)
+    end
+
+    return Scenario(family = "words", name = name, argument = draw(2), fields = {}, body = body, bits = from.bits)
+end
+
+-- What `target` is written from: an integer of either sign, a uint64, another
+-- field at its own width, or one of two integers by a condition. A literal it
+-- cannot hold is refused, so one is written as a literal only where it fits.
+local function fieldSource(draw: Draw, fields: {Field}, target: Field): Expression
+    local choice = draw(5)
+
+    local function integer(): Expression
+        local magnitude = words.shr(anyWord(draw), draw(40))
+        local word = draw(2) == 1 and (words.sub(words.from(0), magnitude)) or magnitude
+
+        local fits = words.compare(words.narrow(word, target.bits, target.signed), word) == 0
+            and (target.signed or not words.negative(word))
+
+        return Expression(kind = "literal", word = word, style = fits and draw(2) == 1 and "integer" or "whole")
+    end
+
+    if choice <= 2 then
+        return integer()
+    elseif choice == 3 then
+        return Expression(kind = "literal", word = (anyWord(draw)), style = "word")
+    elseif choice == 4 then
+        return Expression(kind = "field", name = fields[draw(#fields)].name)
+    end
+
+    return Expression(kind = "choice", count = draw(2), left = integer(), right = integer())
+end
+
+const WIDTHS = {8, 16, 32, 64}
+
+local function fieldScenario(draw: Draw, name: string): Scenario
+    local fields: {Field} = {}
+    for index = 1, 1 + draw(5) do
+        fields[index] = Field(name = "f" .. tostring(index), bits = WIDTHS[draw(4)], signed = draw(2) == 1)
+    end
+    local body: {Statement} = {}
+    for _ = 1, 4 + draw(8) do
+        local target = fields[draw(#fields)]
+        body[#body + 1] = Statement(kind = "store", name = target.name, value = fieldSource(draw, fields, target))
+        body[#body + 1] = Statement(kind = "load", name = fields[draw(#fields)].name)
+    end
+    for _, field in ipairs(fields) do
+        body[#body + 1] = Statement(kind = "load", name = field.name)
+    end
+
+    return Scenario(family = "fields", name = name, argument = draw(2), fields = fields, body = body)
+end
+
+const FAMILIES: {function(Draw, string): Scenario} = {owners, owners, wordScenario, fieldScenario}
+
+--- The program of one scenario that `seed` draws. A scenario whose arithmetic
+--- leaves its width or divides by zero is drawn again, so every program has an
+--- expected answer.
+export function generate(seed: integer): Program
+    local draw = draws(seed)
+    -- The first few draws of neighboring seeds are close to each other.
+    for _ = 1, 8 do
+        draw(2)
+    end
+    local family = FAMILIES[draw(#FAMILIES)]
+    local program: Program
+    repeat
+        program = Program(scenarios = {family(draw, "s" .. tostring(seed))})
+    until expected(program) ~= nil
+
+    return program
+end
+
+--- One program of every scenario of `all`, which compiles faster than each on
+--- its own.
+export function joined(all: {Program}): Program
+    local program = Program(scenarios = {})
+    for _, one in ipairs(all) do
+        for _, scenario in ipairs(one.scenarios) do
+            program.scenarios[#program.scenarios + 1] = scenario
+        end
+    end
+
+    return program
+end
+
+---------------------------------------------------------------------------
+-- Shrinking
+---------------------------------------------------------------------------
+
+local function without(body: {Statement}, at: integer): {Statement}
+    local out: {Statement} = {}
+    for index, statement in ipairs(body) do
+        if index ~= at then
+            out[#out + 1] = statement
+        end
+    end
+
+    return out
+end
+
+--- The smallest program reached from `program` by dropping a scenario or a
+--- statement at a time for as long as it has an expected answer and `fails`.
+export function shrink(program: Program, fails: function(Program): boolean): Program
+    local function holds(): boolean
+        return expected(program) ~= nil and fails(program)
+    end
+
+    local index: integer = 1
+    while index <= #program.scenarios do
+        local all = program.scenarios
+        local rest: {Scenario} = {}
+        for at, scenario in ipairs(all) do
+            if at ~= index then
+                rest[#rest + 1] = scenario
+            end
+        end
+        program.scenarios = rest
+        if not holds() then
+            program.scenarios = all
+            index = index + 1
+        end
+    end
+
+    local function reduce(body: {Statement}, set: function({Statement}): nil): nil
+        local current = body
+        local at: integer = 1
+        while at <= #current do
+            local less = without(current, at)
+            set(less)
+            if holds() then
+                current = less
+            else
+                set(current)
+                local statement = current[at]
+                local inner = statement.body
+                if inner ~= nil then
+                    reduce(inner, function(changed: {Statement}): nil
+                        statement.body = changed
+                    end)
+                end
+                at = at + 1
+            end
+        end
+    end
+
+    for _, scenario in ipairs(program.scenarios) do
+        reduce(scenario.body, function(changed: {Statement}): nil
+            scenario.body = changed
+        end)
+    end
+
+    return program
+end

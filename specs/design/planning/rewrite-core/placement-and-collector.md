@@ -316,10 +316,9 @@ walked the same way as collected ones.
 | Barrier cost with history on | The snapshot mark added, measured on the snapshot baseline fixture |
 | Fallbacks | Zero collected-heap fallbacks on the hot paths of the idiomatic fixtures, with no annotation |
 
-The fallback row is part of the tail-latency gate in
-[the rewrite plan](../../../todo/planning/rewrite-core.md#gates).
-Collector and barrier builds
-the collector side of this record and is held to these budgets.
+These are eventual targets, reported by the gates in
+[the rewrite plan](../../../todo/planning/rewrite-core.md#gates), and no phase
+waits on one. Collector and barrier builds the collector side of this record.
 
 ### Changes to existing records
 
