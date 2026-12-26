@@ -36,6 +36,7 @@ const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestlanding = require("nupp.runtime.core.guestlanding")
 const guestreplay = require("nupp.runtime.core.guestreplay")
 const guestvalues = require("nupp.runtime.core.guestvalues")
+const strings = require("nupp.runtime.core.corestrings")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 
 -- The body: heap.ThreadBody's words first, then the control only this
@@ -768,7 +769,15 @@ const SAVED_PC: uint64 = 2ULL
 const SAVED_CLOSURE: uint64 = 3ULL
 const SAVED_RESULT_SLOT: uint64 = 4ULL
 const SAVED_RESULT_COUNT: uint64 = 5ULL
-const SAVED_VALUE_COUNT: uint64 = 6ULL
+-- The words of the frame's function identity, its module's interface digest
+-- and its symbol, each absent for the empty string. The canonical suspended
+-- frame names its function by them
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#canonical-suspended-frame);
+-- SAVED_ID finds the body within the build the enclosing graph names, where a
+-- reload can leave two bodies of one identity.
+const SAVED_DIGEST: uint64 = 6ULL
+const SAVED_SYMBOL: uint64 = 7ULL
+const SAVED_VALUE_COUNT: uint64 = 8ULL
 -- How the frame's caller takes its results, below the value window.
 const SAVED_RESULT_KIND: uint64 = 0ULL
 const INSTRUCTION: uint64 = 16ULL
@@ -792,6 +801,7 @@ local function resumableResult(kind: uint64): boolean
     return kind == frames.CALLER_DESTINATION
         or kind == frames.PROTECTED_DESTINATION
         or kind == frames.PROTECTED_PACK_DESTINATION
+        or kind == frames.TYPED_DESTINATION
 end
 
 -- Whether the instruction before `resume` yields into `slot`: the library
@@ -995,6 +1005,27 @@ local function checkpointRoot(thread: uint64): uint64
     return slow
 end
 
+-- Function `id`'s identity, as the canonical suspended frame names it.
+local function saveIdentity(ctx: voidptr, h: heap.Heap*, image: uint64, id: uint64): nil
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local part: uint64 = 0ULL
+    while part < catalog.IDENTITY_WORDS do
+        local word = catalog.identityWord(c, id, part)
+        if word ~= 0ULL then
+            local text = guestscope.stringConstant(ctx, id, word)
+            if text == 0ULL then
+                error("not enough memory")
+            end
+            local mark = collector.scopeOpen(h)
+            collector.scopePush(h, values.TAG_OBJ | text)
+            local key = native.chooseWord(part == catalog.IDENTITY_DIGEST, SAVED_DIGEST, SAVED_SYMBOL)
+            put(h, image, key, values.TAG_OBJ | text)
+            collector.scopeClose(h, mark)
+        end
+        part = part + 1ULL
+    end
+end
+
 -- No process addresses are encoded. The code identity in the enclosing
 -- graph binds the frame ids and continuations to the admitted catalog.
 export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
@@ -1118,6 +1149,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             put(h, pack, SAVED_RESUMER + index, values.TAG_OBJ | image)
             collector.scopeClose(h, mark)
             putWord(h, image, SAVED_ID, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
+            saveIdentity(ctx, h, image, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
             putWord(h, image, SAVED_PC, native.load64(frame, native.fieldOffset<frames.Frame>("resumePC")))
             put(h, image, SAVED_CLOSURE, native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")))
             putWord(h, image, SAVED_RESULT_SLOT, native.load64(frame, native.fieldOffset<frames.Frame>("resultSlot")))
@@ -1148,6 +1180,37 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
 
         return values.TAG_OBJ | pack
     end
+end
+
+-- Whether the image at `key` holds word `part` of function `id`'s identity,
+-- as saveIdentity writes it.
+local function savedIdentityWord(c: voidptr, image: uint64, key: uint64, id: uint64, part: uint64): boolean
+    local word = catalog.identityWord(c, id, part)
+    local saved = valueAt(image, key)
+    if word == 0ULL or saved == values.NIL then
+        return word == 0ULL and saved == values.NIL
+    end
+    local text = strings.header(saved)
+    local at = native.pointer(catalog.base(c, id) + (word & values.PAYLOAD))
+    local count = native.load64(at, 0)
+    if text == 0ULL or strings.length(text) ~= count then
+        return false
+    end
+    local bytes = native.pointer(strings.bytes(text))
+    local index: uint64 = 0ULL
+    while index < count do
+        if native.load8(bytes, native.index(index)) ~= native.load8(at, native.index(index + 8ULL)) then
+            return false
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+local function savedIdentity(c: voidptr, image: uint64, id: uint64): boolean
+    return savedIdentityWord(c, image, SAVED_DIGEST, id, catalog.IDENTITY_DIGEST)
+        and savedIdentityWord(c, image, SAVED_SYMBOL, id, catalog.IDENTITY_SYMBOL)
 end
 
 local function checkpointInfo(c: voidptr, id: uint64): uint64
@@ -1186,6 +1249,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
         local info = native.pointer(checkpointInfo(c, id))
         local n = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
         if target(closure) ~= id + 1ULL
+            or not savedIdentity(c, image, id)
             or (index == 1ULL and closure ~= body)
             or (pc == 0ULL and (index ~= depth or not paused))
             or pc >= n
@@ -1217,7 +1281,7 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             if slot ~= 0ULL or wanted ~= 1ULL or kind ~= frames.THREAD_DESTINATION then
                 error("snapshot: invalid coroutine root result")
             end
-        elseif kind ~= frames.CALLER_DESTINATION then
+        elseif kind ~= frames.CALLER_DESTINATION and kind ~= frames.TYPED_DESTINATION then
             -- A pcall: the parent waits after its PCall, whose admitted
             -- instruction names the base; the results land past its status.
             local site = native.pointer(
@@ -1262,10 +1326,22 @@ local function verifyCheckpoint(c: voidptr, pack: uint64, depth: uint64, yieldin
             end
             local site = native.pointer(contract)
             local expected = native.load64(site, native.fieldOffset<catalog.Callsite>("target"))
+            local typedCall = native.word(
+                native.load8(
+                    native.pointer(
+                        native.load64(
+                            parent,
+                            native.fieldOffset<frames.FunctionInfo>("code")
+                        ) + (parentResume - 1ULL) * INSTRUCTION
+                    ),
+                    0
+                )
+            ) == opcodes.TYPED_CALLT
             if (expected ~= 0xffffffffULL and expected ~= id)
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("resumePC")) ~= parentResume
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("resultSlot")) ~= slot
                 or native.load64(site, native.fieldOffset<catalog.Callsite>("wanted")) ~= wanted
+                or (kind == frames.TYPED_DESTINATION) ~= typedCall
             then
                 error("snapshot: coroutine return destination changed")
             end
@@ -1326,6 +1402,7 @@ local function restoreStack(ctx: voidptr, c: voidptr, pack: uint64, thread: uint
                 frames.wantResults(state, child, wordAt(image, SAVED_RESULT_COUNT)) ~= 1ULL
                 or (kind == frames.PROTECTED_DESTINATION and frames.protect(state, child) ~= 1ULL)
                 or (kind == frames.PROTECTED_PACK_DESTINATION and frames.protectpack(state, child) ~= 1ULL)
+                or (kind == frames.TYPED_DESTINATION and frames.typedresult(state, child) ~= 1ULL)
                 or frames.publish(state, parent, child, parentResume) ~= 1ULL
             )
         then

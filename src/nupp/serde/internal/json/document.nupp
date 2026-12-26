@@ -3,7 +3,6 @@ module nupp.serde.internal.json.document
 local core = require("nupp.serde.internal.value")
 local publication = require("nupp.serde.internal.publication")
 local syntax = require("nupp.serde.internal.json.syntax")
-local metatable = require("nupp.internal.metatable")
 
 export record Name is core.WireField
     --- The member name from the JSON object, with its escapes decoded.
@@ -18,7 +17,7 @@ export record Name is core.WireField
 end
 
 export function name(field: core.WireField): string
-    if metatable.get(field) ~= Name then
+    if not (field is Name) then
         error("field identity is not a JSON name", 2)
     end
     return (field as Name).name

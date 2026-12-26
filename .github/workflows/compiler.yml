@@ -25,41 +25,11 @@ permissions:
   contents: read
   actions: read
 
-# Grouped per ref, so a newer push to the same ref cancels the older run.
-#
-# This was briefly grouped per commit, to keep a result against every commit in
-# the trunk's history rather than only against the tip. It cost more than it
-# bought: a per-commit group is a group of one, so nothing ever supersedes
-# anything, and the macOS leg takes an hour and a half against commits that land
-# every few minutes. The queue grows without bound, and the answer a run finally
-# gives is about a commit twenty commits behind the tip -- which leaves the tip,
-# the one commit anybody is going to act on, the last thing to be tested.
-#
-# What is given up is the ability to say "this commit was green and the next one
-# was red" directly. A cancelled run means a later run covers both commits, so a
-# failure there is bisected rather than read off. That is the cheaper half of the
-# trade, because the trunk is fixed forward: what matters is that the tip is
-# tested promptly, and under the per-commit shape it never was.
-#
-# A worktree branch loses nothing by this. The old shape kept its run alive on
-# the grounds that it is the only thing standing between that commit and the
-# trunk, but a second push to the same branch has already replaced the commit
-# that run was answering about; the branch's tip is the only answer its task
-# wants, and that is the run that survives.
-#
-# The event name is in the key so a push cannot cancel the nightly backstop
-# declared above: a scheduled run's `github.ref` is `refs/heads/main` too.
-#
-# A trunk push lets the run in progress finish. When several agents land on
-# one trunk minutes apart, cancelling in progress meant no run ever finished
-# and the trunk had no answer at all. Without it a group still holds at most
-# one pending run, and a newer push replaces that one, so the queue stays
-# bounded: one run finishing, and the tip waiting behind it.
-# A draft push can arrive after ready_for_review for the same ref.
-# Keep its skipped run from canceling the checks that just started.
+# A second run started on the same ref replaces the first. The event name is in
+# the key, so a run started by hand does not cancel the nightly one.
 concurrency:
-  group: ${{ github.event.pull_request.draft && 'draft-' || '' }}${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ !(github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'core-dev' || github.ref_name == github.event.repository.default_branch)) }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # The VM compiler bootstraps the tree, built from the pinned stage-zero image
 # when no restored one is current, and runs everything. It runs interpreted:
@@ -70,70 +40,23 @@ env:
   NUPP_VM_AUTO_LINK: "0"
   NUPP_CI_COMPILER_HANDOFF: "true"
   NUPP_TEST_NODE_VERSION: "26.14.0"
-  # A pull request or a push to a task branch runs the Linux checks: the
-  # classifier, formatting and the checker, the Linux compiler and the Linux
-  # legs the change reaches (`classifier.forPullRequest`). macOS, Windows and
-  # the fixpoint run in the merge queue on the commit it would land, and on
-  # trunk pushes, the nightly run and a dispatch. A pull request that changes
-  # the runtime, the C bridge, processes or bundles, or has the `ci:windows`
-  # label, also runs the Windows subset (NUPP_CI_WINDOWS_PR below).
-  NUPP_CI_PR_PROFILE: >-
-    ${{ (github.event_name == 'push'
-      && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
-      && github.ref_name != github.event.repository.default_branch)
-      || github.event_name == 'pull_request' }}
-  # A pull request, not a task-branch push, keeps the Windows subset when the
-  # classifier's `windows-pr` surface is reached. Both the classifier and the
-  # matrix composer read it.
-  NUPP_CI_WINDOWS_PR: ${{ github.event_name == 'pull_request' }}
-  # A `ci:windows` label asks for the same subset on a pull request whatever
-  # paths it changes, as `ci:macos` asks for the macOS suite.
-  NUPP_CI_WINDOWS_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:windows') }}
-  # Use one Mac runner for sensitive merge candidates. Full runs are nightly
-  # or explicitly requested; task-branch runs leave Macs to the merge queue.
-  # A `[ci macos]` commit or a `ci:macos` label still asks for the full macOS
-  # suite on a task branch, and the pull request profile keeps it.
-  NUPP_CI_MACOS_MODE: >-
-    ${{ (github.event_name == 'schedule'
-      || (github.event_name == 'workflow_dispatch' && inputs.macos)
-      || (github.event_name == 'push' && contains(github.event.head_commit.message, '[ci macos]'))
-      || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:macos')))
-      && 'full'
-      || (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')
-      && 'smoke' || 'off' }}
-  # Pull requests, task branches and merge candidates test the compiler the
-  # trunk's builder produced from their sources, without rebuilding it with
-  # its own lowering. That rebuild costs a cold catalog whenever compiler
-  # sources change, and the fixpoint job already rebuilds it to check that it
-  # reproduces itself. Trunk, nightly and dispatch runs keep the second stage,
-  # so the nightly is the first to run the suites on it. Windows builds its own
-  # second stage in the queue (`windows-second-stage` below).
-  NUPP_CORE_SECOND_STAGE: >-
-    ${{ ((github.event_name == 'push'
-      && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
-      && github.ref_name != github.event.repository.default_branch)
-      || github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '' }}
+  # A run started without the full macOS suite runs a smoke test there instead.
+  NUPP_CI_MACOS_MODE: ${{ (github.event_name == 'schedule' || inputs.macos) && 'full' || 'smoke' }}
 
 jobs:
-  # Everything a run can decide before it provisions anything. This is the job
-  # that must stay cheap: every other job waits on it, so a minute here is a
-  # minute added to every path through the graph.
+  # What a run decides before it provisions anything. Every other job waits on
+  # it, so it stays cheap.
   classify:
-    name: Classify the change
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: Choose the jobs
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # The trunk's last green run is only on the API.
+    # The last nightly run is only on the API.
     permissions:
       contents: read
       actions: read
     outputs:
-      busy: ${{ steps.capacity.outputs.busy }}
-      trunk-run: ${{ steps.changed.outputs.trunk-run }}
-      queue-run: ${{ steps.queue-run.outputs.id }}
+      trunk-run: ${{ steps.last.outputs.trunk-run }}
       trunk-commits: ${{ steps.trunk-commits.outputs.commits }}
-      pr-profile: ${{ env.NUPP_CI_PR_PROFILE }}
       timing-snapshot: ${{ steps.publish-timings.outcome == 'success' && github.run_attempt || '' }}
       docs-site: ${{ steps.classify.outputs.docs-site }}
       fast-checks: ${{ steps.classify.outputs.fast-checks }}
@@ -156,14 +79,10 @@ jobs:
       build-macos: ${{ steps.matrix.outputs.build-macos }}
       build-windows-arm64: ${{ steps.matrix.outputs.build-windows-arm64 }}
       selection: ${{ steps.classify.outputs.selection }}
-      mini-linux: ${{ steps.mini-route.outputs.linux }}
-      mini-macos: ${{ steps.mini-route.outputs.macos }}
     steps:
-
       # Every job waits for this one. The fetch takes about ten seconds, but
       # one took 566 (run 51830017871), so a slow one is stopped and tried
-      # again. The classifier needs the history: it looks for the merge base
-      # with each trunk and the trunk's last green commit.
+      # again. A branch's run needs the history to name its ancestors.
       - name: Check out the repository
         id: checkout
         timeout-minutes: 2
@@ -202,234 +121,27 @@ jobs:
           path: .nupp-cache/classifier-toolchain
           key: ${{ steps.classifier-interpreter.outputs.cache-primary-key }}
 
-      - name: Name the changed paths
-        id: changed
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          usable() {
-            [ -n "$1" ] \
-              && [ "$1" != "0000000000000000000000000000000000000000" ] \
-              && git cat-file -e "$1^{commit}" 2>/dev/null
-          }
-
-          # Include the development trunk even when GitHub's default is main.
-          trunk=false
-          case "$REF" in
-            refs/heads/main|refs/heads/core-dev|"refs/heads/$DEFAULT_BRANCH") trunk=true ;;
-          esac
-
-          # Main has not moved since a nightly run finished on it.
-          if [ "$EVENT" = schedule ]; then
-            finished=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
-              -f event=schedule -f head_sha="$HEAD_SHA" -F per_page=10 --jq \
-              '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first | .html_url // empty') || finished=''
-            if [ -n "$finished" ]; then
-              echo "trunk-run=$finished" >> "$GITHUB_OUTPUT"
-              echo "[The last nightly run]($finished) tested this commit." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-          fi
-
-          base=""
-          if [ "$EVENT" = pull_request ]; then
-            base=$PR_BASE
-          elif [ "$EVENT" = merge_group ]; then
-            # Include every queued change the synthetic commit would land.
-            # Its previous queue commit may carry work still outside the trunk.
-            case "$MERGE_GROUP_BASE_REF" in
-              refs/heads/*)
-                target="refs/remotes/origin/${MERGE_GROUP_BASE_REF#refs/heads/}"
-                base=$(git merge-base "$target" "$HEAD_SHA" 2>/dev/null || true)
-                ;;
-            esac
-            # The preceding entry checks its code. A docs-only or
-            # validator-only entry runs its own checks on the combined
-            # checkout. GitHub rebuilds it if the preceding entry fails.
-            if usable "$HEAD_SHA^1"; then
-              git diff --name-only --no-renames "$HEAD_SHA^1" "$HEAD_SHA" > own-paths.txt
-              separate=$(luajit -e '
-                io.write(dofile(".github/scripts/classify-changes.lua").queueEntryFile("own-paths.txt") and "yes" or "no")') || separate=no
-              if [ "$separate" = yes ]; then
-                base=$(git rev-parse "$HEAD_SHA^1")
-                echo "This entry runs its own documentation, spec or validator checks. The preceding entry checks the code." >> "$GITHUB_STEP_SUMMARY"
-              fi
-            fi
-          elif [ "$EVENT" = push ] && [ "$trunk" = true ]; then
-            # A trunk is compared against the last commit of its own that a
-            # run of this workflow passed.
-            #
-            # `before` is the tempting answer and it is wrong twice. A newer
-            # push cancels the run of the one before it, so a compiler change
-            # followed a minute later by a documentation change would be
-            # answered by a run that looked only at documentation; and a run
-            # that fails leaves a `before` whose failure the next narrow run
-            # never looks at again. Against the last green commit neither can
-            # happen: everything since then is in the diff until a run passes
-            # with it there. While the trunk is red that is a wide diff, which
-            # is what a red trunk should cost.
-            for sha in $(gh api \
-                "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs?branch=${REF#refs/heads/}&event=push&status=success&per_page=30" \
-                --jq '.workflow_runs[].head_sha' 2>/dev/null || true); do
-              if usable "$sha" && git merge-base --is-ancestor "$sha" "$HEAD_SHA"; then
-                base=$sha
-                break
-              fi
-            done
-          elif [ "$EVENT" = push ]; then
-            # A branch is compared against the trunk it will become, never
-            # against its own previous tip.
-            #
-            # What this run authorises is pushing `HEAD_SHA` to a trunk, so the
-            # question is what this commit changes about that trunk -- not what
-            # its last commit changed about the one before it. Narrowing
-            # against `before` opens a real hole: a commit that fails the GPU
-            # job, then a commit touching only documentation, and the second
-            # run skips GPU, goes green, and carries the first one's failure
-            # onto the trunk. Comparing against the merge base costs the same
-            # and cannot do that.
-            #
-            # It is also the honest answer for the case that happens most here:
-            # a task worktree pushed once when its work is done, whose `before`
-            # is all zeros because the branch is new.
-            #
-            # Which trunk is not said anywhere, so it is the one this branch
-            # left most recently. Measuring every branch against `main` made
-            # each branch of another trunk a change to everything.
-            distance=""
-            for name in $(printf '%s\n' "$DEFAULT_BRANCH" main core-dev | awk 'NF && !seen[$0]++'); do
-              git fetch --no-tags origin "$name" 2>/dev/null || continue
-              candidate=$(git merge-base FETCH_HEAD "$HEAD_SHA" 2>/dev/null || true)
-              usable "$candidate" || continue
-              if [ "$candidate" = "$HEAD_SHA" ]; then
-                # A branch created at a trunk commit needs that commit's verdict.
-                # A missing run or an API error leaves the normal checks in place.
-                owner=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
-                  -f branch="$name" -f event=push -f head_sha="$HEAD_SHA" -F per_page=10 \
-                  --jq '[.workflow_runs[] | select(.conclusion != "cancelled" and .conclusion != "skipped")] | first | .html_url // empty') || owner=''
-                if [ -n "$owner" ]; then
-                  echo "trunk-run=$owner" >> "$GITHUB_OUTPUT"
-                  echo "This branch points at the commit covered by [the $name run]($owner)." >> "$GITHUB_STEP_SUMMARY"
-                  exit 0
-                fi
-              fi
-              ahead=$(git rev-list --count "$candidate..$HEAD_SHA")
-              if [ -z "$distance" ] || [ "$ahead" -lt "$distance" ]; then
-                base=$candidate
-                distance=$ahead
-              fi
-            done
-            # A branch with no common history with a trunk has no merge base,
-            # and `before` is then better than nothing.
-            if ! usable "$base"; then
-              base=$PUSH_BEFORE
-            fi
-          fi
-
-          # A tag, a schedule and a manual dispatch have no diff to narrow, and
-          # neither does a branch whose merge base could not be found or a
-          # trunk no run has passed on. An empty list means "everything",
-          # which the classifier decides rather than this shell.
-          if usable "$base"; then
-            echo "comparing against $base"
-            echo "base=$base" >> "$GITHUB_OUTPUT"
-            git diff --name-only --no-renames "$base" "$HEAD_SHA" > changed-paths.txt
-          else
-            : > changed-paths.txt
-          fi
-          echo "--- changed paths ---"
-          cat changed-paths.txt
-
-      # A change to suite files alone reaches those suites and the suites that
-      # require them (`scripts/test-selection.lua`, which `scripts/test-changed`
-      # runs locally), so the legs run those (`composer.changedSuites`). Any
-      # other path keeps the full lanes, and the nightly run and a dispatch
-      # always run them.
-      - name: Name the suites a suite-only change reaches
-        id: changed-suites
-        if: >-
-          steps.changed.outputs.trunk-run == ''
-          && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
-        run: |
-          suites=$(luajit -e '
-            local paths = {}
-            for line in io.lines("changed-paths.txt") do
-              if line ~= "" then paths[#paths + 1] = line end
-            end
-            local reached = #paths > 0 and dofile("scripts/test-selection.lua").suitesReached(paths)
-            io.write(reached and table.concat(reached, " ") or "")')
-          echo "suites=$suites" >> "$GITHUB_OUTPUT"
-          if [ -n "$suites" ]; then
-            echo "Only suite files changed; the legs run $suites." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      # The merge queue lands the commit it tested, so a trunk push of a commit
-      # whose queue run passed would run the same checks on the same tree a
-      # second time: about half an hour on every runner the queue had just
-      # freed, once per landing. Its result stands for the push instead, which
-      # keeps the jobs that save the trunk's caches
-      # (`classifier.forQueueCovered`). The nightly run still runs everything.
-      - name: Find the merge queue's run of this commit
-        id: queue-run
-        # Merge groups run a smoke check. Honor a full macOS push request.
-        if: >-
-          steps.changed.outputs.trunk-run == '' && github.event_name == 'push'
-          && env.NUPP_CI_MACOS_MODE != 'full'
-          && (github.ref_name == 'main' || github.ref_name == 'core-dev'
-            || github.ref_name == github.event.repository.default_branch)
+      - name: Look for a nightly run that finished on this commit
+        id: last
+        if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.sha }}
-          GREEN_BASE: ${{ steps.changed.outputs.base }}
-          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          # A focused tip covers only its parent-to-tip diff. A revert
-          # can leave a different set of jobs on the cumulative push.
-          parent=$(git rev-parse --verify "$HEAD_SHA^1") || exit 0
-          git diff --name-only --no-renames "$parent" "$HEAD_SHA" > own-paths.txt || exit 0
-          separate=$(luajit -e '
-            io.write(dofile(".github/scripts/classify-changes.lua").queueEntryFile("own-paths.txt") and "yes" or "no")') || exit 0
-          [ "$separate" = yes ] || [ "$separate" = no ] || exit 0
-          if [ "$separate" = yes ] && [ "$parent" != "$GREEN_BASE" ]; then
-            if producer=$(bash .github/scripts/queue-specs.sh "$GREEN_BASE" "$PUSH_BEFORE" "$HEAD_SHA"); then
-              url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$producer"
-              echo "id=$producer" >> "$GITHUB_OUTPUT"
-              echo "url=$url" >> "$GITHUB_OUTPUT"
-              echo "The [compiler run]($url) and each subsequent spec or validator entry passed in the queue." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "No matching chain of queue runs. Run the combined checks here." >> "$GITHUB_STEP_SUMMARY"
-            fi
-            exit 0
-          fi
-          found=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
-            -f event=merge_group -f head_sha="$HEAD_SHA" -f status=success -F per_page=5 \
-            --jq '[.workflow_runs[] | select(.head_sha == env.HEAD_SHA and .conclusion == "success")] | (.[0] // empty) | "\(.id) \(.html_url)"') || found=''
-          if [ -n "$found" ]; then
-            url=${found#* }
-            echo "id=${found%% *}" >> "$GITHUB_OUTPUT"
-            echo "url=$url" >> "$GITHUB_OUTPUT"
-            echo "The merge queue's [run of this commit]($url) passed; this push keeps only the jobs that save the trunk's caches." >> "$GITHUB_STEP_SUMMARY"
+          finished=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs" \
+            -f event=schedule -f head_sha="$GITHUB_SHA" -F per_page=10 --jq \
+            '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | first | .html_url // empty') || finished=''
+          if [ -n "$finished" ]; then
+            echo "trunk-run=$finished" >> "$GITHUB_OUTPUT"
+            echo "[The last nightly run]($finished) tested this commit." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       # Off the default branch a build job may start only from a compiler the
       # default branch built from one of this commit's own ancestors
       # (`.github/actions/prepare`). These are the nearest of them, newest
-      # first, along the default branch's first parents. A queue-covered
-      # push also needs this list for the Windows compiler probe.
+      # first, along the default branch's first parents.
       - name: Name the trunk commits this one contains
         id: trunk-commits
-        if: >-
-          steps.changed.outputs.trunk-run == ''
-          && (steps.queue-run.outputs.id != ''
-            || github.ref != format('refs/heads/{0}', github.event.repository.default_branch))
+        if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           HEAD_SHA: ${{ github.sha }}
@@ -439,27 +151,9 @@ jobs:
             echo "commits=$(git rev-list --first-parent --max-count=50 "$base" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
           fi
 
-      # C is checked only when something that decides its formatting or its
-      # lint changed: a C source or header, its CMake, the tools'
-      # configuration, their pins or the scripts that run them. An empty list
-      # is "everything", as it is for the classifier, so a run with no diff
-      # still checks.
-      - name: Name the C changes
-        id: c-changed
-        if: steps.changed.outputs.trunk-run == ''
-        run: |
-          if [ ! -s changed-paths.txt ] || grep -Eq \
-              '\.(c|h|cmake)$|(^|/)CMakeLists\.txt$|^\.(clang-format|clang-tidy|uncrustify\.cfg|gersemirc)$|^scripts/(format-c|lint-c)$|^scripts/toolchain(\.pins)?$' \
-              changed-paths.txt; then
-            echo "check=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "check=false" >> "$GITHUB_OUTPUT"
-          fi
-
       # Uncrustify is cached by its pin alone, as scripts/toolchain keys it, so
       # a change to the toolchain rules does not build it again.
       - name: Cache Uncrustify
-        if: steps.c-changed.outputs.check == 'true'
         uses: actions/cache@v4
         with:
           path: .nupp-cache/toolchain/uncrustify
@@ -468,13 +162,11 @@ jobs:
             hashFiles('scripts/toolchain.pins') }}
 
       - name: Check C formatting
-        if: steps.c-changed.outputs.check == 'true'
         run: ./scripts/format-c --check
 
       # The upstream headers the lint compiles against, unpacked and
       # configured once per pin (scripts/lint-c).
       - name: Cache the C lint's headers
-        if: steps.c-changed.outputs.check == 'true'
         uses: actions/cache@v4
         with:
           path: build/c-lint/sources
@@ -483,23 +175,13 @@ jobs:
             hashFiles('scripts/toolchain.pins', 'scripts/lint-c') }}
 
       - name: Lint C
-        if: steps.c-changed.outputs.check == 'true'
         run: ./scripts/lint-c
 
-      - name: Classify the affected surfaces
+      # No changed path is named, so this selects every job.
+      - name: Select the jobs
         id: classify
-        if: steps.changed.outputs.trunk-run == ''
-        # With the NUPP_LINUX_ONLY variable 'true', every run but the nightly
-        # one leaves out macOS and Windows. Unset, every platform runs.
-        env:
-          NUPP_CI_LINUX_ONLY: >-
-            ${{ vars.NUPP_LINUX_ONLY == 'true'
-            && github.event_name != 'schedule' }}
-          NUPP_CI_SUITES: ${{ steps.changed-suites.outputs.suites }}
-          NUPP_CI_QUEUE_COVERED: ${{ steps.queue-run.outputs.url != '' }}
-        # NUPP_CI_PR_PROFILE, from the workflow's environment, narrows a pull
-        # request or task branch to the Linux checks.
-        run: luajit .github/scripts/classify-changes.lua < changed-paths.txt
+        if: steps.last.outputs.trunk-run == ''
+        run: luajit .github/scripts/classify-changes.lua < /dev/null
 
       # The classifier and the workflow have to agree about which jobs exist.
       # They are two files, so the only thing that keeps them agreeing is this
@@ -508,22 +190,12 @@ jobs:
         run: |
           bash .github/scripts/test-required-ci.sh
           bash .github/scripts/test-merge-suite-timings.sh
-          bash .github/scripts/test-stage-leg-caches.sh
-          bash .github/scripts/test-windows-current-compiler.sh
           bash .github/scripts/test-trunk-compiler-keys.sh
-          node --test .github/scripts/test-restore-pr-compiler.mjs
-          bash .github/scripts/test-restore-queue-artifact.sh
 
       - name: Check the VS Code manifest
-        if: >-
-          contains(steps.classify.outputs.selection, '"vscode-manifest"')
-          || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: node editors/vscode/scripts/check-extension.js
 
       - name: Check the local validation driver
-        if: >-
-          contains(steps.classify.outputs.selection, '"local-validation"')
-          || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: node --test .github/scripts/test-validate-local.mjs
 
       - name: Validate the workflow against the classifier
@@ -534,23 +206,6 @@ jobs:
       - name: Check the lens gate runs only in the merge queue
         run: luajit .github/scripts/test-lens-gate.lua
 
-      # A burst of PRs can put hundreds of shards ahead of required-ci.
-      # Count competing compiler runs once, after the local classification.
-      # A stale count or an unavailable API changes only concurrency.
-      - name: Check for competing compiler runs
-        id: capacity
-        if: github.event_name == 'pull_request' && steps.classify.outputs.linux-integration == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if timeout 8s gh api "repos/$GITHUB_REPOSITORY/actions/workflows/compiler.yml/runs?per_page=30" |
-              jq -e --arg self "$GITHUB_RUN_ID" '
-                [.workflow_runs[] | select((.id | tostring) != $self)
-                  | select(.status == "queued" or .status == "in_progress")] | length >= 2' >/dev/null; then
-            echo "busy=true" >> "$GITHUB_OUTPUT"
-          fi
-
       # Each platform's legs as data, and which platforms need a compiler built.
       - name: Compose the integration matrices
         id: matrix
@@ -558,12 +213,9 @@ jobs:
           SELECTED_LINUX: ${{ steps.classify.outputs.linux-integration }}
           SELECTED_MACOS: ${{ steps.classify.outputs.macos-integration }}
           SELECTED_MACOS_SMOKE: ${{ steps.classify.outputs.macos-smoke }}
-          SELECTED_SUITES: ${{ steps.changed-suites.outputs.suites }}
           SELECTED_FAST_CHECKS: ${{ steps.classify.outputs.fast-checks }}
           SELECTED_WINDOWS_ARM64: ${{ steps.classify.outputs.windows-integration }}
-          SELECTED_WINDOWS_ARM64_COMPILER: >-
-            ${{ steps.classify.outputs.gpu-windows == 'true'
-            || contains(steps.classify.outputs.queue-builds, 'windows') }}
+          SELECTED_WINDOWS_ARM64_COMPILER: ${{ steps.classify.outputs.gpu-windows }}
           SELECTED_MEASUREMENT: ${{ contains(steps.classify.outputs.selection, '"measurement"') }}
           SELECTED_TIER_UP: ${{ contains(steps.classify.outputs.selection, '"tier-up"') }}
           MACOS_FULL: ${{ env.NUPP_CI_MACOS_MODE == 'full' }}
@@ -574,37 +226,12 @@ jobs:
             || contains(steps.classify.outputs.selection, '"everything"')
             || contains(steps.classify.outputs.selection, '"unclassified"') }}
           SELECTED_LINUX_COMPILER: >-
-            ${{ contains(steps.classify.outputs.queue-builds, 'linux')
-            || steps.classify.outputs.fast-checks == 'true'
+            ${{ steps.classify.outputs.fast-checks == 'true'
             || steps.classify.outputs.docs-site == 'true'
             || steps.classify.outputs.gpu-linux == 'true'
             || steps.classify.outputs.proofs == 'true'
             || steps.classify.outputs.fixpoint == 'true' }}
         run: luajit .github/scripts/compose-integration-matrix.lua
-
-      # A compiler the mini built carries the mini's checkout path, and the
-      # bench runner's `--against` side blanks NUPP_COMPILER_ROOT, so its
-      # children look for the prelude there (run 48345128236). A change the
-      # measurement group covers builds its compiler on a hosted runner.
-      - name: Keep exact hosted compiler cache hits on the fast path
-        id: mini-route
-        if: >-
-          github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          vars.NUPP_MINI_COMPILER == 'true'
-          && !contains(steps.classify.outputs.selection, '"measurement"')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BASE_REF: ${{ github.base_ref }}
-          USE_MINI: ${{ contains(github.event.pull_request.labels.*.name, 'ci:mini') }}
-          LINUX: ${{ steps.matrix.outputs.build-linux }}
-          MACOS: ${{ steps.matrix.outputs.build-macos }}
-          PINS: ${{ hashFiles('scripts/toolchain.pins') }}
-          # Match the compiler inputs in .github/actions/prepare.
-          INPUTS: >-
-            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
-            'nupp.lua', 'notices/**', 'tests/run.lua') }}
-        run: bash .github/scripts/route-mini-compiler.sh
 
       - name: Restore merged suite history
         id: timing-history
@@ -618,21 +245,9 @@ jobs:
           key: nupp-suite-history-v1-${{ github.run_id }}_${{ github.run_attempt }}
           restore-keys: nupp-suite-history-v1-
 
-      - name: Recover suite history from a trunk
-        id: shared-timing-history
-        if: steps.timing-history.outcome != 'skipped' && steps.timing-history.outputs.cache-matched-key == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          bash .github/scripts/restore-trunk-artifact.sh nupp-suite-timings-v1 build/ci-timings
-          if compgen -G "build/ci-timings/*.json" >/dev/null; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Publish the suite timing snapshot
         id: publish-timings
-        if: steps.timing-history.outputs.cache-matched-key != '' || steps.shared-timing-history.outputs.found == 'true'
+        if: steps.timing-history.outputs.cache-matched-key != ''
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -641,164 +256,6 @@ jobs:
           if-no-files-found: error
           retention-days: 2
 
-  # The author checks that need no compiler (scripts/author-checks): the spec
-  # and doc lint, the PR body and file size, each under its own time bound.
-  # They start with the run, beside the builds, and take seconds, so they
-  # never wait on a build or hold one up. A PR or merge group commit's first
-  # parent is the base it lands on, so two commits of history are enough.
-  # The table goes to the job summary, which is where review reads it.
-  author-checks:
-    name: Author checks
-    if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
-      || github.event_name == 'merge_group'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      empty: ${{ steps.author.outputs.empty }}
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 2
-
-      - name: Restore the classifier interpreter
-        id: author-interpreter
-        uses: actions/cache/restore@v4
-        with:
-          path: .nupp-cache/classifier-toolchain
-          key: >-
-            nupp-classifier-luajit-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/toolchain', 'scripts/patches/luajit.patch') }}
-
-      - name: Provide a Lua interpreter
-        env:
-          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/classifier-toolchain
-        run: |
-          interpreter=$(./scripts/toolchain luajit)
-          echo "$interpreter/bin" >> "$GITHUB_PATH"
-
-      # Only a PR has a body; a merge group's rows that read one say so.
-      - name: Run the author checks
-        id: author
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          set -- HEAD^1 --summary "$GITHUB_STEP_SUMMARY"
-          if [ "$EVENT" = pull_request ]; then
-            gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/body.md"
-            set -- "$@" --body "$RUNNER_TEMP/body.md"
-          fi
-          scripts/author-checks "$@" --list-cases "$RUNNER_TEMP/cases.txt"
-          if [[ -f "$RUNNER_TEMP/cases.txt" && ! -s "$RUNNER_TEMP/cases.txt" ]]; then
-            echo "empty=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  # Each new test case, run on the base commit's compiler with the change's
-  # test files over the base's: a case that passes there tests nothing the
-  # change did. Author checks already discover these cases. Skip the ARM64
-  # runner only for an explicitly empty list. Otherwise it rediscovers the
-  # cases and restores the base compiler by its sources' key.
-  # The run is bounded at 15 minutes and lists the cases it did not reach.
-  test-strength:
-    name: Test strength
-    needs: author-checks
-    if: >-
-      ((github.event_name == 'pull_request' && !github.event.pull_request.draft)
-      || github.event_name == 'merge_group')
-      && needs.author-checks.outputs.empty != 'true'
-    runs-on: ubuntu-24.04-arm
-    # The job's own bound is 15 minutes, from naming the cases to the last
-    # case; this one only catches a step that hangs outside it.
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 2
-
-      - name: Restore the classifier interpreter
-        id: strength-interpreter
-        uses: actions/cache/restore@v4
-        with:
-          path: .nupp-cache/classifier-toolchain
-          key: >-
-            nupp-classifier-luajit-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('scripts/toolchain.pins', 'scripts/toolchain', 'scripts/patches/luajit.patch') }}
-
-      - name: Provide a Lua interpreter
-        env:
-          NUPP_TOOLCHAIN_DIR: ${{ github.workspace }}/.nupp-cache/classifier-toolchain
-        run: |
-          interpreter=$(./scripts/toolchain luajit)
-          echo "$interpreter/bin" >> "$GITHUB_PATH"
-
-      # This runner is ARM64, unlike `classify`, so it saves its own copy;
-      # building LuaJIT costs a minute.
-      - name: Save the classifier interpreter
-        if: steps.strength-interpreter.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/classifier-toolchain
-          key: ${{ steps.strength-interpreter.outputs.cache-primary-key }}
-
-      # The change's test files and the runner go aside, since the base has
-      # neither. The 15-minute bound starts here.
-      - name: Name the new cases
-        id: cases
-        run: |
-          set -euo pipefail
-          echo "deadline=$(( $(date +%s) + 900 ))" >> "$GITHUB_OUTPUT"
-          scripts/author-checks HEAD^1 --only "Test strength,Diff coverage" \
-            --list-cases "$RUNNER_TEMP/cases.txt" --summary "$GITHUB_STEP_SUMMARY"
-          if [ -s "$RUNNER_TEMP/cases.txt" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            git diff --name-only --diff-filter=ACMR HEAD^1 HEAD -- tests | tar -cf "$RUNNER_TEMP/tests.tar" -T -
-            cp scripts/test-strength "$RUNNER_TEMP/test-strength"
-          fi
-
-      - name: Check out the base
-        if: steps.cases.outputs.run == 'true'
-        run: git checkout --quiet --detach HEAD^1
-
-      # A base compiler the trunk did not save is built here, inside the
-      # bound, so a cold cache costs this row its answer and not the run.
-      - name: Prepare the base's compiler
-        id: prepare
-        if: steps.cases.outputs.run == 'true'
-        timeout-minutes: 12
-        continue-on-error: true
-        uses: ./.github/actions/prepare
-
-      - name: Run the new cases on the base
-        if: steps.cases.outputs.run == 'true'
-        env:
-          PREPARED: ${{ steps.prepare.outcome }}
-          DEADLINE: ${{ steps.cases.outputs.deadline }}
-        run: |
-          set -euo pipefail
-          left=$(( DEADLINE - $(date +%s) ))
-          if [ "$PREPARED" != success ] || [ "$left" -le 0 ]; then
-            {
-              printf '## Test strength\n\nNot run: the base compiler was not ready inside the 15-minute bound.\n'
-              printf 'Not reached:'
-              while IFS= read -r case; do printf ' `%s`' "$case"; done < "$RUNNER_TEMP/cases.txt"
-              printf '\n'
-            } | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          tar -xf "$RUNNER_TEMP/tests.tar"
-          sh "$RUNNER_TEMP/test-strength" "$RUNNER_TEMP/cases.txt" "$left" | tee -a "$GITHUB_STEP_SUMMARY"
-
   # The compiler for these sources, once per platform. Every job below runs
   # it, and each used to rebuild it for itself: on a compiler change that was
   # the same six minutes of lowering in every job at once. This job is the one
@@ -806,40 +263,10 @@ jobs:
   #
   # Linux's full compiler matrix runs on ARM64. The focused x86-64 job builds
   # its own compiler and runs the backend against the Linux x64 runtime.
-  mini-linux:
-    name: mini/ci (linux)
-    needs: classify
-    if: >-
-      github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      needs.classify.outputs.mini-linux == 'true'
-    permissions:
-      contents: read
-      actions: write
-    uses: ./.github/workflows/request-mini-compiler.yml
-    with:
-      platform: linux
-
-  mini-macos:
-    name: mini/ci (macos)
-    needs: classify
-    if: >-
-      github.event_name == 'pull_request' && github.event.pull_request.user.id == 190930 &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      needs.classify.outputs.mini-macos == 'true' && (needs.classify.outputs.macos-integration == 'true' || contains(needs.classify.outputs.selection, '"bootstrap"') || contains(needs.classify.outputs.selection, '"packaging"'))
-    permissions:
-      contents: read
-      actions: write
-    uses: ./.github/workflows/request-mini-compiler.yml
-    with:
-      platform: macos
-
   build-linux:
     name: Build the compiler / Linux arm64
-    needs: [classify, mini-linux]
-    if: >-
-      !cancelled() && needs.classify.result == 'success' && needs.classify.outputs.build-linux == 'true'
-      && needs.mini-linux.outputs.ready != 'true'
+    needs: classify
+    if: needs.classify.outputs.build-linux == 'true'
     runs-on: ubuntu-24.04-arm
     # A cold start lowers the compiler twice from the pinned stage zero.
     # An empty native-core cache builds the compiler twice from the seed.
@@ -847,7 +274,7 @@ jobs:
     # 4-core runner (about 8 minutes for the catalog, then the second stage),
     # so 23 minutes is too short for it. Partial-evaluator-only changes reuse
     # the trunk's pieces and finish in about 2.
-    timeout-minutes: ${{ needs.classify.outputs.pr-profile == 'true' && 40 || 70 }}
+    timeout-minutes: 70
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -859,129 +286,15 @@ jobs:
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
-        if: needs.classify.outputs.linux-integration == 'true' || needs.classify.outputs.queue-run != ''
+        if: needs.classify.outputs.linux-integration == 'true'
         uses: ./.github/actions/test-node
         with:
           save: "true"
 
-      # On a covered push the x64 job does not run. Carry just its guest
-      # pieces through this Linux job, under the producing x64 compiler key.
-      - name: Collect the queue's x64 hot loop pieces
-        id: hot-pieces
-        if: >-
-          needs.classify.outputs.queue-run != ''
-          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
-        run: |
-          set -euo pipefail
-          dir=build/x64-hot
-          mkdir -p build
-          mkdir "$dir"
-          # A queue cache hit produces no artifact.
-          if ! gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name linux-x64-hot-pieces --dir "$dir"; then
-            exit 0
-          fi
-          key=$(cat "$dir/key")
-          [[ "$key" =~ ^nupp-linux-x64-hot-v1-[0-9a-f]{64}$ ]]
-          compgen -G "$dir/pieces/*.record" > /dev/null
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-
-      - name: Save the queue's x64 hot loop pieces
-        if: steps.hot-pieces.outcome == 'success' && steps.hot-pieces.outputs.key != ''
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: &hot-pieces-path build/x64-hot/pieces
-          key: ${{ steps.hot-pieces.outputs.key }}
-
-      # A trunk push the merge queue covered runs no legs, so it takes the
-      # entries the queue's legs added and saves them for every ref to read.
-      - &restore-trunk-leg-caches
-        name: Restore the trunk's leg caches
-        if: needs.classify.outputs.queue-run != ''
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/leg-caches
-          key: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ github.sha }}
-          restore-keys: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-
-
-      - &collect-queue-leg-caches
-        name: Collect the merge queue's new leg cache entries
-        id: queue-leg-caches
-        if: needs.classify.outputs.queue-run != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
-          PLATFORM: ${{ runner.os == 'Windows' && 'windows-arm64' || 'linux' }}
-        # `gh run download` pages through the run's artifacts; download-artifact
-        # reads another run's first hundred only, and a merge group has 200.
-        run: |
-          set -euo pipefail
-          staged="$RUNNER_TEMP/queue-leg-caches"
-          gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --pattern "leg-caches-$PLATFORM-*" --dir "$staged"
-          mkdir -p .nupp-cache/leg-caches
-          for artifact in "$staged"/*/; do
-            cp -R "$artifact." .nupp-cache/leg-caches/
-          done
-          echo "collected $(ls "$staged" | wc -l) leg cache artifacts"
-
-      # One sealing key for every leg's kept chunks, in a cache of its own
-      # whose name no compiler change moves: a kept chunk is reused only under
-      # the key it was sealed with (`corechunk.nupp`, userKey), and each home
-      # makes its own. Made once, by the first covered trunk push that finds
-      # none; only core-dev saves it, as it saves the chunks.
-      - &restore-leg-key
-        name: Restore the legs' sealing key
-        id: leg-key
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/leg-key
-          key: leg-cache-key-v1-${{ runner.os }}-${{ runner.arch }}
-
-      - &make-leg-key
-        name: Make the legs' sealing key
-        if: needs.classify.outputs.queue-run != '' && steps.leg-key.outputs.cache-hit != 'true'
-        continue-on-error: true
-        shell: bash
-        run: |
-          mkdir -p .nupp-cache/leg-key
-          key=.nupp-cache/leg-key/compile-cache.key
-          staged=$(mktemp "$key.XXXXXX")
-          trap 'rm -f "$staged"' EXIT
-          node -e 'process.stdout.write(require("node:crypto").randomBytes(32))' > "$staged"
-          test "$(wc -c < "$staged")" -eq 32
-          mv "$staged" "$key"
-
-      - &save-leg-key
-        name: Save the legs' sealing key
-        if: needs.classify.outputs.queue-run != '' && steps.leg-key.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/leg-key
-          key: leg-cache-key-v1-${{ runner.os }}-${{ runner.arch }}
-
-      - &save-trunk-leg-caches
-        name: Save the trunk's leg caches
-        if: needs.classify.outputs.queue-run != '' && steps.queue-leg-caches.outcome == 'success'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/leg-caches
-          key: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ github.sha }}
-
   build-macos:
     name: Build the compiler / macOS arm64
-    needs: [classify, mini-macos]
-    if: "!cancelled() && needs.classify.result == 'success' && needs.classify.outputs.build-macos == 'true'"
+    needs: classify
+    if: needs.classify.outputs.build-macos == 'true'
     runs-on: macos-15
     env:
       NUPP_CI_MACOS_PACKAGE_SMOKE: >-
@@ -994,19 +307,11 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v5
 
-      - name: Restore the macOS compiler supplied by the mini
-        if: needs.mini-macos.outputs.ready == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          name: mini-compiler-macos
-          path: ${{ runner.temp }}/nupp-compiler-handoff
-
       - name: Build the compiler
         if: needs.classify.outputs.macos-integration == 'true' || env.NUPP_CI_MACOS_PACKAGE_SMOKE == 'true'
         uses: ./.github/actions/prepare
         env:
-          NUPP_CI_HANDOFF_NAME: ${{ needs.mini-macos.outputs.ready == 'true' && 'mini-compiler-macos' || '' }}
-          NUPP_CORE_SECOND_STAGE: ${{ needs.classify.outputs.macos-smoke == 'true' && '0' || env.NUPP_CORE_SECOND_STAGE }}
+          NUPP_CORE_SECOND_STAGE: ${{ needs.classify.outputs.macos-smoke == 'true' && '0' || '' }}
         with:
           save: "true"
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
@@ -1074,77 +379,26 @@ jobs:
     if: needs.classify.outputs.build-windows-arm64 == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 150
-    # A merge candidate's Windows compiler is the PR's stage zero rebuilt with
-    # its own lowering (windows-current-compiler.sh), so the queue keeps the
-    # second stage here. The other Windows jobs share this setting.
-    env:
-      NUPP_CORE_SECOND_STAGE: &windows-second-stage >-
-        ${{ ((github.event_name == 'push'
-          && github.ref_type == 'branch' && github.ref_name != 'main' && github.ref_name != 'core-dev'
-          && github.ref_name != github.event.repository.default_branch)
-          || github.event_name == 'pull_request') && '0' || '' }}
-    outputs:
-      generation: ${{ steps.current.outputs.generation }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
 
-      # The stage-two job would discard a freshly built seed if the
-      # compiler from trunk already matches. Check before doing that work.
-      - name: Check for a current Windows ARM64 compiler on trunk
-        id: current
-        if: >-
-          (github.event_name == 'merge_group' || needs.classify.outputs.queue-run != '')
-          && needs.classify.outputs.trunk-commits != ''
+      - name: Identify the stage built from the pinned seed
+        id: stage-one-key
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          TRUNK_COMMITS: ${{ needs.classify.outputs.trunk-commits }}
-          CORE_PINS: ${{ hashFiles('scripts/toolchain.pins') }}
-          CORE_INPUTS: >-
-            ${{ hashFiles('src/**', 'templates/**', 'native/**', 'vm/**', 'runtime/**', 'scripts/**', 'bin/**',
-            'nupp.lua', 'notices/**', 'tests/run.lua') }}
-          WINDOWS_STAGE_KEY: &windows-stage-key >-
+          KEY: >-
             nupp-windows-arm64-stage-one-v1-${{ hashFiles('src/**', 'templates/**', 'native/**',
             'vm/**', 'runtime/**', 'scripts/**', 'bin/**', 'nupp.lua', 'notices/**', 'tests/run.lua',
             '.github/scripts/build-windows-arm64-compiler.sh', '.github/scripts/with-windows-arm64-rust-tripwires.sh',
             '.github/actions/windows-arm64-tools/action.yml') }}
-        run: |
-          temp=$(cygpath -u "$RUNNER_TEMP")
-          if bash .github/scripts/windows-current-compiler.sh "$temp/current"; then
-            exit 0
-          fi
-          if [[ $GITHUB_EVENT_NAME == merge_group ]] &&
-             bash .github/scripts/windows-current-compiler.sh "$temp/pr-current" "" pr; then
-            echo "pr=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No verified Windows compiler. Use the pinned seed."
-          fi
-
-      - name: Hand off the verified Windows ARM64 compiler
-        if: steps.current.outputs.generation != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-arm64-current
-          path: ${{ runner.temp }}/${{ steps.current.outputs.pr == 'true' && 'pr-current' || 'current' }}
-          retention-days: 2
-          if-no-files-found: error
-
-      - name: Identify the stage built from the pinned seed
-        if: &need-windows-seed steps.current.outputs.generation == ''
-        id: stage-one-key
-        shell: bash
-        env:
-          KEY: *windows-stage-key
         run: echo "key=$KEY" >> "$GITHUB_OUTPUT"
 
-      # Most trunk pushes recover a verified stage from the queue. If the
-      # seed has no pieces yet, let one nightly build populate them even
-      # when the exact stage archive is already available.
+      # If the seed has no pieces yet, let one nightly build populate them
+      # even when the exact stage archive is already available.
       - name: Check for a Windows seed cache on the nightly run
         id: seed-inventory
-        if: github.event_name == 'schedule' && steps.current.outputs.generation == ''
+        if: github.event_name == 'schedule'
         uses: actions/cache/restore@v4
         continue-on-error: true
         with:
@@ -1154,31 +408,14 @@ jobs:
 
       - name: Restore stage one for these compiler sources
         id: stage-one
-        if: >-
-          steps.current.outputs.generation == ''
-          && (steps.seed-inventory.outcome != 'success' || steps.seed-inventory.outputs.cache-hit == 'true')
+        if: steps.seed-inventory.outcome != 'success' || steps.seed-inventory.outputs.cache-hit == 'true'
         uses: actions/cache@v4
         with:
           path: build/windows-stage.tar
           key: ${{ steps.stage-one-key.outputs.key }}
 
-      - name: Recover stage one from the verified merge candidate
-        id: stage-one-queue
-        if: steps.current.outputs.generation == '' && steps.stage-one.outputs.cache-hit != 'true' && needs.classify.outputs.queue-run != ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          KEY: ${{ steps.stage-one-key.outputs.key }}
-        run: |
-          bash .github/scripts/restore-queue-artifact.sh windows-arm64-stage-one build stage-key "$KEY" windows-stage.tar
-          if [ -s build/windows-stage.tar ]; then
-            echo "restored=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Provision the native SDK
-        if: &build-windows-seed >-
-          steps.current.outputs.generation == '' && steps.stage-one.outputs.cache-hit != 'true'
-          && steps.stage-one-queue.outputs.restored != 'true'
+        if: &build-windows-seed steps.stage-one.outputs.cache-hit != 'true'
         uses: ./.github/actions/windows-arm64-tools
 
       - name: Restore the compiler's toolchain
@@ -1215,46 +452,10 @@ jobs:
           bash .github/scripts/build-windows-arm64-compiler.sh pin build/windows-stage
           tar -cf build/windows-stage.tar -C build/windows-stage .
 
-      # Queue caches are private to their ref. Send a cold build's pieces
-      # separately so stage two never downloads them with the compiler.
-      - name: Hand off fresh Windows seed modules to trunk
-        id: send-seed-modules
-        if: >-
-          github.event_name == 'merge_group' && steps.build-seed.outcome == 'success'
-          && steps.seed-modules.outputs.cache-hit != 'true'
-          && hashFiles('.nupp-cache/windows-seed/pieces/*.record') != ''
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: *windows-seed-key
-          path: *windows-seed-path
-          retention-days: 2
-          include-hidden-files: true
-
-      # Only the push that recovered this stage may publish its pieces.
-      # A warm queue build has no artifact. Leave the nightly fallback intact.
-      - name: Collect the queue's Windows seed modules
-        id: collect-seed-modules
-        if: >-
-          steps.stage-one-queue.outputs.restored == 'true'
-          && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
-          SEED_KEY: *windows-seed-key
-          PIECES: *windows-seed-path
-        run: |
-          if gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name "$SEED_KEY" --dir "$PIECES"; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Save Windows seed modules for future changes
         id: save-seed-modules
         if: >-
-          ((steps.build-seed.outcome == 'success' && steps.seed-modules.outputs.cache-hit != 'true')
-          || steps.collect-seed-modules.outputs.ready == 'true')
+          steps.build-seed.outcome == 'success' && steps.seed-modules.outputs.cache-hit != 'true'
           && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
           && hashFiles('.nupp-cache/windows-seed/pieces/*.record') != ''
         uses: actions/cache/save@v4
@@ -1263,21 +464,11 @@ jobs:
           path: *windows-seed-path
           key: *windows-seed-key
 
-      - name: Record the seed stage's inputs
-        if: *need-windows-seed
-        shell: bash
-        env:
-          KEY: ${{ steps.stage-one-key.outputs.key }}
-        run: printf '%s\n' "$KEY" > build/stage-key
-
       - name: Hand off the native compiler built from the seed
-        if: *need-windows-seed
         uses: actions/upload-artifact@v4
         with:
           name: windows-arm64-stage-one
-          path: |
-            build/windows-stage.tar
-            build/stage-key
+          path: build/windows-stage.tar
           retention-days: 2
           if-no-files-found: error
 
@@ -1286,11 +477,7 @@ jobs:
     needs: [classify, build-windows-arm64-seed]
     if: needs.classify.outputs.build-windows-arm64 == 'true'
     runs-on: windows-11-arm
-    # A pull request builds this only for the Windows subset, and the queue's
-    # budget is the same.
     timeout-minutes: 150
-    env:
-      NUPP_CORE_SECOND_STAGE: *windows-second-stage
     outputs:
       compiler-artifact: ${{ steps.compiler.outputs.artifact }}
     steps:
@@ -1302,82 +489,29 @@ jobs:
         uses: ./.github/actions/prepare
         with:
           windows-arm64-bootstrap: "true"
-          windows-arm64-current: ${{ needs.build-windows-arm64-seed.outputs.generation }}
           save: "true"
           trunk-commits: ${{ needs.classify.outputs.trunk-commits }}
 
       - name: Prepare Node.js for this platform's test jobs
-        if: needs.classify.outputs.windows-integration == 'true' || needs.classify.outputs.queue-run != ''
+        if: needs.classify.outputs.windows-integration == 'true'
         uses: ./.github/actions/test-node
         with:
           save: "true"
-
-      # A queue ref's cache is invisible to the next queue entry. Only the
-      # trunk push for that same successful merge group can publish its work.
-      - name: Collect the Windows checker records from the queue
-        id: collect-windows-check
-        if: needs.classify.outputs.queue-run != ''
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
-          CHECK_KEY: &windows-check-key >-
-            nupp-windows-check-v2-${{ hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**',
-            'evals/lib/**', 'nupp.lua', 'scripts/toolchain.pins') }}
-        run: |
-          set -euo pipefail
-          # An exact hit has no artifact. Keep the records separate from
-          # the leg caches that every Windows test runner downloads.
-          dir="$RUNNER_TEMP/windows-check"
-          if gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --name "$CHECK_KEY" --dir "$dir" &&
-             [ -s "$dir/checks.buf" ]; then
-            mkdir -p build/cache
-            for record in checks.buf headers.buf type-functions.buf; do
-              if [ -s "$dir/$record" ]; then cp "$dir/$record" build/cache/; fi
-            done
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Save the queue's Windows checker records on trunk
-        if: steps.collect-windows-check.outputs.ready == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: &windows-check-files |
-            build/cache/checks.buf
-            build/cache/headers.buf
-            build/cache/type-functions.buf
-          key: *windows-check-key
-
-      - *restore-trunk-leg-caches
-      - *collect-queue-leg-caches
-      - *restore-leg-key
-      - *make-leg-key
-      - *save-leg-key
-      - *save-trunk-leg-caches
 
   # Formatting and the checker: what a change can get wrong without running.
   # The suites that used to follow them here are legs of the Linux platform
   # now, beside this job rather than behind it.
   fast-checks:
     name: Fast checks
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && needs.classify.outputs.fast-checks == 'true'
+    needs: [classify, build-linux]
+    if: needs.classify.outputs.fast-checks == 'true'
     runs-on: ubuntu-24.04-arm
     # Formatting the tree takes twenty minutes when a formatter or parser change
     # has emptied the format cache, and the check four.
     timeout-minutes: 30
     steps:
-      # Two commits, so the author checks find the change's base as HEAD^1.
       - name: Check out the repository
         uses: actions/checkout@v5
-        with:
-          fetch-depth: 2
 
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
@@ -1414,13 +548,6 @@ jobs:
       # the formatter's, so the tree is held to it here.
       - name: Check the compiler
         run: ./bin/nupp check --deny inline-module-path
-
-      # The author check that needs the compiler: `nupp duplicates` on the
-      # source the change adds, under its time bound. It warns and never
-      # fails, so it adds its row to the summary and holds nothing up.
-      - name: Run the compiler's author checks
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        run: scripts/author-checks HEAD^1 --only Duplicates --summary "$GITHUB_STEP_SUMMARY"
 
       # Publish a complete cache once. A failed run must leave the key
       # available for the next successful run.
@@ -1498,96 +625,29 @@ jobs:
         if: matrix.check == 'publication'
         run: ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode
 
-      # This guest imports the tier-up compiler. Reuse checked modules,
-      # never a test result. The compiler validates each piece on read.
-      - name: Prepare the x64 guest cache
-        if: matrix.check == 'hot-loops'
-        run: mkdir -p build/x64-hot
-
-      - name: Restore x64 hot loop pieces
-        id: guest-pieces
-        if: matrix.check == 'hot-loops'
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: *hot-pieces-path
-          key: &hot-pieces-key nupp-linux-x64-hot-v1-${{ hashFiles('.nupp/core-cli/current', 'tests/compiler/pe/tierup/**') }}
-
       - name: Run x86-64 checked hot loops
         if: matrix.check == 'hot-loops'
         run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
-        env:
-          NUPP_CACHE_HOME: ${{ github.workspace }}/build/x64-hot
-
-      - name: Identify newly compiled x64 guest pieces
-        id: new-guest
-        if: >-
-          matrix.check == 'hot-loops' && steps.guest-pieces.outputs.cache-hit != 'true'
-          && (github.event_name == 'merge_group' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-          && hashFiles('build/x64-hot/pieces/*.record') != ''
-        continue-on-error: true
-        env:
-          KEY: *hot-pieces-key
-        run: printf '%s\n' "$KEY" > build/x64-hot/key
-
-      - name: Publish x64 hot loop pieces for the trunk push
-        if: steps.new-guest.outcome == 'success' && github.event_name == 'merge_group'
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: linux-x64-hot-pieces
-          path: |
-            build/x64-hot/key
-            build/x64-hot/pieces/*.bin
-            build/x64-hot/pieces/*.interface
-            build/x64-hot/pieces/*.record
-          retention-days: 1
-
-      - name: Save x64 hot loop pieces on the default branch
-        if: >-
-          steps.new-guest.outcome == 'success'
-          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: *hot-pieces-path
-          key: *hot-pieces-key
 
   # The differential with no skip list (pecappeddifferentialtest): each
   # chunk and module instance against its recorded answer, and each
-  # generated program through the graph stage and the interpreter. A PR or
-  # merge group spends 60 s on cases, those of the areas it touches first,
-  # then an order its head seeds, and lists what it did not reach. The
-  # nightly run and a dispatch run every case. It starts once the compiler
-  # is built, beside the integration legs, which take longer.
+  # generated program through the graph stage and the interpreter.
   differential:
     name: Differential
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && github.event_name != 'push'
+    needs: [classify, build-linux]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
-        with:
-          fetch-depth: 2
 
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
       - name: Run the differential
         env:
-          NUPP_DIFFERENTIAL_SEED: ${{ github.event.pull_request.head.sha || github.sha }}
-          NUPP_DIFFERENTIAL_BUDGET: "60"
-          NUPP_DIFFERENTIAL_ALL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
-        run: |
-          set -euo pipefail
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-          NUPP_DIFFERENTIAL_CHANGED="$RUNNER_TEMP/changed.txt" ./bin/nupp test pecappeddifferentialtest
+          NUPP_DIFFERENTIAL_ALL: "1"
+        run: ./bin/nupp test pecappeddifferentialtest
 
       - name: Write the differential's summary
         if: ${{ !cancelled() }}
@@ -1598,12 +658,8 @@ jobs:
   # fails it below its floor, so adding a check is adding its file.
   compiler-checks:
     name: Compiler check / ${{ matrix.check }}
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && needs.classify.outputs.compiler-checks == 'true'
+    needs: [classify, build-linux]
+    if: needs.classify.outputs.compiler-checks == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     strategy:
@@ -1632,21 +688,16 @@ jobs:
   # one list of steps.
   integration-linux:
     name: ${{ matrix.name }}
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && needs.classify.outputs.linux-integration == 'true'
+    needs: [classify, build-linux]
+    if: needs.classify.outputs.linux-integration == 'true'
     runs-on: ubuntu-24.04-arm
     # A timeout is here to end a hang, so it has to sit above the work rather
     # than across it. A killed job also skips its post steps.
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # Keep every shard. Limit background runs and competing PRs, leaving
-      # the queue, pushes and a lone PR free to use all available runners.
-      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 8 || (github.event_name == 'pull_request' && needs.classify.outputs.busy == 'true') && 12 || 256 }}
+      # Leaves runners for the checks a pull request and the queue wait on.
+      max-parallel: 8
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.linux-legs) }}
     steps: &leg-steps
@@ -1690,9 +741,6 @@ jobs:
       - name: Use the common timing snapshot
         shell: bash
         run: |
-          if [ "$NUPP_CI_PR_PROFILE" = true ]; then
-            echo "NUPP_TEST_BUILD=build/test-runner" >> "$GITHUB_ENV"
-          fi
           mkdir -p build/test-runner
           history="build/ci-timings/$RUNNER_OS-$RUNNER_ARCH.json"
           if [ -f "$history" ]; then
@@ -1700,55 +748,6 @@ jobs:
           else
             rm -f build/test-runner/.nupp-test-times.json
           fi
-
-      # What the trunk's legs compiled: test modules the compiler bundle does
-      # not carry, which every leg otherwise compiles again before its first
-      # case (five minutes for the shell case suites), and fixture module
-      # pieces. Both stores key their own entries, so a stale one is a miss.
-      # The trunk's build jobs merge them from the merge queue's legs.
-      - name: Restore the trunk's leg caches
-        id: leg-caches
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/leg-caches
-          key: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ github.sha }}
-          restore-keys: leg-caches-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-
-
-      - *restore-leg-key
-
-      - name: Place the trunk's leg caches
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.cache/nupp/project-pieces" build/test-runner/.nupp-test-cache/modules .nupp-cache/leg-caches
-          if [ -d .nupp-cache/leg-caches/pieces ]; then
-            cp -R .nupp-cache/leg-caches/pieces/. "$HOME/.cache/nupp/project-pieces/"
-          fi
-          if [ -d .nupp-cache/leg-caches/modules ]; then
-            cp -R .nupp-cache/leg-caches/modules/. build/test-runner/.nupp-test-cache/modules/
-          fi
-          # Where the runner keeps compiled modules off the native core: the
-          # checkout's own store. A Windows leg loading one partial-evaluation suite spent
-          # 309 s compiling into it cold and 40 s warm on one runner (run 48345226829).
-          mkdir -p build/cache/modules
-          if [ -d .nupp-cache/leg-caches/checkout-modules ]; then
-            cp -R .nupp-cache/leg-caches/checkout-modules/. build/cache/modules/
-          fi
-          # The trunk's sealing key, so this leg's chunks are sealed as every
-          # other leg's are (the build jobs' "Make the legs' sealing key").
-          if [ -s .nupp-cache/leg-key/compile-cache.key ]; then
-            mkdir -p "$HOME/.cache/nupp"
-            cp .nupp-cache/leg-key/compile-cache.key "$HOME/.cache/nupp/compile-cache.key"
-          fi
-          # Whatever this leg holds beyond these, or holds changed, is what it
-          # adds to the trunk's: an entry recompiled under the trunk's key keeps
-          # its file name. Checksums, not timestamps: a store touches each entry
-          # it reuses.
-          listing() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort -k3); }
-          listing "$HOME/.cache/nupp/project-pieces" > "$RUNNER_TEMP/leg-pieces-placed"
-          listing build/test-runner/.nupp-test-cache/modules > "$RUNNER_TEMP/leg-modules-placed"
-          listing build/cache/modules > "$RUNNER_TEMP/leg-checkout-modules-placed"
 
       # Where a dying Windows worker leaves what it was holding: the library
       # each native case built and its phase trace. Both are written by the
@@ -1784,8 +783,13 @@ jobs:
         if: matrix.kind == 'gates' && runner.os == 'Windows'
         uses: actions/cache/restore@v4
         with:
-          path: *windows-check-files
-          key: *windows-check-key
+          path: &windows-check-files |
+            build/cache/checks.buf
+            build/cache/headers.buf
+            build/cache/type-functions.buf
+          key: &windows-check-key >-
+            nupp-windows-check-v2-${{ hashFiles('.nupp/core-cli/current', 'src/**', 'tests/tools/test/runner/**',
+            'evals/lib/**', 'nupp.lua', 'scripts/toolchain.pins') }}
           restore-keys: nupp-windows-check-v2-
 
       # Linux checks the compiler in fast-checks. The other platforms run
@@ -1794,17 +798,6 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' && matrix.kind == 'gates' && runner.os != 'Linux' }}
         shell: bash
         run: ./bin/nupp check
-
-      - name: Hand off the Windows checker's work to trunk
-        if: >-
-          github.event_name == 'merge_group' && steps.windows-check.outcome == 'success'
-          && steps.windows-check.outputs.cache-hit != 'true'
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: *windows-check-key
-          path: *windows-check-files
-          retention-days: 2
 
       - name: Save Windows checker records on the default branch
         if: >-
@@ -1821,14 +814,9 @@ jobs:
         shell: bash
         run: ./scripts/core-bridge --test
 
-      # The nightly run seeds this store on the default branch so merge
-      # candidates can restore it. Each kernel validates its own content key.
+      # Each kernel validates its own content key.
       - name: Cache the Linux native smoke kernels
-        if: &linux-native-smoke >-
-          runner.os == 'Linux' && matrix.kind == 'gates'
-          && (github.event_name == 'schedule'
-            || (github.event_name == 'merge_group'
-              && contains(needs.classify.outputs.selection, '"core"')))
+        if: &linux-native-smoke runner.os == 'Linux' && matrix.kind == 'gates'
         uses: actions/cache@v4
         with:
           path: ~/.cache/nupp/kernels
@@ -1873,7 +861,7 @@ jobs:
             xmlts=$(cygpath -m "$xmlts")
           fi
           export NUPP_XMLTS="$xmlts"
-          ./bin/nupp test ${{ needs.classify.outputs.pr-profile == 'true' && '--internal-runner' || '' }} --fresh --scope=all --jobs=1 --group=external-corpus
+          ./bin/nupp test --fresh --scope=all --jobs=1 --group=external-corpus
 
       # The Nupp-authored interpreter core: the handler sources lowered to CLIF,
       # compiled into an object by the glue, and the runtime's native contract
@@ -1972,23 +960,6 @@ jobs:
             build/core-guests/jobs*/pool.log
           if-no-files-found: ignore
 
-      # The trunk's leg cache already carries the common project pieces.
-      # Overlay just this shard's additions to the same compiler generation.
-      - name: Restore project module pieces
-        id: project-pieces
-        if: matrix.kind == 'lane'
-        uses: actions/cache/restore@v4
-        continue-on-error: true
-        with:
-          path: .nupp-cache/project-delta
-          key: project-delta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-${{ github.sha }}
-          restore-keys: project-delta-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nupp/core-cli/current') }}-${{ matrix.id }}-
-
-      - name: Overlay the shard's project pieces
-        if: matrix.kind == 'lane' && steps.project-pieces.outputs.cache-matched-key != ''
-        shell: bash
-        run: bash .github/scripts/stage-leg-caches.sh --restore-project
-
       # The benchmark runner's process suites and the checked guest tier have
       # legs of their own, which the composer leaves out when the classifier did
       # not select their surface. Every path that can move what those suites
@@ -2022,26 +993,27 @@ jobs:
           fi
           piece_keys > "$RUNNER_TEMP/pieces-before"
           ulimit -c unlimited 2>/dev/null || true
+          # A job that reaches its own limit can lose its log. Stop the
+          # suites before that on Linux, so the steps below say where it stood.
+          limit=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            limit=(timeout --verbose --kill-after=30 "$((${{ matrix.timeout }} - 5))m")
+          fi
           status=0
-          .github/scripts/run-suite-shard.sh \
+          ${limit[@]+"${limit[@]}"} .github/scripts/run-suite-shard.sh \
             ${{ matrix.shard }} ${{ matrix.shards }} ${{ matrix.batch }} ${{ matrix.jobs }} \
             ${{ matrix.select }} || status=$?
           piece_keys > "$RUNNER_TEMP/pieces-after"
-          if [[ -s "$RUNNER_TEMP/pieces-after" ]] && ! cmp -s "$RUNNER_TEMP/pieces-before" "$RUNNER_TEMP/pieces-after"; then
-            echo "pieces-changed=true" >> "$GITHUB_OUTPUT"
-          fi
           exit "$status"
 
       - name: Summarize Windows shell builds
         continue-on-error: true
         if: always() && runner.os == 'Windows' && contains(matrix.id, '-shell-')
         shell: bash
-        env:
-          RESTORED_PIECES: ${{ steps.project-pieces.outputs.cache-matched-key }}
         run: |
           bash .github/scripts/summarize-build-trace.sh "$RUNNER_TEMP/nupp-build-trace" \
             "$RUNNER_TEMP/build-report.json" --summary "$GITHUB_STEP_SUMMARY" \
-            --restored-cache "$RESTORED_PIECES" --before "$RUNNER_TEMP/pieces-before" --after "$RUNNER_TEMP/pieces-after"
+            --restored-cache "" --before "$RUNNER_TEMP/pieces-before" --after "$RUNNER_TEMP/pieces-after"
 
       - name: Upload Windows shell build report
         continue-on-error: true
@@ -2052,50 +1024,6 @@ jobs:
           path: ${{ runner.temp }}/build-report.json
           retention-days: 7
 
-      - name: Stage new project module pieces
-        id: stage-project
-        continue-on-error: true
-        # A failed assertion still leaves complete, content-validated pieces.
-        # Only the default branch saves: a queue or task ref's cache is
-        # readable by that ref alone, and its copies evicted the trunk's.
-        if: >-
-          ${{ !cancelled() && steps.suite.outputs.pieces-changed == 'true'
-          && steps.project-pieces.outputs.cache-hit != 'true'
-          && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-          && (github.event_name == 'push' || github.event_name == 'schedule') }}
-        shell: bash
-        run: bash .github/scripts/stage-leg-caches.sh --project-only
-
-      - name: Save new project module pieces
-        if: ${{ !cancelled() && steps.stage-project.outcome == 'success' && steps.stage-project.outputs.staged == 'true' }}
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: .nupp-cache/project-delta
-          key: ${{ steps.project-pieces.outputs.cache-primary-key }}
-
-      # The entries this leg added, for the trunk push of this commit to merge
-      # into the trunk's leg caches: a queue ref's own cache is readable only
-      # by that ref.
-      - name: Stage this leg's new cache entries
-        id: new-leg-caches
-        # Only the Linux and Windows builds collect them.
-        if: ${{ !cancelled() && github.event_name == 'merge_group' && runner.os != 'macOS' }}
-        continue-on-error: true
-        shell: bash
-        run: |
-          bash .github/scripts/stage-leg-caches.sh
-
-      - name: Publish this leg's new cache entries
-        if: ${{ !cancelled() && steps.new-leg-caches.outputs.staged == 'true' }}
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: leg-caches-${{ matrix.id }}
-          path: ${{ runner.temp }}/leg-caches-out
-          retention-days: 3
-          include-hidden-files: true
-
       # A run that stops making progress is cancelled by the job timeout with
       # nothing said about where it stood: every macOS leg from a7deafd88 on
       # sat at "shell suites joining" for an hour with one Nupp worker that
@@ -2103,7 +1031,7 @@ jobs:
       # cancellation, so this one lists what the run left running and samples
       # each test process, which names the call it is blocked in.
       - name: Report a stalled run
-        if: (failure() || cancelled()) && runner.os == 'macOS'
+        if: (failure() || cancelled()) && runner.os != 'Windows'
         continue-on-error: true
         shell: bash
         run: |
@@ -2111,6 +1039,7 @@ jobs:
             | grep -E 'nupp-test|tests/run|vm-cli|bin/nupp' | grep -v grep || true
           for pid in $(pgrep -f 'nupp-test|tests/run|internal-runner' || true); do
             echo "=== sample $pid"
+            command -v sample > /dev/null || break
             sample "$pid" 2 -file /dev/stdout 2>/dev/null | head -60 || true
           done
           for report in build/test-runner/.nupp-test-cache/reports-*/worker-*.err; do
@@ -2219,17 +1148,13 @@ jobs:
   integration-macos:
     name: ${{ matrix.name }}
     needs: [classify, build-macos]
-    # `build-macos` waits on `mini-macos`, which only a pull request runs. A
-    # plain condition counts that skip and skips every macOS leg of the nightly.
-    if: "!cancelled() && needs.build-macos.result == 'success' && needs.classify.outputs.macos-integration == 'true'"
+    if: needs.classify.outputs.macos-integration == 'true'
     runs-on: macos-15
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # A nightly or manual full run can occupy all five Mac runners for
-      # hours. Leave one free for merge queue smoke checks. The build that
-      # supplies this matrix has already finished when its legs start.
-      max-parallel: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 4 || 256 }}
+      # An account runs five Mac jobs at once. Leave one for other workflows.
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.macos-legs) }}
     steps: *leg-steps
@@ -2239,15 +1164,12 @@ jobs:
     needs: [classify, build-windows-arm64]
     env:
       NUPP_CI_HANDOFF_NAME: ${{ needs.build-windows-arm64.outputs.compiler-artifact }}
-      NUPP_CORE_SECOND_STAGE: *windows-second-stage
     if: needs.classify.outputs.windows-integration == 'true'
     runs-on: windows-11-arm
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
-      # A scheduled matrix can otherwise occupy the Windows runners a push
-      # needs. Keep running every nightly shard at a lower concurrency.
-      max-parallel: ${{ github.event_name == 'schedule' && 20 || 256 }}
+      max-parallel: 20
       matrix:
         include: ${{ fromJSON(needs.classify.outputs.windows-arm64-legs) }}
     steps: *leg-steps
@@ -2258,12 +1180,8 @@ jobs:
   # says the compiler reproduces itself was the one most often not reached.
   fixpoint:
     name: Self-hosting fixpoint
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && needs.classify.outputs.fixpoint == 'true'
+    needs: [classify, build-linux]
+    if: needs.classify.outputs.fixpoint == 'true'
     runs-on: ubuntu-24.04-arm
     # The core can need three full source builds even with the CLI restored.
     timeout-minutes: 95
@@ -2271,134 +1189,11 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v5
 
-      - name: Identify the self-hosting inputs
-        id: fixpoint-inputs
-        shell: bash
-        run: |
-          key=$(bash .github/scripts/fixpoint-key.sh)
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the exact fixpoint receipt
-        id: fixpoint-receipt
-        if: steps.fixpoint-inputs.outputs.key != '' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
-        uses: actions/cache/restore@v4
-        with:
-          path: build/ci-fixpoint-receipt
-          key: ${{ steps.fixpoint-inputs.outputs.key }}
-
-      - name: Check the receipt
-        id: check-fixpoint-receipt
-        shell: bash
-        env:
-          KEY: ${{ steps.fixpoint-inputs.outputs.key }}
-          GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          if [[ -n "$KEY" && "${{ github.event_name }}" != schedule && "${{ github.event_name }}" != workflow_dispatch ]]; then
-            if [[ "${{ steps.fixpoint-receipt.outputs.cache-hit }}" != true ]]; then
-              timeout 45s bash .github/scripts/restore-queue-artifact.sh "$KEY" build ci-fixpoint-receipt "$KEY" || true
-              if [[ "$(cat build/ci-fixpoint-receipt 2>/dev/null)" != "$KEY" ]]; then
-                bash .github/scripts/restore-trunk-artifact.sh "$KEY" build
-              fi
-            fi
-          fi
-          if [[ -n "$KEY" && "${{ github.event_name }}" != schedule && "${{ github.event_name }}" != workflow_dispatch &&
-                "$(cat build/ci-fixpoint-receipt 2>/dev/null)" == "$KEY" ]]; then
-            echo "hit=true" >> "$GITHUB_OUTPUT"
-            echo "Reused a byte-identical self-hosting proof for $KEY."
-          fi
-
-      # Stage one's pieces are the pinned seed's lowering of each module, keyed
-      # by the seed and that module's own inputs, as a local `nupp fixpoint`
-      # reuses them. A trunk push builds stage one alone into a store of its
-      # own and saves it, where every queue branch can read it; nothing from
-      # stages two and three, new compilers every time, goes with it. The
-      # nightly run and a dispatch start cold, as a fresh checkout does.
-      - name: Choose how stage one finds its pieces
-        id: seed-pieces-mode
-        shell: bash
-        run: |
-          case "${{ github.event_name }}:${{ github.ref_name }}" in
-            schedule:* | workflow_dispatch:*) mode=cold ;;
-            push:main | push:core-dev) mode=keep ;;
-            *) mode=read ;;
-          esac
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-
       - name: Prepare the compiler
-        if: steps.check-fixpoint-receipt.outputs.hit != 'true' || steps.seed-pieces-mode.outputs.mode == 'keep'
         uses: ./.github/actions/prepare
 
-      - name: Find the pinned seed
-        id: seed
-        if: >-
-          steps.seed-pieces-mode.outputs.mode != 'cold'
-          && (steps.check-fixpoint-receipt.outputs.hit != 'true' || steps.seed-pieces-mode.outputs.mode == 'keep')
-        shell: bash
-        run: |
-          pair=$(sh scripts/toolchain stage0-seed | tail -n 1)
-          echo "pair=$pair" >> "$GITHUB_OUTPUT"
-          echo "digest=$(basename "$pair")" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the seed's pieces
-        id: seed-pieces
-        if: steps.seed.outputs.digest != ''
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/fixpoint-seed-cache/pieces
-          key: nupp-fixpoint-seed-pieces-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-${{ steps.fixpoint-inputs.outputs.key || github.sha }}
-          restore-keys: nupp-fixpoint-seed-pieces-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.seed.outputs.digest }}-
-
-      # The fixpoint's stage one, as runCore runs it, into the store saved below.
-      - name: Build stage one for the seed's pieces
-        id: seed-stage
-        # An exact hit already holds the pieces this step would save.
-        # Only a verified receipt can skip the fixpoint below.
-        if: >-
-          steps.seed-pieces-mode.outputs.mode == 'keep' && steps.seed.outputs.digest != ''
-          && steps.seed-pieces.outputs.cache-hit != 'true'
-        # A failure here costs only the next queue run's head start; the
-        # fixpoint below, when it runs, reports it as its own.
-        continue-on-error: true
-        shell: bash
-        env:
-          PAIR: ${{ steps.seed.outputs.pair }}
-          NUPP_CACHE_HOME: ${{ runner.temp }}/fixpoint-seed-cache
-        run: |
-          NUPP_COMPILER_ROOT="$PWD" sh scripts/core-self-build core "$PAIR/runtime" "$PAIR/compiler.bundle" \
-            "$RUNNER_TEMP/fixpoint-seed-stage"
-
-      - name: Trim the seed's pieces
-        if: steps.seed-stage.outcome == 'success' && steps.seed-pieces.outputs.cache-hit != 'true'
-        shell: bash
-        env:
-          NUPP_CACHE_HOME: ${{ runner.temp }}/fixpoint-seed-cache
-          # The whole tree's pieces are about 115 MB. Older modules' pieces
-          # past the limit go, least recently used first.
-          NUPP_CACHE_LIMIT_MB: "512"
-        run: sh scripts/shared-cache sweep
-
-      - name: Save the seed's pieces
-        if: steps.seed-stage.outcome == 'success' && steps.seed-pieces.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: ${{ runner.temp }}/fixpoint-seed-cache/pieces
-          key: ${{ steps.seed-pieces.outputs.cache-primary-key }}
-
-      - name: Place the seed's pieces
-        if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.seed.outputs.digest != ''
-        shell: bash
-        env:
-          SEED_PIECES: ${{ runner.temp }}/fixpoint-seed-cache/pieces
-        run: |
-          [ -d "$SEED_PIECES" ] || exit 0
-          mkdir -p "$HOME/.cache/nupp/pieces"
-          cp -R "$SEED_PIECES/." "$HOME/.cache/nupp/pieces/"
-          echo "placed $(find "$SEED_PIECES" -type f | wc -l) seed pieces"
-
+      # Stage one starts cold from the pinned seed, as a fresh checkout does.
       - name: Verify the self-hosting fixpoint
-        if: steps.check-fixpoint-receipt.outputs.hit != 'true'
         shell: bash
         # A stage whose parallel workers fail still passes on the serial
         # compiler, about fifteen minutes later, so the fallback is named.
@@ -2408,49 +1203,16 @@ jobs:
             echo "::warning title=Serial fixpoint stage::A fixpoint stage fell back to the serial compiler; see the step log."
           fi
 
-      - name: Record the verified fixpoint
-        if: steps.check-fixpoint-receipt.outputs.hit != 'true' && steps.fixpoint-inputs.outputs.key != ''
-        env:
-          KEY: ${{ steps.fixpoint-inputs.outputs.key }}
-        run: printf '%s\n' "$KEY" > build/ci-fixpoint-receipt
-
-      - name: Save the verified fixpoint
-        if: steps.fixpoint-receipt.outputs.cache-hit != 'true' && steps.fixpoint-inputs.outputs.key != ''
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: build/ci-fixpoint-receipt
-          key: ${{ steps.fixpoint-inputs.outputs.key }}
-
-      - name: Publish the verified fixpoint across trunks
-        if: >-
-          steps.fixpoint-inputs.outputs.key != ''
-          && (github.event_name == 'merge_group' || (github.event_name == 'push'
-            && (github.ref_name == 'main' || github.ref_name == 'core-dev'
-              || github.ref_name == github.event.repository.default_branch)))
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: ${{ steps.fixpoint-inputs.outputs.key }}
-          path: build/ci-fixpoint-receipt
-          overwrite: true
-          retention-days: 14
-
-  # Documentation generation, its links, and the generated assets a site build
-  # produces. This is the whole obligation of a documentation-only change: it
-  # provisions no platform matrix, no native toolchain and no GPU adapter.
+  # Documentation generation, its links and every runnable example. The suites
+  # that verify the generated reference are in the integration matrix.
   docs-site:
     name: Documentation and site
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && needs.classify.outputs.docs-site == 'true'
+    needs: [classify, build-linux]
+    if: needs.classify.outputs.docs-site == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
-      # Two commits, so the doc examples check finds the change's base as HEAD^1.
+      # The doc examples check wants a base, HEAD^1.
       - name: Check out the repository
         uses: actions/checkout@v5
         with:
@@ -2465,36 +1227,21 @@ jobs:
         run: node --test tests/tools/packaging/pages-current.test.mjs
 
       - name: Prepare the compiler
+        id: compiler
         uses: ./.github/actions/prepare
 
       - name: Build the documentation
         run: ./bin/nupp build --target docs
 
-      # The author check that runs each Lua example of the pages the change
-      # touches and compares its output with its `-->` claims. The nightly
-      # run and a dispatch run every page, with no row bound.
+      # Runs each Lua example and compares its output with its `-->` claims.
       - name: Run the doc examples
-        if: ${{ !cancelled() && github.event_name != 'push' }}
-        env:
-          ALL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--all-docs' || '' }}
-        run: |
-          set -euo pipefail
-          # shellcheck disable=SC2086
-          scripts/author-checks HEAD^1 --only "Doc examples" --summary "$GITHUB_STEP_SUMMARY" $ALL
-
-      # Mixed changes run these suites in the Linux integration matrix.
-      - name: Regenerate and verify the documentation
-        if: needs.classify.outputs.linux-integration != 'true'
-        run: ./bin/nupp test --internal-runner --fresh --scope=all --group=docs
+        if: ${{ !cancelled() && steps.compiler.outcome == 'success' }}
+        run: scripts/author-checks HEAD^1 --only "Doc examples" --summary "$GITHUB_STEP_SUMMARY" --all-docs
 
   gpu-conformance:
     name: GPU conformance / CI Lavapipe Vulkan
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && needs.classify.outputs.gpu-linux == 'true'
+    needs: [classify, build-linux]
+    if: needs.classify.outputs.gpu-linux == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
@@ -2544,7 +1291,6 @@ jobs:
     needs: [classify, build-windows-arm64]
     env:
       NUPP_CI_HANDOFF_NAME: ${{ needs.build-windows-arm64.outputs.compiler-artifact }}
-      NUPP_CORE_SECOND_STAGE: *windows-second-stage
     if: needs.classify.outputs.gpu-windows == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 25
@@ -2587,14 +1333,10 @@ jobs:
 
   proofs:
     name: C proofs
-    needs: [classify, mini-linux, build-linux]
-    env:
-      NUPP_CI_HANDOFF_NAME: ${{ needs.mini-linux.outputs.ready == 'true' && 'mini-compiler-linux' || '' }}
-    if: >-
-      !cancelled() && (needs.build-linux.result == 'success' || needs.mini-linux.outputs.ready == 'true')
-      && needs.classify.outputs.proofs == 'true'
+    needs: [classify, build-linux]
+    if: needs.classify.outputs.proofs == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -2623,24 +1365,16 @@ jobs:
           fi
           ./bin/nupp task proofs "${proofs[@]}"
 
-  # The one status a ruleset should require. Its meaning does not change when
-  # the jobs above are reorganized, renamed, or split, and it cannot pass by a
-  # job being skipped: a job the classifier selected and that did not succeed
-  # fails this, and so does a classification that failed to happen at all.
+  # Whether the run passed. A job that was selected and did not succeed fails
+  # this, even one that was skipped, and so does a selection that failed.
   required-ci:
-    name: ${{ needs.classify.result == 'success' && needs.classify.outputs.trunk-run && 'Trunk run covers this commit' || 'Nightly result' }}
-    # Declined with `classify`, for the same event and the same reason: a run
-    # that tested nothing has no status to give.
-    if: >-
-      always() && (needs.classify.result != 'success' || needs.classify.outputs.trunk-run == '')
-      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    name: ${{ needs.classify.result == 'success' && needs.classify.outputs.trunk-run && 'The last nightly run covers this commit' || 'Nightly result' }}
+    # A run that tested nothing has no result to give.
+    if: always() && (needs.classify.result != 'success' || needs.classify.outputs.trunk-run == '')
     needs:
       - classify
-      - author-checks
-      - test-strength
       - differential
       - compiler-checks
-      - mini-linux
       - build-linux
       - build-macos
       - build-windows-arm64-seed
@@ -2678,8 +1412,7 @@ jobs:
         if: >-
           !cancelled() && (needs.classify.outputs.linux-integration == 'true'
           || needs.classify.outputs.macos-integration == 'true'
-          || needs.classify.outputs.windows-integration == 'true'
-          || needs.classify.outputs.queue-run != '')
+          || needs.classify.outputs.windows-integration == 'true')
         uses: actions/cache/restore@v4
         with:
           path: build/ci-timings
@@ -2687,23 +1420,12 @@ jobs:
           restore-keys: nupp-suite-history-v1-
 
       - name: Collect the suite timing snapshots
-        if: ${{ !cancelled() && needs.classify.outputs.queue-run == '' }}
+        if: ${{ !cancelled() }}
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           pattern: suite-*
           path: build/timing-artifacts
-
-      # A queue-covered trunk push ran no legs: the queue run of this commit
-      # measured them, and its timings are what the trunk's history takes in.
-      - name: Collect the merge queue's suite timing snapshots
-        if: ${{ !cancelled() && needs.classify.outputs.queue-run != '' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          QUEUE_RUN: ${{ needs.classify.outputs.queue-run }}
-        # Paged, as the leg caches are: a merge group has more than a hundred.
-        run: gh run download "$QUEUE_RUN" --repo "$GITHUB_REPOSITORY" --pattern 'suite-*' --dir build/timing-artifacts
 
       - name: Merge the platform timing histories
         continue-on-error: true
@@ -2743,16 +1465,6 @@ jobs:
         with:
           path: build/ci-timings
           key: nupp-suite-history-v1-${{ github.run_id }}_${{ github.run_attempt }}
-
-      - name: Publish the merged suite history across trunks
-        if: steps.merge-timings.outputs.merged == 'true' && github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'core-dev' || github.ref_name == github.event.repository.default_branch)
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: nupp-suite-timings-v1
-          path: build/ci-timings/*.json
-          overwrite: true
-          retention-days: 14
 
       # One row per required run, so queue delay, execution time and the failed
       # step are answerable from retained data rather than from whichever run

@@ -1,0 +1,347 @@
+--[[
+What one module's text can see of another, so a change it cannot see does not
+check it again.
+
+A check reads another module through its whole interface, but it can only act on
+what its own text names: a member it spells, and whatever the types of those
+members lead to. `of` says which modules a text reads that way, and `digest`
+what one such module looks like through the names in it.
+
+A name counts wherever it is spelled, in code or in a string, whatever it means
+there. That is wider than what is read and never narrower. A module used as a
+value, handed on or walked, is read whole.
+]]
+module nupp.compiler.project.views
+
+local interfacehash = require("nupp.compiler.project.interfacehash")
+local query = require("nupp.compiler.project.query")
+
+--- What a text names, and the modules it reads only by member.
+export record Names
+    --- Every identifier the text spells, inside strings too.
+    spelled: {[string]: boolean}
+
+    --- The modules required to a name that is only ever indexed by member.
+    byMember: {[string]: boolean}
+end
+
+-- The module `require("name")` names at `at`, and the token after it.
+local function required(tokens: {any}, at: integer): (string?, integer)
+    local call, open, name, close = tokens[at], tokens[at + 1], tokens[at + 2], tokens[at + 3]
+    if call
+        and call.kind == "name"
+        and call.text == "require"
+        and open
+        and open.kind == "("
+        and name
+        and name.kind == "string"
+        and close
+        and close.kind == ")"
+    then
+        return name.text:match("^[\"'](.*)[\"']$"), at + 4
+    end
+
+    return nil, at
+end
+
+--- What a parsed text names.
+---
+--- @param tokens the text's tokens
+export function of(tokens: {any}): Names
+    local spelled: {[string]: boolean} = {}
+    local bound: {[string]: string} = {}
+    local boundAt: {[integer]: boolean} = {}
+    local whole: {[string]: boolean} = {}
+    local seen: {[string]: boolean} = {}
+
+    for at, token in ipairs(tokens) do
+        if token.kind == "name" then
+            spelled[token.text] = true
+        elseif #token.text > 1 then
+            -- A string, of whatever kind, may spell a member too.
+            for word in token.text:gmatch("[%a_][%w_]*") do
+                spelled[word] = true
+            end
+        end
+        local module, after = required(tokens, at as integer)
+        if module then
+            seen[module] = true
+            local before = tokens[at - 1]
+            local name = tokens[at - 2]
+            local keyword = tokens[at - 3]
+            local following = tokens[after]
+            local kind = following and following.kind or ""
+            local plain = before
+                and before.kind == "="
+                and kind ~= "."
+                and kind ~= ":"
+                and kind ~= "["
+                and kind ~= "("
+                and kind ~= ","
+            local binds = keyword and (keyword.text == "local" or keyword.text == "const")
+            if plain and binds and name and name.kind == "name" and bound[name.text] == nil then
+                bound[name.text] = module
+                boundAt[at - 2] = true
+            elseif not (plain and name and name.kind == "}") then
+                -- A pattern names each member it takes; anything else is a value.
+                whole[module] = true
+            end
+        end
+    end
+    for at, token in ipairs(tokens) do
+        local module = token.kind == "name" and bound[token.text] or nil
+        if module and not boundAt[at as integer] then
+            local before, after = tokens[at - 1], tokens[at + 1]
+            local member = before and (before.kind == "." or before.kind == ":")
+            local indexed = after and after.kind == "." and tokens[at + 2] and tokens[at + 2].kind == "name"
+            if not member and not indexed then
+                whole[module] = true
+            end
+        end
+    end
+    local byMember: {[string]: boolean} = {}
+    for module in pairs(seen) do
+        if not whole[module] then
+            byMember[module] = true
+        end
+    end
+
+    return Names(spelled = spelled, byMember = byMember)
+end
+
+--- What `module` looks like through `names`: the digests of each declaration the
+--- text spells, and of every nominal those lead to, in whatever module declares it.
+---
+--- @param module the module read
+--- @param names what the reader's text names
+--- @param declarations answers a module's declarations, or nil for one unknown
+--- @return a text equal to another exactly when the reader sees the same
+export function digest(
+    module: string,
+    names: Names,
+    declarations: function(module: string): interfacehash.Declarations?
+): string
+    local parts: {string} = {}
+    local reached: {[string]: boolean} = {}
+    local pending: {{string}} = {}
+
+    local function see(label: string, declaration: interfacehash.Declaration, home: string): nil
+        parts[#parts + 1] = label .. "=" .. declaration.signature .. ":" .. declaration.facts
+        for at, name in ipairs(declaration.names) do
+            local declared = declaration.owners[at]
+            local owner = type(declared) == "string" and declared as string or home
+            local key = owner .. "\0" .. name
+            if not reached[key] then
+                reached[key] = true
+                pending[#pending + 1] = {owner, name}
+            end
+        end
+    end
+
+    local own = declarations(module)
+    if own == nil then
+        return "absent"
+    end
+    for name, declaration in pairs(own.values) do
+        if name == "" or names.spelled[name] then
+            see("value." .. name, declaration, module)
+        end
+    end
+    for name, declaration in pairs(own.types) do
+        if names.spelled[name] then
+            see("type." .. name, declaration, module)
+        end
+    end
+    while #pending > 0 do
+        local next_ = assert(table.remove(pending))
+        local owner, name = assert(next_[1]), assert(next_[2])
+        local home = declarations(owner)
+        local declaration = home and home.nominals[name] or nil
+        if declaration then
+            see("nominal." .. owner .. "." .. name, declaration, owner)
+        else
+            parts[#parts + 1] = "nominal." .. owner .. "." .. name
+        end
+    end
+    table.sort(parts)
+
+    return table.concat(parts, "\0")
+end
+
+--- Defines the queries a view is worked out by.
+---
+--- `moduleNames` is what the text at a path names, `moduleDeclarations` a module's
+--- declarations by digest, and `moduleView`, keyed by a path and a module, what the
+--- first sees of the second.
+export function define(q: query.Q): nil
+    q:define("moduleNames", function(self, path)
+        local parsed = self:get("parse", path)
+
+        return of(parsed and parsed.tokens or {})
+    end)
+
+    q:define("moduleDeclarations", function(self, name)
+        local iface = self:get("moduleInterface", name)
+        if iface == nil then
+            return nil
+        end
+
+        return interfacehash.declarations(iface.type, self:get("moduleExports", name), name)
+    end)
+
+    q:define("moduleView", function(self, key)
+        local path, name = (key as string):match("^(.-)%z(.+)$")
+        local exports = self:get("moduleExports", name)
+        local seen = digest(name as string, self:get("moduleNames", path), function(module)
+            return self:get("moduleDeclarations", module)
+        end)
+
+        -- What a construction leaves out is filled in from the declaration.
+        local defaults: {string} = {}
+        for part in ((exports and exports.nominalEffectFingerprint or "") as string):gmatch("[^%z]+") do
+            if part:find(":default:", 1, true) then
+                defaults[#defaults + 1] = part
+            end
+        end
+
+        -- The two module-wide fingerprints are of recipes and comptime code a reader
+        -- runs rather than names.
+
+        return table.concat(
+            {
+                seen,
+                table.concat(defaults, "\0"),
+                exports and exports.deriveInterfaceFingerprint or "",
+                exports and exports.comptimeFunctionFingerprint or "",
+            },
+            "\0\0"
+        )
+    end)
+end
+
+--- The modules a check read, by the query it read them through.
+export type Reads = {[string]: {[string]: boolean}}
+
+--- What either of two steps of a check read.
+export function union(left: Reads, right: Reads): Reads
+    local reads: Reads = {}
+    for _, some in ipairs({left, right}) do
+        for kind, modules in pairs(some) do
+            local into = reads[kind] or {}
+            reads[kind] = into
+            for name in pairs(modules) do
+                into[name] = true
+            end
+        end
+    end
+
+    return reads
+end
+
+--- Has the module at `path` typed again when it is next asked for, although nothing
+--- it read changed: it was typed against an interface still being worked out.
+export function retype(q: query.Q, path: string): nil
+    local byPath = q.memo.typedModule
+    local memo = byPath and byPath[path]
+    if memo then
+        memo.stale = true
+    end
+end
+
+--- Every query the check of the module at `path` read, in typing it and in working
+--- out what its functions do.
+export function checkDeps(q: query.Q, path: string): {query.Dep}
+    local deps: {query.Dep} = {}
+    for _, name in ipairs({"typedModule", "checkModule"}) do
+        local byPath = q.memo[name]
+        local memo = byPath and byPath[path]
+        for _, dep in ipairs(memo and memo.deps or {}) do
+            if dep.name ~= "typedModule" then
+                deps[#deps + 1] = dep
+            end
+        end
+    end
+
+    return deps
+end
+
+--- What one check reads of other modules.
+export type Tracker = {
+    reads: Reads,
+
+    --- Reads a module through a query without depending on it yet. `from` is the
+    --- module whose types led to this one, for one the text did not ask for.
+    read: function(kind: string, name: string, from: string?): any,
+
+    --- Records what the check depends on, once it has read all it will. `settled` is
+    --- false for a check that saw an unfinished interface.
+    record: function(settled: boolean): nil
+}
+
+--- Tracks what the check of `path` reads of other modules.
+---
+--- Each is read unrecorded and stood for afterwards by what this text can see of
+--- it, so a change it cannot see leaves the result standing.
+---
+--- @param finished whether a module is the project's own and has finished saying
+---     what it declares
+export function track(q: query.Q, path: string, finished: function(name: string): boolean): Tracker
+    local reads: Reads = {moduleInterface = {}, moduleExports = {}}
+    local whole: {[string]: boolean} = {}
+    -- The modules only another module's types led to, with the ones that led there.
+    local reachedFrom: {[string]: {[string]: boolean}} = {}
+    local asked: {[string]: boolean} = {}
+
+    local function read(kind: string, name: string, from: string?): any
+        local value = q:unrecorded(kind, name)
+        assert(reads[kind])[name] = true
+        if from == nil then
+            asked[name] = true
+        else
+            local sources = reachedFrom[name] or {}
+            reachedFrom[name] = sources
+            sources[from as string] = true
+        end
+        if not finished(name) then
+            whole[name] = true
+        end
+
+        return value
+    end
+
+    -- A module this text requires for its members is stood for by its view, which
+    -- follows their types into the modules those lead to. One the checker read of its
+    -- own accord, or the text uses as a value, is depended on whole, and so is
+    -- whatever only its types led to.
+    local function record(settled: boolean): nil
+        local names = q:get("moduleNames", path)
+
+        local function viewed(name: string): boolean
+            return settled and not whole[name] and names.byMember[name] == true
+        end
+
+        for _, kind in ipairs({"moduleInterface", "moduleExports"}) do
+            local modules: {string} = {}
+            for name in pairs(assert(reads[kind])) do
+                modules[#modules + 1] = name
+            end
+            table.sort(modules)
+            for _, name in ipairs(modules) do
+                local covered = viewed(name)
+                if covered then
+                    q:get("moduleView", path .. "\0" .. name)
+                elseif settled and not asked[name] and not whole[name] then
+                    covered = true
+                    for from in pairs(reachedFrom[name] or {}) do
+                        covered = covered and viewed(from)
+                    end
+                end
+                if not covered then
+                    q:get(kind, name)
+                end
+            end
+        end
+    end
+
+    return {reads = reads, read = read, record = record}
+end

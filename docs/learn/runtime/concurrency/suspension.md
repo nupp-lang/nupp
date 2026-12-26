@@ -259,6 +259,17 @@ print(ok, value)
 coroutine.resume(thread)
 ```
 
+An exported function, a module function or a method that yields this way says so
+after its parameters, with the values it yields and the values it is resumed
+with. Its callers are checked against what it writes, so leaving it out is
+reported as `NUPP2163`. A local function has both inferred.
+
+```nupp
+export function ask() yields(string) resumes(any): nil
+    coroutine.yield("name")
+end
+```
+
 ## Running several waits together
 
 Waiting on more than one thing at a time is a

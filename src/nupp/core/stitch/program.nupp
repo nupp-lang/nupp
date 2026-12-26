@@ -1,0 +1,241 @@
+--[[
+A function of the running program as the stitcher takes it (nupp.core.stitch):
+its 16-byte instructions, where the runtime has them. Typed instructions
+interleave with today's there, so one that is not typed is where stitched code
+leaves for the interpreter. Forward jumps are the exception: today's `Jmp` is
+stitched as `JMP`, and one that tests what a typed comparison left is stitched
+as the comparison that jumps. A jump back stays the interpreter's, since that
+is where it stops a cancelled program and runs finalizers. A typed call also
+leaves: the runtime makes it (nupp.runtime.core.stitching), since that is
+where the function it calls is stitched.
+]]
+module nupp.core.stitch.program
+
+const opcodes = require("nupp.core.bytecode.opcodes")
+const variants = require("nupp.core.stencils.variants")
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+const {type Code} = require("nupp.core.stitch")
+const {type Instruction} = require("nupp.core.stitch")
+
+--- The bytes of an instruction, and of each of the two words it is.
+export const INSTRUCTION_BYTES: integer = 16
+
+export const WORD_BYTES: integer = 8
+
+const BYTE: integer = 0xff
+const BYTE_BITS: integer = 8
+const SIGNED_BYTES: integer = 4
+const SIGNED_LIMIT: integer = 0x80000000
+
+-- An operand's letter by its field's byte.
+const PLACES: {[integer]: string} = {[1] = "a", [2] = "b", [3] = "c", [4] = "d", [8] = "w"}
+
+const LIBRARY_CALL: integer = bytecode.describe("LibCall").id as integer
+const LANDED: integer = corelibrary.id("LANDED") as integer
+
+const JMP: integer = bytecode.describe("Jmp").id as integer
+const JMP_IF: integer = bytecode.describe("JmpIf").id as integer
+const JMP_IF_NOT: integer = bytecode.describe("JmpIfNot").id as integer
+
+-- For each comparison and the jump that tests it, the opcode that does both,
+-- and whether it takes the operands the other way round: `not (a < b)` is
+-- `b <= a`. That is not so of floats, which may be NaN.
+local type Branch = {
+    opcode: string,
+    swapped: boolean
+}
+
+const TAKEN: {
+    [string]: Branch
+} = {
+    ["LT.I64"] = {opcode = "JLT.I64", swapped = false},
+    ["LE.I64"] = {opcode = "JLE.I64", swapped = false},
+    ["EQ.I64"] = {opcode = "JEQ.I64", swapped = false},
+    ["LT.F64"] = {opcode = "JLT.F64", swapped = false},
+    ["LE.F64"] = {opcode = "JLE.F64", swapped = false},
+    ["EQ.F64"] = {opcode = "JEQ.F64", swapped = false}
+}
+
+const NOT_TAKEN: {
+    [string]: Branch
+} = {
+    ["LT.I64"] = {opcode = "JLE.I64", swapped = true},
+    ["LE.I64"] = {opcode = "JLT.I64", swapped = true},
+    ["EQ.I64"] = {opcode = "JNE.I64", swapped = false},
+    ["EQ.F64"] = {opcode = "JNE.F64", swapped = false}
+}
+
+local byName: {[string]: any} = {}
+local typed: {[integer]: any} = {}
+for _, opcode in ipairs(opcodes.LIST) do
+    byName[opcode.name] = opcode
+    if not opcode.extended then
+        typed[opcode.number] = opcode
+    end
+end
+
+-- The signed 32 bits in the high half of `word`.
+local function signed(word: integer): integer
+    local value = word >> 32 & 0xffffffff
+
+    return value >= SIGNED_LIMIT and value - 2 * SIGNED_LIMIT or value
+end
+
+-- The value of the field at byte `offset` of the instruction whose words are
+-- `low` and `high`.
+local function field(low: integer, high: integer, offset: integer): integer
+    if offset == WORD_BYTES then
+        return high
+    elseif offset == SIGNED_BYTES then
+        return signed(low)
+    end
+
+    return low >> offset * BYTE_BITS & BYTE
+end
+
+-- A conditional jump forward: the value slot it tests, and whether it jumps on
+-- a true value.
+local type Test = {
+    slot: integer,
+    taken: boolean
+}
+
+-- The instruction that compares and jumps in place of the one at `at`, which
+-- makes `test`: nil unless what it tests is always the comparison of two slots
+-- nothing has written since.
+local function comparison(
+    instructions: {Instruction},
+    at: integer,
+    test: Test,
+    joins: {[integer]: boolean}
+): Instruction?
+    local written: {[string]: boolean} = {}
+    local index = at
+    while index > 1 and not joins[index] do
+        index -= 1
+        local before = instructions[index]
+        if before.opcode == variants.LEAVE or before.opcode.flow ~= "next" then
+            return nil
+        end
+        for _, given in ipairs(before.opcode.fields) do
+            local slot = before.operands[PLACES[given.offset as integer] as string] as integer
+            if given.mode == "def" and given.class == "v" and slot == test.slot then
+                local branch = (test.taken and TAKEN or NOT_TAKEN)[before.opcode.name as string]
+                if branch == nil then
+                    return nil
+                end
+                local a, b = before.operands.b as integer, before.operands.c as integer
+                local class = before.opcode.fields[2].class as string
+                if written[class .. a] or written[class .. b] then
+                    return nil
+                end
+                if branch.swapped then
+                    a, b = b, a
+                end
+                local target = instructions[at].target as integer
+
+                return {
+                    opcode = byName[branch.opcode],
+                    operands = {a = a, b = b, d = target - at - 1},
+                    target = target,
+                    address = instructions[at].address
+                }
+            elseif given.mode == "def" then
+                written[given.class .. slot] = true
+            end
+        end
+    end
+
+    return nil
+end
+
+--- The function of `count` instructions at address `base`, in a frame with
+--- `values` value and `integers` integer slots. `load(address)` answers the
+--- word there.
+export function read(
+    base: integer,
+    count: integer,
+    values: integer,
+    integers: integer,
+    load: function(integer): integer
+): Code
+    local instructions: {Instruction} = {}
+    local lands = false
+    local tests: {[integer]: Test} = {}
+    local joins: {[integer]: boolean} = {}
+    local entries: {[integer]: boolean} = {}
+    for index = 1, count do
+        local address = base + (index - 1) * INSTRUCTION_BYTES
+        local low, high = load(address), load(address + WORD_BYTES)
+        local number = low & BYTE
+        local opcode = typed[number]
+        local onward = index + 1 + signed(low)
+        if number == JMP and onward > index then
+            opcode = byName.JMP
+        elseif opcode == byName.CALLT then
+            opcode = nil
+        elseif opcode == byName.ENTER and signed(low) ~= 0 then
+            entries[signed(low) + 1] = true
+        end
+        local operands: {[string]: integer} = {}
+        local target: integer? = nil
+        for _, given in ipairs(opcode ~= nil and opcode.fields or {}) do
+            local value = field(low, high, given.offset as integer)
+            operands[PLACES[given.offset as integer] as string] = value
+            if given.class == "j" then
+                target = index + 1 + value
+            end
+        end
+        -- A function that owns affine values checks for its own failures and
+        -- goes on in its frame (nupp.runtime.core.guestlanding).
+        if number == LIBRARY_CALL and signed(low) == LANDED then
+            lands = true
+        end
+        instructions[
+            index
+        ] = {opcode = opcode or variants.LEAVE, operands = operands, target = target, address = address}
+        if number == JMP or number == JMP_IF or number == JMP_IF_NOT then
+            joins[onward] = true
+            if onward <= index then
+                entries[onward] = true
+            end
+        elseif target ~= nil then
+            joins[target as integer] = true
+        end
+        if (number == JMP_IF or number == JMP_IF_NOT) and onward > index then
+            tests[index] = {slot = field(low, high, 1), taken = number == JMP_IF}
+            instructions[index].target = onward
+        end
+    end
+    for index, test in pairs(tests) do
+        local fused = comparison(instructions, index, test, joins)
+        instructions[index].target = nil
+        if fused ~= nil then
+            instructions[index] = fused as Instruction
+        end
+    end
+
+    return {
+        instructions = instructions,
+        values = values,
+        integers = integers,
+        pinned = {},
+        entries = entries,
+        lands = lands
+    }
+end
+
+--- Has `code` leave for the interpreter at each instruction `at` answers true
+--- for, given its index and how many there are. The interpreter runs that
+--- instruction itself.
+export function leave(code: Code, at: function(integer, integer): boolean): nil
+    local count = #code.instructions
+    for index, instruction in ipairs(code.instructions) do
+        if at(index, count) then
+            code.instructions[
+                index
+            ] = {opcode = variants.LEAVE, operands = {}, target = nil, address = instruction.address}
+        end
+    end
+end

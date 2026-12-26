@@ -1,0 +1,87 @@
+--[[
+A function of a typed image (nupp.core.bytecode.verify) as the stitcher takes
+it (nupp.core.stitch): its words decoded, each jump's target by the index of
+its instruction, and the slots a register may never hold alone.
+]]
+module nupp.core.stitch.source
+
+const cache = require("nupp.core.stitch.cache")
+const words = require("nupp.core.bytecode.words")
+const {type Code} = require("nupp.core.stitch")
+const {type Instruction} = require("nupp.core.stitch")
+const {type Function} = require("nupp.core.bytecode.verify")
+
+-- An operand's letter by its field's byte in the 16-byte instruction.
+const PLACES: {[integer]: string} = {[1] = "a", [2] = "b", [3] = "c", [4] = "d", [8] = "w"}
+
+-- The slot of `windows` that layout slot `slot` is, as the cache names it, or
+-- nil for a vector's.
+local function named(slot: integer, values: integer, integers: integer, floats: integer): string?
+    if slot < values then
+        return cache.key("v", slot)
+    elseif slot < values + integers then
+        return cache.key("i", slot - values)
+    elseif slot < values + integers + floats then
+        return cache.key("f", slot - values - integers)
+    end
+
+    return nil
+end
+
+--- `fn`, a verified function that starts with its `ENTER`, whose instruction
+--- `index` the runtime has at `address(index)`.
+export function read(codes: words.Table, fn: Function, address: function(integer): integer): Code
+    local instructions: {Instruction} = {}
+    local indexes: {[integer]: integer} = {}
+    local jumps: {[integer]: integer} = {}
+    local at: integer = 1
+    while at <= #fn.code do
+        local decoded, after = words.decode(codes, fn.code, at)
+        local opcode: any = codes.byName[decoded[1] as string]
+        local index = #instructions + 1
+        local operands: {[string]: integer} = {}
+        indexes[at] = index
+        for number, field in ipairs(opcode.fields) do
+            local value = decoded[number + 1] as integer
+            operands[PLACES[field.offset] as string] = value
+            if field.class == "j" then
+                jumps[index] = after + value
+            end
+        end
+        instructions[index] = {opcode = opcode, operands = operands, target = nil, address = address(index)}
+        at = after
+    end
+    for index, word in pairs(jumps) do
+        instructions[index].target = indexes[word]
+    end
+
+    local enter = instructions[1].operands
+    local integers, floats = enter.a as integer, enter.b as integer
+    local values = #fn.layout.kinds - integers - floats - (enter.c as integer)
+    local pinned: {[string]: boolean} = {}
+
+    local function pin(slot: integer): nil
+        local name = named(slot, values, integers, floats)
+        if name ~= nil then
+            pinned[name as string] = true
+        end
+    end
+
+    for _, cleanup in ipairs(fn.layout.cleanups) do
+        pin(cleanup.slot)
+    end
+    for _, range in ipairs(fn.layout.structs) do
+        for slot = range.first, range.first + range.count - 1 do
+            pin(slot)
+        end
+    end
+
+    return {
+        instructions = instructions,
+        values = values,
+        integers = integers,
+        pinned = pinned,
+        entries = {},
+        lands = #fn.layout.cleanups > 0
+    }
+end

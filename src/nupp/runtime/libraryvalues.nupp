@@ -12,6 +12,7 @@ this module when it takes a library function as a value.
 local hostcalls = require("nupp.runtime.hostcalls")
 local snapshotobjects = require("nupp.runtime.snapshotobjects")
 local scalarcalls = require("nupp.runtime.scalarcalls")
+local stringhelpers = require("nupp.runtime.stringhelpers")
 local debugcalls = require("nupp.runtime.debugcalls")
 
 local tableprotocol = require("nupp.runtime.tableprotocol")
@@ -661,6 +662,24 @@ for name, value in pairs(functions) do
         members[field as string] = value
     end
 end
+-- The plain-text helpers, which no call of the core answers.
+stringmembers.codes = stringhelpers.codes
+stringmembers.count = stringhelpers.count
+stringmembers.cutprefix = stringhelpers.cutprefix
+stringmembers.cutsuffix = stringhelpers.cutsuffix
+stringmembers.endswith = stringhelpers.endswith
+stringmembers.fields = stringhelpers.fields
+stringmembers.fromcodes = stringhelpers.fromcodes
+stringmembers.has = stringhelpers.has
+stringmembers.index = stringhelpers.index
+stringmembers.lines = stringhelpers.lines
+stringmembers.replace = stringhelpers.replace
+stringmembers.rindex = stringhelpers.rindex
+stringmembers.split = stringhelpers.split
+stringmembers.startswith = stringhelpers.startswith
+stringmembers.trim = stringhelpers.trim
+stringmembers.trimend = stringhelpers.trimend
+stringmembers.trimstart = stringhelpers.trimstart
 -- Scalar functions and namespace aliases read these same canonical tables.
 mathmembers.i32 = {}
 mathmembers.i32.wrap = function(value: integer): int32

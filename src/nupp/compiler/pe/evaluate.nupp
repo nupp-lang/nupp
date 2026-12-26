@@ -768,7 +768,7 @@ local function fold(ev: any, node: any, f: any, ...: any): any
         refuse(ev, node, "fold that raises (" .. tostring(result) .. ")")
     end
 
-    return K(result)
+    return K(numeric.established(node.node, result))
 end
 
 -- Whether both operands are native words, `uint64` or `voidptr`, of one kind.
@@ -2107,11 +2107,12 @@ local function unsignedFunctions(ev: any): {[integer]: boolean}
 end
 
 -- A fold, or nil where folding raises, so the operation is emitted to raise
--- when it runs.
-local function tryFold(f: any, ...: any): any
+-- when it runs. `node` is the checked expression, or nil for one the core form
+-- made.
+local function tryFold(node: any, f: any, ...: any): any
     local ok, result = pcall(f, ...)
     if ok then
-        return K(result)
+        return K(numeric.established(node, result))
     end
 
     return nil
@@ -2121,12 +2122,20 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
     local a = eval(ev, lhs)
     local b = eval(ev, rhs)
     if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
-        local folded = tryFold(numeric.binary, op, a.value, b.value)
+        local folded = tryFold(node, numeric.binary, op, a.value, b.value)
         if folded ~= nil then
             return folded
         end
     end
     local value = guest.lower(ev, "binary", node, {[node.lhs] = lift(ev, e, a), [node.rhs] = lift(ev, e, b)}, nil)
+    if ev.words ~= nil
+        and (op == "+" or op == "-" or op == "*")
+        and type(value) == "number"
+        and ev.types[value] == nil
+        and typeKind(node.inferredType) == "uint64"
+    then
+        ev.words[value] = true
+    end
 
     return guestTyped(ev, value, node.inferredType)
 end
@@ -2138,7 +2147,7 @@ local function guestMadeBinary(ev: any, e: any): any
     local a = eval(ev, e.lhs)
     local b = eval(ev, e.rhs)
     if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
-        local folded = tryFold(numeric.binary, e.op, a.value, b.value)
+        local folded = tryFold(nil, numeric.binary, e.op, a.value, b.value)
         if folded ~= nil then
             return folded
         end
@@ -2168,7 +2177,7 @@ local function guestUnary(ev: any, e: any): any
     end
     local a = eval(ev, operand)
     if isKnown(a) and (e.op == "not" or not isWord(a)) then
-        local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(numeric.unary, e.op, a.value)
+        local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(e.node, numeric.unary, e.op, a.value)
         if folded ~= nil then
             return folded
         end
@@ -4528,7 +4537,7 @@ end
 -- The constructions a graph's build made, by the final id of each value
 -- (`finalIds`), with the record's fields and the proof placement gives the
 -- site in checked program `p`. A value two constructions made, or a
--- construction of anything but a record, keeps none.
+-- construction of anything but a record with a run-time key, keeps none.
 local function madeBy(
     p: any,
     constructions: {[integer]: any},
@@ -4543,12 +4552,19 @@ local function madeBy(
     for value, node in pairs(constructions) do
         local t = node.inferredType
         local proof = proofs[node]
-        if proof ~= nil and t ~= nil and t.tag == "nominal" and t.declKind == "record" then
+        local declared = t ~= nil and t.tag == "nominal" and t.declKind == "record" and (t.origin or t) or nil
+        local key = declared ~= nil and declared.runtimeDeclarationKey or nil
+        if proof ~= nil and key ~= nil then
             local fields: {constructionsites.Field} = {}
             for _, name in ipairs(t.fieldOrder or {}) do
                 fields[#fields + 1] = constructionsites.Field(name = name, kind = fieldWord(t.byname[name]))
             end
-            local made = constructionsites.Construction(name = t.name, fields = fields, proof = proof)
+            local made = constructionsites.Construction(
+                name = t.name,
+                key = key as string,
+                fields = fields,
+                proof = proof
+            )
             for _, id in ipairs(finalIds(value)) do
                 if out[id] ~= nil then
                     disputed[id] = true
@@ -4645,7 +4661,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
-    ev.constructions = {}
+    ev.constructions, ev.words = {}, {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(_: any): string
@@ -4760,6 +4776,17 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         end
 
         return kinds
+    end)
+    local words = ev.words
+    checkedkinds.recordWraps(g, function(): {[integer]: boolean}
+        local wraps: {[integer]: boolean} = {}
+        for value in pairs(words) do
+            for _, id in ipairs(finalIds(value as integer)) do
+                wraps[id] = true
+            end
+        end
+
+        return wraps
     end)
     local constructions = ev.constructions
     constructionsites.record(g, function(): {[integer]: constructionsites.Construction}

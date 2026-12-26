@@ -908,6 +908,20 @@ local grouprows: {Group} = {
         }
     },
     {
+        -- The first compiled tier's: the function that stitches another, and
+        -- what it asks of the one it was called for (nupp.core.stitch.service),
+        -- then the function called at a breakpoint, and setting one.
+        name = "STITCH",
+        call = "HOST_FILES",
+        modules = {"stitchcalls"},
+        operations = {
+            {name = "STITCH_INSTALL", library = "stitchcalls.install", operation = 71, arguments = 1},
+            {name = "STITCH_REQUEST", library = "stitchcalls.request", operation = 72, arguments = 1},
+            {name = "STITCH_STOPPER", library = "stitchcalls.stopper", operation = 73, arguments = 1},
+            {name = "STITCH_BREAKPOINT", library = "stitchcalls.breakpoint", operation = 74, arguments = 3}
+        }
+    },
+    {
         -- The file layer's calls on names rather than descriptors: removing
         -- and renaming a file, making a temporary one, and the calls a
         -- recursive removal walks a tree with: opening a directory below

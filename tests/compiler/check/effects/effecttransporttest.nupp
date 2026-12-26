@@ -259,7 +259,7 @@ function M.nominalMethodsCarryTheirOwnGuarantees(): nil
                 "end",
                 "function M.Thing:quiet(): nil",
                 "end",
-                "function M.Thing:waits(): nil",
+                "function M.Thing:waits() yields() resumes(): nil",
                 "    coroutine.yield()",
                 "end",
                 "function M.plain(): nil",
@@ -284,10 +284,10 @@ function M.forwardModuleCallsCarryTheirCalleeEffect(): nil
         table.concat(
             {
                 "local M = {}",
-                "function M.waits(): nil",
+                "function M.waits() yields() resumes(): nil",
                 "    M.later()",
                 "end",
-                "function M.later(): nil",
+                "function M.later() yields() resumes(): nil",
                 "    coroutine.yield()",
                 "end",
                 "return M",
@@ -309,7 +309,7 @@ function M.inlineNominalMethodsCarryTheirOwnGuarantees(): nil
                 "    n: integer",
                 "    function quiet(self): nil",
                 "    end",
-                "    function waits(self): nil",
+                "    function waits(self) yields() resumes(): nil",
                 "        coroutine.yield()",
                 "    end",
                 "end",
@@ -332,7 +332,7 @@ function M.overloadedNominalMethodsKeepTheRightGuarantee(): nil
             "    function decode(self, text: string): string",
             "        return text",
             "    end",
-            "    function decode(self, value: integer): string",
+            "    function decode(self, value: integer) yields() resumes(): string",
             "        coroutine.yield()",
             "        return tostring(value)",
             "    end",
@@ -355,11 +355,10 @@ function M.overloadedNominalMethodsKeepTheRightGuarantee(): nil
     testAssert.eq(found[T.string].noYield, true, "the string overload keeps the quiet body's guarantee")
     testAssert.eq(found[T.integer].noYield, nil, "the integer overload keeps the yielding body's effect")
 
-    local reversed = source:gsub(
-        "        return text\n    end\n    function decode%(self, value",
-        "        coroutine.yield()\n        return text\n    end\n    function decode(self, value"
-    )
-        :gsub("        coroutine.yield%(%)\n        return tostring%(value%)", "        return tostring(value)")
+    -- The other overload yields instead, and says so.
+    local reversed = source:gsub("%) yields%(%) resumes%(%): string", "): string")
+        :gsub("text: string%): string\n", "text: string) yields() resumes(): string\n        coroutine.yield()\n")
+        :gsub("        coroutine.yield%(%)\n        return tostring", "        return tostring")
     local _, _, reversedExports = moduleTypeOf(reversed)
     assert(
         exports.nominalEffectFingerprint ~= reversedExports.nominalEffectFingerprint,
@@ -623,6 +622,53 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
     if not ok then
         error(err, 0)
     end
+end
+
+-- Codes the checker reports for a source, in order.
+local function codes(src: string): string
+    local result = parser.parse(src, "published.nupp")
+    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    local found: {string} = {}
+    for _, diag in ipairs(check.check(result, "published.nupp", sharedEnv)) do
+        found[#found + 1] = diag.code
+    end
+
+    return table.concat(found, " ")
+end
+
+function M.aBodyCannotAddAYieldToAPublishedSignature(): nil
+    testAssert.eq(codes("export function f(): nil\n    coroutine.yield(\"x\")\nend\n"), "NUPP2163")
+    testAssert.eq(codes("local M = {}\nfunction M.f(): nil\n    coroutine.yield(\"x\")\nend\nreturn M\n"), "NUPP2163")
+    testAssert.eq(
+        codes(
+            "export record R\n    x: integer\n    function f(self): nil\n"
+            .. "        coroutine.yield(self.x)\n    end\nend\n"
+        ),
+        "NUPP2163"
+    )
+end
+
+function M.aPublishedYieldThroughALocalFunctionIsReportedOnce(): nil
+    testAssert.eq(
+        codes(
+            "local function g(): nil\n    coroutine.yield(\"x\")\nend\n" .. "export function f(): nil\n    g()\nend\n"
+        ),
+        "NUPP2163"
+    )
+end
+
+function M.aMethodOfAnUnexportedRecordHasItsYieldInferred(): nil
+    testAssert.eq(
+        codes(
+            "local record R\n    x: integer\n    function f(self): nil\n"
+            .. "        coroutine.yield(self.x)\n    end\nend\nlocal _ = R(x = 1)\n"
+        ),
+        ""
+    )
+end
+
+function M.aWrittenYieldIsAccepted(): nil
+    testAssert.eq(codes("export function f() yields(string) resumes(any): nil\n    coroutine.yield(\"x\")\nend\n"), "")
 end
 
 return M

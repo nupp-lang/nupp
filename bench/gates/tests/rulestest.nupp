@@ -1,6 +1,7 @@
 -- Each gate held to its bar on recorded inputs at it, just under it and just
 -- over it, and reported unavailable when a fixture result is missing.
 local test = require("assert")
+local report = require("gates.report")
 local rules = require("gates.rules")
 local suite = {}
 
@@ -66,6 +67,21 @@ function suite.theCheckpointHoldsNuppToTheBaselineCompiler(): nil
     expect(status("throughput-checkpoint", {awfy = awfy(9.9, {["hotspot-c1"] = 10.0})}, nil), "passed", "under")
     expect(status("throughput-checkpoint", {awfy = awfy(10.1, {["hotspot-c1"] = 10.0})}, nil), "failed", "over")
     expect(status("throughput-checkpoint", {awfy = awfy(10.0, {hotspot = 10.0})}, nil), "unavailable", "no reference")
+end
+
+--- An `awfy` result in which each iteration took `interpreted` in the
+--- interpreter and `stitched` in stitched code.
+local function tiers(interpreted: number, stitched: number): any
+    local runs = {["nupp-interpreted"] = processes(interpreted), ["nupp-stitched"] = processes(stitched)}
+
+    return {benchmarks = {{name = "richards", runs = runs}}}
+end
+
+function suite.theStencilSpeedupIsTheInterpretersTimeOverStitchedCodes(): nil
+    expect(status("stencil-speedup", {awfy = tiers(20.0, 10.0)}, nil), "passed", "at")
+    expect(status("stencil-speedup", {awfy = tiers(30.0, 10.0)}, nil), "passed", "over")
+    expect(status("stencil-speedup", {awfy = tiers(19.0, 10.0)}, nil), "failed", "under")
+    expect(status("stencil-speedup", {awfy = awfy(10.0, {hotspot = 10.0})}, nil), "unavailable", "no tiers")
 end
 
 function suite.throughputTakesTheFasterManagedRuntime(): nil
@@ -134,6 +150,23 @@ function suite.noHotPathMayFallBackToTheCollector(): nil
     expect(verdict.reason, "frame frame.update at frame.nupp:40: captured by a suspended closure", "reason")
     test(verdict.measures[1].point == 1, "one hot fallback")
 
+    local twice = recorded("captured by a suspended closure")
+    twice.fixtures[2] = recorded("captured by a suspended closure").fixtures[1]
+    local shared = rules.evaluate(rules.find("collector-fallbacks") as rules.Gate, {fallbacks = twice}, nil)
+    test(shared.measures[1].point == 1, "an allocation hot in two programs counts once")
+
+    local many = recorded(nil)
+    for index = 1, 7 do
+        many.fixtures[
+            1
+        ].report.fallbacks[
+            index
+        ] = {["function"] = "frame.update", site = "frame.nupp:" .. index, reason = "it is returned"}
+    end
+    local long = rules.evaluate(rules.find("collector-fallbacks") as rules.Gate, {fallbacks = many}, nil)
+    test(long.measures[1].point == 7, "every hot fallback counts")
+    test(long.reason:find("frame.nupp:5: it is returned; and 2 more", 1, true) ~= nil, "a long list is cut short")
+
     expect(status("collector-fallbacks", {fallbacks = {fixtures = {}}}, nil), "unavailable", "no compiler report")
     expect(
         status("collector-fallbacks", {fallbacks = {fixtures = {{name = "frame"}}}}, nil),
@@ -152,6 +185,41 @@ function suite.rebuildsHoldToTheOwnersBudgets(): nil
     expect(status("rebuild", compile(0.51), budgets), "failed", "over")
     expect(status("rebuild", compile(0.5), nil), "unavailable", "no budgets")
     expect(status("rebuild", compile(0.5), {}), "unavailable", "no budget for the measure")
+end
+
+function suite.countsAreReportedAndDecideNothing(): nil
+    local gate = rules.find("throughput-checkpoint") as rules.Gate
+    local results = awfy(9.0, {["hotspot-c1"] = 10.0})
+    results.benchmarks[
+        1
+    ].instructions = {
+        nupp = {{instructions = 4e9, cycles = 1e9}, {instructions = 6e9, cycles = 3e9}},
+        ["hotspot-c1"] = {{instructions = 1e9, cycles = 1e9}, false},
+    }
+    local verdict = rules.evaluate(gate, {awfy = results}, nil)
+    expect(verdict.status, "passed", "more instructions than the reference")
+    local text = report.markdown(verdict, gate.description)
+    test(text:find("| richards | nupp | 5 | 2 |", 1, true) ~= nil, text)
+    test(text:find("| richards | hotspot-c1 | unavailable | unavailable |", 1, true) ~= nil, text)
+    local encoded = report.json(verdict, "null")
+    test(
+        encoded:find(
+            "\"implementation\": \"nupp\", \"instructions\": 5000000000, \"cycles\": 2000000000",
+            1,
+            true
+        ) ~= nil,
+        encoded
+    )
+    test(encoded:find("\"instructions\": null, \"cycles\": null", 1, true) ~= nil, encoded)
+end
+
+function suite.countsWithoutACounterAreUnavailable(): nil
+    local gate = rules.find("throughput-checkpoint") as rules.Gate
+    local verdict = rules.evaluate(gate, {awfy = awfy(9.0, {["hotspot-c1"] = 10.0})}, nil)
+    test(#verdict.counts == 2, "a row for each implementation")
+    for _, count in ipairs(verdict.counts) do
+        test(count.instructions == nil and count.cycles == nil, count.implementation)
+    end
 end
 
 return suite

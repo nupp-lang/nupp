@@ -123,5 +123,6 @@ if [ "$test" = 1 ]; then
         "$uv/lib/libuv.a" -lws2_32
     contract nupp-net-contracts -DNUPP_CORE_NET "$tests/netbridgecontracts.c" "$common/netbridge.c" \
         "$common/tcp.c" "$common/streamio.c" "$common/udp.c" "$common/uv.c" "$uv/lib/libuv.a" -lws2_32
+    contract nupp-stencil-contracts "$tests/stencilcontracts.c" "$tests/bridgeabi.S"
 fi
 printf '%s\n' "$OUT"

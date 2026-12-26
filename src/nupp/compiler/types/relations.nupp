@@ -1117,6 +1117,17 @@ local function check(a: Type, b: Type): boolean, string?
         if reducedA ~= a or reducedB ~= b then
             return isAssignable(reducedA, reducedB)
         end
+        -- A const parameter's value is not known yet, but its domain is.
+        local parameter = atag == "neutral" and (a as T.Neutral).op == "singleton" and (a as T.Neutral).constTerm
+        if parameter and parameter.tag == "constVar" and btag ~= "neutral" then
+            local domain = parameter.domain
+            local base = domain == "integer" and T.integer
+                or domain == "string" and T.string
+                or domain == "boolean" and T.boolean
+            if base and isAssignable(base, b) then
+                return true
+            end
+        end
         return false, ("blocked type term %s is not identical to %s"):format(T.tostring(a), T.tostring(b))
     end
     -- `never` is uninhabited, so a value of it (there being none) fits anywhere.

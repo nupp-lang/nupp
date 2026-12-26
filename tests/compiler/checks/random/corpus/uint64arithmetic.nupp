@@ -1,0 +1,23 @@
+-- > 9223372036854775808
+-- > 9223372036854775807
+-- > 18446744073709551610
+-- Each sum, difference and product is above the largest int64 or passes
+-- through a value that is, and each operand is a local the lowering unboxes.
+local log: {string} = {}
+
+local function sums(): nil
+    local a: uint64 = 9223372036854775807ULL
+    local b: uint64 = 9223372036854775808ULL
+    local c: uint64 = 3689348814741910322ULL
+    local one: uint64 = 1ULL
+    local five: uint64 = 5ULL
+    for _ = 1, 1 do
+        log[#log + 1] = tostring(a + one)
+        log[#log + 1] = tostring(b - one)
+        log[#log + 1] = tostring(c * five)
+    end
+end
+
+sums()
+
+return table.concat(log, "\n")

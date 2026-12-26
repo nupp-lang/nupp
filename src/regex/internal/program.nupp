@@ -1,0 +1,110 @@
+@!internal
+
+--[[
+The byte-level Thompson program the Pike VM runs.
+
+States live in parallel arrays indexed by state number. A `TRANS` state
+consumes one byte through a short sorted list of byte ranges, each with its
+own successor; the lists of all states are concatenated in `lo`, `hi` and
+`to`, and `first` and `count` say where a state's list sits. Every Unicode set
+is lowered to such states through its UTF-8 encodings, sharing both the
+prefixes the encodings have in common and any identical states elsewhere, so
+an invalid byte matches nothing and ends the thread reading it.
+
+`SPLIT` prefers `a` to `b`, which is what makes the program leftmost-first:
+alternation order and greedy or lazy repetition are just the order of the two
+arms. Group 0 has no `SAVE` states; a search records where its threads start
+and where they match.
+]]
+module regex.internal.program
+
+export const MATCH = 1
+export const TRANS = 2
+export const SPLIT = 3
+export const SAVE = 4
+export const LOOK = 5
+export const FAIL = 6
+export const EMPTY = 7
+
+export record Program
+    op: {integer}
+
+    --- The successor of `SAVE`, `LOOK` and `EMPTY`, and the preferred arm
+    --- of `SPLIT`.
+    a: {integer}
+
+    --- The other arm of `SPLIT`, the slot of `SAVE` and the assertion of
+    --- `LOOK`.
+    b: {integer}
+
+    first: {integer}
+    count: {integer}
+    lo: {integer}
+    hi: {integer}
+    to: {integer}
+    start: integer
+
+    --- Two slots for each group, the whole match included.
+    slots: integer
+
+    --- Whether any state is a `LOOK` that reads a word boundary.
+    words: boolean
+end
+
+export function new(): Program
+    return Program(
+        op = {},
+        a = {},
+        b = {},
+        first = {},
+        count = {},
+        lo = {},
+        hi = {},
+        to = {},
+        start = 0,
+        slots = 2,
+        words = false
+    )
+end
+
+export function add(program: Program, op: integer, a: integer, b: integer): integer
+    local index = #program.op + 1
+    program.op[index] = op
+    program.a[index] = a
+    program.b[index] = b
+    program.first[index] = 0
+    program.count[index] = 0
+
+    return index
+end
+
+--- Adds a `TRANS` state over parallel lists of ranges and successors.
+export function addtrans(program: Program, lo: {integer}, hi: {integer}, to: {integer}): integer
+    local index = add(program, TRANS, 0, 0)
+    local base = #program.lo
+    program.first[index] = base + 1
+    program.count[index] = #lo
+    for position = 1, #lo do
+        program.lo[base + position] = lo[position]
+        program.hi[base + position] = hi[position]
+        program.to[base + position] = to[position]
+    end
+
+    return index
+end
+
+--- The successor a `TRANS` state takes on `byte`, or zero.
+export function step(program: Program, state: integer, byte: integer): integer
+    local first = program.first[state]
+    local last = first + program.count[state] - 1
+    for position = first, last do
+        if byte <= program.hi[position] then
+            if byte >= program.lo[position] then
+                return program.to[position]
+            end
+            return 0
+        end
+    end
+
+    return 0
+end

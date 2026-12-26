@@ -22,12 +22,12 @@ const declare = require("nupp.runtime.typed.declare")
 const native = require("nupp.runtime.vm.intrinsics")
 const slots = require("nupp.runtime.vm.slots")
 const values = require("nupp.runtime.vm.values")
-const heap = require("nupp.runtime.vm.heap")
 const ops = require("nupp.runtime.core.guestops")
 const context = require("nupp.runtime.core.context")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestscope = require("nupp.runtime.core.guestscope")
 local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {SPAN_COUNT, collected, elementOffset, objectAt, outside} = require("nupp.runtime.typed.handlers.objects")
 
 --- Integer slot `a` holding the count of the span in value slot `b`.
 export const SPANLEN = declare.family({
@@ -86,34 +86,6 @@ export const SPANSET_CITED = declare.family({
     role = "element.cited"
 })
 
--- The bytes from a span's address to its count, past its header
--- (heap.HEADER_BYTES), and to its first element, past the count.
-const SPAN_COUNT: int64 = 32
-const SPAN_ELEMENTS: int64 = 40
-const ELEMENT_BYTES: int64 = 8
-
--- The address of the span `value` refers to.
-local function spanAt(value: uint64): voidptr
-    return native.pointer(value & values.PAYLOAD)
-end
-
--- The offset of element `index` from its span's address.
-local function elementOffset(index: int64): int64
-    return SPAN_ELEMENTS + index * ELEMENT_BYTES
-end
-
--- Whether `index` is outside the span at `span`: below zero, which reads as
--- a word above every count, or at its count or past it.
-local function outside(span: voidptr, index: int64): boolean
-    return native.word(index) >= native.load64(span, SPAN_COUNT)
-end
-
--- Whether the span at `span` is collected: a cell, where every other
--- class's header is a layout word whose kind byte reads as freed.
-local function collected(span: voidptr): boolean
-    return native.load8(span, 0) == native.index(heap.KIND_CELL)
-end
-
 export function spanlen(
     pc: declare.Static<voidptr>,
     regs: voidptr,
@@ -126,7 +98,7 @@ export function spanlen(
         frame,
         ints,
         fieldA(pc),
-        native.load64(spanAt(slots.readValue(frame, regs, fieldB(pc))), SPAN_COUNT)
+        native.load64(objectAt(slots.readValue(frame, regs, fieldB(pc))), SPAN_COUNT)
     )
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
@@ -140,7 +112,7 @@ export function spangetI64Bounds(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local span = spanAt(slots.readValue(frame, regs, fieldB(pc)))
+    local span = objectAt(slots.readValue(frame, regs, fieldB(pc)))
     local index = slots.readInteger(frame, ints, fieldC(pc))
     if outside(span, index) then
         guesterrors.fault(ctx, guestscope.FAULT_BOUNDS, values.NIL, values.NIL)
@@ -161,7 +133,7 @@ export function spangetF64Bounds(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local span = spanAt(slots.readValue(frame, regs, fieldB(pc)))
+    local span = objectAt(slots.readValue(frame, regs, fieldB(pc)))
     local index = slots.readInteger(frame, ints, fieldC(pc))
     if outside(span, index) then
         guesterrors.fault(ctx, guestscope.FAULT_BOUNDS, values.NIL, values.NIL)
@@ -182,7 +154,7 @@ export function spangetVBounds(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local span = spanAt(slots.readValue(frame, regs, fieldB(pc)))
+    local span = objectAt(slots.readValue(frame, regs, fieldB(pc)))
     local index = slots.readInteger(frame, ints, fieldC(pc))
     if outside(span, index) then
         guesterrors.fault(ctx, guestscope.FAULT_BOUNDS, values.NIL, values.NIL)
@@ -204,7 +176,7 @@ export function spansetI64Bounds(
     frame: voidptr
 ): uint64
     local object = slots.readValue(frame, regs, fieldA(pc))
-    local span = spanAt(object)
+    local span = objectAt(object)
     local index = slots.readInteger(frame, ints, fieldB(pc))
     if outside(span, index) then
         guesterrors.fault(ctx, guestscope.FAULT_BOUNDS, values.NIL, values.NIL)
@@ -226,7 +198,7 @@ export function spansetF64Bounds(
     frame: voidptr
 ): uint64
     local object = slots.readValue(frame, regs, fieldA(pc))
-    local span = spanAt(object)
+    local span = objectAt(object)
     local index = slots.readInteger(frame, ints, fieldB(pc))
     if outside(span, index) then
         guesterrors.fault(ctx, guestscope.FAULT_BOUNDS, values.NIL, values.NIL)
@@ -248,7 +220,7 @@ export function spansetVBounds(
     frame: voidptr
 ): uint64
     local object = slots.readValue(frame, regs, fieldA(pc))
-    local span = spanAt(object)
+    local span = objectAt(object)
     local index = slots.readInteger(frame, ints, fieldB(pc))
     if outside(span, index) then
         guesterrors.fault(ctx, guestscope.FAULT_BOUNDS, values.NIL, values.NIL)
@@ -278,7 +250,7 @@ export function spangetI64Cited(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local span = spanAt(slots.readValue(frame, regs, fieldB(pc)))
+    local span = objectAt(slots.readValue(frame, regs, fieldB(pc)))
     local index = slots.readInteger(frame, ints, fieldC(pc))
     slots.writeIntegerBits(frame, ints, fieldA(pc), native.load64(span, elementOffset(index)))
 
@@ -293,7 +265,7 @@ export function spangetF64Cited(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local span = spanAt(slots.readValue(frame, regs, fieldB(pc)))
+    local span = objectAt(slots.readValue(frame, regs, fieldB(pc)))
     local index = slots.readInteger(frame, ints, fieldC(pc))
     slots.writeFloat(frame, floats, fieldA(pc), native.loadFloat(span, elementOffset(index)))
 
@@ -308,7 +280,7 @@ export function spangetVCited(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    local span = spanAt(slots.readValue(frame, regs, fieldB(pc)))
+    local span = objectAt(slots.readValue(frame, regs, fieldB(pc)))
     local index = slots.readInteger(frame, ints, fieldC(pc))
     slots.writeValue(frame, regs, fieldA(pc), native.load64(span, elementOffset(index)))
 
@@ -324,7 +296,7 @@ export function spansetI64Cited(
     frame: voidptr
 ): uint64
     local object = slots.readValue(frame, regs, fieldA(pc))
-    local span = spanAt(object)
+    local span = objectAt(object)
     local index = slots.readInteger(frame, ints, fieldB(pc))
     native.store64(span, elementOffset(index), slots.readIntegerBits(frame, ints, fieldC(pc)))
 
@@ -340,7 +312,7 @@ export function spansetF64Cited(
     frame: voidptr
 ): uint64
     local object = slots.readValue(frame, regs, fieldA(pc))
-    local span = spanAt(object)
+    local span = objectAt(object)
     local index = slots.readInteger(frame, ints, fieldB(pc))
     native.storeFloat(span, elementOffset(index), slots.readFloat(frame, floats, fieldC(pc)))
 
@@ -356,7 +328,7 @@ export function spansetVCited(
     frame: voidptr
 ): uint64
     local object = slots.readValue(frame, regs, fieldA(pc))
-    local span = spanAt(object)
+    local span = objectAt(object)
     local index = slots.readInteger(frame, ints, fieldB(pc))
     if collected(span) then
         guestscope.store(
