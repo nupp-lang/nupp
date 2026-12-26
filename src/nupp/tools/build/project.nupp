@@ -701,7 +701,7 @@ local function buildOne(
                     local diagnostics = opts.diagnostics as {any}
                     diagnostics[#diagnostics + 1] = refusal
                 else
-                    io.stderr:write("nupp: " .. refusal.msg .. "\n")
+                    io.stderr:write("nupp: " .. refusal.message .. "\n")
                 end
             end
             if opts.produced then

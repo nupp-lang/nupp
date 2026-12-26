@@ -7,6 +7,7 @@ it is written as, and each exported handler with the text of its body. Nothing
 here runs a family module; the generator only reads its syntax.
 ]]
 
+const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local parser = require("nupp.compiler.syntax.parser")
 local bindingtimes = require("nupp.build.declarations.bindingtimes")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -209,7 +210,8 @@ end
 export function read(name: string, path: string, source: string): Family
     local parsed = parser.parse(source, path)
     if #parsed.errors > 0 then
-        fail(path, parsed.errors[1].line or 0, parsed.errors[1].msg)
+        local problem = parsed.errors[1]
+        fail(path, (lineAndColumn(source, problem.span.offset)), problem.message)
     end
     local family: Family = {
         name = name,

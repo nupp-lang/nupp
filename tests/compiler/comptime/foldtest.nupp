@@ -15,6 +15,7 @@ local comptime: any = loader("nupp.compiler.comptime")
 local execute: any = loader("nupp.compiler.comptime.execute")
 local fold: any = loader("nupp.compiler.comptime.fold")
 local policy: any = loader("nupp.compiler.pe.policy")
+local places: any = loader("helpers.places")
 
 local env = environment.new(loader("helpers.paths").root)
 
@@ -34,7 +35,7 @@ local function checked(source: string, name: string): any
     testAssert.eq(#parsed.errors, 0, name .. " syntax")
     for _, found in ipairs(check.check(parsed, name .. ".nupp", env, {moduleName = name, strict = false})) do
         if found.severity == "error" then
-            error(("%s:%s: %s %s"):format(name, tostring(found.line), found.code, found.msg), 0)
+            error(("%s:%s: %s %s"):format(name, tostring(places.line(found, source)), found.code, found.message), 0)
         end
     end
 

@@ -113,17 +113,17 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
 
     local valuePath = dir .. "/value.buf"
     local value = store.openValue(valuePath, "stamp")
-    value.set({msg = message})
+    value.set({message = message})
     value.save()
-    assert(store.openValue(valuePath, "stamp").value.msg == message, "an intact value is read back")
+    assert(store.openValue(valuePath, "stamp").value.message == message, "an intact value is read back")
     damage(valuePath)
     assert(store.openValue(valuePath, "stamp").value == nil, "a damaged value was believed")
 
     local keyedPath = dir .. "/keyed.buf"
     local keyed = store.open(keyedPath, "stamp")
-    keyed.put("key", {msg = message})
+    keyed.put("key", {message = message})
     keyed.save()
-    assert(store.open(keyedPath, "stamp").get("key").msg == message, "an intact entry is read back")
+    assert(store.open(keyedPath, "stamp").get("key").message == message, "an intact entry is read back")
     damage(keyedPath)
     assert(store.open(keyedPath, "stamp").get("key") == nil, "a damaged entry was believed")
     loader("helpers.scratchdir").remove(dir)
@@ -745,12 +745,8 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
         {
             code = "NUPP2129",
             severity = "error",
-            msg = "a record the running compiler did not write",
-            filename = "src/two.nupp",
-            line = 1,
-            col = 1,
-            offset = 0,
-            length = 5,
+            message = "a record the running compiler did not write",
+            span = {file = "src/two.nupp", offset = 1, length = 5},
         }
     }
     local doctored = store.openValue(path, stamp())

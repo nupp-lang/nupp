@@ -129,7 +129,7 @@ function M.aDerivedMethodAnswersItsProviderFile(): nil
     end
     local watched, diagnostics = loader("nupp.tools.cli.watchcore").open(path, compiler)
     if not watched then
-        error("initial hot build failed: " .. tostring(diagnostics[1] and diagnostics[1].msg))
+        error("initial hot build failed: " .. tostring(diagnostics[1] and diagnostics[1].message))
     end
     track(watched)
     testAssert.eq(watched.run().label(), "version one\0\255 and more")
@@ -159,7 +159,7 @@ function M.deriveProviderFilesystemInputsRequireLiteralPaths(): nil
     local result = session:initial({dir .. "/main.nupp"})
     testAssert.eq(result.kind, "diagnostics")
     testAssert.eq(result.diagnostics[1].code, "NUPP2810")
-    assert(result.diagnostics[1].msg:find("string literal", 1, true), result.diagnostics[1].msg)
+    assert(result.diagnostics[1].message:find("string literal", 1, true), result.diagnostics[1].message)
 end
 
 function M.deriveProviderFilesystemInputsStayInsideTheProject(): nil
@@ -186,7 +186,7 @@ function M.deriveProviderFilesystemInputsStayInsideTheProject(): nil
     testAssert.eq(result.kind, "diagnostics")
     local escaped
     for _, diagnostic in ipairs(result.diagnostics) do
-        if diagnostic.code == "NUPP2810" and diagnostic.msg:find("escapes the project root", 1, true) then
+        if diagnostic.code == "NUPP2810" and diagnostic.message:find("escapes the project root", 1, true) then
             escaped = diagnostic
         end
     end
@@ -249,7 +249,7 @@ function M.sessionObservesHeaderSemanticsAndIgnoresComments(): nil
     testAssert.eq(changed.kind, "restart-required")
     testAssert.eq(changed.reason.kind, "header-abi")
     testAssert.eq(changed.reason.path, absoluteHeader)
-    assert(changed.diagnostics[1].msg:find("api.h", 1, true), changed.diagnostics[1].msg)
+    assert(changed.diagnostics[1].message:find("api.h", 1, true), changed.diagnostics[1].message)
 end
 
 function M.sessionPinsAndObservesMappedNativeArtifacts(): nil

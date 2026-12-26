@@ -11,7 +11,7 @@ function M.clean(result, label)
     local first = diagnostics[1]
     local detail = label or "expected a clean check"
     if first ~= nil then
-        detail = detail .. ": " .. tostring(first.msg or first.message or first)
+        detail = detail .. ": " .. tostring(first.message or first.message or first)
     end
     test.eq(#diagnostics, 0, detail)
 end
