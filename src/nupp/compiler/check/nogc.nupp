@@ -112,9 +112,7 @@ export function install(c: state.Checker): Ops
             if token == nil then
                 break
             end
-            related[
-                #related + 1
-            ] = {line = token.line, col = token.col, offset = token.offset, length = #token.text, msg = reach.reason}
+            related[#related + 1] = {offset = token.offset, length = #token.text, message = reach.reason}
             current = callee
         end
 

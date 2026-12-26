@@ -12,9 +12,9 @@ local env = envMod.new(fs.absolute(HERE .. "/.."))
 local function checked(moduleName, source)
     local path = fs.absolute(HERE .. "/" .. moduleName .. ".nupp")
     local result = parser.parse(source, path)
-    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax errors")
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax errors")
     local diagnostics = check.check(result, path, env, {moduleName = moduleName, strict = false})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "diagnostics")
 
     return result, path
 end

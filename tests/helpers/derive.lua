@@ -59,7 +59,7 @@ local function run(moduleName, source)
     local parsed, diagnostics = compileAt(source, moduleName .. ".nupp", {moduleName = moduleName})
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity ~= "warning" and diagnostic.severity ~= "note" then
-            error(("unexpected %s: %s\n---\n%s"):format(diagnostic.code, diagnostic.msg, source), 2)
+            error(("unexpected %s: %s\n---\n%s"):format(diagnostic.code, diagnostic.message, source), 2)
         end
     end
 

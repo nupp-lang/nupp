@@ -27,7 +27,7 @@ local function normalized(source, name)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local catalog = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
 
