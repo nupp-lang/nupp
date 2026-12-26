@@ -206,8 +206,10 @@ compiled code hands over. Code leaves at these places and no others:
   sends the instructions that wait on calls and polls to a lower tier, so it needs
   no state besides what they write already.
 - **Dead slots.** A slot no path reads again needs no value, so a guard and a poll
-  do not keep one alive once liveness over the bytecode is known. A debugger says
-  that such a variable is gone.
+  do not keep one alive once liveness over the bytecode is known. Its
+  memory may hold an old value, so liveness, which is the same in every tier, says
+  what a capture or the collector reads there, and a debugger says that such a
+  variable is gone.
 - **Budgets.** Every tier charges where the bytecode does, at calls and polls, and
   an inlined call still charges, so a budget runs out at the same instruction
   in all of them.
