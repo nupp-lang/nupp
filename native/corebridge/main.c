@@ -904,7 +904,8 @@ enum codeoperation {
   CODE_LOAD,
   CODE_STORE32,
   CODE_STORE64,
-  CODE_CALL
+  CODE_CALL,
+  CODE_HANDLER
 };
 
 /* The compile requests a thread's running program has made and its compiler
@@ -1140,6 +1141,8 @@ static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
 #ifdef NUPP_CORE_STITCHES
     case CODE_CALL:
       return code ? nuppstencilcall(code, bytes) : 0;
+    case CODE_HANDLER:
+      return nuppstitchhandler(bytes);
 #endif
     default:
       return 0;
@@ -1180,7 +1183,9 @@ static int jitallowed (void) {
  * CODE_FREE has reached since, or in one of the newest CODE_REQUESTS
  * records this thread's CODE_TAKE answered. CODE_CALL answers the address
  * stitched code reaches what its stencils name by the `bytes` at `code`
- * (native/corec/stencilcalls.h), or 0 when this runtime runs none. */
+ * (native/corec/stencilcalls.h), and CODE_HANDLER that of the interpreter's
+ * handler that goes into it at site `bytes`. Both answer 0 when this runtime
+ * runs none. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif

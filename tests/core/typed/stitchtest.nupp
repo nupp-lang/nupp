@@ -7,6 +7,7 @@ local test = require("assert")
 local loader: any = require
 local stitch: any = loader("nupp.core.stitch")
 local source: any = loader("nupp.core.stitch.source")
+local program: any = loader("nupp.core.stitch.program")
 local patch: any = loader("nupp.core.stitch.patch")
 local stencils: any = loader("nupp.core.stencils")
 local words: any = loader("nupp.core.bytecode.words")
@@ -244,7 +245,9 @@ local function stitchedCalls(): string
             out[#out + 1] = "    " .. line:sub(1, -2)
         end
         out[#out + 1] = "};"
+        out[#out + 1] = ""
         out[#out + 1] = ("enum { STITCHED_AFTER_CALL = %d };"):format(made.positions[4].offset)
+        out[#out + 1] = ""
         out[#out + 1] = "static const struct stitchedcall {"
         out[#out + 1] = "  size_t offset;"
         out[#out + 1] = "  const char *name;"
@@ -287,6 +290,84 @@ function M.theRuntimeHasEveryFunctionAStencilCalls(): nil
         end
     end
     test.eq(table.concat(missing, " "), "")
+end
+
+-- The words of a 16-byte instruction: its opcode, `a`, `b` and `c`, `d` and `w`.
+local function wide(name: string, a: integer, b: integer, c: integer, d: integer, w: integer): {integer}
+    local number = CODES.byName[name].number as integer
+
+    return {number | a << 8 | b << 16 | c << 24 | (d & 0xffffffff) << 32, w}
+end
+
+-- `instructions`, each its two words, as a running program's function in a
+-- frame of `values` value slots and `integers` integers.
+local function running(instructions: {{integer}}, values: integer, integers: integer): any
+    return program.read(FIRST_ADDRESS, #instructions, values, integers, function(address: integer): integer
+        local offset = address - FIRST_ADDRESS
+
+        return instructions[offset // INSTRUCTION_BYTES + 1][offset % INSTRUCTION_BYTES // 8 + 1]
+    end)
+end
+
+-- No opcode of either kind has this number, so the program reader takes it for
+-- one that is not typed.
+const UNTYPED: integer = 255
+
+function M.aRunningProgramsInstructionsAreRead(): nil
+    local code = running(
+        {
+            wide("ENTER", 2, 0, 0, 0, 0),
+            wide("KI64", 1, 0, 0, 0, -7),
+            wide("KINT", 0, 0, 0, -3, 0),
+            {UNTYPED | 9 << 8, 0},
+            wide("JLT.I64", 0, 1, 0, -2, 0),
+            {UNTYPED, 0}
+        },
+        3,
+        2
+    )
+    test.eq(code.instructions[2].operands.w, -7)
+    test.eq(code.instructions[3].operands.d, -3)
+    test.eq(code.instructions[4].opcode.name, "LEAVE")
+    test.eq(code.instructions[5].target, 4)
+    test.eq(code.instructions[5].address, FIRST_ADDRESS + 4 * INSTRUCTION_BYTES)
+    test.eq(code.values, 3)
+    test.eq(code.integers, 2)
+    test.eq(code.lands, false)
+end
+
+function M.anInstructionWithoutAStencilLeaves(): nil
+    local code = running(
+        {
+            wide("ENTER", 3, 0, 0, 0, 0),
+            wide("KINT", 0, 0, 0, 5, 0),
+            wide("ADD.I64", 1, 0, 0, 0, 0),
+            {UNTYPED, 0},
+            wide("ADD.I64", 2, 1, 0, 0, 0),
+            {UNTYPED, 0}
+        },
+        1,
+        3
+    )
+    for _, machine in ipairs(MACHINES) do
+        local positions = stitched(machine, code).positions
+        test.eq(positions[4].flushed, true, machine)
+        test.eq(next(positions[5].cached), nil, machine .. " keeps nothing in a register")
+        test.eq(positions[3].entry, false, machine)
+        test.eq(positions[5].entry, true, machine .. " can be entered where the interpreter comes back")
+        -- What leaves takes the instruction's address with it.
+        assert(touches(stencil(machine, "LEAVE generic").main, "NUPP_HOLE_PC"), machine)
+    end
+end
+
+function M.aFunctionThatGoesOnAfterFailingKeepsItsFrame(): nil
+    for _, machine in ipairs(MACHINES) do
+        local code = summing()
+        code.lands = true
+        local positions = stitched(machine, code).positions
+        test.eq(positions[ADD].flushed, true, machine)
+        test.eq(next(positions[COMPARE].cached), nil, machine .. " keeps nothing past what can fail")
+    end
 end
 
 function M.eachHoleIsFilledAsItsInstructionEncodesIt(): nil

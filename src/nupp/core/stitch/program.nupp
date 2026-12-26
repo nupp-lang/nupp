@@ -1,0 +1,95 @@
+--[[
+A function of the running program as the stitcher takes it (nupp.core.stitch):
+its 16-byte instructions, where the runtime has them. Typed instructions
+interleave with today's there, so one that is not typed is where stitched code
+leaves for the interpreter.
+]]
+module nupp.core.stitch.program
+
+const opcodes = require("nupp.core.bytecode.opcodes")
+const variants = require("nupp.core.stencils.variants")
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+const {type Code} = require("nupp.core.stitch")
+const {type Instruction} = require("nupp.core.stitch")
+
+--- The bytes of an instruction, and of each of the two words it is.
+export const INSTRUCTION_BYTES: integer = 16
+
+export const WORD_BYTES: integer = 8
+
+const BYTE: integer = 0xff
+const BYTE_BITS: integer = 8
+const SIGNED_BYTES: integer = 4
+const SIGNED_LIMIT: integer = 0x80000000
+
+-- An operand's letter by its field's byte.
+const PLACES: {[integer]: string} = {[1] = "a", [2] = "b", [3] = "c", [4] = "d", [8] = "w"}
+
+const LIBRARY_CALL: integer = bytecode.describe("LibCall").id as integer
+const LANDED: integer = corelibrary.id("LANDED") as integer
+
+local typed: {[integer]: any} = {}
+for _, opcode in ipairs(opcodes.LIST) do
+    if not opcode.extended then
+        typed[opcode.number] = opcode
+    end
+end
+
+-- The signed 32 bits in the high half of `word`.
+local function signed(word: integer): integer
+    local value = word >> 32 & 0xffffffff
+
+    return value >= SIGNED_LIMIT and value - 2 * SIGNED_LIMIT or value
+end
+
+-- The value of the field at byte `offset` of the instruction whose words are
+-- `low` and `high`.
+local function field(low: integer, high: integer, offset: integer): integer
+    if offset == WORD_BYTES then
+        return high
+    elseif offset == SIGNED_BYTES then
+        return signed(low)
+    end
+
+    return low >> offset * BYTE_BITS & BYTE
+end
+
+--- The function of `count` instructions at address `base`, in a frame with
+--- `values` value and `integers` integer slots. `load(address)` answers the
+--- word there.
+export function read(
+    base: integer,
+    count: integer,
+    values: integer,
+    integers: integer,
+    load: function(integer): integer
+): Code
+    local instructions: {Instruction} = {}
+    local lands = false
+    for index = 1, count do
+        local address = base + (index - 1) * INSTRUCTION_BYTES
+        local low, high = load(address), load(address + WORD_BYTES)
+        local number = low & BYTE
+        local opcode = typed[number]
+        local operands: {[string]: integer} = {}
+        local target: integer? = nil
+        for _, given in ipairs(opcode ~= nil and opcode.fields or {}) do
+            local value = field(low, high, given.offset as integer)
+            operands[PLACES[given.offset as integer] as string] = value
+            if given.class == "j" then
+                target = index + 1 + value
+            end
+        end
+        -- A function that owns affine values checks for its own failures and
+        -- goes on in its frame (nupp.runtime.core.guestlanding).
+        if number == LIBRARY_CALL and signed(low) == LANDED then
+            lands = true
+        end
+        instructions[
+            index
+        ] = {opcode = opcode or variants.LEAVE, operands = operands, target = target, address = address}
+    end
+
+    return {instructions = instructions, values = values, integers = integers, pinned = {}, lands = lands}
+end

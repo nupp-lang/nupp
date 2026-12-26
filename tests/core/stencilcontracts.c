@@ -32,8 +32,9 @@ enum { CODE_BYTES = 65536, STORAGE_WORDS = 1024, SLOTS = 4, NOTES = 1024 };
  * (nupp.runtime.core.context). */
 enum { SERVICE_SCOPE = 15 };
 
-/* The stand-in runtime's memory: a context, its service scope, a state, and the frames of the
- * caller and of the function it calls, with the window of each. */
+/* The stand-in runtime's memory: a context, its service scope, a state, and the
+ * frames of the caller and of the function it calls, with the window of each.
+ */
 static uint64_t context[STORAGE_WORDS];
 static uint64_t scope[STORAGE_WORDS];
 static uint64_t state[STORAGE_WORDS];
@@ -162,22 +163,31 @@ ABSENT(uint64_t, coreintegers_bitsOf, (uint64_t value))
 ABSENT(uint64_t, coreintegers_floatToBits, (uint64_t fbits))
 ABSENT(bool, coreintegers_integralFloat, (uint64_t fbits))
 ABSENT(bool, coreintegers_isInteger, (uint64_t value))
-ABSENT(uint64_t, guestscope_packValues, (void *ctx, void *source, uint64_t count, uint64_t extra))
+ABSENT(uint64_t, guestscope_packValues,
+       (void *ctx, void *source, uint64_t count, uint64_t extra))
 ABSENT(void, guestscope_raise, (void *ctx, uint64_t value, uint64_t level))
-ABSENT(void, guestscope_store, (void *ctx, uint64_t header, uint64_t index, uint64_t value))
-ABSENT(uint64_t, threads_park, (void *ctx, void *frame, void *pc, uint64_t slot))
-ABSENT(uint64_t, threads_yieldValue, (void *ctx, void *frame, void *pc, uint64_t slot, uint64_t value))
+ABSENT(void, guestscope_store,
+       (void *ctx, uint64_t header, uint64_t index, uint64_t value))
+ABSENT(uint64_t, threads_park,
+       (void *ctx, void *frame, void *pc, uint64_t slot))
+ABSENT(uint64_t, threads_yieldValue,
+       (void *ctx, void *frame, void *pc, uint64_t slot, uint64_t value))
 ABSENT(uint64_t, typedstorage_closeRegion, (void *ctx, uint64_t start))
-ABSENT(uint64_t, typedstorage_collectedObject, (void *ctx, uint64_t refs, uint64_t raws))
-ABSENT(uint64_t, typedstorage_frameObject, (void *ctx, uint64_t refs, uint64_t raws))
+ABSENT(uint64_t, typedstorage_collectedObject,
+       (void *ctx, uint64_t refs, uint64_t raws))
+ABSENT(uint64_t, typedstorage_frameObject,
+       (void *ctx, uint64_t refs, uint64_t raws))
 ABSENT(uint64_t, typedstorage_openRegion, (void *ctx))
 ABSENT(uint64_t, typedstorage_ownedObject, (void *ctx, uint64_t raws))
-ABSENT(uint64_t, typedstorage_regionObject, (void *ctx, uint64_t refs, uint64_t raws))
+ABSENT(uint64_t, typedstorage_regionObject,
+       (void *ctx, uint64_t refs, uint64_t raws))
 ABSENT(void, typedstorage_releaseOwned, (void *ctx, uint64_t object))
 ABSENT(uint64_t, step_boxedType, (uint64_t value))
-ABSENT(uint64_t, step_foreignCall, (void *ctx, uint64_t descriptor, uint64_t pack))
+ABSENT(uint64_t, step_foreignCall,
+       (void *ctx, uint64_t descriptor, uint64_t pack))
 
 #pragma GCC diagnostic pop
+
 /* NOLINTEND(misc-unused-parameters) */
 
 /* Loads the code into executable pages, each function outside where the

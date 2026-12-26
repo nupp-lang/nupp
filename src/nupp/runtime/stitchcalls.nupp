@@ -1,0 +1,19 @@
+@!internal
+module nupp.runtime.stitchcalls
+
+--- The first compiled tier's calls (nupp.core.stitch.service). A call of one
+--- is the core's own library call, and requiring this module loads nothing.
+local record stitchcalls
+    --- Makes `stitch` the function the runtime calls the first time it enters
+    --- a typed function, or none for nil. `enter` and `jump` are the ids of
+    --- the opcodes `ENTER` and `JMP`. Answers false, and changes nothing,
+    --- where the runtime runs no stitched code.
+    install: function(stitch: (function(): any)?, enter: integer, jump: integer): boolean
+
+    --- What the function being stitched has: 0 asks for the address of its
+    --- first instruction, 1 for how many it has, 2 for its frame's value
+    --- slots and 3 for its integer slots.
+    request: function(which: integer): integer?
+end
+
+export = stitchcalls

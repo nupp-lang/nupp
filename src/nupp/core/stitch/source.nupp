@@ -76,5 +76,11 @@ export function read(codes: words.Table, fn: Function, address: function(integer
         end
     end
 
-    return {instructions = instructions, values = values, integers = integers, pinned = pinned}
+    return {
+        instructions = instructions,
+        values = values,
+        integers = integers,
+        pinned = pinned,
+        lands = #fn.layout.cleanups > 0
+    }
 end
