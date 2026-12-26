@@ -12,6 +12,7 @@ module nupp.compiler.comptime.execute
 local cst = require("nupp.compiler.syntax.cst")
 local materializeProviders = require("nupp.compiler.comptime.materialize.providers")
 local metatable = require("nupp.internal.metatable")
+local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local renderer = require("nupp.compiler.comptime.render")
 
@@ -38,6 +39,13 @@ export function boundedString(value: any, what: string): any
     end
 
     return value
+end
+
+-- Spends one call or loop iteration at `node`.
+local function charge(state: any, node: any): nil
+    if not policy.spend(state.budget, 1, node) then
+        error(policy.EXHAUSTED, 0)
+    end
 end
 
 local function unsupported(node: any, what: string): nil
@@ -150,10 +158,8 @@ end
 
 -- The failure `problem`, raised as `body` ran, is.
 local function failureOf(state: any, body: Compiled, node: any, problem: any): any
-    if isFailure(problem) then
+    if isFailure(problem) or policy.exhausted(problem) or policy.diagnostic(problem) ~= nil then
         return problem
-    elseif policy.diagnostic(problem) ~= nil then
-        return {[FAILURE] = true, code = problem.code, node = node, message = problem.message, help = problem.help}
     elseif type(problem) ~= "string" then
         return {[FAILURE] = true, code = "NUPP2412", node = node, message = tostring(problem)}
     end
@@ -291,7 +297,7 @@ end
 ---
 --- @return what it answered, with its count
 export function call(state: any, node: any, callee: any, args: any): any
-    policy.spend(state.budget, 1, node)
+    charge(state, node)
     state.at = node
     local helper = state.comptimeFunctions[callee]
     if helper then
@@ -395,7 +401,7 @@ end
 
 local function method(state: any, node: any, object: any, name: string, args: any): any
     if materializeProviders.isOpaque(state, object) then
-        policy.spend(state.budget, 1, node)
+        charge(state, node)
         state.at = node
         local value, failure = materializeProviders.method(state, object, name, args, node)
         if failure then
@@ -554,7 +560,7 @@ end
 
 const OPERAND_HELP: string = "give the operator a value of the kind it is defined over, or move this to run time"
 
-local function numeric(value: any): boolean
+local function isNumber(value: any): boolean
     return type(value) == "number"
 end
 
@@ -574,7 +580,7 @@ local function operation(
     return function(node: any, left: any, right: any): any
         if admits(left) and admits(right) then
             state.at = node
-            return apply(left, right)
+            return numeric.established(node.compoundOperation or node, apply(left, right))
         elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
             return operated(state, op, left, right, node)
         end
@@ -631,7 +637,7 @@ local function unary(
         end
         state.at = node
 
-        return apply(operand)
+        return numeric.established(node, apply(operand))
     end
 end
 
@@ -679,7 +685,7 @@ local function operators(state: any, found: any): nil
         end
     }
     for op, apply in pairs(arithmetic) do
-        found[renderer.OPERATIONS[op]] = operation(state, op, numeric, "numbers", apply)
+        found[renderer.OPERATIONS[op]] = operation(state, op, isNumber, "numbers", apply)
     end
     local orders: {[string]: function(any, any): any} = {
         ["<"] = function(left: any, right: any): any
@@ -704,10 +710,10 @@ local function operators(state: any, found: any): nil
     found[renderer.OPERATIONS[".."]] = function(node: any, left: any, right: any): any
         return sized(node, joined(node, left, right))
     end
-    found[renderer.UNARY_OPERATIONS["-"]] = unary(state, "-", numeric, "a number", function(operand: any): any
+    found[renderer.UNARY_OPERATIONS["-"]] = unary(state, "-", isNumber, "a number", function(operand: any): any
         return -operand
     end)
-    found[renderer.UNARY_OPERATIONS["~"]] = unary(state, "~", numeric, "a number", function(operand: any): any
+    found[renderer.UNARY_OPERATIONS["~"]] = unary(state, "~", isNumber, "a number", function(operand: any): any
         return ~operand
     end)
     found[renderer.UNARY_OPERATIONS["#"]] = unary(
@@ -727,7 +733,7 @@ host = function(state: any): any
     local isOpaque = materializeProviders.isOpaque
     local found: any = {
         step = function(node: any): nil
-            policy.spend(state.budget, 1, node)
+            charge(state, node)
         end,
         call = function(node: any, callee: any, ...: any): ...any
             local values = call(state, node, callee, table.pack(...))

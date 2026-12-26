@@ -760,6 +760,44 @@ return checksum("123456789")
     testAssert.eq(answer, 0xcbf43926, "CRC-32's published check value")
 end
 
+-- A fixed-width result keeps its low bits in a block, as the program's own
+-- operations do.
+function M.aFixedWidthResultWrapsAsAtRunTime(): nil
+    local answer = run(
+        "comptimetest.aFixedWidthResultWrapsAsAtRunTime",
+        [[
+local function atRunTime(): string
+    local top: int32 = 2147483647
+    local odd: int32 = 65537
+    local all: uint32 = 4294967295
+
+    return tostring(top + 1) .. "," .. tostring(odd * odd) .. "," .. tostring(all + 1) .. "," .. tostring(-7 // 2)
+end
+
+const BUILT: string = comptime do
+    local top: int32 = 2147483647
+    local odd: int32 = 65537
+    local all: uint32 = 4294967295
+
+    return tostring(top + 1) .. "," .. tostring(odd * odd) .. "," .. tostring(all + 1) .. "," .. tostring(-7 // 2)
+end
+
+return BUILT .. " " .. atRunTime()
+]]
+    )
+    testAssert.eq(answer, "-2147483648,131073,0,-4 -2147483648,131073,0,-4", "both wrap")
+end
+
+function M.repeatsAStringWithASeparator(): nil
+    local answer = run(
+        "comptimetest.repeatsAStringWithASeparator",
+        [[
+return comptime do return string.rep("ab", 3, ", ") end
+]]
+    )
+    testAssert.eq(answer, "ab, ab, ab", "the separator stands between the copies")
+end
+
 function M.staysAName(): nil
     -- `comptime` opens a block only when `do` follows it on the same line. Everywhere
     -- else it is the identifier it always was.
