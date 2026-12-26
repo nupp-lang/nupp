@@ -2,4 +2,4 @@
 
 local native = require("nupp.runtime.native")
 
-return native.C
+return native.C as {[string]: any}

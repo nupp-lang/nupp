@@ -2583,7 +2583,7 @@ function generics.bindersInPack(pack: T.Pack): {[any]: boolean}
     return out
 end
 
-function generics.wasGradual(map: Bindings, binder: any): boolean
+function generics.wasGradual<B>(map: Bindings, binder: B): boolean
     local gradual = gradualBindings[map]
 
     return gradual ~= nil and gradual[binder] == true

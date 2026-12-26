@@ -1,6 +1,6 @@
 @!internal
 
 -- Missing private fast-path hooks select bytes.Buffer's checked storage path.
-local fallback: any = {}
+local fallback: {[string]: any} = {}
 -- Its value is an empty table: every hook a caller reads from it is nil.
 return fallback

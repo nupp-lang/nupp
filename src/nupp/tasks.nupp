@@ -132,7 +132,7 @@ end
 ---
 --- @param value whatever was caught
 --- @return whether this is a cancellation
-function tasks.isCancelled(value: any): boolean
+function tasks.isCancelled<E>(borrows value: E): boolean
     return runtimeCancellation.is(value) == true
 end
 

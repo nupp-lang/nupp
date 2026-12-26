@@ -149,10 +149,17 @@ export const checkpoint = source1.checkpoint
 export const report = source1.report
 export const deadline = source1.deadline
 export const gather = source1.gather
-export const iscancelled = source1.isCancelled
 export const scope = source1.open
 export const race = source1.race
 export const run = source1.run
+
+--- Reports whether a caught value is a task cancellation.
+---
+--- @param value whatever was caught
+--- @return whether this is a cancellation
+export function iscancelled(value: any): boolean
+    return source1.isCancelled(value)
+end
 
 --- Describes the readiness sources associated with a subscription.
 export type Context = suspensionContract.Context

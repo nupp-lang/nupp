@@ -47,7 +47,7 @@ const parser = require("nupp.cli.internal.optparser")
 const {type DecodeError} = require("nupp.cli.internal.decode")
 const {type ApplicationOptions, type Application, type Invocation} = require("nupp.cli.internal.application")
 
-type cliModule.TokenKind = parser.TokenKind
+export type TokenKind = parser.TokenKind
 type cliModule.ValueArity = parser.ValueArity
 type cliModule.Pattern = parser.Pattern
 type cliModule.OptParserConfig = parser.OptParserConfig

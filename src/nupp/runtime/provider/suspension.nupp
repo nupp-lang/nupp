@@ -3,4 +3,4 @@
 -- The VM's suspension implementation, the one `nupp.runtime.bindings.suspension`
 -- binds on a native host. Spelled here so the image carries it: the binding
 -- reaches it by a soft `_G.require`.
-return require("nupp.suspension.internal.provider")
+return require("nupp.suspension.internal.provider") as {[string]: any}

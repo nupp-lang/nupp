@@ -700,4 +700,4 @@ function suspension.create<A..., R...>(body: function(A...): R...): thread
 end
 
 local _checked: contract.Provider = suspension
-return suspension
+return suspension as {[string]: any}

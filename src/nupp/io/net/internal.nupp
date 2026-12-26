@@ -1,2 +1,2 @@
 -- Installed by the owning stream module; used only by transport layering.
-return {} as any
+return {} as {[string]: any}

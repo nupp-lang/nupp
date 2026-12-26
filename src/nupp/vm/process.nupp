@@ -1,3 +1,13 @@
 @!internal
 
-return require("nupp.runtime.provider.coreprocesshost")
+const host = require("nupp.runtime.provider.coreprocesshost")
+
+export const spawn = host.spawn
+export const poll = host.poll
+export const kill = host.kill
+export const read = host.read
+export const readSpan = host.readSpan
+export const write = host.write
+export const closeStream = host.closeStream
+export const reap = host.reap
+export const waitReady = host.waitReady

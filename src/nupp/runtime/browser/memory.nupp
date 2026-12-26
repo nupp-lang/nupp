@@ -26,4 +26,4 @@ if rawget(memory, "leaseBytes") == nil then
     end
 end
 
-return memory
+return memory as {[string]: any}
