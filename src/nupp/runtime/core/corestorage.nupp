@@ -667,9 +667,11 @@ local function widen(bits: uint64): uint64
     local exponent = (bits >> 23ULL) & 0xffULL
     local fraction = bits & 0x7fffffULL
     if exponent == 0xffULL then
-        return sign | 0x7ff0000000000000ULL | (fraction << 29ULL)
-    end
-    if exponent == 0ULL then
+        if fraction ~= 0ULL then
+            return values.QNAN
+        end
+        return sign | 0x7ff0000000000000ULL
+    elseif exponent == 0ULL then
         if fraction == 0ULL then
             return sign
         end
@@ -752,7 +754,9 @@ export function loadelement(h: heap.Heap*, kind: uint64, base: uint64, index: ui
         end
         local b = native.load64(at, offset)
         if kind == FLOAT64 then
-            if b == READ_ERROR then
+            -- Any bytes can be here, and a quiet NaN's payload would be read
+            -- as a value's tag.
+            if b & values.QNAN == values.QNAN then
                 return values.QNAN
             end
 
