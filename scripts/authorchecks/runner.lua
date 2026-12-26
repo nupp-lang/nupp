@@ -175,6 +175,8 @@ function M.checks(options)
     end
     local doors = dofile("scripts/authorchecks/doors.lua")
     local strength = dofile("scripts/authorchecks/strength.lua")
+    local moduleexports = dofile("scripts/authorchecks/moduleexports.lua")
+    list[#list + 1] = {name = "Module exports", bound = 10, check = moduleexports.check}
     list[#list + 1] = {name = "Doors", bound = 20, check = doors.check}
     list[#list + 1] = {
         name = "Test strength",

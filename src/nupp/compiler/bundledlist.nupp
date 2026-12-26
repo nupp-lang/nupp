@@ -4,7 +4,7 @@ module nupp.compiler.bundledlist
 -- in-memory compiler can read embedded declarations without importing host I/O.
 
 local bundled = require("nupp.compiler.bundled")
-local resource: any = {source = bundled.source,}
+export const source = bundled.source
 
 -- Where a build keeps its caches. A checkout's `src` gains one when the library
 -- is checked as a project of its own, and it is no file the compiler carries.
@@ -31,7 +31,7 @@ local function walk(directory: string, prefix: string): {string}
     return found
 end
 
-function resource.list(prefix: string): {string}
+export function list(prefix: string): {string}
     local embedded = package.preload["nupp.embedded"]
     -- A preload may answer nothing: the command line's root installs one that
     -- does on a host that carries no resources.
@@ -62,5 +62,3 @@ function resource.list(prefix: string): {string}
 
     return found
 end
-
-export = resource

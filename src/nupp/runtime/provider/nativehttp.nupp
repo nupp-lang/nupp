@@ -1309,4 +1309,5 @@ local function openClient(options: messages.Options?): contracts.Client
     return http.Client(options)
 end
 
-export = {newclient = openClient, capabilities = http.capabilities}
+export const newclient = openClient
+export const capabilities = http.capabilities

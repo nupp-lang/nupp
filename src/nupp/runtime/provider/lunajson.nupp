@@ -534,4 +534,22 @@ local checked: contracts.Provider = {
     EMPTY_OBJECT = json.EMPTY_OBJECT,
 }
 
-export = checked
+export const arrayof = checked.arrayof
+export const asarray = checked.asarray
+export const asobject = checked.asobject
+export const fragment = checked.fragment
+export const isarray = checked.isarray
+export const decode = checked.decode
+export const encode = checked.encode
+export const encoded = checked.encoded
+export const encodedstring = checked.encodedstring
+export const numbertoken = checked.numbertoken
+export const pull = checked.pull
+export const verified = checked.verified
+export const verifiedstring = checked.verifiedstring
+export const newwriter = checked.newwriter
+export const compileserde = checked.compileserde
+export const decodeserde = checked.decodeserde
+export const NULL = checked.NULL
+export const EMPTY_ARRAY = checked.EMPTY_ARRAY
+export const EMPTY_OBJECT = checked.EMPTY_OBJECT

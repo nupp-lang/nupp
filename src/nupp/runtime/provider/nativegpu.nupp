@@ -10,7 +10,6 @@ local storage = require("nupp.runtime.storage")
 local array = require("nupp.array")
 local {type Span, type WriteSpan} = require("bytes.span")
 local {type Scalar} = require("nupp.array")
-local provider = {}
 
 local function check(value: any, problem: string?): any
     if problem ~= nil then
@@ -38,7 +37,7 @@ local function freeKernel(context: any, handle: any): nil
     end
 end
 
-record provider.Context is api.KernelContext
+export record Context is api.KernelContext
     _handle: any
     _releaseBuffer: @nosuspend function(any, any): nil
     _releaseKernel: @nosuspend function(any, any): nil
@@ -53,7 +52,7 @@ record provider.Context is api.KernelContext
     end
 end
 
-record provider.Binding is api.Binding
+export record Binding is api.Binding
     @readonly _context: ContextState
     @readonly _kernel: types.KernelView
     _handle: any
@@ -79,7 +78,7 @@ local function live(borrows context: ContextState): any
 end
 
 local function allocate<T>(
-    borrows context: provider.Context,
+    borrows context: Context,
     element: Scalar<T> | Type<T>,
     count: integer,
     shape: {integer},
@@ -106,20 +105,20 @@ local function allocate<T>(
     )
 end
 
-function provider.Context.driver(borrows self: provider.Context): string
+function Context.driver(borrows self: Context): string
     return device.description(live(self))
 end
 
-function provider.Context.buffer<T>(
-    borrows self: provider.Context,
+function Context.buffer<T>(
+    borrows self: Context,
     element: Scalar<T> | Type<T>,
     count: integer
 ): affine(api.Buffer<T>) borrows (self)
     return allocate<T>(self, element, count, {count}, {1})
 end
 
-function provider.Context.tensor<T>(
-    borrows self: provider.Context,
+function Context.tensor<T>(
+    borrows self: Context,
     element: Scalar<T> | Type<T>,
     shape: {integer}
 ): affine(api.Buffer<T>) borrows (self)
@@ -134,11 +133,7 @@ local function denseRange<T>(borrows context: ContextState, borrows buffer: type
     return buffer._offset * buffer._width, buffer.count * buffer._width
 end
 
-function provider.Context.upload<T>(
-    borrows self: provider.Context,
-    borrows bufferValue: api.Buffer<T>,
-    borrows source: Span<T>
-): nil
+function Context.upload<T>(borrows self: Context, borrows bufferValue: api.Buffer<T>, borrows source: Span<T>): nil
     local buffer = own.borrow(bufferValue as types.Buffer<T>)
     local offset, bytes = denseRange(self, buffer)
     local data, count = source:ref()
@@ -148,18 +143,18 @@ function provider.Context.upload<T>(
     check(device.upload(live(self), buffer._handle, offset, data, bytes))
 end
 
-function provider.Context.enqueuedownload<T>(borrows self: provider.Context, borrows value: api.Buffer<T>): nil
+function Context.enqueuedownload<T>(borrows self: Context, borrows value: api.Buffer<T>): nil
     local buffer = own.borrow(value as types.Buffer<T>)
     local offset, bytes = denseRange(self, buffer)
     check(device.queuedownload(live(self), buffer._handle, offset, bytes))
 end
 
-function provider.Context.synchronize(borrows self: provider.Context): nil
+function Context.synchronize(borrows self: Context): nil
     check(device.synchronize(live(self)))
 end
 
-function provider.Context.readdownloaded<T>(
-    borrows self: provider.Context,
+function Context.readdownloaded<T>(
+    borrows self: Context,
     borrows bufferValue: api.Buffer<T>,
     exclusive destination: WriteSpan<T>
 ): nil
@@ -172,8 +167,8 @@ function provider.Context.readdownloaded<T>(
     check(device.readdownload(live(self), buffer._handle, offset, bytes, data))
 end
 
-function provider.Context.download<T>(
-    borrows self: provider.Context,
+function Context.download<T>(
+    borrows self: Context,
     borrows buffer: api.Buffer<T>,
     exclusive destination: WriteSpan<T>
 ): nil
@@ -182,8 +177,8 @@ function provider.Context.download<T>(
     self:readdownloaded(buffer, destination)
 end
 
-function provider.Context.compilegenerated(
-    borrows self: provider.Context,
+function Context.compilegenerated(
+    borrows self: Context,
     artifacts: api.ArtifactSet,
     readonly: integer,
     writable: integer,
@@ -230,8 +225,8 @@ function provider.Context.compilegenerated(
     )
 end
 
-function provider.Context.bindkernel(
-    borrows self: provider.Context,
+function Context.bindkernel(
+    borrows self: Context,
     borrows value: api.Kernel,
     count: integer
 ): api.Binding borrows (self)
@@ -240,7 +235,7 @@ function provider.Context.bindkernel(
         error("nupp: invalid GPU kernel or dispatch count", 2)
     end
 
-    return provider.Binding(
+    return Binding(
         count = count,
         _context = self,
         _handle = check(device.createbindings(live(self), kernel._handle)),
@@ -250,7 +245,7 @@ function provider.Context.bindkernel(
 end
 
 local function attach<T>(
-    borrows binding: provider.Binding,
+    borrows binding: Binding,
     slot: integer,
     borrows buffer: types.Buffer<T>,
     writable: boolean,
@@ -301,8 +296,8 @@ local function attach<T>(
     }
 end
 
-function provider.Binding.setread<T>(
-    borrows self: provider.Binding,
+function Binding.setread<T>(
+    borrows self: Binding,
     slot: integer,
     borrows value: api.Buffer<T>,
     matchcount: boolean
@@ -310,8 +305,8 @@ function provider.Binding.setread<T>(
     attach(self, slot, own.borrow(value as types.Buffer<T>), false, matchcount)
 end
 
-function provider.Binding.setwrite<T>(
-    borrows self: provider.Binding,
+function Binding.setwrite<T>(
+    borrows self: Binding,
     slot: integer,
     borrows value: api.Buffer<T>,
     matchcount: boolean
@@ -319,7 +314,7 @@ function provider.Binding.setwrite<T>(
     attach(self, slot, own.borrow(value as types.Buffer<T>), true, matchcount)
 end
 
-local function workItems(borrows self: provider.Binding): (any, {integer})
+local function workItems(borrows self: Binding): (any, {integer})
     local context = live(self._context)
     local kernel = self._kernel
     if self._handle == nil or kernel._released then
@@ -336,7 +331,7 @@ local function workItems(borrows self: provider.Binding): (any, {integer})
     return context, {row, (self.count + row - 1) // row, 1}
 end
 
-function provider.Binding.dispatchpacked(borrows self: provider.Binding, uniforms: any, uniformBytes: integer): nil
+function Binding.dispatchpacked(borrows self: Binding, uniforms: any, uniformBytes: integer): nil
     local context, work = workItems(self)
     check(device.dispatch(context, self._handle, work, uniforms, uniformBytes))
 end
@@ -349,7 +344,7 @@ local dispatchWords = device.dispatch as function(
     bytes: integer
 ): (any, string?)
 
-function provider.Binding.dispatchwords(borrows self: provider.Binding, scalars: {uint32}): nil
+function Binding.dispatchwords(borrows self: Binding, scalars: {uint32}): nil
     local slots = self._kernel._readonlyBuffers + self._kernel._writableBuffers
     local count = 1 + 2 * slots + #scalars
     local uniforms = array.scalar(array.uint32, count)
@@ -372,7 +367,7 @@ function provider.Binding.dispatchwords(borrows self: provider.Binding, scalars:
     check(dispatchWords(context, self._handle, work, bytes, count * 4))
 end
 
-function provider.available(): boolean
+export function available(): boolean
     local handle = device.open()
     if handle == nil then
         return false
@@ -382,12 +377,10 @@ function provider.available(): boolean
     return true
 end
 
-function provider.open(): api.KernelContext
-    return provider.Context(
+export function open(): api.KernelContext
+    return Context(
         _handle = check(device.open()),
         _releaseBuffer = freeBuffer as @nosuspend function(any, any): nil,
         _releaseKernel = freeKernel as @nosuspend function(any, any): nil
     )
 end
-
-export = provider

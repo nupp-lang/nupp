@@ -27,14 +27,12 @@ module nupp.tools.terminalhighlight
 
 local syntaxstyle = require("nupp.tools.syntaxstyle")
 
-local terminalhighlight = {}
-
 --- Paints a run of text in a style.
-type terminalhighlight.Paint = function(string): string
+export type Paint = function(string): string
 
 --- What a style name is painted with. A name the palette has no entry for is
 --- left alone, which is what makes a plain palette an empty one.
-type terminalhighlight.Palette = {[string]: terminalhighlight.Paint}
+export type Palette = {[string]: Paint}
 
 -- Deliberately unbold. A listing is mostly punctuation and short identifiers,
 -- and bold at this density reads as emphasis nobody meant. Bright variants
@@ -57,28 +55,19 @@ local CODES: {
 
 local RESET = "\27[0m"
 
-local function styler(code: string): terminalhighlight.Paint
+local function styler(code: string): Paint
     local prefix = "\27[" .. code .. "m"
     return function(text: string): string
         return prefix .. text .. RESET
     end
 end
 
-local COLORED: terminalhighlight.Palette = {}
+local COLORED: Palette = {}
 for name, code in pairs(CODES) do
     COLORED[name] = styler(code)
 end
 
-local EMPTY: terminalhighlight.Palette = {}
-
---- The palette to paint with, given whether the destination takes escapes.
----
---- @param colored whether escapes should be written
---- @return a palette, empty when they should not
---- @raises never
-function terminalhighlight.palette(colored: boolean): terminalhighlight.Palette
-    return colored and COLORED or EMPTY
-end
+local EMPTY: Palette = {}
 
 --- Paints text in a style, or returns it unchanged when the palette has no
 --- colour for that style.
@@ -88,7 +77,7 @@ end
 --- @param text the text to paint
 --- @return the painted text
 --- @raises never
-function terminalhighlight.paint(palette: terminalhighlight.Palette, style: string, text: string): string
+export function paint(palette: Palette, style: string, text: string): string
     local paint = palette[style]
     -- Painting nothing still writes the escapes around it, which is how a
     -- listing acquires a colour change where it has no character to colour.
@@ -100,7 +89,7 @@ function terminalhighlight.paint(palette: terminalhighlight.Palette, style: stri
 end
 
 --- A line of source, as the runs of text that make it up.
-type terminalhighlight.Row = {syntaxstyle.Span}
+export type Row = {syntaxstyle.Span}
 
 --- Classifies a Nupp source into rows, a row per line.
 ---
@@ -119,8 +108,8 @@ type terminalhighlight.Row = {syntaxstyle.Span}
 --- @param source the Nupp source to classify
 --- @return one row per line of the source
 --- @raises never
-function terminalhighlight.rows(source: string): {terminalhighlight.Row}
-    local rows: {terminalhighlight.Row} = {{}}
+export function rows(source: string): {Row}
+    local rows: {Row} = {{}}
 
     local function append(text: string, style: string?): nil
         local start = 1
@@ -163,13 +152,7 @@ end
 --- @param marker written where the line was cut
 --- @return the painted line
 --- @raises never
-function terminalhighlight.paintRow(
-    row: terminalhighlight.Row?,
-    text: string,
-    palette: terminalhighlight.Palette,
-    column: integer,
-    marker: string
-): string
+export function paintRow(row: Row?, text: string, palette: Palette, column: integer, marker: string): string
     local measure: any = require("nupp.tools.fmt.displaywidth")
     if row == nil then
         local clipped = measure.clip(text, column)
@@ -180,11 +163,11 @@ function terminalhighlight.paintRow(
     for _, span in ipairs(row) do
         local wide = measure.displayWidth(span.text)
         if wide <= remaining then
-            out[#out + 1] = terminalhighlight.paint(palette, span.style or "", span.text)
+            out[#out + 1] = paint(palette, span.style or "", span.text)
             remaining = remaining - wide
         else
             local kept = measure.clip(span.text, remaining - #marker)
-            out[#out + 1] = terminalhighlight.paint(palette, span.style or "", kept)
+            out[#out + 1] = paint(palette, span.style or "", kept)
             out[#out + 1] = marker
 
             return table.concat(out)
@@ -200,8 +183,7 @@ end
 --- global it looked up, the string it loaded, the function and line an `FNEW`
 --- builds -- so the name itself is painted as the literal it is and the rest
 --- carries the comment colour it would have in source.
-local function hint(text: string, palette: terminalhighlight.Palette): string
-    local paint = terminalhighlight.paint
+local function hint(text: string, palette: Palette): string
     local out: {string} = {}
     local cursor = 1
     while true do
@@ -230,8 +212,7 @@ end
 --- @param palette the palette to paint from
 --- @return the instruction, coloured
 --- @raises never
-function terminalhighlight.bytecode(text: string, palette: terminalhighlight.Palette): string
-    local paint = terminalhighlight.paint
+export function bytecode(text: string, palette: Palette): string
     local body, comment = text:match("^([^;]*)(;.*)$")
     if body == nil then
         return paint(palette, "muted", text)
@@ -240,4 +221,11 @@ function terminalhighlight.bytecode(text: string, palette: terminalhighlight.Pal
     return paint(palette, "muted", body as string) .. hint(comment as string, palette)
 end
 
-export = terminalhighlight
+--- The palette to paint with, given whether the destination takes escapes.
+---
+--- @param colored whether escapes should be written
+--- @return a palette, empty when they should not
+--- @raises never
+export function palette(colored: boolean): Palette
+    return colored and COLORED or EMPTY
+end
