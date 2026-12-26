@@ -446,6 +446,7 @@ UNITS[#UNITS + 1] = {
         {"datastackunits", "snapshot", 2},
         {"datastackunits", "refusals", 1},
         {"datastackunits", "destinations", 1},
+        {"datastackunits", "heldResults", 1},
         {"datastackunits", "regionResults", 1},
         {"datastackunits", "twoStacks", 1}
     },
@@ -476,6 +477,7 @@ UNITS[#UNITS + 1] = {
         -- unwound; and a result in its caller's region, many times over.
         for how = 0, 1 do
             cases[#cases + 1] = {"destinations", {how}, 0}
+            cases[#cases + 1] = {"heldResults", {how}, 0}
         end
         cases[#cases + 1] = {"regionResults", {100000}, 0}
         for how = 0, 3 do
@@ -555,6 +557,54 @@ UNITS[#UNITS + 1] = {
             {"settled", {0, 100, 19}, 0},
             {"arrayInRegion", {1}, 0},
             {"arrayInRegion", {250}, 0}
+        }
+    end
+}
+
+UNITS[#UNITS + 1] = {
+    name = "regionunits",
+    modules = {"regionunits", "unitentry"},
+    entries = {
+        {"regionunits", "chain", 2},
+        {"regionunits", "aligned", 2},
+        {"regionunits", "reused", 2},
+        {"regionunits", "returned", 1},
+        {"regionunits", "nested", 1},
+        {"regionunits", "limited", 1},
+        {"regionunits", "traced", 2},
+        {"regionunits", "marking", 1}
+    },
+    cases = function()
+        -- Each answers 0, or the bits of the checks that failed.
+        return {
+            -- One object, a block of them, and several slabs of large and small ones.
+            {"chain", {1, 1}, 0},
+            {"chain", {2000, 1}, 0},
+            {"chain", {20000, 9}, 0},
+            {"chain", {3000, 200}, 0},
+            -- Inside one block, across the most of one, and over several.
+            {"aligned", {8, 0}, 0},
+            {"aligned", {8, 1}, 0},
+            {"aligned", {30000, 0}, 0},
+            {"aligned", {65472, 1}, 0},
+            {"aligned", {500000, 0}, 0},
+            {"aligned", {500000, 1}, 0},
+            -- Kept for the next region, and more than is kept.
+            {"reused", {1000, 1}, 0},
+            {"reused", {1000, 3000}, 0},
+            {"returned", {1000}, 0},
+            {"returned", {100000000}, 0},
+            {"nested", {0}, 0},
+            {"nested", {1}, 0},
+            {"nested", {2}, 0},
+            {"limited", {2}, 0},
+            {"limited", {9}, 0},
+            {"limited", {40}, 0},
+            {"traced", {1, 1}, 0},
+            {"traced", {3001, 0}, 0},
+            {"traced", {301, 1}, 0},
+            {"marking", {1}, 0},
+            {"marking", {100000}, 0}
         }
     end
 }

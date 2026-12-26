@@ -181,6 +181,14 @@ function M.pathsThatMeetAgree(): nil
     refused("another class on one path", changed(code, 4, {"NEW.REGION", 2, 0, 1, 0}))
 end
 
+-- The check follows no region the program holds, so a chunk makes nothing in one.
+function M.noChunkAllocatesInAHeldRegion(): nil
+    needsTypedRuntime()
+    local code = object("FRAME")
+    refused("a region a value names", changed(code, 6, {"NEW.HELD", 2, 1, 1, 0, 2}))
+    refused("a region an object names", changed(code, 6, {"NEW.HELD", 3, 2, 1, 0, 2}))
+end
+
 -- What the end of a loop leaves in a slot reaches its start.
 function M.aLoopIsCheckedUntilItSettles(): nil
     needsTypedRuntime()

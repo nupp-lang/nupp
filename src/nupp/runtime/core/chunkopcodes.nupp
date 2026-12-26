@@ -536,6 +536,8 @@ export function shape(op: uint64): uint64
         return 0x7002ULL
     elseif op == 209ULL then -- TYPED_NEWTABLE_REGION
         return 0x7002ULL
+    elseif op == 210ULL then -- TYPED_NEW_HELD
+        return 0x40000007006ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -988,6 +990,8 @@ export function objects(op: uint64): uint64
         return 0x200010007ULL
     elseif op == 209ULL then -- TYPED_NEWTABLE_REGION
         return 0x200020007ULL
+    elseif op == 210ULL then -- TYPED_NEW_HELD
+        return 0x20000000DULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then

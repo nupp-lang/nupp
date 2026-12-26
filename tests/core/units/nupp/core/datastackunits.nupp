@@ -951,6 +951,70 @@ export function destinations(how: uint64): uint64
     return answer
 end
 
+-- A frame calls another for a result in a region it names by its handle, or by an
+-- object in it (`beside` 1), which passes that on to a third. Both results are in the
+-- region and the callees' temporaries on the caller's own stack, popped as each
+-- returns. A mark that says so is one no checkpoint takes.
+export function heldResults(beside: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local state = native.pointer(stateWithStacks(a))
+            local thread = native.pointer(began(a, state))
+            local ctx = native.pointer(contextOver(a, state))
+            local region = typedstorage.regionIn(native.address(h as voidptr), 0ULL)
+            local owner = typedstorage.namedRegion(region)
+            local named = region
+            if beside == 1ULL then
+                named = typedstorage.heldObject(region, 0ULL, 1ULL)
+            end
+            local mine = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
+            local kept = cursor(state, datastacks.VALUES)
+            local middle = callFor(state, thread, frames.RESULT_HELD)
+            local bottom = native.pointer(
+                native.load64(native.pointer(middle), native.fieldOffset<frames.Frame>("previous"))
+            )
+            native.store64(native.pointer(native.load64(bottom, native.fieldOffset<frames.Frame>("values"))), 24, named)
+            local code = native.load64(bottom, native.fieldOffset<frames.Frame>("code"))
+            native.store64(native.pointer(code), 0, frames.RESULT_HELD << 40ULL | 3ULL << 48ULL)
+            native.store64(bottom, native.fieldOffset<frames.Frame>("resumePC"), 1ULL)
+            local temporary = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
+            answer = answer | bit(not on(state, datastacks.VALUES, temporary), 1ULL)
+            local first = typedstorage.resultObject(ctx, 1ULL, 1ULL)
+            answer = answer | bit(first == 0ULL or typedstorage.namedRegion(first) ~= owner, 2ULL)
+            local deeper = callFor(state, thread, frames.RESULT_FORWARD)
+            local waiting = native.pointer(middle)
+            native.store64(native.pointer(code), 16, frames.RESULT_FORWARD << 40ULL)
+            native.store64(waiting, native.fieldOffset<frames.Frame>("resumePC"), 2ULL)
+            local second = typedstorage.resultObject(ctx, 0ULL, 1ULL)
+            answer = answer | bit(second == 0ULL or typedstorage.namedRegion(second) ~= owner, 4ULL)
+            answer = answer | bit(frames.follows(0ULL, frames.activeMark(state)), 8ULL)
+            setField(second, 0ULL, NUMBER)
+            setField(first, 0ULL, second)
+            answer = answer | bit(frames.returnScalar(state, native.pointer(deeper), values.NIL) ~= 1ULL, 16ULL)
+            answer = answer | bit(frames.returnScalar(state, native.pointer(middle), values.NIL) ~= 1ULL, 16ULL)
+            answer = answer | bit(cursor(state, datastacks.VALUES) ~= kept, 32ULL)
+            answer = answer | bit(field(field(first, 0ULL), 0ULL) ~= NUMBER or mine == 0ULL, 64ULL)
+            -- A call that names no region leaves its callee nowhere to put the object.
+            local lost = callFor(state, thread, frames.RESULT_HELD)
+            native.store64(
+                native.pointer(native.load64(bottom, native.fieldOffset<frames.Frame>("values"))),
+                24,
+                values.NIL
+            )
+            native.store64(bottom, native.fieldOffset<frames.Frame>("resumePC"), 1ULL)
+            answer = answer | bit(lost == 0ULL or typedstorage.resultObject(ctx, 0ULL, 1ULL) ~= 0ULL, 128ULL)
+            typedstorage.releaseOwned(ctx, region)
+            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
 -- `calls` calls for a result in a region the caller opens and closes around each,
 -- with a frame object of the caller's made inside one of them: both stacks end at the
 -- depth they had, but for that object, which is whole. Then a call for a result in

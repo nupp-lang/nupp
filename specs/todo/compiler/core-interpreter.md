@@ -156,7 +156,7 @@ plus `control` for moves, constants, jumps and returns:
 | `field.nupp` | Field loads and stores by storage class |
 | `element.nupp` | Span element access with a bounds check or a fact citation |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
-| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC` |
+| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
 | `failure.nupp` | `PANIC` |
 | `dynamic.nupp` | `ANYBOX`, `ANYCAST` |

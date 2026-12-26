@@ -147,13 +147,17 @@ const STORAGE_STACK_SHIFT: uint64 = 49ULL
 const STORAGE_BITS: uint64 = 0x3800000000000ULL
 const MARK_BITS: uint64 = 50ULL
 
--- Where a call says its result goes (`CALLT`), and what a mark says of its
--- frame's: the collected heap, or the caller's frame or its open region. A
--- call may also pass on where the caller's own result goes.
+-- Where a call says its result goes (`CALLT`): the collected heap, the caller's
+-- frame or its open region, where the caller's own result goes, or a region the
+-- program holds, which the call's instruction names by a value slot. A mark says the
+-- same of its frame's, but that MARKED_HELD stands for RESULT_HELD, and no mark
+-- says RESULT_FORWARD, as the caller's own is known.
 export const RESULT_HEAP: uint64 = 0ULL
 export const RESULT_FRAME: uint64 = 1ULL
 export const RESULT_REGION: uint64 = 2ULL
 export const RESULT_FORWARD: uint64 = 3ULL
+export const RESULT_HELD: uint64 = 4ULL
+const MARKED_HELD: uint64 = 3ULL
 
 -- A result word's count and the bits that give each result's class after it
 -- (`FunctionInfo.resultClass`).
@@ -191,10 +195,11 @@ export function markedOwn(mark: uint64): uint64
     return (mark >> OWN_SHIFT) & 1ULL
 end
 
--- The storage `mark`'s frame puts its result in: RESULT_HEAP, RESULT_FRAME or
--- RESULT_REGION.
+-- The storage `mark`'s frame puts its result in: any RESULT_ code but RESULT_FORWARD.
 export function markedStorage(mark: uint64): uint64
-    return (mark >> STORAGE_SHIFT) & STORAGE_MASK
+    local storage = (mark >> STORAGE_SHIFT) & STORAGE_MASK
+
+    return native.chooseWord(storage == MARKED_HELD, RESULT_HELD, storage)
 end
 
 -- The values stack `mark`'s frame puts its result on, when that is not the heap.
@@ -241,7 +246,7 @@ end
 -- to `destination` (a RESULT_ code). A callee whose result goes in its caller's
 -- storage runs on the values stack that storage is not on. One given the
 -- caller's own destination shares the caller's stack, which is never the one
--- that destination is on.
+-- that destination is on. A result in a region the program holds is on neither.
 export function callMark(state: voidptr, destination: uint64): uint64
     local data = native.load64(state, native.fieldOffset<State>("data"))
     if data == 0ULL then
@@ -253,6 +258,8 @@ export function callMark(state: voidptr, destination: uint64): uint64
         return markOf(data, own, caller & STORAGE_BITS)
     elseif destination == RESULT_HEAP then
         return markOf(data, own, 0ULL)
+    elseif destination == RESULT_HELD then
+        return markOf(data, own, MARKED_HELD << STORAGE_SHIFT)
     end
 
     return markOf(data, 1ULL - own, (destination << STORAGE_SHIFT) | (own << STORAGE_STACK_SHIFT))
@@ -260,7 +267,8 @@ end
 
 -- Whether `mark` is one the frame `caller` marks could give a frame it calls: its
 -- result on the heap or where the caller's goes, on the caller's stack, or in the
--- caller's storage, on the other one.
+-- caller's storage, on the other one. One whose result goes in a region the program
+-- holds is refused, as no checkpoint saves such a region.
 export function follows(caller: uint64, mark: uint64): boolean
     if mark >> MARK_BITS ~= 0ULL or markedStorage(mark) > RESULT_REGION then
         return false
@@ -1058,7 +1066,8 @@ const FIELD_B: uint64 = 2ULL
 const FIELD_C: uint64 = 3ULL
 const FIELD_D: uint64 = 4ULL
 const FIELD_DESTINATION: uint64 = 5ULL
-const DESTINATION_MASK: uint64 = 3ULL
+const FIELD_HELD: uint64 = 6ULL
+const DESTINATION_MASK: uint64 = 7ULL
 const INSTRUCTION_BYTES: uint64 = 16ULL
 
 local function byteAt(pc: voidptr, field: uint64): uint64
@@ -1069,6 +1078,42 @@ end
 -- its fourth operand past the vector slot.
 local function destinationAt(pc: voidptr): uint64
     return byteAt(pc, FIELD_DESTINATION) & DESTINATION_MASK
+end
+
+-- The instruction the frame `parent` waits at for the child it called.
+local function waitingAt(parent: voidptr): voidptr
+    return native.pointer(
+        native.load64(
+            parent,
+            native.fieldOffset<Frame>("code")
+        ) + (native.load64(parent, native.fieldOffset<Frame>("resumePC")) - 1ULL) * INSTRUCTION_BYTES
+    )
+end
+
+-- What names the region the running frame of `state` puts its result in, when its mark
+-- says RESULT_HELD: the value in the slot the call that first asked for it names, past
+-- the calls that passed it on. 0 when no call does.
+export function heldDestination(state: voidptr): uint64
+    local frame = native.load64(state, native.fieldOffset<State>("active"))
+    while frame ~= 0ULL do
+        local parent = native.load64(native.pointer(frame), native.fieldOffset<Frame>("previous"))
+        if parent == 0ULL then
+            return 0ULL
+        end
+        local caller = native.pointer(parent)
+        local call = waitingAt(caller)
+        local destination = destinationAt(call)
+        if destination == RESULT_HELD then
+            local slot = byteAt(call, FIELD_HELD)
+
+            return native.load64(slotAt(native.loadPointer(caller, native.fieldOffset<Frame>("values")), slot, 8ULL), 0)
+        elseif destination ~= RESULT_FORWARD then
+            return 0ULL
+        end
+        frame = parent
+    end
+
+    return 0ULL
 end
 
 -- The child a typed call at `pc` in `caller` starts: a frame of the function
@@ -1415,12 +1460,7 @@ export function returnTyped(
         return 0ULL
     end
     local parent = native.pointer(target)
-    local call = native.pointer(
-        native.load64(
-            parent,
-            native.fieldOffset<Frame>("code")
-        ) + (native.load64(parent, native.fieldOffset<Frame>("resumePC")) - 1ULL) * INSTRUCTION_BYTES
-    )
+    local call = waitingAt(parent)
     local info = native.loadPointer(callee, native.fieldOffset<Frame>("functionInfo"))
     local results = native.load64(info, native.fieldOffset<FunctionInfo>("resultClass"))
     local count = results & RESULT_COUNT

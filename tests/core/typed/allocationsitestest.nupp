@@ -167,7 +167,52 @@ function M.aStringOrAClosureThatStaysIsCollected(): nil
         "gc",
         closed
     )
-    expect("closure", "local function run(): integer return apply(function(): integer return 1 end) end", "gc", closed)
+    expect(
+        "closure",
+        "local function run(): integer return apply(function(): integer return sum({1}) end) end",
+        "gc",
+        closed
+    )
+end
+
+-- A closure that names no local around it, itself included, is one value however often
+-- its expression runs.
+function M.aClosureThatCapturesNothingIsMadeOnce(): nil
+    const once = "it captures nothing, so it is made once"
+    local alone = proofs("local function run(): integer return apply(function(): integer return 1 end) end", "closure")
+    test.eq(alone[1].class, "unboxed")
+    test.eq(alone[1].reason, once)
+    local itself = proofs(
+        [[
+local function run(): integer
+    local function down(n: integer): integer
+        return n == 0 and 0 or down(n - 1)
+    end
+    return down(3)
+end
+]],
+        "closure"
+    )
+    test.eq(itself[1].class, "gc")
+
+    local function plain(): any
+        return function(): integer
+            return 1
+        end
+    end
+
+    local function counting(): any
+        local count: integer = 0
+        return function(): integer
+            count = count + 1
+            return count
+        end
+    end
+
+    test(plain() == plain(), "a closure that captures nothing is one value")
+    local first, second = counting(), counting()
+    test(first ~= second, "a closure with a local of its own is a new one")
+    test.eq(first() + first() + second(), 4)
 end
 
 function M.whatNeedsNoStorageIsUnboxed(): nil
