@@ -17,6 +17,7 @@ const netcalls = require("nupp.runtime.netcalls")
 const pollcalls = require("nupp.runtime.pollcalls")
 const poolcalls = require("nupp.runtime.poolcalls")
 const processcalls = require("nupp.runtime.processcalls")
+const stitchcalls = require("nupp.runtime.stitchcalls")
 const taskcalls = require("nupp.runtime.taskcalls")
 const timecalls = require("nupp.runtime.timecalls")
 const uricalls = require("nupp.runtime.uricalls")
@@ -273,6 +274,20 @@ export const modules: {[string]: {[string]: any}} = {
         end,
         signal = function(a1: any, a2: any): any
             return processcalls.signal(a1, a2)
+        end
+    },
+    ["nupp.runtime.stitchcalls"] = {
+        install = function(a1: any): any
+            return stitchcalls.install(a1)
+        end,
+        request = function(a1: any): any
+            return stitchcalls.request(a1)
+        end,
+        stopper = function(a1: any): any
+            return stitchcalls.stopper(a1)
+        end,
+        breakpoint = function(a1: any, a2: any, a3: any): any
+            return stitchcalls.breakpoint(a1, a2, a3)
         end
     },
     ["nupp.runtime.taskcalls"] = {

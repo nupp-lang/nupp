@@ -157,6 +157,22 @@ local function carried(name: string): any
     return loader(name)
 end
 
+local tiered = false
+
+-- Has typed programs run stitched code from their first call when the suites
+-- run for the typed interpreter with NUPP_CORE_JIT=1.
+local function stitch(): nil
+    if not tiered
+        and os.getenv("NUPP_CORE_JIT") == "1"
+        and carried("nupp.compiler.vm.coregraphexecutable").typedRequested()
+    then
+        if not carried("nupp.core.stitch.service").start() then
+            error("this runtime runs no stitched code", 0)
+        end
+        tiered = true
+    end
+end
+
 local function display(): string
     serial = serial + 1
 
@@ -167,6 +183,7 @@ end
 --- source to: the chunk, or nil and the compiler's message. `module` names
 --- it, by default after its path.
 local function compile(source: string, path: string, module: string?): (string?, string?)
+    stitch()
     module = module or (path:gsub("%.nupp$", ""))
 
     return carried("nupp.compiler.vm.corechunk").compileProgram(source, path, "@" .. path, module, nil, nil, true)
