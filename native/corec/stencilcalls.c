@@ -56,9 +56,27 @@
         CALL(void, guesterrors_fault, "nupp.runtime.core.guesterrors.fault", \
              (void *ctx, uint64_t kind, uint64_t culprit, uint64_t other), \
              (ctx, kind, culprit, other)) \
+        CALL(uint64_t, guestindex_direct, "nupp.runtime.core.guestindex.direct", \
+             (void *ctx, void *pc, uint64_t subject, uint64_t key, void *scope), \
+             (ctx, pc, subject, key, scope)) \
+        CALL(uint64_t, guestindex_equal, "nupp.runtime.core.guestindex.equal", \
+             (void *ctx, void *frame, void *pc, uint64_t left, uint64_t right, uint64_t into, void *scope), \
+             (ctx, frame, pc, left, right, into, scope)) \
+        CALL(uint64_t, guestindex_read, "nupp.runtime.core.guestindex.read", \
+             (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key, uint64_t into, void *scope), \
+             (ctx, frame, pc, subject, key, into, scope)) \
+        CALL(uint64_t, guestindex_write, "nupp.runtime.core.guestindex.write", \
+             (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key, uint64_t value, void *scope), \
+             (ctx, frame, pc, subject, key, value, scope)) \
         CALL(uint64_t, guestops_callTable, "nupp.runtime.core.guestops.callTable", \
              (void *ctx, void *frame, void *pc, uint64_t base, uint64_t nargs, uint64_t wanted, uint64_t protected, void *scope), \
              (ctx, frame, pc, base, nargs, wanted, protected, scope)) \
+        CALL(uint64_t, guestops_capture, "nupp.runtime.core.guestops.capture", \
+             (void *frame, uint64_t index), \
+             (frame, index)) \
+        CALL(uint64_t, guestops_cellHeader, "nupp.runtime.core.guestops.cellHeader", \
+             (uint64_t value), \
+             (value)) \
         CALL(uint64_t, guestops_charge, "nupp.runtime.core.guestops.charge", \
              (void *ctx, void *frame, void *pc, void *scope), \
              (ctx, frame, pc, scope)) \
@@ -71,6 +89,9 @@
         CALL(void, guestops_failure, "nupp.runtime.core.guestops.failure", \
              (void *ctx, uint64_t status), \
              (ctx, status)) \
+        CALL(uint64_t, guestops_pooledString, "nupp.runtime.core.guestops.pooledString", \
+             (void *ctx, void *frame, uint64_t index, void *scope), \
+             (ctx, frame, index, scope)) \
         CALL(uint64_t, guestops_prepareTyped, "nupp.runtime.core.guestops.prepareTyped", \
              (void *ctx, void *frame, void *pc, uint64_t callee, uint64_t target, void *scope), \
              (ctx, frame, pc, callee, target, scope)) \
