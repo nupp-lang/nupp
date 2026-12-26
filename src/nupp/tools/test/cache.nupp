@@ -12,6 +12,7 @@ const files = require("io.internal.files")
 const fingerprint = require("nupp.compiler.project.fingerprint")
 const fs = require("nupp.compiler.fs")
 const json = require("nupp.tools.test.json")
+const shell = require("nupp.tools.test.shell")
 
 const {digest, packageOf} = require("nupp.tools.test.cacheinputs")
 const {type Suite} = require("nupp.tools.test.suites")
@@ -63,7 +64,7 @@ export type Cache = {
 }
 
 -- Read through the library tables at each call, where a suite can replace them.
-const system: any, streams: any = os, io
+const system: any = os
 
 -- Options that select or present and so do not change a package's result.
 const NEUTRAL_FLAGS: {
@@ -109,7 +110,7 @@ end
 -- them, so a variable a new runtime or library introduces is covered.
 local function readEnvironment(): ({string}?, {[string]: boolean})
     local names: {[string]: boolean} = {}
-    local pipe = streams.popen("env -0", "r")
+    local pipe = shell.popen("env -0", "r")
     if pipe == nil then
         return nil, names
     end

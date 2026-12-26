@@ -204,14 +204,35 @@ export function execute(command: string): any
     return current().execute(command)
 end
 
---- Starts a command of the runner's own.
+-- Whether a command of the runner's own is starting through a replacement.
+local ownCommand = false
+
+-- The `io.popen` in place once the runner has set its shell up.
+local installed: any = library.popen
+
+--- Starts a command of the runner's own. One a suite has replaced `io.popen`
+--- to watch goes through its replacement.
 export function popen(command: string, mode: string?): Pipe
-    return current().popen(command, mode)
+    local streams: any = io
+    if streams.popen == installed then
+        return current().popen(command, mode)
+    end
+    ownCommand = true
+    local started, pipe = pcall(streams.popen, command, mode)
+    ownCommand = false
+    if not started then
+        error(pipe, 0)
+    end
+
+    return pipe
 end
 
 -- Whether the caller of a replaced operation is a test file, whose commands are
 -- written for the test shell. A compiler module's are written for the host.
 local function calledFromTest(): boolean
+    if ownCommand then
+        return true
+    end
     local hostDebug: any = rawget(_G, "debug")
     local caller = hostDebug ~= nil and hostDebug.getinfo(3, "S") or nil
     local source = caller ~= nil and tostring(caller.source):gsub("\\", "/") or ""
@@ -262,5 +283,6 @@ end
 export function install(): nil
     if windows then
         replaceOperations(library, current())
+        installed = (io as any).popen
     end
 end

@@ -21,7 +21,7 @@ const stores = require("nupp.compiler.project.store")
 const {type Suite} = require("nupp.tools.test.suites")
 
 -- Read through the library tables at each call, where a suite can replace them.
-const system: any, streams: any = os, io
+const system: any = os
 -- An input this new may still be changing within its timestamp's resolution.
 const SETTLED_SECONDS = 2
 const PROVISIONED: {string} = {"luajit", "lua51", "luarocks", "lpeg"}
@@ -231,7 +231,7 @@ local function addOptional(keyer: Keyer, into: Gathering, path: string): boolean
 end
 
 local function firstLine(command: string): string?
-    local pipe = streams.popen(command, "r")
+    local pipe = shell.popen(command, "r")
     if pipe == nil then
         return nil
     end
@@ -288,7 +288,7 @@ local function membersOf(keyer: Keyer, path: string): {string}?
     -- A Git monitor started here would inherit the worker's report pipes and keep
     -- the supervisor waiting after the tests finish.
     local checkout = fs.absolute(keyer.root .. "/..")
-    local pipe = streams.popen(
+    local pipe = shell.popen(
         "git -c core.fsmonitor=false -C " .. shell.quote(
             checkout
         ) .. " ls-files -z --cached --others --exclude-standard -- " .. shell.quote(path),
