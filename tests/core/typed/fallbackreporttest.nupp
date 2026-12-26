@@ -72,6 +72,37 @@ function M.leavesOutWhatTheLoweringAdds(): nil
     end
 end
 
+-- A callee that builds its result where the call says leaves the answer to the call.
+function M.aCallThatGivesNoStorageIsReported(): nil
+    local catalog = {
+        modules = {{parsed = {root = {}, analysis = {functions = {}, byDefinition = {}, bodies = {}}}}},
+        owners = {{name = "make", kind = "function"}, {name = "use", kind = "function"}}
+    }
+
+    local function report(destination: integer, result: integer): any
+        return fallbackreport.of(
+            {
+                functions = {
+                    {
+                        owner = 0,
+                        instructions = {{"ENTER", 0, 0, 0, 1, 1 << 32 | result << 40}, {"NEW.RESULT", 0, 0, 1, 1}},
+                        lines = {2, 2}
+                    },
+                    {owner = 1, instructions = {{"CALLT", 0, 0, 0, destination << 8, 0}, {"Ret", 0}}, lines = {5, 5}}
+                }
+            },
+            catalog
+        )
+    end
+
+    local found = report(0, 1)
+    test.eq(#found, 1)
+    test.eq(found[1].name, "use")
+    test.eq(found[1].reason, "the record make builds for this call, which keeps no storage for it")
+    test.eq(#report(1, 1), 0, "a call for frame storage")
+    test.eq(#report(0, 0), 0, "a call with no object result")
+end
+
 -- An instruction this list does not know must not pass for one that allocates nothing.
 function M.aLibraryCallNobodyListedIsReported(): nil
     local catalog = {

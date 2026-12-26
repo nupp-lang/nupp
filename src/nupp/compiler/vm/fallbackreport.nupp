@@ -9,6 +9,9 @@ The bytecode says what falls back, so an allocation is listed for what it does, 
 for what placement would allow. Placement (nupp.compiler.placement) gives the reason.
 Where it admits a better class than the bytecode has a form for, the reason says so.
 
+A function that builds its result in its caller's storage doesn't fall back by itself: a
+call that gives it no storage does.
+
 What sets a module up runs once and is left out, and so is `BOX.I`: the bytecode writes it for every integer
 kept as a value, and only one too wide for a value's own bits allocates.
 ]]
@@ -45,6 +48,12 @@ const CALLED: {
     TABLE_CREATESET = {"set"},
     TABLE_NEWSET = {"set"}
 }
+
+-- Where `CALLT` names its result's storage, past its vector slot, and the bit of
+-- `ENTER`'s signature that says the result is an object
+-- (nupp.compiler.vm.coregraphexecutable).
+const DESTINATION_SHIFT = 8
+const RESULT_OBJECT_SHIFT = 40
 
 -- How the name of a function the lowering adds starts.
 const ADDED = "__nupp_"
@@ -208,6 +217,23 @@ local function reasonFor(proofs: Proofs, line: integer, kinds: {string}): string
     return better or placement.describe(kinds[1]) .. " the compiler builds here"
 end
 
+-- What typed call `instruction` puts on the collected heap: the object its callee, one
+-- of `functions`, builds for it, when the call names no storage of its own. Nil when
+-- nothing.
+local function answerOf(instruction: any, functions: {[integer]: any}, catalog: any): string?
+    local callee = functions[instruction[6] as integer]
+    local enter = callee ~= nil and callee.instructions[1] or nil
+    if enter == nil
+        or (instruction[5] as integer) >> DESTINATION_SHIFT ~= 0
+        or (enter[6] as integer) >> RESULT_OBJECT_SHIFT & 1 == 0
+    then
+        return nil
+    end
+    local name = catalog.owners[(callee.owner as integer) + 1].name as string
+
+    return ("the record %s builds for this call, which keeps no storage for it"):format(name)
+end
+
 --- The fallbacks of the typed code `code` derived from `catalog`, a checked file.
 ---
 --- @param code the derived functions, each with its instructions and their lines
@@ -231,6 +257,10 @@ export function of(code: any, catalog: any): {Fallback}
         return owner.kind ~= "module"
     end
 
+    local functions: {[integer]: any} = {}
+    for _, fn in ipairs(code.functions as {any}) do
+        functions[fn.owner as integer] = fn
+    end
     local found: {Fallback} = {}
     for _, fn in ipairs(code.functions as {any}) do
         local owner = catalog.owners[(fn.owner as integer) + 1]
@@ -242,6 +272,8 @@ export function of(code: any, catalog: any): {Fallback}
                 local reason: string? = nil
                 if builds ~= nil then
                     reason = reasonFor(proofs, line, builds)
+                elseif op == "CALLT" then
+                    reason = answerOf(instruction, functions, catalog)
                 elseif op == "NewCell" then
                     reason = "a local a closure captures"
                 elseif op == "LibCall" then
