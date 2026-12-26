@@ -83,7 +83,7 @@ Write new modules in `.nupp` files. Declare the types of exported functions
 and values in the module that defines them. An unknown variable is an error
 (`NUPP2105`), as is a missing public type (`NUPP2106`).
 
-Examples use the default language edition. The project manifest, `nupp.lua`,
+Examples use the default language edition. The project manifest, `package.nupp`,
 selects the edition.
 
 The compiler accepts legacy `.lua` files with no guarantee of Lua compatibility.
@@ -2476,7 +2476,7 @@ nothing beyond it, and reaches any lint at any level. Bare `@allow` silences
 every lint on that statement. It does not reach a type error; naming one is
 `NUPP2108`.
 
-Levels are set in `nupp.lua` under `lints`, by name or by category, resolving
+Levels are set in the manifest under `lints`, by name or by category, resolving
 registry default → category → name → `@allow`.
 ]=],
         example = [=[

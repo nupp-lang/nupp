@@ -23,30 +23,31 @@ export const NARROW: uint64 = 11ULL
 export const NOTBITS: uint64 = 12ULL
 export const ORBITS: uint64 = 13ULL
 export const POPCOUNT: uint64 = 14ULL
-export const ROTATELEFT: uint64 = 15ULL
-export const ROTATERIGHT: uint64 = 16ULL
-export const SHIFTLEFT: uint64 = 17ULL
-export const SHIFTRIGHTARITHMETIC: uint64 = 18ULL
-export const SHIFTRIGHTLOGICAL: uint64 = 19ULL
-export const SUB: uint64 = 20ULL
-export const TOI32: uint64 = 21ULL
-export const TOU32: uint64 = 22ULL
-export const TRAILINGZEROS: uint64 = 23ULL
-export const WRAP: uint64 = 24ULL
-export const XORBITS: uint64 = 25ULL
+export const PREFIXXOR: uint64 = 15ULL
+export const ROTATELEFT: uint64 = 16ULL
+export const ROTATERIGHT: uint64 = 17ULL
+export const SHIFTLEFT: uint64 = 18ULL
+export const SHIFTRIGHTARITHMETIC: uint64 = 19ULL
+export const SHIFTRIGHTLOGICAL: uint64 = 20ULL
+export const SUB: uint64 = 21ULL
+export const TOI32: uint64 = 22ULL
+export const TOU32: uint64 = 23ULL
+export const TRAILINGZEROS: uint64 = 24ULL
+export const WRAP: uint64 = 25ULL
+export const XORBITS: uint64 = 26ULL
 
 -- The checked scalar family and operation, packed in high/low32 bits.
 export function selector(id: uint64): uint64
     if id == calls.MATH_F32_NARROW then
         return 4294967307ULL
     elseif id == calls.MATH_U32_WRAP then
-        return 12884901912ULL
+        return 12884901913ULL
     elseif id == calls.MATH_I32_WRAP then
-        return 8589934616ULL
+        return 8589934617ULL
     elseif id == calls.MATH_I32_ADD then
         return 8589934593ULL
     elseif id == calls.MATH_I32_SUB then
-        return 8589934612ULL
+        return 8589934613ULL
     elseif id == calls.MATH_I32_MUL then
         return 8589934602ULL
     elseif id == calls.MATH_I32_ANDBITS then
@@ -54,17 +55,17 @@ export function selector(id: uint64): uint64
     elseif id == calls.MATH_I32_ORBITS then
         return 8589934605ULL
     elseif id == calls.MATH_I32_XORBITS then
-        return 8589934617ULL
+        return 8589934618ULL
     elseif id == calls.MATH_I32_NOTBITS then
         return 8589934604ULL
     elseif id == calls.MATH_I32_SHIFTLEFT then
-        return 8589934609ULL
-    elseif id == calls.MATH_I32_SHIFTRIGHTARITHMETIC then
         return 8589934610ULL
+    elseif id == calls.MATH_I32_SHIFTRIGHTARITHMETIC then
+        return 8589934611ULL
     elseif id == calls.MATH_I32_ROTATELEFT then
-        return 8589934607ULL
-    elseif id == calls.MATH_I32_ROTATERIGHT then
         return 8589934608ULL
+    elseif id == calls.MATH_I32_ROTATERIGHT then
+        return 8589934609ULL
     elseif id == calls.MATH_I32_LESSTHAN then
         return 8589934600ULL
     elseif id == calls.MATH_I32_LESSOREQUAL then
@@ -72,11 +73,11 @@ export function selector(id: uint64): uint64
     elseif id == calls.MATH_I32_FROMU32 then
         return 8589934597ULL
     elseif id == calls.MATH_I32_TOU32 then
-        return 8589934614ULL
+        return 8589934615ULL
     elseif id == calls.MATH_U32_ADD then
         return 12884901889ULL
     elseif id == calls.MATH_U32_SUB then
-        return 12884901908ULL
+        return 12884901909ULL
     elseif id == calls.MATH_U32_MUL then
         return 12884901898ULL
     elseif id == calls.MATH_U32_DIV then
@@ -88,17 +89,17 @@ export function selector(id: uint64): uint64
     elseif id == calls.MATH_U32_ORBITS then
         return 12884901901ULL
     elseif id == calls.MATH_U32_XORBITS then
-        return 12884901913ULL
+        return 12884901914ULL
     elseif id == calls.MATH_U32_NOTBITS then
         return 12884901900ULL
     elseif id == calls.MATH_U32_SHIFTLEFT then
-        return 12884901905ULL
+        return 12884901906ULL
     elseif id == calls.MATH_U32_SHIFTRIGHTLOGICAL then
-        return 12884901907ULL
+        return 12884901908ULL
     elseif id == calls.MATH_U32_ROTATELEFT then
-        return 12884901903ULL
-    elseif id == calls.MATH_U32_ROTATERIGHT then
         return 12884901904ULL
+    elseif id == calls.MATH_U32_ROTATERIGHT then
+        return 12884901905ULL
     elseif id == calls.MATH_U32_LESSTHAN then
         return 12884901896ULL
     elseif id == calls.MATH_U32_LESSOREQUAL then
@@ -106,19 +107,29 @@ export function selector(id: uint64): uint64
     elseif id == calls.MATH_U32_FROMI32 then
         return 12884901892ULL
     elseif id == calls.MATH_U32_TOI32 then
-        return 12884901909ULL
+        return 12884901910ULL
     elseif id == calls.MATH_U32_POPCOUNT then
         return 12884901902ULL
     elseif id == calls.MATH_U32_TRAILINGZEROS then
-        return 12884901911ULL
+        return 12884901912ULL
     elseif id == calls.MATH_U32_LEADINGZEROS then
         return 12884901894ULL
     elseif id == calls.MATH_U64_ANDBITS then
         return 17179869186ULL
     elseif id == calls.MATH_U64_SUB then
-        return 17179869204ULL
+        return 17179869205ULL
     elseif id == calls.MATH_U64_TRAILINGZEROS then
-        return 17179869207ULL
+        return 17179869208ULL
+    elseif id == 189ULL then
+        return 17179869198ULL
+    elseif id == 190ULL then
+        return 17179869190ULL
+    elseif id == 191ULL then
+        return 17179869200ULL
+    elseif id == 192ULL then
+        return 17179869201ULL
+    elseif id == 193ULL then
+        return 17179869199ULL
     end
 
     return 0ULL

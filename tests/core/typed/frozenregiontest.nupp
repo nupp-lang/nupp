@@ -1,0 +1,217 @@
+-- The frozen region of an image (nupp.core.bytecode.frozen): a graph read
+-- back with its identity and values, equal graphs written as equal bytes, what
+-- no region can hold, and a region that is not one refused.
+local test = require("assert")
+
+-- The format is internal to the `nupp` namespace, so the suite reaches it by
+-- name when it runs.
+local loader: any = require
+local frozen: any = loader("nupp.core.bytecode.frozen")
+
+local M = {}
+
+-- What a table with a metatable is in a program: an instance of a record.
+local record Behaving
+    name: string
+end
+
+local function again(value: any): any
+    return frozen.decode(frozen.encode(value))
+end
+
+local function refusal(work: function(): any): string
+    local ok, message = pcall(work)
+    test.eq(ok, false, "refused")
+
+    return tostring(message)
+end
+
+-- The bytes `...` as a region.
+local function region(...: integer): string
+    return string.char(...)
+end
+
+function M.scalarsKeepTheirValueAndSubtype(): nil
+    test.eq(again(nil), nil)
+    for _, value in ipairs({true, false, "", "a\0b\255", 0, 1, -1, 63, 64, -64, -65} as {any}) do
+        test.eq(again(value), value)
+        test.eq(math.type(again(value)), math.type(value))
+    end
+    for _, value in ipairs({math.mininteger, math.maxinteger, math.mininteger + 1, 1 << 62}) do
+        test.eq(math.type(again(value)), "integer")
+        test(again(value) == value, "an integer at the end of its range")
+    end
+    for _, value in ipairs({1.0, 0.1, -2.5, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308}) do
+        test.eq(math.type(again(value)), "float")
+        test(again(value) == value, "a float's every bit")
+    end
+end
+
+function M.aNanInfinitiesAndANegativeZeroSurvive(): nil
+    local read = again({nan = 0.0 / 0.0, column = {math.huge, -math.huge, -0.0, 0.0 / 0.0}})
+    test(read.nan ~= read.nan, "a NaN")
+    test(read.column[1] == math.huge and read.column[2] == -math.huge, "both infinities")
+    test(1 / read.column[3] == -math.huge, "the sign of a zero")
+    test(read.column[4] ~= read.column[4], "a NaN in a column")
+end
+
+function M.aTableReachedTwiceIsOneTable(): nil
+    local shared = {name = "shared"}
+    local read = again({first = shared, second = {inner = shared}, list = {shared, shared}, other = {name = "shared"}})
+    test(read.first == read.second.inner, "one table by two paths")
+    test(read.list[1] == read.list[2] and read.first == read.list[1], "one table in a sequence")
+    test(read.first ~= read.other, "an equal table stays another one")
+    test.eq(read.first.name, "shared")
+end
+
+function M.aCycleIsWrittenOnce(): nil
+    local left: any, right: any = {name = "left"}, {name = "right"}
+    left.next, right.next, left.itself = right, left, left
+    local read = again(left)
+    test(read.next.next == read and read.itself == read, "the cycle closes on itself")
+    test.eq(read.next.name, "right")
+end
+
+function M.keysOfEveryKindAreKept(): nil
+    local source: any = {10, 20, 30, [5] = 50, [-1] = "minus", [0] = "zero", [1.5] = "half", [true] = 1, [false] = 0}
+    source["a key"] = "spaced"
+    local read = again(source)
+    local count = 0
+    for key, value in pairs(source) do
+        count += 1
+        test.eq(read[key], value)
+    end
+    for _ in pairs(read) do
+        count -= 1
+    end
+    test.eq(count, 0, "no entry more or less")
+end
+
+function M.sequencesOfOneNumberKindAreColumns(): nil
+    local ramp: {any} = {}
+    for index = 1, 1000 do
+        ramp[index] = 1000000 + index
+    end
+    test(#frozen.encode(ramp) < 1100, "a rising integer takes a byte")
+    local read = again({ramp = ramp, wide = {math.mininteger, math.maxinteger, -1, 0}, mixed = {1, 1.0, "1"}})
+    test.eq(read.ramp[1000], 1001000)
+    test(read.wide[1] == math.mininteger and read.wide[2] == math.maxinteger, "a difference past 64 bits wraps back")
+    test.eq(read.wide[3], -1)
+    test.eq(math.type(read.mixed[1]), "integer")
+    test.eq(math.type(read.mixed[2]), "float")
+    test.eq(read.mixed[3], "1")
+end
+
+function M.aSetIsStillASet(): nil
+    local members = table.createset("red", "blue", 3 as any)
+    local read = again({members = members, again = members})
+    test(read.members == read.again, "one set by two paths")
+    test.eq(#read.members, 3)
+    test(table.contains(read.members, "red") and table.contains(read.members, 3), "its members")
+    test(not table.contains(read.members, "green"), "and no other")
+end
+
+function M.everyTableReadIsFrozen(): nil
+    local read = again({inner = {1, 2}, set = table.createset("a")})
+    test(table.isfrozen(read) and table.isfrozen(read.inner) and table.isfrozen(read.set), "deeply")
+    refusal(function(): any
+        read.inner[1] = 5
+
+        return nil
+    end)
+    test.eq(read.inner[1], 1)
+end
+
+function M.equalGraphsAreEqualBytes(): nil
+    local forward: any, backward: any = {}, {}
+    for index = 1, 50 do
+        forward["k" .. tostring(index)] = {index = index, name = "n"}
+        backward["k" .. tostring(51 - index)] = {name = "n", index = 51 - index}
+    end
+    test(frozen.encode(forward) == frozen.encode(backward), "the order entries were made in is not written")
+    test(frozen.encode(again(forward)) == frozen.encode(forward), "nor does reading change what is written")
+end
+
+function M.aLongChainNeedsNoDeepStack(): nil
+    local head: any = nil
+    const LENGTH = 20000
+    for index = 1, LENGTH do
+        head = {next = head, index = index}
+    end
+    local at = again(head)
+    local count = 0
+    while at ~= nil do
+        test.eq(at.index, LENGTH - count)
+        count += 1
+        at = at.next
+    end
+    test.eq(count, LENGTH)
+end
+
+function M.whatNoRegionCanHoldIsNamedByItsPath(): nil
+    local cases: {
+        {any}
+    } = {
+        {{handlers = {1, print}}, "a function cannot be frozen, at handlers[2]"},
+        {{["a b"] = {x = print}}, "a function cannot be frozen, at [\"a b\"].x"},
+        {{[{}] = 1}, "a table is no key a frozen table can have"},
+        {print, "a function cannot be frozen, at the root"},
+        {{list = {{behavior = Behaving(name = "a")}}}, "a table with a metatable cannot be frozen, at list[1].behavior"}
+    }
+    for _, case in ipairs(cases) do
+        local message = refusal(function(): any
+            return frozen.encode(case[1])
+        end)
+        test(message:find(case[2], 1, true) ~= nil, message)
+    end
+end
+
+-- Every prefix of a region is refused, and a changed byte is refused or reads
+-- as some other graph: neither faults or runs away.
+function M.aDamagedRegionIsRefused(): nil
+    local shared = {1.5, 2.5}
+    local whole = frozen.encode(
+        {a = shared, b = {shared, "text", true}, c = table.createset("x"), [7] = -9, list = {1, 2, 3}} as any
+    )
+    for length = 0, #whole - 1 do
+        local message = refusal(function(): any
+            return frozen.decode(whole:sub(1, length))
+        end)
+        test(message:find("frozen region: ", 1, true) == 1, message)
+    end
+    for at = 1, #whole do
+        for _, byte in ipairs({0, 1, 6, 127, 128, 255}) do
+            local ok, message = pcall(frozen.decode, whole:sub(1, at - 1) .. string.char(byte) .. whole:sub(at + 1))
+            test(ok or tostring(message):find("frozen region: ", 1, true) == 1, tostring(message))
+        end
+    end
+end
+
+function M.aRegionThatBreaksARuleIsRefused(): nil
+    local cases: {{string}} = {
+        {region(2, 0, 0, 0, 0), "the version is not 1"},
+        {region(1, 0, 0, 0, 0, 0), "1 bytes follow the root"},
+        {region(1, 0, 0, 0, 9), "a value has no tag 9"},
+        {region(1, 0, 0, 0, 5, 0), "a string names one of 0"},
+        {region(1, 0, 0, 0, 6, 0), "an object names one of 0"},
+        {region(1, 255, 255, 255, 255, 15), "the string count is past the region's end"},
+        {region(1, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1), "the string count is past the region's end"},
+        {region(1, 0, 0, 0, 3, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2), "an integer is past 64 bits"},
+        -- One string "a", a shape naming it twice, an object of it.
+        {region(1, 1, 1, 97, 1, 2, 0, 0, 1, 1, 1, 2, 0, 0, 6, 0), "a table has a key twice"},
+        -- The same shape once, holding nil.
+        {region(1, 1, 1, 97, 1, 1, 0, 1, 1, 0, 0, 0, 6, 0), "an entry holds nil"},
+        -- A shape of no fields, a sequence of one with no such column.
+        {region(1, 0, 1, 0, 1, 1, 1, 7, 0, 0, 6, 0), "a column has no kind 7"},
+        -- A set holding a table.
+        {region(1, 0, 0, 1, 0, 1, 6, 0, 6, 0), "a table has a key no frozen table can have"}
+    }
+    for _, case in ipairs(cases) do
+        local message = refusal(function(): any
+            return frozen.decode(case[1])
+        end)
+        test(message:find(case[2], 1, true) ~= nil, case[2] .. ", not " .. message)
+    end
+end
+
+return M

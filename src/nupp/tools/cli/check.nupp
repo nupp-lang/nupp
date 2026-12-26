@@ -20,6 +20,8 @@ module nupp.tools.cli.check
 
 local usageError = require("nupp.tools.cli.error").forCommand("check")
 local cliModule = require("io.cli")
+local fs = require("nupp.compiler.fs")
+local packagemanifest = require("nupp.compiler.packagemanifest")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -73,6 +75,12 @@ local REPORT_SCHEMA = {
     },
     required = {"ok", "diagnostics"},
 }
+
+-- Whether `path` is a package manifest, which is data rather than a module of the
+-- package it describes. A module may still be named `package`.
+local function holdsManifest(path: string, source: string): boolean
+    return fs.basename(path) == packagemanifest.FILE and packagemanifest.isManifest(source)
+end
 
 local function run(options: any): integer
     local positional: {string} = options.files
@@ -140,7 +148,6 @@ local function run(options: any): integer
         end
         return code
     end
-    local fs = require("nupp.compiler.fs")
     local parser = require("nupp.compiler.syntax.parser")
     local check = require("nupp.compiler.check")
     local diagnosticMod = require("nupp.compiler.diagnostics")
@@ -175,15 +182,15 @@ local function run(options: any): integer
     -- the project checks it -- same manifest, same dependencies -- and
     -- not the way a file that happens to be lying there would be.
     --
-    -- What is left over is a `.lua`, a file from outside the
+    -- What is left over is a `.lua`, the package manifest, a file from outside the
     -- project, or every file when there is no project here at all. Those are parsed and
     -- checked on their own below, which is what every named file used to get.
     local remaining = readable
-    -- A directory with no `nupp.lua` is a supported configuration: every file is
+    -- A directory with no manifest is a supported configuration: every file is
     -- checked on its own. A manifest that exists and cannot be loaded is not, since a
     -- file checked without it would be checked the wrong way and say it was fine.
     local config: any = nil
-    if #readable > 0 and fs.exists(fs.join(directory, "nupp.lua")) then
+    if #readable > 0 and packagemanifest.located(directory) ~= nil then
         local loaded, loadErr, problem = require("nupp.tools.build.manifest").load(directory)
         if not loaded then
             if asJson then
@@ -192,7 +199,7 @@ local function run(options: any): integer
                         reportMod.MANIFEST,
                         tostring(loadErr),
                         "fix the manifest, or check the file from a directory without one",
-                        "nupp.lua"
+                        packagemanifest.named(directory)
                     )
                 writeJson(false)
             else
@@ -208,7 +215,7 @@ local function run(options: any): integer
         local roots = envMod.projectRoots(directory, config as {[string]: any})
         local mine: {string} = {}
         for _, path in ipairs(readable) do
-            if envMod.moduleNameInRoots(roots, path) then
+            if envMod.moduleNameInRoots(roots, path) and not holdsManifest(path, sources[path] as string) then
                 mine[#mine + 1] = path
             end
         end
@@ -260,8 +267,17 @@ local function run(options: any): integer
     for _, path in ipairs(remaining) do
         timing.compiledModules = timing.compiledModules + 1
         local fileStarted = progress.now()
-        local result = parser.parse(sources[path] as string, path)
-        if #result.errors > 0 then
+        local source = sources[path] as string
+        local result = parser.parse(source, path)
+        if holdsManifest(path, source) then
+            local found = require("nupp.tools.build.manifest").diagnose(source, path)
+            if asJson then
+                diagnostics[#diagnostics + 1] = found[1]
+            else
+                diagnosticMod.report(found)
+            end
+            failed = failed or #found > 0
+        elseif #result.errors > 0 then
             if asJson then
                 for _, diagnostic in ipairs(result.errors) do
                     diagnostics[#diagnostics + 1] = diagnostic

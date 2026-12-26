@@ -642,7 +642,7 @@ export function install(c: state.Checker): state.ExprHandlers
             local target = c.env and c.env.layoutTarget or nil
             if not target then
                 c.diag("NUPP2419", node, "types." .. layoutIntrinsic .. " needs an explicit build layout target", nil, {
-                    help = "set layoutTarget on the selected build target in nupp.lua"
+                    help = "set layoutTarget on the selected build target in the manifest"
                 })
                 return T.any
             end

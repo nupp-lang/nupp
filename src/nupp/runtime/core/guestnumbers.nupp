@@ -795,6 +795,9 @@ const U32_MASK: uint64 = 0xffffffffULL
 const I32_SIGN_BIT: uint64 = 0x80000000ULL
 const I32_SIGN_EXTENSION: uint64 = 0xffffffff00000000ULL
 const U32_COUNT_MASK: uint64 = 31ULL
+const U64_BITS: uint64 = 64ULL
+const U64_COUNT_MASK: uint64 = 63ULL
+const U64_HIGH_BIT: uint64 = 0x8000000000000000ULL
 
 -- Signed32 words are sign extended only at the boundary; the common kernel
 -- computes on exact low32 bit patterns, never through binary64 arithmetic.
@@ -803,32 +806,73 @@ local function signed32(bits: uint64): uint64
     return native.chooseWord(low >= I32_SIGN_BIT, low | I32_SIGN_EXTENSION, low)
 end
 
+-- How far from one end of `word` its first set bit is, 64 when none is set.
+-- `leading` counts from the high end.
+local function zerobits(word: uint64, leading: boolean): uint64
+    if word == 0ULL then
+        return U64_BITS
+    end
+    local count: uint64 = 0ULL
+    local probe = native.chooseWord(leading, U64_HIGH_BIT, 1ULL)
+    while word & probe == 0ULL do
+        count = count + 1ULL
+        if leading then
+            probe = probe >> 1ULL
+        else
+            probe = probe << 1ULL
+        end
+    end
+
+    return count
+end
+
+-- The bit operations of the public portable u64 library, on exact unsigned
+-- bits. A rotation takes its count modulo 64, so a negative one goes the other
+-- way.
+local function wordbits(operation: uint64, left: uint64, right: uint64): uint64
+    if operation == scalarkinds.ANDBITS then
+        return left & right
+    elseif operation == scalarkinds.SUB then
+        return left - right
+    elseif operation == scalarkinds.TRAILINGZEROS or operation == scalarkinds.LEADINGZEROS then
+        return zerobits(left, operation == scalarkinds.LEADINGZEROS)
+    elseif operation == scalarkinds.POPCOUNT then
+        local count: uint64 = 0ULL
+        local rest = left
+        while rest ~= 0ULL do
+            count = count + 1ULL
+            rest = rest & (rest - 1ULL)
+        end
+
+        return count
+    elseif operation == scalarkinds.ROTATELEFT or operation == scalarkinds.ROTATERIGHT then
+        local count = right & U64_COUNT_MASK
+        local back = (U64_BITS - count) & U64_COUNT_MASK
+        if operation == scalarkinds.ROTATELEFT then
+            return (left << count) | (left >> back)
+        end
+
+        return (left >> count) | (left << back)
+    elseif operation == scalarkinds.PREFIXXOR then
+        local bits = left
+        local distance: uint64 = 1ULL
+        while distance < U64_BITS do
+            bits = bits ~ (bits << distance)
+            distance = distance << 1ULL
+        end
+
+        return bits
+    end
+    error("invalid 64-bit scalar operation")
+end
+
 -- The generated selector identifies a checked family and operation. Comparisons
 -- return tagged booleans; all other operations return exact integer bits.
 export function scalarbits(selector: uint64, left: uint64, right: uint64): uint64
     local family = selector >> scalarkinds.SELECTOR_SHIFT
     local operation = selector & scalarkinds.SELECTOR_MASK
     if family == scalarkinds.U64 then
-        if operation == scalarkinds.ANDBITS then
-            return left & right
-        elseif operation == scalarkinds.SUB then
-            return left - right
-        elseif operation == scalarkinds.TRAILINGZEROS then
-            -- The public portable u64 operation counts exact unsigned bits,
-            -- including the high bit, and answers 64 for zero.
-            local remaining = left
-            if remaining == 0ULL then
-                return 64ULL
-            end
-            local count: uint64 = 0ULL
-            while (remaining & 1ULL) == 0ULL do
-                remaining = remaining >> 1ULL
-                count = count + 1ULL
-            end
-
-            return count
-        end
-        error("invalid64-bit scalar operation")
+        return wordbits(operation, left, right)
     end
     if family ~= scalarkinds.I32 and family ~= scalarkinds.U32 then
         error("invalid scalar family")
