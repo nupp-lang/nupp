@@ -34,7 +34,7 @@ local function fixture()
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, path, env, {moduleName = name})
     for _, d in ipairs(diagnostics) do
-        assert(d.severity ~= "error", d.msg)
+        assert(d.severity ~= "error", d.message)
     end
     local described = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
     local code = executable.fromChecked(program.compile(described, route.profile()), 8)

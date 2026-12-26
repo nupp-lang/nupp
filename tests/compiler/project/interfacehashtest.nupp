@@ -23,7 +23,7 @@ local function checked(source: string): any
     local session = incremental.new(ROOT, {memoryOnly = true, cache = false})
     session.openDocument("m.nupp", "module m\n\n" .. source)
     local result = session.checkFile("m.nupp")
-    testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].msg or nil)
+    testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].message or nil)
 
     return result
 end

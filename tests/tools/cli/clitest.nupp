@@ -615,10 +615,10 @@ function M.migrationWritesAnAnnotatedClassWithoutMetatables(): nil
     assert(plan.text:find("    __add: function(", 1, true), plan.text)
     assert(not plan.text:find("metamethod", 1, true), plan.text)
     local parsed = loader("nupp.compiler.syntax.parser").parse(plan.text, plan.destination)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
     for _, diagnostic in ipairs(loader("helpers.fragment").check(parsed, plan.destination, env)) do
-        error(diagnostic.code .. ": " .. diagnostic.msg .. "\n" .. plan.text)
+        error(diagnostic.code .. ": " .. diagnostic.message .. "\n" .. plan.text)
     end
 end
 
@@ -1184,16 +1184,12 @@ function M.textAndJsonResolveByteOffsetsInEachSource(): nil
     local diagnostics = loader("nupp.compiler.diagnostics")
     local dir = scratchdir.holding({["first.nupp"] = "one\r\nπ = x\r\n", ["other.nupp"] = "a\n\tdef"})
     local first, other = dir .. "/first.nupp", dir .. "/other.nupp"
-    local note = {
-        filename = first,
-        offset = 11,
-        length = 1,
-        code = "NUPP2107",
+    local diagnostic = loader("nupp.compiler.diagnostic")
+    local note = diagnostic.at(first, 11, 1, "NUPP2107", "missing branch", {
         lint = "exhaustiveness",
-        msg = "missing branch",
         severity = "note",
-        related = {{filename = other, offset = 4, length = 3, message = "defined here"}}
-    }
+        related = {{file = other, offset = 4, length = 3, message = "defined here"}}
+    })
     local text: any, failed: any
     terminal.withcolormode("never", function()
         text, failed = diagnostics.render({note}, terminal.style(io.stderr))
@@ -1210,13 +1206,12 @@ function M.textAndJsonResolveByteOffsetsInEachSource(): nil
         .. other
         .. ":2:2: note: defined here\n 2 | \tdef\n   | \t^~~\n"
     assert(text == expected, text)
-    assert(note.line == nil and note.related[1].line == nil)
 end
 
 function M.rangelessDiagnosticsKeepTheErrorWithoutInventingALocation(): nil
     local report = loader("nupp.tools.cli.report")
     local diagnostics = loader("nupp.compiler.diagnostics")
-    local errors = {{offset = 0, msg = "no input"}}
+    local errors = {loader("nupp.compiler.diagnostic").about(nil, "", "no input")}
     local text: any, failed: any
     terminal.withcolormode("never", function()
         text, failed = diagnostics.render(errors, terminal.style(io.stderr))
@@ -1237,7 +1232,7 @@ function M.jsonPositionsAreResolvedThroughALineIndex(): nil
 
     local function at(offset: any, length: any): any
         local values = report.diagnosticValues({
-            {filename = path, offset = offset, length = length, code = "NUPP0001", msg = "x", severity = "error"}
+            loader("nupp.compiler.diagnostic").at(path, offset, length, "NUPP0001", "x")
         })
         return values[1].range
     end

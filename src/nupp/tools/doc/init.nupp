@@ -10,6 +10,7 @@ documentation, and is rendered as markdown.
 ]]
 module nupp.tools.doc
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 const {type LexError} = require("nupp.compiler.syntax.lexer")
 const {type Module} = require("nupp.tools.doc.internal.extract")
 const {type Page as Page2} = require("nupp.tools.doc.urls")
@@ -21,6 +22,7 @@ const {type Links} = require("nupp.tools.doc.urls")
 const {type Config as Config2} = require("nupp.tools.build.manifest")
 const {type Target} = require("nupp.tools.build.manifest")
 
+local diagnostics = require("nupp.compiler.diagnostics")
 local stringsMod = require("nupp.tools.doc.strings")
 local filesMod = require("nupp.tools.doc.files")
 local extractMod = require("nupp.tools.doc.internal.extract")
@@ -387,17 +389,12 @@ end
 
 local function loadModules(root, config, settings, requested)
     local modules: {Module} = {}
-    local errors: {LexError | {
-        filename: string,
-        line: integer,
-        col: integer,
-        msg: string
-    }} = {}
+    local errors: {LexError} = {}
     local namespaceBacked, implied = {}, {}
     for _, path in ipairs(sourceFiles(root, config, settings, requested)) do
         local source, readErr = readFile(path)
         if not source then
-            errors[#errors + 1] = {filename = path, line = 1, col = 1, msg = tostring(readErr)}
+            errors[#errors + 1] = diagnosticMod.at(path, 1, 0, "NUPP0001", tostring(readErr))
         else
             local name = moduleName(path, root, config.include or {})
             local module, parseErrors, extraModules = extract(source, path, name, {
@@ -2110,11 +2107,7 @@ end
 
 local function report(errors)
     for _, err in ipairs(errors) do
-        io.stderr:write(
-            (
-                "%s:%d:%d: error: %s\n"
-            ):format(err.filename or "?", err.line or 1, err.col or 1, err.msg or "documentation error")
-        )
+        io.stderr:write(diagnostics.where(err) .. ": error: " .. err.message .. "\n")
     end
 end
 

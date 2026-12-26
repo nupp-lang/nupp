@@ -387,7 +387,7 @@ export = {commandType = entry.commandType, ready = true}
     local path = dir .. "/src/example/entry.nupp"
     local diagnostics = {}
     local checked = loader("nupp.tools.cli.compile").check(path, env, {moduleName = "example.entry"}, diagnostics)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     assert(checked ~= nil, "the recursive entry checks")
     assert(env.loaded["example.entry"] == env.loadedPaths[path], "the entry keeps one module record")
     assert(not env.loaded["example.entry"].inProgress, "the entry check completes")

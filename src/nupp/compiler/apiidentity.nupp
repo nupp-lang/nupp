@@ -6,7 +6,7 @@ module nupp.compiler.apiidentity
 local ROOTS: {
     [string]: string
 } = {["nupp.simd"] = "simd", ["nupp.events"] = "events", ["nupp.gpu"] = "io.gpu", ["nupp.math"] = "math",}
-local PUBLIC_ROOTS: {[string]: boolean} = {own = true, types = true, debug = true}
+local PUBLIC_ROOTS: {[string]: boolean} = {compiler = true, debug = true, own = true, types = true}
 for _, path in pairs(ROOTS) do
     local root = path:match("^[^.]+")
     if root then

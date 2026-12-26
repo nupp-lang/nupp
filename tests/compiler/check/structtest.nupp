@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local assertions: any = loader("helpers.assertions")
@@ -25,7 +26,7 @@ local function diagsOf(src: any): (any, any)
     local _, diags = compile(src)
     local out = {}
     for j, d in ipairs(diags) do
-        out[j] = d.code .. ":" .. d.line
+        out[j] = d.code .. ":" .. places.line(d, src)
     end
 
     return table.concat(out, " "), diags
@@ -43,7 +44,7 @@ local function run(src: any): ...any
     programs = programs + 1
     local name = "struct_test_" .. programs
     local result, diags = compile(src, name .. ".nupp", name)
-    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].msg) or ""))
+    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
 
     return program.run(result, name)
 end
@@ -56,7 +57,10 @@ function M.groupedFieldsRejected(): nil
     -- every field states its own type; "x, y: float32" is not grammar
     local result = loader("nupp.compiler.syntax.parser").parse("local struct V\n   x, y: float32\nend", "test")
     assert(#result.errors > 0, "grouped fields must be a syntax error")
-    assert(result.errors[1].msg:find("own explicit type", 1, true), "targeted message: " .. result.errors[1].msg)
+    assert(
+        result.errors[1].message:find("own explicit type", 1, true),
+        "targeted message: " .. result.errors[1].message
+    )
 end
 
 function M.fieldValidation(): nil
@@ -477,7 +481,7 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local parsed = parser.parse(source, "structsizedbox.nupp")
     testAssert.eq(#parsed.errors, 0, "syntax errors")
     local diags = check.check(parsed, "structsizedbox.nupp", consumerEnv, {moduleName = "structsizedbox"})
-    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].msg) or ""))
+    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
     local ok, before, after, w = pcall(program.run, parsed, "structsizedbox")
     legacy.rawset(package.preload, "structsized", preloaded)
     package.loaded.structsized = nil

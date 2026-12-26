@@ -1,0 +1,276 @@
+-- One record holds what the compiler says about a program: byte offsets, and no
+-- line or column. Whoever prints it works those out from the source.
+local loader: any = require
+-- Their types are known, which named arguments need.
+local records = require("nupp.compiler.diagnostic")
+local lists = require("nupp.compiler.diagnostics")
+local testAssert: any = loader("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local anchors: any = loader("nupp.compiler.syntax.anchors")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local diagnostic: any = loader("nupp.compiler.diagnostic")
+local diagnostics: any = loader("nupp.compiler.diagnostics")
+local fixture: any = loader("helpers.projectfixture")
+
+local env = envMod.new(loader("helpers.paths").tests .. "/..")
+
+local M = {}
+
+local function checked(source: string): (any, any)
+    local parsed = parser.parse(source, "test.nupp")
+    testAssert.eq(#parsed.errors, 0, "syntax")
+
+    return check.check(parsed, "test.nupp", env), parsed
+end
+
+local function coded(found: any, code: string): any
+    for _, item in ipairs(found) do
+        if item.code == code then
+            return item
+        end
+    end
+
+    return error("nothing reported " .. code)
+end
+
+function M.positionsComeFromOffsetsAcrossMultibyteText(): nil
+    local source = "local name = \"h\u{e9}\u{4e16}\"\nlocal \u{3c0}: integer = name\nreturn \u{3c0}\n"
+    local found = coded(checked(source), "NUPP2001")
+    local list = diagnostics.list({found}, {["test.nupp"] = source})
+    local line, column = list:position(found.span)
+    testAssert.eq(line, 2)
+    testAssert.eq(column, #"local \u{3c0}: integer = " + 1, "a column counts bytes")
+    testAssert.eq(list:text(found.span), "name")
+    testAssert.eq(found.line, nil, "the record holds no line")
+end
+
+function M.somethingWithNoPlaceHasNone(): nil
+    local value = diagnostic.about(nil, "NUPP0001", "cannot start")
+    local list = diagnostics.list({value})
+    local line, column = list:position(value.span)
+    testAssert.eq(line, 0)
+    testAssert.eq(column, 0)
+    testAssert.eq(list:text(value.span), "")
+    testAssert.eq(tostring(value), "?:0:0: error: NUPP0001: cannot start\n")
+end
+
+function M.aRelatedPlaceInAnotherFileUsesThatFilesText(): nil
+    local value = diagnostic.at("a.nupp", 1, 5, "NUPP2001", "wrong", {
+        related = {
+            records.Related(span = records.Span(file = "b.nupp", offset = 7, length = 3), message = "declared here")
+        }
+    })
+    local list = diagnostics.list({value}, {["a.nupp"] = "wrong\n", ["b.nupp"] = "first\ndef\n"})
+    local line, column = list:position(value.related[1].span)
+    testAssert.eq(line, 2)
+    testAssert.eq(column, 1)
+    assert(tostring(list):find("b.nupp:2:1: note: declared here\n 2 | def\n", 1, true), tostring(list))
+end
+
+function M.aPlaceInALibraryModuleHasItsLine(): nil
+    local found = coded(checked("return os.randombytes(1, 2, 3)\n"), "NUPP2007")
+    local span = found.related[1].span
+    testAssert.eq(span.file, "nupp.runtime.standardos")
+    local line, column = diagnostics.list({found}):position(span)
+    assert(line > 1 and column > 1, line .. ":" .. column)
+    local note = ("nupp.runtime.standardos:%d:%d: note: called function is declared here\nhelp"):format(line, column)
+    assert(tostring(found):find(note, 1, true), "no source line is quoted: " .. tostring(found))
+end
+
+function M.aFixAppliesAsByteSplices(): nil
+    local source = "local \u{e9}: {horizontal: number} = {horizontal = 1}\nreturn \u{e9}.horizonal\n"
+    local found = coded(checked(source), "NUPP2004")
+    local edit = found.fixes[1].edits[1]
+    testAssert.eq(edit.span.file, "test.nupp")
+    local fixed = source:sub(1, edit.span.offset - 1) .. edit.newText .. source:sub(edit.span.offset + edit.span.length)
+    testAssert.eq(fixed, (source:gsub("horizonal", "horizontal")))
+end
+
+function M.aListIsAnArrayThatPrintsTheReport(): nil
+    local source = "local a: integer = \"x\"\nlocal b: integer = \"y\"\nreturn a, b\n"
+    local found = checked(source)
+    local list = diagnostics.list(found, {["test.nupp"] = source})
+    testAssert.eq(#list, 2)
+    testAssert.eq(list[2], found[2])
+    local count = 0
+    for _ in list do
+        count += 1
+    end
+    testAssert.eq(count, 2)
+    local steps = lists.Steps(held = found, at = 1)
+    testAssert.eq(steps:__next(), found[2], "a loop goes in order")
+    testAssert.eq(steps:__next(), nil, "and stops at the end")
+    local text = tostring(list)
+    assert(text:find("test.nupp:1:20: error: NUPP2001", 1, true), text)
+    assert(text:find("test.nupp:2:20: error: NUPP2001", 1, true), text)
+end
+
+function M.aNameDeclaredAgainIsCounted(): nil
+    local source = "-- about a\nlocal a = 1\n\n--- Says b.\n@inline\nlocal function b(): nil end\nlocal a = 2\nprint(a)\n"
+    local list = anchors.of(parser.parse(source, "test.nupp").root).list
+    testAssert.eq(#list, 3, "a call declares nothing")
+    testAssert.eq(list[1].key, "a")
+    testAssert.eq(list[2].key, "b")
+    testAssert.eq(
+        list[2].start,
+        assert(source:find("@inline", 1, true)),
+        "it starts at its annotation, not its comment"
+    )
+    testAssert.eq(list[3].key, "a#2")
+end
+
+local FIRST = "local function first(): integer\n    return 1\nend\n\n"
+local SECOND = "--- Doubles.\nlocal function second(n: integer): integer\n    return missing\nend\nreturn first, second\n"
+
+local function storedIn(source: string): (any, any, any)
+    local found, parsed = checked(source)
+    local known = anchors.of(parsed.root)
+
+    local function anchorsOf(_: string): any
+        return known
+    end
+
+    local value = coded(found, "NUPP2105")
+
+    return diagnostic.store(value, anchorsOf), value, anchorsOf
+end
+
+function M.editingAnEarlierFunctionLeavesWhatIsKeptAlone(): nil
+    local before = storedIn(FIRST .. SECOND)
+    testAssert.eq(before.span.anchor, "second")
+    for _, earlier in ipairs({
+        "local function first(): integer\n    local n = 1\n    return n + 1\nend\n\n",
+        "-- a comment\n" .. FIRST,
+        FIRST .. "--- Another line of the comment.\n",
+    }) do
+        local after, value, anchorsOf = storedIn(earlier .. SECOND)
+        testAssert.eq(after.span.anchor, before.span.anchor)
+        testAssert.eq(after.span.start, before.span.start)
+        testAssert.eq(after.span.stop, before.span.stop)
+        testAssert.eq(after.message, before.message)
+        local back = diagnostic.absolute(before, anchorsOf)
+        testAssert.eq(back.span.offset, value.span.offset, "and it is read back where it is now")
+        testAssert.eq(back.span.length, value.span.length)
+    end
+end
+
+function M.whatIsOutsideADeclarationCountsFromTheFile(): nil
+    local stored = storedIn("local first = 1\nprint(first, missing)\n")
+    testAssert.eq(stored.span.anchor, nil)
+    testAssert.eq(stored.span.start, #"local first = 1\nprint(first, " + 1)
+end
+
+function M.aDeclarationThatIsGoneLeavesNoPlace(): nil
+    local stored = storedIn(FIRST .. SECOND)
+    local back = diagnostic.absolute(stored, function(_: string): any
+        return diagnostic.anchors({})
+    end)
+    testAssert.eq(back.span.offset, 0)
+    testAssert.eq(back.message, stored.message)
+end
+
+function M.everyKeptSpanHasItsOwnDeclaration(): nil
+    local known = {
+        ["a.nupp"] = diagnostic.anchors({
+            {name = "f", start = 11, stop = 40}
+        }),
+        ["b.nupp"] = diagnostic.anchors({{name = "T", start = 101, stop = 150}}),
+    }
+
+    local function anchorsOf(file: string): any
+        return known[file]
+    end
+
+    local value = diagnostic.at("a.nupp", 15, 3, "NUPP2001", "wrong", {
+        related = {
+            {span = records.Span(file = "b.nupp", offset = 103, length = 2), message = "declared here"},
+            {offset = 12, length = 1, message = "from here"},
+        },
+        fixes = {{title = "drop it", edits = {{offset = 2, length = 4, newText = ""}}}},
+    })
+    testAssert.eq(value.related[2].span.file, "a.nupp", "a place without a file is in the diagnostic's own")
+    local expected: any = records.Stored(
+        severity = "error",
+        code = "NUPP2001",
+        message = "wrong",
+        file = "a.nupp",
+        span = records.StoredSpan(file = "a.nupp", anchor = "f", start = 4, stop = 7),
+        help = nil,
+        notes = nil,
+        related = {
+            records.StoredRelated(
+                span = records.StoredSpan(file = "b.nupp", anchor = "T", start = 2, stop = 4),
+                message = "declared here"
+            )
+        },
+        fixes = {
+            records.StoredFix(
+                title = "drop it",
+                edits = {
+                    records.StoredEdit(
+                        span = records.StoredSpan(file = "a.nupp", anchor = nil, start = 2, stop = 6),
+                        newText = ""
+                    )
+                }
+            )
+        },
+        lint = nil
+    )
+    local stored = diagnostic.store(value, anchorsOf)
+    for name, pair in pairs({
+        primary = {stored.span, expected.span},
+        related = {stored.related[1].span, expected.related[1].span},
+        edit = {stored.fixes[1].edits[1].span, expected.fixes[1].edits[1].span},
+    }) do
+        for _, field in ipairs({"file", "anchor", "start", "stop"}) do
+            testAssert.eq(pair[1][field], pair[2][field], name .. " " .. field)
+        end
+    end
+    testAssert.eq(diagnostic.absolute(expected, anchorsOf).related[1].span.offset, 103)
+    testAssert.eq(diagnostic.absolute(expected, anchorsOf).fixes[1].edits[1].span.offset, 2)
+end
+
+-- One check of a project, as everything its diagnostics hold.
+local function answer(dir: string): string
+    local found: any = {}
+    fixture.project.check(dir, {stats = {}, diagnostics = found})
+    local out: {string} = {}
+
+    local function spelled(span: any): string
+        return ("%s@%d+%d"):format(span.file, span.offset, span.length)
+    end
+
+    for _, item in ipairs(found) do
+        out[
+            #out + 1
+        ] = table.concat({item.severity, item.code, item.message, spelled(item.span), item.help or "-"}, "|")
+        for _, related in ipairs(item.related or {}) do
+            out[#out + 1] = "related " .. spelled(related.span) .. " " .. related.message
+        end
+        for _, fix in ipairs(item.fixes or {}) do
+            for _, edit in ipairs(fix.edits) do
+                out[#out + 1] = fix.title .. " " .. spelled(edit.span) .. " " .. edit.newText
+            end
+        end
+    end
+
+    return table.concat(out, "\n")
+end
+
+function M.aCachedDiagnosticIsReadBackUnchanged(): nil
+    local dir = fixture.tempProject({
+        ["nupp.lua"] = "return {include = {\"src\"}, build = {outDir = \"out\", entries = {\"main\"}}}\n",
+        [
+            "src/main.nupp"
+        ] = "local p: {horizontal: number} = {horizontal = 1}\nlocal function one(n: number): number\n"
+        .. "    return n\nend\nreturn p.horizonal, one(1, 2)\n",
+    })
+    local cold = answer(dir)
+    local warm = answer(dir)
+    fixture.remove(dir)
+    assert(cold:find("change to `horizontal`", 1, true) and cold:find("related ", 1, true), cold)
+    testAssert.eq(warm, cold)
+end
+
+return M

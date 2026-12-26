@@ -1,5 +1,6 @@
 module nupp.tools.lsp
 
+const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 const {type Options as ChildOptions} = require("io.internal.process.types")
 
 --[[
@@ -339,8 +340,8 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 notify("window/logMessage", {
                     type = 2,
                     message = "nupp: type dependency declaration not imported: " .. problem.path .. ":" .. tostring(
-                        problem.line
-                    ) .. ": " .. problem.msg,
+                        (lineAndColumn(fs.readFile(problem.path) or "", problem.offset))
+                    ) .. ": " .. problem.message,
                 })
             end
             -- What the editor is showing is what every folder reads. A buffer open in
@@ -1566,10 +1567,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             local grouped = {}
             local sources = {[uri] = doc.text}
             for _, edit in ipairs(edits) do
-                local target = edit.filename and pathToUri(edit.filename) or uri
+                local target = edit.file and pathToUri(edit.file) or uri
                 if sources[target] == nil then
                     local open = s.documents[target]
-                    sources[target] = open and open.text or fs.readFile(edit.filename)
+                    sources[target] = open and open.text or fs.readFile(edit.file)
                     if sources[target] == nil then
                         return
                     end
@@ -1597,14 +1598,21 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         -- under its first byte.
         local diagnostics = doc.checkResult and doc.checkResult.diags or {}
         for _, e in ipairs(diagnostics) do
-            if e.fixes and e.offset and e.offset > 0 then
-                local tok = tokenAt(doc.result, e.offset)
-                local start = tok and tok.offset or e.offset
-                local stop = tok and tok.offset + #tok.text or e.offset + 1
+            if e.fixes and e.span.offset > 0 then
+                local tok = tokenAt(doc.result, e.span.offset)
+                local start = tok and tok.offset or e.span.offset
+                local stop = tok and tok.offset + #tok.text or e.span.offset + 1
                 if start <= to and from <= stop then
                     local reported = toLspDiagnostics({e}, doc.text)[1]
                     for _, fix in ipairs(e.fixes) do
-                        offer(QUICKFIX, fix.title, fix.edits, reported)
+                        local edits: {any} = {}
+                        for index, edit in ipairs(fix.edits) do
+                            local span = edit.span
+                            edits[
+                                index
+                            ] = {file = span.file, offset = span.offset, length = span.length, newText = edit.newText}
+                        end
+                        offer(QUICKFIX, fix.title, edits, reported)
                     end
                 end
             end

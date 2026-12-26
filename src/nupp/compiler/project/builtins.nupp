@@ -60,6 +60,22 @@ export const REGISTRY: {[string]: Builtin} = {
     },
 }
 
+--- What `without` calls the compiler a program compiles source with as it runs. It
+--- is no builtin: a program that uses the `compiler` module still builds without it,
+--- and each source then fails to compile with NUPP6005.
+export const COMPILER = "compiler"
+
+--- Whether `without`, a target's list, leaves the compiler out.
+export function omitsCompiler(without: {string}?): boolean
+    for _, name in ipairs(without or {}) do
+        if name == COMPILER then
+            return true
+        end
+    end
+
+    return false
+end
+
 --- The variable naming a JSON file of further entries, in the registry's
 --- shape, that a test registers for one process: how a fixture builtin is
 --- proven before a real one exists.

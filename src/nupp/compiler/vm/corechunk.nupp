@@ -8,6 +8,7 @@ by nupp.compiler.vm.coreartifact. Its chunk is a function of `...`; a name no
 declaration binds is a field of the running program's `_G`, and a module it
 requires is the running program's, found by name as the call runs.
 ]]
+const {lineAndColumn} = require("nupp.compiler.diagnosticsource")
 local parser = require("nupp.compiler.syntax.parser")
 local types = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
@@ -69,7 +70,7 @@ const LUA_SUFFIX = ".lua"
 -- program's `_G` (nupp.runtime.luaload.environment, required by a computed
 -- name the checker does not read). The opening shares the first line, so
 -- every line keeps its number.
-const ENVIRONMENT = "__nupp_env"
+export const ENVIRONMENT = "__nupp_env"
 -- And the library functions as the program started, which a call through
 -- a global calls the core for directly while the environment holds them.
 const BUILTINS = "__nupp_builtins"
@@ -333,7 +334,7 @@ local function parsed(text: string, path: string, display: string): (any, string
     local tree: any = parser.parse(text, path)
     if #tree.errors > 0 then
         local problem = tree.errors[1]
-        return nil, positioned(display, problem.line, problem.msg or problem.message)
+        return nil, positioned(display, (lineAndColumn(text, problem.span.offset)), problem.message)
     end
     markOpening(tree.root)
 
@@ -588,6 +589,22 @@ local function requiresThroughEnvironment(root: any, path: string): nil
     visit(root)
 end
 
+-- The declaration of the record factory `source` put at byte `at` of `tree`.
+local function locatedFactory(tree: any, name: string, source: string, at: integer): any
+    for _, block in ipairs(tree.root.blocks) do
+        for _, stat in ipairs(block.stats) do
+            if stat.kind == "localFuncStmt"
+                and stat.name.text == name
+                and (assert(cst.firstToken(stat))).offset == at
+            then
+                return {node = stat, source = source, start = at, finish = at + #source - 1}
+            end
+        end
+    end
+
+    return error("record factory opening lost its declaration")
+end
+
 -- The program catalog of Nupp module source `text` as a chunk, its checked
 -- types honored, or nil and a message where it does not parse or check:
 -- its value is the module's, and its requires and globals go through its
@@ -672,21 +689,9 @@ export function describeModule(
     if tree == nil then
         return nil, wrappedProblem
     end
-    local factory: any = nil
-    if factorySource then
-        local at = (openingAt as integer) + openingBytes
-        for _, block in ipairs(tree.root.blocks) do
-            for _, stat in ipairs(block.stats) do
-                if stat.kind == "localFuncStmt"
-                    and stat.name.text == factoryName
-                    and (assert(cst.firstToken(stat))).offset == at
-                then
-                    factory = {node = stat, source = factorySource, start = at, finish = at + #factorySource - 1}
-                end
-            end
-        end
-        assert(factory ~= nil, "record factory opening lost its declaration")
-    end
+    local factory = factorySource
+        and locatedFactory(tree, factoryName as string, factorySource, (openingAt as integer) + openingBytes)
+        or nil
     local diagnostics = checked(tree, path, name as string, true, strict)
     assert(type(deriveruntime.register) == "function", "derive factory implementation missing")
     assert(type(foreignruntime.bind) == "function", "foreign factory implementation missing")
@@ -694,7 +699,7 @@ export function describeModule(
     assert(type(callableruntime.create) == "function", "owned callable factory implementation missing")
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            return nil, positioned(display, diagnostic.line, diagnostic.msg)
+            return nil, positioned(display, (lineAndColumn(tree.source, diagnostic.span.offset)), diagnostic.message)
         end
     end
     if pinLibraries ~= nil then
@@ -881,6 +886,80 @@ export function compileProgram(
         source,
         nil,
         target
+    )
+end
+
+--- What a unit's source starts with, for its own names to follow.
+export const UNIT_OPENING = STRICT_ENVIRONMENT_OPENING
+
+--- The environment units are checked in: the prelude and the standard library, and
+--- no project's modules.
+export function unitEnvironment(): any
+    return checkingEnvironment(false)
+end
+
+--- The record factory a unit that declares records puts after its opening, and the
+--- name it is declared by.
+export function recordFactory(text: string): (string, string)
+    return recordOpening(text)
+end
+
+--- What a unit's tree says as strict module `name`, and the module's value. `types`
+--- are types it may name beside the prelude's.
+export function checkUnit(tree: any, path: string, name: string, types: {[string]: any}): ({any}, any)
+    markOpening(tree.root)
+    local options = {moduleName = name, strict = true, types = types}
+    local diagnostics, value = checker.check(tree, path, unitEnvironment(), options)
+
+    return diagnostics, value
+end
+
+--- A checked unit (`checkUnit`), which holds no error.
+local type CheckedUnit = {
+    tree: any,
+    path: string,
+    module: string,
+
+    --- What its errors name.
+    display: string,
+
+    diagnostics: {any},
+
+    --- The record factory it holds and the byte it starts at.
+    factory: string?,
+    factoryName: string?,
+    factoryAt: integer?
+}
+
+--- The binary chunk of a checked unit, whose start gives a fresh value of it, or nil
+--- and a message.
+export function compileUnit(unit: CheckedUnit): (string?, string?)
+    return compiled(
+        function(_: string, display: string, source: string?): (any, string?)
+            local root = unit.tree.root
+            local factory = unit.factory
+            and locatedFactory(unit.tree, unit.factoryName as string, unit.factory as string, unit.factoryAt as integer)
+            or nil
+            eachArguments(root, untyped)
+            requiresThroughEnvironment(root, unit.path)
+
+            return program.describe(
+                {
+                    {
+                        name = unit.module,
+                        path = unit.path,
+                        chunkname = source,
+                        parsed = unit.tree,
+                        diagnostics = unit.diagnostics
+                    }
+                },
+                unit.module,
+                {chunk = true, module = true, environment = ENVIRONMENT, builtins = BUILTINS, recordFactory = factory}
+            ), nil
+        end,
+        "",
+        unit.display,
+        "@" .. unit.display
     )
 end
 

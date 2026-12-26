@@ -407,6 +407,13 @@ local RESOURCES = {
     {source = "src/nupp/util/internal/pool.nupp", output = "nupp/compiler/nupp/util/internal/pool.nupp"},
     {source = "src/events.nupp", output = "nupp/compiler/events.nupp"},
     {source = "src/utf8.nupp", output = "nupp/compiler/utf8.nupp"},
+    {source = "src/compiler/init.nupp", output = "nupp/compiler/compiler/init.nupp"},
+    {source = "src/compiler/internal/units.nupp", output = "nupp/compiler/compiler/internal/units.nupp"},
+    {source = "src/nupp/compiler/diagnostic.nupp", output = "nupp/compiler/nupp/compiler/diagnostic.nupp"},
+    {source = "src/nupp/compiler/diagnosticpolicy.nupp", output = "nupp/compiler/nupp/compiler/diagnosticpolicy.nupp"},
+    {source = "src/nupp/compiler/diagnosticreport.nupp", output = "nupp/compiler/nupp/compiler/diagnosticreport.nupp"},
+    {source = "src/nupp/compiler/diagnostics.nupp", output = "nupp/compiler/nupp/compiler/diagnostics.nupp"},
+    {source = "src/nupp/compiler/diagnosticsource.nupp", output = "nupp/compiler/nupp/compiler/diagnosticsource.nupp"},
     {source = "src/regex/init.nupp", output = "nupp/compiler/regex/init.nupp"},
     {source = "src/regex/internal/backtrack.nupp", output = "nupp/compiler/regex/internal/backtrack.nupp"},
     {source = "src/regex/internal/classes.nupp", output = "nupp/compiler/regex/internal/classes.nupp"},
@@ -718,6 +725,7 @@ local TEST_RUNNER_SOURCES = {
 }
 for _, tree in ipairs({
     "src/bytes",
+    "src/compiler",
     "src/coroutine",
     "src/debug",
     "src/io",
@@ -810,6 +818,7 @@ return {
                     "src/utf8.nupp",
                     "src/assert.nupp",
                     "src/warn.nupp",
+                    "src/compiler",
                     "src/simd.nupp",
                     "src/events.nupp"
                 },

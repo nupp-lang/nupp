@@ -52,10 +52,10 @@ return value, dependency, shared
             local project = incremental.new(root, {config = config, cache = false, nativeCompilerServices = false})
             local path = root .. "/src/main.nupp"
             for _, diagnostic in ipairs(project.checkFile(path).diags) do
-                assert(diagnostic.severity ~= "error", diagnostic.msg)
+                assert(diagnostic.severity ~= "error", diagnostic.message)
             end
             for _, diagnostic in ipairs(project.checkFile(root .. "/src/dep.nupp").diags) do
-                assert(diagnostic.severity ~= "error", diagnostic.msg)
+                assert(diagnostic.severity ~= "error", diagnostic.message)
             end
             local indexed = false
             for _, dependency in ipairs(project.projectDependencies(root .. "/src/dep.nupp")) do

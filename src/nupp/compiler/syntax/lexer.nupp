@@ -24,6 +24,7 @@ const {type Arena} = require("nupp.compiler.syntax.triviaarena")
 
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local tokenarena = require("nupp.compiler.syntax.tokenarena")
+local diagnostic = require("nupp.compiler.diagnostic")
 
 ----------------------------------------------------------------------------
 -- Trivia
@@ -249,23 +250,7 @@ export type Token = {
 
 --- A lexical error. The lexer never throws: it reports and carries on, so the token
 --- stream still round-trips.
-export type LexError = {
-    code: string,
-    offset: integer,
-    length: integer,
-    line: integer,
-    col: integer,
-    msg: string,
-    filename: string?,
-    help: string?,
-
-    --- Edits that correct the source, in the shape a checker diagnostic carries.
-    fixes: any?,
-
-    --- Always absent: a syntax error is an error. Declared so a lexical error reads
-    --- as a diagnostic that carries no severity of its own.
-    severity: nil
-}
+export type LexError = diagnostic.Diagnostic
 
 export const KEYWORDS: {[string]: boolean} = {}
 for word in (
@@ -541,16 +526,14 @@ export function retiredSource(filename: string?): LexError?
     end
     local ordinary = filename:sub(1, -8) .. ".nupp"
 
-    return {
-        filename = filename,
-        code = "NUPP1002",
-        line = 1,
-        col = 1,
-        offset = 1,
-        length = 0,
-        msg = "declaration files (.d.nupp) are retired. Move the public interface into " .. ordinary,
-        help = "Export checked definitions in the source module and remove the companion file."
-    }
+    return diagnostic.at(
+        filename,
+        1,
+        0,
+        "NUPP1002",
+        "declaration files (.d.nupp) are retired. Move the public interface into " .. ordinary,
+        {help = "Export checked definitions in the source module and remove the companion file."}
+    )
 end
 
 --- The double-quoted spelling of a single-quoted string token: the same bytes, with
@@ -617,34 +600,17 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
         end
     end
 
-    local function addError(offset: integer, l: integer, c: integer, msg: string)
-        errors[
-            #errors + 1
-        ] = {
-            code = "NUPP1001",
-            offset = offset,
-            length = math.max(1, pos - offset),
-            line = l,
-            col = c,
-            msg = msg,
-            filename = filename
-        }
+    local function addError(offset: integer, msg: string)
+        errors[#errors + 1] = diagnostic.at(filename, offset, math.max(1, pos - offset), "NUPP1001", msg)
     end
 
     -- A `.nupp` string is written in double quotes; a single-quoted one is refused,
     -- with the double-quoted spelling of the same bytes as its fix.
-    local function singleQuoted(offset: integer, l: integer, c: integer)
+    local function singleQuoted(offset: integer)
         local text = sub(source, offset, pos - 1)
         errors[
             #errors + 1
-        ] = {
-            code = "NUPP1001",
-            offset = offset,
-            length = pos - offset,
-            line = l,
-            col = c,
-            msg = "strings are written in double quotes",
-            filename = filename,
+        ] = diagnostic.at(filename, offset, pos - offset, "NUPP1001", "strings are written in double quotes", {
             help = "write " .. doubleQuoted(text),
             fixes = {
                 {
@@ -652,7 +618,7 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
                     edits = {{offset = offset, length = pos - offset, newText = doubleQuoted(text)}},
                 }
             },
-        }
+        })
     end
 
     -- Collect leading trivia starting at `pos` into the arena; returns the index of the
@@ -684,7 +650,7 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
                     pos = after
                 elseif after then
                     pos = len + 1
-                    addError(start, l, c, "unterminated long comment")
+                    addError(start, "unterminated long comment")
                 else
                     local nl = find(source, "\n", pos + 2, true)
                     pos = nl or (len + 1) -- newline goes to the next whitespace trivia
@@ -724,24 +690,15 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
             elseif ch == 92 then -- backslash
                 local after, valid, shown = scanEscape(p, quote)
                 if not valid then
-                    local lineAt, startAt = line, lineStart
-                    local newline = nextNewline
-                    while newline < p do
-                        lineAt = lineAt + 1
-                        startAt = newline + 1
-                        newline = find(source, "\n", newline + 1, true) or (len + 1)
-                    end
                     errors[
                         #errors + 1
-                    ] = {
-                        code = "NUPP1001",
-                        offset = p,
-                        length = shown - p + 1,
-                        line = lineAt,
-                        col = p - startAt + 1,
-                        msg = ("invalid escape sequence '%s'"):format(sub(source, p, shown)),
-                        filename = filename
-                    }
+                    ] = diagnostic.at(
+                        filename,
+                        p,
+                        shown - p + 1,
+                        "NUPP1001",
+                        ("invalid escape sequence '%s'"):format(sub(source, p, shown))
+                    )
                 end
                 p = math.min(after, len + 1)
             elseif ch == 10 then
@@ -761,7 +718,6 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
     -- friends.
     local function scanIstring(opening: boolean): string
         local start = pos
-        local l, c = line, colOf(pos)
         pos = pos + 1 -- skip ` or }
         while pos <= len do
             local ch = byte(source, pos)
@@ -792,7 +748,7 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
         if not opening then
             interp[#interp] = nil
         end
-        addError(start, l, c, "unterminated interpolated string")
+        addError(start, "unterminated interpolated string")
 
         return "error"
     end
@@ -917,14 +873,14 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
         local triviaFirst, triviaCount = scanTrivia()
         if pos > len then
             if #interp > 0 then
-                addError(pos, line, colOf(pos), "unterminated interpolated string")
+                addError(pos, "unterminated interpolated string")
             end
             tokens[#tokens + 1] = appendToken("eof", pos, 0, line, triviaFirst, triviaCount, nil)
             break
         end
 
         local start = pos
-        local l, c = line, colOf(pos)
+        local l = line
         local ch = byte(source, pos)
         local kind
         -- Keep the interned identifier from the keyword lookup on name tokens.
@@ -943,7 +899,7 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
                 kind = "number"
             else
                 kind = "error"
-                addError(start, l, c, "malformed number")
+                addError(start, "malformed number")
             end
         elseif ch == 34 or ch == 39 then -- " '
             local endpos, terminated = scanShortString(ch)
@@ -951,11 +907,11 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
             if terminated then
                 kind = "string"
                 if ch == 39 and typedRules then
-                    singleQuoted(start, l, c)
+                    singleQuoted(start)
                 end
             else
                 kind = "error"
-                addError(start, l, c, "unterminated string")
+                addError(start, "unterminated string")
             end
         elseif ch == 96 then -- '`', interpolated string
             kind = scanIstring(true)
@@ -977,7 +933,7 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
             elseif after then
                 pos = len + 1
                 kind = "error"
-                addError(start, l, c, "unterminated long string")
+                addError(start, "unterminated long string")
             else
                 pos = pos + 1
                 kind = "["
@@ -1009,7 +965,7 @@ export function lex(source: string, filename: string?): {Token}, {LexError}
                 -- whatever the source is, so a JSON report can carry it.
                 local bad = sub(source, start, start)
                 local shown = byte(bad) >= 128 and ("\"\\x%02X\""):format(byte(bad)) or ("%q"):format(bad)
-                addError(start, l, c, "unexpected character " .. shown)
+                addError(start, "unexpected character " .. shown)
             end
         end
 

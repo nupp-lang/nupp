@@ -14,6 +14,7 @@ every closure, method and direct call takes the new body on its next call.
 ]]
 module nupp.tools.hotsession
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local incremental = require("nupp.compiler.project.incremental")
 local diagnostics = require("nupp.compiler.diagnostics")
 local buildModules = require("nupp.tools.build.modules")
@@ -227,9 +228,7 @@ local function restart(path, message, reason)
     return Restart(
         kind = "restart-required",
         reason = reason,
-        diagnostics = {
-            {filename = path, line = 1, col = 1, offset = 0, length = 0, code = "NUPP5001", msg = message, help = help,}
-        }
+        diagnostics = {diagnosticMod.at(path, 1, 0, "NUPP5001", message, {help = help})}
     )
 end
 
@@ -569,7 +568,7 @@ local function rawFallbackRedeclared(live, module: string, values): any
         return nil
     end
     for _, diagnostic in ipairs(values) do
-        local message = tostring(diagnostic.msg or "")
+        local message = diagnostic.message
         if diagnostic.code == "NUPP2303"
             and (message:find("conflicting", 1, true) or message:find("redefin", 1, true))
         then
@@ -965,16 +964,9 @@ function SessionMethods:compile(path, module)
     -- session has to answer anyway, and a host driving it has only what it answers.
     if not checked.result then
         return nil, diagnosticsFailure({
-            {
-                filename = path,
-                line = 1,
-                col = 1,
-                offset = 0,
-                length = 0,
-                code = "NUPP0001",
-                msg = "cannot read " .. path,
-                help = "check the path, and that the file is readable from the project root",
-            }
+            diagnosticMod.at(path, 1, 0, "NUPP0001", "cannot read " .. path, {
+                help = "check the path, and that the file is readable from the project root"
+            })
         })
     end
     local abi, abiFailure = self:semanticSnapshot(path, checked, module)
@@ -990,9 +982,7 @@ function SessionMethods:compile(path, module)
     end
     local built, problem = self.lowerChunk(path, module, pin)
     if built == nil then
-        return nil, diagnosticsFailure({
-            {filename = path, line = 1, col = 1, offset = 0, length = 0, code = "NUPP0001", msg = tostring(problem),}
-        })
+        return nil, diagnosticsFailure({diagnosticMod.at(path, 1, 0, "NUPP0001", tostring(problem))})
     end
     built.manifest.schema = 2
     built.manifest.module = module
