@@ -244,10 +244,17 @@ tier read it from one place:
 | `a`, `b`, `c` | The integer, float and vector slot counts, as today |
 | `d` | The typed entry's instruction index, or 0 for a function only today's calls enter |
 | `w`, bytes 0 to 3 | How many parameters are values, integers, floats and vectors, a byte each |
-| `w`, byte 4 | The result's class: 0 for today's returns, then 1 value, 2 integer, 3 float, 4 vector |
+| `w`, bytes 4 to 7 | The results in order: their number in the low 4 bits, then 2 bits each, 0 value, 1 integer, 2 float, 3 vector; at most 14 |
 
 The catalog copies the parameter counts into `FunctionInfo.parameterClass`
-and the result class into `FunctionInfo.resultClass`.
+and the result word into `FunctionInfo.resultClass`.
+
+**The frame.** The windows are one block after the frame's header: values, then
+integers, then floats, then vectors at the next multiple of 16. So
+`ints = regs + 8 * values` and `floats = ints + 8 * integers` hold in every
+frame, and compiled code may reach all three from `regs`. `frames.describe`
+plans them so and refuses a plan that says otherwise. The frame is the only
+interface between tiers: at a call and at a return every live slot is in it.
 
 **Arguments.** Parameters are numbered per class in declaration order, and
 parameter `n` of a class arrives in slot `n` of the callee's window of that
@@ -257,19 +264,27 @@ Arguments of a class are consecutive there. The call copies each run to the
 start of the callee's window. Value slots past the arguments start as nil,
 and raw slots past them hold nothing a function may read.
 
-**Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names.
-Entered by `CALLT`, the frame's result kind is `TYPED_DESTINATION`, and the
-result lands in the caller's window of its class, at the slot `CALLT` named
-for that class. Entered by any other call, the same instruction boxes its
-result and returns it as today's `Ret` does, so no function is compiled twice.
-A function without a result returns nil as a value. A function with several
-results keeps today's returns and has no typed entry, until struct ranges
-carry them.
+**The callee.** A function's `FunctionInfo` is row `id` of the catalog's
+`infos`, with no lookup by name. A row's address may be kept as a constant: a
+load that outgrows the array copies it and leaves the earlier mapping in
+place. A reload answers calls of a function by another through the catalog's
+`targets`, so a caller that keeps an address checks its function's target too.
+
+**Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names,
+`RET.0` returns nothing, and `RET.N` returns several: `a`, `b`, `c` and the low
+byte of `d` are its first value, integer, float and vector result slots, and
+the results of a class are consecutive there. Entered by `CALLT`, the frame's
+result kind is `TYPED_DESTINATION`, and the results of each class land in the
+caller's window of that class, from the slot `CALLT` named for it. Entered by
+any other call, the same instruction boxes its results in order and returns
+them as today's returns do, so no function is compiled twice. A vector has no
+boxed form, so a function with one in its signature is called by `CALLT` alone,
+and using it as a value is refused when it is lowered.
 
 **What is checked.** Admission holds the typed entry inside the function, the
-parameter counts to the windows, every typed return to the result's class, and
-each `CALLT`'s argument runs to the caller's windows and its callee to one with
-a typed entry. A function whose result class is not 0 holds none of today's
+parameter counts to the windows, every typed return to the declared results, and
+each `CALLT`'s argument and result runs to the caller's windows and its callee
+to one with a typed entry. A function with a typed entry holds none of today's
 returns. The handlers then check nothing about the signature.
 
 **What does not change.** `Frame`, the window order and the resume point stay
