@@ -335,6 +335,12 @@ local function checkJump(name: string, image: Written, place: integer): nil
     local ends = body.instructions - 2
     runs(name .. " to the last instruction", at(1, ends - 1))
     refused(name .. " past the last instruction", at(1, ends))
+    if bytecode.typedIds()[name] ~= nil then
+        -- A typed jump charges no budget, so none goes back.
+        runs(name .. " to the next instruction", at(1, 0))
+        refused(name .. " to itself", at(1, -1))
+        return
+    end
     runs(name .. " to the first instruction", at(2, -3))
     refused(name .. " before the first instruction", at(2, -4))
 end

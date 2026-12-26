@@ -99,18 +99,22 @@ function M.admissionNamesTheShippedIds()
     for name, value in text:gmatch("export const ([%u_]+): uint64 = (%d+)ULL") do
         constants[name] = tonumber(value)
     end
-    local shaped = {}
-    local shapes = assert(text:match("export function shape%b()(.-)\nend\n"), "no shape table")
-    -- The typed opcodes it also shapes are the typed interpreter's own.
-    for name in shapes:gmatch("if op == ([%u_]+) then") do
-        if name:sub(1, 6) ~= "TYPED_" then
-            shaped[#shaped + 1] = name
-        end
-    end
-    test.eq(#shaped, #SHIPPED)
-    for index, row in ipairs(SHIPPED) do
+    for _, row in ipairs(SHIPPED) do
         test.eq(constants[row[2]], row[3], row[2])
-        test.eq(shaped[index], row[2])
+    end
+    for _, name in ipairs({"shape", "objects"}) do
+        local body = assert(text:match("\nexport function " .. name .. "%(op: uint64%): uint64\n(.-)\nend\n"), name)
+        local tested = {}
+        -- The typed opcodes it also tests are the typed interpreter's own.
+        for opcode in body:gmatch("if op == ([%u_]+) then") do
+            if opcode:sub(1, 6) ~= "TYPED_" then
+                tested[#tested + 1] = opcode
+            end
+        end
+        test.eq(#tested, #SHIPPED, name)
+        for index, row in ipairs(SHIPPED) do
+            test.eq(tested[index], row[2], name)
+        end
     end
 end
 
