@@ -77,7 +77,8 @@ conformance.case("typed-bytecode#typed-opcodes", "GETCELL.V and SETCELL.V read a
 end)
 
 conformance.case("typed-bytecode#typed-opcodes", "GETUPVAL.V reads what the running closure captured", function(): nil
-    local code: Code = {ENTER, {"GETUPVAL.V", 2, 0}, {"Ret", 2}}
+    -- The carrier captures the cell its table is in.
+    local code: Code = {ENTER, {"GETUPVAL.V", 2, 0}, {"GETCELL.V", 3, 2}, {"Ret", 3}}
     local held: any = conformance.runCode(code, "return {body = " .. BODY .. ", captured = captured as table}\n")
     test.eq(held.body(7), held.captured)
     refused({ENTER, {"GETUPVAL.V", 2, 1}, {"Ret", 2}}, "a capture the closure lacks")
