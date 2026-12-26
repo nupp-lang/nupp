@@ -43,6 +43,9 @@ local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,bui
 -- the set holding it, in about half the runs of 8 December.
 local SHARED_CASES = "builtinclosuretest,guestartifactcallstest"
 
+-- The macOS runner has seven gigabytes, so one worker builds these bundles.
+local MACOS_BUNDLE_CASES = "bundletest,bundleschedulertest"
+
 -- These suites check the same typed import. One worker pays for serde.xml
 -- once. The external conformance corpus stays in its own group.
 local XML_SUITES = "xmlcodecdecodetest xmlcodecencodetest xmldifferentialtest xmlencodingtest xmlfeedstest"
@@ -254,7 +257,18 @@ composer.platforms = {
                 fullOnly = true
             }),
             deadline(150, lane("shared", GROUPED, 1, 15, nil, true)),
-            deadline(275, lane("isolated", GROUPED, 1, nil, nil, true)),
+            -- Three workers on this runner built bundles side by side: cases
+            -- that take two or three minutes on Linux took up to 67, and one
+            -- wrote nothing for an hour (run 51860389463). Linux and Windows
+            -- keep `bundletest` out of this lane for the same reason.
+            deadline(275, lane("isolated", GROUPED, 1, nil, nil, true, MACOS_BUNDLE_CASES)),
+            deadline(150, {
+                kind = "lane",
+                title = "bundle cases",
+                select = "--case-shards=" .. MACOS_BUNDLE_CASES,
+                jobs = 1,
+                fullOnly = true
+            }),
             deadline(300, lane("shell", GROUPED, 2, 0, 2, true)),
         },
     },

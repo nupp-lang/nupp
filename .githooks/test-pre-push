@@ -21,7 +21,8 @@ echo "$0 $*" >> calls
 if [ "$1" = --list ]; then printf '%s\n' src/trunk.c src/task.c; fi
 END
 done
-for tool in pipx cmake; do printf '%s\n' '#!/bin/sh' 'exit 0' > "bin/$tool"; done
+printf '%s\n' '#!/bin/sh' '[ "$1" = current ] && [ ! -f stale ]' > scripts/core-cli
+for tool in pipx cmake luajit; do printf '%s\n' '#!/bin/sh' 'exit 0' > "bin/$tool"; done
 chmod +x bin/* scripts/*
 commit() {
     git add src
@@ -76,6 +77,17 @@ grep -qxF './scripts/lint-c src/task.c' calls
 push "$third" "$first"
 grep -qxF './scripts/lint-c src/task.c' calls
 grep -qxF './bin/nupp fmt --check src/second.nupp src/trunk.nupp' calls
+
+# With no compiler built from these sources, nothing starts one: only the
+# checks that run without it are asked, and the push goes through.
+touch stale
+: >calls
+printf 'refs/heads/task %s refs/heads/task %s\n' "$third" "$second" | sh "$hook" 2>said
+grep -q 'skips the checks that need one' said
+grep -qxF "./scripts/author-checks --head $third" calls || { cat calls; exit 1; }
+grep -qxF './scripts/lint-c src/task.c' calls
+if grep -q 'bin/nupp' calls; then cat calls; exit 1; fi
+rm stale said
 
 # A merge resolution that differs from both sides needs its own check.
 git checkout -q trunk

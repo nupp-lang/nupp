@@ -1,0 +1,708 @@
+--[[
+`regex` matches text against regular expressions in the dialect of Rust's
+`regex` crate. Reach for it when a literal search such as `string.find` with
+`plain` is not enough.
+
+```nupp
+local pair = regex.compile("(?<key>\\w+)=(\\d+)")
+local m = pair:find("size=42") as regex.Match
+assert(m:get("key") == "size" and m:get(2) == "42")
+```
+
+A compiled `Regex` is immutable and reusable, so compile a pattern once, at
+module level, rather than at every call.
+
+## Semantics
+
+Matching is leftmost-first: of the matches starting at the earliest
+position, the one the pattern prefers wins, where alternatives are preferred
+in the order they are written and greedy repetition prefers more. Patterns
+are Unicode-aware by default: `.`, `\w`, `\d`, `\s`, `\b` and case folding all
+work on scalars, and a byte that is not part of valid UTF-8 matches nothing.
+
+Offsets are 1-based byte offsets, and a match spans `start` through `stop`
+inclusive, so `s:sub(m.start, m.stop) == m.text`. An `init` offset starts the
+search there while keeping what comes before it as context: `^` still means
+the start of the subject and `\b` still looks back.
+
+Iteration finds non-overlapping matches. An empty match that would begin
+exactly where the previous match ended is skipped, so `a*` over `"baab"`
+finds an empty match, `"aa"`, and an empty match at the end.
+
+## Syntax
+
+Literals, `.`, `\d \s \w` and their complements, `\p{...}` and `\P{...}`
+Unicode properties (general categories, scripts, script extensions and
+binary properties, matched loosely by name), bracket classes with ranges,
+nested classes, POSIX classes and the operators `&&`, `--` and `~~`, the
+anchors `^ $ \A \z`, the word boundaries `\b \B \b{start} \b{end}
+\b{start-half} \b{end-half}`, numbered and named groups (`(?<name>...)` or
+`(?P<name>...)`), non-capturing groups, the repetitions `? * + {m} {m,}
+{m,n} {,n}` and their lazy forms, and the inline flags `i m s x u U R`,
+either scoped as `(?i:...)` or for the rest of the group as `(?i)`.
+
+Backreferences, look-around and possessive or atomic forms are refused, as
+are unknown escapes, flags and properties: `compile` raises an error naming
+the bytes of the pattern at fault.
+
+## Performance
+
+Nothing backtracks without bound, so a search takes time proportional at
+worst to the pattern's size times the subject's. A pattern that is only a
+few strings is searched for them directly. Otherwise the strings every match
+must start with, when the pattern has them, let a search skip to where they
+occur, a lazy DFA finds each match's span, and only a pattern with groups
+then walks that span again for their captures. The DFA hands a search to a
+slower simulation where it cannot decide, such as a Unicode `\b` beside a
+non-ASCII scalar; ASCII-only `(?-u:\b)` avoids that. The first search builds
+what finds the matches, and later ones extend it, so compiling a pattern that
+is never searched with costs little, and compiling once and reusing it saves
+the rest.
+]]
+module regex
+
+const parser = require("regex.internal.parser")
+const scanner = require("regex.internal.scanner")
+const compiler = require("regex.internal.compiler")
+const backtrack = require("regex.internal.backtrack")
+const dfa = require("regex.internal.dfa")
+const literals = require("regex.internal.literals")
+const pikevm = require("regex.internal.pikevm")
+const prefilter = require("regex.internal.prefilter")
+const text = require("regex.internal.text")
+const work = require("regex.internal.work")
+const {type Program} = require("regex.internal.program")
+const {type Ast} = require("regex.internal.syntax")
+const {type Scratch} = require("regex.internal.pikevm")
+const {type Prefilter, type Cursor} = require("regex.internal.prefilter")
+const {type Dfa} = require("regex.internal.dfa")
+const {type Backtracker} = require("regex.internal.backtrack")
+
+--- How a pattern is compiled and searched.
+export type Options = {
+    --- Ignore case, as `(?i)` does.
+    ignorecase: boolean?,
+
+    --- `^` and `$` match at line boundaries, as `(?m)` does.
+    multiline: boolean?,
+
+    --- `.` matches `\n`, as `(?s)` does.
+    dotall: boolean?,
+
+    --- Ignore whitespace and `#` comments in the pattern, as `(?x)` does.
+    extended: boolean?,
+
+    --- Swap greedy and lazy repetition, as `(?U)` does.
+    lazy: boolean?,
+
+    --- Unicode-aware classes and case folding; true unless set false.
+    unicode: boolean?,
+
+    --- Treat `\r\n` as a line terminator for `^`, `$` and `.`, as `(?R)` does.
+    crlf: boolean?,
+
+    --- The longest pattern accepted, in bytes.
+    patternlimit: integer?,
+
+    --- The deepest nesting of groups, classes and repetitions.
+    nestlimit: integer?,
+
+    --- The largest bound a counted repetition may write.
+    repetitionlimit: integer?,
+
+    --- The largest compiled size, in program states.
+    sizelimit: integer?,
+
+    --- The work one search may spend before it raises.
+    worklimit: integer?,
+
+    --- Polled during long searches; a true answer stops the search.
+    cancelled: (function(): boolean)?
+}
+
+--- Why a pattern did not compile, with the inclusive byte span of the
+--- pattern the problem is in.
+export record Error
+    message: string
+    start: integer
+    stop: integer
+end
+
+local groupindex: function(re: Regex, group: integer | string): integer
+
+--- One match: its span, its text and its groups.
+export record Match
+    --- The offset of the match's first byte.
+    start: integer
+
+    --- The offset of its last byte, one before `start` when it is empty.
+    stop: integer
+
+    text: string
+    @private _regex: Regex
+    @private _subject: string
+    @private _slots: {integer}?
+
+    --- The text a group matched, by number or name, or nil when the group
+    --- did not take part in the match. Group 0 is the whole match.
+    ---
+    --- @raises string when the group does not exist
+    function get(self, group: integer | string): string?
+        local first, last = self:span(group)
+        if first == nil or last == nil then
+            return nil
+        end
+
+        return string.sub(self._subject, first, last)
+    end
+
+    --- The inclusive span of a group, or nil and nil when it did not take
+    --- part in the match.
+    ---
+    --- @raises string when the group does not exist
+    function span(self, group: integer | string): (integer?, integer?)
+        local index = groupindex(self._regex, group)
+        if index == 0 then
+            return self.start, self.stop
+        end
+        local slots = self._slots as {integer}
+        local first: integer = slots[2 * index + 1]
+        local last: integer = slots[2 * index + 2]
+        if first < 0 or last < 0 then
+            return nil, nil
+        end
+
+        return first, last - 1
+    end
+end
+
+-- One piece of a replacement template: a literal, or a group by number or
+-- name.
+local type Piece = string | integer | {name: string}
+
+-- A search's starting position, read as `string.sub` reads its first
+-- argument: negative counts back from the end, and the result is clamped to
+-- the subject and the position after it.
+local function position(s: string, init: integer?): integer
+    local at = init ?? 1
+    if math.type(at) ~= "integer" then
+        error("regex: init must be an integer", 3)
+    end
+    if at < 0 then
+        at = #s + at + 1
+    end
+    if at < 1 then
+        return 1
+    elseif at > #s + 1 then
+        return #s + 1
+    end
+
+    return at
+end
+
+local function isnamebyte(byte: integer): boolean
+    return byte == 95 or (byte >= 48 and byte <= 57) or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
+end
+
+local function reference(name: string): Piece
+    local number = tonumber(name)
+    if number ~= nil and math.floor(number) == number and string.byte(name, 1) ~= 43 then
+        return math.floor(number) as integer
+    end
+
+    return {name = name}
+end
+
+-- Splits a replacement template into literals and group references.
+local function template(source: string): {Piece}
+    local pieces: {Piece} = {}
+    local literal: {string} = {}
+    local at = 1
+    local count = #source
+    while at <= count do
+        local dollar = string.find(source, "$", at, true)
+        if dollar == nil then
+            literal[#literal + 1] = string.sub(source, at)
+            break
+        end
+        literal[#literal + 1] = string.sub(source, at, dollar - 1)
+        local after = string.byte(source, dollar + 1)
+        if after == 36 then
+            literal[#literal + 1] = "$"
+            at = dollar + 2
+        elseif after == 123 then
+            local close = string.find(source, "}", dollar + 2, true)
+            local name = close and string.sub(source, dollar + 2, close - 1) or ""
+            if close == nil or name == "" then
+                literal[#literal + 1] = "$"
+                at = dollar + 1
+            else
+                pieces[#pieces + 1] = table.concat(literal)
+                literal = {}
+                pieces[#pieces + 1] = reference(name)
+                at = (close as integer) + 1
+            end
+        elseif after ~= nil and isnamebyte(after) then
+            local stop = dollar + 1
+            local digits = after >= 48 and after <= 57
+            while true do
+                local byte = string.byte(source, stop + 1)
+                if byte == nil then
+                    break
+                end
+                if digits and not (byte >= 48 and byte <= 57) then
+                    break
+                end
+                if not digits and not isnamebyte(byte) then
+                    break
+                end
+                stop += 1
+            end
+            pieces[#pieces + 1] = table.concat(literal)
+            literal = {}
+            pieces[#pieces + 1] = reference(string.sub(source, dollar + 1, stop))
+            at = stop + 1
+        else
+            literal[#literal + 1] = "$"
+            at = dollar + 1
+        end
+    end
+    pieces[#pieces + 1] = table.concat(literal)
+
+    return pieces
+end
+
+-- A template's text for one match. A reference to a group the pattern
+-- does not have expands to nothing, as one that did not take part does.
+local function expand(m: Match, pieces: {Piece}): string
+    local out: {string} = {}
+    for index, piece in ipairs(pieces) do
+        if piece is string then
+            out[index] = piece
+        else
+            local ok, value = pcall(m.get, m, piece is integer and piece or (piece as {name: string}).name)
+            out[index] = ok and (value ?? "") or ""
+        end
+    end
+
+    return table.concat(out)
+end
+
+--- A compiled pattern.
+export record Regex
+    --- The pattern it was compiled from.
+    @readonly source: string
+
+    --- How many groups it has, not counting the whole match.
+    @readonly groups: integer
+
+    --- Each named group's number.
+    @readonly names: {[string]: integer}
+
+    --- The parsed pattern, until the first search lowers it. A program may
+    --- compile many patterns it never searches with.
+    @private _ast: Ast?
+
+    @private _program: Program?
+    @private _scratch: Scratch
+
+    --- Where a match could start, when that can be found faster than by
+    --- running the program.
+    @private _prefilter: Prefilter?
+
+    --- When the pattern is only a few strings, them, in the order it
+    --- prefers them, so a search needs nothing else.
+    @private _exact: Prefilter?
+
+    --- The DFAs that find a match's end and then its start, built on the
+    --- first search that needs them.
+    @private _forward: Dfa?
+
+    @private _backward: Dfa?
+
+    --- How many searches the DFAs have given up on; past a few, every
+    --- search runs the Pike VM.
+    @private _gaveup: integer = 0
+
+    @private _backtracker: Backtracker?
+
+    @private _worklimit: integer?
+    @private _cancelled: (function(): boolean)?
+
+    function _account(self): work.Account?
+        local limit = self._worklimit
+        if limit == nil and self._cancelled == nil then
+            return nil
+        end
+
+        return work.new(limit ?? math.maxinteger, self._cancelled)
+    end
+
+    -- The program, lowered on the first search with what lets a search skip
+    -- to where a match could start.
+    function _lowered(self): Program
+        local ast = self._ast
+        if ast ~= nil then
+            local program = compiler.lower(ast)
+            local strings = self.groups == 0 and literals.exact(program, prefilter.MAXFEW) or nil
+            if strings ~= nil then
+                self._exact = prefilter.strings(strings)
+            end
+            self._prefilter = prefilter.build(program)
+            self._program = program
+            self._ast = nil
+        end
+
+        return self._program as Program
+    end
+
+    -- A cursor for one pass of searches over a subject, or nil when the
+    -- pattern has nothing for one to remember.
+    function _cursor(self): Cursor?
+        self:_lowered()
+        local filter = self._exact ?? self._prefilter
+        if filter == nil then
+            return nil
+        end
+
+        return prefilter.cursor(filter)
+    end
+
+    -- The slots of the first match at or after `at`, every group's when
+    -- the pattern has groups, so a match never searches again. `cursor`
+    -- carries what earlier searches of `s` learned.
+    function _locate(self, s: string, at: integer, cursor: Cursor?): {integer}?
+        local program = self:_lowered()
+        local exact = self._exact
+        if exact ~= nil then
+            local position: integer = at
+            local remembered = cursor ?? prefilter.cursor(exact)
+            while true do
+                local found, which = prefilter.first(exact, remembered, s, position)
+                if found == 0 then
+                    return nil
+                end
+                if text.boundary(s, found) then
+                    return {found, found + #exact.needles[which]}
+                end
+                position = found + 1
+            end
+        end
+        local out: {integer} = {}
+        local slots = self.groups > 0 and program.slots or 2
+        local account = self:_account()
+        local forward = self:_dfas()
+        if forward ~= nil then
+            local stop = dfa.forward(forward, s, at, false, self._prefilter, cursor, account)
+            if stop == dfa.NOMATCH then
+                return nil
+            end
+            local first = stop >= 0 and dfa.backward(self._backward as Dfa, s, stop, at, account) or dfa.GAVEUP
+            if first >= 0 and (first < stop or text.boundary(s, first)) then
+                if self.groups == 0 then
+                    return {first, stop}
+                end
+                if backtrack.fits(program, first, stop) then
+                    local tracker = self._backtracker
+                    if tracker == nil then
+                        tracker = backtrack.new()
+                        self._backtracker = tracker
+                    end
+                    if backtrack.search(program, tracker, s, first, stop, slots, out) then
+                        return out
+                    end
+                elseif pikevm.search(program, self._scratch, s, first, true, slots, out, account, nil, nil) then
+                    return out
+                end
+            end
+            self._gaveup += 1
+        end
+        if pikevm.search(program, self._scratch, s, at, false, slots, out, account, self._prefilter, cursor) then
+            return out
+        end
+
+        return nil
+    end
+
+    -- The forward DFA, building both on first use, or nil once they have
+    -- given up too often.
+    function _dfas(self): Dfa?
+        if self._gaveup > 4 then
+            return nil
+        end
+        local forward = self._forward
+        if forward == nil then
+            forward = dfa.new(self:_lowered(), false)
+            self._forward = forward
+            self._backward = dfa.new(self:_lowered(), true)
+        end
+
+        return forward
+    end
+
+    function _match(self, s: string, out: {integer}): Match
+        local first = out[1]
+        local after = out[2]
+        return Match(
+            start = first,
+            stop = after - 1,
+            text = string.sub(s, first, after - 1),
+            _regex = self,
+            _subject = s,
+            _slots = self.groups > 0 and out or nil
+        )
+    end
+
+    --- Whether the pattern matches anywhere in `s` at or after `init`.
+    ---
+    --- @raises string when `init` is not an integer, or the search exceeds its work
+    ---     limit
+    function test(self, s: string, init: integer?): boolean
+        local at = position(s, init)
+        local cursor = self:_cursor()
+        if self._exact ~= nil then
+            return self:_locate(s, at, cursor) ~= nil
+        end
+        local account = self:_account()
+        local forward = self:_dfas()
+        if forward ~= nil then
+            local stop = dfa.forward(forward, s, at, true, self._prefilter, cursor, account)
+            if stop == dfa.NOMATCH then
+                return false
+            elseif stop >= 0 and text.boundary(s, stop) then
+                return true
+            end
+            self._gaveup += 1
+        end
+
+        return pikevm.search(self:_lowered(), self._scratch, s, at, false, 0, {}, account, self._prefilter, cursor)
+    end
+
+    --- The first match in `s` at or after `init`, or nil.
+    ---
+    --- @raises string when `init` is not an integer, or the search exceeds its work
+    ---     limit
+    function find(self, s: string, init: integer?): Match?
+        local out = self:_locate(s, position(s, init), self:_cursor())
+        if out == nil then
+            return nil
+        end
+
+        return self:_match(s, out)
+    end
+
+    --- Every non-overlapping match in `s` at or after `init`, in order.
+    ---
+    --- @raises string when `init` is not an integer, or a search exceeds its work limit
+    function each(self, s: string, init: integer?): function(): Match?
+        local at = position(s, init)
+        local lastend: integer = -1
+        local finished = false
+        local cursor = self:_cursor()
+
+        return function(): Match?
+            while not finished do
+                if at > #s + 1 then
+                    finished = true
+                    break
+                end
+                local out = self:_locate(s, at, cursor)
+                if out == nil then
+                    finished = true
+                    break
+                end
+                local after = out[2]
+                if out[1] == after and after == lastend then
+                    at = text.advance(s, at)
+                else
+                    at = after
+                    lastend = after
+                    return self:_match(s, out)
+                end
+            end
+
+            return nil
+        end
+    end
+
+    --- Replaces matches in `s`, at most `n` of them when given, and answers
+    --- the result and how many were replaced. `replacement` is a template,
+    --- where `$1` or `${1}` is a group by number, `$name` or `${name}` one by
+    --- name and `$$` a dollar sign, or a function from the match to its
+    --- replacement. A group that did not take part is replaced by nothing.
+    ---
+    --- @raises string when the replacement is neither a string nor a function, or a
+    ---     search exceeds its work limit
+    function replace(self, s: string, replacement: string | function(m: Match): string, n: integer?): (string, integer)
+        local pieces: {Piece}? = nil
+        local callback: (function(m: Match): string)? = nil
+        if replacement is string then
+            pieces = template(replacement)
+        elseif type(replacement) == "function" then
+            callback = replacement as function(m: Match): string
+        else
+            error("regex: replacement must be a string or a function", 2)
+        end
+        local out: {string} = {}
+        local last = 1
+        local count: integer = 0
+        if n ~= nil and n <= 0 then
+            return s, 0
+        end
+        for m in self:each(s) do
+            out[#out + 1] = string.sub(s, last, m.start - 1)
+            if callback ~= nil then
+                local value = callback(m)
+                if type(value) ~= "string" then
+                    error("regex: a replacement function must return a string", 2)
+                end
+                out[#out + 1] = value
+            else
+                out[#out + 1] = expand(m, pieces as {Piece})
+            end
+            last = m.stop + 1
+            count += 1
+            if n ~= nil and count >= n then
+                break
+            end
+        end
+        if count == 0 then
+            return s, 0
+        end
+        out[#out + 1] = string.sub(s, last)
+
+        return table.concat(out), count
+    end
+
+    --- The pieces of `s` between matches, at most `n` of them when given, the
+    --- last holding the rest of `s`.
+    ---
+    --- @raises string when a search exceeds its work limit
+    function split(self, s: string, n: integer?): {string}
+        local out: {string} = {}
+        if n ~= nil and n <= 0 then
+            return out
+        end
+        local last = 1
+        for m in self:each(s) do
+            if n ~= nil and #out >= n - 1 then
+                break
+            end
+            out[#out + 1] = string.sub(s, last, m.start - 1)
+            last = m.stop + 1
+        end
+        out[#out + 1] = string.sub(s, last)
+
+        return out
+    end
+end
+
+groupindex = function(self: Regex, group: integer | string): integer
+    if group is string then
+        local index = self.names[group]
+        if index == nil then
+            error("regex: no group named " .. string.format("%q", group), 3)
+        end
+        return index
+    end
+    if group < 0 or group > self.groups or math.floor(group) ~= group then
+        error("regex: no group " .. tostring(group), 3)
+    end
+
+    return group
+end
+
+local function limit(value: integer?, fallback: integer, name: string): integer
+    if value == nil then
+        return fallback
+    end
+    if math.type(value) ~= "integer" or value < 0 then
+        error("regex: option " .. name .. " must be a non-negative integer", 4)
+    end
+
+    return value
+end
+
+--- Compiles a pattern, answering the regex or why it did not compile.
+---
+--- @raises string when an option has the wrong type
+export function trycompile(source: string, options: Options?): (Regex?, Error?)
+    local selected: Options = options ?? {}
+    local defaults = scanner.Limits()
+    local limits = scanner.Limits(
+        patternbytes = limit(selected.patternlimit, defaults.patternbytes, "patternlimit"),
+        nesting = limit(selected.nestlimit, defaults.nesting, "nestlimit"),
+        repetition = limit(selected.repetitionlimit, defaults.repetition, "repetitionlimit"),
+        size = limit(selected.sizelimit, defaults.size, "sizelimit"),
+        sets = defaults.sets
+    )
+    local flags = scanner.Flags(
+        ignorecase = selected.ignorecase == true,
+        multiline = selected.multiline == true,
+        dotall = selected.dotall == true,
+        extended = selected.extended == true,
+        unicode = selected.unicode ~= false,
+        swapgreed = selected.lazy == true,
+        crlf = selected.crlf == true
+    )
+    local ast, problem = parser.parse(source, flags, limits)
+    if ast == nil then
+        local failure = problem as {
+            message: string,
+            start: integer,
+            stop: integer
+        }
+        return nil, Error(message = failure.message, start = failure.start, stop = failure.stop)
+    end
+    local names: {[string]: integer} = {}
+    for name, index in pairs(ast.names) do
+        names[name] = index
+    end
+    local compiled = Regex(
+        source = source,
+        groups = ast.groups - 1,
+        names = names,
+        _ast = ast,
+        _scratch = pikevm.scratch(),
+        _worklimit = selected.worklimit ~= nil and limit(selected.worklimit, 0, "worklimit") or nil,
+        _cancelled = selected.cancelled
+    )
+
+    return compiled, nil
+end
+
+--- Compiles a pattern.
+---
+--- @raises string when the pattern does not compile, naming the bytes at fault
+export function compile(source: string, options: Options?): Regex
+    local compiled, problem = trycompile(source, options)
+    if compiled == nil then
+        local failure = problem as Error
+        local span = failure.start == failure.stop and ("byte " .. failure.start)
+            or ("bytes " .. failure.start .. "-" .. failure.stop)
+        error("regex: " .. failure.message .. " at " .. span .. " of " .. string.format("%q", source), 2)
+    end
+
+    return compiled
+end
+
+const META: {[integer]: boolean} = {}
+for _, byte in ipairs({92, 46, 43, 42, 63, 40, 41, 124, 91, 93, 123, 125, 94, 36, 35, 38, 45, 126}) do
+    META[byte] = true
+end
+
+--- A pattern matching `s` literally.
+export function escape(s: string): string
+    local out: {string} = {}
+    local at = 1
+    for index = 1, #s do
+        if META[string.byte(s, index)] then
+            out[#out + 1] = string.sub(s, at, index - 1)
+            out[#out + 1] = "\\"
+            at = index
+        end
+    end
+    out[#out + 1] = string.sub(s, at)
+
+    return table.concat(out)
+end

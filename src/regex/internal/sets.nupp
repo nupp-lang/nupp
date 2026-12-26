@@ -1,0 +1,225 @@
+@!internal
+
+--[[
+Canonical scalar sets.
+
+A set is a flat array of inclusive ranges, `{first1, last1, first2, last2,
+...}`, sorted, disjoint and with no two ranges adjacent, so two sets hold the
+same scalars exactly when their arrays are equal. Surrogates are never members:
+every operation that could produce one, a complement in particular, leaves
+them out, because no valid UTF-8 encodes them.
+
+Every function returns a new array and leaves its inputs alone.
+]]
+module regex.internal.sets
+
+export type Ranges = {integer}
+
+export const MAXSCALAR: integer = 0x10ffff
+export const SURROGATEFIRST: integer = 0xd800
+export const SURROGATELAST: integer = 0xdfff
+
+--- Appends one range, merging with the last when they touch.
+local function push(out: Ranges, first: integer, last: integer): nil
+    local count = #out
+    if count > 0 and first <= out[count] + 1 then
+        if last > out[count] then
+            out[count] = last
+        end
+        return
+    end
+    out[count + 1] = first
+    out[count + 2] = last
+end
+
+--- Appends a range with the surrogates cut out of it.
+local function pushscalars(out: Ranges, first: integer, last: integer): nil
+    if last < SURROGATEFIRST or first > SURROGATELAST then
+        push(out, first, last)
+        return
+    end
+    if first < SURROGATEFIRST then
+        push(out, first, SURROGATEFIRST - 1)
+    end
+    if last > SURROGATELAST then
+        push(out, SURROGATELAST + 1, last)
+    end
+end
+
+export function empty(): Ranges
+    return {}
+end
+
+export function single(scalar: integer): Ranges
+    return {scalar, scalar}
+end
+
+export function range(first: integer, last: integer): Ranges
+    local out: Ranges = {}
+    if first <= last then
+        pushscalars(out, first, last)
+    end
+
+    return out
+end
+
+--- Every scalar.
+export function full(): Ranges
+    return {0, SURROGATEFIRST - 1, SURROGATELAST + 1, MAXSCALAR}
+end
+
+--- Sorts and merges an array of ranges in any order.
+export function canonical(ranges: Ranges): Ranges
+    local count = #ranges // 2
+    local order: {integer} = {}
+    for index = 1, count do
+        order[index] = index
+    end
+    table.sort(order, function(left: integer, right: integer): boolean
+        local a = ranges[2 * left - 1]
+        local b = ranges[2 * right - 1]
+        if a ~= b then
+            return a < b
+        end
+
+        return ranges[2 * left] < ranges[2 * right]
+    end)
+    local out: Ranges = {}
+    for _, index in ipairs(order) do
+        local first = ranges[2 * index - 1]
+        local last = ranges[2 * index]
+        if first <= last then
+            pushscalars(out, first, last)
+        end
+    end
+
+    return out
+end
+
+export function union(left: Ranges, right: Ranges): Ranges
+    local out: Ranges = {}
+    local i: integer = 1
+    local j: integer = 1
+    local nl = #left
+    local nr = #right
+    while i <= nl or j <= nr do
+        if j > nr or (i <= nl and left[i] <= right[j]) then
+            push(out, left[i], left[i + 1])
+            i += 2
+        else
+            push(out, right[j], right[j + 1])
+            j += 2
+        end
+    end
+
+    return out
+end
+
+export function intersect(left: Ranges, right: Ranges): Ranges
+    local out: Ranges = {}
+    local i: integer = 1
+    local j: integer = 1
+    while i <= #left and j <= #right do
+        local first = math.max(left[i], right[j]) as integer
+        local last = math.min(left[i + 1], right[j + 1]) as integer
+        if first <= last then
+            push(out, first, last)
+        end
+        if left[i + 1] < right[j + 1] then
+            i += 2
+        else
+            j += 2
+        end
+    end
+
+    return out
+end
+
+--- The scalars no range of `ranges` holds.
+export function complement(ranges: Ranges): Ranges
+    local out: Ranges = {}
+    local nextScalar: integer = 0
+    for index = 1, #ranges, 2 do
+        if ranges[index] > nextScalar then
+            pushscalars(out, nextScalar, ranges[index] - 1)
+        end
+        nextScalar = ranges[index + 1] + 1
+    end
+    if nextScalar <= MAXSCALAR then
+        pushscalars(out, nextScalar, MAXSCALAR)
+    end
+
+    return out
+end
+
+export function subtract(left: Ranges, right: Ranges): Ranges
+    return intersect(left, complement(right))
+end
+
+export function symmetric(left: Ranges, right: Ranges): Ranges
+    return subtract(union(left, right), intersect(left, right))
+end
+
+export function contains(ranges: Ranges, scalar: integer): boolean
+    local low: integer = 1
+    local high: integer = #ranges // 2
+    while low <= high do
+        local middle = (low + high) // 2
+        if scalar < ranges[2 * middle - 1] then
+            high = middle - 1
+        elseif scalar > ranges[2 * middle] then
+            low = middle + 1
+        else
+            return true
+        end
+    end
+
+    return false
+end
+
+export function equal(left: Ranges, right: Ranges): boolean
+    if #left ~= #right then
+        return false
+    end
+    for index = 1, #left do
+        if left[index] ~= right[index] then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- How many scalars the set holds.
+export function size(ranges: Ranges): integer
+    local total: integer = 0
+    for index = 1, #ranges, 2 do
+        total += ranges[index + 1] - ranges[index] + 1
+    end
+
+    return total
+end
+
+--- A string naming the set, equal for equal sets.
+export function key(ranges: Ranges): string
+    local parts: {string} = {}
+    for index = 1, #ranges do
+        parts[index] = tostring(ranges[index])
+    end
+
+    return table.concat(parts, ",")
+end
+
+--- The one scalar a set holds, or nil when it holds another number of them.
+export function only(ranges: Ranges): integer?
+    if #ranges == 2 and ranges[1] == ranges[2] then
+        return ranges[1]
+    end
+
+    return nil
+end
+
+--- Keeps the part of a set inside `[first, last]`.
+export function clip(ranges: Ranges, first: integer, last: integer): Ranges
+    return intersect(ranges, range(first, last))
+end

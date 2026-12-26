@@ -544,6 +544,32 @@ assert(file:write("notes"))
     testAssert.eq(public.exports.types.AppPath, nil, "the separate public type is removed")
 end
 
+function M.packagedRegexKeepsItsTypesAndPrivateEngine(): nil
+    local env = envMod.new("/private/tmp/nupp-regex-consumer", {cache = false, typeRoots = {}})
+    local resources = carriedSources()
+    local surface = loader("nupp.compiler.standardsurface")
+    for name in pairs(surface.all()) do
+        if name == "regex" or name:match("^regex%.internal%.") then
+            local path = assert(env.bundledImplementation(name), name)
+            testAssert.eq(resources["nupp/compiler" .. path], "src" .. path, name)
+            testAssert.eq(env.bundledInternal(name), name ~= "regex", name)
+        end
+    end
+    local public = assert(env.resolveModuleExports(env, "regex"))
+    testAssert.eq(public.values.compile.tag, "func")
+    local source = [[
+local options: regex.Options = {ignorecase = true}
+local pattern: regex.Regex = regex.compile("abc", options)
+local found: regex.Match? = pattern:find("ABC")
+return found
+]]
+    local parsed = parser.parse(source, "regex-consumer.nupp")
+    testAssert.eq(#parsed.errors, 0)
+    for _, diag in ipairs(check.check(parsed, "regex-consumer.nupp", env, {strict = true}) or {}) do
+        testAssert.ne(diag.severity, "error", diag.msg)
+    end
+end
+
 function M.movedFacadesKeepTheirTypesOutsideTheCompilerCheckout(): nil
     local env = envMod.new("/private/tmp/nupp-bundled-layout-consumer", {config = {include = {"src"}}, cache = false})
     testAssert.eq(env.bundledImplementation("debug.profile"), nil, "LuaJIT profiling is retired")
