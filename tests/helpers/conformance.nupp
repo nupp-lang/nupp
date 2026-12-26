@@ -275,11 +275,12 @@ local function carrierText(record_: boolean): string
     return table.concat(lines, "\n") .. "\n"
 end
 
--- The carrier `runCode` runs alone. One with a program of its own makes no record:
--- in a loaded chunk that reaches the environment it was loaded with and the
--- streams there, which no snapshot of the program's coroutines can save.
-const CARRIER = carrierText(true)
-const PROGRAM_CARRIER = carrierText(false)
+-- The carrier `runCode` runs alone, and the one for code that makes an object. Other
+-- code with a program of its own gets one that makes no record: in a loaded chunk
+-- that reaches the environment it was loaded with and the streams there, which no
+-- snapshot of the program's coroutines can save.
+const OBJECT_CARRIER = carrierText(true)
+const PLAIN_CARRIER = carrierText(false)
 
 -- The program after the carrier that calls it with one.
 const CALL_BODY = "return body(1)\n"
@@ -311,14 +312,23 @@ local function wordAt(bytes: string, at: integer): integer
     return value
 end
 
--- The carrier and each program after it, compiled with the typed lowering
--- on, once.
+-- Each carrier and program after it, compiled with the typed lowering on, once.
 local carriers: {[string]: string} = {}
 
-const BODY_OF_ONE = "return body(1)\n"
+-- Whether `code` makes an object, whose type its function's typed pool must have.
+local function makesObject(code: {{any}}): boolean
+    for _, instruction in ipairs(code) do
+        if (instruction[1] as string):sub(1, 4) == "NEW." then
+            return true
+        end
+    end
 
-local function carrier(main: string): string
-    local cached = carriers[main]
+    return false
+end
+
+local function carrier(main: string, makes: boolean): string
+    local program = ((makes or main == CALL_BODY) and OBJECT_CARRIER or PLAIN_CARRIER) .. main
+    local cached = carriers[program]
     if cached ~= nil then
         return cached
     end
@@ -327,11 +337,11 @@ local function carrier(main: string): string
     -- exist only as the core's own library calls.
     local path = display()
     local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
-    local bytes, problem = lowered((main == BODY_OF_ONE and CARRIER or PROGRAM_CARRIER) .. main, path, module, true)
+    local bytes, problem = lowered(program, path, module, true)
     if bytes == nil then
         error("the carrier does not compile: " .. tostring(problem), 0)
     end
-    carriers[main] = bytes as string
+    carriers[program] = bytes as string
 
     return bytes as string
 end
@@ -379,7 +389,7 @@ end
 
 --- How many value slots the frame `runCode` runs its code in holds.
 export function valueSlots(): integer
-    local _, _, values = bodyOf(carrier(BODY_OF_ONE))
+    local _, _, values = bodyOf(carrier(CALL_BODY, false))
 
     return values
 end
@@ -400,7 +410,7 @@ export function runCode(code: {{any}}, main: string?): any
         skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
-    local chunk = carrier(main or BODY_OF_ONE)
+    local chunk = carrier(main or CALL_BODY, makesObject(code))
     local start, count = bodyOf(chunk)
     if #code > count then
         error(("%d instructions do not fit the carrier's %d"):format(#code, count), 0)
