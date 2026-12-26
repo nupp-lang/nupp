@@ -11,6 +11,7 @@ key are the same work done twice. Nothing reads these during the run.
 module tests.helpers.worktrace
 
 local loader: any = require
+local legacy: any = loader("tests.helpers.legacymetatables")
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io
 local unpack: any = table.unpack or unpack
@@ -25,14 +26,14 @@ local suiteName: any, caseName: any = "", ""
 local depth: any = 0
 local serial: any = 0
 local processTag: any = ""
-local textDigests: any = setmetatable({}, {__mode = "k"})
+local textDigests: any = legacy.set({}, {__mode = "k"})
 
 local function digest(text: any): ...any
     return hash.digest(text)
 end
 
 local function wall(): ...any
-    local clock = rawget(os, "monotonic")
+    local clock = legacy.rawget(os, "monotonic")
     if clock then
         return clock()
     end
@@ -303,7 +304,7 @@ export function install(directory: any): ...any
             end
         end
 
-        setmetatable(proxy, {
+        legacy.set(proxy, {
             __index = function(_, field)
                 local value = handle[field]
                 if type(value) ~= "function" then

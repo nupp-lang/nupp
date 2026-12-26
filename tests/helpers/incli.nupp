@@ -33,7 +33,7 @@ local globals: any, system: any = _G, os
 -- empty value clears), `_dup`, `_dup2`, `_open` and `_close` stand in for them
 -- there. Nil where the runner hands none.
 local function host(): ...any
-    local handed = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    local handed = globals.__NUPP_TEST_HOST_CALLS
     if type(handed) ~= "table" or handed._putenv_s == nil then
         return handed
     end
@@ -128,7 +128,7 @@ local function ownProcess(): ...any
         "running a command in this process needs the runner's chdir and setenv host calls"
     )
     assert(
-        rawget(_G, "__NUPP_TEST_CAPTURE") == nil,
+        globals.__NUPP_TEST_CAPTURE == nil,
         "a shared-lane worker shares its directory and variables with other suites: "
         .. "the runner gives a suite that loads helpers.incli a process worker"
     )

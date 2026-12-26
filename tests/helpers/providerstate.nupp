@@ -10,6 +10,7 @@ instance chunk (nupp.runtime.luaload.instance), whose requires call that
 module tests.helpers.providerstate
 
 local loader: any = require
+local legacy: any = loader("tests.helpers.legacymetatables")
 local instanceLoader: any = loader("nupp.runtime.luaload").instanceLoader
 
 -- The checkout this helper lives in, whose src/ holds the modules' sources.
@@ -33,7 +34,7 @@ local instanceLoaders: any = {}
 
 export function instance(owned: any, replacements: any, preloads: any, globals: any): ...any
     local loaded: any = {}
-    local environment = setmetatable({}, {__index = _G})
+    local environment = legacy.set({}, {__index = _G})
     for name, value in pairs(globals or {}) do
         environment[name] = value
     end
@@ -90,7 +91,7 @@ local PROCESS: any = "io.internal." .. "process"
 
 export function load(kind: any, provider: any): ...any
     local facade = kind == "files" and "io.internal.files" or kind == "process" and PROCESS or "nupp.io." .. kind
-    setmetatable(provider, {
+    legacy.set(provider, {
         __index = function(_, name)
             if name == "priority" then
                 return nil
@@ -116,7 +117,7 @@ export function processIO(host: any, preload: any): ...any
 end
 
 export function tls(provider: any): ...any
-    setmetatable(provider, {
+    legacy.set(provider, {
         __index = function(_, name)
             if name == "priority" then
                 return nil

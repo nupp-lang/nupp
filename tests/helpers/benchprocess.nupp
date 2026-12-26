@@ -1,6 +1,7 @@
 module tests.helpers.benchprocess
 
 local loader: any = require
+local globals: any = _G
 -- Files as Lua handles them, which this module opens and swaps freely.
 local io: any = io
 export const testAssert: any = require("assert")
@@ -134,7 +135,7 @@ export function benchmarkProgram(name: any): ...any
                 parts[#parts + 1] = digest(read(path))
             end
         end
-        local host = rawget(_G, "__NUPP_EXECUTABLE")
+        local host = globals.__NUPP_EXECUTABLE
         if host then
             parts[#parts + 1] = digest(read(host))
         end

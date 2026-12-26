@@ -1,9 +1,10 @@
 module tests.helpers.recordfactory
 
 local loader: any = require
+local legacy: any = loader("tests.helpers.legacymetatables")
 local program: any = loader("nupp.compiler.vm.programgraph")
 local checked: any = {}
-local M: any = setmetatable({}, {__index = program})
+local M: any = legacy.set({}, {__index = program})
 local factoryName: any = "nupp.runtime.provider.corerecord"
 local providers: any = {
     "nupp.compiler.floatparts",

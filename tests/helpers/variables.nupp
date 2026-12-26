@@ -1,11 +1,13 @@
 module tests.helpers.variables
 
+local globals: any = _G
+
 local test = require("assert")
 
 -- Runs `body` with `variables` set (false unsets one), then puts back what the
 -- process had.
 export function with(variables: any, body: any): nil
-    local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    local calls = globals.__NUPP_TEST_HOST_CALLS
     if type(calls) ~= "table" or calls.setenv == nil then
         test.suite.skip("needs the runner's environment host calls")
     end

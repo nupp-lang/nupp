@@ -5,6 +5,7 @@ and its library modules stay warm; project modules keep a per-case lifetime.
 module tests.helpers.contractproject
 
 local loader: any = require
+local globals: any = _G
 local compile: any = loader("nupp.tools.cli.compile")
 local envmod: any = loader("nupp.compiler.project.env")
 
@@ -100,11 +101,11 @@ export function open(root: any): ...any
         -- From the project's directory, as the process ran, where this process
         -- may change its own. Not in a shared-lane worker: the working
         -- directory is the process's, and other suites' threads run in it.
-        local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+        local calls = globals.__NUPP_TEST_HOST_CALLS
         local fs = loader("nupp.compiler.fs")
         local before = type(calls) == "table"
             and calls.chdir
-            and rawget(_G, "__NUPP_TEST_CAPTURE") == nil
+            and globals.__NUPP_TEST_CAPTURE == nil
             and assert(loader("io.internal.path").cwd()):tostring()
             or nil
         if before then
