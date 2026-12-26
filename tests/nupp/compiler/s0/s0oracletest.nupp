@@ -149,8 +149,29 @@ block0(v0: i64):
     return v2
 }
 ]]
-    result = run(vectors, {0}, memory(), hooks(), 10)
-    assert(result.status == oracle.UNSUPPORTED and result.word == ir.OP_VLOAD)
+    local lanes = memory()
+    lanes.bytes[1], lanes.bytes[9] = 40, 2
+    result = run(vectors, {0}, lanes, hooks(), 10)
+    assert(result.status == oracle.OK and result.word == 42)
+    -- Each lane is taken from its own, and one that is no number stays the one it
+    -- was, quieted.
+    local floats = [[
+function %floats(i64, f64) -> i64 tail {
+block0(v0: i64, v1: f64):
+    v2 = vload.f64x2 v0
+    v3 = vpair.f64x2 v1, v1
+    v4 = vbin.f64x2 sub v2, v3
+    vstore.f64x2 v4, v0
+    v5 = load.i64 v0
+    v6 = load.i64 v0+8
+    v7 = bxor v5, v6
+    return v7
+}
+]]
+    lanes = memory()
+    lanes.bytes[1], lanes.bytes[7], lanes.bytes[8] = 1, 0xf0, 0x7f
+    result = run(floats, {0, oracle.encode(0.5, ir.F64)}, lanes, hooks(), 10)
+    assert(result.status == oracle.OK and result.word == 0x7ff8000000000001 ~ oracle.encode(-0.5, ir.F64))
 
     return "memory, stack alignment, select, branches, fuel, traps and injected call cases passed"
 end
