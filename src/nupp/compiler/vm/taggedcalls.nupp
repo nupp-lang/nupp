@@ -10,6 +10,7 @@ local imagebytes = require("nupp.compiler.vm.imagebytes")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
+local taggedstructs = require("nupp.compiler.vm.taggedstructs")
 local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local taggedforeign = require("nupp.compiler.vm.taggedforeign")
 local managedcells = require("nupp.compiler.vm.managedcells")
@@ -117,6 +118,21 @@ local function unsignedtexts(ctx: any, exprs: {any}, operands: {integer}): nil
     end
 end
 
+-- The position of the element size a call making a span takes after its C
+-- array and its count (mem.span's `fromCarray` and its siblings).
+const ELEMENT_BYTES_PARAMETER = 3
+
+-- The size of an element of the C array call `node` makes a span over, for the
+-- parameter at `index` the source left out, or nil.
+local function spanElementBytes(node: any, index: integer): integer?
+    local made = node.indexedViewProducer
+    if made == nil or index ~= ELEMENT_BYTES_PARAMETER or made.count == nil then
+        return nil
+    end
+
+    return taggedstructs.elementBytes(made.source.inferredType)
+end
+
 -- Evaluate fixed arguments before a final expanding call or vararg pack.
 -- The caller holds its callee (and any handler) across this evaluation.
 -- Fixed calls fill omitted optional parameters with nil. A receiver
@@ -124,8 +140,10 @@ end
 local function padOmitted(ctx: any, node: any, args: any, signature: any, leading: integer?): nil
     local given = #args - (leading or 0)
     if type(signature) == "table" and signature.params and graph.omits(signature, given) then
-        for _ = given + 1, #signature.params do
-            args[#args + 1] = ctx.emit(node, "Nil", {}, "tagged")
+        for index = given + 1, #signature.params do
+            local bytes = spanElementBytes(node, index)
+            args[#args + 1] = bytes and ctx.emit(node, "K", {pool(ctx, "int64", tostring(bytes))}, "tagged")
+                or ctx.emit(node, "Nil", {}, "tagged")
         end
     end
 end

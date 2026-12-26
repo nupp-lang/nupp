@@ -525,9 +525,30 @@ export function writePointed(ctx: any, node: any, spec: any, object: integer, in
     end
 end
 
--- Pointer `object` moved by `count` elements, back when `back`. In a generic
--- body the size of what an address points at is not known, and it moves by
--- bytes, which is right for the byte spans that step one (mem.span's `ref`).
+-- The bytes one element of pointer or C array type `t` takes, or nil where
+-- that is not known, as in a generic body.
+export function elementBytes(t: any): integer?
+    local subject = bare(present(t, true))
+    if subject == nil or subject.tag ~= "ptr" and subject.tag ~= "carray" then
+        return nil
+    end
+    local element = bare(subject.elem)
+    local declared = element and origin(element)
+    if declared then
+        return layout(declared).size as integer
+    elseif element == nil or UNSIZED[element.tag] then
+        return nil
+    elseif element.tag == "boolean" then
+        return 1
+    elseif pointer(element) then
+        return INTEGER_BYTES
+    end
+    local kind = scalarKind(element, INTEGER_BYTES)
+
+    return kind and WIDTHS[kind] or nil
+end
+
+-- Pointer `object` moved by `count` elements, back when `back`.
 export function movePointer(ctx: any, node: any, spec: any, object: integer, count: integer, back: boolean): integer
     if spec.block and spec.size == 0 then
         return object
@@ -537,13 +558,7 @@ export function movePointer(ctx: any, node: any, spec: any, object: integer, cou
     if back then
         by = ctx.emit(node, "Sub", {integerConstant(ctx, node, 0), count}, "tagged") as integer
     end
-    local value: integer
-    if spec.kind == 0 then
-        -- Adding to storage is a view from that element on.
-        value = ctx.emit(node, "Add", {ctx.readHeld(receiver), by}, "tagged") as integer
-    else
-        value = pointedAt(ctx, node, spec, ctx.readHeld(receiver), by)
-    end
+    local value = pointedAt(ctx, node, spec, ctx.readHeld(receiver), by)
     ctx.release(receiver)
 
     return value
