@@ -1,10 +1,11 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 local importc: any = loader("nupp.compiler.cinterop.importc")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local CC: any = loader("nupp.compiler.cinterop.ccompiler").default()
 
 local darwin = (loader("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
@@ -18,8 +19,8 @@ local function sourceDirectory(source: any, currentDirectory: any): any
     return directory
 end
 
-local HERE: any = loader("helpers.paths").absoluteTests
-local incli: any = loader("helpers.incli")
+local HERE: any = loader("tests.helpers.paths").absoluteTests
+local incli: any = loader("tests.helpers.incli")
 
 local function assertContains(text: any, needle: any, label: any): any
     if not text:find(needle, 1, true) then
@@ -113,7 +114,7 @@ function M.inspectingAHeaderOutsideEveryRootNeedsNoModuleName(): nil
     local refused, written = runCli(dir .. "/project", "-o ../mini-2.nupp ../mini-2.h")
     assert(not written, "a written import still needs a module beneath a root")
     assertContains(refused, "beneath the project root")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.completeDirectDeclaratorsArePreserved(): nil
@@ -131,17 +132,17 @@ function M.completeDirectDeclaratorsArePreserved(): nil
     assertContains(text, "nupp_complete_get_row(): int32[4]*?", "pointer-to-array results retain their bound")
 
     local result = parser.parse(text, "complete_c_interop.nupp")
-    assert(#result.errors == 0, "complete output must parse: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "complete output must parse: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "complete_c_interop.nupp")
-    assert(#diags == 0, "complete output must check: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "complete output must check: " .. (diags[1] and diags[1].message or ""))
 end
 
 -- Checks and runs a fragment, answering what it returns.
 local function run(source: any, name: any): ...any
     local result = parser.parse(source, name .. ".nupp")
-    assert(#result.errors == 0, "fragment parses: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "fragment parses: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, name .. ".nupp")
-    assert(#diags == 0, "fragment checks: " .. (diags[1] and diags[1].msg or "") .. "\n" .. source)
+    assert(#diags == 0, "fragment checks: " .. (diags[1] and diags[1].message or "") .. "\n" .. source)
 
     return program.run(result, name)
 end
@@ -201,7 +202,7 @@ function M.staticInlineAndExplicitMacroBridgesCompileAndCall(): nil
     )
     testAssert.eq(scale(7), 21)
     testAssert.eq(clamp(20, 2, 9), 9)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.headerOnlyFunctionsHaveAnExplicitSkippedDisposition(): nil
@@ -256,7 +257,7 @@ function M.aMacroAfterAnEmptyMacroSurvives(): nil
         ) .. "\n"
     )
     local text = assert(importc.import(path, {module = "guard"}))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assertContains(text, "local NUPP_GUARD_VERSION: number = 3")
     assertContains(text, "local NUPP_GUARD_LIMIT: number = 64")
     assert(not text:find("NUPP_GUARD_H", 1, true), "an empty macro is not a constant:\n" .. text)
@@ -289,7 +290,7 @@ function M.macroValuesFollowCSemantics(): nil
         ) .. "\n"
     )
     local text = assert(importc.import(path, {module = "cvalues"}))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assertContains(text, "local CV_OCTAL: number = 420")
     assertContains(text, "local CV_HALF: number = 3")
     assertContains(text, "local CV_NEG_MOD: number = -1")
@@ -308,7 +309,7 @@ function M.macroValuesFollowCSemantics(): nil
         assertContains(text, "-- import-c: skipped macro " .. name)
     end
     local result = parser.parse(text, "cvalues.nupp")
-    assert(#result.errors == 0, "generated constants parse: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "generated constants parse: " .. (result.errors[1] and result.errors[1].message or ""))
 end
 
 function M.theBridgeWrapsOnlyWhatThisPlatformCompiles(): nil
@@ -346,7 +347,7 @@ function M.theBridgeWrapsOnlyWhatThisPlatformCompiles(): nil
     handle:write(details.bridgeSource)
     handle:close()
     local compiled = os.execute((CC .. " -fsyntax-only -I'%s' '%s'"):format(dir, source)) == 0
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(compiled, "the generated bridge compiles:\n" .. details.bridgeSource)
 end
 
@@ -401,9 +402,9 @@ end
 function M.enumOutputParsesAndChecksCleanly(): nil
     local text = enumsImported()
     local result = parser.parse(text, "enums.nupp")
-    assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "enums.nupp")
-    assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].message or ""))
 end
 
 function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt(): nil
@@ -423,9 +424,9 @@ function M.anEnumMemberIsAcceptedWhereItsFunctionWantsIt(): nil
     )
     assert(#result.errors == 0, "consumer must parse")
     local diags = check.check(result, "consumer.nupp", env)
-    assert(#diags == 0, "consumer should check cleanly: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "consumer should check cleanly: " .. (diags[1] and diags[1].message or ""))
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aDeclarationTheParserRejectsCostsOnlyItself(): nil
@@ -473,7 +474,7 @@ function M.theOutputPathNamesAFormattedModule(): nil
     end
     local status = incli.run({"fmt", "--check", "src/mini.nupp"}, {cwd = dir})
     assert(status == 0, "fmt --check accepts what import-c wrote:\n" .. text)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The output path names the module, so a path whose name is not luacase would write a
@@ -491,7 +492,7 @@ function M.anOutputPathThatIsNotLuacaseIsRefused(): nil
         written:close()
     end
     assert(written == nil, "and nothing is written")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.bridgeWriteFailureDoesNotRestyleEarlierWarningsAsErrors(): nil
@@ -519,7 +520,7 @@ static inline int nupp_inline_identity(int value) { return value; }
     assert(count == 1, "the import warning is printed once rather than replayed as an error: " .. output)
     assert(output:find("nupp: warning:", 1, true), "the original warning keeps warning severity: " .. output)
     assert(filesystem.chmod(dir .. "/locked", WRITABLE_MODE))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.typedefsAreDeclaredInTheOrderCCanReadThem(): nil
@@ -648,11 +649,11 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut(): nil
     local result = parser.parse(source, "layoutcc.nupp")
     assert(
         #result.errors == 0,
-        "renamed declarations parse: " .. (result.errors[1] and result.errors[1].msg or "") .. "\n" .. source
+        "renamed declarations parse: " .. (result.errors[1] and result.errors[1].message or "") .. "\n" .. source
     )
     -- In the repository, where the standard `types` namespace resolves.
     local diags = check.check(result, "layoutcc.nupp", envMod.new(HERE .. "/.."))
-    assert(#diags == 0, "renamed declarations check: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "renamed declarations check: " .. (diags[1] and diags[1].message or ""))
     local layouts = program.run(result, "layoutcc")
 
     local lines = {}
@@ -703,16 +704,16 @@ function M.importedLayoutsMatchWhatTheCCompilerLaysOut(): nil
     local pipe = assert(io.popen("'" .. dir .. "/layout'"))
     local compiled = pipe:read("*a")
     pipe:close()
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     testAssert.eq(declared, compiled, "the layout of the imported declarations")
 end
 
 function M.outputParsesAndChecksCleanly(): nil
     local text = imported()
     local result = parser.parse(text, "mini.nupp")
-    assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].msg or ""))
+    assert(#result.errors == 0, "generated file must parse: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "mini.nupp")
-    assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].msg or ""))
+    assert(#diags == 0, "generated file must check: " .. (diags[1] and diags[1].message or ""))
 end
 
 function M.consumerTypechecksAgainstImport(): nil
@@ -732,7 +733,7 @@ function M.consumerTypechecksAgainstImport(): nil
         local diags = check.check(result, "consumer.nupp", env)
         local out = {}
         for j, d in ipairs(diags) do
-            out[j] = d.code .. ":" .. d.line
+            out[j] = d.code .. ":" .. places.line(d, src)
         end
 
         return table.concat(out, " "), diags
@@ -748,7 +749,7 @@ function M.consumerTypechecksAgainstImport(): nil
             "\n"
         )
     )
-    assert(clean == "", "consumer should check cleanly: " .. (cleanDiags[1] and cleanDiags[1].msg or ""))
+    assert(clean == "", "consumer should check cleanly: " .. (cleanDiags[1] and cleanDiags[1].message or ""))
 
     local bad = diagsOf(table.concat({"local mini = require(\"mini\")", "mini.mini_add(\"x\", 2)",}, "\n"))
     assert(bad == "NUPP2006:2", "argument mismatch caught: " .. bad)
@@ -756,7 +757,7 @@ function M.consumerTypechecksAgainstImport(): nil
     local typo = diagsOf(table.concat({"local mini = require(\"mini\")", "mini.mini_addd(1, 2)",}, "\n"))
     assert(typo == "NUPP2004:2", "typo caught: " .. typo)
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

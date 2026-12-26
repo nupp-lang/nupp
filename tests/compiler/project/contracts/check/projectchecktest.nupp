@@ -1,5 +1,6 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local places: any = loader("tests.helpers.places")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local fs: any = loader("nupp.compiler.fs")
@@ -223,7 +224,7 @@ end
         testAssert.eq(project.build(dir, {checkOnly = checkOnly, diagnostics = diagnostics}), 1, verb .. " refuses")
         local found = false
         for _, diagnostic in ipairs(diagnostics) do
-            found = found or (diagnostic.msg or diagnostic.message or ""):find("more than one file", 1, true) ~= nil
+            found = found or (diagnostic.message or diagnostic.message or ""):find("more than one file", 1, true) ~= nil
         end
         assert(found, verb .. " says two files provide the module")
     end
@@ -435,7 +436,7 @@ function M.checkOfACycleAnswersAlikeInEveryOrderAndFromTheCache(): nil
         local found = {}
         for _, d in ipairs(diagnostics) do
             if d.severity == "error" then
-                found[#found + 1] = tostring(d.code) .. " " .. tostring(d.msg)
+                found[#found + 1] = tostring(d.code) .. " " .. tostring(d.message)
             end
         end
 
@@ -489,8 +490,8 @@ function M.retiredInputsAreRefusedAloneAndBesideTheirSource(): nil
         testAssert.eq(#unchecked, 0)
         local first = assert(diagnostics[1])
         testAssert.eq(first.code, "NUPP1002")
-        testAssert.eq(first.filename, path)
-        assert(first.msg:find("widget.nupp", 1, true), first.msg)
+        testAssert.eq(first.span.file, path)
+        assert(first.message:find("widget.nupp", 1, true), first.message)
         assert(first.help:find("interface", 1, true) or first.help:find("companion", 1, true))
     end
 

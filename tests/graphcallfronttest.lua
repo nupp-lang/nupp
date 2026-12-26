@@ -9,14 +9,14 @@ local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
 local graph = require("nupp.compiler.vm.graph")
 local units = require("nupp.compiler.pe.units")
-local unitoptions = require("helpers.unitoptions")
+local unitoptions = require("tests.helpers.unitoptions")
 local M = {}
 
 local function checked(source, name, asModule)
     name = name or "callfront_fixture"
     local path = "=" .. name .. ".nupp"
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
@@ -24,7 +24,7 @@ local function checked(source, name, asModule)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
 
     local module = {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
@@ -150,7 +150,7 @@ end
 end
 
 function M.exactIntegerChainMatchesOrdinaryArithmeticAcrossBoundaries()
-    local project = require("helpers.contractproject").open(ROOT .. "/tests/fixtures/exact-integer-chains")
+    local project = require("tests.helpers.contractproject").open(ROOT .. "/tests/fixtures/exact-integer-chains")
     project.run("src/main.nupp")
 end
 
@@ -680,7 +680,7 @@ function M.coroutineValuesRetainCheckedPreludeAuthority()
             lints = {["unused-binding"] = "off"}
         })
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.message)
         end
         local count = 0
 

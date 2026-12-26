@@ -7,16 +7,16 @@ local testAssert = require("assert")
 -- what makes a body order-independent -- both for a member naming one, and for a
 -- collision, which has to report the same either way round.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function codes(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(parsed, "test.nupp", env)) do
         out[j] = d.code

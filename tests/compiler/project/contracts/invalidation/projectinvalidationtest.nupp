@@ -1,5 +1,6 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local places: any = loader("tests.helpers.places")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local store: any = fixture.store
@@ -120,7 +121,7 @@ return {
         local code = project.check(dir, {stats = {}, diagnostics = diags})
         local parts = {tostring(code)}
         for _, d in ipairs(diags) do
-            parts[#parts + 1] = ("%s@%d:%d %s"):format(tostring(d.code), d.line or 0, d.col or 0, tostring(d.msg))
+            parts[#parts + 1] = ("%s@%d:%d %s"):format(d.code, d.span.offset, d.span.length, d.message)
         end
 
         return table.concat(parts, "\n")
@@ -151,7 +152,7 @@ return {
     -- check wrote rather than spelled here, with the codec the store writes it in.
     local function checkStamp(): any
         local file = assert(io.open(dir .. "/out/cache/checks.buf", "rb"))
-        local codec = loader("helpers.plaincodec")
+        local codec = loader("tests.helpers.plaincodec")
         local envelope = codec.decode(file:read("*a"))
         file:close()
 

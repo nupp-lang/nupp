@@ -4,10 +4,10 @@ local test = require("assert")
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local checker: any = loader("helpers.fragment")
+local checker: any = loader("tests.helpers.fragment")
 local environment: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
-local ROOT: string = loader("helpers.paths").root
+local program: any = loader("tests.program")
+local ROOT: string = loader("tests.helpers.paths").root
 const METHODS = 96
 local M = {}
 
@@ -49,9 +49,9 @@ local function execute(kind: string): nil
     local name = "vmdefaultmethodtest." .. kind
     local path = ROOT .. "/tests/" .. name .. ".nupp"
     local result: any = parser.parse(source(kind), path)
-    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message)
     local diagnostics: any = checker.check(result, path, environment.new(ROOT), {moduleName = name, strict = false})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     -- The core loads a fragment's chunk in the running program's globals,
     -- so the marker is one of those while its methods run.
     local globals: any = _G

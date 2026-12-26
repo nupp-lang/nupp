@@ -2,11 +2,11 @@ local loader: any = require
 local process: any = loader("nupp.compiler.process")
 local json: any = loader("testjson")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local NUPP = HERE .. "/../bin/nupp"
 local FIXTURE = HERE .. "/fixtures/cliparser.nupp"
 local ROOT = HERE .. "/.."
-local incli: any = loader("helpers.incli")
+local incli: any = loader("tests.helpers.incli")
 
 local M = {}
 

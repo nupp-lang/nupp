@@ -73,6 +73,10 @@ what a program does at run time without saying so: the build fails instead.
 A target whose host cannot provide a builtin, such as a browser target that
 reaches a native-only library, fails the same way, naming the host.
 
+The compiler is the exception. A program that uses the `compiler` module carries
+the compiler, and `without = {"compiler"}` leaves it out. The program still builds
+and runs, and each source it tries to compile fails with `NUPP6005`.
+
 A `require` of a computed name is not followed by the build, so it can still
 ask for a builtin the build left out. It fails as a `require` of any module
 the bundle does not carry: `module 'NAME' not found`.

@@ -1,0 +1,25 @@
+module tests.helpers.formatfixture
+
+local loader: any = require
+export const testAssert: any = require("assert")
+export const fmt: any = loader("nupp.tools.fmt")
+export const formatter: any = fmt.new()
+export const lexer: any = loader("nupp.compiler.syntax.lexer")
+
+export const HERE: any = loader("tests.helpers.paths").tests
+export const ROOT: any = HERE .. "/.."
+
+export function fmt1(src: any, filename: any): any
+    return (formatter:format(src, filename))
+end
+
+-- Token-kind fingerprint, ignoring trivia — formatting must never change it.
+export function kinds(src: any): ...any
+    local tokens = lexer.lex(src)
+    local out: any = {}
+    for _, t in ipairs(tokens) do
+        out[#out + 1] = t.kind
+    end
+
+    return table.concat(out, " ")
+end

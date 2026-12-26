@@ -5,13 +5,14 @@
 -- chain's fallback), and the evaluator builds each one into the tagged
 -- guest graph. The core runs the fixture (tests/core/guests/run.lua, case
 -- peTaggedHooks).
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -20,7 +21,7 @@ local interpret = require("nupp.compiler.pe.interpret")
 local guest = require("nupp.compiler.pe.guest")
 local tagged = require("nupp.compiler.vm.taggedprofile")
 local route = require("nupp.compiler.pe.route")
-local graphops = require("helpers.graphops")
+local graphops = require("tests.helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpetaggedhooks"
@@ -31,7 +32,7 @@ local function checked()
     local text = file:read("a")
     file:close()
     local parsed = parser.parse(text, PATH)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, PATH, env, {
         moduleName = NAME,
@@ -39,7 +40,7 @@ local function checked()
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
     end
 
     return {name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}

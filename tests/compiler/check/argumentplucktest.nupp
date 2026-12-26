@@ -1,17 +1,17 @@
 local loader: any = require
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local fmt: any = loader("nupp.tools.fmt")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function parsed(source: any): any
     local result = parser.parse(source, "test.nupp")
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "unexpected syntax error")
+    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "unexpected syntax error")
     return result
 end
 
@@ -32,7 +32,7 @@ end
 local function run(source: any): ...any
     local result = parsed(source)
     local checked = check.check(result, "test.nupp", env, check.library("argumentplucktest"))
-    testAssert.eq(#checked, 0, checked[1] and checked[1].msg or "unexpected check diagnostic")
+    testAssert.eq(#checked, 0, checked[1] and checked[1].message or "unexpected check diagnostic")
 
     return program.run(result, "argument_pluck_test")
 end

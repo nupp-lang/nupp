@@ -9,14 +9,14 @@ local graph = require("nupp.compiler.vm.graph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local schema = require("nupp.compiler.vm.coregraphschema")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local M = {}
 local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
 
 local function compile(source, path)
     path = path or "=tagged-transport.nupp"
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local name = cst.declaredModule(parsed.root) or "tagged_transport_fixture"
     local env = environment.new(root, {memoryOnly = true, cache = false, nativeCompilerServices = false})
     for _, diagnostic in ipairs(
@@ -26,7 +26,7 @@ local function compile(source, path)
             lints = {["unused-binding"] = "off"}
         })
     ) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local catalog = recordfactory.describe({{name = name, path = path, parsed = parsed, diagnostics = {}}}, name)
 

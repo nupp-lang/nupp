@@ -2,12 +2,12 @@ local test = require("assert")
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local stdlib: any = loader("nupp.compiler.stdlib")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 local M = {}
 
@@ -15,7 +15,7 @@ local function compile(source: any)
     local parsed = parser.parse(source, "math-namespace.nupp")
     test.eq(#parsed.errors, 0)
     for _, diagnostic in ipairs(check.check(parsed, "math-namespace.nupp", env)) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return parsed, function()

@@ -5,8 +5,8 @@
 -- and exceptional inputs against their expected results.
 local test = require("assert")
 local loader: any = require
-local contractproject: any = loader("helpers.contractproject")
-local ROOT: string = loader("helpers.paths").root
+local contractproject: any = loader("tests.helpers.contractproject")
+local ROOT: string = loader("tests.helpers.paths").root
 local M = {}
 
 const SOURCES: {

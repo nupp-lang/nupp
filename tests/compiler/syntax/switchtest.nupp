@@ -1,16 +1,16 @@
 local loader: any = require
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function checked(source: any): (any, any)
     local result = parser.parse(source, "switch-test.nupp")
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "switch source parses")
+    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "switch source parses")
     local diagnostics = check.check(result, "switch-test.nupp", env)
     return result, diagnostics
 end
@@ -27,7 +27,7 @@ end
 
 local function run(source: any): ...any
     local result, diagnostics = checked(source)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "switch source checks")
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "switch source checks")
 
     return program.run(result, "switch_test", "switch-test.nupp")
 end
@@ -540,7 +540,7 @@ function M.anOpenUnionKeepsAskingForItsElseArm(): nil
     )
     local codes, diagnostics = diagnosticCodes(source)
     testAssert.eq(codes, "NUPP2140", "covering every written member is not exhaustive")
-    assert(diagnostics[1].msg:find("open", 1, true), diagnostics[1].msg)
+    assert(diagnostics[1].message:find("open", 1, true), diagnostics[1].message)
 
     -- and the `else` that answers it is never the unnecessary one
     local covered = diagnosticCodes(
@@ -669,7 +669,7 @@ local function leanSwitch(source: any, expected: any): any
     local result = parser.parse(source, "lean-switch.nupp")
     testAssert.eq(#result.errors, 0, "lean switch parses")
     local diagnostics = check.check(result, "lean-switch.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     testAssert.eq(program.run(result, "lean_switch", "lean-switch.nupp"), expected)
 end
 
@@ -1037,12 +1037,12 @@ end
 -- A task's status is a closed union, so a switch naming its five states is complete,
 -- and one missing a state is caught where it is written.
 function M.aTaskStatusSwitchNeedsNoElse(): nil
-    local here = loader("helpers.paths").tests
+    local here = loader("tests.helpers.paths").tests
     local env = loader("nupp.compiler.project.env").new(here .. "/..")
 
     local function diagnosticCodes(source: any): ...any
         local result = parser.parse(source, "switch-test.nupp")
-        testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "switch source parses")
+        testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "switch source parses")
         local codes = {}
         for _, diagnostic in ipairs(check.check(result, "switch-test.nupp", env)) do
             codes[#codes + 1] = diagnostic.code
@@ -1206,7 +1206,7 @@ return f(2.0) + f(2.5)
         },
     }) do
         local result, diagnostics = checked(case[1])
-        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "switch source checks")
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "switch source checks")
         testAssert.eq(program.run(result, "switch_table_test", "switch-table-test.nupp"), case[2], tostring(case[1]))
     end
 end

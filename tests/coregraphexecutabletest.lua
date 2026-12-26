@@ -10,7 +10,7 @@ local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local target = require("nupp.compiler.vm.coretarget")
 local fs = require("nupp.compiler.fs")
-local withVariables = require("helpers.variables").with
+local withVariables = require("tests.helpers.variables").with
 local library = require("nupp.compiler.vm.corelibrary")
 local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
@@ -21,7 +21,7 @@ local M = {}
 local function checked(text, profile)
     local path, name = "=core_executable.nupp", "core_executable"
     local parsed = parser.parse(text, path)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
@@ -29,11 +29,11 @@ local function checked(text, profile)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local inputs = {{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}
     if profile then
-        inputs = require("helpers.recordfactory").inputs(inputs, name)
+        inputs = require("tests.helpers.recordfactory").inputs(inputs, name)
     end
     local p = program.describe(inputs, name)
 

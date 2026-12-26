@@ -1,18 +1,18 @@
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
-local env: any = loader("nupp.compiler.project.env").new(loader("helpers.paths").tests .. "/..")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
+local env: any = loader("nupp.compiler.project.env").new(loader("tests.helpers.paths").tests .. "/..")
 
 local function compile(source: any): (any, any)
     local parsed = parser.parse(source, "callable.nupp")
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = check.check(parsed, "callable.nupp", env)
     local errors = {}
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity ~= "warning" then
-            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.msg
+            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.message
         end
     end
 
@@ -27,10 +27,10 @@ local function run(source: any): ...any
     programs = programs + 1
     local name = "callable" .. programs
     local parsed = parser.parse(source, name .. ".nupp")
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = check.check(parsed, name .. ".nupp", env, {moduleName = name})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return program.run(parsed, name)

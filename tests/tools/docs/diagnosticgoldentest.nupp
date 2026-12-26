@@ -1,11 +1,12 @@
 -- Curated diagnostic messages are reviewed as one artifact. Codes alone catch
 -- behavior; this corpus catches wording, spans, help, and fix titles.
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local ROOT = HERE .. "/.."
 local FIXTURES = HERE .. "/fixtures/diagnostics"
 local env = envMod.new(ROOT)
@@ -40,11 +41,11 @@ local function render(name: any, values: any): any
         ):format(
             diagnostic.code or "?",
             diagnostic.severity or "error",
-            diagnostic.line,
-            diagnostic.col,
-            diagnostic.length or 0
+            places.line(diagnostic),
+            places.col(diagnostic),
+            diagnostic.span.length
         )
-        out[#out + 1] = diagnostic.msg
+        out[#out + 1] = diagnostic.message
         if diagnostic.help then
             out[#out + 1] = "help: " .. diagnostic.help
         end

@@ -7,7 +7,7 @@ local checker: any = loader("nupp.compiler.check")
 local environment: any = loader("nupp.compiler.project.env")
 local metadata: any = loader("nupp.compiler.vm.metadata")
 local M = {}
-local ROOT: string = loader("helpers.paths").absoluteTests .. "/.."
+local ROOT: string = loader("tests.helpers.paths").absoluteTests .. "/.."
 
 local SPECIFICATIONS: any = {
     {
@@ -42,7 +42,7 @@ function M.checkedDeclarationsMatchTheMeasuredDarwinCLayouts(): nil
         assert(#parsed.errors == 0, "codec source must parse")
         local env = environment.new(ROOT, {cache = false, nativeCompilerServices = false, config = {include = {"src"}}})
         for _, diagnostic in ipairs(checker.check(parsed, path, env, {moduleName = name})) do
-            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
         end
         local declaration = declared(parsed, spec[2])
         assert(declaration, "missing checked C declaration: " .. spec[2])

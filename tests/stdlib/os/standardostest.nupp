@@ -1,12 +1,12 @@
 local test = require("assert")
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local providerstate: any = loader("helpers.providerstate")
+local providerstate: any = loader("tests.helpers.providerstate")
 local M = {}
 local sharedEnv
 
 local function environment()
-    sharedEnv = sharedEnv or loader("nupp.compiler.project.env").new(loader("helpers.paths").root)
+    sharedEnv = sharedEnv or loader("nupp.compiler.project.env").new(loader("tests.helpers.paths").root)
     return sharedEnv
 end
 
@@ -158,8 +158,8 @@ end
 
 function M.checkedInfoAndServicesUseThePrivateContract(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local program = loader("program")
+    local checker = loader("tests.helpers.fragment")
+    local program = loader("tests.program")
     local env = environment()
     local source = [[
 local function describe(value: os.Info): string return value.platform end
@@ -174,7 +174,7 @@ return describe(facts), monotonic, wall, random, ordered, bytes
     local parsed = parser.parse(source, "system-services.nupp")
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "system-services.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     assert(program.names(program.image(parsed, "systemservices"), "nupp.runtime.standardos"))
     assert(
         parsed.effects["runtime.system"]
@@ -197,8 +197,8 @@ end
 
 function M.onlyLazySystemFieldsCanSuspend(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local root = loader("helpers.paths").tests .. "/.."
+    local checker = loader("tests.helpers.fragment")
+    local root = loader("tests.helpers.paths").tests .. "/.."
     local env = environment()
     for _, field in ipairs({"platform", "arch", "endianness", "pointerbits", "parallelism", "fs"}) do
         local source = "local function read(facts: os.Info): nil\n"
@@ -211,7 +211,7 @@ function M.onlyLazySystemFieldsCanSuspend(): nil
         local suspensions = 0
         for _, diagnostic in ipairs(diagnostics) do
             if diagnostic.severity == "error" then
-                test.eq(diagnostic.code, "NUPP2701", diagnostic.msg)
+                test.eq(diagnostic.code, "NUPP2701", diagnostic.message)
                 suspensions += 1
             end
         end
@@ -314,8 +314,8 @@ end
 
 function M.fileMutationsAcceptPathTypesAndRetainTheirRuntimeFeatures(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local root = loader("helpers.paths").tests .. "/.."
+    local checker = loader("tests.helpers.fragment")
+    local root = loader("tests.helpers.paths").tests .. "/.."
     for _, source in ipairs(
         {
             "local path: io.Path = io.Path.of(\"tree\")\nreturn os.remove(path, true)",
@@ -326,15 +326,15 @@ function M.fileMutationsAcceptPathTypesAndRetainTheirRuntimeFeatures(): nil
         test.eq(#parsed.errors, 0)
         local env = environment()
         local diagnostics = checker.check(parsed, "file-mutations.nupp", env)
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         assert(parsed.effects["runtime.files"], "file mutations must package their provider path")
     end
 end
 
 function M.temporaryNamesReportDeprecation(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local root = loader("helpers.paths").tests .. "/.."
+    local checker = loader("tests.helpers.fragment")
+    local root = loader("tests.helpers.paths").tests .. "/.."
     local env = environment()
     for _, source in ipairs(
         {
@@ -349,7 +349,7 @@ function M.temporaryNamesReportDeprecation(): nil
         assert(#diagnostics > 0, "deprecation was lost: " .. source)
         for _, diagnostic in ipairs(diagnostics) do
             test.eq(diagnostic.code, "NUPP2513", source)
-            assert(diagnostic.msg:find("manual cleanup", 1, true))
+            assert(diagnostic.message:find("manual cleanup", 1, true))
         end
     end
     local source = "local os = {tmpname = function(): string return \"local\" end}\nreturn os.tmpname()"
@@ -360,8 +360,8 @@ end
 
 function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
     local parser = loader("nupp.compiler.syntax.parser")
-    local checker = loader("helpers.fragment")
-    local root = loader("helpers.paths").tests .. "/.."
+    local checker = loader("tests.helpers.fragment")
+    local root = loader("tests.helpers.paths").tests .. "/.."
     local accepted: any = {
         "local kind, size, modified, readonly, err = os.stat(\"a\")\n"
         .. "if kind ~= nil then\n"
@@ -384,7 +384,7 @@ function M.filesystemFunctionsTypeAsTheirTuplesAndIterators(): nil
         test.eq(#parsed.errors, 0, source)
         local env = environment()
         local diagnostics = checker.check(parsed, "filesystem-surface.nupp", env)
-        test.eq(#diagnostics, 0, (diagnostics[1] and diagnostics[1].msg or "") .. "\n" .. source)
+        test.eq(#diagnostics, 0, (diagnostics[1] and diagnostics[1].message or "") .. "\n" .. source)
     end
     for _, source in ipairs(
         {

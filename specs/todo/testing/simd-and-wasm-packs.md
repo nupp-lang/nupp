@@ -116,7 +116,7 @@ graph TD
     - Depends on spec: `vectorization`
     - `vector-x86-64` and `simd-native-route` are ticked in `specs/todo/compiler/vectorization.md` (or its copy under `specs/done/`) on `core-dev`, and a person confirms on the phase PR that the SIMD packs may start, as the hold on #746 asked.
   - [ ] `simd-pack-manifest` Lay out the SIMD pack manifest and suite registration
-    - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.lua` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
+    - `tests/integration/simd/` holds one manifest file per pack, and `tests/groups.nupp` and `.github/ci-coverage.json` select every `simd*test` suite there, so each pack below adds only its own files under that directory.
   - [ ] `simd-packs-on-core` Run the SIMD obligation packs on the core (**PARALLEL**)
     - [ ] `simd-pack-species` Run the species inventory pack
       - Every public element and species runs one small kernel with native-entry evidence.

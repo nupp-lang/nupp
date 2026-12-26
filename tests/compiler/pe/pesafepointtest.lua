@@ -7,8 +7,8 @@
 -- for each instruction it is entered at, or in the interpreter where the
 -- instruction has no handler graph.
 local test = require("assert")
-local paths = require("helpers.paths")
-local scratch = require("helpers.scratchdir")
+local paths = require("tests.helpers.paths")
+local scratch = require("tests.helpers.scratchdir")
 local M = {}
 
 -- Loaded at the first case, not with the suite: the harness requires compiler

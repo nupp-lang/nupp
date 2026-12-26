@@ -6,7 +6,7 @@ local program: any = loader("nupp.compiler.vm.programgraph")
 local route: any = loader("nupp.compiler.pe.route")
 local graph: any = loader("nupp.compiler.vm.graph")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
-local recordfactory: any = loader("helpers.recordfactory")
+local recordfactory: any = loader("tests.helpers.recordfactory")
 local M = {}
 local sequence = 0
 local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
@@ -28,14 +28,14 @@ local function checked(source: any)
     local name = "alternative_result_fixture" .. sequence
     local path = "=" .. name .. ".nupp"
     local parsed = parser.parse(source or SOURCE, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
         strict = false,
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local p = recordfactory.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
 

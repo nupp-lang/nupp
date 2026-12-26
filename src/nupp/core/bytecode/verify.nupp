@@ -36,6 +36,7 @@ It checks:
 - operand kinds against the frame layout table, and the windows' kinds;
 - that every jump lands on an instruction of the function;
 - that the last instruction does not run off the end of the function;
+- that `JT.V` and `JF.V` jump forward, and that `KV` names nil, false or true;
 - that each constant index names an entry of the pool, of the kind its
   opcode's `pool` declares;
 - that every instruction whose opcode allocates, suspends or calls has a
@@ -431,6 +432,9 @@ local function typedCall(fn: Function, item: Decoded, windows: Windows, image: I
         end
     end
 end
+
+-- How many plain values `KV` names: nil, false and true.
+const PLAIN_VALUES: integer = 3
 
 -- The roles of the opcodes that call.
 const CALLS: {[string]: boolean} = {call = true, callimport = true, callf = true, callc = true}
@@ -921,6 +925,11 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
         allocation(fn, item)
     elseif opcode.name == "MOV.V" then
         copy(fn, item)
+    elseif opcode.name == "KV" then
+        local choice = operand(item, 2)
+        if choice < 0 or choice >= PLAIN_VALUES then
+            refuse(fn, item.at, ("KV names plain value %d of %d"):format(choice, PLAIN_VALUES))
+        end
     elseif opcode.name == "RET.V" then
         giveBack(fn, item)
     elseif opcode.name:sub(1, 8) == "SPANSET." and opcode.name:sub(9, 10) == "V." then
@@ -966,6 +975,11 @@ export function verify(codes: words.Table, fn: Function, image: Image?): nil
     for _, jump in ipairs(pass.jumps) do
         if pass.starts[jump.target] == nil then
             refuse(fn, jump.source.at, ("the jump lands on word %d, where no instruction starts"):format(jump.target))
+        end
+        -- A jump back is where a budget is charged, which these do not do.
+        local name = jump.source.opcode.name
+        if (name == "JT.V" or name == "JF.V") and jump.target <= jump.source.at then
+            refuse(fn, jump.source.at, name .. " jumps back")
         end
     end
 

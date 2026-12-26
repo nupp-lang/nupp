@@ -3,13 +3,13 @@ local testAssert = require("assert")
 -- Statement annotations are an extensible, checked language surface. The
 -- parser accepts their general shape; the registry decides what exists.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local annotations: any = loader("nupp.compiler.annotations")
 local fmt: any = loader("nupp.tools.fmt")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any, registry: any): ...any
@@ -473,7 +473,7 @@ function M.deprecatedUsesReportAcrossApiKinds(): nil
     testAssert.eq(codes, "NUPP2513 NUPP2513 NUPP2513 NUPP2513")
     testAssert.eq(diagnostics[1].help, "use Box instead")
     testAssert.eq(diagnostics[3].help, "use current instead")
-    assert(diagnostics[2].msg:find("old field", 1, true), diagnostics[2].msg)
+    assert(diagnostics[2].message:find("old field", 1, true), diagnostics[2].message)
 end
 
 function M.deprecatedLintCanBeAllowed(): nil
@@ -1068,7 +1068,7 @@ function M.contextualFunctionTypesStillValidateExpressionAnnotations(): nil
     }) do
         local codes, _, diagnostics = checked(source)
         testAssert.eq(codes, "NUPP2112", source)
-        testAssert.eq(diagnostics[1].col, assert(source:find("@unsafe", 1, true)) + 1)
+        testAssert.eq(diagnostics[1].span.offset, assert(source:find("@unsafe", 1, true)) + 1)
     end
 end
 

@@ -18,6 +18,7 @@ const root = require("nupp.tools.vm.root")
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
+@requires-dynamically nupp.compiler.vm.unit
 @requires-dynamically nupp.core.stencils
 @requires-dynamically nupp.core.stitch
 @requires-dynamically nupp.core.stitch.perf

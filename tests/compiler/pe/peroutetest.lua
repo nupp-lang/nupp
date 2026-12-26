@@ -2,6 +2,7 @@
 -- partial evaluator builds every function and module initializer, each graph
 -- passes the gates before it is answered, and an owner the evaluator does not
 -- build is a compile error that names it, says why and says where.
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -9,7 +10,7 @@ local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local corepiece = require("nupp.compiler.vm.corepiece")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local route = require("nupp.compiler.pe.route")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local M = {}
@@ -116,7 +117,7 @@ adder(1)
 
 local function checked()
     local parsed = parser.parse(SOURCE, PATH)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, PATH, env, {
         moduleName = NAME,
@@ -124,7 +125,7 @@ local function checked()
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
     end
 
     return {name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}
@@ -362,7 +363,7 @@ export const total = lib.one() + other.one()
 local function checkedSource(source, name, env)
     local path = "=" .. name .. ".nupp"
     local parsed = parser.parse(source, path)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     env = env or environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics, moduleType = checker.check(parsed, path, env, {
         moduleName = name,
@@ -370,7 +371,7 @@ local function checkedSource(source, name, env)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
     end
 
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics, type = moduleType}

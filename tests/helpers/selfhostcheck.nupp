@@ -8,10 +8,10 @@ module tests.helpers.selfhostcheck
 local loader: any = require
 local testAssert: any = loader("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local fragment: any = loader("helpers.fragment")
-local program: any = loader("program")
+local fragment: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 --- The shared environment.
 export const env: any = envMod.new(HERE .. "/..")
@@ -19,7 +19,7 @@ export const env: any = envMod.new(HERE .. "/..")
 --- `src` parsed, failing on any syntax error.
 export function parse(src: any): any
     local result: any = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     return result
 end
 

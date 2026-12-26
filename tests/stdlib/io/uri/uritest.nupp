@@ -60,7 +60,7 @@ function M.afterAll(): nil
         installedBootstrap = false
     end
     if root then
-        loader("helpers.scratchdir").remove(root)
+        loader("tests.helpers.scratchdir").remove(root)
     end
 end
 

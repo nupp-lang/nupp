@@ -2,12 +2,13 @@
 A function of the running program as the stitcher takes it (nupp.core.stitch):
 its 16-byte instructions, where the runtime has them. Typed instructions
 interleave with today's there, so one that is not typed is where stitched code
-leaves for the interpreter. Forward jumps are the exception: today's `Jmp` is
-stitched as `JMP`, and one that tests what a typed comparison left is stitched
-as the comparison that jumps. A jump back stays the interpreter's, since that
-is where it stops a cancelled program and runs finalizers. A typed call also
-leaves: the runtime makes it (nupp.runtime.core.stitching), since that is
-where the function it calls is stitched.
+leaves for the interpreter. Those that mean the same as a typed one are the
+exception (`TODAYS`), and so are forward jumps, `Jmp` as `JMP`; one that tests what
+a typed comparison left is stitched as the comparison that jumps. A jump back
+stays the interpreter's, since that is where it stops a cancelled program and
+runs finalizers. A typed call also leaves: the runtime makes it
+(nupp.runtime.core.stitching), since that is where the function it calls is
+stitched.
 ]]
 module nupp.core.stitch.program
 
@@ -37,6 +38,23 @@ const LANDED: integer = corelibrary.id("LANDED") as integer
 const JMP: integer = bytecode.describe("Jmp").id as integer
 const JMP_IF: integer = bytecode.describe("JmpIf").id as integer
 const JMP_IF_NOT: integer = bytecode.describe("JmpIfNot").id as integer
+
+-- Today's instructions with a typed one of the same operands and meaning. `Nil` reads
+-- as `KV`'s nil, since the bytes it does not use are zero.
+const TODAYS: {[integer]: string} = {}
+for name, typedName in pairs({
+    Move = "MOV.V",
+    Nil = "KV",
+    Not = "NOT.V",
+    GetCell = "GETCELL.V",
+    SetCell = "SETCELL.V",
+    GetUpval = "GETUPVAL.V",
+    GetIdx = "GETIDX.V",
+    SetIdx = "SETIDX.V",
+    Eq = "EQ.V"
+}) do
+    TODAYS[bytecode.describe(name).id as integer] = typedName
+end
 
 -- For each comparison and the jump that tests it, the opcode that does both,
 -- and whether it takes the operands the other way round: `not (a < b)` is
@@ -173,6 +191,10 @@ export function read(
         local onward = index + 1 + signed(low)
         if number == JMP and onward > index then
             opcode = byName.JMP
+        elseif TODAYS[number] ~= nil then
+            opcode = byName[TODAYS[number] as string]
+        elseif (number == JMP_IF or number == JMP_IF_NOT) and onward > index then
+            opcode = byName[number == JMP_IF and "JT.V" or "JF.V"]
         elseif opcode == byName.CALLT then
             opcode = nil
         elseif opcode == byName.ENTER and signed(low) ~= 0 then
@@ -203,14 +225,12 @@ export function read(
         elseif target ~= nil then
             joins[target as integer] = true
         end
-        if (number == JMP_IF or number == JMP_IF_NOT) and onward > index then
-            tests[index] = {slot = field(low, high, 1), taken = number == JMP_IF}
-            instructions[index].target = onward
+        if opcode == byName["JT.V"] or opcode == byName["JF.V"] then
+            tests[index] = {slot = operands.a as integer, taken = opcode == byName["JT.V"]}
         end
     end
     for index, test in pairs(tests) do
         local fused = comparison(instructions, index, test, joins)
-        instructions[index].target = nil
         if fused ~= nil then
             instructions[index] = fused as Instruction
         end

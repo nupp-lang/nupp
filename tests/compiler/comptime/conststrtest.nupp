@@ -4,15 +4,15 @@ local testAssert = require("assert")
 -- block declares to the compiler as well as the runtime, and the constant
 -- type strings that follow are read rather than ignored.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env)) do
         out[j] = d.code

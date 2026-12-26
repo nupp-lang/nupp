@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Share the compiler and the three chunks used for test discovery. The
+# Share the compiler and the two chunks used for test discovery. The
 # workers still discover their own tests, check each chunk against its
 # source and execute the selected suites with --fresh.
 set -euo pipefail
@@ -27,20 +27,7 @@ fi
 
 cd .nupp
 dir=core-cli/chunks/$generation
-for file in "$dir/nupp.lua.chunk" "$dir/tests_groups.lua.chunk"; do
+for file in "$dir/nupp.lua.chunk" "$dir/tests_groups.nupp.chunk"; do
     [[ -f $file && -s $file && ! -L $file ]] || exit 0
 done
-# The runner is loaded as text. Its name includes the source digest.
-# Omit the optimization if another text chunk has the same source length.
-size=$(wc -c < ../tests/run.lua | tr -d '[:space:]')
-runner=
-for file in "$dir"/text-*.chunk; do
-    [[ -f $file && ! -L $file && ${file##*/} =~ ^text-([0-9a-f]{16})\.chunk$ ]] || continue
-    read -r header < "$file" || continue
-    [[ $header == "nupp-core-chunk ${BASH_REMATCH[1]} $size" ]] || continue
-    [[ -z $runner ]] || exit 0
-    runner=$file
-done
-if [[ -n $runner ]]; then
-    tar -rf "$archive" "$dir/nupp.lua.chunk" "$dir/tests_groups.lua.chunk" "$runner"
-fi
+tar -rf "$archive" "$dir/nupp.lua.chunk" "$dir/tests_groups.nupp.chunk"

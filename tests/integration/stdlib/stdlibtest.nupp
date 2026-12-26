@@ -5,12 +5,12 @@ local loader: any = require
 local byteapi: any = loader("bytes")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local native: any = loader("nupp.compiler.native")
 local buildNative: any = loader("nupp.tools.build.native")
-local program: any = loader("program")
-local HERE: any = loader("helpers.paths").tests
+local program: any = loader("tests.program")
+local HERE: any = loader("tests.helpers.paths").tests
 local stdlibcheck = require("tests.helpers.stdlibcheck")
 local sharedEnv = stdlibcheck.env
 local diagsOf = stdlibcheck.diagsOf
@@ -214,7 +214,7 @@ function M.arenaLowersThroughTheStorageContract(): nil
     testAssert.eq(
         #diags,
         0,
-        "an arena checks through the storage contract" .. (diags[1] and (": " .. diags[1].msg) or "")
+        "an arena checks through the storage contract" .. (diags[1] and (": " .. diags[1].message) or "")
     )
 end
 
@@ -387,7 +387,7 @@ return useFile
         local parsed = parser.parse(source, "file-view-effects.nupp")
         testAssert.eq(#parsed.errors, 0)
         for _, diagnostic in ipairs(check.check(parsed, "file-view-effects.nupp", env) or {}) do
-            testAssert.ne(diagnostic.severity, "error", diagnostic.msg)
+            testAssert.ne(diagnostic.severity, "error", diagnostic.message)
         end
         assert(parsed.effects["runtime.file_views"], "checking a parameter-only " .. method .. " records its feature")
         assert(native.expand(parsed.effects)["stdlib.io"], "the view carries its byte-stream runtime")

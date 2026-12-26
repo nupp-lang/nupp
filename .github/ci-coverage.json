@@ -6,7 +6,7 @@
     "YAML, and nothing compared two steps that named overlapping suites. A suite",
     "listed twice for one platform is duplicate execution; a guarantee listed",
     "nowhere is a guarantee no job is holding. `validate-ci-coverage.lua` checks",
-    "this file against the workflow and against tests/groups.lua on every run,",
+    "this file against the workflow and against tests/groups.nupp on every run,",
     "before anything expensive is provisioned, so it cannot go quietly stale.",
     "",
     "`suites` and `groups` name what a step runs. `guarantees` name what it is",

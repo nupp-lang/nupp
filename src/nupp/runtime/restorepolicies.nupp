@@ -1,0 +1,226 @@
+--[[
+The restore policies a program has loaded, by the type each covers.
+
+A program never registers a policy. The checker resolves each one by its type
+(nupp.compiler.check.snapshotpolicy) and writes the calls here: `bind` around
+the declaration, with the type it covers, and `loaded` around a save whose
+value can reach a type some other module's policy covers, so that module has
+loaded before the walk begins. The snapshot codec then finds the policy of a
+record by its declaration.
+]] @!internal
+module nupp.runtime.restorepolicies
+
+local reflection = require("nupp.runtime.provider.corereflection")
+local metatable = require("nupp.internal.metatable")
+
+--- What `prepare` is told: `nupp.snapshot.RestoreContext`.
+export type Context = {
+    mode: "resume" | "fork",
+    path: string
+}
+
+--- How a capture saves one resource type and a restore rebuilds it.
+---
+--- `capture` returns the descriptor, ordinary data a capture saves like any
+--- other value. `prepare` rebuilds the resource from it without publishing
+--- anything a running program could observe. `discard` releases a prepared
+--- resource whose restore was abandoned. A resource a descriptor reaches is
+--- prepared first and discarded last.
+---
+--- @field capture returns the descriptor saved for a value
+--- @field prepare rebuilds a value from its descriptor
+--- @field discard releases a prepared value whose restore was abandoned
+export type RestorePolicy<T, D> = {
+    capture: function(value: T): D,
+    prepare: function(descriptor: D, context: Context): T,
+    discard: (function(value: T): nil)?
+}
+
+--- A loaded policy, as the codec uses it.
+---
+--- @field name what a save calls it: its module and the type it covers, which
+--- no absolute path or build detail enters
+--- @field key the covered type's declaration, as its snapshot shape names it
+export type Bound = {
+    name: string,
+    key: string,
+    capture: function(any): any,
+    prepare: function(any, any): any,
+    discard: (function(any): nil)?
+}
+
+local type Registry = {
+    byKey: {[string]: Bound},
+    byName: {[string]: Bound}
+}
+
+const SEPARATOR = ":"
+
+-- One per program, beside its snapshot shapes.
+local function registry(): Registry
+    local space: any = reflection.policySpace()
+    if space.byKey == nil then
+        space.byKey, space.byName = {}, {}
+    end
+
+    return space as Registry
+end
+
+--- Notes that `policy`, declared by `moduleName`, covers type `typeName` of
+--- declaration `key`, and answers it. The checker writes the call.
+export function bind<T, D>(
+    policy: RestorePolicy<T, D>,
+    key: string,
+    moduleName: string,
+    typeName: string
+): RestorePolicy<T, D>
+    local declared: any = policy
+    local bound: Bound = {
+        name = moduleName .. SEPARATOR .. typeName,
+        key = key,
+        capture = declared.capture,
+        prepare = declared.prepare,
+        discard = declared.discard
+    }
+    local known = registry()
+    known.byKey[key] = bound
+    known.byName[bound.name] = bound
+
+    return policy
+end
+
+--- Declares the restore policy of a standard type, as `nupp.snapshot.policy`
+--- does for a program's own, without the snapshot codec that module needs.
+export function policy<T, D>(declared: RestorePolicy<T, D>): RestorePolicy<T, D>
+    return declared
+end
+
+-- The record each handle stands for.
+local represented = metatable.weak("k") as {[any]: any}
+
+--- Says that `handle`, a value of no declared type, stands for `record`, so a
+--- capture that meets the handle uses the record's policy, whose `prepare`
+--- makes another handle.
+export function represent(handle: any, record: any): nil
+    represented[handle] = record
+end
+
+--- The record `value` stands for, or `value` itself.
+export function subject(value: any): any
+    local record = represented[value]
+
+    return record == nil and value or record
+end
+
+--- How a program chose to restore the contents of one value.
+export type Strategy = "recompute" | "lose"
+
+--- A choice, as the value's holder keeps it and a save carries it.
+---
+--- @field order counts choices, so recipes run in the order they were chosen
+--- @field value what the program chose it for, which the recipe is given
+export type Choice = {
+    order: integer,
+    strategy: Strategy,
+    value: any,
+    recipe: any
+}
+
+--- A covered record whose contents a program may choose how to restore. The
+--- choice is the runtime's: the record's policy reads `strategy` and saves none
+--- of the rest.
+export interface Holder
+    choice: Choice?
+end
+
+-- How to find the holder in a value of each type that has one, by the type's
+-- metatable, and the metatables of the holders.
+local holders: {[any]: function(any): Holder} = {}
+local holding: {[any]: boolean} = {}
+
+local lastChoice: integer = 0
+
+--- Says that `find` answers the holder of the contents of a value of record
+--- type `owner`, and that holders are of record type `holder`.
+export function holdsContents(owner: any, holder: any, find: function(any): Holder): nil
+    holders[owner] = find
+    holding[holder] = true
+end
+
+--- Chooses how the contents of `value` are restored: `strategy`, or as its
+--- type's policy does by default when that is nil.
+--- @raises string when the contents of its type are not a program's to choose
+export function choose(value: any, strategy: Strategy?, recipe: any): nil
+    local owner = metatable.get(value)
+    local find = owner ~= nil and holders[owner] or nil
+    if find == nil then
+        error("snapshot: only a value with contents of its own, such as a GPU buffer, takes a restore strategy", 3)
+    end
+    local holder = find(value)
+    if strategy == nil then
+        holder.choice = nil
+        return
+    end
+    lastChoice += 1
+    holder.choice = {order = lastChoice, strategy = strategy, value = value, recipe = recipe}
+end
+
+--- The choice made for covered record `held`, if any.
+export function choiceOf(held: any): Choice?
+    return holding[metatable.get(held)] and (held as Holder).choice or nil
+end
+
+--- Gives restored `holder` the choice saved with it, before any later one.
+export function keepChoice(holder: any, choice: Choice): nil
+    lastChoice = math.max(lastChoice, choice.order) as integer
+    local held = holder as Holder
+    held.choice = choice
+end
+
+-- Socket endpoints the capture under way saved through their policies.
+local endpoints: integer = 0
+
+--- Counts a socket endpoint a capture saves, so that the capture can refuse
+--- those no covered value holds.
+export function noteEndpoint(): nil
+    endpoints = endpoints + 1
+end
+
+--- How many endpoints have been counted since the last call.
+export function takeEndpoints(): integer
+    local count = endpoints
+    endpoints = 0
+
+    return count
+end
+
+--- Answers `saved`, once the modules evaluated before it have loaded. The
+--- checker writes the call, with each policy module as an argument in front.
+export function loaded(_modules: any, saved: string): string
+    return saved
+end
+
+--- The policy covering the type of declaration `key`, when it has loaded.
+export function covering(key: string): Bound?
+    return registry().byKey[key]
+end
+
+--- The policy a save calls `name`, loading the module that declares it.
+--- @raises string when this program has no such policy
+export function named(name: string): Bound
+    local known = registry().byName[name]
+    if known ~= nil then
+        return known
+    end
+    local moduleName = name:match("^([%w_%.]+)" .. SEPARATOR .. "[%w_%.]+$")
+    if moduleName ~= nil then
+        local load: any = require
+        local _ = pcall(load, moduleName)
+        known = registry().byName[name]
+    end
+    if known == nil then
+        error("snapshot: this program has no restore policy " .. name, 0)
+    end
+
+    return known as Bound
+end

@@ -13,7 +13,7 @@ if not ROOT then
 end
 
 -- Started as processes: `nupp test` runs the runner and its workers.
-local NUPP: any = loader("helpers.nuppcommand").command
+local NUPP: any = loader("tests.helpers.nuppcommand").command
 
 local function read(path: any): any
     local f = assert(io.open(path, "rb"))
@@ -114,7 +114,7 @@ local function coverageReportRunsAndWritesBrowsableArtifacts(): any
     assert(index:find("data-key=missedFunctions", 1, true), "missed functions are sortable")
     assert(index:find("data-key=missedArms", 1, true), "missed arms are sortable")
     test.matches(read(out .. "/lcov.info"), "SF:src/nupp/compiler/")
-    loader("helpers.scratchdir").remove(out)
+    loader("tests.helpers.scratchdir").remove(out)
 end
 
 -- Building and reporting over an instrumented compiler is coverage work, not a
@@ -259,7 +259,7 @@ local function checked(path: any, name: any, source: any): any
     end
     local collected = {}
     local result = loader("nupp.tools.cli.compile").check(path, env, {moduleName = name}, collected, source)
-    assert(result, "the fixture checks: " .. tostring(collected[1] and (collected[1].msg or collected[1].message)))
+    assert(result, "the fixture checks: " .. tostring(collected[1] and (collected[1].message or collected[1].message)))
     if isolated then
         test.eq(result.moduleName, name, "isolated checker module identity")
         test.eq(result.declaredModuleName, name, "the source header matches before facts are produced")
@@ -277,7 +277,7 @@ local function lowered(path: any, name: any, covered: any, source: any): (any, a
     local version = 8
     local ok, bytes = pcall(function()
         local catalog = loader(
-            "helpers.recordfactory"
+            "tests.helpers.recordfactory"
         ).describe({{name = name, path = path, parsed = result, diagnostics = {}}}, name)
         local graphs = loader(
             "nupp.compiler.vm.programgraph"
@@ -525,7 +525,7 @@ function M.aCoverageBuildPackagesAnInstrumentedProgram(): nil
         })
         local seen = {}
         for _, diagnostic in ipairs(diagnostics) do
-            seen[#seen + 1] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.msg)
+            seen[#seen + 1] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.message)
         end
         test.eq(status, 0, "the build succeeds: " .. table.concat(seen, "; "))
         local bundle: any = nil

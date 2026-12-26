@@ -8,12 +8,12 @@ local testAssert = require("assert")
 -- definition: interning collapses two same-signature exports into one type, and the
 -- module shape alone has already lost which of them yields.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local T: any = loader("nupp.compiler.types")
 local relations: any = loader("nupp.compiler.types.relations")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 -- One environment for the whole suite.
 --
@@ -32,7 +32,7 @@ local function moduleTypeOf(src: any, name: any): (any, any, any)
     local diags, moduleType, exports = check.check(result, (name or "test") .. ".nupp", env)
     for _, diag in ipairs(diags) do
         if diag.severity ~= "warning" and diag.severity ~= "note" then
-            error(("unexpected %s: %s"):format(diag.code, diag.msg), 2)
+            error(("unexpected %s: %s"):format(diag.code, diag.message), 2)
         end
     end
 
@@ -523,7 +523,7 @@ local function withProject(depSource: any, run: any): any
     write(mainPath, table.concat({"local dep = require(\"dep\")", "local f = dep.waiter", "return f",}, "\n"))
     local inc = incremental.new(dir)
     local ok, err = pcall(run, inc, depPath, mainPath, write)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(err, 0)
     end
@@ -600,7 +600,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
             0,
             "the original nominal method is non-suspending: " .. tostring(
                 before.diags[1] and before.diags[1].code
-            ) .. " " .. tostring(before.diags[1] and before.diags[1].msg)
+            ) .. " " .. tostring(before.diags[1] and before.diags[1].message)
         )
         local cold = inc.q.stats.checkModule
         inc.changeDocument(depPath, (QUIET_METHOD:gsub("local n = 1", "coroutine.yield()")))
@@ -618,7 +618,7 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
         end
         assert(found, "the rechecked consumer observes the yielding method")
     end)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(err, 0)
     end

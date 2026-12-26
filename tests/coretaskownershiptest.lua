@@ -1,5 +1,5 @@
 local test = require("assert")
-local providerstate = require("helpers.providerstate")
+local providerstate = require("tests.helpers.providerstate")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
@@ -109,7 +109,7 @@ print(body())
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {moduleName = name, strict = false})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local okay, problem = pcall(
         program.describe,

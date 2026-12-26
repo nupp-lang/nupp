@@ -1,9 +1,9 @@
 -- Draft only: actual zero-head results stay values until indexing dispatches.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
+local check = require("tests.helpers.fragment")
 local envMod = require("nupp.compiler.project.env")
-local program = require("program")
+local program = require("tests.program")
 local fs = require("nupp.compiler.fs")
 
 local HERE = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")))
@@ -12,9 +12,9 @@ local env = envMod.new(fs.absolute(HERE .. "/.."))
 local function checked(moduleName, source)
     local path = fs.absolute(HERE .. "/" .. moduleName .. ".nupp")
     local result = parser.parse(source, path)
-    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax errors")
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax errors")
     local diagnostics = check.check(result, path, env, {moduleName = moduleName, strict = false})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "diagnostics")
 
     return result, path
 end

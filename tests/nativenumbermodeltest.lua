@@ -1,9 +1,9 @@
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local program = require("program")
+local program = require("tests.program")
 local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
 local M = {}
 local env
@@ -13,7 +13,7 @@ local function checked(source)
     local parsed = parser.parse(source, "number-model.nupp")
     assert(#parsed.errors == 0, "numeric fixture syntax")
     for _, diagnostic in ipairs(checker.check(parsed, "number-model.nupp", env)) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return parsed
@@ -173,7 +173,7 @@ return whole, above, absolute, real, remainder, root,
         local rejected = false
         for _, diagnostic in ipairs(checker.check(result, "numeric-library-contract.nupp", env)) do
             if diagnostic.severity == "error" then
-                assert(diagnostic.code == code, diagnostic.code .. ": " .. diagnostic.msg)
+                assert(diagnostic.code == code, diagnostic.code .. ": " .. diagnostic.message)
                 rejected = true
             end
         end

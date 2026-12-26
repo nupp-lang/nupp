@@ -1,12 +1,12 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local process: any = loader("nupp.compiler.process")
 local fs: any = fixture.fs
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local hostSystem: any = loader("tests.helpers.projectfixture").hostSystem
 
 local M = {}
 
@@ -96,7 +96,7 @@ end
                 diagnostics = diagnostics
             }),
             0,
-            diagnostics[1] and diagnostics[1].msg
+            diagnostics[1] and diagnostics[1].message
         )
         local artifact = assert(produced.artifact, "missing packaged executable")
         local status, output = process.capture({fs.join(app, artifact)}, {cwd = root})
@@ -342,7 +342,7 @@ build = {kind = "binary", stub = "nupp", entries = {"main"}, outDir = "out"}}]],
     assert(status ~= 0, "executable code cannot retain an unresolved library")
     local messages = {}
     for _, diagnostic in ipairs(diagnostics) do
-        messages[#messages + 1] = diagnostic.msg or diagnostic.message or ""
+        messages[#messages + 1] = diagnostic.message or diagnostic.message or ""
     end
     assert(table.concat(messages, "\n"):find("NUPP2912", 1, true), table.concat(messages, "\n"))
 end

@@ -1,15 +1,16 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 -- A record's inline method, run rather than read.
 --
 -- A leading `self` makes an inline function an instance method. Without it the
 -- function is static and is called on the declaration table with dot syntax.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function runs(src: any, label: any): any
@@ -18,7 +19,7 @@ local function runs(src: any, label: any): any
     local diags = check.check(result, "test.nupp", env)
     for _, diag in ipairs(diags or {}) do
         if diag.severity == "error" then
-            error(("%s: %s: %s\n%s"):format(label, diag.code, diag.msg, src), 2)
+            error(("%s: %s: %s\n%s"):format(label, diag.code, diag.message, src), 2)
         end
     end
     local chunk, err = program.load(result, "test")
@@ -39,7 +40,7 @@ local function diagnostics(src: any): ...any
     local out = {}
     for _, diag in ipairs(check.check(result, "test.nupp", env)) do
         if diag.severity == "error" then
-            out[#out + 1] = diag.code .. ":" .. diag.line
+            out[#out + 1] = diag.code .. ":" .. places.line(diag, src)
         end
     end
 

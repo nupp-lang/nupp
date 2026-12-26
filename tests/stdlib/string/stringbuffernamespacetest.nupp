@@ -3,9 +3,9 @@
 local test = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local fragment: any = loader("helpers.fragment")
-local program: any = loader("program")
-local env: any = loader("nupp.compiler.project.env").new(loader("helpers.paths").tests .. "/..")
+local fragment: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
+local env: any = loader("nupp.compiler.project.env").new(loader("tests.helpers.paths").tests .. "/..")
 local M = {}
 
 -- Whether checking `tree` reports an error.
@@ -31,7 +31,7 @@ function M.theCanonicalBufferWorksWithoutARequire(): nil
 b:put("a", 12)
 return b:tostring()]], "test.nupp")
     for _, diagnostic in ipairs(fragment.check(tree, "test.nupp", env)) do
-        test(diagnostic.severity ~= "error", tostring(diagnostic.msg))
+        test(diagnostic.severity ~= "error", tostring(diagnostic.message))
     end
     test.eq(program.run(tree, "buffer_namespace_test", "test.nupp"), "a12")
 end

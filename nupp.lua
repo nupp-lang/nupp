@@ -167,9 +167,6 @@ local RESOURCES = {
     {source = "vm/prelude/libraries.nupp", output = "nupp/compiler/prelude/libraries.nupp"},
     {source = "vm/prelude/namespaces.nupp", output = "nupp/compiler/prelude/namespaces.nupp"},
     {source = "src/nupp/runtime/vm/atomic.nupp", output = "nupp/compiler/nupp/runtime/vm/atomic.nupp"},
-    {source = "tests/run.lua", output = "nupp/compiler/nupp/test/runner.lua"},
-    {source = "tests/cache.lua", output = "nupp/compiler/nupp/test/cache.lua"},
-    {source = "tests/deal.lua", output = "nupp/compiler/nupp/test/deal.lua"},
     -- The tools' own files, carried beside the compiler's so that
     -- `nupp.compiler.bundled` is the one place anything carried is read from.
     {source = "src/nupp/tools/doc/theme.css", output = "nupp/compiler/doc/theme.css"},
@@ -407,6 +404,13 @@ local RESOURCES = {
     {source = "src/nupp/util/internal/pool.nupp", output = "nupp/compiler/nupp/util/internal/pool.nupp"},
     {source = "src/events.nupp", output = "nupp/compiler/events.nupp"},
     {source = "src/utf8.nupp", output = "nupp/compiler/utf8.nupp"},
+    {source = "src/compiler/init.nupp", output = "nupp/compiler/compiler/init.nupp"},
+    {source = "src/compiler/internal/units.nupp", output = "nupp/compiler/compiler/internal/units.nupp"},
+    {source = "src/nupp/compiler/diagnostic.nupp", output = "nupp/compiler/nupp/compiler/diagnostic.nupp"},
+    {source = "src/nupp/compiler/diagnosticpolicy.nupp", output = "nupp/compiler/nupp/compiler/diagnosticpolicy.nupp"},
+    {source = "src/nupp/compiler/diagnosticreport.nupp", output = "nupp/compiler/nupp/compiler/diagnosticreport.nupp"},
+    {source = "src/nupp/compiler/diagnostics.nupp", output = "nupp/compiler/nupp/compiler/diagnostics.nupp"},
+    {source = "src/nupp/compiler/diagnosticsource.nupp", output = "nupp/compiler/nupp/compiler/diagnosticsource.nupp"},
     {source = "src/regex/init.nupp", output = "nupp/compiler/regex/init.nupp"},
     {source = "src/regex/internal/backtrack.nupp", output = "nupp/compiler/regex/internal/backtrack.nupp"},
     {source = "src/regex/internal/classes.nupp", output = "nupp/compiler/regex/internal/classes.nupp"},
@@ -706,8 +710,6 @@ end
 -- no exclusions, so the trees beside the core are named one by one;
 -- bootstraptest holds the list to src.
 local TEST_RUNNER_SOURCES = {
-    "tests/tools/test/runner/main.nupp",
-    "tests/tools/test/runner/job.nupp",
     "src/*.nupp",
     "src/nupp/*.nupp",
     "src/nupp/runtime/*.nupp",
@@ -717,6 +719,7 @@ local TEST_RUNNER_SOURCES = {
 }
 for _, tree in ipairs({
     "src/bytes",
+    "src/compiler",
     "src/coroutine",
     "src/debug",
     "src/io",
@@ -758,7 +761,7 @@ for _, tree in ipairs({
 end
 
 return {
-    include = {"src", "tests/tools/test/runner", "evals/lib"},
+    include = {"src", "evals/lib"},
 
     build = {
         outDir = "build",
@@ -766,9 +769,9 @@ return {
         targets = {
             testRunner = {
                 kind = "binary",
-                description = "Build the worker-hosted test runner",
+                description = "Build the test runner",
                 outDir = "build/test-runner",
-                entries = {"main"},
+                entries = {"nupp.tools.test.main"},
                 -- Lua suites load project modules by name after discovery, so no
                 -- static entry graph can enumerate what a selected run will need.
                 -- Carry the source set the suites test; coverage then instruments the
@@ -809,6 +812,7 @@ return {
                     "src/utf8.nupp",
                     "src/assert.nupp",
                     "src/warn.nupp",
+                    "src/compiler",
                     "src/simd.nupp",
                     "src/events.nupp"
                 },

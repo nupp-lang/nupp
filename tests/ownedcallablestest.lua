@@ -1,4 +1,4 @@
-local providerstate = require("helpers.providerstate")
+local providerstate = require("tests.helpers.providerstate")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
@@ -50,14 +50,14 @@ local env
 local function checked(source, path, name)
     env = env or environment.new(ROOT .. "/tests/core/units")
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
         strict = true,
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", tostring(diagnostic.code) .. ": " .. tostring(diagnostic.msg))
+        assert(diagnostic.severity ~= "error", tostring(diagnostic.code) .. ": " .. tostring(diagnostic.message))
     end
 
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
@@ -101,7 +101,7 @@ end
 local function catalog()
     local input = fixture()
     local inputs = require(
-        "helpers.recordfactory"
+        "tests.helpers.recordfactory"
     ).inputs({module(FACTORY), module("nupp.runtime.provider.corerecord"), input}, input.name)
 
     return compiler()("nupp.compiler.vm.programgraph").describe(inputs, input.name)

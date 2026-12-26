@@ -5,6 +5,7 @@ local {type Layout as TensorLayout} = require("nupp.gpu.layout")
 local api = require("nupp.gpu.api")
 local {type Span} = require("bytes.span")
 local limits = require("nupp.gpu.limits")
+local restorepolicies = require("nupp.runtime.restorepolicies")
 
 --- What a binding reads from the kernel it was made from, including whether
 --- that kernel has since been closed.
@@ -35,6 +36,24 @@ export const PORTABLE_WORKGROUP_THREADS = limits.PORTABLE_WORKGROUP_THREADS
 --- @export
 export const PORTABLE_SCRATCH_BYTES = limits.PORTABLE_SCRATCH_BYTES
 
+--- One device allocation, which a root buffer and its views share. It is what a
+--- restore makes again; the buffers over it are ordinary records.
+--- @internal
+export record Allocation is restorepolicies.Holder
+    @readonly context: any
+
+    --- The provider's handle, meaningless once `released`.
+    @readonly handle: any
+
+    --- Its size in bytes.
+    @readonly bytes: integer
+
+    released: boolean
+
+    --- How the program chose to restore its contents (`nupp.snapshot.recompute`).
+    choice: restorepolicies.Choice?
+end
+
 --- A typed resident device range. A root buffer owns an allocation; a
 --- subview shares it with a checked element offset. Storage is not
 --- CPU-addressable, so upload and download explicitly cross that boundary.
@@ -43,11 +62,10 @@ export record Buffer<T> is api.Buffer<T>
     _elementType: Span<T>?
     @readonly _anchor: any
     @readonly _context: any
-    @readonly _handle: any
     @readonly _width: integer
     @readonly _offset: integer
     @readonly _capacity: integer
-    @readonly _state: {released: boolean}
+    @readonly _state: Allocation
     @readonly _root: boolean
     _shape: {integer}
     _strides: {integer}
@@ -98,6 +116,10 @@ export record Kernel is api.Kernel
     @readonly _readonlyBuffers: integer
     @readonly _writableBuffers: integer
     @readonly _threads: integer
+
+    --- What it was compiled from, so a restore can compile it again.
+    @readonly _artifacts: api.ArtifactSet
+
     _released: boolean
 
     --- Releases the compiled kernel through its context without suspending.
@@ -158,6 +180,10 @@ export record Phases is api.Phases
         exclusive tmp: api.Shared<uint32>
     ): nil
 end
+
+restorepolicies.holdsContents(Buffer, Allocation, function(value: any): restorepolicies.Holder
+    return value._state
+end)
 
 export function markClosed(state: any): nil
     state._closed = true

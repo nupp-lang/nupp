@@ -2,11 +2,11 @@ local loader: any = require
 local testAssert = require("assert")
 -- Semantic type reflection and the keyed field-codec materialization provider.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function compile(source: any, opts: any): (any, any)
@@ -36,7 +36,7 @@ local function run(source: any): (any, any)
     local parsed, diagnostics = compile(source)
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity ~= "warning" and diagnostic.severity ~= "note" then
-            error(("unexpected %s: %s\n---\n%s"):format(diagnostic.code, diagnostic.msg, source), 2)
+            error(("unexpected %s: %s\n---\n%s"):format(diagnostic.code, diagnostic.message, source), 2)
         end
     end
 

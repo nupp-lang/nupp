@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.derive")
+local fixture: any = loader("tests.helpers.derive")
 local testAssert: any = fixture.testAssert
 local compile: any = fixture.compile
 local errorsOf: any = fixture.errorsOf
@@ -34,7 +34,7 @@ end
         if not found then
             local shown = {}
             for _, diagnostic in ipairs(diagnostics) do
-                shown[#shown + 1] = diagnostic.code .. ": " .. diagnostic.msg
+                shown[#shown + 1] = diagnostic.code .. ": " .. diagnostic.message
             end
             error(("missing %s:\n%s"):format(fixture[1], table.concat(shown, "\n")))
         end

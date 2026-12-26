@@ -926,6 +926,17 @@ end
 
 -- --- the device --------------------------------------------------------------
 
+--- What a snapshot saves of one buffer.
+---
+--- @field contents all its bytes, or nil when the program does not want them
+--- @field download the bytes of a download the program has not read yet
+--- @field offset where that download starts in the buffer
+export type SavedBuffer = {
+    contents: string?,
+    download: string?,
+    offset: integer?
+}
+
 local function settle(context: any): nil
     local library = context.lib
     library.wgpuDevicePoll(context.device, 1, nil)
@@ -2111,6 +2122,70 @@ local function takeDownload(context: any, handle: any, offset: integer, size: in
     return download.bytes
 end
 
+-- What a snapshot saves of a buffer: all its bytes when `contents`, and a
+-- download the program queued and has not read. One still pending is settled
+-- here, as the program's next `synchronize` would.
+local function saveBuffer(context: any, handle: any, contents: boolean): SavedBuffer
+    local entry = lookup(context.resources, handle, "buffer")
+    if entry.download ~= nil and entry.download.pending then
+        synchronizeWork(context)
+    end
+    local saved: SavedBuffer = {
+        contents = nil,
+        download = entry.download and entry.download.bytes,
+        offset = entry.download and entry.download.offset
+    }
+    if contents then
+        local size = alignUp(entry.size, COPY_ALIGNMENT)
+        local staging = stagingBuffer(
+            context,
+            "Nupp GPU snapshot readback",
+            size,
+            wgpu.BUFFER_USAGE_MAP_READ | wgpu.BUFFER_USAGE_COPY_DST
+        )
+        submitCopy(context, "Nupp GPU snapshot", function(encoder: any): nil
+            context.lib.wgpuCommandEncoderCopyBufferToBuffer(encoder, entry.buffer, 0, staging, 0, size)
+        end)
+        local ok, bytes = pcall(mapDownload, context, staging, size)
+        context.lib.wgpuBufferRelease(staging)
+        if not ok then
+            error(bytes, 0)
+        end
+        saved.contents = (bytes as string):sub(1, entry.size)
+    end
+
+    return saved
+end
+
+-- A buffer of `size` bytes as `saved` describes it, all zeros when no contents
+-- were saved.
+local function restoreBuffer(context: any, size: integer, saved: SavedBuffer): integer
+    local contents = saved.contents
+    if contents ~= nil and #contents ~= size then
+        fail(("a saved GPU buffer of %d bytes has %d bytes of contents"):format(size, #contents))
+    end
+    local handle = createBuffer(context, size)
+    local entry = lookup(context.resources, handle, "buffer")
+    if contents ~= nil then
+        local copied = alignUp(size, COPY_ALIGNMENT)
+        local padded: any = memory.new("uint8_t[?]", copied)
+        memory.copy(padded, contents, size)
+        context.lib.wgpuQueueWriteBuffer(context.queue, entry.buffer, 0, memory.raw(padded), copied)
+        entry.version += 1
+    end
+    if saved.download ~= nil then
+        entry.download = {
+            pending = false,
+            offset = saved.offset,
+            bytes = saved.download,
+            version = entry.version,
+            layout = entry.metadata,
+        }
+    end
+
+    return handle
+end
+
 local function recordHostCopy(context: any, handle: any, offset: integer, size: integer, start: number?): boolean
     local entry = lookup(context.resources, handle, "buffer")
     local key = tonumber(handle) as integer
@@ -2264,6 +2339,16 @@ export function upload<T>(
     end
 
     return guard(finishUpload, context, handle, offset, length, entry, start)
+end
+
+--- What a snapshot saves of a buffer, with its bytes when `contents` is true.
+export function savebuffer(context: any, handle: any, contents: boolean): (any, string?)
+    return guard(saveBuffer, context, handle, contents)
+end
+
+--- Makes a buffer of `size` bytes from what `savebuffer` answered.
+export function restorebuffer(context: any, size: integer, saved: SavedBuffer): (any, string?)
+    return guard(restoreBuffer, context, size, saved)
 end
 
 --- Compiles canonical SPIR-V with its explicit binding shape.

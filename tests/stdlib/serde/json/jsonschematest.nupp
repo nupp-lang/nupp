@@ -7,9 +7,9 @@
 local loader: any = require
 local json: any = loader("testjson")
 
-local HERE: any = loader("helpers.paths").absoluteTests
-local NUPP: any = loader("helpers.nuppcommand").command
-local incli: any = loader("helpers.incli")
+local HERE: any = loader("tests.helpers.paths").absoluteTests
+local NUPP: any = loader("tests.helpers.nuppcommand").command
+local incli: any = loader("tests.helpers.incli")
 
 local M = {}
 
@@ -174,7 +174,7 @@ function M.checkOutputMatchesItsSchema(): nil
     local decoded = agrees(dir, "check bad.nupp")
     assert(#decoded.diagnostics == 1, "the diagnostic is reported")
     assert(decoded.diagnostics[1].docs, "and carries the reference anchor explain uses")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.buildOutputMatchesItsSchemaWhenItFailsAndWhenItDoesNot(): nil
@@ -200,7 +200,7 @@ function M.fmtOutputMatchesItsSchemaAndSeparatesFailureFromUnformatted(): nil
     local decoded = agrees(dir, "fmt ugly.nupp")
     assert(#decoded.unformatted == 1, "the unformatted file is listed")
     assert(#decoded.failed == 0, "and is not confused with a failure")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.lintsOutputMatchesItsSchema(): nil
@@ -219,14 +219,14 @@ end
 function M.astOutputMatchesItsSchema(): nil
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n", ["good.nupp"] = GOOD})
     agrees(dir, "ast good.nupp", true)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.cleanOutputMatchesItsSchema(): nil
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}, build = {outDir = \"out\"}}\n"})
     local decoded = agrees(dir, "clean --dry-run")
     assert(decoded.dryRun == true, "a dry run says so")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.docOutputMatchesItsSchema(): nil
@@ -239,7 +239,7 @@ function M.docOutputMatchesItsSchema(): nil
     local decoded = agrees(dir, "doc --kind markdown -o out/api.md")
     assert(decoded.kind == "markdown", "what was produced is reported")
     assert(#decoded.files > 0, "and every path it wrote")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.initListsAndScaffoldsAgainstOneSchema(): nil
@@ -253,7 +253,7 @@ function M.initListsAndScaffoldsAgainstOneSchema(): nil
     assert(names.app == "builtin" and names.lib == "builtin", "the listing names the built-ins")
     local planned = agrees(dir, "init --dry-run app greeter")
     assert(planned.dryRun and #planned.written > 0, "a dry run is the scaffold shape")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.lspOperationsMatchTheirOwnSchemas(): nil
@@ -275,7 +275,7 @@ function M.lspOperationsMatchTheirOwnSchemas(): nil
     agrees(dir, "lsp actions lib.nupp 4 16")
     local renamed = agrees(dir, "lsp rename lib.nupp 4 16 twice")
     assert(renamed.written == false, "rename previews by default")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.versionOutputMatchesItsSchema(): nil
@@ -501,7 +501,7 @@ function M.fileDiagnosticsAlwaysCarryAMessage(): nil
     assert(value.range == nil, "a diagnostic about a file rather than a place in it has no range")
     assert(value.code == "NUPP0001", "and carries the code for a file the run never got inside")
 
-    diagnostic.related = {{filename = "other.nupp", offset = 1, length = 0, msg = "declared here"}}
+    diagnostic.related = {{span = {file = "other.nupp", offset = 1, length = 0}, message = "declared here"}}
     value = report.diagnosticValues({diagnostic})[1]
     assert(value.related[1].message == "declared here", "compiler related messages retain their text")
 end

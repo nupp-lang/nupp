@@ -1,11 +1,11 @@
 local loader: any = require
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local checkedRun = 0
@@ -15,7 +15,7 @@ local function checked(source: any): (any, any)
     env.loaded = {}
     local filename = ("automatic-destruction-test-%d.nupp"):format(checkedRun)
     local result = parser.parse(source, filename)
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax")
+    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
     local diags = check.check(result, filename, env)
 
     return result, diags
@@ -33,7 +33,7 @@ end
 
 local function compile(source: any): any
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, err = program.load(result, "automatic_destruction_test")
     assert(chunk, err)
 

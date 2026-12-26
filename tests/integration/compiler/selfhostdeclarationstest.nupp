@@ -6,9 +6,9 @@
 local testAssert = require("assert")
 local loader: any = require
 local {parse, diagsOf} = require("tests.helpers.selfhostcheck")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 local M = {}
 
@@ -127,7 +127,7 @@ return step(7)
 ]]
     )
     local diags = check.check(result, "test.nupp", localEnv)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message)
     testAssert.eq(table.concat(attempted, ", "), "", "a lexical type never becomes a module dependency")
 end
 
@@ -151,7 +151,7 @@ function M.missingNestedTypesDoNotFallThroughToModules(): nil
         local diags = check.check(result, "test.nupp", localEnv)
         testAssert.eq(#diags, 1, case[2])
         testAssert.eq(diags[1].code, "NUPP2101", case[2])
-        assert(diags[1].msg:find("unknown nested type", 1, true), diags[1].msg)
+        assert(diags[1].message:find("unknown nested type", 1, true), diags[1].message)
     end
     testAssert.eq(table.concat(attempted, ", "), "", "a missing member does not change namespaces")
 end

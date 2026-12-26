@@ -4,9 +4,10 @@ local loader: any = require
 local test = require("assert")
 local fs: any = loader("nupp.compiler.fs")
 local editionmigrate: any = loader("nupp.tools.editionmigrate")
-local incli: any = loader("helpers.incli")
+local incli: any = loader("tests.helpers.incli")
 local manifest: any = loader("nupp.tools.build.manifest")
 local packagemanifest: any = loader("nupp.compiler.packagemanifest")
+local lineAndColumn: any = loader("nupp.compiler.diagnosticsource").lineAndColumn
 local projectenv: any = loader("nupp.compiler.project.env")
 local suite = {}
 
@@ -90,8 +91,9 @@ function suite.whatIsNotDataIsRefusedWhereItIsWritten(): nil
         local refusal = assert(refused)
         test.contains(refusal.message, row[4])
         local at = assert(refusal.at)
-        test.eq(at.line, row[2], row[1])
-        test.eq(at.col, row[3], row[1])
+        local line, column = lineAndColumn(row[1], at.offset)
+        test.eq(line, row[2], row[1])
+        test.eq(column, row[3], row[1])
     end
 end
 
@@ -116,8 +118,8 @@ function suite.aMistakenKeyIsReportedAtItsOwnPosition(): nil
         local found = manifest.diagnose(row[1], "package.nupp")
         test.eq(#found, 1)
         test.eq(found[1].code, "NUPP0002")
-        test.eq(found[1].line, row[2])
-        test.contains(found[1].msg, row[3])
+        test.eq((lineAndColumn(row[1], found[1].span.offset)), row[2])
+        test.contains(found[1].message, row[3])
     end
     test.eq(#manifest.diagnose("return Manifest(name = \"g\")", "package.nupp"), 0)
 end

@@ -2,7 +2,7 @@
 -- runtime kept apart from the program's own first line.
 local test = require("assert")
 local loader: any = require
-local fixture: any = loader("helpers.derive")
+local fixture: any = loader("tests.helpers.derive")
 local M = {}
 
 function M.recordsTheExactRuntimeFeatureManifest(): nil

@@ -1,0 +1,317 @@
+--[[
+The command line of the bundled test runner, and the failure report `--rerun`
+reads its selection from.
+]]
+module nupp.tools.test.options
+
+const json = require("nupp.tools.test.json")
+
+--- The version of the `--json` report, which `--rerun` reads back. A report of any
+--- other version is refused rather than migrated.
+export const REPORT_SCHEMA_VERSION = 1
+
+--- Names a result can carry that no suite may give a case. `<shard>` is a worker
+--- that died, `<unrun>` a piece nobody reported running, and `<load>` a suite
+--- that did not load.
+export const SYNTHETIC_CASES: {[string]: boolean} = {["<shard>"] = true, ["<unrun>"] = true, ["<load>"] = true}
+
+--- The execution lanes. `shared` suites share reusable workers and the modules
+--- they load, `shell` suites share reusable workers whose modules are put back
+--- between suites, and `isolated` suites each need a process of their own.
+export type Lane = "shared" | "shell" | "isolated"
+
+export type Options = {
+    json: boolean,
+
+    --- Where a worker writes its report, when a parent asked for one.
+    workerReport: string?,
+    verbose: boolean,
+    fresh: boolean,
+    audit: boolean,
+    scope: string?,
+    lane: Lane?,
+
+    --- What to print instead of running anything.
+    listing: ("suites" | "cases" | "groups" | "budgets")?,
+    jobs: integer?,
+    color: "always" | "never" | "auto",
+
+    --- How many rows the timing report shows. A run always measures; this only
+    --- decides how much of the measurement is printed.
+    timingRows: number,
+
+    --- Suites named on the command line or by what is to run again.
+    suites: {string},
+
+    --- Exact stable case ids. Case selection stays serial: a failure rerun is
+    --- deliberately narrow.
+    cases: {[string]: boolean},
+    caseCount: integer,
+
+    --- Suites a rerun executes whole. A lifecycle hook's failure is a suite
+    --- failure, not a selectable case, so a repaired hook still proves its cases.
+    wholeSuites: {[string]: boolean},
+    rerun: string?,
+
+    --- The pieces this process is to run, when a parent has split them up.
+    shard: {string},
+
+    --- Where the pieces this process takes from lie, when a parent handed out a
+    --- queue rather than a list.
+    queue: string?,
+    groups: {string},
+    excluded: {string},
+    excludedGroups: {string}
+}
+
+--- A command line the runner refuses. Raised as a table, so `parse`'s caller can
+--- tell it from a fault.
+export type Refusal = {usage: string}
+
+const SCOPES: {[string]: boolean} = {unit = true, component = true, integration = true, delivery = true, all = true}
+const LANES: {[string]: boolean} = {shared = true, shell = true, isolated = true}
+const LISTINGS: {
+    [string]: string
+} = {["--list-suites"] = "suites", ["--list-cases"] = "cases", ["--list-groups"] = "groups", ["--budgets"] = "budgets"}
+
+--- Refuses the command line for `problem`.
+export function refuse(problem: string): never
+    error({usage = problem} as any, 0)
+end
+
+local function appendNames(into: {string}, value: string): nil
+    for name in value:gmatch("[^,]+") do
+        into[#into + 1] = name
+    end
+end
+
+local function selectCase(options: Options, id: string): nil
+    if not options.cases[id] then
+        options.cases[id] = true
+        options.caseCount = options.caseCount + 1
+    end
+end
+
+local function defaults(): Options
+    return {
+        json = false,
+        verbose = false,
+        fresh = false,
+        audit = false,
+        color = "auto",
+        timingRows = 15,
+        suites = {},
+        cases = {},
+        caseCount = 0,
+        wholeSuites = {},
+        shard = {},
+        groups = {},
+        excluded = {},
+        excludedGroups = {},
+    }
+end
+
+-- The answer to the color choices of a command line, in the order they were given.
+local function readColor(choices: {string}): "always" | "never" | "auto"
+    for _, choice in ipairs(choices) do
+        if choice ~= "always" and choice ~= "never" and choice ~= "auto" then
+            refuse("--color must be always, never, or auto")
+        elseif choice ~= choices[1] then
+            refuse("color was both asked for and refused")
+        end
+    end
+
+    return (choices[1] or "auto") as any
+end
+
+local type Setter = function(options: Options, value: string, colors: {string}): nil
+
+-- The options written `--name=value`.
+const VALUES: {[string]: Setter} = {
+    ["worker-report"] = function(options: Options, value: string): nil
+        if options.workerReport ~= nil or value == "" then
+            refuse("--worker-report requires one nonempty path")
+        end
+        options.workerReport = value
+    end,
+    scope = function(options: Options, value: string): nil
+        if not SCOPES[value] then
+            refuse("--scope must be unit, component, integration, delivery, or all")
+        end
+        options.scope = value
+    end,
+    color = function(_: Options, value: string, colors: {string}): nil
+        colors[#colors + 1] = value
+    end,
+    timings = function(options: Options, value: string): nil
+        options.timingRows = tonumber(value:match("^%d+$") or "") or options.timingRows
+    end,
+    jobs = function(options: Options, value: string): nil
+        options.jobs = math.tointeger(tonumber(value:match("^%d+$") or ""))
+    end,
+    queue = function(options: Options, value: string): nil
+        options.queue = value
+    end,
+    shard = function(options: Options, value: string): nil
+        appendNames(options.shard, value)
+    end,
+    group = function(options: Options, value: string): nil
+        appendNames(options.groups, value)
+    end,
+    exclude = function(options: Options, value: string): nil
+        appendNames(options.excluded, value)
+    end,
+    ["exclude-group"] = function(options: Options, value: string): nil
+        appendNames(options.excludedGroups, value)
+    end,
+    lane = function(options: Options, value: string): nil
+        if not LANES[value] then
+            refuse("--lane must be shared, shell, or isolated")
+        end
+        options.lane = value as Lane
+    end,
+    case = function(options: Options, value: string): nil
+        if value == "" then
+            refuse("--case requires a stable case ID")
+        end
+        selectCase(options, value)
+    end,
+    rerun = function(options: Options, value: string): nil
+        if options.rerun ~= nil then
+            refuse("--rerun may be specified only once")
+        end
+        options.rerun = value
+    end,
+}
+
+-- The options written without a value.
+const FLAGS: {[string]: Setter} = {
+    ["--json"] = function(options: Options): nil
+        options.json = true
+    end,
+    ["--fresh"] = function(options: Options): nil
+        options.fresh = true
+    end,
+    ["--audit"] = function(options: Options): nil
+        options.audit = true
+        options.fresh = true
+    end,
+    ["--verbose"] = function(options: Options): nil
+        options.verbose = true
+    end,
+    ["--color"] = function(_: Options, _: string, colors: {string}): nil
+        colors[#colors + 1] = "always"
+    end,
+    ["--no-color"] = function(_: Options, _: string, colors: {string}): nil
+        colors[#colors + 1] = "never"
+    end,
+    -- On its own it means every suite and every test, which is what a person
+    -- asking where the time went wants.
+    ["--timings"] = function(options: Options): nil
+        options.timingRows = math.huge
+    end,
+}
+
+local function readArgument(options: Options, argument: string, colors: {string}): nil
+    local flag = FLAGS[argument]
+    if flag ~= nil then
+        flag(options, "", colors)
+        return
+    end
+    local listing = LISTINGS[argument]
+    if listing ~= nil then
+        options.listing = listing as any
+        return
+    end
+    local name, value = argument:match("^%-%-([%a%-]+)=(.*)$")
+    local setter = name ~= nil and VALUES[name] or nil
+    if setter ~= nil then
+        setter(options, value or "", colors)
+    elseif argument:sub(1, 1) ~= "-" then
+        options.suites[#options.suites + 1] = argument
+    else
+        refuse("unknown test option: " .. argument)
+    end
+end
+
+-- The failed tests of the report at `path`.
+local function failuresIn(path: string): {any}
+    local file, problem = io.open(path, "rb")
+    if file == nil then
+        refuse(("cannot read failure report %s: %s"):format(path, tostring(problem)))
+    end
+    local text = file:read("*a") or ""
+    file:close()
+    local decoded, report = pcall(json.decode, text)
+    if not decoded or type(report) ~= "table" or type(report.tests) ~= "table" then
+        refuse(("%s is not a test JSON report"):format(path))
+    end
+    if report.schemaVersion ~= REPORT_SCHEMA_VERSION then
+        local found = report.schemaVersion == nil and "has no schema version"
+            or ("is a test report of schema version %s"):format(tostring(report.schemaVersion))
+        refuse(("%s %s; this runner reads schema version %d"):format(path, found, REPORT_SCHEMA_VERSION))
+    end
+    local failures: {any} = {}
+    for _, record in ipairs(report.tests as {any}) do
+        if type(record) == "table" and record.status == "failed" then
+            if type(record.id) ~= "string" then
+                refuse(("failed test in %s has no stable ID"):format(path))
+            end
+            failures[#failures + 1] = record
+        end
+    end
+    if #failures == 0 then
+        refuse(("%s contains no failed tests"):format(path))
+    end
+
+    return failures
+end
+
+-- The records whose suite runs whole again.
+const WHOLE: {[string]: boolean} = {beforeAll = true, afterAll = true, ["<unrun>"] = true, ["<load>"] = true}
+
+local function selectFailures(options: Options, path: string): nil
+    local selected = 0
+    for _, record in ipairs(failuresIn(path)) do
+        if WHOLE[record.name] and type(record.suite) == "string" then
+            local suite = record.suite as string
+            options.wholeSuites[suite] = true
+            options.suites[#options.suites + 1] = suite
+            selected = selected + 1
+        elseif record.name ~= "<shard>" then
+            -- A dead worker is followed by one `<unrun>` record for every piece
+            -- it failed to report, and those name real suites.
+            selectCase(options, record.id as string)
+            selected = selected + 1
+        end
+    end
+    if selected == 0 then
+        refuse(("%s contains no rerunnable failed tests"):format(path))
+    end
+end
+
+--- Reads the runner's arguments. Raises a `Refusal` for a command line it does
+--- not take.
+export function parse(arguments: {string}): Options
+    local options = defaults()
+    local colors: {string} = {}
+    for _, argument in ipairs(arguments) do
+        readArgument(options, argument, colors)
+    end
+    if options.workerReport ~= nil and (not options.json or options.listing ~= nil) then
+        refuse("--worker-report requires a process JSON report")
+    end
+    options.color = readColor(colors)
+    if options.rerun ~= nil then
+        selectFailures(options, options.rerun as string)
+    end
+    for id in pairs(options.cases) do
+        local suite = id:match("^([^/]+)/.+$")
+        if suite == nil then
+            refuse(("invalid stable case ID %s (expected suite/case)"):format(id))
+        end
+        options.suites[#options.suites + 1] = suite
+    end
+
+    return options
+end

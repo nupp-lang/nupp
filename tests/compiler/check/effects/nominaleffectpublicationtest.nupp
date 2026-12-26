@@ -7,7 +7,7 @@ local generics: any = loader("nupp.compiler.types.generics")
 local stable: any = loader("nupp.compiler.stable")
 local fs: any = loader("nupp.compiler.fs")
 
-local ROOT = fs.absolute(loader("helpers.paths").tests .. "/..")
+local ROOT = fs.absolute(loader("tests.helpers.paths").tests .. "/..")
 local QUIET_POOL_METHODS = {"free", "live", "pages", "reset", "used"}
 local M = {}
 
@@ -97,7 +97,7 @@ end
     for _, diagnostic in ipairs(diagnostics) do
         assert(
             diagnostic.severity == "warning" or diagnostic.severity == "note",
-            diagnostic.code .. ": " .. diagnostic.msg
+            diagnostic.code .. ": " .. diagnostic.message
         )
     end
     local box = assert(exports.types.Box)

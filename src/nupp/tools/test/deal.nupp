@@ -1,0 +1,120 @@
+--[[
+Deals tests into bins by recorded time: the one implementation the runner's
+case slices, the guest shards and CI's suite legs share.
+
+Longest first into the emptiest bin, the usual makespan heuristic. Ties go to
+the lower bin, and items of equal cost go in name order, so every caller that
+deals the same items gets the same bins.
+]]
+module nupp.tools.test.deal
+
+--- Something to deal, and what it is expected to take.
+export type Item = {
+    name: string,
+    cost: number
+}
+
+-- What a name costs when no name of the deal has a recorded time.
+const UNMEASURED_MS = 1000
+
+--- A copy of `items` in the order the deal places them: costliest first, equal
+--- costs in name order.
+export function longestFirst(items: {Item}): {Item}
+    local order: {Item} = {}
+    for index, item in ipairs(items) do
+        order[index] = item
+    end
+    table.sort(order, function(a: Item, b: Item): boolean
+        if a.cost ~= b.cost then
+            return a.cost > b.cost
+        end
+
+        return a.name < b.name
+    end)
+
+    return order
+end
+
+--- Deals `items` into `count` bins. `loads`, when given, holds each bin's
+--- starting load, indexed 1 to `count`, and is updated in place.
+---
+--- @return each name's bin, from 1 to `count`
+--- @return the bins' loads
+--- @return the items, longest first
+export function deal(items: {Item}, count: integer, loads: {number}?): ({[string]: integer}, {number}, {Item})
+    local filled: {number} = loads or {}
+    for bin = 1, count do
+        filled[bin] = filled[bin] or 0
+    end
+    local order = longestFirst(items)
+    local where: {[string]: integer} = {}
+    for _, item in ipairs(order) do
+        local into: integer = 1
+        for bin = 2, count do
+            if filled[bin] < filled[into] then
+                into = bin
+            end
+        end
+        filled[into] = filled[into] + item.cost
+        where[item.name] = into
+    end
+
+    return where, filled, order
+end
+
+--- The names shard `shard` of `shards` holds, in input order, and a summary
+--- line for stderr. With "all" for `shard`, every name is answered behind its
+--- shard's number, so one local worker can run the entire deal.
+---
+--- Each of `lines` is `time NAME MS` or `name NAME`. A name with no recorded
+--- time costs the median recorded time, or a second when none is recorded.
+export function shard(lines: {string}, shard: integer | "all", shards: integer, unit: string): ({string}, string)
+    local known: {[string]: number} = {}
+    local names: {string} = {}
+    for _, raw in ipairs(lines) do
+        local line = raw:gsub("\r$", "")
+        local timed, ms = line:match("^time (%S+) (%S+)$")
+        local cost = tonumber(ms or "") or 0
+        if timed ~= nil and cost > 0 then
+            known[timed] = cost
+        else
+            local name = line:match("^name (%S+)$")
+            if name ~= nil then
+                names[#names + 1] = name
+            end
+        end
+    end
+    local measured: {number} = {}
+    for _, name in ipairs(names) do
+        local cost = known[name]
+        if cost ~= nil then
+            measured[#measured + 1] = cost
+        end
+    end
+    table.sort(measured)
+    local median = #measured > 0 and measured[(#measured + 1) // 2] or UNMEASURED_MS
+    local items: {Item} = {}
+    local sum = 0.0
+    for _, name in ipairs(names) do
+        local cost = known[name] or median
+        items[#items + 1] = {name = name, cost = cost}
+        sum = sum + cost
+    end
+    local where, loads = deal(items, shards)
+    local mine: {string} = {}
+    for _, name in ipairs(names) do
+        if shard == "all" then
+            mine[#mine + 1] = ("%d %s"):format(where[name] as integer, name)
+        elseif where[name] == shard then
+            mine[#mine + 1] = name
+        end
+    end
+    if shard == "all" then
+        return mine, ("dealt %d %ss into %d shards"):format(#names, unit, shards)
+    end
+    local summary = (
+        "shard %d of %d: about %.0f of %.0f %s-seconds (%d/%d %ss measured)"
+    ):format(shard as integer, shards, (loads[shard as integer] or 0) / 1000, sum / 1000, unit, #measured, #names, unit)
+
+    return mine, summary
+end

@@ -3,8 +3,8 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local refactor: any = loader("nupp.tools.moduleexports")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local test = require("assert")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local M = {}
 
 local function convert(source: any, recordNamespace: any): any
@@ -126,7 +126,7 @@ export = api
     for _, text in ipairs({source, converted}) do
         local parsed = parser.parse(text, "sample.nupp")
         local diagnostics = check.check(parsed, "sample.nupp")
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local module = program.run(parsed, "sample", "sample.nupp")
         test.eq(module.run(5), 5)
         test.eq(module.same(), true)
@@ -194,7 +194,7 @@ export = api
     for _, text in ipairs({source, converted}) do
         local parsed = parser.parse(text, "sample.nupp")
         local diagnostics = check.check(parsed, "sample.nupp")
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local module = program.run(parsed, "sample", "sample.nupp")
         local point = module.make()
         local direct = module.Point(7)
@@ -267,7 +267,7 @@ export = api
     for _, text in ipairs({source, convert(source)}) do
         local parsed = parser.parse(text, "sample.nupp")
         local diagnostics = check.check(parsed, "sample.nupp")
-        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local module = program.run(parsed, "sample", "sample.nupp")
         test.eq(module.make():twice(), 84)
         test.eq(module.even(10), true)

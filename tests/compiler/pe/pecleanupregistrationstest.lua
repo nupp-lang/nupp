@@ -9,6 +9,7 @@
 -- declared before it, a function stored in a table's and another record's
 -- method's; and, in a function, a local function's. The program runs on the
 -- core, where each drop adds its own function's weight to a total.
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -17,7 +18,7 @@ local program = require("nupp.compiler.vm.programgraph")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local artifact = require("nupp.compiler.vm.coreartifact")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
 local route = require("nupp.compiler.pe.route")
 local M = {}
@@ -100,7 +101,7 @@ export const result = scoped(1)
 
 local function checked()
     local parsed = parser.parse(SOURCE, PATH)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, PATH, env, {
         moduleName = NAME,
@@ -108,7 +109,7 @@ local function checked()
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
     end
 
     return {name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}

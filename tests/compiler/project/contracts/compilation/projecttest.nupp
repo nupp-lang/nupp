@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
 local compilerEnv: any = fixture.compilerEnv
@@ -9,7 +9,7 @@ local exists: any = fixture.exists
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local compiledRuntimeSources: any = loader("helpers.projectfixture").compiledRuntimeSources
+local compiledRuntimeSources: any = loader("tests.helpers.projectfixture").compiledRuntimeSources
 
 local M = {}
 
@@ -387,11 +387,11 @@ export = {commandType = entry.commandType, ready = true}
     local path = dir .. "/src/example/entry.nupp"
     local diagnostics = {}
     local checked = loader("nupp.tools.cli.compile").check(path, env, {moduleName = "example.entry"}, diagnostics)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     assert(checked ~= nil, "the recursive entry checks")
     assert(env.loaded["example.entry"] == env.loadedPaths[path], "the entry keeps one module record")
     assert(not env.loaded["example.entry"].inProgress, "the entry check completes")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.manifestValidatesPrebuiltArtifacts(): nil

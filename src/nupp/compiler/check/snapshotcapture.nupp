@@ -21,6 +21,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local members = require("nupp.compiler.types.members")
 local state = require("nupp.compiler.check.state")
 local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
+local repeated = require("nupp.compiler.check.repeated")
 
 --- The calls whose first argument is a capture's root.
 export const CAPTURES: {[string]: boolean} = {["nupp.snapshot.save"] = true, ["nupp.snapshot.durable"] = true,}
@@ -44,6 +45,7 @@ export const SAVES: {
 
 export type Ops = {
     captured: function(root: any),
+    loadPolicies: function(node: any, root: any): boolean,
     saved: function(),
     sweep: function(root: any)
 }
@@ -64,7 +66,47 @@ local type Refusal = {
 local function outsideHeap(t: T.Type): boolean
     local tag = t.tag
 
-    return tag == "userdata" or tag == "voidptr" or tag == "ptr"
+    return tag == "userdata" or tag == "voidptr" or tag == "ptr" or tag == "cstring"
+end
+
+--- The scalars a struct stores.
+const STORED: {
+    [string]: boolean
+} = {
+    boolean = true,
+    integer = true,
+    float32 = true,
+    float64 = true,
+    int8 = true,
+    int16 = true,
+    int32 = true,
+    int64 = true,
+    uint8 = true,
+    uint16 = true,
+    uint32 = true,
+    uint64 = true,
+}
+
+--- What a pointer field of a struct declares it points at, when that is something
+--- a capture copies: a number or a struct with fields. A save remaps the pointer,
+--- so only one with nothing to follow reaches outside the heap: `voidptr`, a C
+--- string, a function, or a struct whose fields are not known.
+local function pointee(t: T.Type, owner: T.Type?): T.Type?
+    if t.tag ~= "ptr" or owner == nil or owner.tag ~= "nominal" or (owner as T.Nominal).declKind ~= "struct" then
+        return nil
+    end
+    local elem: T.Type? = (t as T.Ptr).elem
+    while elem ~= nil and elem.tag == "const" do
+        elem = (elem as any).inner
+    end
+    if elem == nil or STORED[elem.tag] then
+        return elem
+    end
+    if elem.tag == "nominal" and (elem as T.Nominal).declKind == "struct" and #members.view(elem).ordered > 0 then
+        return elem
+    end
+
+    return nil
 end
 
 --- How the root of a capture is written, for the diagnostic.
@@ -99,8 +141,9 @@ export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
 
     --- The first uncovered type each declared type on the way reaches, in field
     --- order. A covered type, `any`, an interface and a function end the walk: the
-    --- first is its policy's business, the others are checked when saved.
-    local function refusals(rootType: T.Type): {Refusal}
+    --- first is its policy's business, the others are checked when saved. With
+    --- `covers`, it is told each policy met, and descriptors are walked too.
+    local function refusals(rootType: T.Type, covers: (function(snapshotpolicy.Policy): nil)?): {Refusal}
         local found: {Refusal} = {}
         local reported: {[T.Type]: boolean} = {}
         local seen: {[T.Type]: boolean} = {}
@@ -110,6 +153,11 @@ export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
                 return
             end
             t = T.unwrapOwnership(t)
+            local followed = pointee(t, owner)
+            if followed then
+                visit(followed, path .. "[*]", owner, ownerPath)
+                return
+            end
             if outsideHeap(t) then
                 local blamed = owner or t
                 if not reported[blamed] then
@@ -125,7 +173,15 @@ export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
             local tag = t.tag
             if tag == "nominal" then
                 local nominal = t as T.Nominal
-                if nominal.declKind == "interface" or policies.resolve(t) then
+                if nominal.declKind == "interface" then
+                    return
+                end
+                local policy = policies.resolve(t)
+                if policy then
+                    if covers then
+                        covers(policy)
+                        visit(policy.descriptor, path, owner, ownerPath)
+                    end
                     return
                 end
                 for _, entry in ipairs(members.view(t).ordered) do
@@ -160,6 +216,29 @@ export function install(c: state.Checker, policies: snapshotpolicy.Ops): Ops
         visit(rootType, "", nil, "")
 
         return found
+    end
+
+    --- Writes the capture `node` of `root` so that the modules whose policies it
+    --- can reach load first. Answers false when it reaches none outside this one.
+    function ops.loadPolicies(node: any, root: any): boolean
+        if node.snapshotLoads or not root then
+            return false
+        end
+        local modules: {string} = {}
+        local listed: {[string]: boolean} = {[c.result.moduleName or ""] = true}
+        refusals(repeated.peek(c, root), function(policy: snapshotpolicy.Policy): nil
+            if not listed[policy.moduleName] then
+                listed[policy.moduleName] = true
+                modules[#modules + 1] = policy.moduleName
+            end
+        end)
+        if #modules == 0 then
+            return false
+        end
+        table.sort(modules)
+        snapshotpolicy.loadFirst(c, node, modules)
+
+        return true
     end
 
     local function checkCapture(root: any)

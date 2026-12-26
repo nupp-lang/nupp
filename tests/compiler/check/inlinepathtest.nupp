@@ -5,12 +5,13 @@
 -- applies the fix the lint attached, and checks the result again: a fix that leaves
 -- the lint reporting, or that changes what the program means, is the failure.
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local fmt: any = loader("nupp.tools.fmt")
 local envMod: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 
 local CODE = "NUPP2520"
 local FILE = "format.nupp"
@@ -25,7 +26,7 @@ end
 
 local function diagnostics(source: any, env: any, filename: any): (any, any)
     local result = parser.parse(source, filename or FILE)
-    assert(#result.errors == 0, result.errors[1] and result.errors[1].msg)
+    assert(#result.errors == 0, result.errors[1] and result.errors[1].message)
     local reported = check.check(result, filename or FILE, env or environment())
     local found = {}
     for _, diagnostic in ipairs(reported) do
@@ -43,11 +44,11 @@ local function apply(source: any, edits: any): any
         sorted[index] = edit
     end
     table.sort(sorted, function(a, b)
-        return a.offset > b.offset
+        return a.span.offset > b.span.offset
     end)
     local out = source
     for _, edit in ipairs(sorted) do
-        out = out:sub(1, edit.offset - 1) .. edit.newText .. out:sub(edit.offset + edit.length)
+        out = out:sub(1, edit.span.offset - 1) .. edit.newText .. out:sub(edit.span.offset + edit.span.length)
     end
 
     return out
@@ -82,7 +83,7 @@ local function compile(source: any, environment: any): any
     local result = parser.parse(source, FILE)
     local errors = check.check(result, FILE, env)
     for _, err in ipairs(errors) do
-        assert(err.severity == "warning" or err.severity == "off", tostring(err.code) .. ": " .. tostring(err.msg))
+        assert(err.severity == "warning" or err.severity == "off", tostring(err.code) .. ": " .. tostring(err.message))
     end
 
     return result
@@ -144,8 +145,8 @@ function M.reportsEachPathWithAnImportFix(): nil
         local source = "return app.files.read(\"a\"), app.files.exists(\"b\")\n"
         local found = diagnostics(source, env)
         assert(#found == 2, #found)
-        assert(found[1].line == 1 and found[1].col == 8, found[1].line .. ":" .. found[1].col)
-        assert(found[1].msg == "app.files is written as a full module path; import it instead", found[1].msg)
+        assert(found[1].span.offset == 8, tostring(found[1].span.offset))
+        assert(found[1].message == "app.files is written as a full module path; import it instead", found[1].message)
         assert(found[1].help == "add `const files = require(\"app.files\")` and write `files`", found[1].help)
         local edits = found[1].fixes[1].edits
         assert(#edits == 3, "one insertion and a replacement per path, not the whole file: " .. #edits)
@@ -176,7 +177,7 @@ function M.honorsLevelAndSuppression(): nil
         assert(seen, "the style category moves it")
         local source = "@allow(\"inline-module-path\")\nlocal read = app.files.read\nreturn read(\"a\"), app.files.exists(\"b\")\n"
         local found = diagnostics(source, env)
-        assert(#found == 1 and found[1].line == 3, "only the unsuppressed path reports")
+        assert(#found == 1 and places.line(found[1], source) == 3, "only the unsuppressed path reports")
         local output = organized(source, env)
         assert(output:find("local read = app.files.read", 1, true), output)
         assert(output:find("files.exists(\"b\")", 1, true), output)
@@ -277,7 +278,7 @@ function M.theFixWritesFormattedSource(): nil
             local output = organized(source, env)
             assert(output ~= source, source)
             local formatted, errors = fmt.format(output, FILE)
-            assert(#errors == 0, errors[1] and errors[1].msg)
+            assert(#errors == 0, errors[1] and errors[1].message)
             assert(formatted == output, "the fix left work for the formatter:\n" .. output .. "\n--\n" .. formatted)
         end
     end)
@@ -302,7 +303,7 @@ function M.formattingLeavesInlinePathsAlone(): nil
     withUserModules(function(env)
         local source = "local value: app.files.Reader = nil as any\nreturn app.files.read(\"a\"), value\n"
         local output, errors = fmt.format(source, FILE)
-        assert(#errors == 0, errors[1] and errors[1].msg)
+        assert(#errors == 0, errors[1] and errors[1].message)
         assert(output == source, output)
         assert(#diagnostics(source, env) == 2)
     end)

@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.bundlefixture")
+local fixture: any = loader("tests.helpers.bundlefixture")
 local fs: any = loader("nupp.compiler.fs")
 local NUPP: any = fixture.NUPP
 local tempProject: any = fixture.tempProject
@@ -23,9 +23,9 @@ local TINY_ROCKSPEC: any = fixture.TINY_ROCKSPEC
 local STD_MANIFEST: any = fixture.STD_MANIFEST
 local diagnosed: any = fixture.diagnosed
 
-local test: any = loader("helpers.bundlefixture").test
-local EXECUTABLE: any = loader("helpers.bundlefixture").EXECUTABLE
-local BUILT: any = loader("helpers.bundlefixture").BUILT
+local test: any = loader("tests.helpers.bundlefixture").test
+local EXECUTABLE: any = loader("tests.helpers.bundlefixture").EXECUTABLE
+local BUILT: any = loader("tests.helpers.bundlefixture").BUILT
 
 local M = {}
 
@@ -124,7 +124,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone(): nil
     -- reproduces once a week. The output directory goes first, so nothing is
     -- reused: the ordering has to be decided by the bundler rather than by
     -- whatever order the last build left behind.
-    loader("helpers.scratchdir").remove(dir .. "/build")
+    loader("tests.helpers.scratchdir").remove(dir .. "/build")
     local rebuilt, rebuiltOk = run(dir, "'" .. NUPP .. "' build")
     assert(rebuiltOk, "the discarded output directory builds again" .. where .. ": " .. rebuilt)
     assert(first == programBytes(dir), "two cold builds produce the same program" .. where)
@@ -157,7 +157,7 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone(): nil
     local loose = assert(io.open(dir .. "/extra/loose.txt", "wb"))
     loose:write("not reachable\n")
     loose:close()
-    loader("helpers.scratchdir").remove(dir .. "/build")
+    loader("tests.helpers.scratchdir").remove(dir .. "/build")
     local reported, reportedOk = run(dir, "'" .. NUPP .. "' build")
     assert(reportedOk, "the build still succeeds with an unreachable resource" .. where .. ": " .. reported)
     assert(
@@ -173,14 +173,14 @@ function M.oneBundleTreeCarriesRunsRebuildsAndTravelsAlone(): nil
 
     -- Nothing beside it. A program that still needed its build tree would be one
     -- file in name only, and the failure would be somebody else's, later.
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     local alone, aloneOk = run(elsewhere, relocated)
     assert(aloneOk, "the copy runs with its whole project deleted (copied to " .. elsewhere .. "): " .. alone)
     assert(
         alone:find("hello, world", 1, true) and alone:find("carried along", 1, true),
         "modules and resources both survived the move (copied to " .. elsewhere .. "): " .. alone
     )
-    loader("helpers.scratchdir").remove(elsewhere)
+    loader("tests.helpers.scratchdir").remove(elsewhere)
 end
 
 function M.aCoroutineOnlyTaskBundleDoesNotAcquireWorkersOrTime(): nil
@@ -251,7 +251,7 @@ print(value)
     assert(ok, "the coroutine-only task program builds: " .. out)
     local ran, ranOk = run(dir, EXECUTABLE)
     assert(ranOk and ran == "42\n6618150\n", "the standalone task program runs: " .. ran)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 local SNAPSHOT_PATH = "src/nupp/internal/snapshotapp.nupp"
@@ -328,7 +328,7 @@ function M.packagedSnapshotsRestoreClosureIdentityInAnotherProcess(): nil
     assert(savedOk and saved == "saved closure\n", "the first process saved a closure: " .. saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored closure\n", "the next process restored it: " .. restored)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 local DURABLE_SNAPSHOT_PROGRAM = [[
@@ -407,7 +407,7 @@ function M.packagedDurableSnapshotHooksRunOnAnIsolatedCopy(): nil
     assert(builtOk, "the durable snapshot binary builds: " .. built)
     local saved, savedOk = run(dir, EXECUTABLE)
     assert(savedOk and saved == "isolated durable save\n", saved)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.packagedCheckpointResumesACoroutineInAnotherProcess(): nil
@@ -523,14 +523,14 @@ end
     assert(savedOk and saved == "saved continuation\n", saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored continuation\n", restored)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.runDurableSnapshotHooksReplayLoadedCodeInTheScratchInstance(): nil
     local dir = snapshotProject(DURABLE_SNAPSHOT_PROGRAM)
     local saved, ok = run(dir, "'" .. NUPP .. "' run " .. SNAPSHOT_PATH)
     assert(ok and saved == "isolated durable save\n", saved)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aFileCheckpointReopensWithoutTruncatingAndRefusesChangedContents(): nil
@@ -604,7 +604,7 @@ end
     changed:close()
     local refused, refusedOk = run(dir, EXECUTABLE)
     assert(refusedOk and refused == "refused changed file\n", refused)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreReplacesAndForksAProgressingGame(): nil
@@ -691,7 +691,7 @@ print("supervised core checkpoint")
     assert(builtOk, "the supervised core binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "supervised core checkpoint\n", output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreReopensAFileWhenReplacingItsGame(): nil
@@ -782,7 +782,7 @@ print("supervised file checkpoint")
     assert(builtOk, "the supervised file binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "supervised file checkpoint\n", output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.packagedCheckpointDistinguishesSameNamedRecords(): nil
@@ -851,7 +851,7 @@ end
     assert(savedOk and saved == "saved two record declarations\n", saved)
     local restored, restoredOk = run(dir, EXECUTABLE)
     assert(restoredOk and restored == "restored two record declarations\n", restored)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreRestoresABufferedLuaFile(): nil
@@ -934,7 +934,7 @@ print("supervised buffered file checkpoint")
     assert(builtOk, "the supervised buffered file binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "supervised buffered file checkpoint\n", output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreRestoresTheClockAndPendingTimer(): nil
@@ -1013,7 +1013,7 @@ print("supervised clock checkpoint")
     assert(builtOk, "the supervised clock binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "supervised clock checkpoint\n", output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.supervisedCoreRefusesAnOpenSocket(): nil
@@ -1079,7 +1079,7 @@ print("live socket refused")
     assert(builtOk, "the supervised socket binary builds: " .. built)
     local output, ran = run(dir, EXECUTABLE)
     assert(ran and output == "live socket refused\n", output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode(): nil
@@ -1095,7 +1095,7 @@ function M.runSnapshotsRestoreLoadedClosuresOnlyWithTheSameCode(): nil
     source:close()
     local changed, changedOk = run(dir, command)
     assert(not changedOk and changed:find("snapshot: function/compiler digest changed", 1, true), changed)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aBundleCarriesTheRockModulesItWasToldTo(): nil
@@ -1118,7 +1118,7 @@ function M.aBundleCarriesTheRockModulesItWasToldTo(): nil
     local ran, ranOk = run(dir, "LUA_PATH= LUA_CPATH= " .. EXECUTABLE)
     assert(ranOk, "the program runs with nothing on its path: " .. ran)
     assert(ran:find("answer 42", 1, true), "the rock's module came with it: " .. ran)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.theStandardLibrarySurfaceIsTypedAndOwnedOutsideThisTree(): nil
@@ -1213,7 +1213,7 @@ return true
         acquiredOk and acquired == "hello\n\n",
         "the standard-library private cleanup links and runs" .. where .. ": " .. acquired
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aBinaryNamesTheNuppRuntimeAsItsStub(): nil
@@ -1231,8 +1231,46 @@ return {
         ["src/main.nupp"] = "return 42\n",
     })
     local out, ok = run(dir, "'" .. NUPP .. "' build")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(not ok and out:find("stub must be \"nupp\"", 1, true), "a foreign stub is refused: " .. out)
+end
+
+-- Edition 2 counts positions from 0, so a program linked by edition 1's rules
+-- reads the wrong elements without a word.
+function M.aBuiltProgramKeepsItsProjectsEdition(): nil
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {
+   edition = 2,
+   include = {"src"},
+   build = {default = "app", targets = {app = {
+      kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
+   }}},
+}
+]],
+        ["src/picks.nupp"] = [[
+module picks
+
+export function second(xs: {i64}): i64
+    return xs[1]
+end
+]],
+        [
+            "src/main.nupp"
+        ] = [[
+local picks = require("picks")
+
+local xs: {i64} = {10, 20, 30}
+print(xs[0], picks.second(xs))
+]],
+    })
+    local out, built = run(dir, "'" .. NUPP .. "' build")
+    assert(built, "an edition 2 program builds: " .. out)
+    local answer = run(dir, EXECUTABLE)
+    loader("tests.helpers.scratchdir").remove(dir)
+    assert(answer == "10\t20\n", "the program indexes from 0, as `nupp run` does: " .. answer)
 end
 
 return M

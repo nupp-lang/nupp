@@ -1,12 +1,13 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local fmt: any = loader("nupp.tools.fmt")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local currentDir = assert((assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/")))
 local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. HERE .. "/..")
 
@@ -15,7 +16,7 @@ local ROOT = HERE:sub(1, 1) == "/" and (HERE .. "/..") or (currentDir .. "/" .. 
 local function nuppExecute(command: any): any
     local dir, argv, out, err = command:match("^cd '([^']+)' && '[^']+/bin/nupp' (.-) > '?([^' ]+)'? 2> '([^']+)'$")
     assert(dir, "not a nupp command line: " .. command)
-    local incli = loader("helpers.incli")
+    local incli = loader("tests.helpers.incli")
     local status, stdout, stderr = incli.run(incli.words(argv), {cwd = dir, descriptors = true})
     if out ~= "/dev/null" then
         local file = assert(io.open(out, "wb"))
@@ -58,7 +59,7 @@ local function withProject(files: any, callback: any): any
         writeFile(dir .. "/" .. path, text)
     end
     local ok, result = pcall(callback, dir)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(result, 0)
     end
@@ -79,7 +80,7 @@ local function withWorkerProject(files: any, callback: any): ...any
         os.remove(workerRoot)
         assert(loader("nupp.compiler.fs").mkdir(workerRoot))
     else
-        loader("helpers.scratchdir").remove(workerRoot .. "/src")
+        loader("tests.helpers.scratchdir").remove(workerRoot .. "/src")
     end
     for path, text in pairs(files) do
         writeFile(workerRoot .. "/" .. path, text)
@@ -119,7 +120,7 @@ local function withModules(dir: any, names: any, callback: any): any
         local path = dir .. "/src/" .. name .. ".nupp"
         local parsed = parser.parse(readFile(path), path)
         local diags = check.check(parsed, path, projectEnv(dir))
-        assert(#diags == 0, diags[1] and diags[1].msg)
+        assert(#diags == 0, diags[1] and diags[1].message)
         package.loaded[name] = program.run(parsed, name, path)
     end
     local ok, result = pcall(callback)
@@ -196,7 +197,7 @@ end
             local length = assert(item.byname.length)
             testAssert.eq(length.noYield, true, "the defining module declares a suspension guarantee")
             for _, diagnostic in ipairs(checkFile(env, dir .. "/src/provider.nupp")) do
-                assert(diagnostic.severity ~= "error", diagnostic.msg)
+                assert(diagnostic.severity ~= "error", diagnostic.message)
             end
             testAssert.eq(item.byname.length, length, "checking the implementation preserves the defining module")
             local found = false
@@ -218,8 +219,8 @@ function M.rejectsADeclarationWithNoVisibility(): nil
             local diags = checkFile(projectEnv(dir), dir .. "/src/model.nupp")
             testAssert.eq(diags[1] and diags[1].code, "NUPP2119", "a declaration naming no visibility is refused")
             assert(
-                diags[1].msg:find("model.Loose", 1, true),
-                "the message names the table it would attach to: " .. diags[1].msg
+                diags[1].message:find("model.Loose", 1, true),
+                "the message names the table it would attach to: " .. diags[1].message
             )
         end
     )
@@ -386,8 +387,8 @@ function M.refusesAModuleUsedWithoutRequiringIt(): nil
                 "a build refuses it rather than deferring the failure to run time"
             )
             assert(
-                diags[1].msg:find("require(\"mathutil\")", 1, true),
-                "the message names the require to write: " .. diags[1].msg
+                diags[1].message:find("require(\"mathutil\")", 1, true),
+                "the message names the require to write: " .. diags[1].message
             )
         end
     )
@@ -505,7 +506,7 @@ record Item end
         function(dir)
             local diags = checkFile(projectEnv(dir), dir .. "/src/use.nupp")
             testAssert.eq(diags[1] and diags[1].code, "NUPP2111", "ambiguous annotation name diagnostic")
-            assert(diags[1].msg:find("ambiguous project annotation", 1, true), diags[1].msg)
+            assert(diags[1].message:find("ambiguous project annotation", 1, true), diags[1].message)
         end
     )
 end
@@ -794,7 +795,11 @@ return res
                     found = d
                 end
             end
-            testAssert.eq(found and found.line, 3, "an unresolvable cleanup is still caught where it is written")
+            testAssert.eq(
+                found and places.line(found),
+                3,
+                "an unresolvable cleanup is still caught where it is written"
+            )
         end
     )
 end
@@ -836,7 +841,7 @@ end
                 #diags,
                 1,
                 "the alias still resolves once an exported signature names it: " .. (
-                    diags[1] and diags[1].msg or "nothing reported"
+                    diags[1] and diags[1].message or "nothing reported"
                 )
             )
             testAssert.eq(diags[1] and diags[1].code, "NUPP2001", "the wrong initializer is what is reported")
@@ -883,9 +888,9 @@ local invalid: schema.Field = nil as any
             local parsed = parser.parse(readFile(path), path)
             testAssert.eq(#parsed.errors, 0, "the consumer parses")
             local diags = check.check(parsed, path, projectEnv(dir))
-            testAssert.eq(#diags, 1, diags[1] and diags[1].msg or "missing runtime-use diagnostic")
+            testAssert.eq(#diags, 1, diags[1] and diags[1].message or "missing runtime-use diagnostic")
             testAssert.eq(diags[1].code, "NUPP2421")
-            assert(diags[1].msg:find("schema.Field", 1, true), diags[1].msg)
+            assert(diags[1].message:find("schema.Field", 1, true), diags[1].message)
         end
     )
 end
@@ -933,7 +938,7 @@ end
             local parsed = parser.parse(readFile(path), path)
             testAssert.eq(#parsed.errors, 0, "the caller parses")
             local diags = check.check(parsed, path, env)
-            testAssert.eq(#diags, 0, "a well-formed task submission checks: " .. (diags[1] and diags[1].msg or ""))
+            testAssert.eq(#diags, 0, "a well-formed task submission checks: " .. (diags[1] and diags[1].message or ""))
         end
     )
 end
@@ -1015,7 +1020,7 @@ end
             testAssert.eq(
                 #diags,
                 0,
-                "a task retains every result type and position: " .. (diags[1] and diags[1].msg or "")
+                "a task retains every result type and position: " .. (diags[1] and diags[1].message or "")
             )
         end
     )
@@ -1104,7 +1109,7 @@ end
         function(dir, env)
             local path = dir .. "/src/main.nupp"
             local diags = check.check(parser.parse(readFile(path), path), path, env)
-            testAssert.eq(#diags, 0, "a copyable signature checks: " .. (diags[1] and diags[1].msg or ""))
+            testAssert.eq(#diags, 0, "a copyable signature checks: " .. (diags[1] and diags[1].message or ""))
         end
     )
 end
@@ -1146,16 +1151,22 @@ end
             testAssert.eq(
                 #diags,
                 3,
-                "each submission is refused once: " .. (diags[1] and diags[1].msg or "nothing reported")
+                "each submission is refused once: " .. (diags[1] and diags[1].message or "nothing reported")
             )
             -- The path names the field rather than the argument, since a signature can
             -- bury what cannot cross several levels down.
             assert(
-                diags[1].msg:find("argument 1.hook is a function", 1, true),
-                "the nested field is named: " .. diags[1].msg
+                diags[1].message:find("argument 1.hook is a function", 1, true),
+                "the nested field is named: " .. diags[1].message
             )
-            assert(diags[2].msg:find("argument 1 is a thread", 1, true), "the thread is named: " .. diags[2].msg)
-            assert(diags[3].msg:find("result 1 is a function", 1, true), "the result is named: " .. diags[3].msg)
+            assert(
+                diags[2].message:find("argument 1 is a thread", 1, true),
+                "the thread is named: " .. diags[2].message
+            )
+            assert(
+                diags[3].message:find("result 1 is a function", 1, true),
+                "the result is named: " .. diags[3].message
+            )
         end
     )
 end
@@ -1183,7 +1194,7 @@ end
             testAssert.eq(
                 #diags,
                 0,
-                "a task scope is discharged on structured exit: " .. (diags[1] and diags[1].msg or "")
+                "a task scope is discharged on structured exit: " .. (diags[1] and diags[1].message or "")
             )
         end
     )
@@ -1271,7 +1282,7 @@ end
                     #diags,
                     0,
                     consumer .. "'s terminal resolves, qualifies, and is the declaring module's: " .. (
-                        diags[1] and diags[1].msg or ""
+                        diags[1] and diags[1].message or ""
                     )
                 )
             end
@@ -1322,7 +1333,7 @@ return 0
             local parsed = parser.parse(readFile(path), path)
             testAssert.eq(#parsed.errors, 0, "the consumer parses")
             local diags = check.check(parsed, path, env)
-            testAssert.eq(#diags, 0, "the consumer checks: " .. (diags[1] and diags[1].msg or ""))
+            testAssert.eq(#diags, 0, "the consumer checks: " .. (diags[1] and diags[1].message or ""))
 
             local answer = withModules(dir, {"model"}, function()
                 return program.run(parsed, "use", path)
@@ -1385,7 +1396,7 @@ return person:hello()
             local parsed = parser.parse(readFile(path), path)
             testAssert.eq(#parsed.errors, 0, "the implementor parses")
             local diags = check.check(parsed, path, env)
-            testAssert.eq(#diags, 0, "the implementor checks: " .. (diags[1] and diags[1].msg or ""))
+            testAssert.eq(#diags, 0, "the implementor checks: " .. (diags[1] and diags[1].message or ""))
 
             local greeting = withModules(dir, {"greet"}, function()
                 return program.run(parsed, "use", path)
@@ -1431,7 +1442,7 @@ return person:hello()
             local path = dir .. "/src/use.nupp"
             local parsed = parser.parse(readFile(path), path)
             local diags = check.check(parsed, path, env)
-            testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "")
+            testAssert.eq(#diags, 0, diags[1] and diags[1].message or "")
             -- The default body lives in the declaring module, which the
             -- consumer reached only through a type-only import and aliases.
             assert(program.names(program.image(parsed, "use", path), "greet"), "the consumer loads greet")

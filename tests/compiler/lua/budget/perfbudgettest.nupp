@@ -33,12 +33,12 @@ local legacy: any = require("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
 local test = require("assert")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
     HERE = assert((assert(loader("io.internal.path").cwd()):tostring():gsub("\\", "/"))) .. "/" .. HERE
 end
 local ROOT = HERE .. "/.."
-local NUPP: any = loader("helpers.nuppcommand").command
+local NUPP: any = loader("tests.helpers.nuppcommand").command
 
 -- A process: what these counts measure is the store a separate command reads
 -- back (a cold separate-process cache), which a run in this process would
@@ -53,7 +53,7 @@ end
 
 -- A build whose output is only evidence: what it said on either stream.
 local function buildOutput(dir: any, argv: any): any
-    local incli = loader("helpers.incli")
+    local incli = loader("tests.helpers.incli")
     local _, _, _, out = incli.run(incli.words(argv), {cwd = dir})
 
     return out
@@ -116,7 +116,7 @@ function M.theProjectWalkNeverListsTheOutputDirectory(): nil
     end)
     files.list = list
     assert(ok, result)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 
     local outDir = dir .. "/build"
     for _, path in ipairs(listed) do
@@ -191,7 +191,7 @@ function M.theBenchmarkProgramsStayWithinTheirBytecodeBudgets(): nil
     for _, name in ipairs(names) do
         local budget = BYTECODE[name]
         local file = "bench/" .. name .. ".bench.nupp"
-        local _, out = loader("helpers.incli").run({"bc", "--json", file}, {cwd = ROOT})
+        local _, out = loader("tests.helpers.incli").run({"bc", "--json", file}, {cwd = ROOT})
         local ok, report = pcall(json.decode, out)
         assert(ok and type(report) == "table" and report.functions, file .. " did not report bytecode: " .. out)
         -- A benchmark that no longer compiles lists no functions, which is a
@@ -256,13 +256,13 @@ local function checkerAllocation(count: any): any
         for i = 0, count - 1 do
             local path = ("%s/src/m%d.nupp"):format(dir, i)
             local diags = check.check(parser.parse(assert(readFile(path)), path), path, env)
-            assert(#diags == 0, path .. ": " .. tostring(diags[1] and diags[1].msg))
+            assert(#diags == 0, path .. ": " .. tostring(diags[1] and diags[1].message))
         end
 
         return (collectgarbage("count") - before) * 1024
     end)
     collectgarbage("restart")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(ok, result)
 
     return result
@@ -324,7 +324,7 @@ function M.anEditRechecksOnlyWhatItCanReach(): nil
     local body = compiledModules(dir)
     writeFile(main, original .. "\nexport function added(): number\n    return 2\nend\n")
     local iface = compiledModules(dir)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 
     assert(cold == 12, "the first check checks every module: " .. tostring(cold))
     assert(unchanged == 0, "an unchanged project checks nothing: " .. tostring(unchanged))
@@ -351,7 +351,7 @@ function M.aStampedHelloWorldStaysSmall(): nil
     local out = buildOutput(dir, "build")
     local windows = package.config:sub(1, 1) == "\\"
     local binary = readFile(dir .. (windows and "/build/app.exe" or "/build/app"))
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(binary, "the hello-world binary was not built: " .. out)
     assert(
         #binary <= STAMPED_BINARY_BYTES,
@@ -412,7 +412,7 @@ print(count(bytes:read(), 7))
         printed = pipe:read("*a")
         pipe:close()
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(built, "the vector program was not built: " .. out)
     assert(printed:match("^35%s*$"), "the vector program counted its needles: " .. printed)
 end

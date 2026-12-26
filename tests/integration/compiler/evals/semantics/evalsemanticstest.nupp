@@ -7,7 +7,7 @@ local M = {}
 -- base-passes: moved from `evalsemanticstest.lua`, with this suite's helpers.
 function M.gradesAndSummarizesEvaluationResults(): nil
     local loader: any = require
-    local project = loader("helpers.contractproject").open(loader("helpers.paths").root)
+    local project = loader("tests.helpers.contractproject").open(loader("tests.helpers.paths").root)
     local output = tostring(project.run("tests/fixtures/evals/semantics.nupp", true))
     test(output:find("evaluation harness self-test passed", 1, true) ~= nil, output)
 end

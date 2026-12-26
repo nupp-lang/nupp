@@ -10,7 +10,7 @@ local net: any = loader("io.net")
 local io_: any = loader("io")
 local test = require("assert")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 -- Runs Nupp `source` as a program on the VM, through `nupp run` on a copy
 -- under build/: its exit status and what it wrote.
@@ -55,8 +55,8 @@ function M.theModuleExampleConnectsItsOwnPeer(): nil
     local parsed = parser.parse(example, "net-doc-example.nupp")
     test.eq(#parsed.errors, 0)
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
-    for _, diagnostic in ipairs(loader("helpers.fragment").check(parsed, "net-doc-example.nupp", env)) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    for _, diagnostic in ipairs(loader("tests.helpers.fragment").check(parsed, "net-doc-example.nupp", env)) do
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local status, output = runOnVm(HERE .. "/..", "net-doc-example", example)
     test.eq(status, 0, output)

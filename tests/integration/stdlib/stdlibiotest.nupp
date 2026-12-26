@@ -4,10 +4,10 @@ local loader: any = require
 local byteapi: any = loader("bytes")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local native: any = loader("nupp.compiler.native")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local stdlibcheck = require("tests.helpers.stdlibcheck")
 local sharedEnv = stdlibcheck.env
 local diagsOf = stdlibcheck.diagsOf
@@ -21,7 +21,7 @@ function M.uriAndSubjectTypesResolveThroughIoAndImportedAliases(): nil
         local parsed = parser.parse(source, "uri-effects.nupp")
         testAssert.eq(#parsed.errors, 0)
         local diagnostics = check.check(parsed, "uri-effects.nupp", sharedEnv)
-        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "")
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "")
 
         return parsed.effects or {}
     end
@@ -430,7 +430,7 @@ function M.applicationResourcesHideLifecycleAndTransportMachinery(): nil
             {"io.http", "Response", "_packed"},
             {"io.http", "Client", "_native"},
             {"io.http", "Client", "_retainSource"},
-            {"io.gpu", "Buffer<uint32>", "_handle"},
+            {"io.gpu", "Buffer<uint32>", "_state"},
             {"io.gpu", "Shared<uint32>", "_values"},
             {"io.gpu", "Phases", "_size"},
         } as any

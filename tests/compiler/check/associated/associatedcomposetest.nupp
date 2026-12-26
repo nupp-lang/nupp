@@ -7,16 +7,16 @@ local testAssert = require("assert")
 -- cycle may run through a neutral operation, and a projection erased to `any` may
 -- then be consumed by one.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagnose(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
     return check.check(parsed, "test.nupp", env)
 end
 
@@ -150,8 +150,8 @@ function M.aMismatchNamesTheConcreteType(): nil
     testAssert.eq(#diags, 1, "expected one mismatch")
     testAssert.eq(diags[1].code, "NUPP2001")
     assert(
-        diags[1].msg:find("{number} is not a {string}", 1, true),
-        "the message did not name the concrete type: " .. diags[1].msg
+        diags[1].message:find("{number} is not a {string}", 1, true),
+        "the message did not name the concrete type: " .. diags[1].message
     )
     testAssert.eq(diags[1].help, nil, "nothing is left to explain")
 end

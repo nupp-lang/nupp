@@ -6,16 +6,16 @@ local testAssert = require("assert")
 -- effective bound's members, and reads them as itself: a `self`-returning member of
 -- the bound answers the projection, not the contract.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function diagnostics(source: any): ...any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
 
     return check.check(parsed, "test.nupp", env)
 end
@@ -606,8 +606,8 @@ return use
     )
     testAssert.eq(#issues, 1)
     testAssert.eq(issues[1].code, "NUPP2151")
-    assert(issues[1].msg:find("A.Item == B.Item", 1, true), issues[1].msg)
-    assert(issues[1].msg:find("got string and integer", 1, true), issues[1].msg)
+    assert(issues[1].message:find("A.Item == B.Item", 1, true), issues[1].message)
+    assert(issues[1].message:find("got string and integer", 1, true), issues[1].message)
     reports(
         SOURCES
         .. [[

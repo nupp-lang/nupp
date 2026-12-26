@@ -11,9 +11,9 @@ local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
 local stable: any = loader("nupp.compiler.stable")
 -- The codec the store writes with: the VM's plain codec where the host has one.
-local codec: any = loader("helpers.plaincodec")
+local codec: any = loader("tests.helpers.plaincodec")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
 local NUPP = ROOT .. "/bin/nupp"
 local fingerprint: any = loader("nupp.compiler.project.fingerprint")
@@ -62,7 +62,7 @@ function M.damagedBuildStateIsAnEmptyCacheRatherThanAnException(): nil
         assert(ok, tostring(state))
         assert(next(state.modules) == nil and next(state.targets) == nil, "damaged state must be discarded")
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.stableTextDoesNotDependOnCollidingKeyInsertionOrder(): nil
@@ -115,7 +115,7 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
     local value = store.openValue(valuePath, "stamp")
     value.set({msg = message})
     value.save()
-    assert(store.openValue(valuePath, "stamp").value.msg == message, "an intact value is read back")
+    assert(store.openValue(valuePath, "stamp").value.message == message, "an intact value is read back")
     damage(valuePath)
     assert(store.openValue(valuePath, "stamp").value == nil, "a damaged value was believed")
 
@@ -123,10 +123,10 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
     local keyed = store.open(keyedPath, "stamp")
     keyed.put("key", {msg = message})
     keyed.save()
-    assert(store.open(keyedPath, "stamp").get("key").msg == message, "an intact entry is read back")
+    assert(store.open(keyedPath, "stamp").get("key").message == message, "an intact entry is read back")
     damage(keyedPath)
     assert(store.open(keyedPath, "stamp").get("key") == nil, "a damaged entry was believed")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Two compilers used on one project -- `bin/nupp` and the binary it builds -- stamp
@@ -161,7 +161,7 @@ function M.twoCompilersKeepEachOthersEntries(): nil
     third.save()
     assert(store.openValue(path, "tree").value == nil, "the file keeps two stamps, not every one")
     assert(store.openValue(path, "bundle").value.by == "bundle", "the newer of the others is kept")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The codec refuses a value that reaches a function, and one such entry used to fail
@@ -184,7 +184,7 @@ function M.anEntryThatCannotBeStoredDoesNotCostTheOthers(): nil
     assert(reopened.get("kept").value == 1, "an entry beside a refused one was lost")
     assert(reopened.get("also kept") == "text", "an entry after a refused one was lost")
     assert(reopened.get("refused") == nil, "a refused entry was stored")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A module is checked against the carried declarations as much as against the
@@ -267,7 +267,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
         return {
             "/serde/json/init.nupp",
             "/nupp/serde/internal/binarycodec.lua",
-            "/nupp/test/runner.lua",
+            "/nupp/test/carried.lua",
             "/templates/app/src/main.nupp",
         }
     end
@@ -278,7 +278,7 @@ function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
                 return json
             elseif path == "/nupp/serde/internal/binarycodec.lua" then
                 return codec
-            elseif path == "/nupp/test/runner.lua" then
+            elseif path == "/nupp/test/carried.lua" then
                 return runner
             elseif path == "/templates/app/src/main.nupp" then
                 return template
@@ -348,7 +348,7 @@ function M.twoEnvironmentsAgreeOnAHeaderKeyWhenTheModuleNameAgrees(): nil
         envMod.headerKey(plain, path, text) == envMod.headerKey(building, path, text),
         "a root that changes no module name must not change the key"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The prelude is the compiler's own source and is checked before the project has been
@@ -364,7 +364,7 @@ function M.makingAnEnvironmentDoesNotReadTheProject(): nil
     assert(env.bootstrapping == nil, "the bootstrap flag outlived the bootstrap")
     local index = envMod.ensureProjectIndex(env)
     assert(env.projectIndex ~= nil and index == env.projectIndex, "and asking for it still builds it")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Every environment in a process shares the headers it worked out, keyed by content:
@@ -396,7 +396,7 @@ function M.environmentsInOneProcessShareHeadersByContent(): nil
     assert(ok, tostring(second))
     assert(second.byName.after and not second.byName.before, "the edit reached the next environment")
     assert(#parsed == 1 and parsed[1]:match("/src/m%.nupp$"), "only the edited file was parsed again")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Environments that keep no stores check the prelude once per process and share it,
@@ -415,7 +415,7 @@ function M.environmentsThatKeepNoStoresShareOnePrelude(): nil
     assert(second.globalTypes ~= first.globalTypes, "two environments declare types into one map")
     assert(second.globals ~= first.globals, "two environments declare values into one map")
     assert(second.globals.types ~= first.globals.types, "two environments write one entry of the prelude's")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Environments that keep no stores share the modules they check when everything a
@@ -461,7 +461,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
         tostring(third.values.value) ~= tostring(first.values.value),
         "and answers with the edit: " .. tostring(third.values.value)
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Counts the checks of each module in `names` while `run` uses an environment.
@@ -551,7 +551,7 @@ export = handles
         reaches(secondExports.types.Handle, second.globalTypes["io.File"]),
         "the shared module's io.File is not the receiving environment's own"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A shared check lends its interface, never its tree. Lowering rewrites the tree it
@@ -586,7 +586,7 @@ function M.aSharedCheckLendsItsInterfaceButNotItsTree(): nil
     assert(counts.dep == 1, "asked for the module's check, the member did not check it")
     assert(rechecked.root ~= tree, "the member was handed another environment's tree")
     assert(first.loadedPaths[key] == owned and owned.result.root == tree, "the first record changed")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A check that read a cyclic dependency's interface before that dependency was
@@ -618,7 +618,7 @@ export function again(): number return a.value() end
     end)
     assert(counts.cycleb == 1, "a check that read an incomplete cycle was shared")
     assert(counts.cyclea == 0, "the cycle's complete module was not shared")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- What a family shares is the check alone. Nothing reachable from a shared module's
@@ -667,7 +667,7 @@ export function value(): integer return FOUR end
             assert(not reaches(iface, kept), name .. "'s shared interface reaches the first environment's " .. what)
         end
     end
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- Content-keyed stores move; the build state does not.
@@ -677,7 +677,7 @@ function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent(): nil
         ["src/m.nupp"] = "local m = {}\nreturn m\n",
     })
     local shared = tempProject({})
-    local incli = loader("helpers.incli")
+    local incli = loader("tests.helpers.incli")
     local status, _, _, output = incli.run({"check"}, {cwd = dir, env = {NUPP_CACHE_DIR = shared}})
     assert(status == 0, "the check itself has to pass: " .. output)
     assert(exists(shared .. "/headers.buf"), "headers were not stored where NUPP_CACHE_DIR named")
@@ -689,8 +689,8 @@ function M.namedCacheDirectoryHoldsTheStoresThatAnswerAboutContent(): nil
         exists(dir .. "/build/cache/checks.buf"),
         "the check state is keyed by module name and stays with the project"
     )
-    loader("helpers.scratchdir").remove(dir)
-    loader("helpers.scratchdir").remove(shared)
+    loader("tests.helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(shared)
 end
 
 -- Which compiler wrote a stored check result is asked once, of the state as a whole,
@@ -711,7 +711,7 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
     })
 
     local function check(what: any): (any, any)
-        local incli = loader("helpers.incli")
+        local incli = loader("tests.helpers.incli")
         local status, _, _, output = incli.run(incli.words("check " .. (what or "")), {cwd = dir})
         return status == 0, output
     end
@@ -769,7 +769,7 @@ function M.aNarrowCheckDoesNotHandOnAnotherCompilersRecordsAsItsOwn(): nil
         "the whole-project check replayed the other compiler's record: " .. output
     )
     assert(passed, "and so a project that checks clean was reported failing: " .. output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

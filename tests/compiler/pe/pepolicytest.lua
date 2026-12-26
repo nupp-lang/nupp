@@ -11,10 +11,10 @@
 -- back edges, and compare where each parks and what it sees there.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local paths = require("helpers.paths")
-local program = require("program")
+local paths = require("tests.helpers.paths")
+local program = require("tests.program")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
@@ -52,7 +52,7 @@ local function load(file, name, text)
     local parsed = parser.parse(text or source(CORPUS .. file), name .. ".nupp")
     test.eq(#parsed.errors, 0, (file or name) .. " syntax")
     for _, diagnostic in ipairs(checker.check(parsed, name .. ".nupp", env)) do
-        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return {

@@ -4,8 +4,8 @@
 local test = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local fragment: any = loader("helpers.fragment")
-local ROOT = tostring(loader("helpers.paths").tests) .. "/.."
+local fragment: any = loader("tests.helpers.fragment")
+local ROOT = tostring(loader("tests.helpers.paths").tests) .. "/.."
 local env: any = loader("nupp.compiler.project.env").new(ROOT)
 local M = {}
 

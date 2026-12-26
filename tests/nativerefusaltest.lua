@@ -15,7 +15,7 @@ local provider = require("nupp.compiler.syntax.triviaarena.table")
 local graph = require("nupp.compiler.vm.graph")
 local units = require("nupp.compiler.pe.units")
 local nativegraph = require("nupp.compiler.vm.nativegraph")
-local unitoptions = require("helpers.unitoptions")
+local unitoptions = require("tests.helpers.unitoptions")
 local M = {}
 
 local function read(path)
@@ -35,7 +35,7 @@ local function checked()
     local parsed = parser.parse(read(path), path)
     assert(#parsed.errors == 0, "refusal fixture did not parse")
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     assert(parsed.declaredModuleName == MODULE, "checked fixture module identity")
     local scope = {name = MODULE, path = path, parsed = parsed, functions = {}}

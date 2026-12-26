@@ -1,0 +1,82 @@
+-- The Rust regex crate's own cases, run through the public API: every match
+-- of every case with its groups, or the refusal of a pattern that must not
+-- compile. The corpus is converted by scripts/convert-regex-corpus.py.
+local check = require("assert")
+local loader: any = require
+local regex: any = loader("regex")
+
+local M = {}
+
+local corpus: any = loader("tests.stdlib.regex.rustcorpus")
+
+local function render(spans: any): ...any
+    local parts: any = {}
+    for _, span in ipairs(spans) do
+        parts[#parts + 1] = "{" .. table.concat(span, ",") .. "}"
+    end
+
+    return "{" .. table.concat(parts, ", ") .. "}"
+end
+
+local function run(case: any): ...any
+    local options: any = {unicode = case.unicode, ignorecase = case.ignorecase}
+    local re, problem = regex.trycompile(case.regex, options)
+    if case.compiles == false then
+        return re == nil, "compiled a pattern that must not compile"
+    end
+    if re == nil then
+        return false, "did not compile: " .. problem.message
+    end
+    local found: any = {}
+    for m in re:each(case.haystack, (case.start or 0) + 1) do
+        if case.limit and #found >= case.limit then
+            break
+        end
+        local span: any = {}
+        for group = 0, re.groups do
+            local first, last = m:span(group)
+            if first == nil then
+                span[#span + 1] = -1
+                span[#span + 1] = -1
+            else
+                span[#span + 1] = first - 1
+                span[#span + 1] = last
+            end
+        end
+        found[#found + 1] = span
+    end
+    local expected = case.matches
+    local same = #found == #expected
+    for index = 1, #expected do
+        local want = expected[index]
+        local got = found[index]
+        if not got then
+            same = false
+            break
+        end
+        -- A case lists only the whole match when it does not test groups.
+        for slot = 1, #want do
+            if want[slot] ~= got[slot] then
+                same = false
+            end
+        end
+    end
+
+    return same, "expected " .. render(expected) .. ", found " .. render(found)
+end
+
+function M.everyCaseMatchesAsTheCrateDoes(): nil
+    local failures: any = {}
+    check(#corpus == 563, "expected all 563 cases from regex 1.12.4")
+    for _, case in ipairs(corpus) do
+        local ok, passed, why = pcall(run, case)
+        if not ok then
+            failures[#failures + 1] = case.name .. ": raised " .. tostring(passed)
+        elseif not passed then
+            failures[#failures + 1] = case.name .. " /" .. case.regex .. "/: " .. why
+        end
+    end
+    check(#failures == 0, #failures .. " cases failed:\n" .. table.concat(failures, "\n"))
+end
+
+return M

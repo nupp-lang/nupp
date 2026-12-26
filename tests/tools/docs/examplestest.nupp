@@ -19,6 +19,7 @@
 -- ```nupp:fragment
 -- ```nupp:refused
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -26,7 +27,7 @@ local fs: any = loader("nupp.compiler.fs")
 local syntax: any = loader("nupp.compiler.syntax.docsyntax")
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local ROOT = HERE:match("^(.*)/[^/]+$")
 
 -- Runs Nupp `source` as a program on the VM, through `nupp run` on a copy
@@ -38,7 +39,7 @@ local function runOnVm(root: any, name: any, source: any): (any, any)
     local file = assert(io.open(path, "wb"))
     file:write(source, "\n")
     file:close()
-    local status, _, _, output = loader("helpers.incli").run({"run", path}, {
+    local status, _, _, output = loader("tests.helpers.incli").run({"run", path}, {
         cwd = root,
         descriptors = true,
         merge = true
@@ -229,9 +230,9 @@ local function examine(env: any, where: any, blocks: any, problems: any, counts:
                     "%s:%d: %s %s"
                 ):format(
                     where,
-                    block.line + (first.line or 0),
+                    block.line + places.line(first, block.text),
                     first.code or "?",
-                    (tostring(first.msg):gsub("\n.*", ""))
+                    (tostring(first.message):gsub("\n.*", ""))
                 )
             end
         end
@@ -280,7 +281,7 @@ function M.tourExamplesCheckWithTheirEarlierDeclarations(): nil
     local errors = errorsOf(environment(), "/nupp-examples/tour.nupp", table.concat(pieces, "\n"))
     local messages = {}
     for _, diagnostic in ipairs(errors) do
-        messages[#messages + 1] = diagnostic.code .. ": " .. diagnostic.msg
+        messages[#messages + 1] = diagnostic.code .. ": " .. diagnostic.message
     end
     assert(#errors == 0, table.concat(messages, "\n"))
 end

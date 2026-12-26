@@ -1,6 +1,6 @@
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local providerstate: any = loader("helpers.providerstate")
+local providerstate: any = loader("tests.helpers.providerstate")
 local M = {}
 
 local function fixture(text: any, options: any)

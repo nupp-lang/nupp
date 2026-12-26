@@ -13,7 +13,7 @@ local loader: any = require
 local importc: any = loader("nupp.compiler.cinterop.importc")
 local libraries: any = loader("nupp.compiler.project.libraries")
 
-local ROOT: any = loader("helpers.paths").root
+local ROOT: any = loader("tests.helpers.paths").root
 
 local M = {}
 

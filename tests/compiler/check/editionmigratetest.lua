@@ -8,8 +8,8 @@ local parser = require("nupp.compiler.syntax.parser")
 local check = require("nupp.compiler.check")
 local fs = require("nupp.compiler.fs")
 local migrate = require("nupp.tools.editionmigrate")
-local tempProject = require("helpers.tempproject").create
-local remove = require("helpers.scratchdir").remove
+local tempProject = require("tests.helpers.tempproject").create
+local remove = require("tests.helpers.scratchdir").remove
 
 local function planned(src)
     local plan, why = migrate.planSource(src, "test.nupp", envMod.new(".", {cache = false}))
@@ -264,7 +264,7 @@ function M.aStringMadeFromBytesAndReadAsBytesBecomesABuffer()
     local errors = {}
     for _, diag in ipairs(check.check(parsed, "test.nupp", envMod.new(".", {cache = false}), {edition = 2})) do
         if diag.severity == "error" then
-            errors[#errors + 1] = diag.code .. " " .. diag.msg
+            errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
     testAssert.eq(table.concat(errors, "; "), "", "the output checks by edition 2")
@@ -277,20 +277,20 @@ function M.aFlaggedSiteIsADiagnosticWithItsRuleReasonAndPosition()
     local plan = assert(migrate.planSource(src, path, envMod.new(dir, {cache = false})))
     testAssert.eq(#plan.flagged, 1, "one flag")
     local flag = plan.flagged[1]
-    testAssert.eq(flag.code, migrate.FLAGGED, "under the migration's code")
-    testAssert.eq(flag.severity, "warning", "as a warning")
+    testAssert.eq(flag.diagnostic.code, migrate.FLAGGED, "under the migration's code")
+    testAssert.eq(flag.diagnostic.severity, "warning", "as a warning")
     testAssert.eq(flag.rule, "position", "with its rule")
-    testAssert.eq(flag.notes[1], "rule: position", "which --json carries as a note")
-    testAssert.eq(flag.msg, "`k` is a position the tool cannot follow to where it was counted", "and its reason")
+    testAssert.eq(flag.diagnostic.notes[1], "rule: position", "which --json carries as a note")
+    testAssert.eq(flag.diagnostic.message, "`k` is a position the tool cannot follow to where it was counted", "and its reason")
     testAssert.eq(flag.line, 2, "at its line")
     testAssert.eq(flag.col, 18, "and column")
-    testAssert.eq(flag.filename, path, "in its file")
-    local values = require("nupp.tools.cli.report").diagnosticValues({flag})
+    testAssert.eq(flag.diagnostic.span.file, path, "in its file")
+    local values = require("nupp.tools.cli.report").diagnosticValues({flag.diagnostic})
     testAssert.eq(values[1].code, migrate.FLAGGED, "the JSON record has the code")
     testAssert.eq(values[1].severity, "warning", "the severity")
     testAssert.eq(values[1].range.start.line, 2, "the line")
     testAssert.eq(values[1].range.start.column, 18, "the column")
-    testAssert.eq(values[1].message, flag.msg, "the reason")
+    testAssert.eq(values[1].message, flag.diagnostic.message, "the reason")
     testAssert.eq(values[1].notes[1], "rule: position", "and the rule")
     remove(dir)
 end

@@ -3,7 +3,7 @@
 -- module.
 local test = require("assert")
 local loader: any = require
-local providerstate: any = loader("helpers.providerstate")
+local providerstate: any = loader("tests.helpers.providerstate")
 local M = {}
 
 -- A fresh `warn` writing to a sink that records each call's level, line and
@@ -87,15 +87,15 @@ end
 
 function M.checkedGlobalAndRequireShareOneFunction(): nil
     local parser: any = loader("nupp.compiler.syntax.parser")
-    local checker: any = loader("helpers.fragment")
-    local program: any = loader("program")
-    local root: string = loader("helpers.paths").tests .. "/.."
+    local checker: any = loader("tests.helpers.fragment")
+    local program: any = loader("tests.program")
+    local root: string = loader("tests.helpers.paths").tests .. "/.."
     local env: any = loader("nupp.compiler.project.env").new(root)
     local source = "local direct = warn\nlocal imported = require(\"warn\")\nreturn direct == imported"
     local parsed: any = parser.parse(source, "warning-identity.nupp")
     test.eq(#parsed.errors, 0)
     local diagnostics: any = checker.check(parsed, "warning-identity.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     -- The builtin resolves the public warning module: the same function.
     test.eq(program.run(parsed, "warning-identity"), true)
 

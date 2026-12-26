@@ -18,7 +18,7 @@
 -- runners. Each project still checks its own manifest and source tree.
 local loader: any = require
 local fs: any = loader("nupp.compiler.fs")
-local ROOT: any = loader("helpers.paths").root
+local ROOT: any = loader("tests.helpers.paths").root
 
 local M: {[string]: any} = {}
 
@@ -90,7 +90,10 @@ for _, name in ipairs(names) do
         if not nativePackagesResolve(read(directory .. "/nupp.lua")) then
             return require("assert").suite.skip("native packages for " .. name .. " are unavailable")
         end
-        local status, _, _, output = loader("helpers.incli").run({"check"}, {cwd = directory, env = {NO_COLOR = "1"}})
+        local status, _, _, output = loader("tests.helpers.incli").run({"check"}, {
+            cwd = directory,
+            env = {NO_COLOR = "1"}
+        })
         assert(status == 0, ("bench/%s did not check:\n%s"):format(name, output))
     end
 end

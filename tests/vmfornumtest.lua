@@ -1,8 +1,8 @@
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local program = require("program")
+local program = require("tests.program")
 
 local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
 local env = environment.new(HERE .. "/..")
@@ -15,7 +15,7 @@ local function checked(source)
     local parsed = parser.parse(source, name)
     test.eq(#parsed.errors, 0, "loop fixture syntax")
     for _, diagnostic in ipairs(checker.check(parsed, name, env)) do
-        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return parsed, name

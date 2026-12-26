@@ -1,0 +1,338 @@
+--[[
+Passing results of whole test packages, reused while their inputs are unchanged.
+
+Only a package that tests/groups.nupp gives an input contract is eligible, and
+only when every suite of it is selected. Whatever cannot be read costs a fresh run
+rather than failing one.
+]]
+module nupp.tools.test.cache
+
+const cacheinputs = require("nupp.tools.test.cacheinputs")
+const files = require("io.internal.files")
+const fingerprint = require("nupp.compiler.project.fingerprint")
+const fs = require("nupp.compiler.fs")
+const json = require("nupp.tools.test.json")
+const shell = require("nupp.tools.test.shell")
+
+const {digest, packageOf} = require("nupp.tools.test.cacheinputs")
+const {type Suite} = require("nupp.tools.test.suites")
+const {type Key, type Keyer, type Policy} = require("nupp.tools.test.cacheinputs")
+
+--- What a result depends on beside a package's own inputs.
+export type Request = {
+    --- The test directory.
+    root: string,
+    build: string,
+    policies: {[string]: Policy},
+    catalog: {Suite},
+    selected: {Suite},
+
+    --- What of the runner and its configuration a result depends on.
+    runner: string,
+
+    --- The options a result depends on (`flags`).
+    flags: string
+}
+
+--- A package eligible for reuse.
+export type Package = {
+    directory: string,
+    key: string,
+
+    --- Where its passing result is kept.
+    path: string,
+    recent: boolean,
+    policy: Policy,
+    members: {[string]: boolean},
+
+    --- The passing result, when there is one for these inputs.
+    hit: {
+        tests: {any},
+        suites: {any}
+    }?
+}
+
+--- The cache as one run sees it.
+export type Cache = {
+    request: Request,
+    keyer: Keyer,
+    environment: {[string]: boolean},
+    packages: {[string]: Package},
+
+    --- What became of each selected package.
+    reasons: {[string]: string}
+}
+
+-- Read through the library tables at each call, where a suite can replace them.
+const system: any = os
+
+-- Options that select or present and so do not change a package's result.
+const NEUTRAL_FLAGS: {
+    [string]: boolean
+} = {["--json"] = true, ["--verbose"] = true, ["--color"] = true, ["--no-color"] = true, ["--timings"] = true}
+const NEUTRAL_VALUES: {
+    [string]: boolean
+} = {jobs = true, scope = true, group = true, exclude = true, ["exclude-group"] = true, color = true, timings = true,}
+
+-- A tool call's transport id is not a test input. The audit reports a test that
+-- reads it, as it does any undeclared environment read.
+const IGNORED_VARIABLE = "CODEX_TOOL_CALL_ID"
+
+-- The variables that name a program or image the suites run on, whose bytes a
+-- result depends on.
+const PROGRAMS: {
+    string
+} = {
+    "NUPP_CORE_RUNTIME",
+    "NUPP_CORE_COMPILER",
+    "NUPP_NATIVE_LIBRARY",
+    "NUPP_VM_BINARY",
+    "NUPP_VM_CLI_IMAGE",
+    "NUPP_STAGE0",
+    "NUPP_TEST_BIN"
+}
+
+--- The arguments a package's result depends on. An unknown option stays in the
+--- key; a case selection never reaches the cache at all.
+export function flags(arguments: {string}): string
+    local kept: {string} = {}
+    for _, argument in ipairs(arguments) do
+        local name = argument:match("^%-%-([^=]+)=")
+        if argument:sub(1, 1) == "-" and not NEUTRAL_FLAGS[argument] and (name == nil or not NEUTRAL_VALUES[name]) then
+            kept[#kept + 1] = argument
+        end
+    end
+
+    return table.concat(kept, "\0")
+end
+
+-- Every environment variable, sorted as `name=value`, and their names. All of
+-- them, so a variable a new runtime or library introduces is covered.
+local function readEnvironment(): ({string}?, {[string]: boolean})
+    local names: {[string]: boolean} = {}
+    local pipe = shell.popen("env -0", "r")
+    if pipe == nil then
+        return nil, names
+    end
+    local text = pipe:read("*a") or ""
+    pipe:close()
+    if text:find("\0", 1, true) == nil then
+        return nil, names
+    end
+    local variables: {string} = {}
+    for item in text:gmatch("([^%z]+)") do
+        local name = item:match("^([^=]+)=")
+        if name ~= nil and name ~= IGNORED_VARIABLE then
+            variables[#variables + 1] = item
+            names[name] = true
+        end
+    end
+    table.sort(variables)
+
+    return variables, names
+end
+
+-- What every package's result depends on, or nil when it cannot be read.
+local function identityOf(request: Request, variables: {string}): string?
+    local parts: {string} = {request.runner, request.flags, table.concat(variables, "\0"), _VERSION}
+    for _, name in ipairs(PROGRAMS) do
+        local path = system.getenv(name)
+        if path ~= nil and path ~= "" and files.stat(path) ~= "directory" then
+            local text = fs.readFile(path)
+            if text == nil then
+                return nil
+            end
+            parts[#parts + 1] = path .. "\0" .. digest(text)
+        end
+    end
+    parts[#parts + 1] = fingerprint.subsystemFingerprint({"assert"}, nil, digest)
+
+    return digest(table.concat(parts, "\0"))
+end
+
+-- How many passing cases each suite of `tests` holds, or nil when one is not a
+-- passing case of a member.
+local function passingCases(tests: {any}, members: {[string]: boolean}): {[string]: integer}?
+    local seen: {[string]: boolean} = {}
+    local counts: {[string]: integer} = {}
+    for _, record in ipairs(tests) do
+        if type(record) ~= "table"
+            or not members[record.suite]
+            or record.status ~= "passed"
+            or type(record.name) ~= "string"
+            or record.id ~= record.suite .. "/" .. record.name
+            or type(record.durationMs) ~= "number"
+            or seen[record.id]
+        then
+            return nil
+        end
+        seen[record.id] = true
+        counts[record.suite] = (counts[record.suite] or 0) + 1
+    end
+
+    return counts
+end
+
+-- Whether a stored result holds every member once, with the cases it says.
+local function isWhole(stored: any, key: string, members: {[string]: boolean}): boolean
+    if type(stored) ~= "table"
+        or stored.key ~= key
+        or type(stored.tests) ~= "table"
+        or type(stored.suites) ~= "table"
+        or #stored.tests == 0
+    then
+        return false
+    end
+    local counts = passingCases(stored.tests, members)
+    if counts == nil then
+        return false
+    end
+    local rows: {[string]: boolean} = {}
+    for _, row in ipairs(stored.suites as {any}) do
+        if type(row) ~= "table"
+            or not members[row.suite]
+            or rows[row.suite]
+            or counts[row.suite] == nil
+            or row.tests ~= counts[row.suite]
+        then
+            return false
+        end
+        rows[row.suite] = true
+    end
+    for member in pairs(members) do
+        if not rows[member] then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The members of the package in `directory`, or nil when a suite of it was not
+-- selected.
+local function wholePackage(cache: Cache, directory: string, selected: {[string]: boolean}): {[string]: boolean}?
+    local members: {[string]: boolean} = {}
+    for _, suite in ipairs(cache.request.catalog) do
+        if packageOf(suite.path) == directory then
+            if not selected[suite.name] then
+                return nil
+            end
+            members[suite.name] = true
+        end
+    end
+
+    return members
+end
+
+-- Looks up one selected package. Answers what became of it.
+local function openPackage(cache: Cache, directory: string, selected: {[string]: boolean}): string
+    local policy = cache.request.policies[directory] or {}
+    if policy.cache ~= true then
+        return policy.reason or "no input contract"
+    end
+    local members = wholePackage(cache, directory, selected)
+    if members == nil then
+        return "partial package selection"
+    end
+    local key = cacheinputs.keyOf(cache.keyer, directory, policy)
+    if key.digest == nil then
+        return key.problem or "input contract could not be resolved"
+    end
+    local found: Package = {
+        directory = directory,
+        key = key.digest as string,
+        path = fs.absolute(cache.request.build) .. "/.nupp-test-results/" .. digest(directory) .. ".json",
+        recent = key.recent,
+        policy = policy,
+        members = members,
+    }
+    cache.packages[directory] = found
+    local stored = json.readFile(found.path)
+    if isWhole(stored, found.key, members) then
+        found.hit = stored
+        return "hit"
+    end
+
+    return key.recent and "recent input; execute without storing" or "no matching passing result"
+end
+
+--- Looks up every selected package, or answers nil when the environment a result
+--- depends on cannot be read.
+export function open(request: Request): Cache?
+    local variables, names = readEnvironment()
+    local identity = variables ~= nil and identityOf(request, variables) or nil
+    if identity == nil then
+        return nil
+    end
+    local root = fs.absolute(request.root)
+    local store = fs.absolute(request.build) .. "/.nupp-test-results"
+    local cache: Cache = {
+        request = request,
+        keyer = cacheinputs.new(root, request.build, store, request.catalog, identity),
+        environment = names,
+        packages = {},
+        reasons = {},
+    }
+    local selected: {[string]: boolean} = {}
+    for _, suite in ipairs(request.selected) do
+        selected[suite.name] = true
+    end
+    for _, suite in ipairs(request.catalog) do
+        local directory = packageOf(suite.path)
+        if selected[suite.name] and cache.reasons[directory] == nil then
+            cache.reasons[directory] = openPackage(cache, directory, selected)
+        end
+    end
+    cache.keyer.analyses.save()
+
+    return cache
+end
+
+-- The rows of `records` that are of a member's.
+local function rowsOf(records: {any}, members: {[string]: boolean}): {any}
+    local rows: {any} = {}
+    for _, record in ipairs(records) do
+        if members[record.suite] then
+            rows[#rows + 1] = record
+        end
+    end
+
+    return rows
+end
+
+-- Whether a run's rows are a passing result of every member.
+local function passed(tests: {any}, suites: {any}, members: {[string]: boolean}): boolean
+    for _, record in ipairs(tests) do
+        if record.status ~= "passed" then
+            return false
+        end
+    end
+    local seen: {[string]: boolean} = {}
+    for _, row in ipairs(suites) do
+        seen[row.suite] = true
+    end
+    for member in pairs(members) do
+        if not seen[member] then
+            return false
+        end
+    end
+
+    return #tests > 0
+end
+
+--- Stores each package the run passed whole. Its inputs are read again first: an
+--- edit made while the tests ran must not be recorded as passing.
+export function save(cache: Cache, results: {any}, suites: {any}): nil
+    cacheinputs.forget(cache.keyer)
+    for directory, package in pairs(cache.packages) do
+        if package.hit ~= nil or package.recent then
+            continue
+        end
+        local tests, rows = rowsOf(results, package.members), rowsOf(suites, package.members)
+        local after: Key = cacheinputs.keyOf(cache.keyer, directory, package.policy)
+        if passed(tests, rows, package.members) and after.digest == package.key and not after.recent then
+            files.mkdir(fs.dirname(package.path))
+            fs.writeFile(package.path, json.encode({key = package.key, tests = tests, suites = rows}))
+        end
+    end
+end

@@ -11,7 +11,7 @@ local stable: any = loader("nupp.compiler.stable")
 local store: any = loader("nupp.compiler.project.store")
 local time: any = loader("coroutine")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local ROOT = assert(HERE:match("^(.*)/[^/]+$"), "tests directory has no parent")
 local NUPP = ROOT .. "/bin/nupp"
 
@@ -779,7 +779,7 @@ end
 
 function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking(): nil
     local moduleobject = loader("nupp.tools.build.moduleobject")
-    local temporary = loader("helpers.tempproject")
+    local temporary = loader("tests.helpers.tempproject")
     local incremental = loader("nupp.compiler.project.incremental")
     local digest = fingerprint.contentDigest(true)
     local source = "module edited\nexport const value = 42\n"

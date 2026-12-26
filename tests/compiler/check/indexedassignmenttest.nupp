@@ -1,7 +1,8 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local env: any = loader("nupp.compiler.project.env").new(".")
 
 local function compile(source: any): any
@@ -9,7 +10,7 @@ local function compile(source: any): any
     assert(#parsed.errors == 0, "fixture parse failure")
     local diagnostics = check.check(parsed, "indexedassignment.nupp", env)
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return program.run(parsed, "indexedassignment")
@@ -144,7 +145,7 @@ return apply
         local refused = false
         for _, diagnostic in ipairs(diagnostics) do
             if diagnostic.code == "NUPP2619" then
-                assert(diagnostic.line > 0 and diagnostic.col > 0, "positioned temporary-root refusal")
+                assert(diagnostic.span.offset > 0, "positioned temporary-root refusal")
                 refused = true
             end
         end

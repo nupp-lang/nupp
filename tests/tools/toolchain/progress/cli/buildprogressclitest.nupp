@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.buildprogressfixture")
+local fixture: any = loader("tests.helpers.buildprogressfixture")
 local testAssert: any = fixture.testAssert
 local tempProject: any = fixture.tempProject
 local run: any = fixture.run
@@ -11,7 +11,7 @@ function M.aBuildIsQuietWhenNobodyIsWatching(): nil
     local out, err = run(dir, "build")
     testAssert.eq(out, "", "nothing on standard output: " .. out)
     testAssert.eq(err, "", "and nothing on standard error: " .. err)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.progressAlwaysReportsToStandardError(): nil
@@ -22,7 +22,7 @@ function M.progressAlwaysReportsToStandardError(): nil
     local out, second = run(dir, "build --progress=always")
     testAssert.eq(out, "", "standard output stays clear")
     assert(second:match("modules reused"), "a second build reports reuse: " .. second)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.theEnvironmentSaysTheSameThingAndTheFlagOverrulesIt(): nil
@@ -31,7 +31,7 @@ function M.theEnvironmentSaysTheSameThingAndTheFlagOverrulesIt(): nil
     assert(viaEnv:match("built app in %d"), "NUPP_PROGRESS=always: " .. viaEnv)
     local _, refused = run(dir, "build -q", "NUPP_PROGRESS=always ")
     testAssert.eq(refused, "", "the flag overrules the environment: " .. refused)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aCheckNarratesOnTheSameTermsABuildDoes(): nil
@@ -51,7 +51,7 @@ function M.aCheckNarratesOnTheSameTermsABuildDoes(): nil
     assert(reused:match("modules reused"), "a second check reports reuse: " .. reused)
     local _, refused = run(dir, "check -q", "NUPP_PROGRESS=always ")
     testAssert.eq(refused, "", "the flag overrules the environment: " .. refused)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aCheckIsNotNarratedAtInJsonUnlessAsked(): nil
@@ -63,7 +63,7 @@ function M.aCheckIsNotNarratedAtInJsonUnlessAsked(): nil
     assert(decoded.timing.totalMs > 0, "and carries the numbers in the document instead")
     local _, narrated = run(dir, "check --json --progress=always")
     assert(narrated:match("checked app in %d"), "--progress overrules the silence --json implies: " .. narrated)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.jsonCarriesTheTimingAndStaysADocument(): nil
@@ -83,7 +83,7 @@ function M.jsonCarriesTheTimingAndStaysADocument(): nil
     assert(charged <= timing.totalMs + 1, "the activities cannot add up to more than the whole")
     local _, narrated = run(dir, "build --json --progress=always")
     assert(narrated:match("built app in %d"), "--progress overrules the silence --json implies: " .. narrated)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 return M

@@ -1,0 +1,17 @@
+--[[Repository paths, independent of a suite's subject directory.]]
+module tests.helpers.paths
+
+local loader: any = require
+local fs: any = loader("nupp.compiler.fs")
+local source: string = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("\\", "/")
+
+local named: string = assert(source:match("^(.*)/helpers/paths%.nupp$"))
+local working: string = fs.absolute(".") .. "/"
+
+--- The test directory, relative when it is below the directory the run started
+--- in. The loader names it in full, and a project environment rooted at a full
+--- path gives any relative file name a module name.
+export const tests: string = named:sub(1, #working) == working and named:sub(#working + 1) or named
+
+export const absoluteTests: string = fs.absolute(tests)
+export const root: string = fs.absolute(tests .. "/..")

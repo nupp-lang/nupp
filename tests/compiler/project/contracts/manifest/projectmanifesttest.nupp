@@ -1,10 +1,10 @@
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
-local fixture: any = loader("helpers.projectfixture")
+local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local libraries: any = loader("nupp.compiler.project.libraries")
 local fs: any = loader("nupp.compiler.fs")
-local paths: any = loader("helpers.paths")
+local paths: any = loader("tests.helpers.paths")
 local project: any = fixture.project
 local process: any = loader("nupp.compiler.process")
 local write: any = fixture.write
@@ -12,7 +12,7 @@ local read: any = fixture.read
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
-local hostSystem: any = loader("helpers.projectfixture").hostSystem
+local hostSystem: any = loader("tests.helpers.projectfixture").hostSystem
 
 local M = {}
 
@@ -93,15 +93,15 @@ function M.projectDependencyErrorsNameTheDeclaringManifest(): nil
             local config, reason, problem = project.loadManifest(root)
             testAssert.eq(config, nil)
             testAssert.eq(problem.code, case.code)
-            testAssert.eq(problem.filename, case.file or "nupp.lua")
-            assert(problem.msg:find(case.text, 1, true), reason)
+            testAssert.eq(problem.span.file, case.file or "nupp.lua")
+            assert(problem.message:find(case.text, 1, true), reason)
             if case.note then
                 assert(problem.notes[1]:find(case.note, 1, true), reason)
             end
             local diagnostics = {}
             testAssert.eq(project.check(root, {diagnostics = diagnostics}), 1)
             testAssert.eq(diagnostics[1].code, case.code)
-            testAssert.eq(diagnostics[1].filename, problem.filename)
+            testAssert.eq(diagnostics[1].span.file, problem.span.file)
         end)
     end
 end
@@ -161,7 +161,7 @@ end
             local function checked(compiled: any, reused: any): any
                 local diagnostics, produced = {}, {}
                 local status = project.check(a, {diagnostics = diagnostics, produced = produced})
-                testAssert.eq(status, 0, diagnostics[1] and diagnostics[1].msg)
+                testAssert.eq(status, 0, diagnostics[1] and diagnostics[1].message)
                 testAssert.eq(produced.timing.compiledModules, compiled)
                 testAssert.eq(produced.timing.reusedModules, reused)
             end
@@ -213,7 +213,7 @@ export const value = model.value
             testAssert.eq(project.check(a, {diagnostics = diagnostics}), 1)
             local refusal = assert(diagnostics[1])
             testAssert.eq(refusal.code, "NUPP2103")
-            assert(refusal.msg:find("project \"model\"", 1, true), refusal.msg)
+            assert(refusal.message:find("project \"model\"", 1, true), refusal.message)
             assert(refusal.notes[1]:find("app reaches model", 1, true), refusal.notes[1])
             local presented = loader("nupp.tools.cli.report").diagnosticValues(diagnostics)
             local edit = presented[1].fixes[1].edits[1]
@@ -506,7 +506,7 @@ function M.browserHostsCannotSelectNativeDistributionPlatforms(): nil
         "a check rejects the resolved host before applying a native layout"
     )
 
-    local status, _, _, output = loader("helpers.incli").run({"build", "--host", "browser"}, {cwd = dir})
+    local status, _, _, output = loader("tests.helpers.incli").run({"build", "--host", "browser"}, {cwd = dir})
     testAssert.eq(status, 1, "the command-line host override is also rejected\n" .. output)
     assert(output:find("platforms selects native binary hosts", 1, true), output)
     assert(loader("io.internal.files").stat(dir .. "/out") ~= "directory", "rejection writes no build output")
@@ -1038,8 +1038,8 @@ function M.checkedCdefIdentityUsesTheResolvedLibrary(): nil
     })
     local result = parser.parse([[cdef function step(): int32 from "\112hysics"
 return step]], "main.nupp")
-    local diagnostics = loader("helpers.fragment").check(result, "main.nupp", configured)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    local diagnostics = loader("tests.helpers.fragment").check(result, "main.nupp", configured)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local declaration = result.root[1][1]
     testAssert.eq(declaration.nativeLibraryName, "physics")
     testAssert.eq(declaration.resolvedLibrary, "@lib/physical.so")
@@ -1050,9 +1050,9 @@ return step]], "main.nupp")
     })
     static.targetProfile = {target = "without-loader", dynamicLoader = false}
     local linked = parser.parse([[cdef function step(): int32 from "physics"]], "linked.nupp")
-    testAssert.eq(#loader("helpers.fragment").check(linked, "linked.nupp", static), 0)
+    testAssert.eq(#loader("tests.helpers.fragment").check(linked, "linked.nupp", static), 0)
     local literal = parser.parse([[cdef function step(): int32 from "<default>"]], "literal.nupp")
-    local refused = loader("helpers.fragment").check(literal, "literal.nupp", static)
+    local refused = loader("tests.helpers.fragment").check(literal, "literal.nupp", static)
     testAssert.eq(refused[1] and refused[1].code, "NUPP2904", "a literal loader name is not a static binding")
     fixture.remove(root)
 end
@@ -1104,8 +1104,8 @@ function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs()
             }
         })
         local parsed = parser.parse("cdef function step(): int32 from \"physics\"\nreturn step()\n", "main.nupp")
-        local diagnostics = loader("helpers.fragment").check(parsed, "main.nupp", env)
-        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        local diagnostics = loader("tests.helpers.fragment").check(parsed, "main.nupp", env)
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local call = parsed.root[1][2].exprs[1]
         local ok, descriptor = pcall(tagged.descriptor, call, call.obj.inferredType)
         if problem then
@@ -1126,9 +1126,9 @@ function M.aLiteralDefaultLibraryNameIsStillALoaderName(): nil
     local path = root .. "/src/main.nupp"
     local parsed = loader("nupp.compiler.syntax.parser").parse(source, path)
     local env = fixture.compilerEnv.new(root, {cache = false})
-    local diagnostics = loader("helpers.fragment").check(parsed, path, env)
+    local diagnostics = loader("tests.helpers.fragment").check(parsed, path, env)
     fixture.remove(root)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local call = parsed.root[1][2].exprs[1]
     local descriptor = loader("nupp.compiler.vm.taggedforeign").descriptor(call, call.obj.inferredType)
     testAssert.eq(descriptor, "i\0\0step", "the call names the loader's default library")

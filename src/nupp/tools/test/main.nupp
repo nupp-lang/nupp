@@ -1,0 +1,58 @@
+--[[
+The test runner as a program of its own: build.targets.testRunner, and the guest
+the native core's delivery path runs. `nupp test` runs the same runner in the
+compiler (nupp.tools.cli.testrunner).
+]]
+module nupp.tools.test.main
+
+const byteapi = require("bytes")
+const runner = require("nupp.tools.test.runner")
+const shell = require("nupp.tools.test.shell")
+const terminal = require("io.cli")
+
+-- What suites load by name, which nothing here says to carry: a suite's `require`
+-- of a compiler module is then the carried one rather than a compile from source.
+@allow("unused-binding")
+const _DYNAMIC_REQUIRES = [[
+@requires-dynamically nupp.compiler.syntax.triviaarena
+@requires-dynamically nupp.compiler.syntax.triviaarena.table
+@requires-dynamically nupp.tools.vm.root
+@requires-dynamically nupp.tools.vm.project
+@requires-dynamically nupp.compiler.hostservices
+@requires-dynamically nupp.compiler.project.preludecache
+@requires-dynamically nupp.compiler.project.fingerprint
+]]
+
+-- A suite that requires the assertion module reaches this instance.
+package.loaded["assert"] = require("assert")
+
+-- The library a suite may use from Lua text, where no import carries it.
+@allow("unused-binding")
+const _CARRIED: {
+    any
+} = {
+    terminal.style,
+    math.Random,
+    table.Pool,
+    os.randombytes,
+    os.info,
+    require("utf8"),
+    byteapi.compress,
+    byteapi.Buffer,
+    require("serde.json"),
+    io.Path.of,
+    io.URI.of,
+    require("coroutine"),
+    io.popen
+}
+
+-- A worker is this program started again.
+rawset(_G, "__NUPP_TEST_RUNNER_COMMAND", shell.quote(io.cli.args[0]))
+
+local arguments: {string} = {}
+for index, argument in ipairs(io.cli.args) do
+    arguments[index] = argument
+end
+const status = runner.run("tests", arguments)
+io.stdout:flush()
+os.exit(status)

@@ -2,8 +2,8 @@
 -- contract tests additionally exercise wide slots and exact error paths.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
+local check = require("tests.helpers.fragment")
+local program = require("tests.program")
 local envMod = require("nupp.compiler.project.env")
 local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
 local env = envMod.new(HERE .. "/..")
@@ -17,7 +17,7 @@ local function run(case, source)
     local tree = parser.parse(source, name .. ".nupp")
     test.eq(#tree.errors, 0, "syntax errors")
     local diagnostics = check.check(tree, name .. ".nupp", env, {moduleName = name})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "check diagnostics")
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "check diagnostics")
 
     return program.run(tree, name)
 end

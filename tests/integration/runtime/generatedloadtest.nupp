@@ -3,16 +3,16 @@
 local test = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local fragment: any = loader("helpers.fragment")
-local program: any = loader("program")
-local env: any = loader("nupp.compiler.project.env").new(loader("helpers.paths").absoluteTests .. "/..")
+local fragment: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
+local env: any = loader("nupp.compiler.project.env").new(loader("tests.helpers.paths").absoluteTests .. "/..")
 local M = {}
 
 local function checked(source: string): any
     local result = parser.parse(source, "load-test.nupp")
     test.eq(#result.errors, 0, "syntax errors")
     local diagnostics = fragment.check(result, "load-test.nupp", env)
-    test.eq(#diagnostics, 0, "check: " .. tostring(diagnostics[1] and diagnostics[1].msg))
+    test.eq(#diagnostics, 0, "check: " .. tostring(diagnostics[1] and diagnostics[1].message))
 
     return result
 end

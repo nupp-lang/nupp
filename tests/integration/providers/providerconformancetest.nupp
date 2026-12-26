@@ -4,11 +4,11 @@ local test = require("assert")
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local env: any = loader("nupp.compiler.project.env")
-local providerState: any = loader("helpers.providerstate")
-local HERE: string = loader("helpers.paths").tests
+local providerState: any = loader("tests.helpers.providerstate")
+local HERE: string = loader("tests.helpers.paths").tests
 local M = {}
 
 local function verify(contract: string, provider: string): nil
@@ -17,9 +17,9 @@ local function verify(contract: string, provider: string): nil
     local source = file:read("a")
     file:close()
     local tree: any = parser.parse(source, path)
-    test.eq(#tree.errors, 0, tree.errors[1] and tree.errors[1].msg)
+    test.eq(#tree.errors, 0, tree.errors[1] and tree.errors[1].message)
     local diagnostics: any = check.check(tree, path, env.new(HERE .. "/.."))
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local suite: any = program.run(tree, "contract_" .. contract, path)
     local ok, problem = suite.test((loader(provider)))
     test.truthy(ok, provider .. ": " .. tostring(problem))

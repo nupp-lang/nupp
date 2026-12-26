@@ -8,13 +8,13 @@ local parser: any = loader("nupp.compiler.syntax.parser")
 local cst: any = loader("nupp.compiler.syntax.cst")
 local fmt: any = loader("nupp.tools.fmt")
 local semantic: any = loader("nupp.tools.lsp.semantic")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
 local fs: any = loader("nupp.compiler.fs")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 local function parse(src: any): any
@@ -24,7 +24,7 @@ end
 
 local function roundtrip(src: any): any
     local result = parse(src)
-    testAssert.eq(#result.errors, 0, "parse errors: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "parse errors: " .. (result.errors[1] and result.errors[1].message or ""))
     testAssert.eq(cst.textOf(result.root), src, "round trip")
     return result
 end
@@ -183,7 +183,7 @@ function M.formattingIsCanonicalAndIdempotent(): nil
         "\n"
     ) .. "\n"
     local formatted, errors = fmt.format(ugly, "test.nupp")
-    testAssert.eq(#errors, 0, "formatting reported: " .. (errors[1] and errors[1].msg or ""))
+    testAssert.eq(#errors, 0, "formatting reported: " .. (errors[1] and errors[1].message or ""))
     assert(formatted:find("associated type Tag is Named = Label", 1, true), "not canonically spaced:\n" .. formatted)
     local again = fmt.format(formatted, "test.nupp")
     testAssert.eq(again, formatted, "formatting is not idempotent")
@@ -281,10 +281,10 @@ end
 -- to spaces of its own length, as above.
 local function generate(src: any): any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].message or ""))
     env.loaded = {}
     local diagnostics = check.check(result, "test.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 
     return program.image(result, "test")
 end
@@ -333,10 +333,10 @@ function M.aRecordHoldingAnAssociatedDeclarationRuns(): nil
         ) .. "\n",
         "test.nupp"
     )
-    testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax errors: " .. (result.errors[1] and result.errors[1].message or ""))
     env.loaded = {}
     local diagnostics = check.check(result, "test.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     testAssert.eq(program.run(result, "test"), 2, "the record's field")
 end
 

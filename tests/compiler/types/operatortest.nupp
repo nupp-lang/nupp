@@ -2,11 +2,11 @@ local loader: any = require
 local testAssert = require("assert")
 -- Nil-coalescing and compound assignment: semantics, not just syntax.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local env = envMod.new(HERE .. "/..")
 
 -- A fixture's `return` is how the case hands its answer back, not a module
@@ -14,14 +14,14 @@ local env = envMod.new(HERE .. "/..")
 -- of it.
 local function run(src: any, tolerate: any): ...any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = {}
     for _, d in ipairs(check.check(result, "test.nupp", env)) do
         if d.code ~= tolerate and d.code ~= "NUPP2106" then
             diags[#diags + 1] = d
         end
     end
-    testAssert.eq(#diags, 0, "check: " .. (diags[1] and diags[1].msg or ""))
+    testAssert.eq(#diags, 0, "check: " .. (diags[1] and diags[1].message or ""))
     local chunk, err = program.load(result, "optest")
     if not chunk then
         error("does not load: " .. tostring(err), 2)

@@ -4,9 +4,9 @@ local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local stdlibcheck = require("tests.helpers.stdlibcheck")
 local diagsOf = stdlibcheck.diagsOf
 local assertClean = stdlibcheck.assertClean
@@ -42,7 +42,7 @@ function M.browserHttpProviderHasAPortableDependencyClosure(): nil
     local env = envMod.new(root)
     local diags = check.check(result, path, env, {host = "browser"})
     testAssert.eq(
-        diags[1] and diags[1].msg or "",
+        diags[1] and diags[1].message or "",
         "",
         "the browser HTTP provider must not reach a native implementation"
     )
@@ -169,7 +169,7 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries(): nil
         end
     end
     local ok, problem = pcall(function()
-        local browser = loader("helpers.providerstate").browserFiles(memory)
+        local browser = loader("tests.helpers.providerstate").browserFiles(memory)
         local paths = loader("io.internal.files.path")
         local root = paths.browser("data", "nupp", "files-test")
         local pathApi = loader("io.internal.path")
@@ -246,7 +246,7 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries(): nil
 end
 
 function M.browserHttpRejectsUnsupportedClientPolicy(): nil
-    local browser = loader("helpers.providerstate").browserHttp()
+    local browser = loader("tests.helpers.providerstate").browserHttp()
     for _, options in ipairs({{useragent = "nupp-test"}, {connecttimeoutms = 10}} as any) do
         local ok, problem = pcall(browser.newclient, options)
         assert(
@@ -257,7 +257,7 @@ function M.browserHttpRejectsUnsupportedClientPolicy(): nil
 end
 
 function M.browserHttpRejectsMalformedSharedInputsBeforeEffects(): nil
-    local browser = loader("helpers.providerstate").browserHttp()
+    local browser = loader("tests.helpers.providerstate").browserHttp()
     local uri = loader("io.internal.uri")
     local messages = loader("nupp.io.http.messages")
 
@@ -302,7 +302,7 @@ function M.nativeHttpProviderRejectsMalformedBoundaries(): nil
         close = function()
         end,
     }
-    local provider = loader("helpers.providerstate").nativeHttpProvider({
+    local provider = loader("tests.helpers.providerstate").nativeHttpProvider({
         BODY_INLINE = 0,
         BODY_UPLOAD = 1,
         BODY_FILE = 2,
@@ -342,7 +342,7 @@ function M.nativeHttpProviderRejectsMalformedBoundaries(): nil
 end
 
 function M.gpuAvailabilityAnswersWithoutRaising(): nil
-    local refused = loader("helpers.providerstate").browserGpu({
+    local refused = loader("tests.helpers.providerstate").browserGpu({
         await = function()
             error("WebGPU is unavailable", 0)
         end,
@@ -353,7 +353,7 @@ function M.gpuAvailabilityAnswersWithoutRaising(): nil
             return {driver = "webgpu"}
         end,
     }
-    testAssert.eq(loader("helpers.providerstate").browserGpu(host).available(), true)
+    testAssert.eq(loader("tests.helpers.providerstate").browserGpu(host).available(), true)
     testAssert.eq(host.closed.payload.operation, "runtime-close", "the probe closes the device it opened")
 end
 
@@ -430,7 +430,7 @@ function M.anHttpClientPumpsItsTransfersOnRequest(): nil
         close = function()
         end,
     }
-    local provider = loader("helpers.providerstate").nativeHttpProvider({
+    local provider = loader("tests.helpers.providerstate").nativeHttpProvider({
         BODY_INLINE = 0,
         BODY_UPLOAD = 1,
         BODY_FILE = 2,
@@ -461,7 +461,7 @@ end
 
 function M.browserCryptoRejectsMalformedHostValues(): nil
     local returned: any = {}
-    local browser = loader("helpers.providerstate").browserCrypto({
+    local browser = loader("tests.helpers.providerstate").browserCrypto({
         await = function(kind: any)
             return returned[kind]
         end,
@@ -499,7 +499,7 @@ end
 
 function M.browserSystemRejectsMalformedParallelism(): nil
     local value
-    local browser = loader("helpers.providerstate").browserSystem({
+    local browser = loader("tests.helpers.providerstate").browserSystem({
         await = function()
             return value
         end,
@@ -516,7 +516,7 @@ end
 function M.browserTimeRejectsMalformedClocksAndWakeResults(): nil
     local values: any = {now = 12.5, wall = 1000}
     local delivered
-    local browser = loader("helpers.providerstate").browserTime(
+    local browser = loader("tests.helpers.providerstate").browserTime(
         {
             await = function(_: any, payload: any)
                 return values[payload.operation]
@@ -581,7 +581,7 @@ function M.browserHttpRejectsMalformedHostValuesAndReleasesBodies(): nil
         end
     end
     local ok, problem = pcall(function()
-        local browser = loader("helpers.providerstate").browserHttp(memory)
+        local browser = loader("tests.helpers.providerstate").browserHttp(memory)
         local request: any = legacy.set(
             {url = assert(loader("io.internal.uri").newuri("https://example.com/"))},
             loader("nupp.io.http.messages").Request
@@ -634,7 +634,7 @@ function M.browserHttpTransfersItsBodyToTheReturnedResponse(): nil
             leases[id] = nil
         end,
     }
-    local browser = loader("helpers.providerstate").browserHttp(memory)
+    local browser = loader("tests.helpers.providerstate").browserHttp(memory)
     effects.request = function(_: any, effect: any, resume: any)
         if effect.operation == "read-body" then
             local lease = assert(leases[effect.lease])

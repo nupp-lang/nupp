@@ -1,7 +1,5 @@
--- The deal by recorded time the runner and CI's suite legs share, beside this
--- file's directory two levels up.
-local here = debug.getinfo(1, "S").source:match("^@(.*)[/\\][^/\\]*$") or "."
-local deal = dofile(here .. "/../../deal.lua")
+-- The deal by recorded time the runner and CI's suite legs share.
+local deal = require("nupp.tools.test.deal")
 
 local function plan(names, cost, audited, requested)
     local order, present, ordinary = {}, {}, 0

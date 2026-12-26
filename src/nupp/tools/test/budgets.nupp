@@ -1,0 +1,121 @@
+--[[
+Holds a run's suites to the time budgets in tests/budgets.nupp.
+]]
+module nupp.tools.test.budgets
+
+const fs = require("nupp.compiler.fs")
+const lanes = require("nupp.tools.test.lanes")
+const suites = require("nupp.tools.test.suites")
+const {type Suite} = require("nupp.tools.test.suites")
+
+--- A suite that took longer than its budget.
+export type Over = {
+    suite: string,
+    ms: number,
+
+    --- The part of `ms` its cases took, which is what a run fails it for.
+    casesMs: number,
+    budgetMs: number,
+
+    --- Whether the suite declares that budget, rather than taking its lane's.
+    declared: boolean
+}
+
+--- What a scheduled run fails a suite for, or why it cannot judge any.
+export type Failure = {
+    suite: string,
+    message: string
+}
+
+-- A suite a report names is not always one in the tree: a worker that died is
+-- named as one.
+local function laneOf(catalog: suites.Catalog): function(name: string): string
+    return function(name: string): string
+        local suite = catalog.byName[name]
+
+        return suite ~= nil and lanes.of(catalog.root, suite) or "shell"
+    end
+end
+
+--- The lines `--budgets` prints: each suite's budget and what it last took.
+export function lines(catalog: suites.Catalog, selected: {Suite}, recorded: {[string]: number}): {string}
+    local names: {string} = {}
+    for _, suite in ipairs(selected) do
+        names[#names + 1] = suite.name
+    end
+    local out: {string} = {("%-36s %-9s %7s %8s"):format("suite", "lane", "budget", "last")}
+    for _, row in ipairs(catalog.budgets.rows(names, laneOf(catalog), recorded) as {any}) do
+        local last = row.last ~= nil and ("%7.1fs"):format(row.last) or "       -"
+        out[
+            #out + 1
+        ] = (
+            "%-36s %-9s %6ds %s%s%s"
+        ):format(
+            row.suite,
+            row.lane,
+            row.budget,
+            last,
+            row.over and " over" or "",
+            row.reason ~= nil and "  " .. row.reason or ""
+        )
+    end
+
+    return out
+end
+
+--- The suites a run put over budget, the furthest over first.
+export function over(catalog: suites.Catalog, rows: {any}): {Over}
+    if catalog.budgets == nil then
+        return {}
+    end
+
+    return catalog.budgets.over(rows, laneOf(catalog))
+end
+
+--- Those of them that declare no budget, the slowest first.
+export function undeclared(catalog: suites.Catalog, found: {Over}): {Over}
+    if #found == 0 then
+        return {}
+    end
+
+    return catalog.budgets.undeclared(found)
+end
+
+--- Which of them fail. Only a scheduled run on the reference runner fails any, and
+--- only those that declare a budget and that the triage record (tests/triage.nupp)
+--- keeps.
+export function failures(catalog: suites.Catalog, found: {Over}): {Failure}
+    local policy = catalog.budgets
+    if #found == 0 or not policy.enforced(os.getenv) then
+        return {}
+    end
+    local text, problem = fs.readFile(catalog.root .. "/triage.nupp")
+    local dispositions: any = nil
+    local why: any = problem
+    if text ~= nil then
+        dispositions, why = policy.dispositions(text)
+    end
+    if dispositions == nil then
+        return {{suite = "nupp", message = "cannot read the triage record to judge budgets: " .. tostring(why)}}
+    end
+    local failed: {Failure} = {}
+    local failing = policy.failing(found, function(suite: string): string?
+        return dispositions[suite]
+    end)
+    for _, entry in ipairs(failing as {Over}) do
+        failed[
+            #failed + 1
+        ] = {
+            suite = entry.suite,
+            message = (
+                "its cases took %.1fs, more than %d%% over its %ds budget (tests/budgets.nupp)"
+            ):format(
+                entry.casesMs / 1000,
+                math.floor(policy.SLACK * 100 + 0.5),
+                math.floor(entry.budgetMs / 1000 + 0.5)
+            )
+        }
+    end
+
+    return failed
+end

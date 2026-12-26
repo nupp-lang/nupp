@@ -5,13 +5,14 @@
 -- arguments, a switch, do or or-exit expression among other operands), and the
 -- evaluator builds each into the tagged guest graph. The core runs the fixture
 -- (tests/core/guests/run.lua, case peSyntax).
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
-local recordfactory = require("helpers.recordfactory")
-local paths = require("helpers.paths")
+local recordfactory = require("tests.helpers.recordfactory")
+local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
@@ -19,7 +20,7 @@ local coreform = require("nupp.compiler.pe.coreform")
 local interpret = require("nupp.compiler.pe.interpret")
 local numeric = require("nupp.compiler.pe.numeric")
 local route = require("nupp.compiler.pe.route")
-local graphops = require("helpers.graphops")
+local graphops = require("tests.helpers.graphops")
 local M = {}
 
 local NAME = "nupp.core.catalogpesyntax"
@@ -36,14 +37,14 @@ local function checked()
         local text = file:read("a")
         file:close()
         local parsed = parser.parse(text, source.path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
         local diagnostics, moduleType = checker.check(parsed, source.path, env, {
             moduleName = source.name,
             strict = false,
             lints = {["unused-binding"] = "off"}
         })
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
         end
         declared[source.name] = true
         env.loaded[source.name] = {type = moduleType, exports = parsed.moduleExports}
@@ -60,14 +61,14 @@ local function checkedSources(sources)
     local out = {}
     for index, source in ipairs(sources) do
         local parsed = parser.parse(source.text, source.path)
-        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+        test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
         local diagnostics, moduleType = checker.check(parsed, source.path, env, {
             moduleName = source.name,
             strict = false,
             lints = {["unused-binding"] = "off"}
         })
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
         end
         declared[source.name] = true
         env.loaded[source.name] = {type = moduleType, exports = parsed.moduleExports}
@@ -377,7 +378,7 @@ function M.operandsDesugarToTheirCoreForms()
         .. "local function called(f: (function(integer): integer)?): integer?\n    return f?.(1)\nend\n\n"
         .. "local function read(p: P?): integer?\n    return p?.x\nend\n"
     local parsed = parser.parse(source, "operands.nupp")
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     checker.check(parsed, "operands.nupp", env, {moduleName = "operands", strict = false})
     local made = coreform.desugar(parsed.root, "operands.nupp")
@@ -416,7 +417,7 @@ function M.foreignStructsAreConstructedAsTheProfileDoes()
         .. "local function made(x: uint64): uint64\n    local p = Pair(x, 2ULL)\n    return p.a + p.b\nend\n\n"
         .. "export const result = made(1ULL)\n"
     local parsed = parser.parse(source, "=pestructs.nupp")
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, "=pestructs.nupp", env, {moduleName = "pestructs", strict = false})
     local input = {name = "pestructs", path = "=pestructs.nupp", parsed = parsed, diagnostics = diagnostics}

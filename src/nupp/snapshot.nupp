@@ -18,7 +18,11 @@ leaves it exactly as it was. `prepare` stops short of publication: the
 `Prepared` candidate can be inspected, then published or closed, and closing it
 discards its resources.
 
-External state is a resource. A table tracked under an application kind is
+A type that stands for something outside the heap has a restore policy, which
+`policy` declares apart from the type: every save of one goes through its
+`capture`, and every restore through its `prepare`.
+
+Other external state is a resource. A table tracked under an application kind is
 saved through that kind's `capture` descriptor and rebuilt in the restored
 placeholder by `restore`; a save that reaches a tracked table with no
 registration names its kind. The standard providers take part in whole-VM
@@ -28,9 +32,13 @@ against the size and SHA-256 it had at capture. A writable file needs a
 strategy, because restoring it could repeat or lose writes: `"reopen"` takes
 the file as it is, `"verify"` refuses a restore after it changed, and the
 default `"refuse"` fails the capture naming the file. Reopening never
-truncates. Sockets, HTTP transfers, compression streams, child processes and
-foreign handles refuse with what is open, and a graph save refuses an open
-file inside a value.
+truncates. HTTP transfers, compression streams and foreign handles refuse with
+what is open.
+
+The standard types have restore policies too. A file reopens, a socket or a
+child process comes back closed with an error that names the restore, and a GPU
+context, buffer, kernel or binding is made again on a new device. A buffer's
+contents are copied into the save unless `recompute` or `lose` says otherwise.
 
 `durable` writes a save meant to outlive the build that made it. It copies the
 value into a scratch VM and runs selection, metadata, sections and the
@@ -43,6 +51,7 @@ and version; migrating an older version is not yet supported and is refused.
 
 const host = require("nupp.vm.snapshot")
 const files = require("nupp.vm.files")
+const restorepolicies = require("nupp.runtime.restorepolicies")
 
 --- Per-operation policy for one record shape: `shape` is a record value or its
 --- runtime shape name, `name` its durable name, `transient` the fields saved as
@@ -365,28 +374,39 @@ export type RestoreContext = {
     path: string
 }
 
---- How a capture saves one resource type and a restore rebuilds it.
----
---- `capture` returns the descriptor, ordinary data a capture saves like any
---- other value. `prepare` rebuilds the resource from it without publishing
---- anything a running program could observe. `discard` releases a prepared
---- resource whose restore was abandoned. A resource a descriptor reaches is
---- prepared first and discarded last.
----
---- @field capture returns the descriptor saved for a value
---- @field prepare rebuilds a value from its descriptor
---- @field discard releases a prepared value whose restore was abandoned
-local type RestorePolicy<T, D> = {
-    capture: function(value: T): D,
-    prepare: function(descriptor: D, context: RestoreContext): T,
-    discard: (function(value: T): nil)?
-}
+-- The choice keeps the value only as long as the value keeps the choice.
+local dynamicChoose: any = restorepolicies.choose
+local choose = dynamicChoose as function<T>(borrows value: T, restorepolicies.Strategy?, any): nil
+
+--- Restores the contents of `value`, such as a GPU buffer, by running `recipe`
+--- on it, instead of saving a copy of them. The recipe is saved as any closure
+--- is. A restore runs it once every value is prepared, after the recipes chosen
+--- earlier, so it may read other restored values; it cannot suspend. Choosing
+--- one does not run it.
+--- @raises string when the type of `value` has no contents to choose for
+export function recompute<T>(borrows value: T, recipe: function(borrows value: T): nil): nil
+    choose(value, "recompute", recipe)
+end
+
+--- Saves a copy of the contents of `value`, which is what a GPU buffer does
+--- unless a program chooses otherwise.
+--- @raises string when the type of `value` has no contents to choose for
+export function readback<T>(borrows value: T): nil
+    choose(value, nil, nil)
+end
+
+--- Leaves the contents of `value` out of saves. A restored one is all zeros, for
+--- contents the program writes again before it reads them.
+--- @raises string when the type of `value` has no contents to choose for
+export function lose<T>(borrows value: T): nil
+    choose(value, "lose", nil)
+end
 
 --- Declares the restore policy of type `T`, with descriptor type `D`.
 ---
 --- The checker resolves a capture's policies by type, so the declaration is an
 --- exported constant, `export const policy = snapshot.policy<T, D>({...})`, in
 --- the package that declares `T`, and a type has at most one.
-export function policy<T, D>(declared: RestorePolicy<T, D>): RestorePolicy<T, D>
+export function policy<T, D>(declared: restorepolicies.RestorePolicy<T, D>): restorepolicies.RestorePolicy<T, D>
     return declared
 end

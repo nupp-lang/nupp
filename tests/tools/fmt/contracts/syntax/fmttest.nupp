@@ -1,5 +1,5 @@
 local loader: any = require
-local fixture: any = loader("helpers.formatfixture")
+local fixture: any = loader("tests.helpers.formatfixture")
 local testAssert: any = fixture.testAssert
 local fmt: any = fixture.fmt
 local formatter: any = fixture.formatter
@@ -13,7 +13,7 @@ function M.protocolsAfterResultsRemainRefusedByFormatting(): nil
     local formatted, errors = formatter:format(source, "test.nupp")
     testAssert.eq(formatted, source)
     testAssert.eq(errors[1] and errors[1].code, "NUPP1005")
-    testAssert.eq(errors[1] and errors[1].msg, "coroutine protocol clauses must precede the result type")
+    testAssert.eq(errors[1] and errors[1].message, "coroutine protocol clauses must precede the result type")
 end
 
 function M.switchExpressionIndentation(): nil
@@ -317,7 +317,7 @@ function M.protocolClauseOrdersAndTrailingFunctionsAreIdempotent(): nil
         testAssert.eq(fmt1(formatted), formatted, "formatting is idempotent")
         testAssert.eq(kinds(formatted), kinds(source), "formatting preserves syntax")
         local result = loader("nupp.compiler.syntax.parser").parse(formatted)
-        testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg)
+        testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message)
     end
 end
 

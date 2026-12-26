@@ -4,9 +4,9 @@ local M = {}
 
 local loader: any = require
 local parser = loader("nupp.compiler.syntax.parser")
-local check = loader("helpers.fragment")
+local check = loader("tests.helpers.fragment")
 local testAssert = loader("assert")
-local HERE: string = loader("helpers.paths").tests
+local HERE: string = loader("tests.helpers.paths").tests
 
 local environment: any
 
@@ -25,7 +25,7 @@ local function checked(name: string, source: string): any
     testAssert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics, moduleType, exports = check.check(parsed, filename, env(), {moduleName = name})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return {["interface"] = {type = moduleType}, exports = exports, path = filename, result = parsed}
@@ -242,7 +242,9 @@ end
 
 function M.anInterfaceCarriesTheFact(): nil
     local interfaceimage = loader("nupp.compiler.project.interfaceimage")
-    local library = checked("heaplibrary", [[
+    local library = checked(
+        "heaplibrary",
+        [[
 module heaplibrary
 export record Item
     n: integer
@@ -256,10 +258,9 @@ end
 export function push(out: {integer}, n: integer): nil
     out[#out + 1] = n
 end
-]])
-    local image = assert(
-        interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}})
+]]
     )
+    local image = assert(interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}}))
     local restored = assert(interfaceimage.decode(image)).heaplibrary
     local worker = loader("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
     worker.importModules({heaplibrary = restored})
@@ -282,7 +283,7 @@ end
     )
     local consumer = worker.checkFile(path)
     for _, diagnostic in ipairs(consumer.diags) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local guarantees = consumer.exports.callGuarantees
 

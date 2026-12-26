@@ -10,12 +10,12 @@ local legacy: any = require("tests.helpers.legacymetatables")
 -- The Lua generator's `keep` sink intrinsic and the Lua optimizer's allocation account
 -- went with that backend; the VM lowers `keep` as the call it is written as.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 local json: any = loader("testjson")
 local files: any = loader("io.internal.files")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 local function read(path: any)
     local file = assert(io.open(path, "rb"))
@@ -59,7 +59,7 @@ bench.report()
     testAssert.eq(#parsed.errors, 0)
     local diagnostics = check.check(parsed, "standalone-bench.nupp", standalone)
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     assert(envMod.resolveModule(standalone, "debug.bench"))
 end

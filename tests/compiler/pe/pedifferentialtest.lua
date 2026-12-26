@@ -23,9 +23,9 @@
 -- skipped, saying so, when there is none.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local checker = require("helpers.fragment")
+local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
-local paths = require("helpers.paths")
+local paths = require("tests.helpers.paths")
 local fs = require("nupp.compiler.fs")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
@@ -170,11 +170,11 @@ local function frontEnd(source)
     local parsed = parser.parse(source, NAME .. ".nupp")
     if #parsed.errors > 0 then
         local e = parsed.errors[1]
-        return nil, "syntax: " .. tostring(e.msg or e.message or e)
+        return nil, "syntax: " .. tostring(e.message or e.message or e)
     end
     for _, diagnostic in ipairs(checker.check(parsed, NAME .. ".nupp", env)) do
         if diagnostic.severity == "error" then
-            return nil, diagnostic.code .. ": " .. diagnostic.msg
+            return nil, diagnostic.code .. ": " .. diagnostic.message
         end
     end
     local ok, core = pcall(coreform.desugar, parsed.root, NAME .. ".nupp")

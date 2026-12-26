@@ -6,11 +6,11 @@
 local testAssert = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local program: any = loader("program")
-local check: any = loader("helpers.fragment")
+local program: any = loader("tests.program")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local env = envMod.new(HERE .. "/..")
 local M = {}
 
@@ -22,9 +22,9 @@ local simd = require("simd")
 
 local function compile(src: any)
     local result = parser.parse(src, "fixed.nupp")
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax errors")
+    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax errors")
     local diagnostics = check.check(result, "fixed.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "diagnostics")
 
     return program.run(result, "fixed", "fixed.nupp")
 end

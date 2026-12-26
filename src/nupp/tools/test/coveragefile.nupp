@@ -1,0 +1,47 @@
+--[[
+Hands a covered run's counters to `nupp test --coverage`, which merges them once
+the process has ended.
+]]
+module nupp.tools.test.coveragefile
+
+const fs = require("nupp.compiler.fs")
+const json = require("nupp.tools.test.json")
+
+--- The counters of a process whose own modules were built for coverage, and the
+--- file they go to. The variable alone does not say so: a command a case starts
+--- inherits it, and a nested runner keeps its usual processes.
+export type Counters = {
+    path: string,
+    hits: {[string]: {[any]: integer}}
+}
+
+--- This process's counters, or nil when it is not a covered run.
+export function find(): Counters?
+    local path = os.getenv("NUPP_COVERAGE_FILE")
+    local counters: any = path ~= nil and rawget(_G, "__nuppCoverage") or nil
+    if counters == nil then
+        return nil
+    end
+
+    return {path = path as string, hits = counters.hits}
+end
+
+--- Adds the counters to what the file already holds.
+export function save(counters: Counters): nil
+    local previous = json.readFile(counters.path)
+    local merged: {[string]: {[any]: integer}} = {}
+    if type(previous) == "table" and type(previous.hits) == "table" then
+        merged = previous.hits
+    end
+    for path, counts in pairs(counters.hits) do
+        local into = merged[path] or {}
+        merged[path] = into
+        for id, count in pairs(counts) do
+            into[id] = (into[id] or 0) + count
+        end
+    end
+    local wrote, problem = fs.writeFile(counters.path, json.encode({hits = merged}) .. "\n")
+    if not wrote then
+        io.stderr:write("nupp: cannot write coverage data: " .. tostring(problem) .. "\n")
+    end
+end

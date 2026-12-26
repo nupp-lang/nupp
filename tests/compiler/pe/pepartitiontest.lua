@@ -4,6 +4,7 @@
 -- by the evaluator and run on the core. An assignment of the parts to names
 -- never reaches the evaluator: the checker refuses it, since the parts are
 -- borrowed from the parent.
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -11,7 +12,7 @@ local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local artifact = require("nupp.compiler.vm.coreartifact")
-local recordfactory = require("helpers.recordfactory")
+local recordfactory = require("tests.helpers.recordfactory")
 local graph = require("nupp.compiler.vm.graph")
 local route = require("nupp.compiler.pe.route")
 local M = {}
@@ -70,7 +71,7 @@ export const fromNested = nested(b, 3)
 
 local function check(source)
     local parsed = parser.parse(source, PATH)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, PATH, env, {
         moduleName = NAME,
@@ -83,7 +84,7 @@ end
 
 local parsed, diagnostics = check(SOURCE)
 for _, diagnostic in ipairs(diagnostics) do
-    assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+    assert(diagnostic.severity ~= "error", places.line(diagnostic, SOURCE) .. ": " .. diagnostic.message)
 end
 local described = recordfactory.describe({{name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}}, NAME)
 local built = program.compile(described, route.profile())
@@ -112,7 +113,7 @@ function M.aLocalTakesBothParts()
 end
 
 function M.theCheckerRefusesAnAssignmentOfTheParts()
-    local _, found = check(
+    local refusedSource, found = check(
         [[
 module pepartition
 
@@ -131,7 +132,7 @@ end
     )
     local refused = false
     for _, diagnostic in ipairs(found) do
-        refused = refused or diagnostic.code == "NUPP2608" and diagnostic.line == 10
+        refused = refused or diagnostic.code == "NUPP2608" and places.line(diagnostic, refusedSource.source) == 10
     end
     test.eq(refused, true, "an assignment of partition's parts checks")
 end

@@ -7,9 +7,9 @@
 local loader: any = require
 local test = require("assert")
 local text: any = loader("nupp.tools.lsp.text")
-local shared: any = loader("helpers.sharedclient")
-local served: any = loader("helpers.sharedserver")
-local scratchdir: any = loader("helpers.scratchdir")
+local shared: any = loader("tests.helpers.sharedclient")
+local served: any = loader("tests.helpers.sharedserver")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 
 local LIB = table.concat(
     {

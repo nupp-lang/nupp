@@ -4,7 +4,7 @@ local testAssert = require("assert")
 -- no-input runtime function can be replaced by a scalar literal.
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("nupp.compiler.check")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 
 local sharedEnv = envMod.new(".")
@@ -15,7 +15,7 @@ local function diagnostics(src: any, enabled: any): any
     local opts = enabled == false and {} or {lints = {["prefer-comptime"] = "warning"}}
     local found = {}
     for _, diagnostic in ipairs(check.check(result, "test.nupp", sharedEnv, opts)) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
         if diagnostic.code == "NUPP2518" then
             found[#found + 1] = diagnostic
         end
@@ -30,10 +30,10 @@ local function applyFix(source: any, fix: any): any
         edits[#edits + 1] = edit
     end
     table.sort(edits, function(a, b)
-        return a.offset > b.offset
+        return a.span.offset > b.span.offset
     end)
     for _, edit in ipairs(edits) do
-        source = source:sub(1, edit.offset - 1) .. edit.newText .. source:sub(edit.offset + edit.length)
+        source = source:sub(1, edit.span.offset - 1) .. edit.newText .. source:sub(edit.span.offset + edit.span.length)
     end
 
     return source
@@ -78,7 +78,7 @@ function M.offersAnApiPreservingComptimeFix(): nil
             lints = {["prefer-comptime"] = "warning"}
         })
     ) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     testAssert.eq(program.run(parsed, "fixed", "fixed.nupp").total(), 140, "the fix keeps the answer")
     testAssert.eq(#diagnostics(rewritten), 0, "the fixed source is no longer suggested")

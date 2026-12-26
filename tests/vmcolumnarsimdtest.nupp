@@ -3,17 +3,17 @@
 local testAssert = require("assert")
 local loader: any = require
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
-local HERE: string = loader("helpers.paths").tests
+local program: any = loader("tests.program")
+local HERE: string = loader("tests.helpers.paths").tests
 local M = {}
 const EXECUTABLE = "vm-column-simd"
 
 -- Fails on any diagnostic that is not a warning.
 local function onlyWarnings(diagnostics: any): nil
     for _, diagnostic in ipairs(diagnostics) do
-        testAssert.eq(diagnostic.severity, "warning", diagnostic.code .. ": " .. diagnostic.msg)
+        testAssert.eq(diagnostic.severity, "warning", diagnostic.code .. ": " .. diagnostic.message)
     end
 end
 

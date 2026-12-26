@@ -12,9 +12,9 @@ local loader: any = require
 local test = require("assert")
 local fs: any = loader("nupp.compiler.fs")
 local text: any = loader("nupp.tools.lsp.text")
-local shared: any = loader("helpers.sharedclient")
-local served: any = loader("helpers.sharedserver")
-local scratchdir: any = loader("helpers.scratchdir")
+local shared: any = loader("tests.helpers.sharedclient")
+local served: any = loader("tests.helpers.sharedserver")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 
 local SHAPES = table.concat(
     {"module shapes", "", "export record Point", "    x: integer", "    y: integer", "end", "",},
@@ -131,7 +131,7 @@ function M.bodyAndInterfaceEditsAndARevertMatchAFreshRun(): nil
     write(dir, "lib.nupp", (LIB:gsub("x = 1", "z = 1")))
     local broken = agrees(dir, agent, "main.nupp", 1, 19, "main after an interface edit")
     assert(codes(broken):find("NUPP2004", 1, true), "the stale field is reported: " .. codes(broken))
-    local clean = loader("helpers.incli")
+    local clean = loader("tests.helpers.incli")
     local _, out = clean.run({"check", "--json", "main.nupp"}, {cwd = dir})
     local checked = loader("testjson").decode(out)
     test.eq(codes(checked.diagnostics), codes(broken), "a check of the files says the same")

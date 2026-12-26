@@ -5,8 +5,8 @@
 -- answers the same programs, which is what makes the suite differential.
 local testAssert = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local check = require("helpers.fragment")
-local program = require("program")
+local check = require("tests.helpers.fragment")
+local program = require("tests.program")
 local envMod = require("nupp.compiler.project.env")
 
 local HERE = assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"))
@@ -17,7 +17,7 @@ local function run(lines)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local diags = check.check(result, "test.nupp", env, check.library("nativetablestest"))
-    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].msg) or ""))
+    testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].message) or ""))
 
     return program.run(result, "native_tables_test", "test.nupp")
 end

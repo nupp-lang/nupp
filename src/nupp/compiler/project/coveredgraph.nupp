@@ -1,0 +1,223 @@
+--[[
+The order a decoded graph's covered values are made in.
+
+A value a restore policy covers is saved as its descriptor, which is ordinary
+data and may reach other covered values. `prepare` needs the whole descriptor,
+so the values it reaches come first: this walks from each covered node through
+its descriptor, prepares the covered nodes it meets, fills the plain ones and
+then prepares the node itself. What no descriptor reaches is left to the
+decoder.
+]] @!internal
+module nupp.compiler.project.coveredgraph
+
+--- How the walk reads the graph: the nodes one node refers to, those a covered
+--- node's descriptor starts from, and the field path from the root to a node.
+export type Reader = {
+    children: function(integer): {integer},
+    descriptor: function(integer): {integer},
+    path: function(integer): string
+}
+
+--- What the walk does with a node once everything it needs exists.
+---
+--- @field fill resolves a plain node's references
+--- @field prepare makes a covered node's value, reached at the given path
+export type Actions = {
+    fill: function(integer): nil,
+    prepare: function(integer, string): nil
+}
+
+--- A node as the plain codec decodes it.
+local type Edges = {
+    shape: integer?,
+    slots: {{object: integer?}}?,
+    array: {{object: integer?}}?,
+    pairs: {{object: integer?}}?,
+    source: any
+}
+
+local function step(name: string): string
+    if name:match("^[%a_][%w_]*$") then
+        return "." .. name
+    end
+
+    return ("[%q]"):format(name)
+end
+
+--- Reads the plain codec's `nodes`, whose references count from 0.
+--- `metatables` names each node's metatable node and `rootObject` the root.
+export function reader(nodes: {any}, schemas: {any}, metatables: {[integer]: integer}?, rootObject: integer?): Reader
+    local paths: {[integer]: string}? = nil
+
+    -- Calls `visit` with each node `index` refers to and the step to it.
+    local function each(index: integer, visit: function(integer, any): nil): nil
+        local node = nodes[index] as Edges
+        local fields = node.shape ~= nil and schemas[(node.shape as integer) + 1].fields or nil
+        for position, item in ipairs(node.slots or {}) do
+            if item.object ~= nil then
+                visit((item.object as integer) + 1, fields and fields[position] or nil)
+            end
+        end
+        for position, item in ipairs(node.array or {}) do
+            if item.object ~= nil then
+                visit((item.object as integer) + 1, position)
+            end
+        end
+        local list = node.pairs or {}
+        for position = 1, #list, 2 do
+            local key, item = list[position], list[position + 1]
+            if key.object ~= nil then
+                visit((key.object as integer) + 1, nil)
+            end
+            if item ~= nil and item.object ~= nil then
+                local named = key.object and nodes[(key.object as integer) + 1]
+                visit((item.object as integer) + 1, named and named.text or nil)
+            end
+        end
+        if type(node.source) == "table" and node.source.object ~= nil then
+            visit((node.source.object as integer) + 1, nil)
+        end
+        local metatable = metatables and metatables[index]
+        if metatable ~= nil then
+            visit(metatable, nil)
+        end
+    end
+
+    -- Every node's shortest path, found once for the graph.
+    local function allPaths(): {[integer]: string}
+        local found: {[integer]: string} = {}
+        if rootObject == nil then
+            return found
+        end
+        local queue: {integer} = {(rootObject as integer) + 1}
+        found[queue[1]] = ""
+        local head: integer = 1
+        while head <= #queue do
+            local at = queue[head]
+            local prefix = found[at] or ""
+            head += 1
+            each(at, function(child: integer, name: any): nil
+                if nodes[child] ~= nil and found[child] == nil then
+                    local suffix = type(name) == "string" and step(name as string)
+                        or name ~= nil and "[" .. tostring(name) .. "]"
+                        or ""
+                    found[child] = prefix .. suffix
+                    queue[#queue + 1] = child
+                end
+            end)
+        end
+
+        return found
+    end
+
+    return {
+        children = function(index: integer): {integer}
+            local found: {integer} = {}
+            each(index, function(child: integer, _: any): nil
+                found[#found + 1] = child
+            end)
+
+            return found
+        end,
+        descriptor = function(index: integer): {integer}
+            -- What a covered value keeps besides may reach the value itself.
+            local first = ((nodes[index] as Edges).slots or {})[1]
+
+            return first ~= nil and first.object ~= nil and {(first.object as integer) + 1} or {}
+        end,
+        path = function(index: integer): string
+            local known = paths
+            if known == nil then
+                known = allPaths()
+                paths = known
+            end
+            local path = (known as {[integer]: string})[index] or ""
+
+            return path == "" and "the root" or (path:gsub("^%.", ""))
+        end
+    }
+end
+
+--- Prepares every node of `covered`, each after those its descriptor reaches,
+--- and records in `filled` the nodes that need no further work.
+--- @raises string when two descriptors reach each other, or an action fails
+export function prepare(covered: {integer}, graph: Reader, actions: Actions, filled: {[integer]: boolean}): nil
+    local isCovered: {[integer]: boolean} = {}
+    for _, index in ipairs(covered) do
+        isCovered[index] = true
+    end
+    local open: {[integer]: boolean} = {}
+
+    -- A stack of its own: a chain of resources may be longer than the native
+    -- one allows.
+    local type Visit = {
+        index: integer,
+        plain: {integer},
+        waiting: {integer},
+        next: integer
+    }
+
+    -- The plain nodes the descriptor of `index` reaches, and the covered ones
+    -- where the walk stops.
+    local function visitOf(index: integer): Visit
+        local plain: {integer} = {}
+        local waiting: {integer} = {}
+        local seen: {[integer]: boolean} = {[index] = true}
+        local stack: {integer} = graph.descriptor(index)
+        while #stack > 0 do
+            local at = stack[#stack]
+            stack[#stack] = nil
+            if isCovered[at] then
+                if at == index or not seen[at] then
+                    seen[at] = true
+                    waiting[#waiting + 1] = at
+                end
+            elseif not seen[at] and not filled[at] then
+                seen[at] = true
+                plain[#plain + 1] = at
+                for _, child in ipairs(graph.children(at)) do
+                    stack[#stack + 1] = child
+                end
+            end
+        end
+
+        return {index = index, plain = plain, waiting = waiting, next = 1}
+    end
+
+    for _, first in ipairs(covered) do
+        if not filled[first] then
+            open[first] = true
+            local visits: {Visit} = {visitOf(first)}
+            while #visits > 0 do
+                local visit = visits[#visits]
+                local needed = visit.waiting[visit.next]
+                if needed ~= nil then
+                    visit.next += 1
+                    if open[needed] then
+                        error(
+                            "snapshot: the resource at " .. graph.path(
+                                needed
+                            ) .. " reaches itself through its own descriptor",
+                            0
+                        )
+                    elseif not filled[needed] then
+                        open[needed] = true
+                        visits[#visits + 1] = visitOf(needed)
+                    end
+                else
+                    -- Another visit may have filled some of these since.
+                    for _, index in ipairs(visit.plain) do
+                        if not filled[index] then
+                            filled[index] = true
+                            actions.fill(index)
+                        end
+                    end
+                    actions.prepare(visit.index, graph.path(visit.index))
+                    filled[visit.index] = true
+                    open[visit.index] = nil
+                    visits[#visits] = nil
+                end
+            end
+        end
+    end
+end

@@ -1,0 +1,141 @@
+--[[
+Puts a queue worker's Lua state back between the pieces it takes, so a suite
+starts from the state the runner began with and not from what the last one left.
+]]
+module nupp.tools.test.lanestate
+
+local type Values = {[any]: any}
+
+--- A state to go back to. `package.path` and `package.cpath` are part of it:
+--- a suite that points the loader somewhere changes where the next piece's modules
+--- come from.
+export type Baseline = {
+    globals: Values,
+    loaded: Values,
+    preload: Values,
+    path: string,
+    cpath: string,
+
+    --- Whether the modules a piece loads stay for the next one.
+    keepsModules: boolean
+}
+
+-- What the runtime keys each module's state by, in the globals.
+const STATE_PREFIX = "\0nupp:local-state:"
+-- The globals that hold the handles of io's process and file modules
+-- (io.internal.process, io.internal.portablefile), which make them on first use.
+-- `io.type` and `io.close` find a handle through these.
+const REGISTRIES: {[string]: boolean} = {__nuppProcessHandles = true, __nuppFileHandles = true}
+
+local function copy(values: Values): Values
+    local copied: Values = {}
+    for key, value in pairs(values) do
+        copied[key] = value
+    end
+
+    return copied
+end
+
+--- Takes the state as it is now.
+export function take(keepsModules: boolean): Baseline
+    local library: any = package
+
+    return {
+        globals = copy(_G as any),
+        loaded = copy(library.loaded),
+        preload = copy(library.preload),
+        path = library.path,
+        cpath = library.cpath,
+        keepsModules = keepsModules,
+    }
+end
+
+-- Puts back what changed and leaves what was added.
+local function repair(values: Values, baseline: Values): nil
+    for key, value in pairs(baseline) do
+        if values[key] ~= value then
+            values[key] = value
+        end
+    end
+end
+
+local function restore(values: Values, baseline: Values): nil
+    for key in pairs(copy(values)) do
+        if baseline[key] == nil then
+            values[key] = nil
+        end
+    end
+    repair(values, baseline)
+end
+
+local function isShareable(value: any): boolean
+    return type(value) == "function" or type(value) == "table"
+end
+
+-- Everything the modules loaded since the baseline are or export.
+local function publishedSince(baseline: Baseline): {[any]: boolean}
+    local published: {[any]: boolean} = {}
+    for name, module in pairs((package as any).loaded as Values) do
+        if baseline.loaded[name] ~= nil or not isShareable(module) then
+            continue
+        end
+        published[module] = true
+        if type(module) == "table" then
+            for _, item in pairs(module as Values) do
+                if isShareable(item) then
+                    published[item] = true
+                end
+            end
+        end
+    end
+
+    return published
+end
+
+-- The globals that outlive a piece: the state of the runtime's own modules, which
+-- a kept module goes on using, and a standard global that a kept module replaced
+-- with an export of its own.
+--
+-- Discarding a module's state strands it: the timer kept a source registered in a
+-- suspension state nothing read any more, and the next suite to sleep was told no
+-- readiness source was registered.
+local function keptGlobals(baseline: Baseline): Values
+    local kept: Values = {}
+    local published: {[any]: boolean}? = nil
+    for key, value in pairs(_G as any as Values) do
+        if type(key) == "string" and (key:sub(1, #STATE_PREFIX) == STATE_PREFIX or REGISTRIES[key]) then
+            kept[key] = value
+        elseif baseline.keepsModules
+            and baseline.globals[key] ~= nil
+            and baseline.globals[key] ~= value
+            and isShareable(value)
+        then
+            local exports = published or publishedSince(baseline)
+            published = exports
+            if exports[value] then
+                kept[key] = value
+            end
+        end
+    end
+
+    return kept
+end
+
+--- Puts the state back. A lane that keeps its modules has the entries it began
+--- with repaired, which keeps their identity without compiling again what the
+--- pieces loaded.
+export function putBack(baseline: Baseline): nil
+    local library: any = package
+    local kept = keptGlobals(baseline)
+    if baseline.keepsModules then
+        repair(library.loaded, baseline.loaded)
+    else
+        restore(library.loaded, baseline.loaded)
+    end
+    restore(library.preload, baseline.preload)
+    restore(_G as any, baseline.globals)
+    for key, value in pairs(kept) do
+        (_G as any)[key] = value
+    end
+    library.path, library.cpath = baseline.path, baseline.cpath
+end

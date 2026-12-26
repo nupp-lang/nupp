@@ -1,13 +1,14 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
-local assertions: any = loader("helpers.assertions")
+local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
 local windows = package.config:sub(1, 1) == "\\"
 local darwin = (loader("nupp.compiler.targetlayout").hostKey() or ""):find("apple-darwin", 1, true) ~= nil
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 -- One environment for the whole suite.
 --
@@ -19,7 +20,7 @@ local sharedEnv = envMod.new(HERE .. "/..")
 
 local function compile(src: any): (any, any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors" .. (result.errors[1] and (": " .. result.errors[1].msg) or ""))
+    testAssert.eq(#result.errors, 0, "syntax errors" .. (result.errors[1] and (": " .. result.errors[1].message) or ""))
     local diags = check.check(result, "test.nupp", sharedEnv)
 
     return result, diags
@@ -29,7 +30,7 @@ local function diagsOf(src: any): (any, any)
     local _, diags = compile(src)
     local out = {}
     for j, d in ipairs(diags) do
-        out[j] = d.code .. ":" .. d.line
+        out[j] = d.code .. ":" .. places.line(d, src)
     end
 
     return table.concat(out, " "), diags
@@ -43,7 +44,7 @@ local function run(src: any): ...any
     local result, diags = compile(src)
     local messages = {}
     for _, diagnostic in ipairs(diags) do
-        messages[#messages + 1] = diagnostic.code .. ":" .. diagnostic.line .. ": " .. diagnostic.msg
+        messages[#messages + 1] = diagnostic.code .. ":" .. places.line(diagnostic, src) .. ": " .. diagnostic.message
     end
     testAssert.eq(
         #diags,
@@ -216,7 +217,7 @@ function M.countedPointersExecuteBoundsOffsetsCountsAndSharedDowngrades(): nil
         run,
         source
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(a, 0)
     end
@@ -287,7 +288,7 @@ function M.countedByteSpansCarryNulBothWays(): nil
     )
 
     local ok, digest, sentBytes, received = pcall(run, source)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     if not ok then
         error(digest, 0)
     end

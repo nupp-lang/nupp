@@ -20,7 +20,7 @@ local function checkedScope(moduleName, path, source)
     local errors = {}
     for _, diagnostic in ipairs(checker.check(parsed, path, env, {})) do
         if diagnostic.severity == "error" then
-            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.msg
+            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.message
         end
     end
     assert(parsed.declaredModuleName == moduleName, "checked leaf module identity")
@@ -144,7 +144,7 @@ end
 
 function M.nativeLayoutConstantsComeFromCheckedNuppTypes()
     local units = require("nupp.compiler.pe.units")
-    local unitoptions = require("helpers.unitoptions")
+    local unitoptions = require("tests.helpers.unitoptions")
     local nativegraph = require("nupp.compiler.vm.nativegraph")
     local moduleName = "nupp.test.nativelayout"
     local path = ROOT .. "/src/nupp/test/nativelayout.nupp"

@@ -1,14 +1,15 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local fixed: any = loader("nupp.compiler.types.fixedwidth")
 local types: any = loader("nupp.compiler.types")
 local test = require("assert")
 
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 
 -- One environment for the whole suite.
 --
@@ -32,7 +33,7 @@ local function run(source: any, name: any): ...any
     local diagnostics = check.check(result, name, sharedEnv)
     local messages = {}
     for _, diagnostic in ipairs(diagnostics) do
-        messages[#messages + 1] = tostring(diagnostic.line) .. ": " .. diagnostic.msg
+        messages[#messages + 1] = places.line(diagnostic, source) .. ": " .. diagnostic.message
     end
     testAssert.eq(#diagnostics, 0, table.concat(messages, "; "))
 
@@ -79,7 +80,7 @@ return si, ui, quotient, remainder, shifted, compared, rounded, exponential, flo
     local diagnostics = check.check(result, "fixed-width.nupp", sharedEnv)
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            error(diagnostic.code .. ": " .. diagnostic.msg, 2)
+            error(diagnostic.code .. ": " .. diagnostic.message, 2)
         end
     end
 end
@@ -595,7 +596,7 @@ checkedTree = function(source)
     local diagnostics = check.check(result, "fixed-intrinsic.nupp", sharedEnv)
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then
-            error(diagnostic.code .. ": " .. diagnostic.msg, 2)
+            error(diagnostic.code .. ": " .. diagnostic.message, 2)
         end
     end
 

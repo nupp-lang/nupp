@@ -1,0 +1,157 @@
+--[[
+Reads the report a worker process leaves in a file of its own. Nothing a suite
+prints can be taken for a report, and one that is not whole is a failure rather
+than fewer tests.
+]]
+module nupp.tools.test.workerreport
+
+const json = require("nupp.tools.test.json")
+const {REPORT_SCHEMA_VERSION} = require("nupp.tools.test.options")
+
+-- A shell answers a command that a signal ended with the signal above this.
+const SIGNALLED: integer = 128
+
+local function isDuration(value: any): boolean
+    return type(value) == "number" and value >= 0 and value < math.huge
+end
+
+local function isCount(value: any): boolean
+    return isDuration(value) and value % 1 == 0
+end
+
+local function isArray(value: any): boolean
+    if type(value) ~= "table" then
+        return false
+    end
+    local ok, array = pcall(json.isArray, value)
+
+    return ok and array == true
+end
+
+local function isMetric(metric: any): boolean
+    return type(metric) == "table"
+        and type(metric.name) == "string"
+        and metric.name ~= ""
+        and type(metric.value) == "number"
+        and metric.value == metric.value
+        and metric.value ~= math.huge
+        and metric.value ~= -math.huge
+        and (metric.unit == nil or type(metric.unit) == "string")
+end
+
+-- What is wrong with a test row's measurements, or nil. The parent adds these up,
+-- so they are held to what the public metric interface takes.
+local function metricProblem(metrics: any): string?
+    if metrics == nil then
+        return nil
+    elseif not isArray(metrics) then
+        return "invalid worker metrics array"
+    end
+    for _, metric in ipairs(metrics as {any}) do
+        if not isMetric(metric) then
+            return "invalid worker metric"
+        end
+    end
+
+    return nil
+end
+
+local function isTestRow(record: any, counts: {[string]: integer}): boolean
+    return type(record) == "table"
+        and type(record.id) == "string"
+        and type(record.suite) == "string"
+        and type(record.name) == "string"
+        and type(record.status) == "string"
+        and counts[record.status] ~= nil
+        and isDuration(record.durationMs)
+        and (record.status ~= "failed" or type(record.failure) == "table" and type(record.failure.message) == "string")
+end
+
+local function claimProblem(claimed: any): string?
+    if claimed == nil then
+        return nil
+    elseif not isArray(claimed) then
+        return "invalid worker claims"
+    end
+    for _, name in ipairs(claimed as {any}) do
+        if type(name) ~= "string" then
+            return "invalid worker claim"
+        end
+    end
+
+    return nil
+end
+
+-- What is wrong with a decoded report, or nil.
+local function problemWith(report: any): string?
+    if type(report) ~= "table"
+        or report.schemaVersion ~= REPORT_SCHEMA_VERSION
+        or type(report.ok) ~= "boolean"
+        or not isArray(report.tests)
+        or not isArray(report.suites)
+        or not isDuration(report.durationMs)
+    then
+        return "invalid worker report header"
+    end
+    local counts: {[string]: integer} = {passed = 0, failed = 0, skipped = 0, ["not-executed"] = 0}
+    for _, record in ipairs(report.tests as {any}) do
+        if not isTestRow(record, counts) then
+            return "invalid worker test row"
+        end
+        local problem = metricProblem(record.metrics)
+        if problem ~= nil then
+            return problem
+        end
+        counts[record.status] = (counts[record.status] or 0) + 1
+    end
+    if not isCount(report.total) or report.total ~= #report.tests or report.ok ~= (counts.failed == 0) then
+        return "invalid worker total"
+    end
+    for _, key in ipairs({"passed", "failed", "skipped", "notExecuted"}) do
+        local status = key == "notExecuted" and "not-executed" or key
+        if report[key] ~= counts[status] then
+            return "invalid worker counter " .. key
+        end
+    end
+    -- A suite's own count is not held to the rows: a failed hook is a row and no
+    -- declared case, and a sliced suite may run no case at all.
+    for _, suite in ipairs(report.suites as {any}) do
+        if type(suite) ~= "table" or type(suite.suite) ~= "string" then
+            return "invalid worker suite row"
+        end
+    end
+
+    return claimProblem(report.claimed)
+end
+
+--- Reads the report at `path` of a worker that exited with `status`.
+---
+--- @return the report
+--- @return why there is none
+export function read(path: string, status: integer?): (any, string?)
+    if status == nil then
+        return nil, "missing worker exit status"
+    elseif status > SIGNALLED then
+        return nil, ("worker killed by signal %d (exit %d)"):format(status - SIGNALLED, status)
+    elseif status ~= 0 and status ~= 1 then
+        return nil, ("worker exit %d"):format(status)
+    end
+    local file, problem = io.open(path, "rb")
+    if file == nil then
+        return nil, "cannot read report: " .. tostring(problem)
+    end
+    local text = file:read("*a") or ""
+    file:close()
+    local decoded, report = pcall(json.decode, text)
+    if not decoded then
+        return nil, "JSON decode: " .. tostring(report)
+    end
+    local why = problemWith(report)
+    if why ~= nil then
+        return nil, why
+    elseif status ~= (report.ok and 0 or 1) then
+        return nil, "report and worker exit disagree: " .. tostring(status)
+    end
+
+    return report, nil
+end

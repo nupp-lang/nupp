@@ -8,10 +8,10 @@ local ansi: any = loader("io.cli")
 local cli: any = loader("nupp.tools.cli")
 local json: any = loader("testjson")
 
-local HERE: any = loader("helpers.paths").absoluteTests
+local HERE: any = loader("tests.helpers.paths").absoluteTests
 local NUPP = HERE .. "/../bin/nupp"
-local incli: any = loader("helpers.incli")
-local scratchdir: any = loader("helpers.scratchdir")
+local incli: any = loader("tests.helpers.incli")
+local scratchdir: any = loader("tests.helpers.scratchdir")
 
 local M = {}
 
@@ -96,7 +96,7 @@ function M.bashCompletesAProgramPathFromTheFilesystem(): nil
     local pipe = assert(io.popen(("cd '%s' && PATH='%s':\"$PATH\" bash -c '%s' 2>&1"):format(dir, bin, script)))
     local out = pipe:read("*a")
     pipe:close()
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(out == "src/main.nupp\n", "run src/ma<TAB> completes the file: " .. out)
 end
 
@@ -585,7 +585,7 @@ function M.migrateChecksThenAtomicallyRenamesAnnotatedLua(): nil
         result:find("local function keep(value: integer): integer", 1, true),
         "the written destination carries imported types"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.migrationWritesAnAnnotatedClassWithoutMetatables(): nil
@@ -615,10 +615,10 @@ function M.migrationWritesAnAnnotatedClassWithoutMetatables(): nil
     assert(plan.text:find("    __add: function(", 1, true), plan.text)
     assert(not plan.text:find("metamethod", 1, true), plan.text)
     local parsed = loader("nupp.compiler.syntax.parser").parse(plan.text, plan.destination)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local env = loader("nupp.compiler.project.env").new(HERE .. "/..")
-    for _, diagnostic in ipairs(loader("helpers.fragment").check(parsed, plan.destination, env)) do
-        error(diagnostic.code .. ": " .. diagnostic.msg .. "\n" .. plan.text)
+    for _, diagnostic in ipairs(loader("tests.helpers.fragment").check(parsed, plan.destination, env)) do
+        error(diagnostic.code .. ": " .. diagnostic.message .. "\n" .. plan.text)
     end
 end
 
@@ -659,7 +659,7 @@ return serde.of(Value)
     assert(migrated, output)
     local result = read()
     assert(result:find(".binding(Value)", 1, true) and not result:find("derive.Serde", 1, true), result)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.migrateDoesNotClaimFilesItNeverTouched(): nil
@@ -687,7 +687,7 @@ function M.migrateDoesNotClaimFilesItNeverTouched(): nil
     local untouched = io.open(dir .. "/waiting.lua", "rb")
     assert(untouched, "the later source remains where it was")
     untouched:close()
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.migrateJsonListsEveryPlanAfterAFailure(): nil
@@ -719,7 +719,7 @@ function M.migrateJsonListsEveryPlanAfterAFailure(): nil
         report.migrations[2].source == "waiting.lua" and report.migrations[2].written == false,
         "the untouched plan is reported as not written"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 local function exportProject(source: any): any
@@ -768,7 +768,7 @@ return game
     assert(not io.open(dir .. "/game.h", "rb"), "no header is written")
     local nested, nestedCode = captureStatusAt(dir, "export-c -o game.h src/game.nupp game.Grid")
     assert(nestedCode ~= 0 and nested:find("field \"cells\" is a nested array", 1, true), nested)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.exportCDerivesAValidGuardFromAnyPath(): nil
@@ -788,7 +788,7 @@ return game
         os.execute(("cd '%s' && cc -std=c11 -fsyntax-only 3d-game.h"):format(dir)) == 0,
         "the guard is a C identifier"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.exportCEmitsTheCanonicalTypedHeader(): nil
@@ -850,7 +850,7 @@ return game
         "an independent C++ compiler accepts the exported header"
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.theBinaryHonoursColourFlagsOnRealDiagnostics(): nil
@@ -882,7 +882,7 @@ function M.theBinaryHonoursColourFlagsOnRealDiagnostics(): nil
         "asking for colour and refusing it is a contradiction: " .. both
     )
 
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A name checked against a set compiled into the binary, or against the argument
@@ -904,7 +904,7 @@ function M.namesDecidableFromTheArgumentsAreUsageErrors(): nil
     end
     local _, validCode = captureStatusAt(dir, "lsp rename main.nupp 1 7 second")
     assert(validCode == 0, "a valid identifier previews the rename")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- `--version` is a spelling of the command rather than a second answer beside
@@ -934,7 +934,7 @@ function M.schemaStopsAtTheProgramBoundary(): nil
 
     local output, ok = captureAt(dir, "run main.nupp --schema")
     assert(ok and output == "--schema\n", "a program argument named --schema is preserved: " .. output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A diagnostic may quote a byte that is not UTF-8, and JSON text is Unicode. The
@@ -948,7 +948,7 @@ function M.jsonReportsSurviveASourceByteThatIsNotUtf8(): nil
     file:write("local s = 1 \255\n")
     file:close()
     local output = captureJsonAt(dir, "check --json bad.nupp")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     local decoded = json.decode(output)
     assert(decoded and decoded.ok == false, "the report is JSON: " .. output)
     assert(#decoded.diagnostics > 0, "and carries the diagnostic: " .. output)
@@ -996,7 +996,7 @@ function M.runGivesTheProgramItsOwnArgTable(): nil
     assert(ok and output == "s.lua\tinput.txt\t-v\t2\t2\n", "a Lua program's arg: " .. output)
     output, ok = captureAt(dir, "run v.nupp input.txt -v")
     assert(ok and output == "v.nupp\tinput.txt\t-v\t2\t42\n", "a Nupp program's arg: " .. output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A library error already names the tool, raised bare as `nupp: ...` or with a position
@@ -1022,7 +1022,7 @@ function M.runPrefixesAnErrorOnlyWhenItDoesNotNameNupp(): nil
     assert(code == 1 and output == "placed.lua:1: nupp: already named\n", output)
     output, code = captureStatusAt(dir, "run plain.lua")
     assert(code == 1 and output == "nupp: plain failure\n", output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.lintsUsesDefaultsOutsideAConfiguredProject(): nil
@@ -1032,7 +1032,7 @@ function M.lintsUsesDefaultsOutsideAConfiguredProject(): nil
     local output, ok = captureAt(dir, "lints")
     assert(ok, "the default lint catalogue needs no nupp.lua: " .. output)
     assert(output:find("unused-binding", 1, true), "the default catalogue is printed: " .. output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- A probe run as a program in a child process, with every compiler module the
@@ -1184,16 +1184,12 @@ function M.textAndJsonResolveByteOffsetsInEachSource(): nil
     local diagnostics = loader("nupp.compiler.diagnostics")
     local dir = scratchdir.holding({["first.nupp"] = "one\r\nπ = x\r\n", ["other.nupp"] = "a\n\tdef"})
     local first, other = dir .. "/first.nupp", dir .. "/other.nupp"
-    local note = {
-        filename = first,
-        offset = 11,
-        length = 1,
-        code = "NUPP2107",
+    local diagnostic = loader("nupp.compiler.diagnostic")
+    local note = diagnostic.at(first, 11, 1, "NUPP2107", "missing branch", {
         lint = "exhaustiveness",
-        msg = "missing branch",
         severity = "note",
-        related = {{filename = other, offset = 4, length = 3, message = "defined here"}}
-    }
+        related = {{file = other, offset = 4, length = 3, message = "defined here"}}
+    })
     local text: any, failed: any
     terminal.withcolormode("never", function()
         text, failed = diagnostics.render({note}, terminal.style(io.stderr))
@@ -1210,13 +1206,12 @@ function M.textAndJsonResolveByteOffsetsInEachSource(): nil
         .. other
         .. ":2:2: note: defined here\n 2 | \tdef\n   | \t^~~\n"
     assert(text == expected, text)
-    assert(note.line == nil and note.related[1].line == nil)
 end
 
 function M.rangelessDiagnosticsKeepTheErrorWithoutInventingALocation(): nil
     local report = loader("nupp.tools.cli.report")
     local diagnostics = loader("nupp.compiler.diagnostics")
-    local errors = {{offset = 0, msg = "no input"}}
+    local errors = {loader("nupp.compiler.diagnostic").about(nil, "", "no input")}
     local text: any, failed: any
     terminal.withcolormode("never", function()
         text, failed = diagnostics.render(errors, terminal.style(io.stderr))
@@ -1237,7 +1232,7 @@ function M.jsonPositionsAreResolvedThroughALineIndex(): nil
 
     local function at(offset: any, length: any): any
         local values = report.diagnosticValues({
-            {filename = path, offset = offset, length = length, code = "NUPP0001", msg = "x", severity = "error"}
+            loader("nupp.compiler.diagnostic").at(path, offset, length, "NUPP0001", "x")
         })
         return values[1].range
     end
@@ -1307,7 +1302,7 @@ function M.checkHoldsNuppFilesButNotLuaToTheStrictRules(): nil
     local output, code = captureStatusAt(dir, "check --strict probe.nupp")
     assert(code == 2, "--strict is gone: " .. output)
     assert(output:find("unknown option --strict", 1, true), output)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.checkRefusesAManifestItCannotLoad(): nil
@@ -1331,7 +1326,7 @@ function M.checkRefusesAManifestItCannotLoad(): nil
     os.remove(dir .. "/nupp.lua")
     local _, standalone = captureStatusAt(dir, "check m.nupp")
     assert(standalone == 0, "and without a manifest the file is checked on its own")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- `--deny` refuses a lint for one run without moving the project's level, so one
@@ -1372,7 +1367,7 @@ function M.checkDenyRaisesALintForOneRun(): nil
     local unknown, code = captureStatusAt(dir, "check --deny no-such-lint")
     assert(code == 2, "an unknown lint is a usage error: " .. unknown)
     assert(unknown:find("no-such-lint names no lint or category", 1, true), unknown)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.initListsItsTemplatesAsJson(): nil
@@ -1487,7 +1482,7 @@ function M.ownershipAuditEnumeratesForeignContractsAndUnsafeSites(): nil
         schema.properties.foreign and schema.properties.unsafe and schema.properties.regions,
         "the machine report has a discoverable schema"
     )
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.ownershipAuditFindsInlineAssertionsAndAffineCResults(): nil
@@ -1529,7 +1524,7 @@ function M.ownershipAuditFindsInlineAssertionsAndAffineCResults(): nil
     )
     assert(report.unsafe[3].kind == "unchecked C memory indexing", "expression permission includes the read")
     assert(report.unsafe[4].kind == "unsafe assertion expression", "expression markers are enumerable")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.ownershipAuditReportsFilesItCannotAnalyze(): nil
@@ -1547,7 +1542,7 @@ function M.ownershipAuditReportsFilesItCannotAnalyze(): nil
     local missing, missingCode = captureStatusAt(dir, "ownership-audit absent.nupp")
     assert(missingCode ~= 0, "unreadable input fails the audit")
     assert(missing:find("cannot read absent.nupp", 1, true), "the read failure is reported: " .. missing)
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 -- The cli module's header example, checked from a directory outside the repository.
@@ -1565,7 +1560,7 @@ function M.theCliHeaderExampleChecksOutsideTheRepository(): nil
     file:write(example)
     file:close()
     local output, code = captureStatusAt(dir, "check main.nupp")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(code == 0, "the example checks outside the repository:\n" .. output)
 end
 
@@ -1661,7 +1656,7 @@ function M.aChildForkingOnItsOwnScopeChecksInAProject(): nil
         )
     )
     local output, code = captureStatusAt(dir, "check")
-    loader("helpers.scratchdir").remove(dir)
+    loader("tests.helpers.scratchdir").remove(dir)
     assert(code == 0, "both patterns check in a project:\n" .. output)
 end
 

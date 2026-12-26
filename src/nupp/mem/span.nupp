@@ -103,9 +103,15 @@ regions. `mid` is the number of elements in the left region, so zero gives an
 empty left side and `count` gives an empty right side. Both children retain the
 parent as their root.
 
-Use a slice for one subrange and `splitat` when two disjoint writable regions
-must be live together. Unknown indexes and bounds otherwise conservatively
-overlap.
+`chunks(size)` divides a writer into regions of `size` elements, the last one
+shorter when the count does not divide evenly and none at all when it is zero.
+`chunks[index]` is the writer of one region. Regions named by different
+constant indexes may be live together; an index the checker cannot tell apart
+from another overlaps it.
+
+Use a slice for one subrange, `splitat` when two disjoint writable regions must
+be live together and `chunks` when there are as many as the count asks for.
+Unknown indexes and bounds otherwise conservatively overlap.
 
 ## Shared range for several spans
 
@@ -368,6 +374,31 @@ record span.WriteSplit<T, const Layout: string = "packed">
     @readonly right: span.WriteSpan<T, Layout> borrows (anchor)
 end
 
+--- How many elements one chunk may hold: at least one, and no more than addressable
+--- storage could. A constant outside this range is refused when the program is
+--- checked; a computed one enters through `types.admit`.
+--- @export
+type span.ChunkSize = types.range(integer, 1, 0x7fffffffffff)
+
+--- Consecutive non-overlapping writable regions of one parent writer, each as long
+--- as the chunk size except the last, which holds what is left.
+---
+--- `chunks[index]` is the writer of one region. Regions named by different constant
+--- indexes are disjoint, so both may be written at once; an index the checker
+--- cannot tell apart from another conflicts with it. Only this module can declare an
+--- implementation, so the contract is proof that no two indexes share an element.
+--- @export
+sealed interface span.WriteChunks<T, const Layout: string = "packed">
+    --- How many regions there are: zero when the parent is empty.
+    @readonly count: integer
+
+    metamethod __len: @nosuspend function(borrows self: WriteChunks<T, Layout>): integer
+    metamethod __index: @nosuspend function(
+        borrows self: WriteChunks<T, Layout>,
+        index: integer
+    ): span.WriteSpan<T, Layout> borrows (self)
+end
+
 --- An affine checked write range. Its live token keeps the source under an
 --- incompatible-borrow barrier until `drop` or scope exit consumes it. Only
 --- this module can declare an implementation.
@@ -418,6 +449,21 @@ sealed interface span.WriteSpan<T, const Layout: string = "packed"> is span.Writ
     @partition(left, right)
     splitat: function(exclusive self: WriteSpan<T, Layout>, mid: integer): span.WriteSplit<T, Layout> borrows (self)
 
+    --- Divides this range into consecutive non-overlapping regions of `size`
+    --- elements, the last one shorter when the count does not divide evenly.
+    ---
+    --- ```nupp:fragment
+    --- local writable = values:write()
+    --- local chunks = writable:chunks(1024)
+    --- for index = 1, chunks.count do
+    ---     update(chunks[index])
+    --- end
+    --- ```
+    chunks: function(
+        exclusive self: WriteSpan<T, Layout>,
+        size: span.ChunkSize
+    ): span.WriteChunks<T, Layout> borrows (self)
+
     --- Copies a checked element range, including overlapping ranges.
     copyfrom: function(
         exclusive self: WriteSpan<T, Layout>,
@@ -443,6 +489,42 @@ type span.Writable<T, const Layout: string = "packed"> = affine(span.WriteSpan<T
 --- An affine fixed-width writable span.
 --- @export
 type span.FixedWritable<T, const N: integer> = affine(span.FixedWriteSpan<T, N>, span.destroyWriteSpan)
+
+-- How many chunks of `size` cover `total` elements, without adding past either.
+local function chunkCount(total: integer, size: integer): integer
+    if size % 1 ~= 0 or size < 1 then
+        error("nupp: write chunk size must be a positive integer", 3)
+    end
+
+    return total // size + (total % size == 0 and 0 or 1)
+end
+
+--- The regions `chunks` divides a writer of any layout into.
+local record WriteChunksImpl<T, const Layout: string = "packed"> is span.WriteChunks<T, Layout>
+    @private @readonly anchor: any
+    @private @readonly rows: span.WriteSpan<T, Layout> borrows (anchor)
+    @private @readonly size: integer
+    @private @readonly total: integer
+    @readonly count: integer
+
+    function __len(borrows self: WriteChunksImpl<T, Layout>): integer
+        return self.count
+    end
+
+    function __index(borrows self: WriteChunksImpl<T, Layout>, index: integer): span.WriteSpan<T, Layout> borrows (self)
+        if index % 1 ~= 0 or index < 1 or index > self.count then
+            error("nupp: write chunk index out of bounds", 2)
+        end
+        const before = (index - 1) * self.size
+        const last = math.min(before + self.size, self.total)
+        -- Every index names its own region, so a child made here overlaps none made
+        -- for another index while the parent stays lent to these chunks.
+        @unsafe do
+            const chunk = (self.rows as any):slice(before + 1, last) as span.WriteSpan<T, Layout>
+            return own.region(self, chunk, before + 1, last)
+        end
+    end
+end
 
 --- The sole runtime representation of a dynamic writable span.
 local record WriteSpanImpl<T> is span.WriteSpan<T>
@@ -528,6 +610,17 @@ local record WriteSpanImpl<T> is span.WriteSpan<T>
             copyElements(output:ref(), input:ref(), count)
             own.drop(output)
         end
+    end
+
+    --- Divides this range into consecutive non-overlapping regions.
+    function chunks(exclusive self: WriteSpanImpl<T>, size: span.ChunkSize): span.WriteChunks<T> borrows (self)
+        return WriteChunksImpl(
+            anchor = self,
+            rows = self,
+            size = size,
+            total = self.count,
+            count = chunkCount(self.count, size)
+        ) as span.WriteChunks<T>
     end
 
     function shared(borrows self: WriteSpanImpl<T>): span.Span<T> borrows (self)
@@ -661,6 +754,17 @@ local record FixedWriteSpanImpl<T, const N: integer> is span.FixedWriteSpan<T, N
             copyElements(output:ref(), input:ref(), count)
             own.drop(output)
         end
+    end
+
+    --- Divides this range into consecutive non-overlapping regions.
+    function chunks(exclusive self: FixedWriteSpanImpl<T, N>, size: span.ChunkSize): span.WriteChunks<T> borrows (self)
+        return WriteChunksImpl(
+            anchor = self,
+            rows = self,
+            size = size,
+            total = self.count as integer,
+            count = chunkCount(self.count as integer, size)
+        ) as span.WriteChunks<T>
     end
 
     function shared(borrows self: FixedWriteSpanImpl<T, N>): span.FixedSpan<T, N> borrows (self)
@@ -1092,6 +1196,20 @@ local record ColumnWriteSpanImpl<T> is span.WriteSpan<T, "columnar">
                 count = self.count - mid
             ) as span.WriteSpan<T, "columnar">
         )
+    end
+
+    --- Divides this range into consecutive non-overlapping regions.
+    function chunks(
+        exclusive self: ColumnWriteSpanImpl<T>,
+        size: span.ChunkSize
+    ): span.WriteChunks<T, "columnar"> borrows (self)
+        return WriteChunksImpl(
+            anchor = self,
+            rows = self,
+            size = size,
+            total = self.count,
+            count = chunkCount(self.count, size)
+        ) as span.WriteChunks<T, "columnar">
     end
 
     drop: @nosuspend function(takes self: ColumnWriteSpanImpl<T>): nil

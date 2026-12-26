@@ -1,9 +1,10 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 -- else-if: an `else` containing one unannotated `if`, or two mutually exclusive
 -- literal tests of one local, are an `elseif` chain written longhand.
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
+local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
 
 -- One environment for the whole suite.
@@ -17,7 +18,7 @@ local sharedEnv = envMod.new(".")
 local function lint(src: any, opts: any): any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
-    local diags = check.check(result, "test.nupp", sharedEnv, opts or {})
+    local diags = places.seen(check.check(result, "test.nupp", sharedEnv, opts or {}), src)
     local found = {}
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2510" then
@@ -51,10 +52,10 @@ local function applyFix(source: any, fix: any): any
         edits[#edits + 1] = edit
     end
     table.sort(edits, function(a, b)
-        return a.offset > b.offset
+        return a.span.offset > b.span.offset
     end)
     for _, edit in ipairs(edits) do
-        source = source:sub(1, edit.offset - 1) .. edit.newText .. source:sub(edit.offset + edit.length)
+        source = source:sub(1, edit.span.offset - 1) .. edit.newText .. source:sub(edit.span.offset + edit.span.length)
     end
 
     return source

@@ -1,17 +1,17 @@
 local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("helpers.fragment")
-local program: any = loader("program")
+local check: any = loader("tests.helpers.fragment")
+local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local M = {}
 
 local function compile(source: any, opts: any): any
     local result = parser.parse(source, "ownership-region.nupp")
-    assert(#result.errors == 0, result.errors[1] and result.errors[1].msg)
+    assert(#result.errors == 0, result.errors[1] and result.errors[1].message)
     local diagnostics = check.check(result, "ownership-region.nupp", envMod.new(HERE .. "/.."), opts)
-    assert(#diagnostics == 0, diagnostics[1] and diagnostics[1].msg)
+    assert(#diagnostics == 0, diagnostics[1] and diagnostics[1].message)
 
     return result
 end

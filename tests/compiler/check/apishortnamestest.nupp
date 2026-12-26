@@ -1,11 +1,11 @@
 local loader: any = require
 local test = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
-local checker: any = loader("helpers.fragment")
+local checker: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
-local program: any = loader("program")
+local program: any = loader("tests.program")
 local mathRuntime: any = loader("nupp.compiler.runtime.math")
-local HERE: any = loader("helpers.paths").tests
+local HERE: any = loader("tests.helpers.paths").tests
 local ROOT = HERE .. "/.."
 local M = {}
 
@@ -16,7 +16,7 @@ local function futureModule(name: any, path: any, transform: any): (any, any)
     file:close()
     local transformed = transform(source)
     local _, diagnostics = envMod.checkModuleSource(env, ROOT .. "/" .. path, transformed, {moduleName = name})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 
     return env, transformed
 end
@@ -25,7 +25,7 @@ local function checked(source: any, env: any): any
     local parsed = parser.parse(source, "short-names.nupp")
     test.eq(#parsed.errors, 0)
     local diagnostics = checker.check(parsed, "short-names.nupp", env)
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
 
     return parsed
 end
