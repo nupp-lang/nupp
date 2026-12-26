@@ -272,7 +272,7 @@ conformance.case(
         reframed(saved.bytes, function(frame: any): nil
             test.eq(frame[2], 2)
             test.eq(frame[6], nil)
-            test.eq(frame[7], "body")
+            test.eq(frame[7], "typed")
         end)
     end
 )
@@ -292,10 +292,16 @@ conformance.case(
             )
         end
 
-        local ok, answer = named(nil, "body")
+        local ok, answer = named(nil, "typed")
         test(ok, tostring(answer))
         test.eq(answer, 5, "the frame as it was written resumes")
-        for _, other in ipairs({{nil, "bods"}, {nil, "body2"}, {nil, nil}, {nil, 7}, {"digest", "body"}} as {{any}}) do
+        for _, other in ipairs({
+            {nil, "types"},
+            {nil, "typed2"},
+            {nil, nil},
+            {nil, 7},
+            {"digest", "typed"}
+        } as {{any}}) do
             local restored, problem = named(other[1], other[2])
             test(not restored, "a frame of " .. tostring(other[2]) .. " restores")
             test(tostring(problem):find("invalid coroutine frame identity", 1, true) ~= nil, tostring(problem))

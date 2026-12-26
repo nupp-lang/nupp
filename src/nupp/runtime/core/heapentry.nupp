@@ -137,7 +137,7 @@ export function run(binding: voidptr): uint64
             local control = native.offset(rootStorage, native.fieldOffset<rootentry.Storage>("root"))
             local mark = native.offset(control, native.fieldOffset<frames.RootControl>("mark"))
             local serial = native.load64(mark, native.fieldOffset<framearena.Mark>("serial"))
-            local pairs = frames.rootRangeCount(
+            local pairs = roots.rootRangeCount(
                 state,
                 control,
                 serial,

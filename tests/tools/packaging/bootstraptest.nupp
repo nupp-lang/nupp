@@ -454,7 +454,7 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         assert(os.execute(("git -C '%s/%s' init -q"):format(dir, checkout)) == 0)
     end
 
-    local function cli(checkout: any, arguments: any): ...any
+    local function cli(checkout: any, arguments: any, setting: any): ...any
         local command = "scripts/core-cli"
         if arguments:sub(1, 4) == "run " then
             command, arguments = "bin/nupp", arguments:sub(5)
@@ -466,8 +466,9 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         return capture(
             (
                 "%s NUPP_RUNTIME=core NUPP_CORE_AUTO_REBUILD=1 NUPP_CORE_SECOND_STAGE=0 "
+                .. "CI= NUPP_CORE_FALLBACK= %s "
                 .. "NUPP_CORE_CLI_STORE='%s/store' sh '%s/%s/%s' %s 2>&1"
-            ):format(NO_VM_CLI, dir, dir, checkout, command, arguments)
+            ):format(NO_VM_CLI, setting or "", dir, dir, checkout, command, arguments)
         )
     end
 
@@ -614,9 +615,27 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         plant("b/scripts/core-self-build", (selfBuild:gsub("guest build: missing source", "syntax error in")), "755")
         os.execute("sleep 1")
         plant("b/src/a.nupp", "eight\n")
-        local broken = cli("b", "run version")
-        assert(broken:find("running the last one that did", 1, true), broken)
+        local broken, fellBack = cli("b", "run fmt")
+        assert(fellBack and broken:find("running the last one that did", 1, true), broken)
         assert(builds() == 13, "only the builder tried")
+        -- The failure is remembered, and so is what a command says about it.
+        broken, fellBack = cli("b", "run fmt")
+        assert(fellBack and broken:find("running the last one that did", 1, true), broken)
+        -- A command that answers for these sources fails instead.
+        for _, name in ipairs({"test", "check", "fixpoint", "version", "--version"}) do
+            local refused, passed = cli("b", "run " .. name)
+            assert(not passed and refused:find("did not build from these sources", 1, true), name .. ": " .. refused)
+            local allowed, ran = cli("b", "run " .. name, "NUPP_CORE_FALLBACK=1")
+            assert(ran and allowed:find("running the last one that did", 1, true), name .. ": " .. allowed)
+        end
+        assert(not select(2, cli("b", "run fmt", "CI=true")), "CI runs no older compiler")
+        assert(select(2, cli("b", "run fmt", "CI=true NUPP_CORE_FALLBACK=1")), "unless it is asked to")
+        assert(builds() == 13, "nothing tries the same sources again")
+        -- The first command to meet a broken build fails too.
+        os.execute("sleep 1")
+        plant("b/src/a.nupp", "nine\n")
+        assert(not select(2, cli("b", "run test")), "the command that tried the build runs nothing")
+        assert(builds() == 14, "having tried it once")
     end)
     loader("helpers.scratchdir").remove(dir)
     assert(ok, problem)

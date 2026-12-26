@@ -591,10 +591,11 @@ export function describeModule(
         end
         arguments = name
         -- Spliced into the module, so it is checked by the module's edition: it
-        -- names no type and indexes no array, which every edition reads alike.
+        -- names no type and indexes no array, which every edition reads alike, and
+        -- calls nothing the checker refuses in a program.
         opening = opening .. (
-            "local %s: {[any]: any} = {} do local argv = rawget(_G, \"arg\") as {[any]: any} "
-            .. "local count = #(argv as {any}) %s[0] = count for i = 1, count do %s[i] = rawget(argv, i) end end "
+            "local %s: {[any]: any} = {} do local argv = (_G as any).arg as {[any]: any} "
+            .. "local count = #(argv as {any}) %s[0] = count for i = 1, count do %s[i] = argv[i] end end "
         ):format(name, name, name)
     end
     local openingBytes = #opening

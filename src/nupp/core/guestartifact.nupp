@@ -5,6 +5,7 @@ module nupp.core.guestartifact
 -- library call ids and element kinds the writer emits by must be the
 -- runtime's own, or a guest reads its artifact wrongly.
 local executable = require("nupp.compiler.vm.coregraphexecutable")
+local extent = require("nupp.compiler.vm.coregraphextent")
 local targetLayout = require("nupp.compiler.targetlayout")
 local literal = require("nupp.compiler.backend.literal")
 local schema = require("nupp.compiler.vm.coregraphschema")
@@ -106,7 +107,7 @@ local function validate(scopes: any, loader: boolean, target: string, saved: any
         modulebound = bounds.modules,
         callbound = bounds.calls,
         instructionbound = bounds.instructions,
-        depthbound = executable.depthbound
+        depthbound = extent.depthbound
     }) do
         assert(
             value(CATALOG, name, "guest catalog bound") == expected,

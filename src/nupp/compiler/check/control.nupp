@@ -428,6 +428,7 @@ export function install(c: state.Checker): state.StatHandlers
     c.auditOwnershipJoin = auditOwnershipJoin
 
     c.ownershipSnapshot = ownershipSnapshot
+    c.restoreSourceLoans = restoreSourceLoans
     c.ownershipRewind = ownershipRewind
 
     ---------------------------------------------------------------------

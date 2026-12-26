@@ -16,7 +16,7 @@ local pools = require("nupp.core.bytecode.pool")
 
 --- A type a pool entry names: the module digest and the symbol of a record's
 --- identity.
-export type RecordType = {
+local type RecordType = {
     digest: string,
     symbol: string
 }
