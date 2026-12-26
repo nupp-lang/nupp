@@ -393,8 +393,8 @@ graph TD
 
 ## Tasks
 
-- [ ] `nogc-placement` Place every kind of allocation (**PHASE**)
-  - [ ] `nogc-sites` Decide a class for every allocating operation (R1)
+- [x] `nogc-placement` Place every kind of allocation (**PHASE**)
+  - [x] `nogc-sites` Decide a class for every allocating operation (R1)
     - Depends on spec: `core-interpreter`
     - In-process tests give an array, a map, a set and an `any` box that stays in its function frame storage or a scalar replacement, and one of each that escapes the collected heap with its reason.
     - The lowering fails on an allocating operation with no decision, shown by an in-process test that removes one kind's rule.
@@ -423,7 +423,7 @@ graph TD
     - An in-process test refuses a function in which one site falls back and one whose callee falls back, each naming the site and the reason, with a `nupp explain` entry.
     - A call through an interface method or a function type declared `@nogc` passes, by an in-process test.
     - A function that allocates only frame storage passes, and its bytecode is the same with and without the annotation.
-  - [ ] `nogc-library-list` Hold the standard library to its list (R6)
+  - [x] `nogc-library-list` Hold the standard library to its list (R6)
     - A checked-in list names every public standard library function whose report is empty, and an in-process test fails when one gains a fallback or a listed name is missing.
 - [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
   - [ ] `nogc-closures` Keep a closure and its cells in frame storage (R1)
