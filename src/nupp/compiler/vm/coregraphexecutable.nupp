@@ -885,7 +885,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         frameAt = emit({"ENTER", 0, 0, 0, 0, 0}, 0)
         for value = 1, g.nparams as integer do
             if typedClass[value] ~= nil then
-                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 0)
+                -- What it raises is the function's, whose position a graph
+                -- records first.
+                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 1)
             end
         end
         if own ~= nil then
