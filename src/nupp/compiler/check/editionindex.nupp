@@ -16,15 +16,15 @@ reads one shape and agrees on the offset by construction:
   iterator counts from 0;
 - the positions passed to `table.insert`, `table.remove`, `table.move`,
   `table.concat`, `table.unpack`, `select`, `string.sub`, `string.byte`,
-  `string.find`, `string.match`, `utf8.codepoint`, `utf8.decodeat` and
-  `utf8.decodebefore` are each one more, and a negative constant, which counts
-  from the end, is kept;
-- the positions `string.find`, `utf8.decodeat` and `utf8.decodebefore` report
-  are each one less: the call is passed through the `utf8` function that
-  subtracts it, and a constant pattern with a position capture, whose
-  answer would be 1-based, is refused;
-- `string.index`, `string.rindex`, `utf8.offset` and `utf8.codes`, which the
-  library does not have yet, are refused until each lands with its binding.
+  `string.find`, `string.match`, `string.index`, `string.rindex`,
+  `string.codes`, `utf8.codepoint`, `utf8.decodeat`, `utf8.decodebefore` and
+  `utf8.offset` are each one more, and a negative constant, which counts from
+  the end, is kept;
+- the positions `string.find`, `string.index`, `string.rindex`,
+  `string.codes`, `utf8.decodeat`, `utf8.decodebefore` and `utf8.offset`
+  report are each one less: the call is passed through the `utf8` function
+  that subtracts it, and a constant pattern with a position capture, whose
+  answer would be 1-based, is refused.
 
 `#a` keeps its meaning, the count of elements, and a map's keys are keys, not
 positions, so indexing one is left alone.
@@ -70,11 +70,15 @@ local SHIFTED: {
         byte = Positions(at = {2, 3}, least = 2),
         find = Positions(at = {3}, least = 3),
         match = Positions(at = {3}, least = 3),
+        index = Positions(at = {3}, least = 3),
+        rindex = Positions(at = {3}, least = 3),
+        codes = Positions(at = {2}, least = 2),
     },
     utf8 = {
         codepoint = Positions(at = {2, 3}, least = 2),
         decodeat = Positions(at = {2}, least = 2),
         decodebefore = Positions(at = {2}, least = 2),
+        offset = Positions(at = {3}, least = 3),
     },
 }
 
@@ -85,13 +89,10 @@ const POSITIONS = "\"utf8\""
 --- `utf8` function their call is passed through.
 const REPORTED: {
     [string]: {[string]: string}
-} = {string = {find = "found"}, utf8 = {decodeat = "decoded", decodebefore = "decoded"}}
-
---- The position functions the library does not have yet, which edition 2
---- refuses until each lands with its binding.
-const REFUSED: {
-    [string]: {[string]: boolean}
-} = {string = {index = true, rindex = true}, utf8 = {offset = true, codes = true}}
+} = {
+    string = {find = "found", index = "position", rindex = "position", codes = "counted"},
+    utf8 = {decodeat = "decoded", decodebefore = "decoded", offset = "position"}
+}
 
 --- The `utf8` iterator an `ipairs` outside a loop header calls.
 const ITERATE = "positions"
@@ -304,11 +305,6 @@ end
 --- whether the call was wrapped, and is then a call to be typed as one.
 local function rewriteLibrary(c: state.Checker, node: any, library: string, name: string, first: integer): boolean
     local view = c.view
-    local refused = REFUSED[library]
-    if refused and refused[name] then
-        refuse(c, node, library .. "." .. name)
-        return false
-    end
     local args = S.field(view, node, "args")
     if library == "string" and name == "find" then
         local pattern = constantPattern(view, args, 2 - (first - 1))

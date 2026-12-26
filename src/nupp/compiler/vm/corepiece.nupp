@@ -194,8 +194,10 @@ end
 -- (`corebytecode.functionOperands`).
 local function relocatedOperands(): {[string]: integer}
     local names: {[integer]: string} = {}
-    for name, id in pairs(bytecode.opcodeIds()) do
-        names[id] = name
+    for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
+        for name, id in pairs(ids) do
+            names[id] = name
+        end
     end
     local result: {[string]: integer} = {}
     for id, operand in pairs(bytecode.functionOperands()) do
