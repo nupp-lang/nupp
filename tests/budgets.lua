@@ -79,8 +79,8 @@ M.DECLARED = {
         reason = "38.2 s alone on a local Linux arm64 host on 24 December 2026, loading included"
     },
     conformancesuspendtest = {
-        seconds = 20,
-        reason = "new on 25 December 2026, before a hosted-runner time: a carrier compile and a chunk load for each of its cases"
+        seconds = 60,
+        reason = "40.0 s on the hosted Linux arm64 runner on 26 December 2026, loading included; one case takes 35 s of it"
     },
     builderstest = {
         seconds = 60,
@@ -107,8 +107,8 @@ M.DECLARED = {
         reason = "48.1 s at most over five hosted Linux arm64 runs on 25 December 2026, loading included"
     },
     flattokenstest = {
-        seconds = 36,
-        reason = "new on 24 December 2026, before a hosted-runner time: 22.2 s of cases in a dev container reprinting 19.8 MB"
+        seconds = 60,
+        reason = "70.5 s on the hosted Linux arm64 runner on 26 December 2026, 43.3 s of it loading; its cases reprint every Nupp file here"
     },
     gputest = {
         seconds = 55,
