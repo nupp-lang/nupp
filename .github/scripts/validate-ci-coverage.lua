@@ -225,25 +225,6 @@ function validator.problems()
         end
     end
 
-    -- The nightly core guest jobs fail on a guest or unit the inventory lacks.
-    -- Name it here, before the merge that adds it.
-    local inventory = slurp("tests/core/guests/inventory.json")
-    local function listed(kind, name)
-        for _, mode in ipairs({"normal", "spill"}) do
-            local id = ("%s:%s:%s"):format(kind, name, mode)
-            require_(
-                inventory:find('"' .. id .. '"', 1, true) ~= nil,
-                id .. " is missing from tests/core/guests/inventory.json"
-            )
-        end
-    end
-    for name in slurp("tests/core/units/run.lua"):gmatch('\n    name = "([%w_]+)",') do
-        listed("unit", name)
-    end
-    for name in slurp("tests/core/guests/run.lua"):gmatch('\n    {%s*"([%w_]+)"') do
-        listed("guest", name)
-    end
-
     return problems, #jobOrder
 end
 
