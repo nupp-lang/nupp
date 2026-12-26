@@ -8,8 +8,9 @@ function-type qualifier and no second effect inference here.
 ]]
 module nupp.compiler.check.effectregions
 
-local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
 export type Ops = {
     @readonly region: function(any),
@@ -33,21 +34,54 @@ local PURE_BUILTINS = {
 export function install(c: state.Checker): Ops
     local ops = {}
     local regions: {any} = {}
+    local view = c.view
+    local field, isToken = syntaxview.field, syntaxview.isToken
+
+    local function isCall(node: any): boolean
+        return F.Call.is(view, node) or F.SafeCall.is(view, node) or F.MethodCall.is(view, node)
+    end
+
+    -- Whether `node` is a function of its own, which runs at another time.
+    local function isFunction(node: any): boolean
+        return F.LocalFuncStmt.is(view, node)
+            or F.FuncStmt.is(view, node)
+            or F.InlineMethod.is(view, node)
+            or F.ConstructorDecl.is(view, node)
+            or F.FuncExpr.is(view, node)
+            or F.Shortfn.is(view, node)
+    end
+
+    -- Whether `node` builds a managed value: a table, a construction, an
+    -- interpolated string or a concatenation.
+    local function constructs(node: any): boolean
+        if F.TableExpr.is(view, node) or node.construction == true or F.Istring.is(view, node) then
+            return true
+        end
+        local op = F.Binop.is(view, node) and F.Binop.op(view, node) or nil
+
+        return op ~= nil and op.kind == ".."
+    end
+
+    -- The token naming the callee of `node`, as a report spells it.
+    local function calleeToken(callee: any): any
+        return callee and (field(view, callee, "token") or field(view, callee, "name")) or nil
+    end
 
     function ops.region(stat: any)
         regions[#regions + 1] = stat
     end
 
     local function exactExport(call)
-        local callee = call and call.obj
+        local callee = call and field(view, call, "obj")
         if not callee then
             return nil
         end
         if callee.exactCallExport then
             return callee.exactCallExport
         end
-        if callee.kind == "name" and callee.token and callee.token.definition then
-            return callee.token.definition.exactCallExport
+        local token = F.NameExpr.is(view, callee) and F.NameExpr.token(view, callee) or nil
+        if token and token.definition then
+            return token.definition.exactCallExport
         end
 
         return nil
@@ -57,20 +91,13 @@ export function install(c: state.Checker): Ops
         local found = nil
 
         local function walk(node)
-            if not node or found or cst.isToken(node) then
+            if not node or found or isToken(node) then
                 return
             end
-            local kind = node.kind
-            if kind == "localFuncStmt"
-                or kind == "funcStmt"
-                or kind == "inlineMethod"
-                or kind == "constructorDecl"
-                or kind == "funcExpr"
-                or kind == "shortfn"
-            then
+            if isFunction(node) then
                 return
             end
-            if kind == "call" or kind == "safeCall" or kind == "methodCall" then
+            if isCall(node) then
                 local reached = queries.callee and queries.callee(node) or nil
                 if reached and reached.summary and (reached.summary.top or reached.summary[effect]) then
                     found = {info = reached, at = node}
@@ -94,8 +121,10 @@ export function install(c: state.Checker): Ops
                     end
                 end
             end
-            for _, child in ipairs(node) do
-                walk(child)
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if not syntaxview.isToken(child) then
+                    walk(child)
+                end
             end
         end
 
@@ -115,8 +144,8 @@ export function install(c: state.Checker): Ops
             if not step then
                 break
             end
-            local callee = step.at and step.at.obj or nil
-            local token = step.token or callee and (callee.token or callee.name) or nil
+            local callee = step.at and field(view, step.at, "obj") or nil
+            local token = step.token or calleeToken(callee)
             if token then
                 related[
                     #related + 1
@@ -187,8 +216,8 @@ export function install(c: state.Checker): Ops
     end
 
     local function report(effect, node, why, info, queries)
-        local callee = node.obj
-        local token = callee and (callee.token or callee.name) or cst.firstToken(node)
+        local callee = field(view, node, "obj")
+        local token = calleeToken(callee) or syntaxview.firstToken(view, node)
         local shown = token and ("`" .. token.text .. "`") or "this operation"
         local region = effect == "allocates" and "noalloc" or "noraise"
         local action = effect == "allocates" and "allocation" or "raising"
@@ -211,29 +240,12 @@ export function install(c: state.Checker): Ops
     -- drifting definition of which operations are proven harmless.
     function ops.free(body: any, effect: string, queries: any): boolean
         local function walk(node, root): boolean
-            if not node or cst.isToken(node) then
+            if not node or isToken(node) then
                 return true
             end
-            local kind = node.kind
-            if node ~= root
-                and (
-                    kind == "localFuncStmt"
-                    or kind == "funcStmt"
-                    or kind == "inlineMethod"
-                    or kind == "constructorDecl"
-                    or kind == "funcExpr"
-                    or kind == "shortfn"
-                )
-            then
+            if node ~= root and isFunction(node) then
                 return effect ~= "allocates"
-            elseif (
-                kind == "tableExpr"
-                or node.construction == true
-                or kind == "istring"
-                or kind == "binop" and node.op and node.op.kind == ".."
-            )
-                and effect == "allocates"
-            then
+            elseif constructs(node) and effect == "allocates" then
                 return false
             elseif node.wideArithmetic and effect == "allocates" then
                 return false
@@ -243,14 +255,16 @@ export function install(c: state.Checker): Ops
                 return false
             elseif node.indexedAccess and effect == "raises" and not node.rangeProvenNoRaise then
                 return false
-            elseif kind == "call" or kind == "safeCall" or kind == "methodCall" then
+            elseif isCall(node) then
                 if not callIsFree(node, effect, queries) then
                     return false
                 end
             end
-            for _, child in ipairs(node) do
-                if not walk(child, root) then
-                    return false
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if not syntaxview.isToken(child) then
+                    if not walk(child, root) then
+                        return false
+                    end
                 end
             end
 
@@ -267,34 +281,16 @@ export function install(c: state.Checker): Ops
         -- declared inside the loop over the regions: a function built in a loop is one
         -- LuaJIT never compiles, and this walk is the whole of the sweep's work.
         local function walk(node, root, effect)
-            if not node or cst.isToken(node) then
+            if not node or isToken(node) then
                 return
             end
-            local kind = node.kind
-            if node ~= root
-                and (
-                    kind == "localFuncStmt"
-                    or kind == "funcStmt"
-                    or kind == "inlineMethod"
-                    or kind == "constructorDecl"
-                    or kind == "funcExpr"
-                    or kind == "shortfn"
-                )
-            then
+            if node ~= root and isFunction(node) then
                 if effect == "allocates" and not diagnosed[node] then
                     diagnosed[node] = true
                     report(effect, node, "allocates a closure", nil, queries)
                 end
                 return
-            elseif (
-                kind == "tableExpr"
-                or node.construction == true
-                or kind == "istring"
-                or kind == "binop" and node.op and node.op.kind == ".."
-            )
-                and effect == "allocates"
-                and not diagnosed[node]
-            then
+            elseif constructs(node) and effect == "allocates" and not diagnosed[node] then
                 diagnosed[node] = true
                 report(effect, node, "constructs a managed value", nil, queries)
             elseif node.wideArithmetic and effect == "allocates" and not diagnosed[node] then
@@ -318,15 +314,17 @@ export function install(c: state.Checker): Ops
                         queries
                     )
                 end
-            elseif kind == "call" or kind == "safeCall" or kind == "methodCall" then
+            elseif isCall(node) then
                 local free, why, info = callIsFree(node, effect, queries)
                 if not free and not diagnosed[node] then
                     diagnosed[node] = true
                     report(effect, node, why, info, queries)
                 end
             end
-            for _, child in ipairs(node) do
-                walk(child, root, effect)
+            for _, child in ipairs(syntaxview.items(view, node)) do
+                if not syntaxview.isToken(child) then
+                    walk(child, root, effect)
+                end
             end
         end
 

@@ -284,6 +284,20 @@ local function refuseDerived(c: any, stat: any, name: string, declaration: any, 
     })
 end
 
+--- `ft` taking `self` as its receiver, which an inline method names as the bare
+--- declaration. An application of a generic declaration then substitutes it.
+local function received(ft: T.Func, self: T.Type): T.Type
+    if self.tag ~= "nominal" or (self as T.Nominal).origin == nil then
+        return ft
+    end
+    local params: {T.Type} = {ft.params[1].tag == "const" and T.constOf(self) or self}
+    for index = 2, #ft.params do
+        params[index] = ft.params[index]
+    end
+
+    return T.funcWith(ft, {params = params, paramPack = T.pack(params, ft.paramPack.tail, ft.paramModes)})
+end
+
 --- Holds a record's protocol methods to the protocol, and publishes them as its
 --- operator contracts.
 ---
@@ -330,7 +344,7 @@ export function publish(
         else
             local ft = functionOf(group[1])
             if ft ~= nil and fits(name, ft as T.Func, self) then
-                n.metamethods[name] = group[1]
+                n.metamethods[name] = received(ft as T.Func, self)
             else
                 local wanted = WANTED[SHAPES[name] as string] as string
                 c.diag("NUPP2118", at, (("protocol method %s must " .. wanted):format(name, T.tostring(self))))

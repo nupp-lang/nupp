@@ -1,0 +1,15 @@
+-- The evaluation harness copies, diffs and writes records a person can read:
+-- tests/fixtures/evals/filesystem.nupp runs on one project environment and reports that
+-- its self-test passed.
+local test = require("assert")
+local M = {}
+
+-- base-passes: moved from `evalfilesystemtest.lua`, with this suite's helpers.
+function M.copiesDiffsAndWritesReadableRecords(): nil
+    local loader: any = require
+    local project = loader("helpers.contractproject").open(loader("helpers.paths").root)
+    local output = tostring(project.run("tests/fixtures/evals/filesystem.nupp", true))
+    test(output:find("evaluation harness self-test passed", 1, true) ~= nil, output)
+end
+
+return M

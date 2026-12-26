@@ -9,9 +9,11 @@ const MODULE_OPERAND = 1024
 const BRANCH_OPERAND = 2048
 const FALLS = 4096
 const KNOWN = 8192
--- A typed opcode's integer and float registers: a bit per byte, from these.
+-- A typed opcode's integer, float and vector registers: a bit per byte,
+-- from these.
 const INTEGER_REGISTERS = 16
 const FLOAT_REGISTERS = 24
+const VECTOR_REGISTERS = 32
 -- Where an instruction's wide operands sit, as the recipes place them.
 const WORD_FIELD = 8
 const WORD_BYTES = 8
@@ -33,9 +35,11 @@ local function shape(description: any): integer
         if field.class == "v" then
             assert(field.bytes == 1 and field.offset < REGISTER_LIMIT, "register operand outside the low bytes")
             bits = bits | (1 << (field.offset as integer))
-        elseif field.class == "i" or field.class == "f" then
+        elseif field.class == "i" or field.class == "f" or field.class == "x" then
             assert(field.bytes == 1 and field.offset < REGISTER_LIMIT, "register operand outside the low bytes")
-            local first = field.class == "i" and INTEGER_REGISTERS or FLOAT_REGISTERS
+            local first = field.class == "i" and INTEGER_REGISTERS
+                or field.class == "f" and FLOAT_REGISTERS
+                or VECTOR_REGISTERS
             bits = bits | (1 << (first + field.offset as integer))
         elseif field.class == "fn" then
             assert(field.offset == WORD_FIELD and field.bytes == WORD_BYTES, "function operand moved")
@@ -55,18 +59,33 @@ local function shape(description: any): integer
     return bits
 end
 
+-- The typed opcodes the runtime names: chunk admission reads ENTER, and a
+-- checkpoint the YIELD.V a typed frame stopped at.
+const NAMED_TYPED: {[string]: boolean} = {TYPED_ENTER = true, TYPED_YIELD_V = true}
+
 -- Every opcode the core's handlers run, with its recipe, by id.
 local function described(): {any}
     local rows: {any} = {}
     for name in pairs(bytecode.opcodeIds()) do
         local description = bytecode.describe(name)
-        rows[#rows + 1] = {description = description, bits = shape(description), constant = constantName(name)}
+        rows[
+            #rows + 1
+        ] = {description = description, bits = shape(description), constant = constantName(name), named = true}
     end
     for name in pairs(bytecode.typedIds()) do
         local description = bytecode.describe(name)
+        -- A typed opcode is named by a constant only where the runtime reads
+        -- one; the rest are matched by id, since a module's top level holds
+        -- at most 200 locals.
+        local constant = "TYPED_" .. name:gsub("%.", "_")
         rows[
             #rows + 1
-        ] = {description = description, bits = shape(description), constant = "TYPED_" .. name:gsub("%.", "_")}
+        ] = {
+            description = description,
+            bits = shape(description),
+            constant = constant,
+            named = NAMED_TYPED[constant] == true
+        }
     end
     table.sort(rows, function(a: any, b: any): boolean
         return a.description.id < b.description.id
@@ -97,10 +116,11 @@ export function source(): string
         "export const BRANCH_OPERAND: uint64 = " .. BRANCH_OPERAND .. "ULL",
         "export const FALLS: uint64 = " .. FALLS .. "ULL",
         "export const KNOWN: uint64 = " .. KNOWN .. "ULL",
-        "-- A typed opcode's integer and float registers: a bit per byte, from",
-        "-- these.",
+        "-- A typed opcode's integer, float and vector registers: a bit per byte,",
+        "-- from these.",
         "export const INTEGER_REGISTERS: uint64 = " .. INTEGER_REGISTERS .. "ULL",
         "export const FLOAT_REGISTERS: uint64 = " .. FLOAT_REGISTERS .. "ULL",
+        "export const VECTOR_REGISTERS: uint64 = " .. VECTOR_REGISTERS .. "ULL",
         "",
         "-- The encoded capacities a raw chunk is admitted against: the slots a",
         "-- register operand may name, the arguments a call stages after its",
@@ -115,13 +135,17 @@ export function source(): string
     }
     local rows = described()
     for _, row in ipairs(rows) do
-        lines[#lines + 1] = "export const " .. row.constant .. ": uint64 = " .. row.description.id .. "ULL"
+        if row.named then
+            lines[#lines + 1] = "export const " .. row.constant .. ": uint64 = " .. row.description.id .. "ULL"
+        end
     end
     lines[#lines + 1] = ""
     lines[#lines + 1] = "-- The shape of opcode `op`, or 0 for one the core does not run."
     lines[#lines + 1] = "export function shape(op: uint64): uint64"
     for index, row in ipairs(rows) do
-        lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " op == " .. row.constant .. " then"
+        local key = row.named and row.constant or row.description.id .. "ULL"
+        local named = row.named and "" or " -- " .. row.constant
+        lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " op == " .. key .. " then" .. named
         lines[#lines + 1] = ("        return 0x%XULL"):format(row.bits)
     end
     lines[#lines + 1] = "    end"

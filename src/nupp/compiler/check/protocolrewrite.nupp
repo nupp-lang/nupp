@@ -19,9 +19,12 @@ module nupp.compiler.check.protocolrewrite
 
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local syntax = require("nupp.compiler.check.editionsyntax")
+local luaformat = require("nupp.compiler.check.luaformat")
 
 const RUNTIME = "\"nupp.runtime.protocol\""
 const PUBLIC = "\"nupp.protocol\""
@@ -35,6 +38,9 @@ const COMPARISONS: {[string]: boolean} = {["<"] = true, ["<="] = true, [">"] = t
 --- each, so one set of names serves every rewrite.
 const RECEIVER, KEY, VALUE = "__protocolReceiver", "__protocolKey", "__protocolValue"
 
+--- The expressions that can give several values.
+const MANY: {[string]: boolean} = {call = true, methodCall = true, safeCall = true, vararg = true}
+
 const ITERATOR = "__protocolIterator"
 
 local firstToken = syntax.firstToken
@@ -47,7 +53,8 @@ local function methodOf(t: T.Type?, name: string): T.Type?
 end
 
 --- Makes `node` the tree `made` is.
-local function become(node: any, made: any): nil
+local function become(view: syntaxview.View?, node: any, made: any): nil
+    syntaxview.detach(view, node)
     -- The node is a record of the production it was, and changes kind.
     for key in pairs(node) do
         rawset(node, key, nil)
@@ -84,19 +91,20 @@ local function callStatement(call: any): any
     return {call, kind = "callStmt", expr = call}
 end
 
+-- Constant, so that a literal it holds keeps its type.
 local function localStatement(at: any, name: string, value: any): any
     local declared = tokenAt(at, "name", name)
 
-    return {declared, value, kind = "localStmt", names = {declared}, types = {}, exprs = {value}}
+    return {declared, value, kind = "localStmt", isConst = true, names = {declared}, types = {}, exprs = {value}}
 end
 
 --- Makes `stat` the statement `do stats end`.
-local function becomeBlock(stat: any, at: any, stats: {any}): nil
+local function becomeBlock(view: syntaxview.View?, stat: any, at: any, stats: {any}): nil
     local block: any = {kind = "block", stats = stats}
     for index, child in ipairs(stats) do
         block[index] = child
     end
-    become(stat, {tokenAt(at, "do", "do"), block, tokenAt(at, "end", "end"), kind = "doStmt", body = block})
+    become(view, stat, {tokenAt(at, "do", "do"), block, tokenAt(at, "end", "end"), kind = "doStmt", body = block})
 end
 
 --- The name a path such as `self.items` starts from, or nil when `node` is
@@ -113,7 +121,7 @@ end
 
 --- `node` itself when evaluating it later gives the same value, and otherwise a
 --- local of name `name` holding it, whose declaration is added to `stats`.
-local function hold(node: any, name: string, stats: {any}, assigned: {[string]: boolean}): any
+local function hold(c: state.Checker, node: any, name: string, stats: {any}, assigned: {[string]: boolean}): any
     if node.kind == "string" or node.kind == "number" then
         return node
     end
@@ -121,10 +129,30 @@ local function hold(node: any, name: string, stats: {any}, assigned: {[string]: 
     if root ~= nil and not assigned[root] then
         return node
     end
-    local at = firstToken(node)
+    local at = firstToken(c.view, node)
     stats[#stats + 1] = localStatement(at, name, node)
 
     return nameNode(at, name)
+end
+
+--- The children a held expression's nodes name.
+const PARTS = {token = true, obj = true, name = true}
+
+--- A second copy of a held expression, for a place that evaluates it again: a
+--- node stands at one place in the tree.
+local function again(node: any): any
+    local made: {[any]: any} = {}
+    local copies: {[any]: any} = {}
+    for key, value in pairs(node) do
+        if type(value) == "table" and (type(key) == "number" or PARTS[key as string]) then
+            copies[value] = copies[value] or cst.isToken(value) and lexer.copyToken(value) or again(value)
+            made[key] = copies[value]
+        else
+            made[key] = value
+        end
+    end
+
+    return made
 end
 
 --- Whether `target` is an index expression whose container takes stores
@@ -139,17 +167,17 @@ end
 
 --- Rewrites a read `x[k]`, whose `x` is of type `receiver`, into the call of its
 --- `__index` method, and answers whether it did.
-export function read(node: any, receiver: T.Type): boolean
+export function read(c: state.Checker, node: any, receiver: T.Type): boolean
     if node.writeContext or methodOf(receiver, "__index") == nil then
         return false
     end
-    local at = firstToken(node)
+    local at = firstToken(c.view, node)
     local made = methodCall(at, node.obj, "__index", {node.expr})
     if node.kind == "safeBracket" then
         made.safeObj = tokenAt(at, "?.", "?.")
         table.insert(made, 2, made.safeObj)
     end
-    become(node, made)
+    become(c.view, node, made)
 
     return true
 end
@@ -171,18 +199,18 @@ export function assign(c: state.Checker, stat: any): boolean
     end
     if #targets == 1 and #values == 1 then
         local target = targets[1]
-        become(stat, callStatement(methodCall(firstToken(target), target.obj, "__newindex", {target.expr, values[1]})))
+        become(c.view, stat, callStatement(methodCall(firstToken(c.view, target), target.obj, "__newindex", {target.expr, values[1]})))
         return true
     end
 
-    local at = firstToken(stat)
+    local at = firstToken(c.view, stat)
     local stats: {any} = {}
     local places: {any} = {}
     for index, target in ipairs(targets) do
         local place = target
         if target.kind == "bracketIndex" then
-            local receiver = hold(target.obj, RECEIVER .. tostring(index), stats, assigned)
-            local key = hold(target.expr, KEY .. tostring(index), stats, assigned)
+            local receiver = hold(c, target.obj, RECEIVER .. tostring(index), stats, assigned)
+            local key = hold(c, target.expr, KEY .. tostring(index), stats, assigned)
             place = {
                 receiver,
                 tokenAt(at, "[", "["),
@@ -196,7 +224,7 @@ export function assign(c: state.Checker, stat: any): boolean
         places[index] = place
     end
     local names: {any} = {}
-    local held: any = {kind = "localStmt", names = names, types = {}, exprs = values}
+    local held: any = {kind = "localStmt", isConst = true, names = names, types = {}, exprs = values}
     for index in ipairs(targets) do
         names[index] = tokenAt(at, "name", VALUE .. tostring(index))
         held[#held + 1] = names[index]
@@ -211,7 +239,7 @@ export function assign(c: state.Checker, stat: any): boolean
             #stats + 1
         ] = {place, tokenAt(at, "=", "="), value, kind = "assignStmt", targets = {place}, exprs = {value}}
     end
-    becomeBlock(stat, at, stats)
+    becomeBlock(c.view, stat, at, stats)
 
     return true
 end
@@ -224,10 +252,10 @@ export function compound(c: state.Checker, stat: any): boolean
     if not storesByMethod(c, target) then
         return false
     end
-    local at = firstToken(target)
+    local at = firstToken(c.view, target)
     local stats: {any} = {}
-    local receiver = hold(target.obj, RECEIVER, stats, {})
-    local key = hold(target.expr, KEY, stats, {})
+    local receiver = hold(c, target.obj, RECEIVER, stats, {})
+    local key = hold(c, target.expr, KEY, stats, {})
     local operation = syntax.binop(
         methodCall(at, receiver, "__index", {
             key
@@ -236,8 +264,8 @@ export function compound(c: state.Checker, stat: any): boolean
         stat.value,
         stat.op
     )
-    stats[#stats + 1] = callStatement(methodCall(at, receiver, "__newindex", {key, operation}))
-    becomeBlock(stat, at, stats)
+    stats[#stats + 1] = callStatement(methodCall(at, again(receiver), "__newindex", {again(key), operation}))
+    becomeBlock(c.view, stat, at, stats)
 
     return true
 end
@@ -251,7 +279,7 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
         return false
     end
     local inferred = c.infer(source)
-    local at = firstToken(source)
+    local at = firstToken(c.view, source)
     if inferred == T.any then
         if not gradual then
             return false
@@ -278,7 +306,7 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
         walked[key] = value
     end
     local header: {any} = {step, nameNode(at, ITERATOR)}
-    walked.exprs, walked.protocolLoop = header, true
+    walked.exprs, walked.protocolLoop, walked.protocolStep = header, true, true
     local children: {any} = {}
     for _, child in ipairs(walked) do
         if child == source then
@@ -292,14 +320,14 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
     for index, child in ipairs(children) do
         walked[index] = child
     end
-    becomeBlock(stat, firstToken(stat), {held, walked})
+    becomeBlock(c.view, stat, firstToken(c.view, stat), {held, walked})
 
     return true
 end
 
 --- Rewrites a comparison of a type variable's values, which may be of a type
 --- the runtime has no order for, and answers whether it did.
-export function comparison(node: any, left: T.Type, right: T.Type): boolean
+export function comparison(c: state.Checker, node: any, left: T.Type, right: T.Type): boolean
     local bare: any = T.unwrapOwnership(left)
     if not COMPARISONS[node.op.kind]
         or bare.tag ~= "typevar"
@@ -308,9 +336,10 @@ export function comparison(node: any, left: T.Type, right: T.Type): boolean
     then
         return false
     end
-    local at = firstToken(node)
+    local at = firstToken(c.view, node)
     local operator = tokenAt(at, "string", ("%q"):format(node.op.kind))
     become(
+        c.view,
         node,
         libraryCall(at, RUNTIME, "ordered", {
             {operator, kind = "string", token = operator},
@@ -322,23 +351,95 @@ export function comparison(node: any, left: T.Type, right: T.Type): boolean
     return true
 end
 
+--- Whether a value of type `t` can be a record with methods of its own.
+local function mayHaveMethods(t: T.Type?): boolean
+    if t == nil then
+        return true
+    end
+    local bare: any = T.unwrapOwnership(t as T.Type)
+    if bare.tag == "union" then
+        for _, member in ipairs(bare.members) do
+            if mayHaveMethods(member) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    return bare.tag == "any" or bare.tag == "nominal" or bare.tag == "typevar"
+end
+
+--- Gives `table.sort(list)` the comparator that asks `__cmp`, where the list
+--- can hold records. The core's sort orders only numbers and strings itself.
+export function sort(c: state.Checker, node: any): nil
+    local callee, args = node.obj, node.args
+    if c.standardLibrary
+        or not callee
+        or callee.kind ~= "dotIndex"
+        or callee.name.text ~= "sort"
+        or syntax.globalNamed(c, callee.obj) ~= "table"
+        or args.kind ~= "args"
+        or #args.exprs ~= 1
+    then
+        return
+    end
+    local listed: any = T.unwrapOwnership(c.infer(args.exprs[1]))
+    if listed.tag ~= "array" and listed.tag ~= "any" or listed.tag == "array" and not mayHaveMethods(listed.elem) then
+        return
+    end
+    local at = firstToken(c.view, node)
+    become(c.view, args, syntax.argsNode(at, {args.exprs[1], syntax.libraryMember(at, RUNTIME, "before")}))
+end
+
+--- Makes each argument a `%s` of the format text `format` shows, and that can
+--- be a record, the text its `__tostring` gives. The first `skipped` of the
+--- arguments `args` are not for the format.
+export function shown(c: state.Checker, args: any, format: string?, skipped: integer): nil
+    if c.standardLibrary or format == nil or args == nil or args.kind ~= "args" then
+        return
+    end
+    local exprs: {any} = args.exprs or {}
+    local changed = false
+    local parsed = luaformat.analyze(format)
+    local conversions = parsed and parsed.conversions or {}
+    for index, conversion in ipairs(conversions) do
+        local at = index + skipped
+        local expr = exprs[at]
+        if expr == nil or expr.kind == "namedArg" or expr.kind == "pluckArg" then
+            break
+        end
+        -- A call or `...` last gives the arguments after it too.
+        local spreads = at == #exprs and index < #conversions and MANY[expr.kind]
+        if conversion == "s" and not spreads and not expr.protocolText and mayHaveMethods(c.infer(expr)) then
+            local made = libraryCall(firstToken(c.view, expr), RUNTIME, "text", {expr})
+            made.protocolText = true
+            exprs[at] = made
+            changed = true
+        end
+    end
+    if changed then
+        become(c.view, args, syntax.argsNode(firstToken(c.view, args), exprs))
+    end
+end
+
 --- Rewrites a protocol method called on a type variable's value, which may be a
 --- primitive, and answers whether it did.
-export function primitiveCall(node: any, receiver: T.Type): boolean
+export function primitiveCall(c: state.Checker, node: any, receiver: T.Type): boolean
     local bare: any = T.unwrapOwnership(receiver)
     local name = node.name.text
     if bare.tag ~= "typevar" or node.safeObj or node.safeMethod or methodOf(receiver, name) == nil then
         return false
     end
     local args = node.args and node.args.kind == "args" and node.args.exprs or {}
-    local at = firstToken(node)
+    local at = firstToken(c.view, node)
     if name == "__hash" and #args == 0 then
-        become(node, libraryCall(at, PUBLIC, "hash", {node.obj}))
+        become(c.view, node, libraryCall(at, PUBLIC, "hash", {node.obj}))
     elseif name == "__cmp" and #args == 1 then
-        become(node, libraryCall(at, PUBLIC, "compare", {node.obj, args[1]}))
+        become(c.view, node, libraryCall(at, PUBLIC, "compare", {node.obj, args[1]}))
     elseif name == "__eq" and #args == 1 then
         local equality = syntax.binop(node.obj, "==", args[1], at)
-        become(node, {tokenAt(at, "(", "("), equality, tokenAt(at, ")", ")"), kind = "paren", expr = equality})
+        become(c.view, node, {tokenAt(at, "(", "("), equality, tokenAt(at, ")", ")"), kind = "paren", expr = equality})
     else
         return false
     end
@@ -419,7 +520,7 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
         return nil
     end
     local push: any, store: any = (c.fieldType(built, "__push")), (c.fieldType(built, "__newindex"))
-    local at = firstToken(node)
+    local at = firstToken(c.view, node)
     local shape, args = "", {} as {any}
     local fine = true
 
@@ -480,7 +581,7 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
         local letters = tokenAt(at, "string", ("%q"):format(shape))
         table.insert(args, 1, {letters, kind = "string", token = letters})
         table.insert(args, 1, ownerNode(c, at, built))
-        become(node, libraryCall(at, RUNTIME, "build", args))
+        become(c.view, node, libraryCall(at, RUNTIME, "build", args))
         c.infer(node)
     end
 

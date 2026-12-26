@@ -99,7 +99,7 @@ function M.aRecordWithoutEqualityComparesByIdentity(): nil
 end
 
 function M.aStructComparesFieldByField(): nil
-    local a, b, c = Point(x = 1, y = 2), Point(x = 1, y = 2), Point(x = 1, y = 3)
+    local a, b, c = Point(1, 2), Point(1, 2), Point(1, 3)
     local da: any, db: any, dc: any = a, b, c
     test.truthy(a == b and da == db)
     test.falsy(a == c or da == dc)
@@ -109,7 +109,7 @@ function M.aStructComparesFieldByField(): nil
 end
 
 function M.aStructsOwnMethodsReplaceItsFields(): nil
-    local a, b = Tagged(id = 1, note = 2), Tagged(id = 1, note = 3)
+    local a, b = Tagged(1, 2), Tagged(1, 3)
     local da: any, db: any = a, b
     test.truthy(a == b and da == db)
     test.eq(protocol.hash(a), protocol.hash(b))
@@ -154,9 +154,10 @@ function M.aCommutativeOperatorAsksTheRightOperand(): nil
     local dynamic: any = scale
     test.eq((scale * 2.0).by, 6)
     test.eq((2.0 * scale).by, 6)
-    test.eq((dynamic * 2.0).by, 6)
-    test.eq((2.0 * dynamic).by, 6)
-    test.eq((dynamic - 1.0).by, 2)
+    local doubled: any, onTheRight: any, less: any = dynamic * 2.0, 2.0 * dynamic, dynamic - 1.0
+    test.eq(doubled.by, 6)
+    test.eq(onTheRight.by, 6)
+    test.eq(less.by, 2)
     test.raises(
         function(): any
             return 1.0 - dynamic
@@ -170,6 +171,17 @@ end
 function M.aRecordPrintsItsFields(): nil
     test.eq(tostring(Plain(name = "a")), "Plain(name = \"a\")")
     test.eq(("%s"):format(version(1, 2)), "Version(major = 1, minor = 2)")
+end
+
+local record Entries<K is Hash, V>
+    map: HashMap<K, V>
+    at: integer
+
+    function __next(self): (K?, V?)
+        self.at = self.at + 1
+
+        return self.map.names[self.at], self.map.items[self.at]
+    end
 end
 
 local record HashMap<K is Hash, V>
@@ -224,24 +236,13 @@ local record HashMap<K is Hash, V>
     end
 end
 
-local record Entries<K is Hash, V>
-    map: HashMap<K, V>
-    at: integer
-
-    function __next(self): (K?, V?)
-        self.at = self.at + 1
-
-        return self.map.names[self.at], self.map.items[self.at]
-    end
-end
-
 function M.aMapIsBuiltFromTheProtocol(): nil
     local ages: HashMap<string, integer> = {ada = 36, ["get"] = 1}
     test.eq(#ages, 2)
     test.eq(ages["ada"], 36)
     test.eq(ages["get"], 1)
     test.eq(ages:get("get"), 1)
-    ages["ada"] += 1
+    ages["ada"] = (ages["ada"] or 0) + 1
     ages["bob"], ages["cy"] = 5, 6
     test.eq(ages["ada"], 37)
     test.eq(ages["missing"], nil)
@@ -301,7 +302,7 @@ local function three(): (integer, integer, integer)
 end
 
 local function total(list: List<integer>): integer
-    local sum = 0
+    local sum: integer = 0
     for at = 1, #list do
         sum = sum + list[at]
     end
@@ -317,6 +318,8 @@ function M.anArrayIsBuiltFromALiteral(): nil
     list[1], list[2] = list[2], list[1]
     test.eq(list[1], 5)
     test.eq(list[2], 4)
+    list[2] += 3
+    test.eq(list[2], 7)
     test.eq(total({1, 2, 3}), 6)
     test.eq(total({1, three()}), 25)
     local empty: List<integer>? = {}

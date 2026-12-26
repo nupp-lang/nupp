@@ -1,0 +1,390 @@
+-- Application task scopes: what a scope owns, and when it says so.
+--
+-- A scope is opened with `open` and settled with its `close`, which is what leaving its
+-- owning local scope does in Nupp source; from Lua the two are called directly, and
+-- `scoped` (tests/helpers/taskscopes.nupp) does what the block's cleanup does: the
+-- body's failure stays primary, and the scope settles either way.
+--
+-- The scheduling assertions are about ordering and ownership rather than timing.
+-- Where a duration appears it is a bound loose enough that only a serialized or
+-- deadlocked implementation could exceed it.
+--
+-- These are what a scope holds over its life, `run`, and the coroutines a
+-- task runs.
+local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
+loader("nupp.runtime.standardcoroutine")
+local testAssert = require("assert")
+local tasks: any = require("coroutine")
+local time: any = require("coroutine")
+local {raises, scoped} = require("tests.helpers.taskscopes")
+
+local M = {}
+
+-- What a scope holds follows its live children, not the ones it has run. The counts
+-- come from the scope's own lifecycle hook rather than its tables' layout.
+local taskLifecycle: any = loader("nupp.tasks").__lifecycle
+
+local function held(scope: any)
+    return taskLifecycle(scope)
+end
+
+function M.aLongLivedScopeHoldsOnlyItsLiveChildren(): nil
+    -- Many more children than the limit, eight at a time, none of them awaited. A
+    -- scope that kept every settled child would end listing all of them. The long run
+    -- and its heap figures are bench/task-scope-retention.lua.
+    local total = 200
+    local ran = 0
+    local mostListed, mostQueued = 0, 0
+    scoped({limit = 8}, function(scope: any)
+        for _ = 1, total do
+            scope:spawn(function()
+                ran += 1
+            end)
+            local counts = held(scope)
+            if counts.listed > mostListed then
+                mostListed = counts.listed
+            end
+            if counts.queued > mostQueued then
+                mostQueued = counts.queued
+            end
+        end
+    end)
+    testAssert.eq(ran, total, "every child ran")
+    assert(mostListed <= 8, "the scope listed more than its live children: " .. mostListed)
+    assert(mostQueued <= 8, "the queue outgrew the live children: " .. mostQueued)
+end
+
+function M.aSettledChildsHandleAnswersAfterItLeavesTheScope(): nil
+    scoped({limit = 2}, function(scope: any)
+        local kept = scope:spawn(function()
+            return 1, nil, 3
+        end)
+        local a, b, c = kept:await()
+        testAssert.eq(a, 1, "first")
+        for _ = 1, 20 do
+            scope:spawn(function()
+            end)
+        end
+        assert(held(scope).listed <= 2, "settled children are still listed")
+        -- Long gone from the scope, and the handle answers exactly as it did.
+        local x, y, z = kept:await()
+        testAssert.eq(x, a, "first again")
+        testAssert.eq(y, b, "the nil position again")
+        testAssert.eq(z, c, "third again")
+        testAssert.eq(select("#", kept:await()), 3, "the pack kept its length")
+        testAssert.eq(kept:status(), "done", "status")
+    end)
+end
+
+function M.childrenCancelledBeforeTheyRunLeaveNothingQueued(): nil
+    -- Cancelled before the driver ever runs: each settles where it stands, and the
+    -- entries they leave in the queue are dropped rather than kept for the driver.
+    scoped(nil, function(scope: any)
+        for _ = 1, 100 do
+            local child = scope:spawn(function()
+                error("never runs")
+            end)
+            child:cancel()
+        end
+        local counts = held(scope)
+        testAssert.eq(counts.live, 0, "a cancelled child is still live")
+        testAssert.eq(counts.ready, 0, "a settled child still counts as runnable")
+        assert(counts.queued <= 64, "stale queue entries piled up: " .. counts.queued)
+    end)
+end
+
+function M.aFailedChildIsTheScopesBeforeItLeavesIt(): nil
+    local problem = raises(function()
+        scoped({limit = 4}, function(scope: any)
+            for index = 1, 20 do
+                scope:spawn(function()
+                    if index == 10 then
+                        error("the tenth failed")
+                    end
+                end)
+            end
+        end)
+    end)
+    assert(
+        tostring(problem):find("the tenth failed", 1, true) ~= nil,
+        "the scope lost the failure of a child it no longer lists: " .. tostring(problem)
+    )
+end
+
+-- `run`: the callback form, which knows how its body ended.
+
+function M.runAnswersTheBodysWholeResultPack(): nil
+    local a, b, c = tasks.run(function(scope: any)
+        return scope:spawn(function()
+            return 1
+        end):await(), nil, 3
+    end)
+    testAssert.eq(a, 1, "first")
+    testAssert.eq(b, nil, "the nil position")
+    testAssert.eq(c, 3, "third")
+    testAssert.eq(
+        select(
+            "#",
+            tasks.run(function()
+                return nil, nil
+            end)
+        ),
+        2,
+        "a pack of nils kept its length"
+    )
+end
+
+function M.runJoinsChildrenWhenTheBodyReturns(): nil
+    local finished = false
+    tasks.run(function(scope: any)
+        scope:spawn(function()
+            time.sleep(10)
+            finished = true
+        end)
+    end)
+    assert(finished, "run returned before its child finished")
+end
+
+function M.runCancelsChildrenWhenTheBodyFails(): nil
+    local started = os.monotonic()
+    local unwound = false
+    local problem = raises(function()
+        tasks.run(function(scope: any)
+            scope:spawn(function()
+                local ok, caught = pcall(time.sleep, 5000)
+                unwound = not ok and tasks.iscancelled(caught)
+                if not ok then
+                    error(caught, 0)
+                end
+            end)
+            time.sleep(1)
+            error("the body failed", 0)
+        end)
+    end)
+    testAssert.eq(problem, "the body failed", "the body's own failure is what run raises")
+    assert(unwound, "the child was not cancelled through its cleanup")
+    assert(os.monotonic() - started < 1000, "the body's failure waited for its child")
+end
+
+function M.runRaisesAChildsFailureAsItself(): nil
+    -- The failure reaches the body where it waits. It is the scope's, not the body's,
+    -- so it is raised once and as itself rather than wrapped beside a copy.
+    local failure: any = legacy.set({}, {
+        __tostring = function()
+            return "the child failed"
+        end
+    })
+    local problem = raises(function()
+        tasks.run(function(scope: any)
+            scope:spawn(function()
+                error(failure)
+            end)
+            time.sleep(1000)
+        end)
+    end)
+    assert(problem == failure, "the child's failure lost its identity: " .. tostring(problem))
+end
+
+function M.runKeepsTheBodysFailurePrimaryOverACleanupFailure(): nil
+    local problem = raises(function()
+        tasks.run(function(scope: any)
+            scope:spawn(function()
+                local ok = pcall(time.sleep, 5000)
+                if not ok then
+                    error("cleanup failed", 0)
+                end
+            end)
+            time.sleep(1)
+            error("the body failed", 0)
+        end)
+    end)
+    testAssert.eq(type(problem), "table", "the cleanup failure was dropped or replaced the body's")
+    testAssert.eq(problem.primary, "the body failed", "primary")
+    testAssert.eq(problem.suppressed[1], "cleanup failed", "suppressed")
+    local text = tostring(problem)
+    assert(
+        text:find("the body failed", 1, true) ~= nil and text:find("cleanup failed", 1, true) ~= nil,
+        "the rendering names both: " .. text
+    )
+end
+
+function M.runRaisesItsDeadline(): nil
+    local started = os.monotonic()
+    local problem = raises(function()
+        tasks.run(nil, 20, function(scope: any)
+            scope:spawn(function()
+                time.sleep(5000)
+            end)
+            time.sleep(5000)
+        end)
+    end)
+    assert(tasks.iscancelled(problem), "the deadline did not cancel: " .. tostring(problem))
+    assert(os.monotonic() - started < 1000, "the deadline was not kept")
+end
+
+function M.runInsideAChildFailsThatChild(): nil
+    local problem = raises(function()
+        scoped(nil, function(outer: any)
+            outer:spawn(function()
+                tasks.run(2, nil, function(inner: any)
+                    inner:spawn(function()
+                        time.sleep(5000)
+                    end)
+                    error("the inner body failed", 0)
+                end)
+            end)
+        end)
+    end)
+    testAssert.eq(problem, "the inner body failed", "the outer scope did not answer with the inner failure")
+end
+
+function M.runRefusesABadLimit(): nil
+    local problem = raises(function()
+        tasks.run(0, nil, function()
+        end)
+    end)
+    assert(tostring(problem):find("limit must be a positive integer", 1, true) ~= nil, tostring(problem))
+end
+
+-- A worker child's whole result pack is vmstandardrootloadertest's
+-- nativeCoroutineFacadeReusesTaskConstructorsAndCompleteResults.
+function M.canonicalTaskCompletionRetiresThePrecedingMethod(): nil
+    scoped(nil, function(scope: any)
+        testAssert.eq(scope.fork, nil, "the preceding worker method is absent")
+        testAssert.eq(type(scope.work), "function", "and work replaces it")
+        local child = scope:spawn(function()
+            return 17, nil, "tail"
+        end)
+        testAssert.eq(child.isDone, nil, "the preceding public method is absent")
+        testAssert.eq(child:isdone(), false)
+        local first, middle, last = child:await()
+        testAssert.eq(first, 17)
+        testAssert.eq(middle, nil)
+        testAssert.eq(last, "tail")
+        testAssert.eq(child:isdone(), true)
+        testAssert.eq(child.isDone, nil)
+    end)
+end
+
+-- Threads share a metatable whose __index is the coroutine library (Decision
+-- 18), and create(f, ...) binds the start arguments, so the first resume's
+-- values have no yield to take them.
+function M.threadsTakeCoroutineMethodsAndBoundArguments(): nil
+    local co = coroutine.create(
+        function(a: any, b: any)
+            local extra = coroutine.yield(a + b)
+            return a * 100 + b + extra
+        end,
+        3,
+        4
+    )
+    local ok, seven = co:resume(99)
+    testAssert.eq(ok, true)
+    testAssert.eq(seven, 7)
+    testAssert.eq(co:status(), "suspended")
+    local again, total = co:resume(5)
+    testAssert.eq(again, true)
+    testAssert.eq(total, 309)
+    testAssert.eq(co:status(), "dead")
+    testAssert.eq((legacy.get(co) as any).__index, coroutine)
+end
+
+-- A raw coroutine started inside a managed task inherits its frame: the raw wait is
+-- scheduled with the task's, and when the task leaves first the raw wait is cancelled
+-- rather than left parked. The same under a family's private driver and a scope's.
+function M.rawCoroutinesInheritTheManagedFrameSchedulingAndCancellation(): nil
+    local co = coroutine
+    local tasks: any = coroutine
+
+    local drivers: any = {
+        gather = function(branch: any)
+            local values, errors = tasks.gather({
+                branch,
+                function()
+                    return 7
+                end
+            })
+            assert(next(errors) == nil, tostring(errors[1]))
+            assert(values[2] == 7, "a sibling branch is unaffected")
+
+            return values[1]
+        end,
+        run = function(branch: any)
+            return tasks.run(branch)
+        end,
+    }
+
+    for _, driver in ipairs({"gather", "run"}) do
+        for _, wrapped in ipairs({false, true}) do
+            for _, abandon in ipairs({false, true}) do
+                local rawThread, raised
+                local cancelled = 0
+                local ok, problem = pcall(function()
+                    local result = drivers[driver](function()
+                        local complete
+                        local pending = true
+
+                        local function body()
+                            rawThread = co.running()
+                            local settled, answer = pcall(co.suspend, "raw child", function(resume: any, context: any)
+                                if not abandon then
+                                    context:source("raw child", 1, function()
+                                        if pending then
+                                            pending = false
+                                            resume(42)
+                                            return 1
+                                        end
+
+                                        return 0
+                                    end)
+                                end
+
+                                return function()
+                                    pending = false
+                                    cancelled += 1
+                                end
+                            end)
+                            if settled then
+                                complete(answer)
+                            else
+                                raised = answer
+                            end
+
+                            return "unowned result", nil
+                        end
+
+                        if wrapped then
+                            co.wrap(body)()
+                        else
+                            assert(co.resume(co.create(body)))
+                        end
+                        if abandon then
+                            return 42
+                        end
+
+                        return co.suspend("raw result", function(resume: any)
+                            complete = resume
+                            return function()
+                            end
+                        end)
+                    end)
+                    assert(result == 42)
+                    assert(co.status(rawThread) == "dead")
+                    assert(cancelled == (abandon and 1 or 0))
+                    if abandon then
+                        assert(tostring(raised):find("cancelled", 1, true), tostring(raised))
+                    end
+                end)
+                assert(
+                    ok,
+                    (
+                        "%s, wrapped=%s, abandon=%s: %s"
+                    ):format(driver, tostring(wrapped), tostring(abandon), tostring(problem))
+                )
+            end
+        end
+    end
+end
+
+return M

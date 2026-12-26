@@ -53,8 +53,8 @@ function M.suitesReached(paths, suites)
     -- `tests/groups.lua`, and `testcachetest` to a package policy for its
     -- directory.
     for _, checker in ipairs({
-        "tests/tools/repository/cichangeclassifiertest.lua",
-        "tests/tools/test/testcachetest.lua",
+        "tests/tools/repository/cichangeclassifiertest.nupp",
+        "tests/tools/test/testcachetest.nupp",
     }) do
         if suites[checker] ~= nil and not reached[checker] then
             reached[checker] = true

@@ -178,7 +178,6 @@ entry to the public tables when it ships.
 | `assert` | Keep | `notcontains`, `notmatches`, `notnil`, `raises`, `truthy` |  |
 | `assert.suite` | Keep | `cases`, `fact`, `fixture`, `isnotexecuted`, `isskip`, `metric`, `notexecuted`, `notexecutedreason`, `requirecapability`, `skip`, `skipreason`, `work` |  |
 | `Set` | Keep | `__len` |  |
-| `nupp.protocol` | Keep | `combine`, `compare`, `hash` |  |
 
 ## Collections and text
 

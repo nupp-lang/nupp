@@ -1,0 +1,333 @@
+-- The function each call of a generic runs (nupp.compiler.instantiations):
+-- each instantiation lowered once per build, shared across type arguments of
+-- the same layout when the body only moves them, and the dictionary variant
+-- for a cold one or one past the code budget.
+local test = require("assert")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it
+-- by name when it runs.
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local env: any = loader("nupp.compiler.project.env")
+local analysis: any = loader("nupp.compiler.analysis")
+local types: any = loader("nupp.compiler.types")
+local instantiations: any = loader("nupp.compiler.instantiations")
+
+local M = {}
+
+-- One environment for every case: building one checks the prelude.
+local shared: any = nil
+
+-- The build's module for checked `source`.
+local function module(source: string, name: string): any
+    shared = shared or env.new(".")
+    local result = parser.parse(source, name .. ".nupp")
+    test.eq(#result.errors, 0, "the source parses")
+    check.check(result, name .. ".nupp", shared, {})
+    local queries = analysis.queries(result.analysis)
+    test(queries ~= nil, "the check ran the analysis")
+
+    return {root = result.root, queries = queries, name = name}
+end
+
+-- The plan of a build of `source` alone, within `budget` when given.
+local function planOf(source: string, budget: integer?): any
+    return instantiations.plan({module(source, "test")}, budget)
+end
+
+-- The instances of `plan` by the name of their generic and the name of each
+-- type argument, such as `first<integer>`.
+local function byName(plan: any): {[string]: any}
+    local out: {[string]: any} = {}
+    for _, instance in ipairs(plan.instances) do
+        local words: {string} = {}
+        for index, argument in ipairs(instance.arguments) do
+            local t = types.unwrapOwnership(argument)
+            words[index] = t.tag == "nominal" and t.name or t.tag
+        end
+        out[instance.generic.name .. "<" .. table.concat(words, ",") .. ">"] = instance
+    end
+
+    return out
+end
+
+-- The generics every case calls: one that only moves its values, one that
+-- calls a method of its binder, and two records and a struct to call them
+-- at.
+const PRELUDE = [[
+local m = {}
+
+interface m.Show
+    function show(self): string
+        return "?"
+    end
+end
+
+record m.Point is m.Show
+    x: integer
+
+    @override
+    function show(self): string
+        return "point"
+    end
+end
+
+record m.Label is m.Show
+    text: string
+
+    @override
+    function show(self): string
+        return self.text
+    end
+end
+
+struct m.Pair
+    left: integer
+    right: integer
+end
+
+local function first<T>(items: {T}): T?
+    return items[1]
+end
+
+local function describe<T is m.Show>(value: T): string
+    return value:show()
+end
+]]
+
+function M.anInstantiationIsLoweredOncePerBuild(): nil
+    local plan = planOf(
+        PRELUDE
+        .. [[
+local function again(): integer?
+    return first({3})
+end
+print(first({1, 2}), first({4}), again())
+return m
+]]
+    )
+    local found = byName(plan)
+    local integers = found["first<int64>"]
+    test(integers ~= nil, "the integer instantiation is planned")
+    test.eq(#integers.sites, 3, "every call at integer reaches one instance")
+    local count = 0
+    for _, instance in ipairs(plan.instances) do
+        if instance.generic.name == "first" then
+            count = count + 1
+        end
+    end
+    test.eq(count, 1, "one instance for the one set of type arguments")
+    local lowered: {[string]: integer} = {}
+    local written = instantiations.lower(plan, function(variant: any): any
+        lowered[variant.key] = (lowered[variant.key] or 0) + 1
+        return variant.key
+    end)
+    test.eq(lowered[integers.variant.key], 1, "the variant is lowered once")
+    test.eq(written[integers.variant.key], integers.variant.key)
+    for key, times in pairs(lowered) do
+        test.eq(times, 1, key .. " is lowered once")
+    end
+end
+
+function M.typeArgumentsOfTheSameLayoutShareAVariant(): nil
+    local plan = planOf(
+        PRELUDE
+        .. [[
+print(first({m.Point(x = 1)}), first({"x"}), first({1}), first({true}), first({m.Pair(left = 1, right = 2)}))
+return m
+]]
+    )
+    local found = byName(plan)
+    local points, strings = found["first<Point>"], found["first<string>"]
+    local integers, booleans = found["first<int64>"], found["first<boolean>"]
+    local pairs = found["first<Pair>"]
+    test(points.key ~= strings.key, "each set of type arguments is its own instance")
+    test.eq(points.variant, strings.variant, "two references share one variant")
+    test.eq(points.variant.kind, "specialized")
+    test.eq(points.variant.layouts[1], "ref.gc")
+    test.eq(points.reason, "it is shared by every instantiation of the same layout")
+    test.eq(integers.variant, booleans.variant, "two scalars share one variant")
+    test.eq(integers.variant.layouts[1], "raw")
+    test(integers.variant ~= points.variant, "a scalar and a reference do not share")
+    test.eq(pairs.variant.layouts[1], "raw+raw", "a struct is its fields' slots")
+    test(pairs.variant ~= integers.variant, "a struct of two words does not share with one")
+    test.eq(plan.generics[points.generic.record.node].depends, false)
+end
+
+function M.aBodyThatCallsAMethodOfItsBinderDoesNotShare(): nil
+    local plan = planOf(PRELUDE .. [[
+print(describe(m.Point(x = 1)), describe(m.Label(text = "a")))
+return m
+]])
+    local found = byName(plan)
+    local points, labels = found["describe<Point>"], found["describe<Label>"]
+    test.eq(points.variant.kind, "specialized")
+    test(points.variant ~= labels.variant, "the method each calls is its type's")
+    test.eq(points.variant.layouts[1], labels.variant.layouts[1], "though their layouts are one")
+    test.eq(points.reason, "it is its type arguments' own, since it calls the method show of it")
+end
+
+function M.aColdInstantiationTakesTheDictionaryVariant(): nil
+    local plan = planOf(
+        PRELUDE
+        .. [[
+local function check(value: integer): nil
+    if value < 0 then
+        print(describe(m.Label(text = "negative")))
+        error("negative")
+    end
+    if value > 9 then
+        error(describe(m.Point(x = value)))
+    end
+end
+check(1)
+print(describe(m.Point(x = 2)))
+return m
+]]
+    )
+    local found = byName(plan)
+    local labels, points = found["describe<Label>"], found["describe<Point>"]
+    test.eq(labels.variant.kind, "dictionary", "a site in a block that ends by failing is cold")
+    test.eq(labels.reason, "every site is cold")
+    test.eq(labels.variant.key, labels.generic.key .. "|dictionary")
+    local entries = labels.generic.entries
+    test.eq(entries[1].kind, "layout")
+    test.eq(entries[2].kind, "method")
+    test.eq(entries[2].name, "show")
+    test.eq(labels.dictionary[1], "ref.gc", "the dictionary holds the binder's layout")
+    test.eq(labels.dictionary[2], "Label.show", "and the method the body calls")
+    test.eq(#points.sites, 2, "a cold and a hot site reach one instance")
+    test.eq(points.variant.kind, "specialized", "a hot site keeps the specialized variant")
+    test.eq(#points.dictionary, 0)
+end
+
+function M.everyColdInstantiationSharesOneDictionaryVariant(): nil
+    local plan = planOf(
+        PRELUDE
+        .. [[
+local function fail(): nil
+    error(describe(m.Point(x = 1)) .. describe(m.Label(text = "a")))
+end
+return {m = m, fail = fail}
+]]
+    )
+    local found = byName(plan)
+    local points, labels = found["describe<Point>"], found["describe<Label>"]
+    test.eq(points.variant.kind, "dictionary", "an argument of error is cold")
+    test.eq(points.variant, labels.variant, "one dictionary body for the generic")
+    test.eq(points.dictionary[2], "Point.show")
+    test.eq(labels.dictionary[2], "Label.show")
+    local lowered = 0
+    instantiations.lower(plan, function(variant: any): any
+        lowered = lowered + 1
+        return variant
+    end)
+    test.eq(lowered, 1, "the dictionary body is lowered once")
+end
+
+function M.anInstantiationPastTheBudgetTakesTheDictionaryVariant(): nil
+    local source = PRELUDE
+        .. [[
+print(first({1}), first({1}), first({1}), first({"x"}), first({"y"}), first({m.Pair(left = 1, right = 2)}))
+return m
+]]
+    local unbounded = planOf(source, nil)
+    local size: integer = byName(unbounded)["first<int64>"].generic.size
+    local plan = planOf(source, size * 2)
+    local found = byName(plan)
+    test.eq(found["first<int64>"].variant.kind, "specialized", "the hottest instantiation is specialized first")
+    test.eq(found["first<string>"].variant.kind, "specialized")
+    local pairs = found["first<Pair>"]
+    test.eq(pairs.variant.kind, "dictionary")
+    test.eq(pairs.reason, "its code would pass the build's budget")
+    test.eq(pairs.dictionary[1], "raw+raw")
+    test.eq(plan.used, size * 2, "each specialized body is counted once")
+end
+
+function M.anOpenCallReachesTheInstantiationOfItsArguments(): nil
+    local plan = planOf(
+        PRELUDE
+        .. [[
+local function head<T>(items: {T}): T?
+    return first(items)
+end
+print(head({1}), first({2}))
+return m
+]]
+    )
+    local found = byName(plan)
+    local heads, integers = found["head<int64>"], found["first<int64>"]
+    test.eq(#integers.sites, 2, "the open call and the direct one reach one instance")
+    local open: any = nil
+    for call in pairs(heads.variant.calls) do
+        open = call
+    end
+    test(open ~= nil, "the variant of head records its open call")
+    test.eq(heads.variant.calls[open], integers.variant, "which runs first's variant at integer")
+end
+
+-- `nest` prints its value, so each type argument takes a variant of its own;
+-- one that only moved it would end at the variant every array shares.
+function M.aGenericThatGrowsItsArgumentEndsInTheDictionaryVariant(): nil
+    local plan = planOf(
+        PRELUDE
+        .. [[
+function m.nest<T>(value: T, depth: integer): integer
+    print(value)
+    if depth == 0 then
+        return 0
+    end
+    return m.nest({value}, depth - 1)
+end
+print(m.nest(1, 3))
+return m
+]]
+    )
+    local deepest: any = nil
+    for _, instance in ipairs(plan.instances) do
+        if instance.generic.name == "nest" then
+            test(instance.depth <= instantiations.DEPTH + 1, "the depth is bounded")
+            if deepest == nil or instance.depth > deepest.depth then
+                deepest = instance
+            end
+        end
+    end
+    test.eq(deepest.variant.kind, "dictionary")
+    test.eq(deepest.reason, ("it is reached through more than %d open calls"):format(instantiations.DEPTH))
+end
+
+function M.aLayoutIsTheSlotKindsOfItsValue(): nil
+    test.eq(table.concat(instantiations.layoutOf(types.integer), "+"), "raw")
+    test.eq(table.concat(instantiations.layoutOf(types.string), "+"), "ref.gc")
+    test.eq(table.concat(instantiations.layoutOf(types.number), "+"), "box", "a number carries its type")
+    test.eq(table.concat(instantiations.layoutOf(types.any), "+"), "box")
+    test.eq(
+        table.concat(
+            instantiations.layoutOf(
+                types.union({
+                    types.integer,
+                    types.nil_
+                })
+            ),
+            "+"
+        ),
+        "raw+raw",
+        "an optional scalar takes a presence slot"
+    )
+    test.eq(
+        table.concat(
+            instantiations.layoutOf(
+                types.union({
+                    types.string,
+                    types.nil_
+                })
+            ),
+            "+"
+        ),
+        "ref.gc",
+        "an optional reference is a null one"
+    )
+end
+
+return M

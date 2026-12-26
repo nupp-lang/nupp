@@ -25,6 +25,10 @@ module nupp.compiler.check.mutation
 
 local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
+local S = require("nupp.compiler.check.syntaxreads")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+
+local type View = syntaxview.View
 
 --- The bytes a path is spelled with: the separator, and the star that stands for
 --- anything beneath.
@@ -105,16 +109,16 @@ local ARITHMETIC: {[string]: boolean} = {["+"] = true, ["-"] = true, ["*"] = tru
 --- @param expr the expression between the brackets
 --- @param integers names known to hold integers
 --- @return the shape, and the field name when it is a literal
-export function indexShape(expr: any, integers: {[string]: boolean}?): string, string?
-    while expr and not cst.isToken(expr) and (expr.kind == "paren" or expr.kind == "castExpr") do
-        expr = expr.expr
+export function indexShape(view: View, expr: any, integers: {[string]: boolean}?): string, string?
+    while expr and not cst.isToken(expr) and (S.kind(view, expr) == "paren" or S.kind(view, expr) == "castExpr") do
+        expr = S.field(view, expr, "expr")
     end
     if not expr or cst.isToken(expr) then
         return "any", nil
     end
-    local kind = expr.kind
+    local kind = S.kind(view, expr)
     if kind == "string" then
-        local literal = expr.token and expr.token.value or nil
+        local literal = S.field(view, expr, "token") and S.field(view, S.field(view, expr, "token"), "value") or nil
         if type(literal) == "string" then
             return "field", literal
         end
@@ -122,11 +126,12 @@ export function indexShape(expr: any, integers: {[string]: boolean}?): string, s
     elseif kind == "number" then
         return "integer", nil
     elseif kind == "unop" then
-        return expr.op and expr.op.kind == "#" and "integer" or "any", nil
+        return S.field(view, expr, "op") and S.kind(view, S.field(view, expr, "op")) == "#" and "integer" or "any", nil
     elseif kind == "binop" then
-        return expr.op and ARITHMETIC[expr.op.kind] and "integer" or "any", nil
+        return S.field(view, expr, "op") and ARITHMETIC[S.kind(view, S.field(view, expr, "op"))] and "integer"
+            or "any", nil
     elseif kind == "name" then
-        local name = expr.token and expr.token.text or nil
+        local name = S.field(view, expr, "token") and S.field(view, expr, "token").text or nil
         return name and integers and integers[name] and "integer" or "any", nil
     end
 
@@ -141,13 +146,13 @@ end
 --- @param node the reference
 --- @param integers names known to hold integers
 --- @return the root name, and the path beneath it
-export function splitPath(node: any, integers: {[string]: boolean}?): string?, string
+export function splitPath(view: View, node: any, integers: {[string]: boolean}?): string?, string
     local segments = {}
     local deep = false
     while node and not cst.isToken(node) do
-        local kind = node.kind
+        local kind = S.kind(view, node)
         if kind == "name" then
-            local root = node.token and node.token.text or nil
+            local root = S.field(view, node, "token") and S.field(view, node, "token").text or nil
             if not root then
                 return nil, ""
             end
@@ -160,15 +165,15 @@ export function splitPath(node: any, integers: {[string]: boolean}?): string?, s
             end
             return root, suffix
         elseif kind == "paren" or kind == "castExpr" then
-            node = node.expr
+            node = S.field(view, node, "expr")
         elseif kind == "dotIndex" or kind == "safeIndex" then
-            if not node.name then
+            if not S.field(view, node, "name") then
                 return nil, ""
             end
-            segments[#segments + 1] = node.name.text
-            node = node.obj
+            segments[#segments + 1] = S.field(view, node, "name").text
+            node = S.field(view, node, "obj")
         elseif kind == "bracketIndex" or kind == "safeBracket" then
-            local shape, literal = indexShape(node.expr, integers)
+            local shape, literal = indexShape(view, S.field(view, node, "expr"), integers)
             if shape == "field" then
                 segments[#segments + 1] = literal
             elseif shape == "integer" then
@@ -179,7 +184,7 @@ export function splitPath(node: any, integers: {[string]: boolean}?): string?, s
                 segments = {}
                 deep = true
             end
-            node = node.obj
+            node = S.field(view, node, "obj")
         else
             return nil, ""
         end
@@ -378,36 +383,36 @@ end
 --- the callee is computed.
 ---
 --- @param node the called expression
-export function keyOf(node: any): string?
-    while node and not cst.isToken(node) and (node.kind == "paren" or node.kind == "castExpr") do
-        node = node.expr
+export function keyOf(view: View, node: any): string?
+    while node and not cst.isToken(node) and (S.kind(view, node) == "paren" or S.kind(view, node) == "castExpr") do
+        node = S.field(view, node, "expr")
     end
     if not node or cst.isToken(node) then
         return nil
     end
-    if node.kind == "name" then
-        return node.token and node.token.text or nil
+    if S.kind(view, node) == "name" then
+        return S.field(view, node, "token") and S.field(view, node, "token").text or nil
     end
-    if node.kind == "dotIndex" and node.name then
-        local base = keyOf(node.obj)
-        return base and (base .. "." .. node.name.text) or nil
+    if S.kind(view, node) == "dotIndex" and S.field(view, node, "name") then
+        local base = keyOf(view, S.field(view, node, "obj"))
+        return base and (base .. "." .. S.field(view, node, "name").text) or nil
     end
 
     return nil
 end
 
 --- The node a function literal's summary is filed under, or nil for anything else.
-export function bodyOf(node: any): any
-    while node and not cst.isToken(node) and (node.kind == "paren" or node.kind == "castExpr") do
-        node = node.expr
+export function bodyOf(view: View, node: any): any
+    while node and not cst.isToken(node) and (S.kind(view, node) == "paren" or S.kind(view, node) == "castExpr") do
+        node = S.field(view, node, "expr")
     end
     if not node or cst.isToken(node) then
         return nil
     end
-    if node.kind == "funcExpr" then
-        return node.body
+    if S.kind(view, node) == "funcExpr" then
+        return S.field(view, node, "body")
     end
-    if node.kind == "shortfn" then
+    if S.kind(view, node) == "shortfn" then
         return node
     end
 
@@ -416,6 +421,9 @@ end
 
 --- A function being scanned: its summary and what it will need to fold in.
 local type Context = {
+    --- The run's view of the parse the summaries are read from.
+    view: View,
+
     summary: Summary,
 
     --- Names the function declares: parameters, locals, loop variables.
@@ -578,6 +586,7 @@ end
 ---
 --- @return whether anything changed
 local function fold(ctx: Context, call: any, callee: Summary): boolean
+    local view = ctx.view
     local summary = ctx.summary
     local changed = false
 
@@ -616,7 +625,7 @@ local function fold(ctx: Context, call: any, callee: Summary): boolean
     end
     if call.merge then
         -- Two bodies filed under one path answer as one.
-        for index, paths in pairs(callee.params) do
+        for index, paths in pairs(S.field(view, callee, "params")) do
             local mine = summary.params[index] or {}
             summary.params[index] = mine
             for suffix in pairs(paths) do
@@ -638,25 +647,25 @@ local function fold(ctx: Context, call: any, callee: Summary): boolean
     if callee.self and call.receiver then
         through(call.receiver, call.receiverPath, callee.selfPaths)
     end
-    for _, argument in ipairs(call.args) do
+    for _, argument in ipairs(S.items(view, S.field(view, call, "args"))) do
         local position: integer? = argument.position
-        if argument.name then
+        if S.field(view, argument, "name") then
             position = nil
-            for j, paramName in ipairs(callee.paramNames) do
-                if paramName == argument.name then
+            for j, paramName in ipairs(S.items(view, callee.paramNames)) do
+                if paramName == S.field(view, argument, "name") then
                     position = j
                     break
                 end
             end
         end
         -- A method called through its owner passes the receiver first.
-        if call.receiver == nil and call.method and position then
+        if call.receiver == nil and S.field(view, call, "method") and position then
             if position == 1 and callee.self then
                 through(argument.root, argument.path, callee.selfPaths)
             end
             position = position - 1
         end
-        local paths = position and callee.params[position] or nil
+        local paths = position and S.field(view, callee, "params")[position] or nil
         if paths then
             through(argument.root, argument.path, paths)
         end
@@ -669,7 +678,7 @@ end
 ---
 --- @param root the parsed chunk
 --- @return what every function it declares may write
-export function prescan(root: any): Summaries
+export function prescan(view: View, root: any): Summaries
     local byKey: {[string]: Summary} = {}
     local byMethod: {[string]: Summary} = {}
     local byBody: {[any]: Summary} = {}
@@ -700,58 +709,72 @@ export function prescan(root: any): Summaries
     local walk
 
     local function scanCall(ctx: Context, node: any): nil
-        local kind = node.kind
-        local args = node.args
-        local exprs = args and args.kind == "args" and args.exprs or {}
+        local kind = S.kind(view, node)
+        local args = S.field(view, node, "args")
+        local exprs = args and S.kind(view, args) == "args" and S.field(view, args, "exprs") or {}
         local call: any = {args = {}}
         if kind == "methodCall" then
-            call.method = node.name and node.name.text or nil
-            call.receiver, call.receiverPath = splitPath(node.obj)
+            call.method = S.field(view, node, "name") and S.field(view, node, "name").text or nil
+            call.receiver, call.receiverPath = splitPath(view, S.field(view, node, "obj"))
         else
-            local callee = node.obj
-            call.key = keyOf(callee)
-            call.body = bodyOf(callee)
-            if callee and not cst.isToken(callee) and callee.kind == "dotIndex" and callee.name then
-                call.method = callee.name.text
+            local callee = S.field(view, node, "obj")
+            call.key = keyOf(view, callee)
+            call.body = bodyOf(view, callee)
+            if callee
+                and not cst.isToken(callee)
+                and S.kind(view, callee) == "dotIndex"
+                and S.field(view, callee, "name")
+            then
+                call.method = S.field(view, callee, "name").text
             end
-            if not call.key and not call.body then
+            if not S.field(view, call, "key") and not S.field(view, call, "body") then
                 ctx.summary.unknown = true
             end
         end
         local position: integer = 0
-        for _, argument in ipairs(exprs) do
+        for _, argument in ipairs(S.items(view, exprs)) do
             if not cst.isToken(argument) then
                 local value = argument
                 local name = nil
-                if argument.kind == "namedArg" then
-                    name = argument.name and argument.name.text or nil
-                    value = argument.value
-                elseif argument.kind == "pluckArg" then
-                    value = argument.value
+                if S.kind(view, argument) == "namedArg" then
+                    name = S.field(view, argument, "name") and S.field(view, argument, "name").text or nil
+                    value = S.field(view, argument, "value")
+                elseif S.kind(view, argument) == "pluckArg" then
+                    value = S.field(view, argument, "value")
                 end
                 position = position + 1
-                local argRoot, argPath = splitPath(value, ctx.integers)
-                call.args[
-                    #call.args + 1
+                local argRoot, argPath = splitPath(view, value, ctx.integers)
+                S.field(
+                    view,
+                    call,
+                    "args"
+                )[
+                    #S.field(view, call, "args") + 1
                 ] = {position = position, name = name, root = argRoot, path = argPath, node = value}
                 -- A function handed to a call may run during it, whoever the callee
                 -- is, so what it writes is what the call writes.
-                if bodyOf(value) or keyOf(value) then
-                    ctx.calls[#ctx.calls + 1] = {args = {}, body = bodyOf(value), key = keyOf(value), handed = true}
+                if bodyOf(view, value) or keyOf(view, value) then
+                    ctx.calls[
+                        #ctx.calls + 1
+                    ] = {args = {}, body = bodyOf(view, value), key = keyOf(view, value), handed = true}
                 end
             end
         end
         ctx.calls[#ctx.calls + 1] = call
         -- A builtin that invokes its argument passes it the arguments after it.
-        local invoker = call.key and INVOKERS[call.key] or nil
+        local invoker = S.field(view, call, "key") and INVOKERS[S.field(view, call, "key")] or nil
         if invoker then
-            local handed = call.args[invoker]
-            if handed and handed.node and (bodyOf(handed.node) or keyOf(handed.node)) then
-                local inner: any = {args = {}, key = keyOf(handed.node), body = bodyOf(handed.node)}
-                for j = invoker + 1, #call.args do
-                    local argument = call.args[j]
-                    inner.args[
-                        #inner.args + 1
+            local handed = S.field(view, call, "args")[invoker]
+            if handed and handed.node and (bodyOf(view, handed.node) or keyOf(view, handed.node)) then
+                local inner: any = {args = {}, key = keyOf(view, handed.node), body = bodyOf(view, handed.node)}
+                for j = invoker + 1, #S.field(view, call, "args") do
+                    local argument = S.field(view, call, "args")[j]
+                    S.field(
+                        view,
+                        inner,
+                        "args"
+                    )[
+                        #S.field(view, inner, "args") + 1
                     ] = {position = j - invoker, root = argument.root, path = argument.path, node = argument.node}
                 end
                 ctx.calls[#ctx.calls + 1] = inner
@@ -775,6 +798,7 @@ export function prescan(root: any): Summaries
         end
         inherited[#inherited + 1] = {}
         local ctx: Context = {
+            view = view,
             summary = summary,
             locals = {},
             paramIndex = {},
@@ -786,11 +810,11 @@ export function prescan(root: any): Summaries
             integers = {},
         }
         local position: integer = 0
-        for _, p in ipairs(body.params or {}) do
-            if not cst.isToken(p) and p.name then
-                local name = p.name.text
+        for _, p in ipairs(S.field(view, body, "params") or {}) do
+            if not cst.isToken(p) and S.field(view, p, "name") then
+                local name = S.field(view, p, "name").text
                 ctx.locals[name] = true
-                declare(ctx, name, p.name)
+                declare(ctx, name, S.field(view, p, "name"))
                 if name == "self" and position == 0 then
                     ctx.hasSelf = true
                 elseif not p.namedVararg then
@@ -801,16 +825,16 @@ export function prescan(root: any): Summaries
             end
         end
         contexts[#contexts + 1] = ctx
-        if body.kind == "shortfn" then
-            walk(ctx, body.body or body.expr)
+        if S.kind(view, body) == "shortfn" then
+            walk(ctx, S.field(view, body, "body") or S.field(view, body, "expr"))
         else
-            walk(ctx, body.body)
+            walk(ctx, S.field(view, body, "body"))
         end
     end
 
     --- Files a function literal under a path, scanning it if it is one.
     local function literalUnder(ctx: Context, value: any, key: string?, method: string?): boolean
-        local body = bodyOf(value)
+        local body = bodyOf(view, value)
         if not body then
             return false
         end
@@ -821,7 +845,7 @@ export function prescan(root: any): Summaries
 
     --- Records a direct write in the body being scanned.
     local function written(ctx: Context, target: any): nil
-        local root, suffix = splitPath(target, ctx.integers)
+        local root, suffix = splitPath(view, target, ctx.integers)
         noteWrite(ctx, root, suffix)
         markBinding(ctx, target, root, suffix)
         if root then
@@ -833,27 +857,27 @@ export function prescan(root: any): Summaries
         if not node or cst.isToken(node) then
             return
         end
-        local kind = node.kind
+        local kind = S.kind(view, node)
         if kind == "localFuncStmt" then
-            local name = node.name and node.name.text or nil
+            local name = S.field(view, node, "name") and S.field(view, node, "name").text or nil
             if name then
                 ctx.locals[name] = true
-                declare(ctx, name, node.name)
+                declare(ctx, name, S.field(view, node, "name"))
             end
-            scanFunction(ctx, node.body, name, nil, false)
+            scanFunction(ctx, S.field(view, node, "body"), name, nil, false)
             return
         elseif kind == "funcStmt" then
-            local fname: any = node.name
+            local fname: any = S.field(view, node, "name")
             local key, method, hasSelf = nil, nil, false
-            if fname and fname.kind == "funcname" then
+            if fname and S.kind(view, fname) == "funcname" then
                 local parts = {}
-                for _, child in ipairs(fname) do
-                    if cst.isToken(child) and child.kind == "name" then
+                for _, child in ipairs(S.items(view, fname)) do
+                    if cst.isToken(child) and S.kind(view, child) == "name" then
                         parts[#parts + 1] = child.text
                     end
                 end
-                if fname.method then
-                    method = fname.method.text
+                if S.field(view, fname, "method") then
+                    method = S.field(view, fname, "method").text
                     hasSelf = true
                     -- The method token is among the names; the owner is the rest.
                     parts[#parts] = nil
@@ -869,13 +893,19 @@ export function prescan(root: any): Summaries
                     end
                 end
             end
-            scanFunction(ctx, node.body, key, method, hasSelf)
+            scanFunction(ctx, S.field(view, node, "body"), key, method, hasSelf)
             return
         elseif kind == "inlineMethod" then
-            scanFunction(ctx, node.body, nil, node.name and node.name.text or nil, true)
+            scanFunction(
+                ctx,
+                S.field(view, node, "body"),
+                nil,
+                S.field(view, node, "name") and S.field(view, node, "name").text or nil,
+                true
+            )
             return
         elseif kind == "funcExpr" then
-            scanFunction(ctx, node.body, nil, nil, false)
+            scanFunction(ctx, S.field(view, node, "body"), nil, nil, false)
             return
         elseif kind == "shortfn" then
             scanFunction(ctx, node, nil, nil, false)
@@ -883,62 +913,62 @@ export function prescan(root: any): Summaries
         elseif kind == "fieldNamed" or kind == "namedArg" then
             -- `{clear = function() ... end}` answers to `.clear()`, wherever the
             -- table ends up.
-            local name = node.name and node.name.text or nil
-            if name and literalUnder(ctx, node.value, nil, name) then
+            local name = S.field(view, node, "name") and S.field(view, node, "name").text or nil
+            if name and literalUnder(ctx, S.field(view, node, "value"), nil, name) then
                 return
             end
         elseif kind == "localStmt" then
-            for _, nameTok in ipairs(node.names or {}) do
+            for _, nameTok in ipairs(S.field(view, node, "names") or {}) do
                 ctx.locals[nameTok.text] = true
                 declare(ctx, nameTok.text, nameTok)
             end
-            for _, entry in ipairs(node.pattern or {}) do
+            for _, entry in ipairs(S.field(view, node, "pattern") or {}) do
                 local nameTok = entry.alias or entry.sourceName
                 if nameTok then
                     ctx.locals[nameTok.text] = true
                     declare(ctx, nameTok.text, nameTok)
                 end
             end
-            local exprs = node.exprs or {}
-            local single = #(node.names or {}) == 1 and node.names[1] or nil
+            local exprs = S.field(view, node, "exprs") or {}
+            local single = #(S.field(view, node, "names") or {}) == 1 and S.field(view, node, "names")[1] or nil
             local init = exprs[1]
             if single and init and #exprs == 1 and not cst.isToken(init) then
                 if literalUnder(ctx, init, single.text, nil) then
                     return
                 end
-                local root, path = splitPath(init, ctx.integers)
+                local root, path = splitPath(view, init, ctx.integers)
                 if root and root ~= single.text then
                     ctx.aliases[single.text] = {root = root, path = path}
                 end
             end
-            for _, expr in ipairs(exprs) do
+            for _, expr in ipairs(S.items(view, exprs)) do
                 walk(ctx, expr)
             end
-            if node.patternSource then
-                walk(ctx, node.patternSource)
+            if S.field(view, node, "patternSource") then
+                walk(ctx, S.field(view, node, "patternSource"))
             end
             return
         elseif kind == "assignStmt" then
-            local targets, exprs = node.targets or {}, node.exprs or {}
+            local targets, exprs = S.field(view, node, "targets") or {}, S.field(view, node, "exprs") or {}
             local handled: {[any]: boolean} = {}
-            for j, target in ipairs(targets) do
+            for j, target in ipairs(S.items(view, targets)) do
                 written(ctx, target)
                 -- A function stored under a path answers to that path.
                 local value = exprs[j]
-                local key = value and keyOf(target) or nil
+                local key = value and keyOf(view, target) or nil
                 if key and literalUnder(ctx, value, key, key:match("%.([^.]+)$")) then
                     handled[value] = true
                 end
                 walk(ctx, target)
             end
-            for _, expr in ipairs(exprs) do
+            for _, expr in ipairs(S.items(view, exprs)) do
                 if not handled[expr] then
                     walk(ctx, expr)
                 end
             end
             return
         elseif kind == "compoundAssign" then
-            written(ctx, node.target)
+            written(ctx, S.field(view, node, "target"))
         elseif kind == "call" or kind == "methodCall" or kind == "safeCall" then
             scanCall(ctx, node)
         end
@@ -956,15 +986,17 @@ export function prescan(root: any): Summaries
         elseif kind == "fornumStmt" or kind == "forinStmt" then
             ctx.scopes[#ctx.scopes + 1] = {}
             opened = true
-            local var: any = node.var
+            local var: any = S.field(view, node, "var")
             if var and cst.isToken(var) then
                 ctx.locals[var.text] = true
                 ctx.integers[var.text] = true
                 declare(ctx, var.text, var)
             end
-            local iterator = node.exprs and node.exprs[1] or nil
-            local counts = iterator ~= nil and iterator.kind == "call" and keyOf(iterator.obj) == "ipairs"
-            for index, nameTok in ipairs(node.names or {}) do
+            local iterator = S.field(view, node, "exprs") and S.field(view, node, "exprs")[1] or nil
+            local counts = iterator ~= nil
+                and S.kind(view, iterator) == "call"
+                and keyOf(view, S.field(view, iterator, "obj")) == "ipairs"
+            for index, nameTok in ipairs(S.field(view, node, "names") or {}) do
                 if cst.isToken(nameTok) then
                     ctx.locals[nameTok.text] = true
                     if index == 1 and counts then
@@ -974,7 +1006,7 @@ export function prescan(root: any): Summaries
                 end
             end
         end
-        for _, child in ipairs(node) do
+        for _, child in ipairs(S.items(view, node)) do
             if not cst.isToken(child) then
                 walk(ctx, child)
             end
@@ -990,6 +1022,7 @@ export function prescan(root: any): Summaries
     -- The chunk itself is a function: what it assigns matters to nothing that
     -- calls it, but what it declares scopes the names the bodies inside capture.
     local top: Context = {
+        view = view,
         summary = newSummary(),
         locals = {},
         paramIndex = {},
@@ -1001,11 +1034,11 @@ export function prescan(root: any): Summaries
         integers = {},
     }
     contexts[#contexts + 1] = top
-    for _, block in ipairs(root and root.blocks or {}) do
+    for _, block in ipairs(root and S.field(view, root, "blocks") or {}) do
         walk(top, block)
     end
-    for _, merge in ipairs(merges) do
-        for _, ctx in ipairs(contexts) do
+    for _, merge in ipairs(S.items(view, merges)) do
+        for _, ctx in ipairs(S.items(view, contexts)) do
             if ctx.summary == merge.into then
                 ctx.calls[#ctx.calls + 1] = {args = {}, merge = merge.from}
             end
@@ -1020,11 +1053,14 @@ export function prescan(root: any): Summaries
     local changed = true
     while changed do
         changed = false
-        for _, ctx in ipairs(contexts) do
+        for _, ctx in ipairs(S.items(view, contexts)) do
             for _, call in ipairs(ctx.calls) do
-                local callee = call.merge or call.body and byBody[call.body] or call.key and byKey[call.key] or nil
-                if not callee and call.method then
-                    callee = byMethod[call.method]
+                local callee = call.merge
+                    or S.field(view, call, "body") and byBody[S.field(view, call, "body")]
+                    or S.field(view, call, "key") and byKey[S.field(view, call, "key")]
+                    or nil
+                if not callee and S.field(view, call, "method") then
+                    callee = byMethod[S.field(view, call, "method")]
                 end
                 if callee then
                     local size = grown[callee] or 0
@@ -1035,7 +1071,7 @@ export function prescan(root: any): Summaries
                             changed = true
                         end
                     end
-                elseif call.key and ctx.locals[call.key] and not call.handed then
+                elseif S.field(view, call, "key") and ctx.locals[S.field(view, call, "key")] and not call.handed then
                     -- A local holding a function value nothing here declared.
                     if not ctx.summary.unknown then
                         ctx.summary.unknown = true
@@ -1048,7 +1084,7 @@ export function prescan(root: any): Summaries
     end
 
     local capturedAnywhere: {[string]: boolean} = {}
-    for _, ctx in ipairs(contexts) do
+    for _, ctx in ipairs(S.items(view, contexts)) do
         if ctx ~= top then
             for name in pairs(ctx.summary.captured) do
                 capturedAnywhere[name] = true
@@ -1118,22 +1154,22 @@ end
 --- @param summaries what the pass built for the file
 --- @param node the call
 --- @return the callee's summary, or nil when the pass could not name it
-export function calleeSummary(summaries: Summaries, node: any): Summary?
-    if node.kind == "methodCall" then
-        local name = node.name and node.name.text or nil
+export function calleeSummary(view: View, summaries: Summaries, node: any): Summary?
+    if S.kind(view, node) == "methodCall" then
+        local name = S.field(view, node, "name") and S.field(view, node, "name").text or nil
         return name and summaries.byMethod[name] or nil
     end
-    local callee = node.obj
-    local body = bodyOf(callee)
+    local callee = S.field(view, node, "obj")
+    local body = bodyOf(view, callee)
     if body and summaries.byBody[body] then
         return summaries.byBody[body]
     end
-    local key = keyOf(callee)
+    local key = keyOf(view, callee)
     if key and summaries.byKey[key] then
         return summaries.byKey[key]
     end
-    if callee and not cst.isToken(callee) and callee.kind == "dotIndex" and callee.name then
-        return summaries.byMethod[callee.name.text]
+    if callee and not cst.isToken(callee) and S.kind(view, callee) == "dotIndex" and S.field(view, callee, "name") then
+        return summaries.byMethod[S.field(view, callee, "name").text]
     end
 
     return nil
@@ -1146,18 +1182,20 @@ end
 --- @param summaries what the pass built for the file
 --- @param node the call
 --- @return a summary for the call, and whether the callee itself was found
-export function callEffects(summaries: Summaries, node: any): Summary?, boolean
-    local callee = calleeSummary(summaries, node)
-    local args = node.args
-    local exprs = args and args.kind == "args" and args.exprs or {}
+export function callEffects(view: View, summaries: Summaries, node: any): Summary?, boolean
+    local callee = calleeSummary(view, summaries, node)
+    local args = S.field(view, node, "args")
+    local exprs = args and S.kind(view, args) == "args" and S.field(view, args, "exprs") or {}
     local handed: {Summary} = {}
-    for _, argument in ipairs(exprs) do
+    for _, argument in ipairs(S.items(view, exprs)) do
         if not cst.isToken(argument) then
-            local value = (argument.kind == "namedArg" or argument.kind == "pluckArg") and argument.value or argument
-            local body = bodyOf(value)
+            local value = (S.kind(view, argument) == "namedArg" or S.kind(view, argument) == "pluckArg")
+                and S.field(view, argument, "value")
+                or argument
+            local body = bodyOf(view, value)
             local summary = body and summaries.byBody[body] or nil
             if not summary then
-                local key = keyOf(value)
+                local key = keyOf(view, value)
                 summary = key and summaries.byKey[key] or nil
             end
             if summary then
@@ -1170,7 +1208,7 @@ export function callEffects(summaries: Summaries, node: any): Summary?, boolean
     end
     local merged = newSummary()
     if callee then
-        merged.params = callee.params
+        merged.params = S.field(view, callee, "params")
         merged.paramNames = callee.paramNames
         merged.self = callee.self
         merged.selfPaths = callee.selfPaths
@@ -1182,7 +1220,7 @@ export function callEffects(summaries: Summaries, node: any): Summary?, boolean
             merged.capturedBelow[name] = paths
         end
     end
-    for _, summary in ipairs(handed) do
+    for _, summary in ipairs(S.items(view, handed)) do
         for name in pairs(summary.captured) do
             merged.captured[name] = true
         end
@@ -1211,12 +1249,13 @@ end
 --- @param note told each written path
 --- @return whether the pass had anything to say about the call
 export function eachWrite(
+    view: View,
     summaries: Summaries,
     node: any,
     note: function(key: string, below: boolean),
     indexed: (function(root: string, index: WriteIndex): nil)?
 ): boolean
-    local callee = callEffects(summaries, node)
+    local callee = callEffects(view, summaries, node)
     if not callee then
         return false
     end
@@ -1229,7 +1268,7 @@ export function eachWrite(
         -- the scan ends, so its index holds for every call that asks.
         if indexed ~= nil and settled then
             local index = indexOf(paths, prefix)
-            if index.count >= INDEXED_FROM then
+            if S.field(view, index, "count") >= INDEXED_FROM then
                 indexed(root, index)
                 return
             end
@@ -1250,37 +1289,39 @@ export function eachWrite(
     for name, paths in pairs(callee.capturedBelow) do
         each(name, "", paths)
     end
-    local isMethod = node.kind == "methodCall"
+    local isMethod = S.kind(view, node) == "methodCall"
     if callee.self and isMethod then
-        local root, prefix = splitPath(node.obj)
+        local root, prefix = splitPath(view, S.field(view, node, "obj"))
         each(root, prefix, callee.selfPaths, true)
     end
-    local called = node.obj
-    local viaOwner = not isMethod and called and not cst.isToken(called) and called.kind == "dotIndex"
-    local args = node.args
-    local exprs = args and args.kind == "args" and args.exprs or {}
+    local called = S.field(view, node, "obj")
+    local viaOwner = not isMethod and called and not cst.isToken(called) and S.kind(view, called) == "dotIndex"
+    local args = S.field(view, node, "args")
+    local exprs = args and S.kind(view, args) == "args" and S.field(view, args, "exprs") or {}
     local position: integer = 0
-    for _, argument in ipairs(exprs) do
+    for _, argument in ipairs(S.items(view, exprs)) do
         if not cst.isToken(argument) then
             position = position + 1
-            local value = (argument.kind == "namedArg" or argument.kind == "pluckArg") and argument.value or argument
+            local value = (S.kind(view, argument) == "namedArg" or S.kind(view, argument) == "pluckArg")
+                and S.field(view, argument, "value")
+                or argument
             local at: integer = position
-            if argument.kind == "namedArg" and argument.name then
+            if S.kind(view, argument) == "namedArg" and S.field(view, argument, "name") then
                 at = 0
-                for j, paramName in ipairs(callee.paramNames) do
-                    if paramName == argument.name.text then
+                for j, paramName in ipairs(S.items(view, callee.paramNames)) do
+                    if paramName == S.field(view, argument, "name").text then
                         at = j
                     end
                 end
             end
-            local root, prefix = splitPath(value)
+            local root, prefix = splitPath(view, value)
             if viaOwner and callee.self then
                 if at == 1 then
                     each(root, prefix, callee.selfPaths, true)
                 end
                 at = at - 1
             end
-            local paths = callee.params[at]
+            local paths = S.field(view, callee, "params")[at]
             if paths then
                 each(root, prefix, paths, true)
             end
@@ -1297,6 +1338,7 @@ end
 --- @param block the loop body, or the statements a backward jump repeats
 --- @return the paths written, and the paths written beneath
 export function writtenRoots(
+    view: View,
     summaries: Summaries,
     block: any,
     sets: {WriteSet}?
@@ -1331,7 +1373,7 @@ export function writtenRoots(
     local integers: {[string]: boolean} = {}
 
     local function direct(target: any)
-        local root, suffix = splitPath(target, integers)
+        local root, suffix = splitPath(view, target, integers)
         if not root then
             return
         end
@@ -1346,27 +1388,31 @@ export function writtenRoots(
         if not node or cst.isToken(node) then
             return
         end
-        local kind = node.kind
+        local kind = S.kind(view, node)
         if kind == "funcExpr" or kind == "shortfn" or kind == "localFuncStmt" or kind == "funcStmt" then
             return
-        elseif kind == "fornumStmt" and node.var and cst.isToken(node.var) then
-            integers[node.var.text] = true
+        elseif kind == "fornumStmt" and S.field(view, node, "var") and cst.isToken(S.field(view, node, "var")) then
+            integers[S.field(view, node, "var").text] = true
         elseif kind == "forinStmt" then
-            local iterator = node.exprs and node.exprs[1] or nil
-            local first = node.names and node.names[1] or nil
-            if first and iterator ~= nil and iterator.kind == "call" and keyOf(iterator.obj) == "ipairs" then
+            local iterator = S.field(view, node, "exprs") and S.field(view, node, "exprs")[1] or nil
+            local first = S.field(view, node, "names") and S.field(view, node, "names")[1] or nil
+            if first
+                and iterator ~= nil
+                and S.kind(view, iterator) == "call"
+                and keyOf(view, S.field(view, iterator, "obj")) == "ipairs"
+            then
                 integers[first.text] = true
             end
         elseif kind == "assignStmt" then
-            for _, target in ipairs(node.targets or {}) do
+            for _, target in ipairs(S.field(view, node, "targets") or {}) do
                 direct(target)
             end
         elseif kind == "compoundAssign" then
-            direct(node.target)
+            direct(S.field(view, node, "target"))
         elseif kind == "call" or kind == "methodCall" or kind == "safeCall" then
-            eachWrite(summaries, node, note, indexed)
+            eachWrite(view, summaries, node, note, indexed)
         end
-        for _, child in ipairs(node) do
+        for _, child in ipairs(S.items(view, node)) do
             if not cst.isToken(child) then
                 walk(child)
             end

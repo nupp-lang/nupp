@@ -1,0 +1,126 @@
+-- `assert` as a statement and as a call keeps its truthiness, effects,
+-- messages and values, a shadowed `assert` stays a call, and a passing
+-- statement assertion reaches its failure call only past a branch.
+local test = require("assert")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local fs: any = loader("nupp.compiler.fs")
+
+local HERE: string = fs.absolute(loader("helpers.paths").tests)
+local env: any = envMod.new(fs.absolute(HERE .. "/.."))
+local M = {}
+
+local function checked(name: string, source: string): (any, string)
+    local path: string = fs.absolute(HERE .. "/" .. name .. ".nupp")
+    local parsed: any = parser.parse(source, path)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg or "syntax errors")
+    local diagnostics: any = check.check(parsed, path, env, {moduleName = name, strict = false})
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
+
+    return parsed, path
+end
+
+local function compile(name: string, source: string): ...any
+    local result, path = checked(name, source)
+
+    return program.run(result, name, path)
+end
+
+-- The core listing of what `compile` runs.
+local function listed(name: string, source: string): any
+    local result, path = checked(name, source)
+
+    return program.listing(result, name, path)
+end
+
+function M.statementAssertionsKeepTruthinessEffectsAndFailureMessage(): nil
+    local events, ok, message = compile(
+        "vmasserttest.statement.fragment",
+        [[
+local events = ""
+local function condition(): boolean
+    events ..= "C"
+    return true
+end
+assert(condition(), "successful condition")
+assert(0, "zero is true")
+assert("", "empty string is true")
+local ok, problem = pcall(function(): nil
+    assert(false, "assert failure marker")
+end)
+return events, ok, tostring(problem)
+]]
+    )
+    test.eq(events, "C")
+    test.eq(ok, false)
+    test.contains(message, "assert failure marker")
+end
+
+function M.shadowedAssertionsStillCallTheirFunction(): nil
+    local calls, value, message = compile(
+        "vmasserttest.shadow.fragment",
+        [[
+local calls = 0
+local seen: any = nil
+local text = ""
+local function replacement(value: any, message: string): nil
+    calls += 1
+    seen, text = value, message
+end
+local assert = replacement
+assert(false, "replacement")
+return calls, seen, text
+]]
+    )
+    test.eq(calls, 1)
+    test.eq(value, false)
+    test.eq(message, "replacement")
+end
+
+function M.resultAssertionsAndDynamicMessagesKeepTheirValues(): nil
+    local first, message, events = compile(
+        "vmasserttest.results.fragment",
+        [[
+local events = ""
+local function message(): string
+    events ..= "M"
+    return "returned message"
+end
+local first, second = assert(0, message())
+assert(true, message())
+return first, second, events
+]]
+    )
+    test.eq(first, 0)
+    test.eq(message, "returned message")
+    test.eq(events, "MM")
+end
+
+function M.successfulStatementAssertionsHaveAColdFailureCall(): nil
+    local source = [[
+return function(value: any): nil
+    assert(value, "condition failed")
+end
+]]
+    local run: any = compile("vmasserttest.branch.fragment", source)
+    -- The function tests the condition and calls `assert` only past the
+    -- branch a true condition takes.
+    local branch, call = false, false
+    for _, fn in ipairs(listed("vmasserttest.branch.fragment", source).functions) do
+        local counts: any = program.opcodes(fn)
+        if counts.CallK and fn.what == "function" then
+            branch = branch or (counts.JmpIfNot or 0) + (counts.JmpIf or 0) > 0
+            call = true
+        end
+    end
+    test.truthy(branch and call)
+    run(true)
+    local ok, message = pcall(run, false)
+    test.eq(ok, false)
+    test.contains(tostring(message), "condition failed")
+end
+
+return M

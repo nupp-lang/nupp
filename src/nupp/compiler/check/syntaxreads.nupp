@@ -1,0 +1,35 @@
+--[[
+Syntax reads for checker passes that walk nodes of many kinds, through a run's
+`nupp.compiler.syntax.syntaxview` (specs/todo/compiler/incremental-core.md,
+"Flat data").
+
+A pass that knows a node's kind reads it through that kind's accessor in
+`nupp.compiler.syntax.syntaxfields`. The statement and control-flow passes read
+fields off nodes whose kind the code around them does not name, so they read
+through `field` here, which answers what the record holds, as the view answers
+a production field, and as a record the checker made, a detached rewrite, or an
+attribute or fact the parser or checker left on the record is read.
+]]
+module nupp.compiler.check.syntaxreads
+
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+
+local type View = syntaxview.View
+
+--- Field `name` of `record`. The view answers a production field of an indexed
+--- node with what its record holds, as it answers anything else, so the record
+--- is read directly.
+export function field(view: View?, record: any, name: string): any
+    return record[name]
+end
+
+--- The kind of `record`, a node's or a token's, which the arrays hold the same.
+export function kind(view: View?, record: any): any
+    return record.kind
+end
+
+--- The items of `record` in order, as `ipairs(record)` walked them; a list that is
+--- not a node is its own items.
+export function items(view: View?, record: any): any
+    return record
+end

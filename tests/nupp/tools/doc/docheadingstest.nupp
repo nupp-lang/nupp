@@ -1,0 +1,137 @@
+-- Headings in generated documentation (nupp.tools.doc.html): every anchor is
+-- unique and scoped to the API item that owns it, the outline links to the
+-- same anchors, and overview sections and annotations keep their names.
+local test = require("assert")
+local html = require("nupp.tools.doc.html")
+local M = {}
+
+local function has(text: string, needle: string): nil
+    test(text:find(needle, 1, true) ~= nil, needle .. " in " .. text)
+end
+
+local function lacks(text: string, needle: string): nil
+    test(text:find(needle, 1, true) == nil, needle .. " not in " .. text)
+end
+
+-- How many times `pattern` matches in `text`.
+local function count(text: string, pattern: string): integer
+    local _, matches = text:gsub(pattern, "")
+
+    return matches
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.repeatedHeadingsHaveUniqueAnchorsAndMatchingOutlineLinks(): nil
+    local source = "## Examples\n\n## Examples 2\n\n## Examples\n\n~~~markdown\n## Examples\n~~~\n\n## Examples\n"
+    local rendered = html.markdownHtml(source)
+    local outline = html.markdownOutline(source)
+    test.eq(#outline, 4)
+    local seen: {[string]: boolean} = {}
+    for _, heading in ipairs(outline) do
+        test(not seen[heading.path], heading.path .. " is repeated")
+        seen[heading.path] = true
+        local escaped = heading.path:gsub("(%W)", "%%%1")
+        test.eq(count(rendered, "id=\"" .. escaped .. "\""), 1, heading.path .. " must name one rendered heading")
+    end
+    test.eq(outline[1].path, "examples")
+    test.eq(outline[4].path, "examples-4")
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.separateApiDescriptionsScopeTheirHeadingsAndLocalLinks(): nil
+    local source = "## Examples\n\n[Example](#examples) and [Reader](#io.Reader).\n"
+    for _, owner in ipairs({"first.read", "second.read"}) do
+        local rendered = html.markdownHtml(source, nil, nil, owner)
+        has(rendered, "id=\"" .. owner .. ".examples\"")
+        has(rendered, "href=\"#" .. owner .. ".examples\"")
+        has(rendered, "href=\"#io.Reader\"")
+    end
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.explicitHeadingAnchorsAreNotDuplicatedByScoping(): nil
+    local rendered = html.markdownHtml("<a id=\"examples\"></a>\n\n## Examples\n", nil, nil, "sample")
+    lacks(rendered, "id=\"examples\"")
+    test.eq(count(rendered, "id=\"sample%.examples\""), 1, rendered)
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.explicitLocalAliasesScopeTheirLinksAndLaterHeadings(): nil
+    local source = "<a id=\"usage\"></a>\n\n## Examples\n\n[Alias](#usage) and [Heading](#examples).\n\n## Returns\n"
+    for _, scope in ipairs({"first.read", "second.read"}) do
+        local rendered = html.markdownHtml(source, nil, nil, scope)
+        has(rendered, "id=\"" .. scope .. ".usage\"")
+        has(rendered, "href=\"#" .. scope .. ".usage\"")
+        lacks(rendered, "href=\"#usage\"")
+        lacks(rendered, "href=\"#examples\"")
+        has(rendered, "id=\"" .. scope .. ".returns\"")
+    end
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.generatedMemberAnchorsKeepTheirCanonicalPaths(): nil
+    local source = "<a id=\"sample.Reader.read\"></a>\n\n### `read` _method_\n\n"
+        .. "<a id=\"usage\"></a>\n\n#### Examples\n\n[Example](#usage) and [Member](#sample.Reader.read).\n"
+    local rendered = html.markdownHtml(source, nil, nil, "sample.Reader")
+    has(rendered, "id=\"sample.Reader.read\"")
+    has(rendered, "id=\"sample.Reader.read.usage\"")
+    has(rendered, "href=\"#sample.Reader.read.usage\"")
+    has(rendered, "href=\"#sample.Reader.read\"")
+    test.eq(count(rendered, "id=\"sample%.Reader%.read\""), 1, rendered)
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.overviewSectionsContainTheirHeadingsAndPreserveScopedLinks(): nil
+    local source = "## Earlier\n\nUnrelated prose.\n\n## Members\n\n"
+        .. "::: api-overview\n**fields**\n\n- [`name`](#sample.name)\n:::\n\n"
+        .. "[Members](#members).\n\n## Later\n"
+    local rendered = html.markdownHtml(source, nil, 0, "sample")
+    local section = rendered:match("(<section class=\"nuppdoc%-overview%-section\".-</section>)")
+    if section == nil then
+        error("no overview section in " .. rendered)
+    end
+    has(section, "aria-labelledby=\"sample.members\"")
+    has(section, "<h2 class=\"nuppdoc-overview-title\" id=\"sample.members\">Members")
+    has(section, "<div class=\"nuppdoc-overview nuppdoc-overview-1\">")
+    lacks(section, "Earlier")
+    lacks(section, "Later")
+    lacks(section, "Unrelated prose")
+    has(rendered, "href=\"#sample.members\">Members</a>")
+    test.eq(count(rendered, "id=\"sample%.members\""), 1, rendered)
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.overviewSectionsPreserveExplicitMemberOverviewAnchors(): nil
+    local source = "<a id=\"sample.members-overview\"></a>\n#### Members\n\n"
+        .. "::: api-overview\n**fields**\n\n- [`members`](#sample.members)\n:::\n"
+    local rendered = html.markdownHtml(source, nil, 0, "sample")
+    has(rendered, "aria-labelledby=\"sample.members-overview\"")
+    has(rendered, "class=\"nuppdoc-overview-title\" id=\"sample.members-overview\"")
+    has(rendered, "href=\"#sample.members\"><code>members</code></a>")
+    test.eq(count(rendered, "id=\"sample%.members%-overview\""), 1, rendered)
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.overviewsWithoutHeadingsStillHaveASection(): nil
+    local rendered = html.markdownHtml("::: api-overview\n**functions**\n\n- `run`\n:::\n")
+    has(rendered, "<section class=\"nuppdoc-overview-section\"><div class=\"nuppdoc-overview")
+    lacks(rendered, "aria-labelledby")
+end
+
+-- base-passes: moved from `docheadingstest.lua`, with this suite's helpers.
+function M.apiItemAnnotationsShareARowAndKeepTheirNames(): nil
+    local source = "::: api-item sample.build\n### `build` _function_\n\n"
+        .. "**Read-only binding.**\n\n`@comptime` `@partition(left, right)`\n\n"
+        .. "Description.\n:::\n"
+    local rendered = html.markdownHtml(source)
+    local badges = rendered:match("(<div class=\"nuppdoc%-annotations\">.-</div>)")
+    if badges == nil then
+        error("no annotation row in " .. rendered)
+    end
+    has(badges, "data-annotation=\"binding\">Read-only binding")
+    has(badges, "data-annotation=\"comptime\">@comptime")
+    has(badges, "data-annotation=\"partition\">@partition(left, right)")
+    has(rendered, "<p>Description.</p>")
+end
+
+return M

@@ -1,0 +1,105 @@
+module nupp.runtime.typed.handlers.suspend
+
+--[[
+Suspension: the opcodes that may leave a task waiting, which only a function
+whose may-suspend flag is set holds (nupp.core.bytecode.verify). A typed
+function suspends in today's frame and threads (nupp.runtime.core.threads),
+which keep its value, integer and float windows as they are and resume it at
+the instruction after the one that suspended, and which a snapshot of a
+suspended coroutine walks.
+
+`YIELD.V` is `coroutine.yield` of one value, which a coroutine's resumer or
+a task's scheduler resumes; `AWAIT.V` parks the running task until its
+scheduler runs it again, as an `await` does once the scheduler holds what it
+waits on. Either switches threads, so each dispatches whatever frame is
+active after it.
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const context = require("nupp.runtime.core.context")
+const threads = require("nupp.runtime.core.threads")
+local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- Yields value slot `b` to the resumer; the pack of values the thread is
+--- resumed with lands in value slot `a`.
+export const YIELD = declare.family({
+    name = "YIELD",
+    types = {"V"},
+    operands = {a = "out t", b = "t"},
+    allocates = true,
+    suspends = true
+})
+
+--- Parks the running task; what its scheduler runs it again with lands in
+--- value slot `a`. Where no task runs it parks nothing and `a` takes false,
+--- so the caller waits itself, as the scheduler's park answers.
+export const AWAIT = declare.family({
+    name = "AWAIT",
+    types = {"V"},
+    operands = {a = "out t"},
+    allocates = true,
+    suspends = true
+})
+
+export function yieldV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local value = slots.readValue(frame, regs, fieldB(pc))
+    if threads.yieldValue(ctx, frame, pc, native.word(fieldA(pc)), value) ~= 1ULL then
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function awaitV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local answer = threads.park(ctx, frame, pc, native.word(fieldA(pc)))
+    if answer == threads.REFUSED then
+        slots.writeValue(frame, regs, fieldA(pc), values.FALSE)
+
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    elseif answer == threads.RAISED then
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    elseif answer ~= threads.SWITCHED then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end

@@ -20,6 +20,7 @@ local generics = require("nupp.compiler.types.generics")
 local cabi = require("nupp.compiler.cinterop.cabi")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local cst = require("nupp.compiler.syntax.cst")
+local F = require("nupp.compiler.syntax.syntaxfields")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
 
@@ -77,6 +78,7 @@ export function install(
     local pointerShaped, validateCleanups = c.pointerShaped, c.validateCleanups
 
     local handlers = {}
+    local view = c.view
 
     -- The C integer types a counted pointer's count may have.
     local COUNT_TYPES: {
@@ -127,7 +129,7 @@ export function install(
 
     handlers.cdefStruct = function(stat: cst.CdefStruct)
         capabilities.demand(c, "cinterop", stat)
-        local structName = stat.name
+        local structName = F.CdefStruct.name(view, stat)
         if not structName then
             return
         end
@@ -149,12 +151,14 @@ export function install(
         n.fieldDefs = {}
         n.writeFieldDefs = {}
         local semanticFields = {}
-        for _, e in ipairs(stat.entries) do
+        for _, e in ipairs(F.CdefStruct.entries(view, stat) or {}) do
             local fieldName, declaredType = nil, nil
             local bitWidth = nil
-            if e.kind == "fieldDecl" then
-                local field = e as cst.FieldDecl
-                fieldName, declaredType, bitWidth = field.name, field.type, field.bitWidth
+            if F.FieldDecl.is(view, e) then
+                fieldName, declaredType, bitWidth = F.FieldDecl.name(
+                    view,
+                    e
+                ), F.FieldDecl.type(view, e), F.FieldDecl.bitWidth(view, e)
             end
             if fieldName then
                 local ft = foreignCallbacks(c.resolveType(declaredType))
@@ -215,8 +219,11 @@ export function install(
     end
 
     handlers.cdefFunc = function(stat: cst.CdefFunc)
+        local paramNodes = F.CdefFunc.params(view, stat)
+        local retNode = F.CdefFunc.ret(view, stat)
+        local fromLib = F.CdefFunc.fromLib(view, stat)
         capabilities.demand(c, "cinterop", stat)
-        c.raises.checkParams(stat, stat.params or {})
+        c.raises.checkParams(stat, paramNodes or {})
         local params: {Type} = {}
         local paramModes = {}
         local paramNames: {string} = {}
@@ -225,16 +232,16 @@ export function install(
         local physicalDefs = {}
         local ffiOut: {any} = {}
         local logicalByName = {}
-        for parameterIndex, p in ipairs(stat.params) do
+        for parameterIndex, p in ipairs(paramNodes or {}) do
             local declared, pname, modeTok = nil, nil, nil
-            if p.kind == "param" then
-                declared, pname, modeTok = p.type, p.name, p.modeTok
+            if F.Param.is(view, p) then
+                declared, pname, modeTok = F.Param.type(view, p), F.Param.name(view, p), F.Param.modeTok(view, p)
             end
             if declared then
                 local pt = foreignCallbacks(c.resolveType(declared))
                 declared.resolvedType = pt
                 local mode = modeTok and modeTok.text or "plain"
-                local relation = declared.kind == "tborrows" and declared as cst.Tborrows or nil
+                local relation = F.Tborrows.is(view, declared) and declared as cst.Tborrows or nil
                 local pdef = c.definition(pname, "parameter")
                 if pdef then
                     pdef.type = pt
@@ -250,7 +257,7 @@ export function install(
                         "an ordinary Nupp struct crosses a C boundary by pointer or array, not by value"
                     )
                 end
-                local abiCountedBy = (p as cst.Param).countedBy
+                local abiCountedBy = F.Param.countedBy(view, p)
                 -- The ABI record is the C signature, and an ownership wrapper is not
                 -- part of it. An out parameter carries the wrapper inside its pointer,
                 -- so the slot is unwrapped rather than the pointer around it.
@@ -270,7 +277,7 @@ export function install(
                     c.diag("NUPP2602", p, mode .. " parameters must have a pointer-shaped type")
                 end
                 if mode == "out" then
-                    local countedBy = (p as cst.Param).countedBy
+                    local countedBy = F.Param.countedBy(view, p)
                     if countedBy then
                         c.diag("NUPP2630", countedBy, "countedBy does not support out parameters")
                     end
@@ -281,7 +288,7 @@ export function install(
                         output = {
                             kind = "borrowed",
                             name = named,
-                            sources = relation.params or {relation.param},
+                            sources = F.Tborrows.params(view, relation) or {F.Tborrows.param(view, relation)},
                             at = relation,
                         }
                         if slot and slot.tag == "affine" then
@@ -320,7 +327,7 @@ export function install(
                         output.typeNode = declared
                         output.valueType = T.unwrapOwnership(slot)
                         output.cIndex = parameterIndex
-                        output.hasStatus = stat.ret ~= nil
+                        output.hasStatus = retNode ~= nil
                         output.success = output.success or "pending"
                         ffiOut[#ffiOut + 1] = output
                     end
@@ -339,11 +346,11 @@ export function install(
         end
         local rets = {}
         local abiResult = nil
-        if stat.ret then
+        if retNode then
             c.cdefReturn = true
-            local rt = foreignCallbacks(c.resolveType(stat.ret))
+            local rt = foreignCallbacks(c.resolveType(retNode))
             c.cdefReturn = nil
-            stat.ret.resolvedType = rt
+            retNode.resolvedType = rt
             rets[1] = rt
             -- An ownership wrapper says who discharges the result. It does not change
             -- the ABI, so what has to be a C type -- and what the ABI record carries --
@@ -352,29 +359,29 @@ export function install(
             abiResult = raw
             if rt.tag == "affine" then
                 if not pointerShaped(raw) and raw ~= T.cstring then
-                    c.diag("NUPP2203", stat.ret, "an owned cdef return must be a pointer")
+                    c.diag("NUPP2203", retNode, "an owned cdef return must be a pointer")
                 end
-                local cleanups = resolveCleanups(rt.cleanups or {}, stat.ret, nil)
+                local cleanups = resolveCleanups(rt.cleanups or {}, retNode, nil)
                 local owner = T.affine(raw, cleanups)
                 rets[1] = owner
-                validateCleanups(owner, cleanups, stat.ret, "NUPP2615")
+                validateCleanups(owner, cleanups, retNode, "NUPP2615")
             end
             if not (reifiableField(raw, true)) then
-                c.diag("NUPP2203", stat.ret, ("cdef return: %s is not a C type"):format(T.tostring(raw)))
+                c.diag("NUPP2203", retNode, ("cdef return: %s is not a C type"):format(T.tostring(raw)))
             end
             if rt.tag == "nominal" and rt.declKind == "struct" and not rt.cdefName then
-                c.diag("NUPP2203", stat.ret, "an ordinary Nupp struct crosses a C boundary by pointer, not by value")
+                c.diag("NUPP2203", retNode, "an ordinary Nupp struct crosses a C boundary by pointer, not by value")
             end
         end
         -- Which C status means the call succeeded, and so whether each output holds a
         -- value. `Success<T, N>` and `Failure<T, N>` say it once on the return, where
         -- two outputs cannot disagree; a bare status type means every call succeeded.
-        local success = stat.ret and (stat.ret as any).cdefSuccess or "always"
+        local success = retNode and (retNode as any).cdefSuccess or "always"
         for _, output in ipairs(ffiOut) do
             if output.success == "pending" then
                 output.success = success
             end
-            if output.success ~= "always" and not stat.ret then
+            if output.success ~= "always" and not retNode then
                 c.diag("NUPP2602", output.at or stat, "conditional output needs a C status return")
             end
             local valueType = output.success == "always" and output.valueType or T.optional(output.valueType)
@@ -452,7 +459,7 @@ export function install(
         local mappings, pointerAt, mappedCounts = {}, {}, {}
         local hasCountedPointers = false
         for pointerIndex, parameter in ipairs(physicalNodes) do
-            local countToken = parameter.countedBy
+            local countToken = F.Param.countedBy(view, parameter)
             if countToken then
                 hasCountedPointers = true
                 local pointerName = paramNames[pointerIndex]
@@ -578,7 +585,7 @@ export function install(
         -- declaration rather than at a call, because the declaration is what
         -- asks for the loader: the default namespace is still reachable, so
         -- dropping the clause and linking the code in is the fix.
-        local authoredLibrary = stringLiteral(stat.fromLib)
+        local authoredLibrary = stringLiteral(fromLib)
         stat.resolvedLibrary = authoredLibrary
         stat.nativeLibraryName, stat.nativeLibraryProblem = nil, nil
         local libraries = c.env and c.env.nativeLibraryBindings
@@ -588,17 +595,17 @@ export function install(
             stat.nativeLibraryName = authoredLibrary
             stat.nativeLibraryProblem = libraryBinding.error
         end
-        if stat.fromLib ~= nil and not (libraryBinding and stat.resolvedLibrary == "<default>") then
+        if fromLib ~= nil and not (libraryBinding and stat.resolvedLibrary == "<default>") then
             local profile = c.env and c.env.targetProfile or nil
             if profile ~= nil and not (profile as any).dynamicLoader then
                 c.diag(
                     "NUPP2904",
-                    stat.fromLib,
+                    fromLib,
                     "a named library needs a dynamic loader, and " .. tostring((profile as any).target) .. " has none"
                 )
             end
         end
-        local cdefName = stat.name
+        local cdefName = F.CdefFunc.name(view, stat)
         stat.signatureType = cdefType
         if not cdefName then
             return

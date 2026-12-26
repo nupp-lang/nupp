@@ -1,0 +1,114 @@
+-- Each provider passes the contract its binding declares, and the target
+-- bindings and direct aliases hand back the selected provider itself.
+local test = require("assert")
+local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local program: any = loader("program")
+local env: any = loader("nupp.compiler.project.env")
+local providerState: any = loader("helpers.providerstate")
+local HERE: string = loader("helpers.paths").tests
+local M = {}
+
+local function verify(contract: string, provider: string): nil
+    local path = HERE .. "/integration/providers/contracts/" .. contract .. ".nupp"
+    local file = assert(io.open(path, "rb"))
+    local source = file:read("a")
+    file:close()
+    local tree: any = parser.parse(source, path)
+    test.eq(#tree.errors, 0, tree.errors[1] and tree.errors[1].msg)
+    local diagnostics: any = check.check(tree, path, env.new(HERE .. "/.."))
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    local suite: any = program.run(tree, "contract_" .. contract, path)
+    local ok, problem = suite.test((loader(provider)))
+    test.truthy(ok, provider .. ": " .. tostring(problem))
+end
+
+function M.scalarBitopsMatchSignedWordVectors(): nil
+    verify("bitops", "nupp.runtime.bitops")
+end
+
+function M.jsonPreservesMarkersAndGenericArrays(): nil
+    verify("json", "nupp.runtime.provider.lunajson")
+end
+
+function M.tableStructsPreserveValueOperations(): nil
+    verify("structvalue", "nupp.runtime.provider.tablestruct")
+end
+
+-- The native storage family is the guest-heap provider, which answers
+-- `nupp.vm.storagebinding`.
+function M.nativeStorageMatchesTheByteContract(): nil
+    verify("cstorage", "nupp.runtime.provider.heapstorage")
+end
+
+function M.suspensionPreservesOwnershipAndHandlerIdentity(): nil
+    verify("suspension", "nupp.runtime.provider.suspension")
+end
+
+function M.pathOperationsMatchTheContract(): nil
+    verify("path", "nupp.io.path.provider")
+end
+
+function M.uriOperationsMatchTheContract(): nil
+    verify("uri", "nupp.io.uri.provider")
+end
+
+function M.uuidOperationsMatchTheContract(): nil
+    verify("uuid", "nupp.runtime.uuidprovider")
+end
+
+function M.systemFactsMatchTheContract(): nil
+    verify("system", "nupp.runtime.system")
+end
+
+-- Each target binding, its native provider and its browser provider.
+const TARGETS: {
+    {string}
+} = {
+    {"nupp.runtime.bindings.entropy", "nupp.vm.cryptobinding", "nupp.runtime.browser.crypto"},
+    {"nupp.runtime.bindings.files", "nupp.runtime.provider.nativefiles", "nupp.runtime.browser.files"},
+    {"nupp.runtime.bindings.gpu", "nupp.runtime.provider.nativegpu", "nupp.runtime.browser.webgpu.internal"},
+    {"nupp.runtime.bindings.host", "nupp.runtime.provider.nativehost", "nupp.runtime.browser.host"},
+    {"nupp.runtime.bindings.http", "nupp.runtime.provider.nativehttp", "nupp.runtime.browser.http"},
+    {"nupp.runtime.bindings.suspension", "nupp.runtime.provider.suspension", "nupp.runtime.browser.suspension"},
+    {"nupp.runtime.bindings.system", "nupp.vm.systembinding", "nupp.runtime.browser.system"},
+    {"nupp.io.path.provider", "nupp.runtime.provider.nativepath", "nupp.runtime.browser.path"},
+    {"nupp.io.uri.provider", "nupp.runtime.provider.nativeuri", "nupp.runtime.browser.uri"},
+}
+
+-- base-passes: protects the retained target provider aliases.
+function M.targetBindingsReturnTheSelectedProviderByIdentity(): nil
+    for _, target in ipairs(TARGETS) do
+        local name, nativeName, browserName = target[1], target[2], target[3]
+        local native, browser = {}, {}
+        for host, expected in pairs({native = native, browser = browser}) do
+            local preloads: any = {["nupp.runtime.target"] = {host = host}}
+            preloads[nativeName] = native
+            preloads[browserName] = browser
+            local selected: any = {}
+            selected[name] = true
+            local load: any = providerState.instance(selected, preloads)
+            test.truthy(legacy.rawequal(load(name), expected), name .. " " .. host)
+        end
+    end
+end
+
+-- base-passes: protects the retained provider and symbol namespace aliases.
+function M.directAliasesKeepTheProviderObject(): nil
+    test.truthy(legacy.rawequal(loader("nupp.codec.json.provider"), (loader("nupp.runtime.provider.lunajson"))))
+    test.truthy(
+        legacy.rawequal(loader("nupp.runtime.provider.suspension"), (loader("nupp.suspension.internal.provider")))
+    )
+    test.truthy(legacy.rawequal(loader("nupp.runtime.structvalue"), loader("bytes._representation").structs))
+
+    local name = "nupp.runtime.provider.nativecrc"
+    local symbols = {}
+    local selected: any = {}
+    selected[name] = true
+    local load: any = providerState.instance(selected, {["nupp.runtime.native"] = {C = symbols}})
+    test.truthy(legacy.rawequal(load(name), symbols))
+end
+
+return M

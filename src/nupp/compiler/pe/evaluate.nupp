@@ -30,6 +30,8 @@ code are recorded on the safepoint where it spent them, each with its state.
 module nupp.compiler.pe.evaluate
 
 local builder = require("nupp.compiler.pe.builder")
+local checkedkinds = require("nupp.compiler.vm.checkedkinds")
+local constructionsites = require("nupp.compiler.vm.constructionsites")
 local cache = require("nupp.compiler.pe.cache")
 local cleanups = require("nupp.compiler.pe.cleanups")
 local construction = require("nupp.compiler.vm.construction")
@@ -2332,6 +2334,11 @@ end
 -- `value`, the result of call `node`, which owns its release until the place
 -- that receives it takes it, in a function that holds owners.
 local function owned(ev: any, node: any, value: any): any
+    -- A construction's value, for the typed lowering to place
+    -- (nupp.compiler.vm.constructionsites).
+    if ev.constructions ~= nil and type(value) == "number" and node.construction then
+        ev.constructions[value] = node
+    end
     if ev.cleanups ~= nil and value ~= nil then
         cleanups.track(ev, node, value)
     end
@@ -4505,6 +4512,58 @@ local function initializerEntry(ev: any, chosen: any, fn: any): nil
 end
 
 -- `ownerGraph`, with each loop and expression `rolled` holds built as written.
+-- The word a field of type `t` takes in a typed object: a raw one for a
+-- number of one kind that cannot be nil, else a reference.
+local function fieldWord(t: any): "I64" | "F64" | "V"
+    local kind = not nullableType(t) and typeKind(t) or nil
+    if kind == "int64" then
+        return "I64"
+    elseif kind == "float64" then
+        return "F64"
+    end
+
+    return "V"
+end
+
+-- The constructions a graph's build made, by the final id of each value
+-- (`finalIds`), with the record's fields and the proof placement gives the
+-- site in checked program `p`. A value two constructions made, or a
+-- construction of anything but a record, keeps none.
+local function madeBy(
+    p: any,
+    constructions: {[integer]: any},
+    finalIds: function(integer): {integer}
+): {[integer]: constructionsites.Construction}
+    if next(constructions) == nil then
+        return {}
+    end
+    local proofs = constructionsites.proofs(p)
+    local out: {[integer]: constructionsites.Construction} = {}
+    local disputed: {[integer]: boolean} = {}
+    for value, node in pairs(constructions) do
+        local t = node.inferredType
+        local proof = proofs[node]
+        if proof ~= nil and t ~= nil and t.tag == "nominal" and t.declKind == "record" then
+            local fields: {constructionsites.Field} = {}
+            for _, name in ipairs(t.fieldOrder or {}) do
+                fields[#fields + 1] = constructionsites.Field(name = name, kind = fieldWord(t.byname[name]))
+            end
+            local made = constructionsites.Construction(name = t.name, fields = fields, proof = proof)
+            for _, id in ipairs(finalIds(value)) do
+                if out[id] ~= nil then
+                    disputed[id] = true
+                end
+                out[id] = made
+            end
+        end
+    end
+    for id in pairs(disputed) do
+        out[id] = nil
+    end
+
+    return out
+end
+
 local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: any): any
     local fn: any = nil
     local initializing = owner.kind == "module"
@@ -4586,6 +4645,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.wanted = {}
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
+    ev.constructions = {}
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     local b = builder.new(g, {
         kindOf = function(_: any): string
@@ -4672,6 +4732,39 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     end
     graph.verify(g)
     chosen.finish(ev.ctx)
+    -- What the checker says each value is, for a typed derivation to class it
+    -- by (nupp.compiler.vm.checkedkinds): a number of one kind that cannot be
+    -- nil. Worked out only when one asks.
+    -- The types name the values the build handed out, which finishing it
+    -- forwarded, carried and renumbered; a value two of them make kinds
+    -- disagree about keeps none.
+    local types = ev.types
+    local finalIds = builder.finalIds(b)
+    checkedkinds.record(g, function(): {[integer]: string}
+        local kinds: {[integer]: string} = {}
+        local disputed: {[integer]: boolean} = {}
+        for value, t in pairs(types) do
+            local kind = not nullableType(t) and typeKind(t) or nil
+            if kind == "int64" or kind == "float64" then
+                for _, id in ipairs(finalIds(value as integer)) do
+                    local held = kinds[id]
+                    if held ~= nil and held ~= kind then
+                        disputed[id] = true
+                    end
+                    kinds[id] = kind as string
+                end
+            end
+        end
+        for id in pairs(disputed) do
+            kinds[id] = nil
+        end
+
+        return kinds
+    end)
+    local constructions = ev.constructions
+    constructionsites.record(g, function(): {[integer]: constructionsites.Construction}
+        return madeBy(p, constructions, finalIds)
+    end)
 
     return g
 end

@@ -28,6 +28,25 @@ export function record(node: any): boolean
         and not node.isAnnotationDefinition
 end
 
+--- Whether the table of the record `node` declares holds another function in
+--- the place of its method `name`: the two indexing methods, which a member's
+--- name must get past, and an operator a program's record takes a value of
+--- another type for. `nupp.runtime.protocol` installs both.
+export function standsIn(node: any, name: string): boolean
+    if not record(node) then
+        return false
+    elseif name == "__index" or name == "__newindex" then
+        return true
+    end
+    for _, mixed in ipairs(node.programRecord and protocolmethods.mixed(node.resolvedType) or {}) do
+        if mixed == name then
+            return true
+        end
+    end
+
+    return false
+end
+
 export function contains(root: any): boolean
     if cst.isToken(root) then
         return false

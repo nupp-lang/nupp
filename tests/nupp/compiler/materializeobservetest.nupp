@@ -1,0 +1,69 @@
+-- Materialization observations (nupp.compiler.comptime.materialize.observe):
+-- each collection owns its records and source context, and public records
+-- leave the cache payloads out.
+local legacy: any = require("tests.helpers.legacymetatables")
+local testAssert = require("assert")
+local observe = require("nupp.compiler.comptime.materialize.observe")
+
+local M = {}
+
+function M.collectionsKeepTheirOwnSourceContext(): nil
+    local payload: any = {provider = "test", schema = 1}
+    local observation: any = {
+        provider = "test",
+        schema = 1,
+        fingerprint = "abc",
+        backend = "direct",
+        blueprintSize = 2,
+        generatedSize = 3,
+        runtimeFeatures = {},
+        abis = {},
+        blueprint = payload,
+        generated = "out",
+    }
+    local token: any = {kind = "name", text = "value", line = 3, col = 7, trivia = {}}
+    local node: any = {kind = "comptimeExpr", materializationObservation = observation, token}
+    local root: any = {kind = "chunk", node}
+
+    local first = observe.collect(root, "first.nupp")
+    local second = observe.collect(root, "second.nupp")
+
+    testAssert.eq(first[1].source, "first.nupp", "first collection source")
+    testAssert.eq(second[1].source, "second.nupp", "second collection source")
+    testAssert.eq(first[1].line, 3, "source line")
+    testAssert.eq(first[1].column, 7, "source column")
+    testAssert.eq(observation.source, nil, "checked observation remains unchanged")
+    testAssert(not legacy.rawequal(first[1], second[1]), "each collection owns its record")
+    testAssert(legacy.rawequal(first[1].blueprint, payload), "the stored cache payload remains attached")
+end
+
+function M.publicRecordsOmitCachePayloads(): nil
+    local runtimeFeatures: any = {"runtime.gpu"}
+    local entries: {
+        any
+    } = {
+        {
+            source = "main.nupp",
+            line = 2,
+            column = 4,
+            provider = "test",
+            schema = 1,
+            fingerprint = "abc",
+            backend = "direct",
+            blueprintSize = 2,
+            generatedSize = 3,
+            runtimeFeatures = runtimeFeatures,
+            abis = {provider = 1},
+            blueprint = {secret = true},
+            generated = "private",
+        }
+    }
+    local shown = observe.public(entries)[1]
+
+    testAssert.eq(shown.source, "main.nupp", "public source")
+    testAssert(legacy.rawequal(shown.runtimeFeatures, runtimeFeatures), "bounded feature facts remain public")
+    testAssert.eq(shown.blueprint, nil, "blueprint payload")
+    testAssert.eq(shown.generated, nil, "generated payload")
+end
+
+return M

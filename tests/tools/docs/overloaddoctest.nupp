@@ -1,0 +1,47 @@
+-- Every Nupp fence in the overload guide is a complete checked program.
+-- Invalid examples name their intended diagnostic in a leading `-- reports:`
+-- comment.
+local test = require("assert")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local fragment: any = loader("helpers.fragment")
+local ROOT = tostring(loader("helpers.paths").tests) .. "/.."
+local env: any = loader("nupp.compiler.project.env").new(ROOT)
+local M = {}
+
+-- The error codes checking `source` strictly reports, in order.
+local function reported(source: string, name: string): string
+    local result = parser.parse(source, name)
+    test.eq(#result.errors, 0, "syntax errors in " .. name)
+    local actual: {string} = {}
+    for _, diagnostic in ipairs(fragment.check(result, name, env, {strict = true})) do
+        if diagnostic.severity == "error" then
+            actual[#actual + 1] = tostring(diagnostic.code)
+        end
+    end
+
+    return table.concat(actual, " ")
+end
+
+-- base-passes: moved from `overloaddoctest.lua`, with this suite's helpers.
+function M.everyOverloadGuideExampleChecksAsDocumented(): nil
+    local file = io.open(ROOT .. "/docs/learn/language/types/overloads.md", "rb")
+    if file == nil then
+        error("no overload guide")
+    end
+    local markdown = (file:read("*a"):gsub("\r\n?", "\n"))
+    file:close()
+
+    local count = 0
+    -- A fence may carry options, such as the `:refused` examplestest reads.
+    for source in markdown:gmatch("```nupp[^\n]*\n(.-)\n```") do
+        count = count + 1
+        local expected = (source:match("^%-%- reports: ([A-Z0-9, ]+)") or ""):gsub(",", "")
+        local name = "overloads-example-" .. count .. ".nupp"
+        test.eq(reported(source, name), expected, "diagnostics in overload guide example " .. count .. "\n" .. source)
+    end
+
+    test(count >= 15, "the overload guide should remain example-rich")
+end
+
+return M

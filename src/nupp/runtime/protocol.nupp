@@ -15,6 +15,10 @@ local metatable = require("nupp.internal.metatable")
 --- How many records deep a printed record shows the fields of.
 const SHOWN_DEPTH = 4
 
+-- What comes before the name of a method that this module stands another
+-- function in for. `nupp.compiler.vm.taggedcalls` reads a method by this name.
+const DECLARED = "method:"
+
 --- The method `name` a value's declaration gives it, or nil.
 export function methodOf(value: any, name: string): any
     local declaration: any = nil
@@ -59,6 +63,9 @@ local function installIndexing(owner: any, fields: {string}): nil
     for _, name in ipairs(fields) do
         stored[name] = true
     end
+    -- A call the checker resolved to a method reads it by the names below.
+    rawset(owner, DECLARED .. "__index", read)
+    rawset(owner, DECLARED .. "__newindex", write)
     rawset(owner, "__index", function(value: any, key: any): any
         if type(key) == "string" then
             -- The two methods are members too, and the table holds what stands
@@ -110,6 +117,7 @@ export function installMixed(owner: any, names: {string}): nil
     for _, name in ipairs(names) do
         local method: any = rawget(owner, name)
         if method ~= nil then
+            rawset(owner, DECLARED .. name, method)
             rawset(owner, name, function(left: any, right: any): any
                 if type(left) == "table" and rawequal(hostcalls.snapshotmetatable(left), owner) then
                     return method(left, right)
@@ -192,6 +200,19 @@ export function ordered(operator: string, left: any, right: any): boolean
     end
 
     return left >= right
+end
+
+--- Whether `left` is before `right`: `table.sort`'s own order, asked for by a
+--- call, so that a record's `__cmp` can answer. The core's sort of a list with
+--- no comparator orders numbers and strings.
+export function before(left: any, right: any): boolean
+    return left < right
+end
+
+--- The text a `%s` in a format shows `value` as, which a record's
+--- `__tostring` gives.
+export function text(value: any): string
+    return tostring(value)
 end
 
 --- Builds a value of `owner` from a table literal's entries, in the order they

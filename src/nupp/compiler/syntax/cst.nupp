@@ -3111,14 +3111,52 @@ function cst.functionName(node: any): string?
     return nil
 end
 
+--- The module the standard library reaches metatables through.
+const METATABLE_MODULE = "nupp.internal.metatable"
+
+--- The module `value` requires by a string, or nil when it is not that.
+local function requiredModule(value: any): string?
+    if value == nil or value.kind ~= "call" or value.obj.kind ~= "name" or value.obj.token.text ~= "require" then
+        return nil
+    end
+    local module: any = value.args.kind == "args" and value.args.exprs and value.args.exprs[1] or nil
+
+    return module and module.kind == "string" and module.token.text:sub(2, -2) or nil
+end
+
+--- Whether `callee` is `setmetatable`, or the `set` the standard library writes in
+--- its place: `metatable.set`, of a local that requires `nupp.internal.metatable`.
+function cst.attachesMetatable(root: cst.Chunk, callee: cst.Node?): boolean
+    if callee == nil then
+        return false
+    elseif callee.kind == "name" then
+        return callee.token ~= nil and callee.token.text == "setmetatable"
+    elseif callee.kind ~= "dotIndex" then
+        return false
+    end
+    local member: any = callee
+    if member.name.text ~= "set" or member.obj.kind ~= "name" then
+        return false
+    end
+    for _, block in ipairs(root.blocks) do
+        local statements: {any} = block.kind == "block" and block.stats or {}
+        for _, stat in ipairs(statements) do
+            if stat.kind == "localStmt" and stat.names[1].text == member.obj.token.text then
+                return requiredModule(stat.exprs and stat.exprs[1]) == METATABLE_MODULE
+            end
+        end
+    end
+
+    return false
+end
+
 --- The local an expression names as a module table. A bare `M` names itself, and
 --- `setmetatable(M, mt)` returns its first argument, so the table it is wrapping is
 --- still the module. Anything else has no single table to speak of and yields nil.
-local function namedModuleLocal(expr: cst.Node?): string?
+local function namedModuleLocal(root: cst.Chunk, expr: cst.Node?): string?
     local named = expr
     if named and named.kind == "call" then
-        local callee = named.obj
-        if not callee or callee.kind ~= "name" or not callee.token or callee.token.text ~= "setmetatable" then
+        if not cst.attachesMetatable(root, named.obj) then
             return nil
         end
         local argsNode = named.args
@@ -3154,7 +3192,7 @@ function cst.returnedLocal(root: cst.Chunk): string?
         end
     end
 
-    return namedModuleLocal(returned)
+    return namedModuleLocal(root, returned)
 end
 
 --- A declared module's `export = value`, if it has one.
@@ -3224,8 +3262,7 @@ function cst.arrayExportLocal(root: cst.Chunk): string?
     if not value or value.kind ~= "call" then
         return nil
     end
-    local callee = value.obj
-    if not callee or callee.kind ~= "name" or not callee.token or callee.token.text ~= "setmetatable" then
+    if not cst.attachesMetatable(root, value.obj) then
         return nil
     end
     local argsNode = value.args
@@ -3279,7 +3316,7 @@ end
 --- `return setmetatable(M, mt)` form. Like `returnedLocal`, this is intentionally
 --- syntax-only so headers can identify qualified public declarations before checking.
 function cst.exportedLocal(root: cst.Chunk): string?
-    return cst.arrayExportLocal(root) or namedModuleLocal(cst.moduleValue(root))
+    return cst.arrayExportLocal(root) or namedModuleLocal(root, cst.moduleValue(root))
 end
 
 --- The effective visibility of a declaration, given the local its file returns. A

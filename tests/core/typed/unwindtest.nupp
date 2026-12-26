@@ -1,0 +1,123 @@
+-- What a panic runs on its way out, read from the frame layout tables of the
+-- frames it leaves (nupp.core.bytecode.unwind): each frame's cleanup records
+-- in release order, innermost frame first, up to the task or worker boundary.
+local test = require("assert")
+
+-- The format is internal to the `nupp` namespace, so the suite reaches it by
+-- name when it runs.
+local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
+local layout: any = loader("nupp.core.bytecode.layout")
+local unwind: any = loader("nupp.core.bytecode.unwind")
+
+local M = {}
+
+-- What `f` raises, or "" when it returns.
+local function refusal(f: function(): any): string
+    local ok, problem = pcall(f)
+    if ok then
+        return ""
+    end
+
+    return tostring(problem)
+end
+
+-- A frame layout table with slots `kinds` and `cleanups`, through its image
+-- words, as the loader reads it.
+local function frameTable(kinds: {string}, cleanups: {any}): any
+    local words: {integer} = {}
+    layout.encode({kinds = kinds, structs = {}, safepoints = {}, cleanups = cleanups, suspends = false}, words)
+    local table, after = layout.decode(words, 1)
+    test.eq(after, #words + 1)
+
+    return table
+end
+
+-- Each step of `plan` as "frame:slot:kind=value".
+local function steps(plan: any): {string}
+    local out: {string} = {}
+    for _, step in ipairs(plan.steps) do
+        out[#out + 1] = ("%d:%d:%s=%s"):format(step.frame, step.slot, step.kind, tostring(step.value))
+    end
+
+    return out
+end
+
+-- The panicking frame holds an owned handle and a deferred closure, its
+-- caller an owned file whose other record's slot was never written, and the
+-- task boundary below them one of its own.
+local function stack(): {any}
+    return {
+        {
+            layout = frameTable({"raw", "ref.owned", "box"}, {
+                {slot = 2, kind = "defer"},
+                {slot = 1, kind = "affine"}
+            }),
+            slots = {[0] = 7, [1] = "handle", [2] = "closure"}
+        },
+        {
+            layout = frameTable({"ref.owned", "ref.owned"}, {
+                {slot = 1, kind = "affine"},
+                {slot = 0, kind = "affine"}
+            }),
+            slots = {[0] = "file"}
+        },
+        {
+            layout = frameTable({"ref.owned"}, {
+                {slot = 0, kind = "affine"}
+            }),
+            slots = {[0] = "boundary's own"},
+            boundary = true
+        }
+    }
+end
+
+function M.cleanupsRunInReleaseOrderFromTheInnermostFrame(): nil
+    local plan = unwind.plan(stack())
+    test.eq(table.concat(steps(plan), " "), "1:2:defer=closure 1:1:affine=handle 2:0:affine=file")
+    test.eq(plan.boundary, 3)
+end
+
+function M.withNoBoundaryThePanicLeavesEveryFrame(): nil
+    local frames = stack()
+    frames[3].boundary = nil
+    local plan = unwind.plan(frames)
+    test.eq(
+        table.concat(steps(plan), " "),
+        "1:2:defer=closure 1:1:affine=handle 2:0:affine=file 3:0:affine=boundary's own"
+    )
+    test.eq(plan.boundary, nil)
+end
+
+function M.aFailingCleanupIsKeptUnderThePanicAndTheRestRun(): nil
+    local ran: {string} = {}
+    local outcome = unwind.run(stack(), "negative", function(step: any): nil
+        ran[#ran + 1] = tostring(step.value)
+        if step.value ~= "file" then
+            error(tostring(step.value) .. " failed", 0)
+        end
+    end)
+    test.eq(table.concat(ran, " "), "closure handle file")
+    test.eq(outcome.error, "negative\ncleanup: closure failed\ncleanup: handle failed")
+    test.eq(outcome.plan.boundary, 3)
+end
+
+function M.aPanicThatIsNoStringKeepsItsIdentity(): nil
+    local raised = {code = 3}
+    local outcome = unwind.run(stack(), raised, function(_: any): nil
+        error("cleanup failed", 0)
+    end)
+    test(legacy.rawequal(outcome.error, raised), "the panic's value is what the boundary is given")
+end
+
+function M.aRecordMustReleaseASlotItCanRelease(): nil
+    local frames = {{layout = frameTable({"raw"}, {{slot = 0, kind = "affine"}}), slots = {[0] = 1}}}
+    test(
+        refusal(function(): any
+            return unwind.plan(frames)
+        end):find("frame 1's cleanup 1 releases slot 0, a raw slot, as affine", 1, true) ~= nil,
+        "a raw slot holds nothing to release"
+    )
+end
+
+return M

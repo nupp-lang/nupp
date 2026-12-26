@@ -1,0 +1,49 @@
+--[[
+The standard library suites' fragment checker. Every suite that loads it
+shares one environment rooted at the tests directory, so the prelude loads
+once and module fixtures resolve.
+]]
+module tests.helpers.stdlibcheck
+
+local loader: any = require
+local testAssert: any = loader("assert")
+local assertions: any = loader("helpers.assertions")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local fragment: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local program: any = loader("program")
+local HERE: any = loader("helpers.paths").tests
+
+--- The shared environment.
+export const env: any = envMod.new(HERE)
+
+--- Each diagnostic of `src` as `code:line`, joined by spaces, and the
+--- diagnostics themselves.
+export function diagsOf(src: any, opts: any): (string, any)
+    env.loaded = {}
+    local result: any = parser.parse(src, "test.nupp")
+    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    local diags: any = fragment.check(result, "test.nupp", env, opts)
+    local out: {string} = {}
+    for j, d in ipairs(diags) do
+        out[j] = d.code .. ":" .. d.line
+    end
+
+    return table.concat(out, " "), diags
+end
+
+--- Fails unless `src` checks clean.
+export const assertClean: any = assertions.check(diagsOf, function(src: any): string
+    return "expected clean check for:\n" .. src
+end)
+
+--- Checks a fragment clean and runs it.
+export function runClean(source: any, name: any): ...any
+    env.loaded = {}
+    local result: any = parser.parse(source, name)
+    testAssert.eq(#result.errors, 0, "syntax errors in " .. name)
+    local diags: any = fragment.check(result, name, env)
+    testAssert.eq(diags[1] and (diags[1].code .. ": " .. diags[1].msg) or "", "", name .. " checks clean")
+
+    return program.run(result, name)
+end

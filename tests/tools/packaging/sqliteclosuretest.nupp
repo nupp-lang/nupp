@@ -1,0 +1,73 @@
+-- The builtin closure harness (`builtinclosure.lua`) for SQLite: a program
+-- that does not reach `sqlite` carries none of its modules, its library, its
+-- notice or a symbol of SQLite's; one that does carries them all; and
+-- stripping it, or building for a host that cannot provide it, fails naming
+-- the chain.
+--
+-- Set NUPP_BUILTIN_CLOSURE_RECORD to a path to keep the run's package sizes.
+local test = require("assert")
+local loader: any = require
+local closure: any = loader("tools.packaging.builtinclosure")
+local scratchdir: any = loader("helpers.scratchdir")
+local FIXTURES = tostring(loader("helpers.paths").absoluteTests) .. "/tools/packaging/fixtures/sqliteclosure"
+local M = {}
+
+-- Skips the case when the harness cannot run here.
+local function available(): boolean
+    local why = closure.unavailable()
+    if why then
+        test.suite.skip(tostring(why))
+
+        return false
+    end
+
+    return true
+end
+
+-- base-passes: moved from `sqliteclosuretest.lua`, with this suite's helpers.
+function M.sqliteIsCarriedOnlyWhereItIsReached(): nil
+    if not available() then
+        return
+    end
+    local result = closure.run({
+        name = "sqlite",
+        hello = FIXTURES .. "/hello",
+        uses = FIXTURES .. "/uses",
+        reaches = {
+            "sqlite",
+            "sqlite.internal.contracts",
+            "nupp.runtime.provider.nativesqlite",
+            "nupp.runtime.core.sqlitecodec"
+        },
+        chain = {"src/main.nupp", "src/app/store.nupp"},
+        record = os.getenv("NUPP_BUILTIN_CLOSURE_RECORD"),
+    })
+    test.eq(#result.problems, 0, "the closure harness found:\n  " .. table.concat(result.problems, "\n  "))
+    test(result.sizes.uses > result.sizes.hello, "uses carries more than hello")
+    io.stderr:write(
+        (
+            "sqlite closure: hello %d bytes, uses %d bytes, sqlite %d bytes\n"
+        ):format(result.sizes.hello, result.sizes.uses, result.sizes.difference)
+    )
+end
+
+-- base-passes: moved from `sqliteclosuretest.lua`, with this suite's helpers.
+function M.aBrowserTargetThatReachesItFailsNamingTheHost(): nil
+    if not available() then
+        return
+    end
+    local directory = tostring(scratchdir.make())
+    scratchdir.copyTree(FIXTURES .. "/uses", directory)
+    local report, built = closure.build(directory, "--host browser", nil)
+    scratchdir.remove(directory)
+    test(not built, "a browser build reached sqlite")
+    local diagnostic = (report.diagnostics or {})[1]
+    test(diagnostic ~= nil, "the browser build reported nothing")
+    test.eq(diagnostic.code, "NUPP0006", "the browser build's diagnostic")
+    test(
+        tostring(diagnostic.message):find("reaches sqlite, which host browser cannot provide", 1, true) ~= nil,
+        tostring(diagnostic.message)
+    )
+end
+
+return M

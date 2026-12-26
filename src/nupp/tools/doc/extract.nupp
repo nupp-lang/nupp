@@ -2487,9 +2487,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     if not hasModuleCall
         and returned
         and returned.kind == "call"
-        and returned.obj
-        and returned.obj.kind == "name"
-        and returned.obj.token.text == "setmetatable"
+        and cst.attachesMetatable(parsed.root, returned.obj)
         and returned.args
         and returned.args.kind == "args"
     then

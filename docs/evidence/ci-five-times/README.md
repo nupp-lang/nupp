@@ -81,7 +81,7 @@ largest single cost and the least changed, a 10% drop.
 
 ## A suite-only change against a full run
 
-#712 changed one suite file, `tests/tools/test/runnertest.lua`. Its two runs
+#712 changed one suite file, `tests/tools/test/runnertest.nupp`. Its two runs
 are the only suite-only runs after #695 merged.
 
 | Run | Jobs | Runner-minutes | Wall minutes |

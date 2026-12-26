@@ -2724,6 +2724,10 @@ function generics.unify(param: Type, arg: Type, map: Bindings, typeArgument: boo
     if not T.hasTypevar(param) then
         return
     end
+    if arg.tag == "nominal" and param.tag == "nominal" and (param as T.Nominal).origin == arg then
+        -- A generic declaration's own `self`, whose arguments are its binders.
+        arg = generics.ownInstance(arg as T.Nominal)
+    end
     if arg == T.any or arg == T.table_ and tableGradualToward(param) then
         collectBinders(param, gradualFor(map))
         return

@@ -19,6 +19,8 @@ local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 local scalarIntrinsics = require("nupp.compiler.scalarintrinsics")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local native = require("nupp.compiler.native")
@@ -97,7 +99,7 @@ export function install(c: state.Checker): state.ExprHandlers
         local parts = {}
         local names = {}
         local current = node
-        while current and current.kind == "dotIndex" do
+        while current and F.DotIndex.is(c.view, current) do
             if not current.name then
                 return nil, nil
             end
@@ -105,7 +107,7 @@ export function install(c: state.Checker): state.ExprHandlers
             table.insert(names, 1, current.name)
             current = current.obj
         end
-        if not current or current.kind ~= "name" or not current.token then
+        if not current or not F.NameExpr.is(c.view, current) or not current.token then
             return nil, nil
         end
         table.insert(parts, 1, current.token.text)
@@ -115,7 +117,7 @@ export function install(c: state.Checker): state.ExprHandlers
     end
 
     local function qualifiedModule(node): Type?
-        if node.kind ~= "dotIndex" or node.writeContext or not c.env or not c.env.ensureProjectIndex then
+        if not F.DotIndex.is(c.view, node) or node.writeContext or not c.env or not c.env.ensureProjectIndex then
             return nil
         end
         local written, root, nameTokens = dottedPath(node)
@@ -142,7 +144,7 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             local workspace = c.env.workspaceImport and c.env.workspaceImport(candidate)
             if declared or workspace ~= nil then
-                if moduleaccess.refuse(c, candidate, node.name or node) then
+                if moduleaccess.refuse(c, candidate, syntaxview.read(c.view, node, "name") or node) then
                     return T.any
                 end
                 local moduleType = c.env.resolveModule and c.env.resolveModule(c.env, candidate) or nil
@@ -163,7 +165,7 @@ export function install(c: state.Checker): state.ExprHandlers
                     if not resolved then
                         c.diag(
                             "NUPP2004",
-                            node.name or node,
+                            syntaxview.read(c.view, node, "name") or node,
                             ("module %q has no exported member %q"):format(candidate, memberName)
                         )
                         return T.any
@@ -175,10 +177,15 @@ export function install(c: state.Checker): state.ExprHandlers
                 -- native library a module stands on stops being carried.
                 local moduleEffect = suffix[1]
                     and (
-                        standardSurface.requireMember(c, candidate, suffix[1], node.name or node)
+                        standardSurface.requireMember(
+                            c,
+                            candidate,
+                            suffix[1],
+                            syntaxview.read(c.view, node, "name") or node
+                        )
                         or native.forModuleMember(candidate, suffix[1])
                     )
-                    or standardSurface.requireModule(c, candidate, node.name or node)
+                    or standardSurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
                     or native.forModule(candidate)
                 if moduleEffect and c.recordEffect then
                     (node as any).compilerFeatureEffect = moduleEffect
@@ -210,14 +217,19 @@ export function install(c: state.Checker): state.ExprHandlers
                     local moduleDefinition = registry.moduleDefinitions and registry.moduleDefinitions[prefix] or nil
                     c.markToken(token, moduleDefinition, nil, "module")
                 end
-                if node.name then
+                if syntaxview.read(c.view, node, "name") then
                     local exports = c.env.resolveModuleExports and c.env.resolveModuleExports(c.env, candidate) or nil
                     local exported = #suffix == 0
                         and registry.moduleDefinitions
                         and registry.moduleDefinitions[candidate]
                         or #suffix == 1 and exports and exports.valueDefs and exports.valueDefs[suffix[1]]
                         or definition
-                    c.markToken(node.name, exported, resolved, exported and exported.kind or "property")
+                    c.markToken(
+                        syntaxview.read(c.view, node, "name"),
+                        exported,
+                        resolved,
+                        exported and exported.kind or "property"
+                    )
                 end
                 return resolved
             end
@@ -252,7 +264,7 @@ export function install(c: state.Checker): state.ExprHandlers
     local function aggregateValue(t: Type): boolean
         local raw = rawType(t)
         while raw.tag == "const" do
-            raw = rawType(raw.inner)
+            raw = rawType(syntaxview.read(c.view, raw, "inner"))
         end
         if raw.tag == "nominal" and raw.declKind == "struct" then
             -- A native-only aggregate is a value: in native code a register
@@ -384,9 +396,9 @@ export function install(c: state.Checker): state.ExprHandlers
 
     local fieldOf: function(node: cst.DotIndex | cst.SafeIndex): Type
     fieldOf = function(node: cst.DotIndex | cst.SafeIndex): Type
-        local kind = node.kind
-        local member = node.name
-        local target = node.obj
+        local kind = syntaxview.kind(c.view, node)
+        local member = syntaxview.field(c.view, node, "name")
+        local target = syntaxview.field(c.view, node, "obj")
         if not member or not target then
             return T.any
         end
@@ -416,10 +428,10 @@ export function install(c: state.Checker): state.ExprHandlers
             namespace, intrinsicMember = "own", "manage"
         end
         local runtimeModule = (target as any).requiredModule
-        if target.kind == "name" and target.token then
-            local holder = c.lookupEntry(target.token.text)
+        if F.NameExpr.is(c.view, target) and F.NameExpr.token(c.view, target) then
+            local holder = c.lookupEntry(F.NameExpr.token(c.view, target).text)
             runtimeModule = holder and holder.requiredModule or runtimeModule
-        elseif target.kind == "call" then
+        elseif F.Call.is(c.view, target) then
             c.infer(target)
             runtimeModule = (target as any).requiredModule
         end
@@ -470,9 +482,9 @@ export function install(c: state.Checker): state.ExprHandlers
         if kind == "dotIndex"
             and not node.writeContext
             and memberName == "Pool"
-            and target.kind == "name"
-            and target.token
-            and target.token.text == "table"
+            and F.NameExpr.is(c.view, target)
+            and F.NameExpr.token(c.view, target)
+            and F.NameExpr.token(c.view, target).text == "table"
         then
             local entry = c.lookupEntry("table")
             local builtin = c.env and c.env.globals and c.env.globals.table
@@ -510,8 +522,8 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         -- the name it is dotted off, when the object is a plain name
         local holderName = ""
-        if target.kind == "name" then
-            local holderTok = target.token
+        if F.NameExpr.is(c.view, target) then
+            local holderTok = F.NameExpr.token(c.view, target)
             holderName = holderTok and holderTok.text or ""
         end
         if kind == "dotIndex" and not node.writeContext then
@@ -602,10 +614,10 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         -- Ordinary builtin members need no extension module. Taking the whole
         -- table, or selecting a new member, initializes the shared table once.
-        if target.kind == "name"
-            and target.token
-            and builtinExtensions.has(target.token.text)
-            and not builtinExtensions.member(target.token.text, memberName)
+        if F.NameExpr.is(c.view, target)
+            and F.NameExpr.token(c.view, target)
+            and builtinExtensions.has(F.NameExpr.token(c.view, target).text)
+            and not builtinExtensions.member(F.NameExpr.token(c.view, target).text, memberName)
         then
             (target as any).skipBuiltinExtension = true
         end
@@ -613,10 +625,10 @@ export function install(c: state.Checker): state.ExprHandlers
         local intrinsicPath = c.pathKey(node)
         if intrinsicPath then
             local root = target
-            while root and (root.kind == "dotIndex" or root.kind == "safeIndex") do
-                root = root.obj
+            while root and (F.DotIndex.is(c.view, root) or F.SafeIndex.is(c.view, root)) do
+                root = syntaxview.read(c.view, root, "obj")
             end
-            local token = root and root.kind == "name" and root.token or nil
+            local token = root and F.NameExpr.is(c.view, root) and F.NameExpr.token(c.view, root) or nil
             local builtin = token and c.env and c.env.globals and c.env.globals[token.text] or nil
             -- A local bound to a namespace path stands for that path, so
             -- `local i32 = math.i32` leaves `i32.andBits` the intrinsic it names.
@@ -641,7 +653,10 @@ export function install(c: state.Checker): state.ExprHandlers
         -- Keep the exact value identity beside the projection. Function types are
         -- intentionally not qualified with allocation/raising facts; a checked region
         -- can nevertheless ask for this one exported definition's sidecar entry.
-        local targetDefinition = target.kind == "name" and target.token and target.token.definition or nil
+        local targetDefinition = F.NameExpr.is(c.view, target)
+            and F.NameExpr.token(c.view, target)
+            and F.NameExpr.token(c.view, target).definition
+            or nil
         local parentExport = not node.writeContext
             and ((target as any).exactCallExport or targetDefinition and targetDefinition.exactCallExport)
             or nil
@@ -731,12 +746,15 @@ export function install(c: state.Checker): state.ExprHandlers
             ft, fieldDef, fieldDefs = c.fieldWriteType(base, memberName)
             local constructor = c.constructorFieldStack[#c.constructorFieldStack]
             local body = constructor and c.functionBodies[#c.functionBodies]
-            local receiver = body and body.params and body.params[1] and body.params[1].name
+            local receiver = body
+                and syntaxview.read(c.view, body, "params")
+                and syntaxview.read(c.view, body, "params")[1]
+                and syntaxview.read(c.view, syntaxview.read(c.view, body, "params")[1], "name")
             if not ft
                 and receiver
-                and target.kind == "name"
-                and target.token
-                and target.token.definition == receiver.definition
+                and F.NameExpr.is(c.view, target)
+                and F.NameExpr.token(c.view, target)
+                and F.NameExpr.token(c.view, target).definition == receiver.definition
             then
                 -- Readonly describes the initialized instance. Only the actual
                 -- constructor receiver may initialize it; aliases, other objects,
@@ -968,8 +986,8 @@ export function install(c: state.Checker): state.ExprHandlers
         local featureFields = effects and (effects[base] or staticOwner and effects[staticOwner]) or nil
         local effect = featureFields and featureFields[memberName]
             or native.forNominalMember(staticOwner or base, memberName)
-        if not effect and target.kind == "name" and target.token then
-            local holder = c.lookupEntry(target.token.text)
+        if not effect and F.NameExpr.is(c.view, target) and F.NameExpr.token(c.view, target) then
+            local holder = c.lookupEntry(F.NameExpr.token(c.view, target).text)
             if holder and holder.requiredModule then
                 effect = standardSurface.requireMember(c, holder.requiredModule, memberName, member)
                     or native.forModuleMember(holder.requiredModule, memberName)
@@ -979,7 +997,7 @@ export function install(c: state.Checker): state.ExprHandlers
             (node as any).compilerFeatureEffect = effect
             c.recordEffect(effect)
         end
-        local ownerState = target.kind == "name" and c.ownershipState((c.ownershipEntry(target))) or nil
+        local ownerState = F.NameExpr.is(c.view, target) and c.ownershipState((c.ownershipEntry(target))) or nil
         if ownerState and ownerState.movedFields and ownerState.movedFields[memberName] and not node.writeContext then
             c.diag("NUPP2601", node, ("owned field %q was moved and has not been reinitialized"):format(memberName))
             node.ownershipUseReported = true
@@ -1079,11 +1097,11 @@ export function install(c: state.Checker): state.ExprHandlers
 
     handlers.dotIndex = function(node: cst.DotIndex | cst.SafeIndex): Type
         local out = resolvedField(node)
-        if node.kind ~= "dotIndex" or node.writeContext or out.tag ~= "func" then
+        if not F.DotIndex.is(c.view, node) or node.writeContext or out.tag ~= "func" then
             return out
         end
-        local target = node.obj
-        local holderTok = target and target.kind == "name" and target.token or nil
+        local target = syntaxview.field(c.view, node, "obj")
+        local holderTok = target and F.NameExpr.is(c.view, target) and F.NameExpr.token(c.view, target) or nil
         if not moduleHolder(holderTok and holderTok.text or "") then
             return out
         end
@@ -1102,11 +1120,11 @@ export function install(c: state.Checker): state.ExprHandlers
     --- A read through a const view yields a const view of a table-shaped element,
     --- so the promise reaches `xs[1].n = 5` through a `const {Inner}` too.
     handlers.bracketIndex = function(node: cst.BracketIndex | cst.SafeBracket): Type
-        if node.obj and node.expr and protocolrewrite.read(node, c.infer(node.obj)) then
+        if node.obj and node.expr and protocolrewrite.read(c, node, c.infer(node.obj)) then
             return c.infer(node)
         end
         local out = bracketIndex(node)
-        local target = node.obj
+        local target = syntaxview.field(c.view, node, "obj")
         if node.writeContext or not target then
             return out
         end
@@ -1119,8 +1137,8 @@ export function install(c: state.Checker): state.ExprHandlers
     end
 
     bracketIndex = function(node: cst.BracketIndex | cst.SafeBracket): Type
-        local kind = node.kind
-        local target, key = node.obj, node.expr
+        local kind = syntaxview.kind(c.view, node)
+        local target, key = syntaxview.field(c.view, node, "obj"), syntaxview.field(c.view, node, "expr")
         if not target or not key then
             return T.any
         end
@@ -1146,8 +1164,8 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         if c.edition == 2 and editionindex.positional(ot) then
             -- Edition 2 positions start at 0; the tree below reads edition 1's.
-            editionindex.shiftKey(node)
-            key = node.expr as cst.Node
+            editionindex.shiftKey(c.view, node)
+            key = syntaxview.field(c.view, node, "expr") as cst.Node
         end
         local it = c.infer(key)
         local view = indexedViews.describe(ot)
@@ -1156,7 +1174,7 @@ export function install(c: state.Checker): state.ExprHandlers
             return T.any
         end
         if view then
-            local literalName = key.kind == "string"
+            local literalName = F.StringLit.is(c.view, key)
                 and it.tag == "literal"
                 and type(it.constant) == "string"
                 and it.constant
@@ -1185,8 +1203,14 @@ export function install(c: state.Checker): state.ExprHandlers
             elseif writing then
                 c.own.checkExclusiveReceiver(target, node)
             end
-            local receiverDefinition = target.kind == "name" and target.token and target.token.definition or nil
-            local indexDefinition = key.kind == "name" and key.token and key.token.definition or nil
+            local receiverDefinition = F.NameExpr.is(c.view, target)
+                and F.NameExpr.token(c.view, target)
+                and F.NameExpr.token(c.view, target).definition
+                or nil
+            local indexDefinition = F.NameExpr.is(c.view, key)
+                and F.NameExpr.token(c.view, key)
+                and F.NameExpr.token(c.view, key).definition
+                or nil
             node.indexedAccess = {
                 adapter = view.adapter,
                 element = view.element,

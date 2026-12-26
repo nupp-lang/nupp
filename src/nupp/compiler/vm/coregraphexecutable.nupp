@@ -9,10 +9,14 @@ local corelibrary = require("nupp.compiler.vm.corelibrary")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local coretyping = require("nupp.compiler.vm.coretyping")
+local checkedkinds = require("nupp.compiler.vm.checkedkinds")
+local constructionsites = require("nupp.compiler.vm.constructionsites")
+local typedrecords = require("nupp.compiler.vm.typedrecords")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
+local definitionkeys = require("nupp.compiler.vm.definitionkeys")
 local issued = metatable.weak("k")
 local bounds = schema.limits()
 local frameGet = assert(bytecode.coreOnly().FrameGet)
@@ -127,7 +131,13 @@ end
 -- emits nothing. A value is live in its block from where it is defined (a
 -- parameter before the first instruction) to its last use; a result does
 -- not overlap an operand that dies at the instruction defining it.
-local function assignSlots(g: any): (any, integer)
+-- `counted`, when given, narrows the values that take a slot: the typed
+-- registers of one class are assigned the same way, over that class's values
+-- alone, so each register is reused once its value dies.
+local function assignSlots(g: any, counted: (function(integer): boolean)?): (any, integer)
+    local takes: function(integer): boolean = counted or function(value: integer): boolean
+        return value > g.nparams
+    end
     local slotOf: {[integer]: integer} = {}
     local highest: integer = 0
     local parent: {[integer]: integer} = {}
@@ -153,7 +163,7 @@ local function assignSlots(g: any): (any, integer)
         local count = #block.op
 
         local function define(value: integer?, at: integer): nil
-            if value ~= nil and value > g.nparams then
+            if value ~= nil and takes(value) then
                 blockOf[value], startOf[value], endOf[value] = block.id, at, at
                 members[value] = {[block.id] = {value}}
                 sizes[value] = 1
@@ -161,7 +171,7 @@ local function assignSlots(g: any): (any, integer)
         end
 
         local function use(value: integer?, at: integer): nil
-            if value ~= nil and value > g.nparams and blockOf[value] == block.id then
+            if value ~= nil and takes(value) and blockOf[value] == block.id then
                 endOf[value] = math.max(endOf[value] as integer, at) as integer
             end
         end
@@ -335,17 +345,17 @@ local function assignSlots(g: any): (any, integer)
 
         -- Parameters with a preferred slot take it before the others choose.
         for _, value in ipairs(block.params) do
-            if value > g.nparams and preferred(value) ~= nil then
+            if takes(value) and preferred(value) ~= nil then
                 take(value)
             end
         end
         for _, value in ipairs(block.params) do
-            if value > g.nparams and slotOf[value] == nil then
+            if takes(value) and slotOf[value] == nil then
                 take(value)
             end
         end
         for _, value in ipairs(block.params) do
-            if value > g.nparams then
+            if takes(value) then
                 release(value, 0)
             end
         end
@@ -354,13 +364,13 @@ local function assignSlots(g: any): (any, integer)
             local args = block.args[at]
             for index = (immediateOperands[op] or 0) + 1, #args do
                 local value = args[index]
-                if value > g.nparams and not seen[value] and endOf[value] == at then
+                if takes(value) and not seen[value] and endOf[value] == at then
                     seen[value] = true
                     free[#free + 1] = slotOf[value] as integer
                 end
             end
             local dst = block.dst[at]
-            if dst ~= nil and dst ~= 0 then
+            if dst ~= nil and dst ~= 0 and takes(dst) then
                 take(dst)
                 release(dst, at)
             end
@@ -500,31 +510,47 @@ end
 export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typing: any?): any
     local snapshot = target or coretarget.capture()
     -- The values the typed interpreter holds unboxed (nupp.compiler.vm.coretyping),
-    -- each in a register of its class: one per value, then a scratch register
-    -- for each class's parallel copies.
+    -- each in a register of its class, then a scratch register for each
+    -- class's parallel copies.
     local typedClass: {[integer]: string} = typing and typing.classes or {}
+    -- The record constructions it builds as typed objects
+    -- (nupp.compiler.vm.typedrecords), which make a function typed too.
+    local typedPlan: typedrecords.Plan = typedrecords.plan(g, typing and typing.constructions or {}, immediateOperands)
     local intReg: {[integer]: integer} = {}
     local floatReg: {[integer]: integer} = {}
     local intCount: integer = 0
     local floatCount: integer = 0
     do
-        local ordered: {integer} = {}
-        for value in pairs(typedClass) do
-            ordered[#ordered + 1] = value
-        end
-        table.sort(ordered)
-        for _, value in ipairs(ordered) do
+        -- A typed parameter, live in every block, keeps a register of its
+        -- own; every other typed value shares its class's registers with the
+        -- values not live beside it, as value slots are shared.
+        for value = 1, g.nparams as integer do
             if typedClass[value] == "i" then
                 intReg[value], intCount = intCount, intCount + 1
-            else
+            elseif typedClass[value] == "f" then
                 floatReg[value], floatCount = floatCount, floatCount + 1
+            end
+        end
+        for _, class in ipairs({"i", "f"}) do
+            local registers, used = assignSlots(g, function(value: integer): boolean
+                return value > g.nparams and typedClass[value] == class
+            end)
+            local base = class == "i" and intCount or floatCount
+            local into = class == "i" and intReg or floatReg
+            for value, slot in pairs(registers as {[integer]: integer}) do
+                into[value] = base + slot
+            end
+            if class == "i" then
+                intCount = base + used
+            else
+                floatCount = base + used
             end
         end
         if intCount + 1 >= bytecode.REGISTER_CAPACITY or floatCount + 2 >= bytecode.REGISTER_CAPACITY then
             typedClass, intReg, floatReg, intCount, floatCount = {}, {}, {}, 0, 0
         end
     end
-    local typedValues = next(typedClass) ~= nil
+    local typedValues = next(typedClass) ~= nil or typedPlan.count > 0
     local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g) or {}
     -- One scratch register of each class for parallel copies; the float one
     -- and the next also hold the converted operands of a float operation.
@@ -698,6 +724,16 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- typed copies would hide, so it stays untyped.
     if typedValues and (lands or checks) then
         typedClass, intReg, floatReg, intCount, floatCount, typedValues = {}, {}, {}, 0, 0, false
+        typedPlan = typedrecords.Plan(count = 0, at = {})
+    end
+    -- A frame array's table is a table, whatever else might build it.
+    for _, held in ipairs({array, stacked}) do
+        if held ~= nil then
+            local claimed = typedPlan.at[held.block]
+            if claimed ~= nil and claimed[held.start] ~= nil then
+                typedPlan = typedrecords.Plan(count = 0, at = {})
+            end
+        end
     end
     local staged = stagedSlots(g, catalog, callBase, typedClass)
     local instructions, positions, starts, patches, calls = {}, {}, {}, {}, {}
@@ -799,6 +835,52 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
+    -- Unboxes `value`, a typed value an operation left in its value slot,
+    -- into its register: a number by its checked kind, which the checked
+    -- `UNBOX` refuses where the checker was wrong.
+    local function unboxMade(value: integer, position: integer): nil
+        if typedClass[value] ~= nil then
+            emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), physical(value)}, position)
+        end
+    end
+
+    -- Emits what operation `args` -> `dst` becomes on a typed object
+    -- (nupp.compiler.vm.typedrecords): its allocation, or a field store or
+    -- load at its word. A raw field moves through the scratch register of
+    -- its class where the value it stores or loads is tagged.
+    local function objectAccess(access: typedrecords.Access, args: {integer}, dst: integer?, position: integer): nil
+        local object = access.object
+        local integer = access.word == "I64"
+        local scratchRegister = integer and intScratch or floatScratch
+        local raw = integer and "i" or "f"
+        if access.kind == "new" then
+            emit({object.opcode, physical(dst as integer), object.refs, object.raws, 0}, position)
+        elseif access.kind == "store" then
+            local class = "." .. object.class:upper()
+            local from = args[3]
+            if access.word == "V" then
+                emit({"STOREF.V" .. class, physical(args[1]), valueIn(from, position), access.offset}, position)
+            elseif typedClass[from] == raw then
+                emit({"STOREF." .. access.word .. class, physical(args[1]), register(from), access.offset}, position)
+            else
+                emit({integer and "UNBOX.I" or "UNBOX.F", scratchRegister, valueIn(from, position)}, position)
+                emit({"STOREF." .. access.word .. class, physical(args[1]), scratchRegister, access.offset}, position)
+            end
+        elseif access.kind == "load" then
+            local into = dst as integer
+            if access.word == "V" then
+                emit({"LOADF.V", physical(into), physical(args[1]), access.offset}, position)
+                unboxMade(into, position)
+            elseif typedClass[into] == raw then
+                emit({"LOADF." .. access.word, register(into), physical(args[1]), access.offset}, position)
+            else
+                emit({"LOADF." .. access.word, scratchRegister, physical(args[1]), access.offset}, position)
+                emit({integer and "BOX.I" or "BOX.F", physical(into), scratchRegister}, position)
+                unboxMade(into, position)
+            end
+        end
+    end
+
     -- The 64 bits of a numeric constant of `g`, as an integer.
     local function constantBits(constant: any): integer
         local value = constant.value as string
@@ -843,7 +925,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
         local name, result, converts = coretyping.rule(op, args, classes)
         if name == nil then
-            need(dst == nil or typedClass[dst as integer] == nil, "typed value without a typed operation")
+            -- A typed destination here is a number by its checked kind,
+            -- which the operation makes tagged and `unboxMade` unboxes.
             return false
         end
         if name == "ADD.I64" and dst ~= nil and wrapping[dst as integer] then
@@ -876,6 +959,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             instruction[#instruction + 1] = operand
         end
         emit(instruction, position)
+        if result == "v" and dst ~= nil then
+            unboxMade(dst as integer, position)
+        end
 
         return true
     end
@@ -883,12 +969,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- The instructions an edge's copies take: `results` call results first,
     -- from the slots after the callee, then its arguments into the
     -- parameters. Value slots are copied in parallel first; then typed
-    -- arguments are boxed into tagged parameters, results unboxed into typed
-    -- ones, and each typed class copied in parallel.
+    -- arguments are boxed into tagged parameters, each typed class is copied
+    -- in parallel, results are unboxed into typed parameters, and last a
+    -- parameter typed by its checked kind unboxes what came in tagged.
     local function edgeMoves(edge: any, results: integer): {{any}}
         local params = g.blocks[edge.target].params
         local destinations, sources = {}, {}
-        local boxes, unboxes = {}, {}
+        local boxes, unboxes, late = {}, {}, {}
         local typedCopies: {[string]: any} = {i = {to = {}, from = {}}, f = {to = {}, from = {}}}
         for index = 1, results do
             local param = params[index]
@@ -903,17 +990,17 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         for index, source in ipairs(edge.args) do
             local param = params[index + results]
             local into, from = typedClass[param], typedClass[source]
-            if into ~= nil then
-                need(
-                    from == into,
-                    "typed parameter " .. tostring(
-                        param
-                    ) .. " of class " .. tostring(
-                        into
-                    ) .. " takes value " .. tostring(
-                        source
-                    ) .. " of class " .. tostring(from) .. " in " .. tostring(g.name)
-                )
+            if into ~= nil and from ~= into then
+                -- A parameter typed by its checked kind takes a tagged value,
+                -- or one of the other class boxed, through its own value
+                -- slot, and unboxes it once every other copy has read.
+                if from == nil then
+                    destinations[#destinations + 1], sources[#sources + 1] = physical(param), physical(source)
+                else
+                    boxes[#boxes + 1] = {from == "i" and "BOX.I" or "BOX.F", physical(param), register(source)}
+                end
+                late[#late + 1] = {into == "i" and "UNBOX.I" or "UNBOX.F", register(param), physical(param)}
+            elseif into ~= nil then
                 local copy = typedCopies[into]
                 copy.to[#copy.to + 1], copy.from[#copy.from + 1] = register(param), register(source)
             elseif from ~= nil then
@@ -930,15 +1017,20 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         for _, instruction in ipairs(boxes) do
             out[#out + 1] = instruction
         end
-        for _, instruction in ipairs(unboxes) do
-            out[#out + 1] = instruction
-        end
         for _, class in ipairs({"i", "f"}) do
             local copy = typedCopies[class]
             local spare = class == "i" and intScratch or floatScratch
             for _, move in ipairs(copies.schedule(copy.to, copy.from, spare)) do
                 out[#out + 1] = {class == "i" and "MOV.I" or "MOV.F", move[1], move[2]}
             end
+        end
+        -- Registers are shared, so what lands in one is written only once
+        -- every typed copy has read the registers it copies from.
+        for _, instruction in ipairs(unboxes) do
+            out[#out + 1] = instruction
+        end
+        for _, instruction in ipairs(late) do
+            out[#out + 1] = instruction
         end
 
         return out
@@ -993,11 +1085,17 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     for blockIndex, block in ipairs(g.blocks) do
         local nextBlock = g.blocks[blockIndex + 1]
         local following: integer? = nextBlock and nextBlock.id or nil
+        local typedObjects = typedPlan.at[block.id]
         local objects = array and array.block == block.id and array or nil
         local data = stacked and stacked.block == block.id and stacked or nil
         starts[block.id] = #instructions + 1
         for at, op in ipairs(block.op) do
             local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+            local access = typedObjects and typedObjects[at] or nil
+            if access ~= nil then
+                objectAccess(access, args, dst, position)
+                continue
+            end
             if typedOperation(op, args, dst, position) then
                 continue
             end
@@ -1009,6 +1107,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     end
                 end
             end
+            need(
+                not (objects and at == objects.start or data and at == data.start)
+                or dst == nil
+                or typedClass[dst as integer] == nil,
+                "a frame's storage is not a number"
+            )
             if objects and at == objects.start then
                 continue
             end
@@ -1161,6 +1265,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     yield nil
                 end
                 else -> error("core executable: unsupported graph operation " .. op, 0)
+            end
+            if dst ~= nil and dst ~= 0 then
+                unboxMade(dst as integer, position)
             end
         end
         local term, position = block.term, block.term.pos or 0
@@ -1581,28 +1688,36 @@ export function typedRequested(): boolean
     return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
 end
 
-local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?): any
+local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?, listed: boolean?): any
     semantic.semantic(normalized)
     local functions = {}
-    local typed = owners ~= nil and normalized.schema.version == 8 and runsTyped(target)
+    -- A listing shows the typed form whichever runtime is at hand; a run
+    -- takes it only from a runtime whose dispatch names every typed opcode.
+    local typed = owners ~= nil and normalized.schema.version == 8 and (listed == true or runsTyped(target))
     for index, g in ipairs(normalized.graphs) do
         local typing: any = nil
         if typed then
             local checked = owners as {any}
             local owner = checked[(g.programOwner as integer) + 1]
             typing = {
-                classes = coretyping.classes(g, owner, function(term: any): string?
-                    local contract = normalized.contracts[term.contract + 1]
-                    -- A protected or handled call answers a status before
-                    -- the callee's results.
-                    local callee = contract
-                    and not contract.protected
-                    and not contract.handled
-                    and contract.target ~= normalized.schema.absent
-                    and checked[(contract.target as integer) + 1]
+                constructions = constructionsites.of(g),
+                classes = coretyping.classes(
+                    g,
+                    owner,
+                    function(term: any): string?
+                        local contract = normalized.contracts[term.contract + 1]
+                        -- A protected or handled call answers a status before
+                        -- the callee's results.
+                        local callee = contract
+                        and not contract.protected
+                        and not contract.handled
+                        and contract.target ~= normalized.schema.absent
+                        and checked[(contract.target as integer) + 1]
 
-                    return callee and callee.resultKind or nil
-                end)
+                        return callee and callee.resultKind or nil
+                    end,
+                    checkedkinds.of(g)
+                )
             }
         end
         functions[index] = derive(g, normalized, target, typing)
@@ -1625,13 +1740,23 @@ export function definition(owner: any): ({integer}, string)
 end
 
 -- Each function of `result` with a chunk name, defined where its checked
--- owner in `catalog` is.
+-- owner in `catalog` is; and every function's identity, its module's
+-- interface digest (the empty string where the build records none) and its
+-- definition key, as a link of the program's pieces gives them.
 local function described(result: any, catalog: any): nil
     local owners = catalog and catalog.owners or {}
+    local keys = catalog and definitionkeys.of(catalog) or {}
+    local digests: {[string]: string} = {}
+    for _, module in ipairs(catalog and catalog.modules or {}) do
+        digests[module.name] = module["interface"] or ""
+    end
     for _, fn in ipairs(result.functions) do
         local owner = owners[(fn.owner as integer) + 1]
         if fn.chunk ~= nil and owner ~= nil then
             fn.defined, fn.source = definition(owner)
+        end
+        if owner ~= nil then
+            fn.digest, fn.symbol = digests[owner.scope.name] or "", keys[owner] or ""
         end
     end
 end
@@ -1663,8 +1788,9 @@ end
 -- This issuer is not a native loader or production frame/effect authority.
 -- A `chunk` is installed into a program whose library may raise argument
 -- errors or read call names at the chunk's own calls, so it always carries
--- its calls' rows.
-export function fromChecked(compiled: any, version: integer?, chunk: boolean?): any
+-- its calls' rows. `listedTyped` derives the typed form for a listing
+-- (`nupp bc --core typed`), whatever runtime is at hand.
+export function fromChecked(compiled: any, version: integer?, chunk: boolean?, listedTyped: boolean?): any
     local target: coretarget.Snapshot = compiled.catalog.runtimeTarget or coretarget.capture()
     local normalized, diagnostics = contracts.normalize(compiled, version)
     need(
@@ -1672,7 +1798,8 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?): 
         "at most three module initializers are executable before v8"
     )
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
-    local result = deriveCatalog(normalized, target, typedRequested() and compiled.catalog.owners or nil)
+    local owners = (typedRequested() or listedTyped == true) and compiled.catalog.owners or nil
+    local result = deriveCatalog(normalized, target, owners, listedTyped)
     described(result, compiled.catalog)
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.

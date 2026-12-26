@@ -21,6 +21,7 @@ local relations = require("nupp.compiler.types.relations")
 local cst = require("nupp.compiler.syntax.cst")
 local operators = require("nupp.compiler.check.operators")
 local state = require("nupp.compiler.check.state")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -47,6 +48,7 @@ export type Ops = {
 --- @return the operations the other passes call
 export function install(c: state.Checker): Ops
     local ops = {}
+    local view = c.view
 
     --- The receiver a `metatable<T>` describes, through whatever the annotation wrapped
     --- it in: `metatable<T>?` is the shape `setmetatable` declares.
@@ -182,17 +184,22 @@ export function install(c: state.Checker): Ops
     --- on both sides are compared. What that catches is a member given the wrong shape,
     --- which the declaration is the authority on.
     local function checkIndexTable(value: cst.TableExpr, valueT: Type?, of: Type)
-        for _, field in ipairs(value.fields or {}) do
-            if field.kind == "fieldNamed" and field.name then
-                local name = field.name.text
+        for _, field in ipairs(F.TableExpr.fields(view, value) or {}) do
+            local key = F.FieldNamed.is(view, field) and F.FieldNamed.name(view, field) or nil
+            if key then
+                local name = key.text
                 local declared = c.fieldType(of, name)
                 local written = fieldOf(valueT, name)
                 if declared and written then
                     local ok, why = isA(written, declared)
                     if not ok then
-                        c.diag("NUPP2123", field.value or field, ("__index %s: %s"):format(name, why), nil, {
-                            help = ("%s declares it as %s"):format(T.tostring(of), T.tostring(declared))
-                        })
+                        c.diag(
+                            "NUPP2123",
+                            F.FieldNamed.value(view, field) or field,
+                            ("__index %s: %s"):format(name, why),
+                            nil,
+                            {help = ("%s declares it as %s"):format(T.tostring(of), T.tostring(declared))}
+                        )
                     end
                 end
             end
@@ -200,7 +207,7 @@ export function install(c: state.Checker): Ops
     end
 
     local function checkField(field: cst.FieldNamed, of: Type, literalType: Type?)
-        local key = field.name
+        local key = F.FieldNamed.name(view, field)
         if not key then
             return
         end
@@ -208,7 +215,7 @@ export function install(c: state.Checker): Ops
         if name:sub(1, 2) ~= "__" then
             return
         end
-        local value = field.value
+        local value = F.FieldNamed.value(view, field)
         local at = value or field
         local contract = c.metamethodOf(of, name)
         local valueT = fieldOf(literalType, name)
@@ -243,7 +250,7 @@ export function install(c: state.Checker): Ops
                     at,
                     ("%s is a table to defer to or a function to run, not %s"):format(name, T.tostring(valueT))
                 )
-            elseif name == "__index" and value and value.kind == "tableExpr" then
+            elseif name == "__index" and value and F.TableExpr.is(view, value) then
                 checkIndexTable(value, valueT, of)
             end
         elseif not callable(valueT) then
@@ -261,15 +268,15 @@ export function install(c: state.Checker): Ops
     --- @param literalType what inference made of it
     --- @param target the type it has to fit, which says whose metatable it is
     function ops.checkLiteral(node: Node?, literalType: Type?, target: Type?)
-        if not node or node.kind ~= "tableExpr" then
+        if not node or not F.TableExpr.is(view, node) then
             return
         end
         local of = receiverOf(target)
         if not of then
             return
         end
-        for _, field in ipairs(node.fields or {}) do
-            if field.kind == "fieldNamed" then
+        for _, field in ipairs(F.TableExpr.fields(view, node) or {}) do
+            if F.FieldNamed.is(view, field) then
                 checkField(field, of, literalType)
             end
         end

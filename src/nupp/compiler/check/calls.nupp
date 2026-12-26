@@ -21,6 +21,8 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -135,15 +137,15 @@ end
 --- evaluated several times while covering embedded-record paths such as
 --- `entity.transform.position`. It is also what makes the order of the reads
 --- unobservable, which lets a group bind in parameter order however it was written.
-local function isPluckPath(node: cst.Node?): boolean
+local function isPluckPath(view: syntaxview.View, node: cst.Node?): boolean
     if not node then
         return false
     end
-    if node.kind == "name" then
+    if F.NameExpr.is(view, node) then
         return true
     end
 
-    return node.kind == "dotIndex" and isPluckPath(node.obj)
+    return F.DotIndex.is(view, node) and isPluckPath(view, F.DotIndex.obj(view, node))
 end
 
 --- Whether a parameter naming a binder names one this body can see. A generic
@@ -576,7 +578,7 @@ export function install(c: state.Checker): Ops
     local function inputPayload(expected: Type, source, result): Type
         if T.requiresSelfContained(expected) then
             if source
-                and not cst.isToken(source)
+                and not syntaxview.isToken(source)
                 and (#argumentRoots(source, result) > 0 or #c.own.inputDependenciesOf(source, result) > 0)
             then
                 c.diag("NUPP2608", source, "a self-contained input cannot depend on a borrowed resource", nil, {
@@ -595,8 +597,8 @@ export function install(c: state.Checker): Ops
     ---------------------------------------------------------------------
 
     local function callDetails(node)
-        local callee = node and node.obj
-        local token = callee and (callee.token or callee.name)
+        local callee = node and syntaxview.read(c.view, node, "obj")
+        local token = callee and (syntaxview.read(c.view, callee, "token") or syntaxview.read(c.view, callee, "name"))
         local definition = token and token.definition
         local related = definition and c.related(definition, "called function is declared here") or nil
 
@@ -612,13 +614,13 @@ export function install(c: state.Checker): Ops
         local found, valid = false, true
 
         local function visit(node)
-            while node and (node.kind == "paren" or node.kind == "castExpr") do
-                node = node.expr
+            while node and (F.Paren.is(c.view, node) or F.CastExpr.is(c.view, node)) do
+                node = syntaxview.read(c.view, node, "expr")
             end
-            if not node or cst.isToken(node) then
+            if not node or syntaxview.isToken(node) then
                 return
             end
-            if node.kind == "name" then
+            if F.NameExpr.is(c.view, node) then
                 local entry = c.ownershipState((c.ownershipEntry(node)))
                 if entry and c.borrowRoot(entry) == root then
                     found = true
@@ -628,23 +630,23 @@ export function install(c: state.Checker): Ops
                     end
                 end
                 return
-            elseif node.kind == "dotIndex"
-                or node.kind == "safeIndex"
-                or node.kind == "bracketIndex"
-                or node.kind == "safeBracket"
+            elseif F.DotIndex.is(c.view, node)
+                or F.SafeIndex.is(c.view, node)
+                or F.BracketIndex.is(c.view, node)
+                or F.SafeBracket.is(c.view, node)
             then
-                visit(node.obj)
+                visit(syntaxview.field(c.view, node, "obj"))
                 return
-            elseif node.kind == "binop" then
-                visit(node.lhs)
-                visit(node.rhs)
+            elseif F.Binop.is(c.view, node) then
+                visit(F.Binop.lhs(c.view, node))
+                visit(F.Binop.rhs(c.view, node))
                 return
-            elseif node.kind == "tableExpr" then
-                for _, field in ipairs(node.fields or {}) do
+            elseif F.TableExpr.is(c.view, node) then
+                for _, field in ipairs(F.TableExpr.fields(c.view, node) or {}) do
                     visit(field.value)
                 end
                 return
-            elseif node.kind == "call" and node.recordConstruct then
+            elseif F.Call.is(c.view, node) and node.recordConstruct then
                 for _, binding in ipairs(node.recordFields or {}) do
                     visit(binding.node)
                 end
@@ -678,7 +680,7 @@ export function install(c: state.Checker): Ops
         local open, close, trailing = nil, nil, nil
         local separators: {lexer.Token} = {}
         for _, entry in ipairs(tbl) do
-            if cst.isToken(entry) then
+            if syntaxview.isToken(entry) then
                 if entry.kind == "{" then
                     open = open or entry
                 elseif entry.kind == "}" then
@@ -689,7 +691,7 @@ export function install(c: state.Checker): Ops
                 end
             else
                 trailing = nil
-                if entry.kind == "fieldBracket" or entry.isConst then
+                if F.FieldBracket.is(c.view, entry) or entry.isConst then
                     return nil
                 end
             end
@@ -1132,7 +1134,7 @@ export function install(c: state.Checker): Ops
     end
 
     local function seedWrittenTypeArguments(node: any, params: {T.TypeVar}?, map: {[any]: any})
-        local written: {any} = node.typeArgs or {}
+        local written: {any} = syntaxview.read(c.view, node, "typeArgs") or {}
         if #written == 0 then
             return
         end
@@ -1157,14 +1159,14 @@ export function install(c: state.Checker): Ops
     --- where it stands, in the order the program evaluates it, and is not looked at
     --- before then -- reading it early could move an owner or report it twice.
     local function settledArgumentType(node: any): Type?
-        if node == nil or cst.isToken(node) then
+        if node == nil or syntaxview.isToken(node) then
             return nil
         end
-        local kind = node.kind
+        local kind = syntaxview.kind(c.view, node)
         if kind == "number" or kind == "string" or kind == "trueExpr" or kind == "falseExpr" then
             return c.infer(node)
         end
-        if isPluckPath(node) then
+        if isPluckPath(c.view, node) then
             return c.refType(node)
         end
 
@@ -1174,7 +1176,7 @@ export function install(c: state.Checker): Ops
     --- The type arguments a call wrote, resolved without reporting anything: the
     --- inference that follows resolves them again and says what is wrong with them.
     local function quietTypeArguments(node: any, params: {T.TypeVar}?, map: {[any]: any})
-        local written: {any} = node.typeArgs or {}
+        local written: {any} = syntaxview.read(c.view, node, "typeArgs") or {}
         if #written == 0 or #written > #(params or {}) then
             return
         end
@@ -1291,11 +1293,11 @@ export function install(c: state.Checker): Ops
     end
 
     local function callName(node: any, fallback: string?): string
-        if node.kind == "methodCall" and node.name then
-            return node.name.text
+        if F.MethodCall.is(c.view, node) and F.MethodCall.name(c.view, node) then
+            return F.MethodCall.name(c.view, node).text
         end
 
-        return c.pathKey(node.obj) or fallback or "this call"
+        return c.pathKey(syntaxview.read(c.view, node, "obj")) or fallback or "this call"
     end
 
     local function reportUninferred(
@@ -1554,11 +1556,11 @@ export function install(c: state.Checker): Ops
         if calleeT.ffiOut and #calleeT.ffiOut > 0 then
             node.ffiOutContracts = calleeT.ffiOut
         end
-        local args = argsNode and argsNode.exprs or {}
-        if argsNode and argsNode.table then
-            args = {argsNode.table}
-        elseif argsNode and argsNode.str then
-            args = {argsNode.str}
+        local args = argsNode and syntaxview.read(c.view, argsNode, "exprs") or {}
+        if argsNode and syntaxview.read(c.view, argsNode, "table") then
+            args = {syntaxview.read(c.view, argsNode, "table")}
+        elseif argsNode and syntaxview.read(c.view, argsNode, "str") then
+            args = {syntaxview.read(c.view, argsNode, "str")}
         end
         -- Only a declaration witness constructs. An instance's __call remains
         -- an ordinary method contract, and a hand-built metatable is not a type.
@@ -1611,9 +1613,9 @@ export function install(c: state.Checker): Ops
                 type: Type
             }} = {}
             local tbl = nil
-            if argsNode and argsNode.table then
-                tbl = argsNode.table
-            elseif #args == 1 and not cst.isToken(args[1]) and args[1].kind == "tableExpr" then
+            if argsNode and syntaxview.read(c.view, argsNode, "table") then
+                tbl = syntaxview.read(c.view, argsNode, "table")
+            elseif #args == 1 and not syntaxview.isToken(args[1]) and F.TableExpr.is(c.view, args[1]) then
                 tbl = args[1]
             end
             -- A declaration that states how it is built is built that way and no other.
@@ -1622,7 +1624,7 @@ export function install(c: state.Checker): Ops
             -- it is for.
             local constructors = calleeT.constructors
             if constructors and #constructors > 0 then
-                local named = c.pathKey(node.obj) or calleeT.name
+                local named = c.pathKey(syntaxview.read(c.view, node, "obj")) or calleeT.name
                 if tbl then
                     c.diag(
                         "NUPP2208",
@@ -1700,7 +1702,7 @@ export function install(c: state.Checker): Ops
                 end
                 return first, rets, pack
             end
-            local declared = c.pathKey(node.obj) or calleeT.name
+            local declared = c.pathKey(syntaxview.read(c.view, node, "obj")) or calleeT.name
             local isRecord = calleeT.declKind == "record"
             -- A construction's values are its arguments. A table beside one would be an
             -- allocation whose whole life is to be read once and dropped, and a struct
@@ -1794,8 +1796,9 @@ export function install(c: state.Checker): Ops
                     binding.takesInitializer = true
                 end
                 -- Migration equivalence reads the named owner's move descriptor.
-                while value and (value.kind == "paren" or value.kind == "castExpr" or value.kind == "orExitExpr") do
-                    value = value.kind == "orExitExpr" and value.operand or value.expr
+                while value
+                    and (F.Paren.is(c.view, value) or F.CastExpr.is(c.view, value) or F.OrExitExpr.is(c.view, value)) do
+                    value = F.OrExitExpr.is(c.view, value) and F.OrExitExpr.operand(c.view, value) or value.expr
                 end
                 local move = value and value.automaticOwnerMove or nil
                 if move then
@@ -1822,9 +1825,10 @@ export function install(c: state.Checker): Ops
                 local position = 0
                 for _, arg in ipairs(args) do
                     local fname, value = nil, nil
-                    if not cst.isToken(arg) and arg.kind == "namedArg" then
-                        fname, value = arg.name and arg.name.text or nil, arg.value
-                    elseif not cst.isToken(arg) and arg.kind ~= "pluckArg" then
+                    if not syntaxview.isToken(arg) and F.NamedArg.is(c.view, arg) then
+                        fname, value = F.NamedArg.name(c.view, arg) and F.NamedArg.name(c.view, arg).text
+                            or nil, F.NamedArg.value(c.view, arg)
+                    elseif not syntaxview.isToken(arg) and not F.PluckArg.is(c.view, arg) then
                         position = position + 1
                         fname, value = order[position], arg
                     end
@@ -1871,7 +1875,7 @@ export function install(c: state.Checker): Ops
                 -- A binder the fields before this one have not answered may still be
                 -- answered by a later one that can be read without evaluating it: in
                 -- `Box(items = make(), default = 1)` the literal says what T is.
-                if value.kind == "call" or value.kind == "safeCall" then
+                if F.Call.is(c.view, value) or F.SafeCall.is(c.view, value) then
                     local settled = true
                     local mentioned = generics.bindersInPack(T.pack({ft}))
                     local known: {[any]: any}? = nil
@@ -1979,10 +1983,10 @@ export function install(c: state.Checker): Ops
 
             local positional, byOrder, namedStarted = 0, false, false
             for _, arg in ipairs(args) do
-                if cst.isToken(arg) then
+                if syntaxview.isToken(arg) then
                     c.diag("NUPP2202", node, ("%s is constructed from arguments"):format(declared))
-                elseif arg.kind == "namedArg" then
-                    local fname = arg.name and arg.name.text or nil
+                elseif F.NamedArg.is(c.view, arg) then
+                    local fname = F.NamedArg.name(c.view, arg) and F.NamedArg.name(c.view, arg).text or nil
                     namedStarted = true
                     if not isRecord then
                         -- A struct is its C layout, and the ctype takes its values in
@@ -1995,21 +1999,21 @@ export function install(c: state.Checker): Ops
                             nil,
                             {help = ("write %s(...) with one value per field, in order"):format(declared)}
                         )
-                        c.infer(arg.value or arg)
+                        c.infer(F.NamedArg.value(c.view, arg) or arg)
                     else
                         if fname then
                             local fieldDef = calleeT.writeFieldDefs and calleeT.writeFieldDefs[fname]
                                 or (calleeT.fieldDefs and calleeT.fieldDefs[fname] or nil)
                             c.markToken(
-                                arg.name,
+                                F.NamedArg.name(c.view, arg),
                                 fieldDef,
                                 calleeT.writeByname[fname] or calleeT.byname[fname],
                                 "property"
                             )
                         end
-                        bindField(fname, arg.value or arg, arg, ("field %q"):format(fname or "?"))
+                        bindField(fname, F.NamedArg.value(c.view, arg) or arg, arg, ("field %q"):format(fname or "?"))
                     end
-                elseif arg.kind == "pluckArg" then
+                elseif F.PluckArg.is(c.view, arg) then
                     -- Plucking fills parameters by name, and direct construction has no
                     -- parameters: what a field is called here is settled by the
                     -- declaration rather than by a signature the call was held to.
@@ -2020,7 +2024,7 @@ export function install(c: state.Checker): Ops
                         nil,
                         {help = ("declare a constructor on %s, or name the fields"):format(declared)}
                     )
-                    c.infer(arg.value or arg)
+                    c.infer(F.PluckArg.value(c.view, arg) or arg)
                 else
                     if namedStarted then
                         c.diag("NUPP2202", arg, "a positional value cannot follow a named field")
@@ -2171,7 +2175,7 @@ export function install(c: state.Checker): Ops
             -- record. Validate their provenance first, then consume the root once; the
             -- resulting aggregate owns the root and needs no external borrow edge.
             for _, root in pairs(deferredAffineRoots) do
-                moveConstructionField(root.binding, root.type)
+                moveConstructionField(syntaxview.read(c.view, root, "binding"), syntaxview.read(c.view, root, "type"))
             end
             if calleeT.inherentCleanup then
                 return finished(T.affine(calleeT, {calleeT.inherentCleanup}))
@@ -2242,7 +2246,7 @@ export function install(c: state.Checker): Ops
         end
         local plainArguments = true
         for _, arg in ipairs(args) do
-            if cst.isToken(arg) or arg.kind == "namedArg" or arg.kind == "pluckArg" then
+            if syntaxview.isToken(arg) or F.NamedArg.is(c.view, arg) or F.PluckArg.is(c.view, arg) then
                 plainArguments = false
             end
         end
@@ -2302,15 +2306,19 @@ export function install(c: state.Checker): Ops
             end
             -- still check the argument expressions themselves
             for _, arg in ipairs(args) do
-                if not cst.isToken(arg) then
-                    local value = (arg.kind == "namedArg" or arg.kind == "pluckArg") and arg.value or arg
+                if not syntaxview.isToken(arg) then
+                    local value = (F.NamedArg.is(c.view, arg) or F.PluckArg.is(c.view, arg))
+                        and syntaxview.field(c.view, arg, "value")
+                        or arg
                     -- Inside a callback body inferred with placeholder types the
                     -- callee is `any` only for now; the pass against the bound
                     -- signature reports it if it still is.
-                    if (arg.kind == "namedArg" or arg.kind == "pluckArg") and (c.provisionalDepth or 0) == 0 then
+                    if (F.NamedArg.is(c.view, arg) or F.PluckArg.is(c.view, arg))
+                        and (c.provisionalDepth or 0) == 0
+                    then
                         c.diag("NUPP2006", arg, "named and plucked arguments require a statically known callable")
                     end
-                    if value.kind == "call" or value.kind == "safeCall" then
+                    if F.Call.is(c.view, value) or F.SafeCall.is(c.view, value) then
                         value.expectedResult = nil
                     end
                     local argumentType = c.infer(value)
@@ -2329,7 +2337,9 @@ export function install(c: state.Checker): Ops
 
         local advanced = false
         for _, argument in ipairs(args) do
-            if not cst.isToken(argument) and (argument.kind == "namedArg" or argument.kind == "pluckArg") then
+            if not syntaxview.isToken(argument)
+                and (F.NamedArg.is(c.view, argument) or F.PluckArg.is(c.view, argument))
+            then
                 advanced = true
                 break
             end
@@ -2400,22 +2410,24 @@ export function install(c: state.Checker): Ops
             end
 
             for sourceIndex, argument in ipairs(args) do
-                if not cst.isToken(argument) and argument.kind == "namedArg" then
+                if not syntaxview.isToken(argument) and F.NamedArg.is(c.view, argument) then
                     namedStarted = true
-                    local value = argument.value or argument
-                    if value.kind == "call" or value.kind == "safeCall" then
-                        value.expectedResult = namedDestination(argument.name and argument.name.text or "")
+                    local value = F.NamedArg.value(c.view, argument) or argument
+                    if F.Call.is(c.view, value) or F.SafeCall.is(c.view, value) then
+                        value.expectedResult = namedDestination(
+                            F.NamedArg.name(c.view, argument) and F.NamedArg.name(c.view, argument).text or ""
+                        )
                     end
                     rawArguments[
                         #rawArguments + 1
                     ] = {
                         kind = "named",
-                        name = argument.name and argument.name.text or "",
+                        name = F.NamedArg.name(c.view, argument) and F.NamedArg.name(c.view, argument).text or "",
                         node = value,
                         type = c.infer(value),
                         source = argument,
                     }
-                elseif not cst.isToken(argument) and argument.kind == "pluckArg" then
+                elseif not syntaxview.isToken(argument) and F.PluckArg.is(c.view, argument) then
                     -- A pluck binds parameters by name, so it opens the named suffix
                     -- exactly as `name = value` does. Each name resolves against the
                     -- operand here rather than per candidate: the field a name reads
@@ -2423,8 +2435,8 @@ export function install(c: state.Checker): Ops
                     -- ordinary missing-field error at the name rather than a reason
                     -- some overload was rejected.
                     namedStarted = true
-                    local value = argument.value or argument
-                    if not isPluckPath(value) then
+                    local value = F.PluckArg.value(c.view, argument) or argument
+                    if not isPluckPath(c.view, value) then
                         c.diag("NUPP2006", value, "a plucked operand must be a name or dotted field path", nil, {
                             help = "bind the producing expression to a local, then pluck from "
                             .. "that local or one of its dotted fields",
@@ -2435,7 +2447,7 @@ export function install(c: state.Checker): Ops
                         c.diag("NUPP2603", value, "an owned or borrowed container cannot be plucked from")
                     end
                     local group, seenHere = argument, {}
-                    for _, token in ipairs(argument.names or {}) do
+                    for _, token in ipairs(F.PluckArg.names(c.view, argument) or {}) do
                         if seenHere[token.text] then
                             c.diag("NUPP2006", token, ("a plucked group repeats %q"):format(token.text))
                         end
@@ -2470,20 +2482,20 @@ export function install(c: state.Checker): Ops
                 else
                     local trailingFunction = namedStarted
                         and sourceIndex == #args
-                        and not cst.isToken(argument)
-                        and (argument.kind == "shortfn" or argument.kind == "funcExpr")
+                        and not syntaxview.isToken(argument)
+                        and (F.Shortfn.is(c.view, argument) or F.FuncExpr.is(c.view, argument))
                     if namedStarted and not trailingFunction then
                         c.diag("NUPP2006", argument, "a positional argument cannot follow a named argument")
                     end
                     local valueType
-                    if cst.isToken(argument) then
-                        valueType = argument.kind == "string" and T.string or T.any
-                    elseif argument.kind == "shortfn" or argument.kind == "funcExpr" then
+                    if syntaxview.isToken(argument) then
+                        valueType = F.StringLit.is(c.view, argument) and T.string or T.any
+                    elseif F.Shortfn.is(c.view, argument) or F.FuncExpr.is(c.view, argument) then
                         c.provisionalDepth = (c.provisionalDepth or 0) + 1
                         valueType = c.infer(argument)
                         c.provisionalDepth = c.provisionalDepth - 1
                     else
-                        if argument.kind == "call" or argument.kind == "safeCall" then
+                        if F.Call.is(c.view, argument) or F.SafeCall.is(c.view, argument) then
                             argument.expectedResult = positionalDestination(#rawArguments + 1)
                         end
                         valueType = c.infer(argument)
@@ -2515,10 +2527,10 @@ export function install(c: state.Checker): Ops
                 local at: integer = 1
                 while at <= #rawArguments do
                     local argument = rawArguments[at]
-                    if argument.kind == "trailing" then
+                    if syntaxview.kind(c.view, argument) == "trailing" then
                         trailing = argument
                         at = at + 1
-                    elseif argument.kind ~= "named" then
+                    elseif syntaxview.kind(c.view, argument) ~= "named" then
                         positional[#positional + 1] = argument
                         at = at + 1
                     else
@@ -2570,7 +2582,7 @@ export function install(c: state.Checker): Ops
 
                 local types, nodes, lowered = {}, {}, {}
                 for _, argument in ipairs(positional) do
-                    types[#types + 1] = argument.type
+                    types[#types + 1] = syntaxview.read(c.view, argument, "type")
                     nodes[#nodes + 1] = argument.node
                     lowered[#lowered + 1] = {generatedKind = "expr", expr = argument.node}
                 end
@@ -2612,10 +2624,10 @@ export function install(c: state.Checker): Ops
                 end
                 local prefix = {}
                 for _, argument in ipairs(rawArguments) do
-                    if argument.kind == "named" then
+                    if syntaxview.kind(c.view, argument) == "named" then
                         break
                     end
-                    prefix[#prefix + 1] = argument.type
+                    prefix[#prefix + 1] = syntaxview.read(c.view, argument, "type")
                 end
                 local map = {}
                 unifyPack(ft.paramPack, T.pack(prefix), map)
@@ -2679,8 +2691,8 @@ export function install(c: state.Checker): Ops
             argsNode.loweredArgs = selected.lowered
         elseif knownAts then
             argPack = T.pack(knownAts)
-        elseif #args == 1 and cst.isToken(args[1]) then
-            ats[1] = args[1].kind == "string" and T.string or T.any
+        elseif #args == 1 and syntaxview.isToken(args[1]) then
+            ats[1] = F.StringLit.is(c.view, args[1]) and T.string or T.any
             argPack = T.pack(ats)
         else
             local inferenceModes = calleeT.paramModes
@@ -2769,7 +2781,7 @@ export function install(c: state.Checker): Ops
             root: any
         }} = {}
         for j, source in ipairs(argNodes) do
-            if not cst.isToken(source) then
+            if not syntaxview.isToken(source) then
                 local expandedIndex = 1
                 if #args > 0 and source == args[#args] and j >= #args then
                     expandedIndex = j - #args + 1
@@ -2975,7 +2987,7 @@ export function install(c: state.Checker): Ops
         local contextualArgs = false
         for j, arg in ipairs(advanced and argNodes or args) do
             local expected = params[j]
-            local isFunction = not cst.isToken(arg) and (arg.kind == "shortfn" or arg.kind == "funcExpr")
+            local isFunction = not syntaxview.isToken(arg) and (F.Shortfn.is(c.view, arg) or F.FuncExpr.is(c.view, arg))
             if isFunction and expected and rawType(expected).tag == "func" then
                 local priorScoped = c.scopedCaptureDepth
                 if paramModes[j] == "scoped" then
@@ -3100,7 +3112,7 @@ export function install(c: state.Checker): Ops
             end
             if node.cdefCall and c.ownershipKind(actualForCheck) == "pinned" then
                 actualForCheck = rawType(actualForCheck)
-                if not cst.isToken(argNodes[j]) then
+                if not syntaxview.isToken(argNodes[j]) then
                     argNodes[j].passPinnedPointer = true
                 end
             end
@@ -3121,7 +3133,7 @@ export function install(c: state.Checker): Ops
                 ok, why, reported = c.fixedWidth.fits(
                     actualForCheck,
                     expected,
-                    cst.isToken(argNodes[j]) and node or argNodes[j],
+                    syntaxview.isToken(argNodes[j]) and node or argNodes[j],
                     physical
                 )
                 if ok and binderInScope(c, expected) and relations.typevarMismatch(actualForCheck, expected) then
@@ -3134,7 +3146,7 @@ export function install(c: state.Checker): Ops
             if not ok and not reported then
                 c.diag(
                     "NUPP2006",
-                    cst.isToken(argNodes[j]) and node or argNodes[j],
+                    syntaxview.isToken(argNodes[j]) and node or argNodes[j],
                     ("argument %d: %s"):format(j, why),
                     nil,
                     callDetails(node)
@@ -3143,13 +3155,14 @@ export function install(c: state.Checker): Ops
             -- The parameter is fully substituted by now, so a `metatable<T>` says whose
             -- metatable this argument is. That is how `setmetatable` and any registrar
             -- taking one reach the receiver's contracts, a bounded generic's included.
-            if not cst.isToken(argNodes[j]) then
+            if not syntaxview.isToken(argNodes[j]) then
                 c.checkMetatableLiteral(argNodes[j], ats[j], tailSlot and (varargType or T.any) or params[j])
             end
             if mode == "takes" then
                 local takenKind = c.ownershipKind(ats[j])
-                local conditional = node.kind == "safeCall"
-                    or node.kind == "methodCall" and (node.safeObj ~= nil or node.safeMethod ~= nil)
+                local conditional = F.SafeCall.is(c.view, node)
+                    or F.MethodCall.is(c.view, node)
+                    and (F.MethodCall.safeObj(c.view, node) ~= nil or F.MethodCall.safeMethod(c.view, node) ~= nil)
                 if conditional and (takenKind == "affine" or takenKind == "pinned") then
                     c.diag(
                         "NUPP2602",
@@ -3164,7 +3177,7 @@ export function install(c: state.Checker): Ops
                         .. "use @unsafe own.release explicitly to abandon tracking"
                     )
                 elseif takenKind == "affine" or takenKind == "pinned" then
-                    local movedNode = cst.isToken(argNodes[j]) and node or argNodes[j]
+                    local movedNode = syntaxview.isToken(argNodes[j]) and node or argNodes[j]
                     local consumedEntry = c.ownershipEntry(movedNode)
                     local payload = ats[j]
                     while payload.tag == "affine"
@@ -3233,7 +3246,7 @@ export function install(c: state.Checker): Ops
                     -- borrow cannot outlive the scope.
                     local scopeRoot = (node as any).bodyScopeRoot
                     local roots = scopeRoot
-                        and not cst.isToken(argNodes[j])
+                        and not syntaxview.isToken(argNodes[j])
                         and c.own.capabilityFacts(argNodes[j], nil, false).roots
                         or nil
                     local ownScope = roots ~= nil and #roots > 0
@@ -3251,10 +3264,11 @@ export function install(c: state.Checker): Ops
             elseif preservationResult then
                 local kind = c.ownershipKind(ats[j])
                 if kind == "affine" or kind == "pinned" then
-                    local movedNode = cst.isToken(argNodes[j]) and node or argNodes[j]
+                    local movedNode = syntaxview.isToken(argNodes[j]) and node or argNodes[j]
                     local sourceEntry = c.ownershipEntry(movedNode)
-                    local conditional = node.kind == "safeCall"
-                        or node.kind == "methodCall" and (node.safeObj ~= nil or node.safeMethod ~= nil)
+                    local conditional = F.SafeCall.is(c.view, node)
+                        or F.MethodCall.is(c.view, node)
+                        and (F.MethodCall.safeObj(c.view, node) ~= nil or F.MethodCall.safeMethod(c.view, node) ~= nil)
                     if conditional then
                         c.diag(
                             "NUPP2602",
@@ -3565,7 +3579,7 @@ export function install(c: state.Checker): Ops
         then
             local sources: {any} = {}
             if calleeT.borrowsSelf then
-                sources[#sources + 1] = node.obj
+                sources[#sources + 1] = syntaxview.read(c.view, node, "obj")
             end
             if calleeT.borrowsParam then
                 sources[#sources + 1] = argNodes[calleeT.borrowsParam]

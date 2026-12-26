@@ -1,0 +1,274 @@
+-- The interning pools of the compiler's flat data
+-- (specs/todo/compiler/incremental-core.md, task incr-intern): one pool a kind,
+-- sharded by a hash of the content, interned into from several worker lanes at
+-- once, and never the source of a byte a cache or an image writes.
+module nupp.compiler.intern.interntest
+
+local test = require("assert")
+local intern = require("nupp.compiler.intern")
+local fs = require("nupp.compiler.fs")
+
+-- Values every kind can hold: identifiers, module and file paths, effect paths.
+local SAMPLES = {
+    "x",
+    "",
+    "lexer",
+    "nupp.compiler.syntax.lexer",
+    "src/nupp/compiler/intern.nupp",
+    "io.write",
+    "fs.read",
+    "a much longer string than the others, with spaces in it"
+}
+
+export function equalValuesShareOneIdAndDistinctOnesDoNot(): nil
+    local pools = intern.new()
+    local strings = pools.string as intern.Pool
+    local ids: {integer} = {}
+    for i, value in ipairs(SAMPLES) do
+        ids[i] = intern.intern(strings, value)
+    end
+    for i, value in ipairs(SAMPLES) do
+        test.eq(intern.intern(strings, value), ids[i], "interning again gives the same ID")
+        test.eq(intern.find(strings, value), ids[i])
+        test.eq(intern.text(strings, ids[i]), value, "an ID stands for its content")
+        for j = i + 1, #SAMPLES do
+            test.truthy(ids[i] ~= ids[j], "distinct values have distinct IDs")
+        end
+    end
+    test.eq(intern.count(strings), #SAMPLES)
+    test.eq(intern.find(strings, "never interned"), nil)
+    test.eq(intern.text(strings, 0), nil)
+    test.eq(intern.text(strings, 1000000), nil)
+end
+
+export function eachKindHasAPoolOfItsOwn(): nil
+    test.eq(#intern.KINDS, 4)
+    local pools = intern.new()
+    for _, kind in ipairs(intern.KINDS) do
+        local pool = pools[kind] as intern.Pool
+        test.eq(pool.kind, kind)
+        test.eq(intern.count(pool), 0)
+        intern.intern(pool, "io.write")
+        test.eq(intern.count(pool), 1, kind .. " holds only what was interned into it")
+    end
+    -- A value interned into one kind is not in another.
+    intern.intern(pools.string as intern.Pool, "x")
+    test.eq(intern.find(pools.symbol as intern.Pool, "x"), nil)
+end
+
+export function contentAloneChoosesTheShardAndIdsAreDenseWithinIt(): nil
+    local pools = intern.new()
+    local paths = pools.path as intern.Pool
+    local used: {[integer]: boolean} = {}
+    local shardsUsed: integer = 0
+    for i = 1, 2000 do
+        local value = "src/nupp/module" .. i .. ".nupp"
+        local shard = intern.shardOf(value)
+        test.truthy(shard >= 0 and shard < intern.SHARDS)
+        test.eq(intern.shardOf(value), shard, "a value always lands in the same shard")
+        local id = intern.intern(paths, value)
+        test.eq((id - 1) % intern.SHARDS, shard, "the shard is the ID's low bits")
+        test.truthy(id <= 4294967295, "an ID fits 32 bits")
+        if not used[shard] then
+            used[shard] = true
+            shardsUsed = shardsUsed + 1
+        end
+    end
+    test.truthy(shardsUsed >= intern.SHARDS - 2, "paths spread across the shards: " .. shardsUsed)
+    for _, shard in ipairs(paths.shards) do
+        for position, value in ipairs(shard.texts) do
+            test.eq(shard.index[value], position, "a shard's positions run 1, 2, 3 ...")
+        end
+    end
+end
+
+-- Work for worker `w` of `workers`: overlapping lists, so the merge meets values
+-- several workers interned, in every kind.
+local function workFor(w: integer, workers: integer): {
+    kinds: {string},
+    texts: {string}
+}
+    local kinds: {string} = {}
+    local texts: {string} = {}
+    for i = 1, 400 do
+        local kind = intern.KINDS[(i + w) % #intern.KINDS + 1] as string
+        kinds[#kinds + 1] = kind
+        texts[#texts + 1] = kind .. ":" .. ((i * workers + w) % 600)
+    end
+
+    return {kinds = kinds, texts = texts}
+end
+
+-- Absorbs each worker's result into `pools` in worker order and checks that
+-- every ID a worker handed out maps to the session ID of the same content.
+local function absorbAll(pools: intern.Pools, works: {{
+    kinds: {string},
+    texts: {string}
+}}, results: {{
+    ids: {integer},
+    shards: intern.Exported
+}}): {intern.Remap}
+    local remaps: {intern.Remap} = {}
+    for w, result in ipairs(results) do
+        local remap = intern.absorb(pools, result.shards)
+        remaps[w] = remap
+        local work = works[w]
+        for i, id in ipairs(result.ids) do
+            local kind = work.kinds[i]
+            local session = (remap[kind] as {[integer]: integer})[id]
+            test.truthy(session ~= nil, "every worker ID has a session ID")
+            test.eq(intern.text(pools[kind] as intern.Pool, session as integer), work.texts[i])
+        end
+    end
+
+    return remaps
+end
+
+local function distinct(works: {{
+    kinds: {string},
+    texts: {string}
+}}): {[string]: integer}
+    local seen: {[string]: boolean} = {}
+    local counts: {[string]: integer} = {}
+    for _, work in ipairs(works) do
+        for i, value in ipairs(work.texts) do
+            local key = work.kinds[i] .. "\0" .. value
+            if not seen[key] then
+                seen[key] = true
+                counts[work.kinds[i]] = (counts[work.kinds[i]] or 0) + 1
+            end
+        end
+    end
+
+    return counts
+end
+
+export function severalWorkersInternAtOnceAndMergeShardByShard(): nil
+    const workers = 4
+    local works: {{
+        kinds: {string},
+        texts: {string}
+    }} = {}
+    for w = 1, workers do
+        works[w] = workFor(w, workers)
+    end
+    -- Every lane starts before any is awaited, so the four intern at the same
+    -- time, each into pools of its own.
+    local results: {{
+        ids: {integer},
+        shards: intern.Exported
+    }} = {}
+    do
+        local scope = coroutine.scope()
+        const one = scope:work(works[1], intern.job)
+        const two = scope:work(works[2], intern.job)
+        const three = scope:work(works[3], intern.job)
+        const four = scope:work(works[4], intern.job)
+        results[1] = one:await()
+        results[2] = two:await()
+        results[3] = three:await()
+        results[4] = four:await()
+    end
+    local pools = intern.new()
+    absorbAll(pools, works, results)
+    for kind, expected in pairs(distinct(works)) do
+        test.eq(intern.count(pools[kind] as intern.Pool), expected, kind .. " holds each value once")
+    end
+end
+
+export function mergingTheSameWorkGivesTheSameSessionIds(): nil
+    const workers = 3
+    local works: {{
+        kinds: {string},
+        texts: {string}
+    }} = {}
+    local results: {{
+        ids: {integer},
+        shards: intern.Exported
+    }} = {}
+    for w = 1, workers do
+        works[w] = workFor(w, workers)
+        results[w] = intern.job(works[w])
+    end
+    local first = absorbAll(intern.new(), works, results)
+    local second = absorbAll(intern.new(), works, results)
+    for w = 1, workers do
+        for _, kind in ipairs(intern.KINDS) do
+            local again = second[w][kind] as {[integer]: integer}
+            for id, session in pairs(first[w][kind] as {[integer]: integer}) do
+                test.eq(again[id], session, "output never depends on scheduling")
+            end
+        end
+    end
+end
+
+export function reseedingMovesEveryId(): nil
+    local before = intern.reseed(0)
+    local plain = intern.intern(before.symbol as intern.Pool, "lexer")
+    local after = intern.reseed(7)
+    test.eq(intern.session(), after)
+    local moved = intern.intern(after.symbol as intern.Pool, "lexer")
+    test.eq(moved, plain + 7 * intern.SHARDS)
+    test.eq(intern.text(after.symbol as intern.Pool, moved), "lexer")
+    test.eq(intern.count(after.symbol as intern.Pool), 1, "the moved positions hold no value")
+    intern.reseed(0)
+end
+
+-- A module whose image and cache entry hold strings, names, paths and effects.
+const SAMPLE_PATH = "interntestsample.nupp"
+const SAMPLE = [[
+local M = {}
+function M.greet(name: string): string
+    io.write("hello ", name, "\n")
+    return table.concat({"src", name}, "/") .. ".nupp"
+end
+return M
+]]
+
+-- The writers are reached by name, so checking this suite does not check the
+-- whole compiler behind them.
+local function writer(name: string): any
+    return require(name)
+end
+
+-- What the image writer and the cache writer emit for the sample, with the
+-- session's pools reseeded by `shift` first.
+local function written(shift: integer): (string, string)
+    intern.reseed(shift)
+    local corechunk = writer("nupp.compiler.vm.corechunk")
+    local image, problem = corechunk.compileProgram(
+        SAMPLE,
+        SAMPLE_PATH,
+        "@" .. SAMPLE_PATH,
+        "interntestsample",
+        false,
+        nil,
+        false
+    )
+    test.truthy(image ~= nil, "the sample compiles: " .. tostring(problem))
+    local parser = writer("nupp.compiler.syntax.parser")
+    local env = writer("nupp.compiler.project.env")
+    local header = env.projectHeader(env.new(nil, {}), SAMPLE_PATH, parser.parse(SAMPLE, SAMPLE_PATH))
+    local cache: string
+    do
+        local temporary = assert(os.mktemp("interntest-", ".store"))
+        local path = temporary:tostring()
+        local store = writer("nupp.compiler.project.store").open(path, "interntest")
+        store.put("sample", header)
+        store.save()
+        cache = assert(fs.readFile(path))
+    end
+
+    return image as string, cache
+end
+
+-- Every interned ID moves when the pools are reseeded, so a writer that let one
+-- through would write different bytes. This holds the image and the cache entry
+-- of a sample module to the same bytes under two seeds.
+export function noInternedIdReachesACacheOrAnImage(): nil
+    local image, cache = written(0)
+    local movedImage, movedCache = written(11)
+    intern.reseed(0)
+    test.eq(movedImage, image, "the image does not depend on interned IDs")
+    test.eq(movedCache, cache, "the cache entry does not depend on interned IDs")
+end

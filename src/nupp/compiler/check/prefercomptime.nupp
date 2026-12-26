@@ -10,40 +10,50 @@ functions containing real work reach evaluation.
 ]]
 module nupp.compiler.check.prefercomptime
 
-local cst = require("nupp.compiler.syntax.cst")
 local lints = require("nupp.compiler.lints")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
-local WORK = {
-    call = true,
-    forinStmt = true,
-    fornumStmt = true,
-    methodCall = true,
-    repeatStmt = true,
-    tableExpr = true,
-    whileStmt = true,
-}
+local type View = syntaxview.View
 
-local function worthwhile(node): boolean
+-- The forms that do work worth moving to checking.
+local WORK: {
+    {is: function(View, any): boolean}
+} = {F.Call, F.ForinStmt, F.FornumStmt, F.MethodCall, F.RepeatStmt, F.TableExpr, F.WhileStmt,}
+
+local function isWork(view: View, node: any): boolean
+    for _, form in ipairs(WORK) do
+        if form.is(view, node) then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function worthwhile(view: View, node): boolean
     local found = false
     local valid = true
 
     local function walk(value)
-        if not valid or not value or cst.isToken(value) then
+        if not valid or not value or syntaxview.isToken(value) then
             return
         end
-        if value.kind == "comptimeExpr" then
+        if F.ComptimeExpr.is(view, value) then
             valid = false
             return
         end
-        if WORK[value.kind] then
+        if isWork(view, value) then
             found = true
         end
-        if value.kind == "funcbody" or value.kind == "shortfn" or value.kind == "funcExpr" then
+        if F.Funcbody.is(view, value) or F.Shortfn.is(view, value) or F.FuncExpr.is(view, value) then
             return
         end
-        for _, child in ipairs(value) do
-            walk(child)
+        for _, child in ipairs(syntaxview.items(view, value)) do
+            if not syntaxview.isToken(child) then
+                walk(child)
+            end
         end
     end
 
@@ -53,11 +63,12 @@ local function worthwhile(node): boolean
 end
 
 local function evaluate(c: state.Checker, body: any): (string?, string?)
-    local source = "comptime do\n" .. cst.textOf(body.body) .. "\nend"
+    local block = F.Funcbody.body(c.view, body)
+    local source = "comptime do\n" .. syntaxview.textOf(c.view, block) .. "\nend"
     local comptime = require(
         "nupp.compiler.comptime"
     ) as {evaluateDirect: function(any, any, any, any, any): (string?, any, any, any)}
-    local quoted, _, failure, envelope = comptime.evaluateDirect(body, body.body, {}, {}, c.comptimeFunctions)
+    local quoted, _, failure, envelope = comptime.evaluateDirect(body, block, {}, {}, c.comptimeFunctions)
     if failure or envelope or not quoted or quoted:sub(1, 1) == "{" then
         return nil, source
     end
@@ -66,8 +77,8 @@ local function evaluate(c: state.Checker, body: any): (string?, string?)
 end
 
 local function fix(c: state.Checker, body: any): {any}?
-    local block = body.body
-    local first, last = cst.firstToken(block), cst.lastToken(block)
+    local block = F.Funcbody.body(c.view, body)
+    local first, last = syntaxview.firstToken(c.view, block), syntaxview.lastToken(c.view, block)
     local source = c.result and c.result.source
     if not first or not last or type(source) ~= "string" then
         return nil
@@ -100,9 +111,9 @@ export function check(c: state.Checker, declaration: any, body: any, receiver: b
         or c.suppressed(lint.code)
         or declaration.comptimeFunction
         or receiver
-        or body.generics
-        or #(body.params or {}) ~= 0
-        or not worthwhile(body.body)
+        or F.Funcbody.generics(c.view, body)
+        or #(F.Funcbody.params(c.view, body) or {}) ~= 0
+        or not worthwhile(c.view, F.Funcbody.body(c.view, body))
     then
         return
     end
@@ -114,7 +125,7 @@ export function check(c: state.Checker, declaration: any, body: any, receiver: b
 
     c.diag(
         lint.code,
-        declaration.name or body,
+        syntaxview.field(c.view, declaration, "name") or body,
         "this no-input function does closed deterministic work every time it is called",
         fix(c, body),
         {help = ("evaluate the body with `comptime do`; it reduces to `%s`"):format(quoted)}

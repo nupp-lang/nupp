@@ -1,0 +1,178 @@
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+
+local HERE: any = loader("helpers.paths").tests
+local sharedEnv = envMod.new(HERE)
+local moduleName = "nupp.test.suspensioninstallation"
+local M = {}
+
+local function diagnose(source: any)
+    local result = parser.parse(source, "suspension-installation.nupp")
+    assert(#result.errors == 0, result.errors[1] and result.errors[1].msg)
+    return check.check(result, "suspension-installation.nupp", sharedEnv, {moduleName = moduleName}), result
+end
+
+local function run(source: any)
+    local diagnostics, result = diagnose(source)
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(
+            diagnostic.severity == "warning" or diagnostic.severity == "note",
+            diagnostic.code .. " " .. diagnostic.msg
+        )
+    end
+
+    return program.run(result, moduleName, "suspension-installation.nupp")
+end
+
+local HANDLER = "local h = {park = function() end, canpark = function() return true end, shutdown = function() end}\n"
+
+function M.anOrdinaryScopeInstallsAndRestores(): nil
+    local before, inside, after = run(
+        table.concat(
+            {
+                "local s = require(\"nupp.suspension\")",
+                "local host = require(\"coroutine.host\")",
+                HANDLER,
+                "local before = s.handled()",
+                "local inside = false",
+                "do local installation = host.install(h) ;",
+                "    inside = s.handled()",
+                "end",
+                "return before, inside, s.handled()",
+            },
+            "\n"
+        )
+    )
+    assert(before == false and inside == true and after == false)
+end
+
+function M.ordinaryCallChecksTheHandler(): nil
+    local diagnostics = diagnose("do local installation = require(\"coroutine.host\").install(42) ;\nend")
+    local found = false
+    for _, diagnostic in ipairs(diagnostics) do
+        if diagnostic.code == "NUPP2006" and diagnostic.msg:find("Handler", 1, true) then
+            found = true
+        end
+    end
+    assert(found, "install must reject a non-handler")
+end
+
+function M.returnDischargesInstallation(): nil
+    local value, beforeRelease, released = run(
+        table.concat(
+            {
+                "local released = 0",
+                "local h = {park = function() end, canpark = function() return true end,",
+                "    shutdown = function() released = released + 1 end}",
+                "local function run(): (integer, number)",
+                "    do local installation = require(\"coroutine.host\").install(h) ;",
+                "        return 1, released",
+                "    end",
+                "end",
+                "local answer, before = run()",
+                "return answer, before, released",
+            },
+            "\n"
+        )
+    )
+    assert(value == 1 and beforeRelease == 0 and released == 1)
+end
+
+function M.gotoOutDischargesInstallation(): nil
+    local answer, released = run(
+        table.concat(
+            {
+                "local released = 0",
+                "local h = {park = function() end, canpark = function() return true end,",
+                "    shutdown = function() released = released + 1 end}",
+                "local answer = 0",
+                "do local installation = require(\"coroutine.host\").install(h) ;",
+                "    answer = 1",
+                "    goto done",
+                "end",
+                "answer = 2",
+                "::done::",
+                "return answer, released",
+            },
+            "\n"
+        )
+    )
+    assert(answer == 1 and released == 1)
+end
+
+function M.breakDischargesInstallation(): nil
+    local released = run(
+        table.concat(
+            {
+                "local released = 0",
+                "local h = {park = function() end, canpark = function() return true end,",
+                "    shutdown = function() released = released + 1 end}",
+                "while true do",
+                "    do local installation = require(\"coroutine.host\").install(h) ;",
+                "        break",
+                "    end",
+                "end",
+                "return released",
+            },
+            "\n"
+        )
+    )
+    assert(released == 1)
+end
+
+function M.errorDischargesInstallation(): nil
+    local ok, released = run(
+        table.concat(
+            {
+                "local released = 0",
+                "local h = {park = function() end, canpark = function() return true end,",
+                "    shutdown = function() released = released + 1 end}",
+                "local function run(): nil",
+                "    do local installation = require(\"coroutine.host\").install(h) ;",
+                "        error(\"stop\")",
+                "    end",
+                "end",
+                "local ok = pcall(run)",
+                "return ok, released",
+            },
+            "\n"
+        )
+    )
+    assert(ok == false and released == 1)
+end
+
+function M.installationCarriesTheSuspensionRuntimeEffect(): nil
+    local diagnostics, result = diagnose(
+        HANDLER .. "do local installation = require(\"coroutine.host\").install(h) ;\nend"
+    )
+    assert(#diagnostics == 0, diagnostics[1] and diagnostics[1].msg)
+    assert(result.effects["runtime.suspension"], "the installation lost its runtime effect")
+end
+
+function M.nestedInstallationsRestoreTheOuterHandler(): nil
+    local outer, inner, restored, cleared = run(
+        table.concat(
+            {
+                "local s = require(\"nupp.suspension\")",
+                "local host = require(\"coroutine.host\")",
+                HANDLER,
+                "local outer: boolean?, inner: boolean?, restored: boolean?",
+                "do local first = host.install(h) ;",
+                "    outer = s.handled()",
+                "    do local second = host.install(h) ;",
+                "        inner = s.handled()",
+                "    end",
+                "    restored = s.handled()",
+                "end",
+                "return outer, inner, restored, s.handled()",
+            },
+            "\n"
+        )
+    )
+    assert(outer == true and inner == true and restored == true and cleared == false)
+end
+
+return M

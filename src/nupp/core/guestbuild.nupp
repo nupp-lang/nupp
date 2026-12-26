@@ -33,6 +33,7 @@ local route = require("nupp.compiler.pe.route")
 local coverage = require("nupp.compiler.coverage")
 local piecestore = require("nupp.core.piecestore")
 local keptcatalog = require("nupp.core.keptcatalog")
+local checkinputs = require("nupp.compiler.project.checkinputs")
 local kernelcompiler = require("nupp.core.kernelcompiler")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local writer = require("nupp.core.guestartifact")
@@ -2378,6 +2379,34 @@ local function programCatalog(
         end
     end
 
+    -- By checking project, the digest of each module's interface it checked
+    -- (nupp.compiler.project.checkinputs), what a canonical suspended frame
+    -- names the module by. This build's own, so no later check is read stale.
+    local interfaceReaders: {[any]: function(string): string} = {}
+
+    -- Module `name`'s interface digest as `checking` checked it, or the empty
+    -- string where there is none to read.
+    local function interfaceDigest(checking: any, name: string): string
+        if checking == nil then
+            return ""
+        end
+        local digestOf = interfaceReaders[checking]
+        if digestOf == nil then
+            local made, _, reader = pcall(checkinputs.readers, checking)
+            if not made then
+                return ""
+            end
+            digestOf = reader as function(string): string
+            interfaceReaders[checking] = digestOf
+        end
+        local read, digest = pcall(digestOf, name)
+        if not read or type(digest) ~= "string" or (digest as string):sub(1, 12) == "unencodable:" then
+            return ""
+        end
+
+        return digest as string
+    end
+
     -- The module request `name` names, checked: its catalog input, and the
     -- requests for the modules it carries, in the order it names them.
     local function step(name: string, recorded: any?): (any, {string})
@@ -2452,6 +2481,11 @@ local function programCatalog(
             assert(diagnostic.severity ~= "error", path .. ":" .. tostring(diagnostic.line) .. ": " .. diagnostic.msg)
         end
         local module = catalogModule(declared, path, parsed, diagnostics)
+        if useRequests and type(recorded["interface"]) == "string" then
+            module["interface"] = recorded["interface"]
+        else
+            module["interface"] = interfaceDigest(checkingProject, declared)
+        end
         if useRequests then
             return module, recorded.reached
         end

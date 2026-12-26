@@ -1,0 +1,705 @@
+module nupp.runtime.typed.handlers.vector
+
+--[==[
+Vector moves, lanes, bitwise operations and shuffles over the 128-bit vector
+types (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes):
+`I8X16`, `I16X8`, `I32X4` and `I64X2` of signed integers, and `F32X4` and
+`F64X2` of floats. Their comparisons and masks are
+nupp.runtime.typed.handlers.vectorcompare's, their sums
+nupp.runtime.typed.handlers.vectorarith's, and their products and reductions
+nupp.runtime.typed.handlers.vectorproduct's. A vector register `x` is a slot
+of the frame's vector window, 16 bytes, with lane 0 at its lowest address
+(nupp.runtime.typed.handlers.lanes). A lane number in `d` is taken modulo the
+lane count, so no operand names memory outside its register.
+
+The vector opcodes are numbered in the primary space while typed
+instructions take today's 16 bytes, which have no extended form
+(nupp.compiler.vm.corebytecode); they move after `EXT` with the 32-bit word
+form. A handler reads its lanes one at a time, written out as straight-line
+code, which either backend may lower to the target's vector instructions.
+]==]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const frames = require("nupp.runtime.core.frames")
+local {fieldA, fieldB, fieldC, fieldD, fieldWInteger, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {VECTOR_BYTES, widenFloat32, narrowFloat64} = require("nupp.runtime.typed.handlers.lanes")
+
+--- A copy between two vector slots.
+export const MOVE = declare.family({
+    name = "MOV",
+    types = {"X"},
+    operands = {},
+    vectors = {a = "out t", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- Integer slot `b` in every lane of `a`: its low bits, at the lanes' width.
+export const SPLAT_INTEGER = declare.family({
+    name = "SPLAT",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2"},
+    operands = {b = "i"},
+    vectors = {a = "out t"},
+    allocates = false,
+    suspends = false
+})
+
+--- Float slot `b` in every lane of `a`, rounded to the lanes' width.
+export const SPLAT_FLOAT = declare.family({
+    name = "SPLAT",
+    types = {"F32X4", "F64X2"},
+    operands = {b = "f"},
+    vectors = {a = "out t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `b` with lane `d` replaced by integer slot `c`.
+export const INSERT_INTEGER = declare.family({
+    name = "INSERT",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2"},
+    operands = {c = "i", d = "n"},
+    vectors = {a = "out t", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `b` with lane `d` replaced by float slot `c`.
+export const INSERT_FLOAT = declare.family({
+    name = "INSERT",
+    types = {"F32X4", "F64X2"},
+    operands = {c = "f", d = "n"},
+    vectors = {a = "out t", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- Lane `d` of `b` into integer slot `a`.
+export const LANE_INTEGER = declare.family({
+    name = "LANE",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2"},
+    operands = {a = "out i", d = "n"},
+    vectors = {b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- Lane `d` of `b` into float slot `a`.
+export const LANE_FLOAT = declare.family({
+    name = "LANE",
+    types = {"F32X4", "F64X2"},
+    operands = {a = "out f", d = "n"},
+    vectors = {b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b & c` over all 128 bits.
+export const AND = declare.family({
+    name = "AND",
+    types = {"X"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b | c` over all 128 bits.
+export const OR = declare.family({
+    name = "OR",
+    types = {"X"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b ~ c` over all 128 bits.
+export const XOR = declare.family({
+    name = "XOR",
+    types = {"X"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b & ~c` over all 128 bits: with `OR` and `AND`, a select by mask.
+export const ANDN = declare.family({
+    name = "ANDN",
+    types = {"X"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- Each byte `n` of `a` is byte `w >> 4n & 15` of `b`.
+export const SHUFFLE = declare.family({
+    name = "SHUFFLE",
+    types = {"I8X16"},
+    operands = {w = "n"},
+    vectors = {a = "out t", b = "t"},
+    allocates = false,
+    suspends = false
+})
+
+export function movX(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local low = native.load64(source, 0)
+    local high = native.load64(source, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function splatI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local value = slots.readInteger(frame, ints, fieldB(pc))
+    native.store8(out, 0, native.word(value))
+    native.store8(out, 1, native.word(value))
+    native.store8(out, 2, native.word(value))
+    native.store8(out, 3, native.word(value))
+    native.store8(out, 4, native.word(value))
+    native.store8(out, 5, native.word(value))
+    native.store8(out, 6, native.word(value))
+    native.store8(out, 7, native.word(value))
+    native.store8(out, 8, native.word(value))
+    native.store8(out, 9, native.word(value))
+    native.store8(out, 10, native.word(value))
+    native.store8(out, 11, native.word(value))
+    native.store8(out, 12, native.word(value))
+    native.store8(out, 13, native.word(value))
+    native.store8(out, 14, native.word(value))
+    native.store8(out, 15, native.word(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function splatI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local value = slots.readInteger(frame, ints, fieldB(pc))
+    native.store16(out, 0, native.word(value))
+    native.store16(out, 2, native.word(value))
+    native.store16(out, 4, native.word(value))
+    native.store16(out, 6, native.word(value))
+    native.store16(out, 8, native.word(value))
+    native.store16(out, 10, native.word(value))
+    native.store16(out, 12, native.word(value))
+    native.store16(out, 14, native.word(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function splatI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local value = slots.readInteger(frame, ints, fieldB(pc))
+    value = native.index((native.word(value) + 0x80000000ULL) & 0xffffffffULL) - 0x80000000
+    native.store32(out, 0, value)
+    native.store32(out, 4, value)
+    native.store32(out, 8, value)
+    native.store32(out, 12, value)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function splatI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local value = slots.readInteger(frame, ints, fieldB(pc))
+    native.store64(out, 0, native.word(value))
+    native.store64(out, 8, native.word(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function splatF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local value = narrowFloat64(native.bits(slots.readFloat(frame, floats, fieldB(pc))))
+    native.store32(out, 0, value)
+    native.store32(out, 4, value)
+    native.store32(out, 8, value)
+    native.store32(out, 12, value)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function splatF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local value = slots.readFloat(frame, floats, fieldB(pc))
+    native.store64(out, 0, native.bits(value))
+    native.store64(out, 8, native.bits(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function insertI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 15) * 1
+    local value = slots.readInteger(frame, ints, fieldC(pc))
+    local low = native.load64(source, 0)
+    local high = native.load64(source, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+    native.store8(out, at, native.word(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function insertI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 7) * 2
+    local value = slots.readInteger(frame, ints, fieldC(pc))
+    local low = native.load64(source, 0)
+    local high = native.load64(source, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+    native.store16(out, at, native.word(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function insertI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 3) * 4
+    local value = slots.readInteger(frame, ints, fieldC(pc))
+    value = native.index((native.word(value) + 0x80000000ULL) & 0xffffffffULL) - 0x80000000
+    local low = native.load64(source, 0)
+    local high = native.load64(source, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+    native.store32(out, at, value)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function insertI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 1) * 8
+    local value = slots.readInteger(frame, ints, fieldC(pc))
+    local low = native.load64(source, 0)
+    local high = native.load64(source, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+    native.store64(out, at, native.word(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function insertF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 3) * 4
+    local value = slots.readFloat(frame, floats, fieldC(pc))
+    local low = native.load64(source, 0)
+    local high = native.load64(source, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+    native.store32(out, at, narrowFloat64(native.bits(value)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function insertF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 1) * 8
+    local value = slots.readFloat(frame, floats, fieldC(pc))
+    local low = native.load64(source, 0)
+    local high = native.load64(source, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+    native.store64(out, at, native.bits(value))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function laneI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 15) * 1
+    slots.writeInteger(frame, ints, fieldA(pc), (native.load8(source, at) ~ 0x80) - 0x80)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function laneI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 7) * 2
+    slots.writeInteger(frame, ints, fieldA(pc), (native.load16(source, at) ~ 0x8000) - 0x8000)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function laneI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 3) * 4
+    slots.writeInteger(frame, ints, fieldA(pc), native.load32(source, at))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function laneI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 1) * 8
+    slots.writeInteger(frame, ints, fieldA(pc), native.index(native.load64(source, at)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function laneF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 3) * 4
+    slots.writeFloat(
+        frame,
+        floats,
+        fieldA(pc),
+        native.fromBits(widenFloat32(native.word(native.load32(source, at)) & 0xffffffffULL))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function laneF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local at = (fieldD(pc) & 1) * 8
+    slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(native.load64(source, at)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function andX(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local low = native.load64(left, 0) & native.load64(right, 0)
+    local high = native.load64(left, 8) & native.load64(right, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function orX(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local low = native.load64(left, 0) | native.load64(right, 0)
+    local high = native.load64(left, 8) | native.load64(right, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function xorX(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local low = native.load64(left, 0) ~ native.load64(right, 0)
+    local high = native.load64(left, 8) ~ native.load64(right, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function andnX(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local low = native.load64(left, 0) & ~native.load64(right, 0)
+    local high = native.load64(left, 8) & ~native.load64(right, 8)
+    native.store64(out, 0, low)
+    native.store64(out, 8, high)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function shuffleI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local source = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local low = native.load64(source, 0)
+    local high = native.load64(source, 8)
+    local selector = native.word(fieldWInteger(pc))
+    do
+        local index = (selector >> native.word(0 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 0, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(1 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 1, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(2 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 2, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(3 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 3, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(4 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 4, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(5 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 5, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(6 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 6, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(7 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 7, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(8 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 8, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(9 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 9, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(10 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 10, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(11 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 11, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(12 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 12, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(13 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 13, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(14 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 14, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+    do
+        local index = (selector >> native.word(15 * 4)) & 15ULL
+        local word = native.chooseWord(index < 8ULL, low, high)
+        native.store8(out, 15, (word >> ((index & 7ULL) * 8ULL)) & 0xffULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

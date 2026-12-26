@@ -1,0 +1,652 @@
+-- The bundled standard surfaces: the random generator, pure libraries,
+-- bitsets, keysets, open files, buffers and UTF-8.
+local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
+local byteapi: any = loader("bytes")
+local testAssert = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local stdlibcheck = require("tests.helpers.stdlibcheck")
+local diagsOf = stdlibcheck.diagsOf
+local assertClean = stdlibcheck.assertClean
+local runClean = stdlibcheck.runClean
+
+local M = {}
+
+function M.randomGeneratorHasOnePublicName(): nil
+    testAssert.eq((diagsOf("math.Xoshiro128(42)")), "NUPP2004:1")
+    assertClean(
+        [[
+local new = math.Random
+local generator: math.Random = new(42)
+local checkpoint: string = generator:state()
+generator:setstate(checkpoint)
+generator:setstate({1, 2, 3, 4})
+]]
+    )
+end
+
+-- A consumer outside this checkout gets each standard surface, and the private
+-- helpers it reaches, from the sources the compiler bundles.
+function M.standardSurfacesAreBundledOutsideThisCheckout(): nil
+    local isolated = envMod.new(os.tmpname() .. "-nupp-bundled-surfaces")
+    local consumers: any = {
+        process = table.concat(
+            {
+                "local process = require(\"io\")",
+                "local child = assert(process.popen({\"true\"}))",
+                "assert(child:isrunning() or not child:isrunning())",
+            },
+            "\n"
+        ),
+        random = table.concat(
+            {"local random = math", "local generator = random.Random(12345)", "assert(generator:next() >= 0)",},
+            "\n"
+        ),
+        hash = table.concat(
+            {
+                "local digest = require(\"bytes\").digest",
+                "local mac = require(\"bytes\").mac",
+                "local rolling = digest(\"sha256\"):create()",
+                "rolling:write(\"message\")",
+                "assert(#rolling:digest() == 32)",
+                "assert(#mac(\"hmac-sha256\"):computehex(\"key\", \"message\") == 64)",
+            },
+            "\n"
+        ),
+        serde = [[
+local record Entry
+    text: string
+end
+local binding = serde.binding(Entry)
+local value = Entry(text = "value")
+local document = serde.document.from(binding, value)
+assert(serde.document.into(binding, document).text == "value")
+local native = serde.native.encode(binding, value)
+assert(serde.native.decode(binding, native).text == "value")
+local json = serde.json.codec()
+local buffer = bytes.Buffer.create("{\"text\":\"buffer\"}")
+assert(json:decodebuffer(binding, buffer).text == "buffer")
+]],
+    }
+    for surface, source in pairs(consumers) do
+        local filename = "outside-" .. surface .. ".nupp"
+        local result = parser.parse(source, filename)
+        testAssert.eq(#result.errors, 0, "the external " .. surface .. " consumer parses")
+        local diagnostics = check.check(result, filename, isolated)
+        testAssert.eq(
+            #diagnostics,
+            0,
+            "the shipped " .. surface .. " source supplies its typed surface: " .. (
+                diagnostics[1] and diagnostics[1].msg or ""
+            )
+        )
+    end
+    for _, name in ipairs(
+        {
+            "nupp.digest.internal.catalog",
+            "nupp.codec.json.internal.writerprotocol",
+            "nupp.serde.internal.aggregate",
+            "nupp.serde.internal.readplan",
+        } as any
+    ) do
+        local helper = isolated.bundled[name]
+        assert(helper and helper.exports, "the compiler registers " .. name)
+        assert(isolated.bundled[name] == helper, "the helper keeps its warm identity: " .. name)
+    end
+end
+
+function M.compilerProvidedPureLibraries(): nil
+    runClean(
+        [[
+      local io = require("io")
+      local bytes = require("bytes")
+      local buffer = bytes.Buffer.create("hello")
+      do
+          local writer = buffer:reset():writer()
+          assert(writer:write("world"))
+      end
+      assert(buffer:tostring() == "world")
+      do
+          local viewReader = io.Reader.of(buffer:span())
+          assert(not pcall(function() viewReader:read(0) end))
+          assert(viewReader:read(1) == "w")
+      end
+      do
+          local reader = buffer:reader()
+          assert(reader:read(3) == "wor")
+          assert(reader:read(8) == "ld")
+          assert(reader:read(1) == "")
+          assert(not pcall(function() reader:read(0) end))
+      end
+      local x, y = math.vec2.normalize(3, 4)
+      assert(math.abs(x - 0.6) < 0.000001 and math.abs(y - 0.8) < 0.000001)
+      local dx, dy = math.vec2.sub(5, 7, 2, 3)
+      assert(dx == 3 and dy == 4)
+      local qx, qy, qz, qw = math.quat.fromaxisangle(0, 0, 2, math.pi / 2)
+      assert(math.abs(qz - math.sqrt(0.5)) < 0.000001 and math.abs(qw - math.sqrt(0.5)) < 0.000001)
+      assert(qx == 0 and qy == 0)
+      assert(math.lerp(10, 20, 0) == 10)
+      assert(math.lerp(10, 20, 0.25) == 12.5)
+      assert(math.lerp(10, 20, 1) == 20)
+      assert(math.lerp(10, 20, 1.5) == 25)
+      local checksum = require("bytes").checksum
+      local digest = require("bytes").digest
+      local hash = require("bytes")
+      assert(hash.fnv1a64("hello") == "a430d84680aabd0b")
+      assert(checksum("crc32"):compute("123456789") == 3421780262ULL)
+      assert(digest("sha256"):computehex("abc") ==
+         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+      local uuid4 = os.uuid(4)
+      local uuid7 = os.uuid(7)
+      assert(uuid4:match("^[0-9a-f]+%-[0-9a-f]+%-4[0-9a-f]+%-[89ab][0-9a-f]+%-[0-9a-f]+$")
+         and #uuid4 == 36)
+      assert(uuid7:match("^[0-9a-f]+%-[0-9a-f]+%-7[0-9a-f]+%-[89ab][0-9a-f]+%-[0-9a-f]+$")
+         and #uuid7 == 36)
+   ]],
+        "pure-libraries.nupp"
+    )
+end
+
+function M.bitsetsReachTheCheckedModule(): nil
+    local data = loader("nupp.util.internal.bitset")
+
+    local function bitset(bits: any)
+        return data.Bitset.__nuppCtor1(bits)
+    end
+
+    local set = bitset(64)
+    assert(set:count() == 0)
+    set:set(5)
+    set:setrange(40, 70)
+    assert(set:count() == 32)
+    assert(set:get(5) and set:get(70) and not set:get(71))
+
+    local other = bitset(64)
+    other:setrange(0, 50)
+    set:andwith(other)
+    assert(set:count() == 12)
+    assert(set:nextsetbit(0) == 5)
+
+    local array = loader("nupp.runtime.standardtable").Array
+    local target = array.scalar(array.int32, 4)
+    local written, resume = set:positionsinto(target.pointer, 4, 0)
+    assert(written == 4, "positionsinto filled the destination")
+    assert(target:read():get(1) == 5, "first position")
+    assert(resume == 43, "and reported where to carry on")
+
+    assert(data.WORD_BITS == nil, "word width is private implementation storage")
+    assert(set:wordat(0) == 32)
+    assert(not legacy.rawequal(bitset(8), bitset(8)))
+end
+
+function M.bitsetOperatorsAgreeWithCountedSets(): nil
+    runClean(
+        [[
+        local bytes = require("bytes")
+        local left, right = bytes.Bitset(), bytes.Bitset()
+        for _, key in ipairs({0, 31, 32, 1023}) do
+            left:set(key)
+        end
+        for _, key in ipairs({31, 32, 95}) do
+            right:set(key)
+        end
+        right:set(2048)
+        right:clear(2048)
+
+        local a: table.Set<integer> = table.createset(0, 31, 32, 1023)
+        local b: table.Set<integer> = table.createset(31, 32, 95)
+        local union: bytes.Bitset = left | right
+        local intersection: bytes.Bitset = left & right
+        local difference: bytes.Bitset = left - right
+        local symmetric: bytes.Bitset = left ~ right
+        assert(union == (a | b) and intersection == (a & b))
+        assert(difference == (a - b) and symmetric == (a ~ b))
+        assert((left == right) == (a == b) and (left <= right) == (a <= b))
+        assert((intersection < left) == ((a & b) < a) and left <= union and union >= right)
+        assert(left == a and right == b and left == (left | left))
+        assert(#(left - left) == 0 and #(left ~ left) == 0)
+        assert(bytes.Bitset(1) == bytes.Bitset(8))
+
+        local generic: Set<integer> = left
+        local mixed: table.Set<integer> = left | b
+        assert(mixed == union and mixed[95])
+        assert(table.contains(generic, 1023) and not table.contains(generic, -1) and #generic == 4)
+        local keys: {integer} = {}
+        for key, member in pairs(generic) do
+            assert(member == true)
+            keys[#keys + 1] = key
+        end
+        assert(#keys == 4 and keys[1] == 0 and keys[2] == 31 and keys[3] == 32 and keys[4] == 1023)
+        assert(tostring(generic) == "Set{0, 31, 32, 1023}")
+    ]],
+        "bitset-contract.nupp"
+    )
+end
+
+function M.keysetViewsFollowRawTableKeys(): nil
+    runClean(
+        [[
+        local source: {[string]: boolean?} = {old = false, keep = true}
+        local view: Set<string> = table.keyset(source)
+        assert(#view == 2 and table.contains(view, "old"))
+        source.old = nil
+        source.new = false
+        assert(not table.contains(view, "old") and table.contains(view, "new"))
+        assert(view == table.createset("keep", "new"))
+
+        local prototype: any = getmetatable(view)
+        local _, state = prototype.__pairs(view)
+        assert(rawequal(state, view))
+
+        local actual: {[string]: true} = {}
+        for key, present in pairs(view) do
+            actual[key] = present
+        end
+        assert(actual.keep and actual.new and actual.old == nil)
+
+        local function viewOnly(): Set<boolean>
+            local keys: {[boolean]: string} = {[false] = "present"}
+            local make = table.keyset
+            return make(keys)
+        end
+        local retained = viewOnly()
+        collectgarbage("collect")
+        assert(#retained == 1 and table.contains(retained, false) and not table.contains(retained, true))
+    ]],
+        "table-keyset.nupp"
+    )
+end
+
+function M.openFilesAreOwnersOverTheSharedReaderContract(): nil
+    assertClean(
+        table.concat(
+            {
+                "local function drain(exclusive source: io.Reader, exclusive sink: io.Writer): (integer?, string?)",
+                "    return source:transferto(sink)",
+                "end",
+                "do",
+                "    local file, reason = io.open(\"input.txt\")",
+                "    if file == nil then error(reason) end",
+                "    local bytes: string? = file:read(16)",
+                "    local wrote: io.File? = file:write(\"x\")",
+                "    local copy = assert(io.open(\"copy.txt\", \"w\"))",
+                "    local reader = file:reader()",
+                "    local writer = copy:writer()",
+                "    local copied: integer? = drain(reader, writer)",
+                "end",
+            },
+            "\n"
+        )
+    )
+
+    assertClean(
+        table.concat(
+            {
+                "local buffer = bytes.Buffer.create()",
+                "local reader = io.Reader.of(\"abc\")",
+                "local moved: integer? = reader:readinto(buffer)",
+                "local kind, size = os.stat(\"x\")",
+                "local bytes: integer? = kind and size",
+            },
+            "\n"
+        )
+    )
+
+    testAssert.eq((diagsOf("os.read(\"x\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.write(\"x\", \"bytes\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.append(\"x\", \"bytes\")")), "NUPP2004:1")
+    assertClean("local paths: {io.Path} = assert(os.glob(\"src/**/*.nupp\"))")
+    testAssert.eq((diagsOf("os.glob(io.Path.of(\"src\"))")), "NUPP2006:1", "a glob takes a pattern, not a path")
+    assertClean("local kind: os.FileKind? = os.stat(\"x\", nofollow = true)")
+    assertClean("local kind: os.FileKind? = os.stat(\"x\", false)")
+    testAssert.eq((diagsOf("os.lstat(\"x\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.stat(42)")), "NUPP2006:1")
+    testAssert.eq((diagsOf("io.open(\"x\")")), "NUPP2605:1")
+    testAssert.eq((diagsOf("os.open(\"x\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.lines(\"x\")")), "NUPP2004:1")
+    testAssert.eq((diagsOf("os.mktemp()")), "NUPP2605:1")
+end
+
+function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
+    testAssert.eq((diagsOf("io.open(\"input.txt\")")), "NUPP2605:1")
+    testAssert.eq((diagsOf("io.popen(\"true\")")), "NUPP2605:1")
+    testAssert.eq((diagsOf("io.tmpfile()")), "NUPP2605:1")
+    assertClean(
+        table.concat(
+            {
+                "do",
+                "    local file = assert(io.open(\"input.txt\"))",
+                "    local text: string? = file:read(\"*a\")",
+                "end",
+            },
+            "\n"
+        )
+    )
+
+    assertClean(
+        table.concat(
+            {
+                "const http = require(\"io.http\")",
+                "const io = require(\"io\")",
+                "const uri = require(\"io\")",
+                "const process = require(\"io\")",
+                "do local client = http.Client.create() end",
+                "do",
+                "    local request = http.Request(",
+                "        url = assert(uri.URI.of(\"https://example.com\")),",
+                "        body = http.reader(io.Reader.of(\"body\"), 4, nil)",
+                "    )",
+                "end",
+                "do local child = assert(process.popen({\"true\"})) end",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq((diagsOf(table.concat({"const http = require(\"io.http\")", "http.client()",}, "\n"))), "NUPP2004:2")
+    testAssert.eq(
+        (diagsOf(table.concat({"const process = require(\"io\")", "process.new({args = {\"true\"}})",}, "\n"))),
+        "NUPP2004:2"
+    )
+
+    assertClean(
+        table.concat(
+            {
+                "const path = require(\"io\")",
+                "local source: path.Path = path.Path.of(\"src\", \"main.nupp\")",
+                "print(source)",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(
+        (diagsOf(table.concat({"const path = require(\"io\")", "local value = path.Path()",}, "\n"))),
+        "NUPP2209:2"
+    )
+
+    local path = loader("io.internal.path")
+    local first = path.Path.of("cache", "first")
+    assert(legacy.rawequal(first, path.Path.of("cache", "first")), "path.Path.of interns equal path text")
+    assert(path.Path.__nuppCtor1 == nil, "Path exposes no generated constructor")
+    for index = 1, 1024 do
+        path.Path.of("cache", tostring(index))
+    end
+    assert(
+        not legacy.rawequal(first, path.Path.of("cache", "first")),
+        "path.Path.of evicts the least recently used path after 1024 entries"
+    )
+
+    assertClean(
+        table.concat(
+            {
+                "const uri = require(\"io\")",
+                "local endpoint: uri.URI = assert(uri.URI.of(\"https://example.com/api\"))",
+                "print(endpoint)",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(
+        (diagsOf(table.concat({"const uri = require(\"io\")", "local value = uri.URI()",}, "\n"))),
+        "NUPP2209:2"
+    )
+
+    local uri = loader("io.internal.uri")
+    local firstURI = assert(uri.URI.of("https://example.com/cache/first"))
+    assert(
+        legacy.rawequal(firstURI, assert(uri.URI.of("https://example.com/cache/first"))),
+        "uri.URI.of interns equal normalized URI text"
+    )
+    assert(uri.URI.__nuppCtor1 == nil, "URI exposes no generated constructor")
+    local base = assert(uri.URI.of("https://example.com/base"))
+    assert(
+        legacy.rawequal(base:withpath("/derived"), assert(uri.URI.of("https://example.com/derived"))),
+        "URI-producing operations share the uri.URI.of cache"
+    )
+    for index = 1, 1024 do
+        assert(uri.URI.of("https://example.com/cache/" .. tostring(index)))
+    end
+    assert(
+        not legacy.rawequal(firstURI, assert(uri.URI.of("https://example.com/cache/first"))),
+        "uri.URI.of evicts the least recently used URI after 1024 entries"
+    )
+    local validatedSentinel = assert(uri.URI.of("https://example.com/cache/validated-sentinel"))
+    for index = 1, 1024 do
+        assert(uri.validateuri("https://example.com/validated/" .. tostring(index)))
+    end
+    assert(
+        legacy.rawequal(validatedSentinel, assert(uri.URI.of("https://example.com/cache/validated-sentinel"))),
+        "uri.validateuri does not retain parsed URIs or disturb the cache"
+    )
+end
+
+-- base-passes: moved from `stdlibtest.lua`, with this suite's helpers.
+function M.bufferAppendsInAmortizedConstantTime(): nil
+    local buffer = byteapi.Buffer.create()
+    local writer = buffer:writer()
+    local piece = string.rep("x", 64)
+    for _ = 1, 100000 do
+        assert(writer:write(piece))
+    end
+    assert(buffer:len() == 6400000, "every write landed")
+    assert(buffer:capacity() >= buffer:len(), "capacity covers the length")
+    assert(buffer:readstring(6399936, 64) == piece, "the last write is intact")
+    buffer:reset()
+    assert(buffer:len() == 0 and buffer:capacity() >= 6400000, "clearing keeps the reserved bytes")
+    buffer:resize(10)
+    buffer:writestring(6, "tail")
+    assert(
+        buffer:tostring() == string.char(0):rep(6) .. "tail",
+        "a gap past the length reads as zeros, not as stale bytes"
+    )
+end
+
+function M.theUtf8ModuleNeedsNoNativeModule(): nil
+    local loadedRock = package.loaded["lua-utf8"]
+    local loadedModule = package.loaded["utf8"]
+    package.loaded["lua-utf8"] = nil
+    package.loaded["utf8"] = nil
+    local ok, problem = pcall(function()
+        local utf8 = loader("utf8")
+        assert(package.loaded["lua-utf8"] == nil, "requiring the module opened no rock")
+        assert(utf8.truncate("A\226\130\172", 3) == "A", "never cuts through a codepoint")
+    end)
+    -- Put back what was there, not whichever instance the proof happened to
+    -- make. Preferring the new one hands the rest of the process a second copy
+    -- of a module its callers already captured a first copy of, and nothing
+    -- between queue pieces can undo that: `package.loaded` is restored by key,
+    -- and the key would be pointing at the replacement.
+    package.loaded["lua-utf8"] = loadedRock
+    package.loaded["utf8"] = loadedModule
+    assert(ok, problem)
+end
+
+function M.utf8EncodingCoversEveryBoundary(): nil
+    local utf8 = loader("utf8")
+    local boundaries: any = {
+        {0, "\0"},
+        {1, "\1"},
+        {0x7F, "\127"},
+        {0x80, "\194\128"},
+        {0x7FF, "\223\191"},
+        {0x800, "\224\160\128"},
+        {0xD7FF, "\237\159\191"},
+        {0xD800, "\237\160\128"}, -- a surrogate half encodes; `isValid` refuses it
+        {0xDFFF, "\237\191\191"},
+        {0xE000, "\238\128\128"},
+        {0xFFFF, "\239\191\191"},
+        {0x10000, "\240\144\128\128"},
+        {0x10FFFF, "\244\143\191\191"},
+        {0x24, "$"},
+        {0xA2, "\194\162"},
+        {0x20AC, "\226\130\172"},
+        {0x1F600, "\240\159\152\128"},
+    }
+    for _, case in ipairs(boundaries) do
+        testAssert.eq(utf8.encode(case[1]), case[2], ("the encoding of U+%04X"):format(case[1]))
+        if case[1] < 0xD800 or case[1] > 0xDFFF then
+            local codepoint, nextAt = utf8.decodeat(case[2], 1)
+            testAssert.eq(codepoint, case[1], ("decoding U+%04X"):format(case[1]))
+            testAssert.eq(nextAt, #case[2] + 1, ("the width of U+%04X"):format(case[1]))
+        end
+    end
+    testAssert.eq(utf8.isvalid(utf8.encode(0xD800)), false, "an encoded surrogate half is not valid UTF-8")
+    testAssert.eq(utf8.decodeat(utf8.encode(0x1F600), 1), 0x1F600, "a four-byte scalar decodes back")
+    for _, outside in ipairs({-1, 0x110000, 0.5}) do
+        assert(not pcall(utf8.encode, outside), tostring(outside) .. " is not a codepoint")
+    end
+end
+
+function M.utf8WalkingPreservesEveryByteBoundary(): nil
+    local utf8 = loader("utf8")
+    local values: any = {
+        "",
+        "A\xc2\xa2\xe2\x82\xac\xf0\x9f\x98\x80Z",
+        "\x80",
+        "\xc3(",
+        "\xe2\x82",
+        "\xed\xa0\x80",
+        "\xf4\x90\x80\x80",
+        "A\xc2\x80\x80Z",
+    }
+    for _, value in ipairs(values) do
+        local forward: any = {}
+        local at = 1
+        while true do
+            local codepoint, nextAt = utf8.decodeat(value, at)
+            if codepoint == nil then
+                testAssert.eq(nextAt, #value + 1, "forward end offset")
+                break
+            end
+            assert(nextAt > at, "forward decoding always makes progress")
+            forward[#forward + 1] = {codepoint, at, nextAt}
+            at = nextAt
+        end
+        testAssert.eq(utf8.len(value), #forward, "length matches a forward walk")
+
+        at = #value + 1
+        for index = #forward, 1, -1 do
+            local codepoint, startAt = utf8.decodebefore(value, at)
+            testAssert.eq(codepoint, forward[index][1], "reverse codepoint")
+            testAssert.eq(startAt, forward[index][2], "reverse start offset")
+            at = startAt
+        end
+        local codepoint, startAt = utf8.decodebefore(value, at)
+        testAssert.eq(codepoint, nil, "reverse start sentinel")
+        testAssert.eq(startAt, 1, "reverse start offset")
+    end
+
+    for _, badOffset in ipairs({0, 2, 1.5}) do
+        assert(not pcall(utf8.decodeat, "", badOffset), "decodeAt rejects an invalid empty-string offset")
+        assert(not pcall(utf8.decodebefore, "", badOffset), "decodeBefore rejects an invalid empty-string offset")
+    end
+end
+
+function M.utf8ByteSpansAndBudgetsMatchStrings(): nil
+    local utf8 = loader("utf8")
+    local buffer = loader("bytes").Buffer.create("A\xe2\x82\xacZ")
+    local view = buffer:span()
+    testAssert.eq(utf8.len(view), 3, "byte-view length")
+    testAssert.eq(utf8.isvalid(view), true, "byte-view validation")
+    testAssert.eq(utf8.validprefixlen(view, 4), 4, "byte-view prefix")
+    view = nil
+    buffer:close()
+
+    testAssert.eq(utf8.validprefixlen("A", -1), 0, "a negative budget is empty")
+    testAssert.eq(utf8.validprefixlen("A", 0), 0, "a zero budget is empty")
+    testAssert.eq(utf8.validprefixlen("A", 2), 1, "a large budget stops at the end")
+    assert(not pcall(utf8.validprefixlen, "AB", 1.5), "a prefix budget must be an integer")
+    assert(not pcall(utf8.validprefixlen, "AB", math.huge), "an infinite prefix budget is not an integer")
+    assert(not pcall(utf8.truncate, "AB", 1.5), "a truncate budget must be an integer")
+end
+
+local UTF8_SHAPES: any = {
+    {"A", true},
+    {"caf\xc3\xa9", true, "a two-byte scalar"},
+    {"\xe2\x82\xac", true, "a three-byte scalar"},
+    {"\xf0\x9f\x8d\xb0", true, "a four-byte scalar"},
+    {"\xed\x9f\xbf", true, "the scalar just below the surrogates"},
+    {"\xee\x80\x80", true, "the scalar just above the surrogates"},
+    {"\xf4\x8f\xbf\xbf", true, "the highest scalar"},
+    {"abcd\xe2\x82\xacB", true, "an ASCII block before a scalar"},
+    {"say \"\xe2\x82\xac\"\n", true, "escapes beside a scalar", "\"say \\\"\xe2\x82\xac\\\"\\n\""},
+    {"\x80", false, "a continuation byte alone"},
+    {"\xbf", false, "the last continuation byte alone"},
+    {"\xc0\xaf", false, "an overlong two-byte solidus"},
+    {"\xc1\xbf", false, "the last overlong two-byte form"},
+    {"\xc3", false, "a two-byte sequence the string ends inside"},
+    {"\xc3(", false, "a two-byte sequence whose second byte is not a continuation"},
+    {"\xe0\x80\xaf", false, "an overlong three-byte solidus"},
+    {"\xed\xa0\x80", false, "a high surrogate half"},
+    {"\xed\xbf\xbf", false, "a low surrogate half"},
+    {"\xe2\x82", false, "a three-byte sequence the string ends inside"},
+    {"\xe2\x28\xac", false, "a three-byte sequence whose second byte is not a continuation"},
+    {"\xf0\x80\x80\xaf", false, "an overlong four-byte solidus"},
+    {"\xf4\x90\x80\x80", false, "the first scalar past the maximum"},
+    {"\xf5\x80\x80\x80", false, "a lead byte no scalar starts with"},
+    {"\xf0\x9f\x8d", false, "a four-byte sequence the string ends inside"},
+    {"\xff", false, "a byte UTF-8 never uses"},
+    {"abcd\xe2\x82\xacB\xff", false, "a malformed byte after an ASCII block and a scalar"},
+}
+
+function M.jsonEncodingRefusesEveryMalformedUtf8Shape(): nil
+    local json = loader("nupp.codec.json.aot")
+    for _, case in ipairs(UTF8_SHAPES) do
+        local value, valid = case[1], case[2]
+        local what = case[3] or ("%q"):format(value)
+        local ok, result = pcall(json.encode, value)
+        testAssert.eq(ok, valid, "encoding " .. what)
+        if valid then
+            testAssert.eq(result, case[4] or ("\"" .. value .. "\""), "the encoding of " .. what)
+        else
+            assert(tostring(result):find("invalid UTF-8", 1, true), "a refusal says what was wrong with " .. what)
+        end
+        -- The same bytes as an object key take the same route as a value.
+        testAssert.eq(pcall(json.encode, {[value] = 1}), valid, "encoding " .. what .. " as a key")
+    end
+end
+
+function M.utf8ValidationCoversEveryShape(): nil
+    local utf8 = loader("utf8")
+    for _, case in ipairs(UTF8_SHAPES) do
+        local value, valid = case[1], case[2]
+        local what = case[3] or ("%q"):format(value)
+        testAssert.eq(utf8.isvalid(value), valid, "validating " .. what)
+        -- The longest valid prefix within every budget the value admits.
+        for budget = 0, #value do
+            local length = utf8.validprefixlen(value, budget)
+            assert(length <= budget, "a prefix of " .. what .. " overran its budget")
+            assert(utf8.isvalid(value:sub(1, length)), ("prefix %d of %s is not valid"):format(length, what))
+            if length < budget then
+                assert(
+                    not utf8.isvalid(value:sub(1, length + 1)),
+                    ("prefix %d of %s was not maximal"):format(length, what)
+                )
+            end
+        end
+        if valid then
+            testAssert.eq(utf8.truncate(value, #value), value, "a whole valid value truncates to itself")
+        end
+    end
+end
+
+function M.portableJsonAndUriRejectTheSameMalformedUtf8(): nil
+    local json = loader("nupp.runtime.provider.lunajson")
+    local uri = loader("nupp.io.uri.whatwg")
+    for _, case in ipairs(UTF8_SHAPES) do
+        local value, valid = case[1], case[2]
+        local what = case[3] or ("%q"):format(value)
+        testAssert.eq(pcall(json.encode, value), valid, "portable JSON value: " .. what)
+        testAssert.eq(pcall(json.encode, {[value] = 1}), valid, "portable JSON key: " .. what)
+        local encoded = case[4] or ("\"" .. value .. "\"")
+        testAssert.eq(pcall(json.decode, encoded), valid, "portable JSON input: " .. what)
+        local parsed, problem = uri.parse("https://example.com/" .. value)
+        testAssert.eq(parsed ~= nil, valid, "portable URI: " .. what)
+        if not valid then
+            testAssert.eq(problem, "URI is not valid UTF-8", what)
+        end
+    end
+end
+
+return M

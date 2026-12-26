@@ -4,7 +4,7 @@ local M = {}
 function M.checkedCatalogKeepsItsFiniteOwnerLimit()
     local directory = os.tmpname()
     os.remove(directory)
-    assert(os.execute("mkdir -p '" .. directory .. "/nupp/core'") == 0)
+    assert(require("nupp.compiler.fs").mkdir(directory .. "/nupp/core"))
     local name = "nupp.core.catalogbudgetfixture"
     local path = directory .. "/nupp/core/catalogbudgetfixture.nupp"
     local file = assert(io.open(path, "wb"))
@@ -28,7 +28,7 @@ function M.checkedCatalogKeepsItsFiniteOwnerLimit()
         local accepted, refusal = pcall(service.buildUnits, fixtures, roots)
         assert(not accepted and tostring(refusal):find("service owner limit", 1, true), tostring(refusal))
     end)
-    os.execute("rm -rf '" .. directory .. "'")
+    require("helpers.scratchdir").remove(directory)
     if not okay then
         error(problem, 0)
     end

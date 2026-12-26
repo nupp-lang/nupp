@@ -1,0 +1,886 @@
+module nupp.runtime.typed.handlers.vectorcompare
+
+--[==[
+Vector comparisons and masks over the vector types
+nupp.runtime.typed.handlers.vector describes. A comparison answers a mask,
+each lane all ones where it holds and zero where it does not, which `AND`,
+`OR`, `XOR` and `ANDN` combine and select by: `OR(AND(m, yes), ANDN(no, m))`.
+`MASK` sets a vector's first lanes, the ones a loop's tail still covers, so a
+tail runs on a whole vector with the lanes past its end masked off.
+]==]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const frames = require("nupp.runtime.core.frames")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {VECTOR_BYTES, widenFloat32} = require("nupp.runtime.typed.handlers.lanes")
+
+--- The mask of the lanes where `b == c`.
+export const EQ = declare.family({
+    name = "EQ",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- The mask of the lanes where `b < c`.
+export const LT = declare.family({
+    name = "LT",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- The mask of the first `b` lanes, none when `b` is not positive and
+--- every one when it is the lane count or more: a loop tail's lanes.
+export const MASK = declare.family({
+    name = "MASK",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
+    operands = {b = "i"},
+    vectors = {a = "out t"},
+    allocates = false,
+    suspends = false
+})
+
+export function eqI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if (native.load8(left, 0) ~ 0x80) - 0x80 == (native.load8(right, 0) ~ 0x80) - 0x80 then
+        native.store8(out, 0, 0xffULL)
+    else
+        native.store8(out, 0, 0ULL)
+    end
+    if (native.load8(left, 1) ~ 0x80) - 0x80 == (native.load8(right, 1) ~ 0x80) - 0x80 then
+        native.store8(out, 1, 0xffULL)
+    else
+        native.store8(out, 1, 0ULL)
+    end
+    if (native.load8(left, 2) ~ 0x80) - 0x80 == (native.load8(right, 2) ~ 0x80) - 0x80 then
+        native.store8(out, 2, 0xffULL)
+    else
+        native.store8(out, 2, 0ULL)
+    end
+    if (native.load8(left, 3) ~ 0x80) - 0x80 == (native.load8(right, 3) ~ 0x80) - 0x80 then
+        native.store8(out, 3, 0xffULL)
+    else
+        native.store8(out, 3, 0ULL)
+    end
+    if (native.load8(left, 4) ~ 0x80) - 0x80 == (native.load8(right, 4) ~ 0x80) - 0x80 then
+        native.store8(out, 4, 0xffULL)
+    else
+        native.store8(out, 4, 0ULL)
+    end
+    if (native.load8(left, 5) ~ 0x80) - 0x80 == (native.load8(right, 5) ~ 0x80) - 0x80 then
+        native.store8(out, 5, 0xffULL)
+    else
+        native.store8(out, 5, 0ULL)
+    end
+    if (native.load8(left, 6) ~ 0x80) - 0x80 == (native.load8(right, 6) ~ 0x80) - 0x80 then
+        native.store8(out, 6, 0xffULL)
+    else
+        native.store8(out, 6, 0ULL)
+    end
+    if (native.load8(left, 7) ~ 0x80) - 0x80 == (native.load8(right, 7) ~ 0x80) - 0x80 then
+        native.store8(out, 7, 0xffULL)
+    else
+        native.store8(out, 7, 0ULL)
+    end
+    if (native.load8(left, 8) ~ 0x80) - 0x80 == (native.load8(right, 8) ~ 0x80) - 0x80 then
+        native.store8(out, 8, 0xffULL)
+    else
+        native.store8(out, 8, 0ULL)
+    end
+    if (native.load8(left, 9) ~ 0x80) - 0x80 == (native.load8(right, 9) ~ 0x80) - 0x80 then
+        native.store8(out, 9, 0xffULL)
+    else
+        native.store8(out, 9, 0ULL)
+    end
+    if (native.load8(left, 10) ~ 0x80) - 0x80 == (native.load8(right, 10) ~ 0x80) - 0x80 then
+        native.store8(out, 10, 0xffULL)
+    else
+        native.store8(out, 10, 0ULL)
+    end
+    if (native.load8(left, 11) ~ 0x80) - 0x80 == (native.load8(right, 11) ~ 0x80) - 0x80 then
+        native.store8(out, 11, 0xffULL)
+    else
+        native.store8(out, 11, 0ULL)
+    end
+    if (native.load8(left, 12) ~ 0x80) - 0x80 == (native.load8(right, 12) ~ 0x80) - 0x80 then
+        native.store8(out, 12, 0xffULL)
+    else
+        native.store8(out, 12, 0ULL)
+    end
+    if (native.load8(left, 13) ~ 0x80) - 0x80 == (native.load8(right, 13) ~ 0x80) - 0x80 then
+        native.store8(out, 13, 0xffULL)
+    else
+        native.store8(out, 13, 0ULL)
+    end
+    if (native.load8(left, 14) ~ 0x80) - 0x80 == (native.load8(right, 14) ~ 0x80) - 0x80 then
+        native.store8(out, 14, 0xffULL)
+    else
+        native.store8(out, 14, 0ULL)
+    end
+    if (native.load8(left, 15) ~ 0x80) - 0x80 == (native.load8(right, 15) ~ 0x80) - 0x80 then
+        native.store8(out, 15, 0xffULL)
+    else
+        native.store8(out, 15, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function eqI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if (native.load16(left, 0) ~ 0x8000) - 0x8000 == (native.load16(right, 0) ~ 0x8000) - 0x8000 then
+        native.store16(out, 0, 0xffffULL)
+    else
+        native.store16(out, 0, 0ULL)
+    end
+    if (native.load16(left, 2) ~ 0x8000) - 0x8000 == (native.load16(right, 2) ~ 0x8000) - 0x8000 then
+        native.store16(out, 2, 0xffffULL)
+    else
+        native.store16(out, 2, 0ULL)
+    end
+    if (native.load16(left, 4) ~ 0x8000) - 0x8000 == (native.load16(right, 4) ~ 0x8000) - 0x8000 then
+        native.store16(out, 4, 0xffffULL)
+    else
+        native.store16(out, 4, 0ULL)
+    end
+    if (native.load16(left, 6) ~ 0x8000) - 0x8000 == (native.load16(right, 6) ~ 0x8000) - 0x8000 then
+        native.store16(out, 6, 0xffffULL)
+    else
+        native.store16(out, 6, 0ULL)
+    end
+    if (native.load16(left, 8) ~ 0x8000) - 0x8000 == (native.load16(right, 8) ~ 0x8000) - 0x8000 then
+        native.store16(out, 8, 0xffffULL)
+    else
+        native.store16(out, 8, 0ULL)
+    end
+    if (native.load16(left, 10) ~ 0x8000) - 0x8000 == (native.load16(right, 10) ~ 0x8000) - 0x8000 then
+        native.store16(out, 10, 0xffffULL)
+    else
+        native.store16(out, 10, 0ULL)
+    end
+    if (native.load16(left, 12) ~ 0x8000) - 0x8000 == (native.load16(right, 12) ~ 0x8000) - 0x8000 then
+        native.store16(out, 12, 0xffffULL)
+    else
+        native.store16(out, 12, 0ULL)
+    end
+    if (native.load16(left, 14) ~ 0x8000) - 0x8000 == (native.load16(right, 14) ~ 0x8000) - 0x8000 then
+        native.store16(out, 14, 0xffffULL)
+    else
+        native.store16(out, 14, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function eqI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if native.load32(left, 0) == native.load32(right, 0) then
+        native.store32(out, 0, -1)
+    else
+        native.store32(out, 0, 0)
+    end
+    if native.load32(left, 4) == native.load32(right, 4) then
+        native.store32(out, 4, -1)
+    else
+        native.store32(out, 4, 0)
+    end
+    if native.load32(left, 8) == native.load32(right, 8) then
+        native.store32(out, 8, -1)
+    else
+        native.store32(out, 8, 0)
+    end
+    if native.load32(left, 12) == native.load32(right, 12) then
+        native.store32(out, 12, -1)
+    else
+        native.store32(out, 12, 0)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function eqI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if native.index(native.load64(left, 0)) == native.index(native.load64(right, 0)) then
+        native.store64(out, 0, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 0, 0ULL)
+    end
+    if native.index(native.load64(left, 8)) == native.index(native.load64(right, 8)) then
+        native.store64(out, 8, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 8, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function eqF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+    ) == native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL)) then
+        native.store32(out, 0, -1)
+    else
+        native.store32(out, 0, 0)
+    end
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+    ) == native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL)) then
+        native.store32(out, 4, -1)
+    else
+        native.store32(out, 4, 0)
+    end
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+    ) == native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL)) then
+        native.store32(out, 8, -1)
+    else
+        native.store32(out, 8, 0)
+    end
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+    ) == native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL)) then
+        native.store32(out, 12, -1)
+    else
+        native.store32(out, 12, 0)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function eqF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if native.fromBits(native.load64(left, 0)) == native.fromBits(native.load64(right, 0)) then
+        native.store64(out, 0, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 0, 0ULL)
+    end
+    if native.fromBits(native.load64(left, 8)) == native.fromBits(native.load64(right, 8)) then
+        native.store64(out, 8, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 8, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if (native.load8(left, 0) ~ 0x80) - 0x80 < (native.load8(right, 0) ~ 0x80) - 0x80 then
+        native.store8(out, 0, 0xffULL)
+    else
+        native.store8(out, 0, 0ULL)
+    end
+    if (native.load8(left, 1) ~ 0x80) - 0x80 < (native.load8(right, 1) ~ 0x80) - 0x80 then
+        native.store8(out, 1, 0xffULL)
+    else
+        native.store8(out, 1, 0ULL)
+    end
+    if (native.load8(left, 2) ~ 0x80) - 0x80 < (native.load8(right, 2) ~ 0x80) - 0x80 then
+        native.store8(out, 2, 0xffULL)
+    else
+        native.store8(out, 2, 0ULL)
+    end
+    if (native.load8(left, 3) ~ 0x80) - 0x80 < (native.load8(right, 3) ~ 0x80) - 0x80 then
+        native.store8(out, 3, 0xffULL)
+    else
+        native.store8(out, 3, 0ULL)
+    end
+    if (native.load8(left, 4) ~ 0x80) - 0x80 < (native.load8(right, 4) ~ 0x80) - 0x80 then
+        native.store8(out, 4, 0xffULL)
+    else
+        native.store8(out, 4, 0ULL)
+    end
+    if (native.load8(left, 5) ~ 0x80) - 0x80 < (native.load8(right, 5) ~ 0x80) - 0x80 then
+        native.store8(out, 5, 0xffULL)
+    else
+        native.store8(out, 5, 0ULL)
+    end
+    if (native.load8(left, 6) ~ 0x80) - 0x80 < (native.load8(right, 6) ~ 0x80) - 0x80 then
+        native.store8(out, 6, 0xffULL)
+    else
+        native.store8(out, 6, 0ULL)
+    end
+    if (native.load8(left, 7) ~ 0x80) - 0x80 < (native.load8(right, 7) ~ 0x80) - 0x80 then
+        native.store8(out, 7, 0xffULL)
+    else
+        native.store8(out, 7, 0ULL)
+    end
+    if (native.load8(left, 8) ~ 0x80) - 0x80 < (native.load8(right, 8) ~ 0x80) - 0x80 then
+        native.store8(out, 8, 0xffULL)
+    else
+        native.store8(out, 8, 0ULL)
+    end
+    if (native.load8(left, 9) ~ 0x80) - 0x80 < (native.load8(right, 9) ~ 0x80) - 0x80 then
+        native.store8(out, 9, 0xffULL)
+    else
+        native.store8(out, 9, 0ULL)
+    end
+    if (native.load8(left, 10) ~ 0x80) - 0x80 < (native.load8(right, 10) ~ 0x80) - 0x80 then
+        native.store8(out, 10, 0xffULL)
+    else
+        native.store8(out, 10, 0ULL)
+    end
+    if (native.load8(left, 11) ~ 0x80) - 0x80 < (native.load8(right, 11) ~ 0x80) - 0x80 then
+        native.store8(out, 11, 0xffULL)
+    else
+        native.store8(out, 11, 0ULL)
+    end
+    if (native.load8(left, 12) ~ 0x80) - 0x80 < (native.load8(right, 12) ~ 0x80) - 0x80 then
+        native.store8(out, 12, 0xffULL)
+    else
+        native.store8(out, 12, 0ULL)
+    end
+    if (native.load8(left, 13) ~ 0x80) - 0x80 < (native.load8(right, 13) ~ 0x80) - 0x80 then
+        native.store8(out, 13, 0xffULL)
+    else
+        native.store8(out, 13, 0ULL)
+    end
+    if (native.load8(left, 14) ~ 0x80) - 0x80 < (native.load8(right, 14) ~ 0x80) - 0x80 then
+        native.store8(out, 14, 0xffULL)
+    else
+        native.store8(out, 14, 0ULL)
+    end
+    if (native.load8(left, 15) ~ 0x80) - 0x80 < (native.load8(right, 15) ~ 0x80) - 0x80 then
+        native.store8(out, 15, 0xffULL)
+    else
+        native.store8(out, 15, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if (native.load16(left, 0) ~ 0x8000) - 0x8000 < (native.load16(right, 0) ~ 0x8000) - 0x8000 then
+        native.store16(out, 0, 0xffffULL)
+    else
+        native.store16(out, 0, 0ULL)
+    end
+    if (native.load16(left, 2) ~ 0x8000) - 0x8000 < (native.load16(right, 2) ~ 0x8000) - 0x8000 then
+        native.store16(out, 2, 0xffffULL)
+    else
+        native.store16(out, 2, 0ULL)
+    end
+    if (native.load16(left, 4) ~ 0x8000) - 0x8000 < (native.load16(right, 4) ~ 0x8000) - 0x8000 then
+        native.store16(out, 4, 0xffffULL)
+    else
+        native.store16(out, 4, 0ULL)
+    end
+    if (native.load16(left, 6) ~ 0x8000) - 0x8000 < (native.load16(right, 6) ~ 0x8000) - 0x8000 then
+        native.store16(out, 6, 0xffffULL)
+    else
+        native.store16(out, 6, 0ULL)
+    end
+    if (native.load16(left, 8) ~ 0x8000) - 0x8000 < (native.load16(right, 8) ~ 0x8000) - 0x8000 then
+        native.store16(out, 8, 0xffffULL)
+    else
+        native.store16(out, 8, 0ULL)
+    end
+    if (native.load16(left, 10) ~ 0x8000) - 0x8000 < (native.load16(right, 10) ~ 0x8000) - 0x8000 then
+        native.store16(out, 10, 0xffffULL)
+    else
+        native.store16(out, 10, 0ULL)
+    end
+    if (native.load16(left, 12) ~ 0x8000) - 0x8000 < (native.load16(right, 12) ~ 0x8000) - 0x8000 then
+        native.store16(out, 12, 0xffffULL)
+    else
+        native.store16(out, 12, 0ULL)
+    end
+    if (native.load16(left, 14) ~ 0x8000) - 0x8000 < (native.load16(right, 14) ~ 0x8000) - 0x8000 then
+        native.store16(out, 14, 0xffffULL)
+    else
+        native.store16(out, 14, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if native.load32(left, 0) < native.load32(right, 0) then
+        native.store32(out, 0, -1)
+    else
+        native.store32(out, 0, 0)
+    end
+    if native.load32(left, 4) < native.load32(right, 4) then
+        native.store32(out, 4, -1)
+    else
+        native.store32(out, 4, 0)
+    end
+    if native.load32(left, 8) < native.load32(right, 8) then
+        native.store32(out, 8, -1)
+    else
+        native.store32(out, 8, 0)
+    end
+    if native.load32(left, 12) < native.load32(right, 12) then
+        native.store32(out, 12, -1)
+    else
+        native.store32(out, 12, 0)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if native.index(native.load64(left, 0)) < native.index(native.load64(right, 0)) then
+        native.store64(out, 0, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 0, 0ULL)
+    end
+    if native.index(native.load64(left, 8)) < native.index(native.load64(right, 8)) then
+        native.store64(out, 8, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 8, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+    ) < native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL)) then
+        native.store32(out, 0, -1)
+    else
+        native.store32(out, 0, 0)
+    end
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+    ) < native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL)) then
+        native.store32(out, 4, -1)
+    else
+        native.store32(out, 4, 0)
+    end
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+    ) < native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL)) then
+        native.store32(out, 8, -1)
+    else
+        native.store32(out, 8, 0)
+    end
+    if native.fromBits(
+        widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+    ) < native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL)) then
+        native.store32(out, 12, -1)
+    else
+        native.store32(out, 12, 0)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    if native.fromBits(native.load64(left, 0)) < native.fromBits(native.load64(right, 0)) then
+        native.store64(out, 0, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 0, 0ULL)
+    end
+    if native.fromBits(native.load64(left, 8)) < native.fromBits(native.load64(right, 8)) then
+        native.store64(out, 8, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 8, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function maskI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local count = slots.readInteger(frame, ints, fieldB(pc))
+    if 0 < count then
+        native.store8(out, 0, 0xffULL)
+    else
+        native.store8(out, 0, 0ULL)
+    end
+    if 1 < count then
+        native.store8(out, 1, 0xffULL)
+    else
+        native.store8(out, 1, 0ULL)
+    end
+    if 2 < count then
+        native.store8(out, 2, 0xffULL)
+    else
+        native.store8(out, 2, 0ULL)
+    end
+    if 3 < count then
+        native.store8(out, 3, 0xffULL)
+    else
+        native.store8(out, 3, 0ULL)
+    end
+    if 4 < count then
+        native.store8(out, 4, 0xffULL)
+    else
+        native.store8(out, 4, 0ULL)
+    end
+    if 5 < count then
+        native.store8(out, 5, 0xffULL)
+    else
+        native.store8(out, 5, 0ULL)
+    end
+    if 6 < count then
+        native.store8(out, 6, 0xffULL)
+    else
+        native.store8(out, 6, 0ULL)
+    end
+    if 7 < count then
+        native.store8(out, 7, 0xffULL)
+    else
+        native.store8(out, 7, 0ULL)
+    end
+    if 8 < count then
+        native.store8(out, 8, 0xffULL)
+    else
+        native.store8(out, 8, 0ULL)
+    end
+    if 9 < count then
+        native.store8(out, 9, 0xffULL)
+    else
+        native.store8(out, 9, 0ULL)
+    end
+    if 10 < count then
+        native.store8(out, 10, 0xffULL)
+    else
+        native.store8(out, 10, 0ULL)
+    end
+    if 11 < count then
+        native.store8(out, 11, 0xffULL)
+    else
+        native.store8(out, 11, 0ULL)
+    end
+    if 12 < count then
+        native.store8(out, 12, 0xffULL)
+    else
+        native.store8(out, 12, 0ULL)
+    end
+    if 13 < count then
+        native.store8(out, 13, 0xffULL)
+    else
+        native.store8(out, 13, 0ULL)
+    end
+    if 14 < count then
+        native.store8(out, 14, 0xffULL)
+    else
+        native.store8(out, 14, 0ULL)
+    end
+    if 15 < count then
+        native.store8(out, 15, 0xffULL)
+    else
+        native.store8(out, 15, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function maskI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local count = slots.readInteger(frame, ints, fieldB(pc))
+    if 0 < count then
+        native.store16(out, 0, 0xffffULL)
+    else
+        native.store16(out, 0, 0ULL)
+    end
+    if 1 < count then
+        native.store16(out, 2, 0xffffULL)
+    else
+        native.store16(out, 2, 0ULL)
+    end
+    if 2 < count then
+        native.store16(out, 4, 0xffffULL)
+    else
+        native.store16(out, 4, 0ULL)
+    end
+    if 3 < count then
+        native.store16(out, 6, 0xffffULL)
+    else
+        native.store16(out, 6, 0ULL)
+    end
+    if 4 < count then
+        native.store16(out, 8, 0xffffULL)
+    else
+        native.store16(out, 8, 0ULL)
+    end
+    if 5 < count then
+        native.store16(out, 10, 0xffffULL)
+    else
+        native.store16(out, 10, 0ULL)
+    end
+    if 6 < count then
+        native.store16(out, 12, 0xffffULL)
+    else
+        native.store16(out, 12, 0ULL)
+    end
+    if 7 < count then
+        native.store16(out, 14, 0xffffULL)
+    else
+        native.store16(out, 14, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function maskI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local count = slots.readInteger(frame, ints, fieldB(pc))
+    if 0 < count then
+        native.store32(out, 0, -1)
+    else
+        native.store32(out, 0, 0)
+    end
+    if 1 < count then
+        native.store32(out, 4, -1)
+    else
+        native.store32(out, 4, 0)
+    end
+    if 2 < count then
+        native.store32(out, 8, -1)
+    else
+        native.store32(out, 8, 0)
+    end
+    if 3 < count then
+        native.store32(out, 12, -1)
+    else
+        native.store32(out, 12, 0)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function maskI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local count = slots.readInteger(frame, ints, fieldB(pc))
+    if 0 < count then
+        native.store64(out, 0, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 0, 0ULL)
+    end
+    if 1 < count then
+        native.store64(out, 8, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 8, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function maskF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local count = slots.readInteger(frame, ints, fieldB(pc))
+    if 0 < count then
+        native.store32(out, 0, -1)
+    else
+        native.store32(out, 0, 0)
+    end
+    if 1 < count then
+        native.store32(out, 4, -1)
+    else
+        native.store32(out, 4, 0)
+    end
+    if 2 < count then
+        native.store32(out, 8, -1)
+    else
+        native.store32(out, 8, 0)
+    end
+    if 3 < count then
+        native.store32(out, 12, -1)
+    else
+        native.store32(out, 12, 0)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function maskF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local count = slots.readInteger(frame, ints, fieldB(pc))
+    if 0 < count then
+        native.store64(out, 0, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 0, 0ULL)
+    end
+    if 1 < count then
+        native.store64(out, 8, 0xffffffffffffffffULL)
+    else
+        native.store64(out, 8, 0ULL)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

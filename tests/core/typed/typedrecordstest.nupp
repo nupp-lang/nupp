@@ -1,0 +1,167 @@
+-- Which record constructions of a graph the typed interpreter builds as
+-- typed objects, and what each of their field accesses lowers to
+-- (nupp.compiler.vm.typedrecords): a construction only field accesses see is
+-- placed, one anything else sees keeps its table.
+local test = require("assert")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it
+-- by name when it runs.
+local loader: any = require
+local typedrecords: any = loader("nupp.compiler.vm.typedrecords")
+local placement: any = loader("nupp.compiler.placement")
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
+
+local M = {}
+
+-- The leading operands of an operation that are not values, as the
+-- executable derivation counts them.
+local IMMEDIATES: {[string]: integer} = {K = 1, LibCall = 1}
+
+-- A construction of record `Counter` with the fields `fields` (name and
+-- word), proved into `class`.
+local function counter(class: string, fields: {{string}}?): any
+    local list: {any} = {}
+    for _, field in ipairs(fields or {{"count", "I64"}}) do
+        list[#list + 1] = {name = field[1], kind = field[2]}
+    end
+    local proof = {class = class, opcode = placement.OPCODES[class], reason = "the test says so", refused = {}}
+
+    return {name = "Counter", fields = list, proof = proof}
+end
+
+-- A block of operations `ops`, each `{op, dst, args...}`, ending in `term`.
+local function block(id: integer, params: {integer}, ops: {any}, term: any): any
+    local made: any = {id = id, params = params, op = {}, args = {}, dst = {}, pos = {}, term = term}
+    for index, entry in ipairs(ops) do
+        made.op[index] = entry[1]
+        made.dst[index] = entry[2]
+        local args: {integer} = {}
+        for at = 3, #entry do
+            args[#args + 1] = entry[at]
+        end
+        made.args[index] = args
+        made.pos[index] = 0
+    end
+
+    return made
+end
+
+local SETMETATABLE = corelibrary.id("SETMETATABLE")
+
+-- A function of one parameter, the metatable, that builds a Counter in value
+-- 2, writes its count from constant 1, gives it its metatable and reads the
+-- count back, ending in `term` (its answer the count, value 6, by default).
+local function building(term: any?, extra: {any}?): any
+    local ops: {
+        any
+    } = {
+        {"NewTable", 2},
+        {"K", 3, 0},
+        {"K", 4, 1},
+        {"SetIdx", 0, 2, 3, 4},
+        {"LibCall", 5, SETMETATABLE, 2, 1},
+        {"GetIdx", 6, 2, 3}
+    }
+    for _, entry in ipairs(extra or {}) do
+        ops[#ops + 1] = entry
+    end
+
+    return {
+        nparams = 1,
+        constants = {{kind = "str", value = "count"}, {kind = "int64", value = "7"}},
+        blocks = {block(1, {}, ops, term or {kind = "return", values = {6}, edges = {}})}
+    }
+end
+
+function M.aConstructionOnlyFieldsSeeIsATypedObject(): nil
+    local plan = typedrecords.plan(building(), {[2] = counter("frame")}, IMMEDIATES)
+    test.eq(plan.count, 1)
+    local at = plan.at[1]
+    test.eq(at[1].kind, "new")
+    test.eq(at[1].object.opcode, "NEW.FRAME")
+    test.eq(at[1].object.raws, 1)
+    test.eq(at[1].object.refs, 0)
+    test.eq(at[4].kind, "store")
+    test.eq(at[4].word, "I64")
+    test.eq(at[4].offset, 0)
+    test.eq(at[5].kind, "skip")
+    test.eq(at[6].kind, "load")
+    test(at[2] == nil and at[3] == nil, "the constants are left as they are")
+end
+
+function M.referencesComeBeforeRawWords(): nil
+    local made = counter("gc", {{"label", "V"}, {"count", "I64"}, {"next", "V"}})
+    local g = building()
+    g.constants = {
+        {kind = "str", value = "count"},
+        {kind = "int64", value = "7"},
+        {kind = "str", value = "label"},
+        {kind = "str", value = "next"}
+    }
+    local ops = g.blocks[1]
+    -- Write the other two fields before the count is read.
+    table.insert(ops.op, 5, "K")
+    table.insert(ops.dst, 5, 7)
+    table.insert(ops.args, 5, {2})
+    table.insert(ops.pos, 5, 0)
+    table.insert(ops.op, 6, "SetIdx")
+    table.insert(ops.dst, 6, 0)
+    table.insert(ops.args, 6, {2, 7, 1})
+    table.insert(ops.pos, 6, 0)
+    table.insert(ops.op, 7, "K")
+    table.insert(ops.dst, 7, 8)
+    table.insert(ops.args, 7, {3})
+    table.insert(ops.pos, 7, 0)
+    table.insert(ops.op, 8, "SetIdx")
+    table.insert(ops.dst, 8, 0)
+    table.insert(ops.args, 8, {2, 8, 1})
+    table.insert(ops.pos, 8, 0)
+    local plan = typedrecords.plan(g, {[2] = made}, IMMEDIATES)
+    test.eq(plan.count, 1)
+    local object = plan.at[1][1].object
+    test.eq(object.opcode, "NEW.GC")
+    test.eq(object.refs, 2)
+    test.eq(object.raws, 1)
+    test.eq(object.offsets.label, 0)
+    test.eq(object.offsets.next, 1)
+    test.eq(object.offsets.count, 2)
+    test.eq(plan.at[1][6].word, "V")
+end
+
+function M.anObjectAnythingElseSeesKeepsItsTable(): nil
+    local returned = building({kind = "return", values = {2}, edges = {}})
+    test.eq(typedrecords.plan(returned, {[2] = counter("frame")}, IMMEDIATES).count, 0, "returned")
+    local passed = building({kind = "invoke", callee = 1, args = {2}, edges = {}})
+    test.eq(typedrecords.plan(passed, {[2] = counter("frame")}, IMMEDIATES).count, 0, "an argument")
+    local stored = building(nil, {{"SetIdx", 0, 1, 3, 2}})
+    test.eq(typedrecords.plan(stored, {[2] = counter("frame")}, IMMEDIATES).count, 0, "stored")
+    local compared = building(nil, {{"Eq", 9, 2, 1}})
+    test.eq(typedrecords.plan(compared, {[2] = counter("frame")}, IMMEDIATES).count, 0, "compared")
+    local kept = building(nil, {{"Move", 9, 5}})
+    test.eq(typedrecords.plan(kept, {[2] = counter("frame")}, IMMEDIATES).count, 0, "setmetatable's answer read")
+end
+
+function M.anObjectAnEdgeCarriesIsFollowed(): nil
+    local g = building({kind = "jump", edges = {{target = 2, args = {2}}}})
+    g.blocks[2] = block(2, {9}, {{"GetIdx", 10, 9, 3}}, {kind = "return", values = {10}, edges = {}})
+    local plan = typedrecords.plan(g, {[2] = counter("frame")}, IMMEDIATES)
+    test.eq(plan.count, 1)
+    test.eq(plan.at[2][1].kind, "load")
+    -- A parameter another edge brings something else into is not the object.
+    g.blocks[1].term = {kind = "branch", value = 1, edges = {{target = 2, args = {2}}, {target = 2, args = {1}}}}
+    test.eq(typedrecords.plan(g, {[2] = counter("frame")}, IMMEDIATES).count, 0)
+end
+
+function M.aFieldReadBeforeItIsWrittenKeepsTheTable(): nil
+    local made = counter("frame", {{"count", "I64"}, {"label", "V"}})
+    test.eq(typedrecords.plan(building(), {[2] = made}, IMMEDIATES).count, 0)
+end
+
+function M.classesTheLoweringDoesNotWriteKeepTheTable(): nil
+    test.eq(typedrecords.plan(building(), {[2] = counter("owned")}, IMMEDIATES).count, 0)
+    local unboxed = counter("frame")
+    unboxed.proof = {class = "unboxed", opcode = nil, reason = "a struct", refused = {}}
+    test.eq(typedrecords.plan(building(), {[2] = unboxed}, IMMEDIATES).count, 0)
+end
+
+return M
