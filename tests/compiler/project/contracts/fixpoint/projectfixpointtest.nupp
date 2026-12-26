@@ -314,6 +314,8 @@ export = Globals
                 legacy and "test -f \"$NUPP_COMPILER_ROOT/src/nupp/runtime/vm/os.nupp\" || exit 1" or ":",
                 legacy and "test -s \"$NUPP_CORE_RUNTIME_FACTS\" && test ! -e \"$5/.native-stage/runtime\" || exit 1"
                 or "test -f \"$5/.native-stage/runtime\" || exit 1",
+                -- The runtime half ended first here, so its status is there to read.
+                legacy and ":" or "test \"$(cat \"$NUPP_CORE_RUNTIME_DONE\")\" = 0 || exit 1",
                 ("printf '%%s\\n' \"$@\" > '%s/arguments'"):format(dir),
                 ("printf '%%s\\n' \"$NUPP_CORE_RUNTIME\" \"$NUPP_CORE_COMPILER\" > '%s/pair'"):format(dir),
                 "printf \"NUPPCORE\\n\" > \"$5/compiler.bundle\"",
