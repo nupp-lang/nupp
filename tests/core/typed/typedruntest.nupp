@@ -409,6 +409,36 @@ end
 const HEADER = 24
 const RECORD_WORDS = 15
 
+-- `source` compiled for the typed interpreter: its chunk, the name it loads
+-- under, and each typed function's code, instruction and value counts.
+local function typedChunk(source: string): (string, string, {any})
+    local made, name = compiled(source, true)
+    local chunk: string = made
+    local enter = bytecode.typedIds()["ENTER"]
+    local functions: {any} = {}
+    for owner = 0, word(chunk, HEADER + 2 * 8) - 1 do
+        local record = HEADER + word(chunk, HEADER + 4 * 8) + owner * RECORD_WORDS * 8
+        local code = HEADER + word(chunk, record + 5 * 8)
+        if chunk:byte(code + 1) == enter then
+            functions[
+                #functions + 1
+            ] = {code = code, count = word(chunk, record + 6 * 8), values = word(chunk, record + 7 * 8)}
+        end
+    end
+
+    return chunk, name, functions
+end
+
+-- Checks that `chunk` with `replacement` at byte `at` (from zero) is not one
+-- the core loads.
+local function refusedChunk(chunk: string, name: string, at: integer, replacement: string, why: string): nil
+    local altered = chunk:sub(1, at) .. replacement .. chunk:sub(at + #replacement + 1)
+    test(altered ~= chunk, why .. ": nothing altered")
+    local value, reason = load(altered, "@" .. name, "b")
+    test.eq(value, nil, why)
+    assert(tostring(reason):find("bad binary format", 1, true), why .. ": " .. tostring(reason))
+end
+
 -- An altered typed function is refused before it runs: a register past the
 -- window ENTER gives it, a second ENTER, a branch out of the function, and
 -- typed code ENTER does not open.
@@ -416,7 +446,7 @@ function M.alteredTypedFunctionsAreRefused(): nil
     if not runtimeRunsTyped() then
         return
     end
-    local made, name = compiled(
+    local chunk, name, functions = typedChunk(
         [[
 local function sum(n: integer): integer
     local total: integer = 0
@@ -427,10 +457,8 @@ local function sum(n: integer): integer
 end
 
 return sum(10)
-]],
-        true
+]]
     )
-    local chunk: string = made
     local names: any = {}
     for _, ids in ipairs({bytecode.typedIds(), bytecode.opcodeIds()}) do
         for opcode, id in pairs(ids as any) do
@@ -439,45 +467,95 @@ return sum(10)
     end
 
     local function refused(at: integer, replacement: string, why: string): nil
-        local altered = chunk:sub(1, at) .. replacement .. chunk:sub(at + #replacement + 1)
-        local value, reason = load(altered, "@" .. name, "b")
-        test.eq(value, nil, why)
-        assert(tostring(reason):find("bad binary format", 1, true), why .. ": " .. tostring(reason))
+        refusedChunk(chunk, name, at, replacement, why)
     end
 
-    local registers, branches, functions = 0, 0, 0
-    for owner = 0, word(chunk, HEADER + 2 * 8) - 1 do
-        local record = HEADER + word(chunk, HEADER + 4 * 8) + owner * RECORD_WORDS * 8
-        local code = HEADER + word(chunk, record + 5 * 8)
-        local count = word(chunk, record + 6 * 8)
-        if names[chunk:byte(code + 1)] == "ENTER" then
-            functions = functions + 1
-            local windows: any = {
-                v = word(chunk, record + 7 * 8),
-                i = chunk:byte(code + 2),
-                f = chunk:byte(code + 3),
-                x = chunk:byte(code + 4)
-            }
-            refused(code, "\9\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "typed code without its ENTER")
-            for pc = 1, count - 1 do
-                local at = code + pc * 16
-                refused(at, chunk:sub(code + 1, code + 16), "a second ENTER at " .. pc)
-                local opcode = names[chunk:byte(at + 1)]
-                for _, field in ipairs(bytecode.describe(opcode).fields) do
-                    local window: integer? = windows[field.class]
-                    local offset: integer = field.offset
-                    if window ~= nil then
-                        registers = registers + 1
-                        refused(at + offset, string.char(window), opcode .. " past its window at " .. pc)
-                    elseif field.class == "j" then
-                        branches = branches + 1
-                        refused(at + offset, string.char(count - pc - 1, 0, 0, 0), opcode .. " out of its function")
-                    end
+    local registers, branches = 0, 0
+    for _, fn in ipairs(functions) do
+        local code, count = fn.code as integer, fn.count as integer
+        local windows: any = {
+            v = fn.values,
+            i = chunk:byte(code + 2),
+            f = chunk:byte(code + 3),
+            x = chunk:byte(code + 4)
+        }
+        refused(code, "\9\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", "typed code without its ENTER")
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            refused(at, chunk:sub(code + 1, code + 16), "a second ENTER at " .. pc)
+            local opcode = names[chunk:byte(at + 1)]
+            for _, field in ipairs(bytecode.describe(opcode).fields) do
+                local window: integer? = windows[field.class]
+                local offset: integer = field.offset
+                if window ~= nil then
+                    registers = registers + 1
+                    refused(at + offset, string.char(window), opcode .. " past its window at " .. pc)
+                elseif field.class == "j" then
+                    branches = branches + 1
+                    refused(at + offset, string.char(count - pc - 1, 0, 0, 0), opcode .. " out of its function")
                 end
             end
         end
     end
-    assert(functions > 0 and registers > 0 and branches > 0, "no typed function to alter")
+    assert(#functions > 0 and registers > 0 and branches > 0, "no typed function to alter")
+end
+
+-- A typed signature, call or return that breaks a rule of admission is
+-- refused before it runs, whatever its handler would have done with it.
+function M.alteredTypedCallsAreRefused(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(
+        [[
+local function mixed(a: integer, b: integer): integer
+    if a == 0 then
+        return b
+    end
+    return mixed(a - 1, b + 2) + 1
+end
+
+return mixed(3, 4)
+]]
+    )
+    local ids: any = bytecode.typedIds()
+
+    local function refused(at: integer, replacement: string, why: string): nil
+        refusedChunk(chunk, name, at, replacement, why)
+    end
+
+    local entries, calls, returns = 0, 0, 0
+    for _, fn in ipairs(functions) do
+        local code, count, values = fn.code as integer, fn.count as integer, fn.values as integer
+        local integers = chunk:byte(code + 2)
+        local entered = chunk:sub(code + 5, code + 8) ~= "\0\0\0\0"
+        if entered then
+            entries = entries + 1
+            refused(code + 4, string.char(count, 0, 0, 0), "a typed entry outside its function")
+            refused(code + 4, "\0\0\0\0", "a signature without a typed entry")
+            refused(code + 8, "\255", "more value parameters than value slots")
+            refused(code + 9, string.char(integers + 1), "more integer parameters than integer slots")
+            refused(code + 10, "\255", "more float parameters than float slots")
+            refused(code + 11, "\255", "more vector parameters than vector slots")
+            refused(code + 12, "\15", "more results than a signature holds")
+        end
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["CALLT"] then
+                calls = calls + 1
+                refused(at + 1, string.char(values - 1), "a call whose results pass the value window")
+                refused(at + 2, string.char(integers - 1), "a call whose integers pass their window")
+                refused(at + 5, "\1", "a call with bits above its vector window")
+                refused(at + 8, chunk:sub(HEADER + 2 * 8 + 1, HEADER + 3 * 8), "a call of no function")
+            elseif entered and op == ids["RET.I"] then
+                returns = returns + 1
+                refused(at, string.char(ids["RET.0"]), "a return of nothing for an integer")
+                refused(at, string.char(ids["RET.V"], 0), "a return of a value for an integer")
+            end
+        end
+    end
+    assert(entries > 0 and calls > 0 and returns > 0, "no typed call to alter")
 end
 
 return M
