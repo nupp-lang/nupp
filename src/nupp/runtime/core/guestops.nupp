@@ -901,13 +901,7 @@ export function refuseResult(ctx: voidptr, frame: voidptr, pc: voidptr, value: u
         native.index(id * native.sizeOf<catalog.Signature>())
     )
     local kind = native.load64(signature, native.fieldOffset<catalog.Signature>("resultKind"))
-    local expected = librarytexts.TEXT_NUMBER
-    if kind == catalog.BOOLEAN then
-        expected = librarytexts.TEXT_BOOLEAN
-    elseif kind == catalog.NIL then
-        expected = librarytexts.TEXT_NIL
-    end
-    guestscope.raise(ctx, texts.checkedResult(ctx, expected, value), 1ULL)
+    guestscope.raise(ctx, texts.checkedResult(ctx, texts.kindText(kind), value), 1ULL)
     fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 end
 
@@ -1247,13 +1241,7 @@ export function prepareRefused(
     local kind = metadata >> ARGUMENT_KIND_SHIFT
     local value = native.load64(services, native.fieldOffset<guestscope.Services>("culprit"))
     guesterrors.fault(ctx, 0ULL, values.NIL, values.NIL)
-    local expected = librarytexts.TEXT_NUMBER
-    if kind == catalog.BOOLEAN then
-        expected = librarytexts.TEXT_BOOLEAN
-    elseif kind == catalog.NIL then
-        expected = librarytexts.TEXT_NIL
-    end
-    local message = texts.checkedArgument(ctx, position, expected, 0ULL, value)
+    local message = texts.checkedArgument(ctx, position, texts.kindText(kind), 0ULL, value)
     if protected ~= 1ULL then
         guestscope.raise(ctx, message, 1ULL)
         fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)

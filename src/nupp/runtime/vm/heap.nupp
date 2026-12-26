@@ -1671,8 +1671,12 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
 end
 
 --- Accounts bytes an object owns outside its slot (a table's parts), as
---- `Heap::account_resize` does: growth is allocation debt.
+--- `Heap::account_resize` does: growth is allocation debt. An owner that is no heap,
+--- a table on a data stack (nupp.runtime.core.framedbacking), counts nothing.
 export function accountResize(h: Heap*, before: uint64, after: uint64): nil
+    if native.address(h as voidptr) & 1ULL ~= 0ULL then
+        return
+    end
     @unsafe do
         local metrics = h.allocationMetrics
         if after >= before then

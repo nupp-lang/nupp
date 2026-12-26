@@ -12,10 +12,12 @@ const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const dataarrays = require("nupp.runtime.core.dataarrayaccess")
 const frames = require("nupp.runtime.core.frames")
-const stacks = require("nupp.runtime.core.stacks")
+const datastacks = require("nupp.runtime.core.datastacks")
 const typedstorage = require("nupp.runtime.core.typedstorage")
 const collector = require("nupp.runtime.vm.collector")
-const framestores = require("nupp.runtime.core.framestores")
+const tables = require("nupp.runtime.core.coretables")
+const framedbacking = require("nupp.runtime.core.framedbacking")
+const framedsnapshot = require("nupp.runtime.core.framedsnapshot")
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
 local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
@@ -107,7 +109,7 @@ export function regions(framed: uint64, after: uint64): uint64
             answer = answer | bit(fieldAt(kept, 1ULL) ~= 0x123456789abcdefULL, 32ULL)
             answer = answer | bit(cursor(state) ~= past, 64ULL)
             answer = answer | bit(fieldAt(below, 0ULL) ~= values.NIL, 128ULL)
-            local next = stacks.reserveData(state, stacks.VALUES, 16ULL)
+            local next = datastacks.reserveData(state, datastacks.VALUES, 16ULL)
             answer = answer | bit(next < past, 256ULL)
             answer = answer | bit(fieldAt(kept, 0ULL) ~= values.FALSE, 512ULL)
         else
@@ -224,49 +226,71 @@ local function node(h: heap.Heap*): uint64
     end
 end
 
--- An array in frame storage that grows from one element to `count`, a new
--- collected object in each, a frame object made after each growth. Under
--- `stress` 1 every allocation collects. Every element is the one stored and
--- lives, in whichever page it lies, and the return leaves none alive.
-export function growth(count: uint64, stress: uint64): uint64
+-- The key of element `index` of a table the units fill: that integer, or an object of
+-- its own when `keyed` is 1, which `keys` then holds.
+local function keyOf(h: heap.Heap*, keys: uint64, keyed: uint64, index: uint64): uint64
+    if keyed ~= 1ULL then
+        return values.TAG_INTEGER | (index + 1ULL)
+    end
+    local at = native.pointer(keys + index * 8ULL)
+    if native.load64(at, 0) == 0ULL then
+        native.store64(at, 0, node(h))
+    end
+
+    return native.load64(at, 0)
+end
+
+-- A table in frame storage that grows from nothing to `count` elements, a new collected
+-- object in each, by integer keys or (`keyed` 1) object ones, a frame object made after
+-- each. Under `stress` 1 every allocation collects. Every element is the one stored and
+-- lives, in whichever page it lies; backing past the most a table keeps there is
+-- refused with the table as it was; and the return leaves nothing alive.
+export function growth(count: uint64, keyed: uint64, stress: uint64): uint64
     local answer: uint64 = 0ULL
     do
         local a = arena.open(16777216ULL)
         @unsafe do
             local h = heap.create(a)
-            h.stress = stress == 1ULL
             local state = native.pointer(stateWithStacks(a))
             local data = native.load64(state, native.fieldOffset<frames.State>("data"))
             local entered = frames.dataMark(state)
             local expected = scratch(a, count * 8ULL)
-            local store = framestores.createIn(state, 1ULL)
+            local keys = scratch(a, count * 8ULL)
+            local value = typedstorage.tableIn(state, native.address(h as voidptr), false, 0ULL, 0ULL, 0ULL)
+            local table = value & values.PAYLOAD
+            answer = answer | bit(value == 0ULL or not tables.framed(table), 1ULL)
             heap.wordsPush(h.ranges, data)
             heap.wordsPush(h.ranges, collector.SEGMENT)
+            h.stress = stress == 1ULL
             local index: uint64 = 0ULL
             while index < count do
-                if index == framestores.capacity(store) then
-                    store = framestores.growIn(state, store, index * 2ULL)
-                    answer = answer | bit(store == 0ULL or typedstorage.frameObjectIn(state, 1ULL, 0ULL) == 0ULL, 1ULL)
-                end
+                local root = collector.scopeOpen(h)
+                local key = keyOf(h, keys, keyed, index)
+                collector.scopePush(h, key)
                 local made = node(h)
-                native.store64(native.pointer(framestores.wordAt(store, index)), 0, made)
+                collector.scopePush(h, made)
+                answer = answer | bit(tables.set(h, table, key, made) ~= tables.OK, 2ULL)
                 native.store64(native.pointer(expected), native.index(index * 8ULL), made)
+                answer = answer | bit(typedstorage.frameObjectIn(state, 1ULL, 0ULL) == 0ULL, 4ULL)
+                collector.scopeClose(h, root)
                 index = index + 1ULL
             end
             collector.fullCycle(h)
-            answer = answer | bit(h.liveCount ~= count, 2ULL)
+            answer = answer | bit(h.liveCount ~= count * (1ULL + keyed), 8ULL)
+            local refused = tables.reserve(h, table, framedbacking.LARGE + 1ULL, 0ULL)
+            answer = answer | bit(refused ~= tables.NO_MEMORY, 16ULL)
             index = 0ULL
             while index < count do
-                local held = native.load64(native.pointer(framestores.wordAt(store, index)), 0)
-                answer = answer | bit(held ~= native.load64(native.pointer(expected), native.index(index * 8ULL)), 4ULL)
-                answer = answer | bit(not heap.isLiveSlot(h, held & values.PAYLOAD), 8ULL)
+                local held = tables.get(table, keyOf(h, keys, keyed, index))
+                answer = answer
+                    | bit(held ~= native.load64(native.pointer(expected), native.index(index * 8ULL)), 32ULL)
+                answer = answer | bit(not heap.isLiveSlot(h, held & values.PAYLOAD), 64ULL)
                 index = index + 1ULL
             end
-            answer = answer | bit(framestores.growIn(state, store, frames.DATA_BYTES) ~= 0ULL, 16ULL)
-            answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 32ULL)
+            answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 128ULL)
             collector.fullCycle(h)
-            answer = answer | bit(h.liveCount ~= 0ULL, 64ULL)
-            answer = answer | bit(h.oracleFailures + collector.checkOracle(h, true) ~= 0ULL, 128ULL)
+            answer = answer | bit(h.liveCount ~= 0ULL, 256ULL)
+            answer = answer | bit(h.oracleFailures + collector.checkOracle(h, true) ~= 0ULL, 512ULL)
             heap.wordsPop(h.ranges)
             heap.wordsPop(h.ranges)
             heap.releaseDataStacks(data)
@@ -299,28 +323,147 @@ export function arrayInRegion(length: uint64): uint64
     return answer
 end
 
--- A region that opens over a store and closes: the store made inside it, which
--- is frame storage, outlives the close with its words.
-export function storeInRegion(words: uint64): uint64
+-- A region that opens over a table and closes: the backing the table grows into while
+-- it is open outlives the close with its elements, and a table made in the region does
+-- not.
+export function tableInRegion(count: uint64): uint64
     local answer: uint64 = 0ULL
     do
-        local a = arena.open(1048576ULL)
-        local state = native.pointer(stateWithStacks(a))
-        local entered = frames.dataMark(state)
-        local outer = framestores.createIn(state, words)
-        local start = typedstorage.openRegionIn(state)
-        local below = typedstorage.regionObjectIn(state, 1ULL, 0ULL)
-        local inner = framestores.createIn(state, words)
-        local past = cursor(state)
-        native.store64(native.pointer(framestores.wordAt(inner, words - 1ULL)), 0, values.TRUE)
-        answer = answer | bit(outer == 0ULL or below == 0ULL or inner == 0ULL, 1ULL)
-        answer = answer | bit(typedstorage.regionObjectIn(state, 1ULL, 0ULL) == 0ULL, 2ULL)
-        answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL or cursor(state) ~= past, 4ULL)
-        answer = answer
-            | bit(native.load64(native.pointer(framestores.wordAt(inner, words - 1ULL)), 0) ~= values.TRUE, 8ULL)
-        answer = answer | bit(framestores.capacity(inner) ~= words, 16ULL)
-        answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 32ULL)
-        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+        local a = arena.open(4194304ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local owner = native.address(h as voidptr)
+            local state = native.pointer(stateWithStacks(a))
+            local entered = frames.dataMark(state)
+            local outer = typedstorage.tableIn(state, owner, false, 0ULL, 1ULL, 0ULL) & values.PAYLOAD
+            local start = typedstorage.openRegionIn(state)
+            local before = cursor(state)
+            local inner = typedstorage.tableIn(state, owner, true, 0ULL, 0ULL, 0ULL) & values.PAYLOAD
+            answer = answer | bit(outer == 0ULL or inner == 0ULL, 1ULL)
+            local index: uint64 = 1ULL
+            while index <= count do
+                local key = values.TAG_INTEGER | index
+                answer = answer | bit(tables.set(h, inner, key, key) ~= tables.OK, 2ULL)
+                index = index + 1ULL
+            end
+            answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL or cursor(state) ~= before, 4ULL)
+            start = typedstorage.openRegionIn(state)
+            inner = typedstorage.tableIn(state, owner, true, 0ULL, 0ULL, 0ULL) & values.PAYLOAD
+            index = 1ULL
+            while index <= count do
+                local key = values.TAG_INTEGER | index
+                answer = answer | bit(tables.set(h, outer, key, key) ~= tables.OK, 8ULL)
+                answer = answer | bit(tables.set(h, inner, key, key) ~= tables.OK, 8ULL)
+                index = index + 1ULL
+            end
+            answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 16ULL)
+            answer = answer | bit(tables.length(outer) ~= count, 32ULL)
+            index = 1ULL
+            while index <= count do
+                local key = values.TAG_INTEGER | index
+                answer = answer | bit(tables.get(outer, key) ~= key, 64ULL)
+                index = index + 1ULL
+            end
+            answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL, 128ULL)
+            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Copies the values stack of `state`, as a checkpoint keeps it, to `rebuilt`'s, which
+-- is empty: its bytes.
+local function copyStack(state: voidptr, rebuilt: voidptr): uint64
+    local base = native.load64(
+        native.pointer(native.load64(state, native.fieldOffset<frames.State>("data"))),
+        native.fieldOffset<frames.DataStack>("base")
+    )
+    local top = cursor(state)
+    local target = datastacks.reserveData(rebuilt, datastacks.VALUES, top - base)
+    if target == 0ULL then
+        error("typed storage units: no stack")
+    end
+    local at = base
+    while at < top do
+        local start = at
+        local finish = at + typedstorage.extentAt(at, top)
+        local raw = start + typedstorage.firstRaw(start) * 8ULL
+        while at < finish do
+            local word = native.load64(native.pointer(at), 0)
+            if at ~= start and at >= raw then
+                word = framedsnapshot.portable(base, start, at, word)
+            end
+            native.store64(native.pointer(target + (at - base)), 0, word)
+            at = at + 8ULL
+        end
+    end
+
+    return top - base
+end
+
+-- A table of form `form` with `count` elements, copied as a
+-- checkpoint keeps it to another task's stack and made a table there again: the same
+-- elements, in the same order, and it grows. With `spoil` over 0, that word of the copy
+-- is a wrong one, which is refused.
+export function settled(form: uint64, count: uint64, spoil: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(4194304ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local owner = native.address(h as voidptr)
+            local state = native.pointer(stateWithStacks(a))
+            local rebuilt = native.pointer(stateWithStacks(a))
+            local first = typedstorage.tableIn(state, owner, false, form, 0ULL, 0ULL) & values.PAYLOAD
+            local base = first - framedbacking.PREFIX_BYTES
+            local index: uint64 = 1ULL
+            while index <= count do
+                local key = values.TAG_INTEGER | index
+                if form == tables.FORM_SET then
+                    key = values.TAG_INTEGER | (index * 1000ULL)
+                end
+                local value = values.TAG_INTEGER | index
+                if form == tables.FORM_SET then
+                    value = values.TRUE
+                end
+                answer = answer | bit(tables.set(h, first, key, value) ~= tables.OK, 1ULL)
+                index = index + 1ULL
+            end
+            local bytes = copyStack(state, rebuilt)
+            local other = cursor(rebuilt) - bytes
+            if spoil ~= 0ULL then
+                native.store64(native.pointer(other), native.index(spoil * 8ULL), 0x1008ULL)
+            end
+            local whole = framedsnapshot.settle(rebuilt, h, other, bytes)
+            if spoil ~= 0ULL then
+                answer = answer | bit(whole, 2ULL)
+            else
+                answer = answer | bit(not whole, 4ULL)
+                local second = first - base + other
+                answer = answer | bit(tables.length(second) ~= tables.length(first), 8ULL)
+                local key = tables.nextKey(first, values.NIL)
+                local same = tables.nextKey(second, values.NIL)
+                while key ~= values.NIL do
+                    answer = answer | bit(same ~= key, 16ULL)
+                    answer = answer | bit(tables.get(second, key) ~= tables.get(first, key), 32ULL)
+                    key = tables.nextKey(first, key)
+                    same = tables.nextKey(second, same)
+                end
+                answer = answer | bit(same ~= values.NIL, 64ULL)
+                local more = values.TAG_INTEGER | (count + 1ULL)
+                local added = more
+                if form == tables.FORM_SET then
+                    added = values.TRUE
+                end
+                answer = answer | bit(tables.set(h, second, more, added) ~= tables.OK, 128ULL)
+                answer = answer | bit(tables.get(second, more) ~= added or tables.get(first, more) == added, 256ULL)
+            end
+            heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            heap.releaseDataStacks(native.load64(rebuilt, native.fieldOffset<frames.State>("data")))
+            heap.destroy(h)
+        end
     end
 
     return answer
