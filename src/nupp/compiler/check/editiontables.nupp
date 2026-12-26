@@ -9,10 +9,20 @@ implies, read once the whole file has been typed:
 - `t[#t] = v` or `table.insert(t, v)` make it an array of `v`'s type;
 - `t[k] = v` makes it a map from `k`'s type to `v`'s;
 - `t.name = v` makes it a map from `string` to `v`'s type;
-- `f(t)` makes it the array or map `f` takes.
+- `f(t)` makes it the array or map `f` takes;
+- `t[k]` read by a key that is no position, with no such write, makes it a map
+  from `k`'s type to `any`.
+
+A map from integers is an array when the local is used as a list: its length is
+taken, `ipairs` or a `table` function takes it, or a loop fills it at the
+positions it counts from 0.
 
 A local whose uses say none of these is given `{any}`, which states that the
 table holds anything rather than leaving it to be guessed.
+
+A table filled by name is not refused. One that has functions or types defined on
+it, or that is written under several names and never read by a key, is a shape as
+`{x = 1, y = "a"}` is, and each name keeps its own type.
 ]]
 module nupp.compiler.check.editiontables
 
@@ -93,6 +103,11 @@ local function typeName(t: T.Type?, named: Named): string
     return named(name) and text or ANY
 end
 
+--- The name of a map's key type. No key is nil, whatever the type it is read by.
+local function keyName(t: T.Type?, named: Named): string
+    return (typeName(t, named):gsub("%?$", ""))
+end
+
 --- Whether `key` is `#t`, edition 2's append idiom: positions count from 0, so
 --- the first free one is the length.
 local function appends(view: View, key: any, name: any): boolean
@@ -119,7 +134,7 @@ local function written(view: View, target: any, value: any, name: any, named: Na
             return "{" .. typeName(value.inferredType, named) .. "}"
         end
 
-        return "{[" .. typeName(at and at.inferredType, named) .. "]: " .. typeName(value.inferredType, named) .. "}"
+        return "{[" .. keyName(at and at.inferredType, named) .. "]: " .. typeName(value.inferredType, named) .. "}"
     elseif S.kind(view, target) == "dotIndex" then
         return "{[string]: " .. typeName(value.inferredType, named) .. "}"
     end
@@ -187,9 +202,75 @@ local function within(view: View, node: any, name: any, named: Named): string?
     return nil
 end
 
---- Whether anything in `node` reads the local as a list: takes its length or
---- passes it to `ipairs` or to a `table` function.
+--- The annotation the first read in `node` by a key that is no position implies,
+--- or nil.
+local function readBy(view: View, node: any, name: any, named: Named): string?
+    if S.kind(view, node) == "bracketIndex" and names(view, S.field(view, node, "obj"), name) then
+        local key: T.Type = S.field(view, node, "expr").inferredType or T.any
+        local text = keyName(key, named)
+        if T.unwrapOwnership(key).tag == "nominal" or text ~= ANY and text ~= "i64" and text ~= "f64" then
+            return "{[" .. text .. "]: any}"
+        end
+    end
+    for _, child in ipairs(syntaxview.children(view, node)) do
+        local found = readBy(view, child, name, named)
+        if found then
+            return found
+        end
+    end
+
+    return nil
+end
+
+--- The name that counts positions from 0 in the loop `node`: an `ipairs` loop's
+--- first, or the counter of one that starts at 0. Nil when it has none.
+local function counter(view: View, node: any): any
+    if S.kind(view, node) == "forinStmt" then
+        -- Checking an `ipairs` loop puts the written index in a local that opens
+        -- the body.
+        local body = S.field(view, node, "body")
+        local first = body and (S.field(view, body, "stats") or {})[1]
+
+        return first and first.editionPosition and (S.field(view, first, "names") or {})[1] or nil
+    elseif S.kind(view, node) == "fornumStmt" then
+        local start = S.field(view, node, "start")
+        local token = start and S.kind(view, start) == "number" and S.field(view, start, "token")
+
+        return token and token.text == "0" and S.field(view, node, "var") or nil
+    end
+
+    return nil
+end
+
+--- Whether anything in `node` writes the local at the position `index` counts.
+local function writesAt(view: View, node: any, name: any, index: any): boolean
+    if S.kind(view, node) == "assignStmt" then
+        for _, target in ipairs(S.field(view, node, "targets") or {}) do
+            if S.kind(view, target) == "bracketIndex"
+                and names(view, S.field(view, target, "obj"), name)
+                and names(view, S.field(view, target, "expr"), index)
+            then
+                return true
+            end
+        end
+    end
+    for _, child in ipairs(syntaxview.children(view, node)) do
+        if writesAt(view, child, name, index) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Whether anything in `node` treats the local as a list: takes its length,
+--- passes it to `ipairs` or to a `table` function, or fills it at the positions
+--- a loop counts.
 local function asList(view: View, node: any, name: any): boolean
+    local index = counter(view, node)
+    if index and writesAt(view, S.field(view, node, "body"), name, index) then
+        return true
+    end
     if S.kind(view, node) == "unop" and S.field(view, node, "op").text == "#" then
         return names(view, S.field(view, node, "operand"), name)
     elseif S.kind(view, node) == "call" then
@@ -213,30 +294,91 @@ local function asList(view: View, node: any, name: any): boolean
     return false
 end
 
+--- How a file uses a local bound to `{}`.
+local record Uses
+    --- Whether a function or a type is defined on it.
+    defines: boolean
+
+    --- Whether it is read or written by a computed key, walked or handed on.
+    keyed: boolean
+
+    --- How many names it is written under.
+    count: integer
+
+    --- Those names.
+    written: {[string]: boolean}
+end
+
+--- Adds what `node`, and everything in it, does with the local to `uses`.
+local function gather(view: View, node: any, name: any, uses: Uses): nil
+    local kind = S.kind(view, node)
+    if kind == "funcStmt" then
+        local path = S.field(view, node, "name")
+        local base = path and #syntaxview.items(view, path) > 1 and S.field(view, path, "base") or nil
+        uses.defines = uses.defines or base ~= nil and base.text == name.text
+    elseif kind == "typeAlias" or kind == "recordDecl" then
+        local first = (S.field(view, node, "qualifiers") or {})[1]
+        uses.defines = uses.defines or first ~= nil and first.text == name.text
+    elseif kind == "bracketIndex" then
+        uses.keyed = uses.keyed or names(view, S.field(view, node, "obj"), name)
+    elseif kind == "args" then
+        for _, value in ipairs(S.field(view, node, "exprs") or {}) do
+            uses.keyed = uses.keyed or names(view, value, name)
+        end
+    elseif kind == "assignStmt" then
+        for _, target in ipairs(S.field(view, node, "targets") or {}) do
+            if S.kind(view, target) == "dotIndex" and names(view, S.field(view, target, "obj"), name) then
+                local member = S.field(view, target, "name").text
+                if not uses.written[member] then
+                    uses.written[member] = true
+                    uses.count = uses.count + 1
+                end
+            end
+        end
+    end
+    for _, child in ipairs(syntaxview.children(view, node)) do
+        gather(view, child, name, uses)
+    end
+end
+
+--- Whether the table is filled by name, so that it has a shape and needs no
+--- annotation.
+local function shaped(uses: Uses): boolean
+    return uses.defines or uses.count > 1 and not uses.keyed
+end
+
 --- The annotation the first use after `pending.stat` implies, or `{any}`. A use
 --- inside a loop, a branch or a function counts as one beside the statement does.
+--- Nil when the table is filled by name, which gives it a shape.
 ---
 --- @param named whether a type name means anything in this file
-export function annotation(view: View, pending: Pending, named: Named): string
+export function annotation(view: View, pending: Pending, named: Named): string?
     local stats = pending.block and S.field(view, pending.block, "stats") or {}
     local name = S.field(view, pending, "name")
     local after, list = false, false
     local found: string? = nil
+    local keyed: string? = nil
+    local uses = Uses(defines = false, keyed = false, count = 0, written = {})
     for _, stat in ipairs(S.items(view, stats)) do
         if after then
+            gather(view, stat, name, uses)
             found = found or within(view, stat, name, named)
+            keyed = keyed or readBy(view, stat, name, named)
             list = list or asList(view, stat, name)
         elseif stat == S.field(view, pending, "stat") then
             after = true
         end
     end
 
+    if shaped(uses) then
+        return nil
+    end
     if found and list then
-        -- Keyed by an integer and read as a list, the keys are positions.
+        -- Keyed by an integer and used as a list, the keys are positions.
         return (found:gsub("^{%[i64%]: (.*)}$", "{%1}"))
     end
 
-    return found or FALLBACK
+    return found or not list and keyed or FALLBACK
 end
 
 --- The block a statement checked in `scope` belongs to.

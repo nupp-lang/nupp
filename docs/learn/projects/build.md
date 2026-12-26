@@ -120,8 +120,9 @@ local wide: u64 = 18446744073709551615
 A `{}` takes the type its destination expects. An empty one bound to a local
 with no annotation has none, and is refused with a fix that writes the
 annotation its first use implies, such as `{string}` for a local appended
-strings (`NUPP2154`). So is an empty `{}` a function returns with no declared
-result, whose fix declares one.
+strings (`NUPP2154`). An empty `{}` filled by name, with functions or with more
+than one field, is a shape and needs none. Also refused is an empty `{}` a
+function returns with no declared result, whose fix declares one.
 
 Edition 2 counts positions from 0. `a[0]` is an array's or a tuple's first
 element, `a[#a - 1]` its last and `a[#a] = v` appends, while `#a` still counts the elements and the
@@ -155,7 +156,7 @@ by default, from edition 1 to edition 2. It checks each module by edition 1 and
 rewrites, from the checked types:
 
 - `for i = 1, #t do` to `for i = 0, #t - 1 do`, when every use of `i` in the
-  body is an index of `t`, plus or minus a constant;
+  body is an index of `t` or of another array, plus or minus a constant;
 - `t[#t + 1] = v` to the append `t[#t] = v`;
 - a constant position, `#t` and `k + n` or `k - n` used as a position, as an
   index or as an argument to a library position function, one less;
