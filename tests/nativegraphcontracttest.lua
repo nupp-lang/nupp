@@ -1248,6 +1248,53 @@ function M.rawFrameAliasesCannotBypassInvalidationOrCreateOwnership()
     )
 end
 
+-- A value one edge makes from the frame and another does not is usable until something
+-- invalidates the frame on either.
+function M.aValueOnlySomeEdgesMakeFromTheFrameStaysUsable()
+    for _, stale in ipairs({"neither", "made", "other", "after"}) do
+        local g, entry = fresh()
+        local made, other, after = G.block(g), G.block(g), G.block(g)
+        after.params = {G.nativeValue(g, "voidptr")}
+        local zero = constant(g, entry, "0", "uint64")
+        local test = G.emitNative(g, entry, "NativeICmp", {zero, zero, "=="}, "boolean")
+        entry.term = {
+            kind = "branch",
+            value = test,
+            edges = {{target = made.id, args = {}}, {target = other.id, args = {}}}
+        }
+        local alias = G.emitNative(g, made, "PointerOffset", {3, constant(g, made, "0")}, "voidptr")
+        local plain = G.emitNative(g, other, "NativePointer", {constant(g, other, "8", "uint64")}, "voidptr")
+        for name, b in pairs({made = made, other = other, after = after}) do
+            if stale == name then
+                invalidatingHelper(g, b, "collect")
+            end
+        end
+        made.term = {kind = "jump", edges = {{target = after.id, args = {alias}}}}
+        other.term = {kind = "jump", edges = {{target = after.id, args = {plain}}}}
+        G.emitNative(g, after, "NativeHelperCall", {
+            {
+                moduleName = "nupp.runtime.vm.helpers",
+                name = "inspect",
+                params = {"voidptr"},
+                result = "nil",
+                effects = {mayCollect = false, mayPark = false, mayRaise = false, pure = true},
+            },
+            after.params[1]
+        })
+        after.term = {kind = "nativeFail", edges = {}}
+        if stale == "made" or stale == "after" then
+            rejects(
+                function()
+                    G.verify(g)
+                end,
+                "invalidated frame alias"
+            )
+        else
+            G.verify(g)
+        end
+    end
+end
+
 function M.normalReturnAuthorityIsSpecificToItsStatusCheck()
     local g, _, ready = recoveringGraph()
     G.emitNative(g, ready, "NativeHelperCall", {
