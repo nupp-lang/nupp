@@ -468,10 +468,7 @@ local record Output<M is core.Member> is core.Writer<M>
         )
         local captured = bridge.from(adapter:contents(), value)
         local atom = captured:atom()
-        assert2(
-            getmetatable(atom) == Opaque and atom.family == family,
-            "unknown binary value is not an owned wire payload"
-        )
+        assert2(atom is Opaque and atom.family == family, "unknown binary value is not an owned wire payload")
         local opaque = atom as Opaque
         assert2(
             opaque.field.number == selected.number and opaque.field.wire == selected.wire,

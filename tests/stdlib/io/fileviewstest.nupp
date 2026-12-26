@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 -- Files open through an untyped call: the suites hand them to dynamic
 -- callers, as Lua code does.
 local open: any = io.open
@@ -43,7 +44,7 @@ function M.nativeHandlesKeepLuaMethodsAndOneCursorAcrossViews(): nil
     withFile("abcdef", function(file: any)
         test.eq(type(file), "userdata")
         test.eq(io.type(file), "file")
-        local rawRead: any = (getmetatable(file) as any).__index.read
+        local rawRead: any = (legacy.get(file) as any).__index.read
         local reader = file:reader()
         test.eq(reader:read(2), "ab")
         test.eq(rawRead(file, 2), "cd")
@@ -175,7 +176,7 @@ end
 function M.aHeldViewKeepsItsNativeParentAliveAcrossCollection(): nil
     requireseek()
     local path = os.tmpname()
-    local weak: any = setmetatable({}, {__mode = "v"})
+    local weak: any = legacy.set({}, {__mode = "v"})
     local reader
     local ok, problem = pcall(function()
         local file = assert(open(path, "w+b"))

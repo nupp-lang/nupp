@@ -11,6 +11,7 @@ const assert2 = require("assert")
 
 local span = require("bytes.span")
 local byteTypes = require("bytes.internal.bytestypes")
+local metatable = require("nupp.internal.metatable")
 export type SharedBytes = byteTypes.SharedBytes
 export const SharedBytes = byteTypes.SharedBytes
 local spanImplementation = require("nupp.mem.span")
@@ -47,7 +48,7 @@ local record Block
 end
 
 local function newBlock(data: any): Block
-    return Block(data = data, regions = setmetatable({}, {__mode = "v"}) as {[string]: any})
+    return Block(data = data, regions = metatable.weak("v") as {[string]: any})
 end
 
 local function block(borrows value: SharedBytes): Block

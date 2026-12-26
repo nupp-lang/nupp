@@ -23,7 +23,7 @@ const CHUNKS: {integer} = {1460, 16384}
 const TRIAL_BYTES: integer = 16 * 1048576
 const LEVEL: integer = 6
 
-local arguments = (rawget(_G, "arg") or {}) as {string}
+local arguments = (_G["arg"] or {}) as {string}
 local formatName = arguments[1] or "gzip"
 local trials = assert(math.tointeger(tonumber(arguments[2] or "5")))
 assert(trials >= 1, "trials must be positive")

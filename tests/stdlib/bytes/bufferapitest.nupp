@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
 
 local M = {}
@@ -57,7 +58,7 @@ function M.nativeAndFallbackBuffersKeepTheSameStorageSemantics(): nil
 end
 
 function M.borrowedSpansRetainNativeStorageAcrossCollection(): nil
-    local weak: any = setmetatable({}, {__mode = "v"})
+    local weak: any = legacy.set({}, {__mode = "v"})
 
     local function lend()
         local buffer = loader("bytes").Buffer.create("rooted bytes")
@@ -118,7 +119,7 @@ function M.nativeAndFallbackAgreeOnRandomFifoSequences(): nil
 end
 
 function M.spanReadersKeepTheirSourceRootedUntilClosed(): nil
-    local weak: any = setmetatable({}, {__mode = "v"})
+    local weak: any = legacy.set({}, {__mode = "v"})
 
     local function lend()
         local buffer = loader("bytes").Buffer.create("rooted reader")

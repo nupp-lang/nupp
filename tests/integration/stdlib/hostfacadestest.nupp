@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local system = os.info()
 local random: any = loader("nupp.runtime.standardmath").value
 local uuid = os
@@ -352,7 +353,7 @@ function M.hostAndVmBindingsSelectTheTargetImplementationOnce(): nil
                     }
                     for exported, provided in pairs(hooks) do
                         assert(
-                            rawget(facade, exported) == expected[provided],
+                            legacy.rawget(facade, exported) == expected[provided],
                             label .. ": " .. exported .. " came from another provider"
                         )
                     end

@@ -152,7 +152,7 @@ seed_compiler() (
 
     awk '
         /^module nupp[.](globals|libraries)$/ || /^export = (Globals|Libraries)$/ || /^local __nuppCloseFile = FileCleanup[.]close$/ { next }
-        /^local interface Set</ { sub(/^local /, "") }
+        /^local interface [A-Z]/ { sub(/^local /, "") }
         /^local record FileCleanup$/ { cleanup = 1; next }
         cleanup && /^    close: / { sub(/^    close: /, "local __nuppCloseFile: "); bound = 1 }
         cleanup && /^end$/ { cleanup = 0; next }

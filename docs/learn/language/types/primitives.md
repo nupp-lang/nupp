@@ -47,10 +47,10 @@ These names are available in edition 1.
 | `uint32` | An established unsigned 32-bit integer |
 | `uint64` | An unsigned 64-bit integer, as in `1ULL` |
 
-`metatable<T>`, `ctype<T>`, and `carray<T>` use generic angle-bracket syntax.
+`ctype<T>` and `carray<T>` use generic angle-bracket syntax.
 `affine(T, cleanup)`, `affine(T)`, and `pinned(T)` are built-in compile-time
 type-generator calls rather than runtime calls. See [affine
-types](../../runtime/ownership/affine-types.md) for what they generate. Bare `metatable` and the
+types](../../runtime/ownership/affine-types.md) for what they generate. The
 removed `Borrowed` and `Pinned` wrapper names are unknown types.
 
 ## `unknown`, the top type

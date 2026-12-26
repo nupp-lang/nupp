@@ -1,8 +1,9 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local test = require("assert")
 local codec: any = loader("nupp.compiler.project.plaincodec")
 -- The VM cross-checks its native codec; the core exercises the Nupp codec.
-local native = rawget(_G, "__nupp_plain_codec") or codec
+local native = legacy.rawget(_G, "__nupp_plain_codec") or codec
 local M = {}
 
 local function agrees(value: any): (any, any)
@@ -138,7 +139,7 @@ function M.stringSlicesRetainTheirExactBytes(): nil
 end
 
 function M.tableBehaviorIsOmittedByBothEncoders(): nil
-    local value = setmetatable({answer = 42}, {
+    local value = legacy.set({answer = 42}, {
         __index = function()
             return "hidden"
         end
@@ -147,7 +148,7 @@ function M.tableBehaviorIsOmittedByBothEncoders(): nil
     for _, restored in ipairs({a, b}) do
         test.eq(restored.answer, 42)
         test.eq(restored.missing, nil)
-        test.eq(getmetatable(restored), nil)
+        test.eq(legacy.get(restored), nil)
     end
 end
 

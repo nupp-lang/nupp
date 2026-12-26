@@ -2,6 +2,7 @@ module nupp.compiler.vm.coregraphbudget
 
 local schema = require("nupp.compiler.vm.coregraphschema")
 local shape = require("nupp.compiler.vm.coregraphshape")
+local metatable = require("nupp.internal.metatable")
 local bounds = schema.limits()
 
 local function need(ok: any, message: string): any
@@ -37,7 +38,7 @@ export function measure(value: any, cap: any?): any
         result.maxDepth = math.max(result.maxDepth, depth)
         local kind = type(child)
         if kind == "table" then
-            need(getmetatable(child) == nil, "plain semantic table required")
+            need(metatable.get(child) == nil, "plain semantic table required")
             need(not seen[child], "shared or cyclic semantic table")
             seen[child] = true
             for key, nested in pairs(child) do
@@ -235,7 +236,7 @@ local function plainRows(tables: any, wire: any): nil
     local seen, names, records = {}, {}, 0
 
     local function plain(value: any): nil
-        need(type(value) == "table" and getmetatable(value) == nil, "plain physical table required")
+        need(type(value) == "table" and metatable.get(value) == nil, "plain physical table required")
         need(not seen[value], "shared physical table")
         seen[value] = true
     end

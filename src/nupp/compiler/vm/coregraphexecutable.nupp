@@ -16,8 +16,9 @@ local sections = require("nupp.compiler.vm.typedsections")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
 local cst = require("nupp.compiler.syntax.cst")
+local metatable = require("nupp.internal.metatable")
 local definitionkeys = require("nupp.compiler.vm.definitionkeys")
-local issued = setmetatable({}, {__mode = "k"})
+local issued = metatable.weak("k")
 local bounds = schema.limits()
 local frameGet = assert(bytecode.coreOnly().FrameGet)
 -- The instructions of an array on the running task's data stack.
@@ -64,7 +65,7 @@ local function same(value: any, expected: any): boolean
         return false
     elseif type(value) ~= "table" then
         return value == expected
-    elseif getmetatable(value) ~= nil then
+    elseif metatable.get(value) ~= nil then
         return false
     end
     for key, item in pairs(expected) do

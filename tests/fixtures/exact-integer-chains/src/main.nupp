@@ -39,12 +39,14 @@ assert(floorMod(-7, 3, 9) == 11, "floor modulo")
 local ok, problem = pcall(floorMod, 9, 0, 4)
 assert(not ok and tostring(problem):find("n%0", 1, true) ~= nil, "zero divisor")
 local observed = 0
-local alternate = setmetatable({}, {
-    __mul = function(_, b: integer): integer
+local record Alternate
+    function __mul(self, b: integer): integer
         observed = observed + 1
+
         return b + 22
     end
-})
+end
+local alternate = Alternate()
 
 local function dynamic(opaque: function(): any): integer
     local a = opaque() as integer

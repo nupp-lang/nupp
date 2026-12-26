@@ -355,14 +355,14 @@ function M.deliverHandsTheCallersInstanceToEveryObserverWithoutLeasing(): nil
     local identical = 0
     local amounts: {number} = {}
     bus:observe(7, Damage, |event| -> do
-        if rawequal(event, held) then
+        if event == held then
             identical = identical + 1
         end
         amounts[#amounts + 1] = event.amount
         event.amount = event.amount + 1
     end)
     bus:observe(7, Damage, |event| -> do
-        if rawequal(event, held) then
+        if event == held then
             identical = identical + 1
         end
         amounts[#amounts + 1] = event.amount
@@ -792,6 +792,17 @@ function M.anObserverThatRaisesReleasesTheLeaseAndRestoresBookkeeping(): nil
     test.eq(bus:count(), 0)
 end
 
+-- Storage the event's initializer cannot write to.
+local record FrozenStorage
+    function __index(self, key: string): any
+        return nil
+    end
+
+    function __newindex(self, key: string, value: any): nil
+        error("frozen storage")
+    end
+end
+
 function M.aFailingInitializerReleasesTheLeaseBeforeRaising(): nil
     local bus = newBus()
     local counting = newCounting()
@@ -802,11 +813,7 @@ function M.aFailingInitializerReleasesTheLeaseBeforeRaising(): nil
     end)
     -- Damage's initializer is the compiler's, so the failure is planted in
     -- the storage: a table the initializer cannot write to.
-    local frozen = setmetatable({}, {
-        __newindex = function()
-            error("frozen storage")
-        end,
-    })
+    local frozen: any = FrozenStorage()
     local first = true
     local broken = {
         acquire = function(self: any): any
@@ -821,7 +828,7 @@ function M.aFailingInitializerReleasesTheLeaseBeforeRaising(): nil
         release = function(self: any, value: any): nil
             counting.live = counting.live - 1
             counting.releases = counting.releases + 1
-            if not rawequal(value, frozen) then
+            if value ~= frozen then
                 counting.inner:release(value as Damage)
             end
         end,

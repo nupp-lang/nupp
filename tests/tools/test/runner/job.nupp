@@ -12,10 +12,10 @@ export function run(
     colorMode: string,
     suiteCatalog: string
 ): any
-    rawset(_G, "__NUPP_TEST_EMBEDDED", true)
-    rawset(_G, "__NUPP_TEST_PROGRESS_FD", progressFd)
-    rawset(_G, "__NUPP_TEST_LANE_CACHE", cacheDir)
-    rawset(_G, "__NUPP_TEST_SUITE_CATALOG", suiteCatalog)
+    _G["__NUPP_TEST_EMBEDDED"] = true
+    _G["__NUPP_TEST_PROGRESS_FD"] = progressFd
+    _G["__NUPP_TEST_LANE_CACHE"] = cacheDir
+    _G["__NUPP_TEST_SUITE_CATALOG"] = suiteCatalog
 
     -- A Nupp worker is a Lua state inside this process. libc's popen walks and
     -- locks the process-wide stdio table; concurrent calls from worker states can
@@ -47,7 +47,7 @@ export function run(
     -- Refill the original raw argv table so aliases keep observing each job.
     local arg = io.cli.args
     for index in pairs<integer, string>(arg) do
-        rawset(arg, index, nil)
+        arg[index] = nil
     end
     arg[0] = "tests/run.lua"
     arg[1] = "--json"

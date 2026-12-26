@@ -38,6 +38,7 @@ local taskownership = require("nupp.runtime.taskownership")
 local inspection = require("nupp.workers.inspection")
 local schedulerInspection = require("nupp.runtime.schedulerinspection")
 local progress = require("nupp.workers.progress")
+local metatable = require("nupp.internal.metatable")
 
 -- The provider worker tasks run on, which a scope loads by name when it
 -- first starts one: a program that calls `work` carries it
@@ -88,7 +89,7 @@ local function withFailures(primary: any, suppressed: {any}, count: integer): an
         return primary
     end
 
-    return setmetatable({primary = primary, suppressed = suppressed, suppressedCount = count}, FailureMT)
+    return metatable.set({primary = primary, suppressed = suppressed, suppressedCount = count}, FailureMT)
 end
 
 ----------------------------------------------------------------------------
@@ -1000,7 +1001,7 @@ local function open(limit: integer?, timeoutms: number?, inspect: boolean?, obse
     if outer ~= nil and outer.deadline ~= nil and (deadline == nil or outer.deadline < deadline) then
         deadline = outer.deadline
     end
-    local scope = setmetatable(
+    local scope = metatable.set(
         {
             children = {},
             openStack = opened,
@@ -1286,7 +1287,7 @@ local function startWorker(scope: any, dedicated: boolean, fn: any, ...: any): a
         lendSlot(scope, lender)
     end
 
-    return setmetatable({scope = scope, task = task}, WorkMT)
+    return metatable.set({scope = scope, task = task}, WorkMT)
 end
 
 -- A failed start cleans up the owners among its arguments, which the

@@ -6,6 +6,7 @@
 -- recomputes -- so nothing else in the suite notices, and the project quietly reparses
 -- itself on every command. These are the tests that notice.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local cache: any = loader("nupp.tools.build.cache")
 local envMod: any = loader("nupp.compiler.project.env")
 local stable: any = loader("nupp.compiler.stable")
@@ -501,7 +502,7 @@ local function reaches(root: any, target: any): any
                 pending[#pending + 1] = key
                 pending[#pending + 1] = item
             end
-            local meta = getmetatable(value)
+            local meta = legacy.get(value)
             if type(meta) == "table" then
                 pending[#pending + 1] = meta
             end

@@ -8,6 +8,7 @@
 -- declaration every caller writes.
 local loader: any = require
 
+local legacy: any = require("tests.helpers.legacymetatables")
 local check = require("assert")
 local data: any = loader("types")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -81,7 +82,7 @@ end
 
 function M.keyFindReturnsTheRegisteredIdentityOrNil(): nil
     local key = data.Key("store.test.find")
-    check(rawequal(data.Key.find("store.test.find"), key), "lookup returned another table")
+    check(legacy.rawequal(data.Key.find("store.test.find"), key), "lookup returned another table")
     check.eq(data.Key.find("store.test.absent"), nil)
 end
 
@@ -125,9 +126,9 @@ function M.removeDeletesAndSetRejectsNil(): nil
     local store = data.Store.create()
     local held = {}
     store:set(key, held)
-    check(rawequal(store:get(key), held), "reference identity was lost")
+    check(legacy.rawequal(store:get(key), held), "reference identity was lost")
     store:set(key, false)
-    check(rawequal(store:get(key), false), "false was not stored")
+    check(legacy.rawequal(store:get(key), false), "false was not stored")
     store:set(key, 0)
     check.eq(store:get(key), 0)
     store:set(key, "")
@@ -154,7 +155,7 @@ function M.clearDropsValuesAndKeepsRegistrations(): nil
     store:set(key, "ready")
     store:clear()
     check.eq(store:get(key), nil)
-    check(rawequal(data.Key.find("store.test.clear"), key), "clearing touched the registry")
+    check(legacy.rawequal(data.Key.find("store.test.clear"), key), "clearing touched the registry")
     store:set(key, "again")
     check.eq(store:get(key), "again")
 end

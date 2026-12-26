@@ -168,6 +168,7 @@ module nupp.mem.span
 local physical = require("nupp.runtime.storage")
 local span = {}
 local {type Layout} = require("nupp.array.internal.layout")
+local metatable = require("nupp.internal.metatable")
 const _ARRAY_STORAGE_REQUIRES = "@requires-dynamically nupp.array.internal.storage"
 local arrayStorage: any = nil
 
@@ -1155,7 +1156,7 @@ rawset(span as table, "__columnWrite", columnWrite)
 -- Answers the rooted pointer and count of a shared span, or nothing for any
 -- other value; the caller decides whether the element type is a byte.
 local function sharedRef(value: any): (any, integer?)
-    local implementation: any = getmetatable(value)
+    local implementation: any = metatable.get(value)
     if implementation == (SpanImpl as any) or implementation == (FixedSpanImpl as any) then
         return value:ref()
     end

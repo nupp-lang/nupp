@@ -136,6 +136,7 @@ local compiled = require("nupp.serde.internal.json.compiled")
 local lowering = require("nupp.serde.internal.json.lower")
 local defaults = require("nupp.serde.internal.json.defaults")
 local documentValues = require("nupp.serde.internal.document")
+local metatable = require("nupp.internal.metatable")
 
 --- Identifies JSON as the codec in a [](serde.Context) it attaches, so a
 --- protocol can tell a document it read from one another codec read.
@@ -275,7 +276,7 @@ local record SelectRead<T> is core.Consumer<T, nil, nil>
         local operation = self.cache:resolve(adapter, "read")
         self.result = Read<T, M>(
             binding = self.binding,
-            native = getmetatable(self.binding) == core.Bound and operation.native or nil,
+            native = metatable.get(self.binding) == core.Bound and operation.native or nil,
             adapter = adapter,
             factory = self.factory,
             operation = operation

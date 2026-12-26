@@ -30,6 +30,7 @@ types were met in and are never written out.
 module nupp.compiler.types.flat
 
 local T = require("nupp.compiler.types")
+local metatable = require("nupp.internal.metatable")
 
 -- The largest ID a table hands out.
 const MAX_ID = 4294967295
@@ -128,9 +129,7 @@ export type Table = {
 --- An empty table.
 export function new(): Table
     return {
-        byTable = setmetatable({}, {
-            __mode = "k"
-        }) as {[T.Type]: integer},
+        byTable = metatable.weak("k") as {[T.Type]: integer},
         ids = {},
         tags = {},
         firsts = {},

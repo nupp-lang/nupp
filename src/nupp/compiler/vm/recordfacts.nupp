@@ -1,6 +1,7 @@
 module nupp.compiler.vm.recordfacts
 
 local library = require("nupp.compiler.vm.corelibrary")
+local metatable = require("nupp.internal.metatable")
 const YIELD = library.id("COROUTINE_YIELD")
 
 export type Suspensions = {[integer]: integer}
@@ -8,7 +9,7 @@ export type Suspensions = {[integer]: integer}
 -- Source facts for the checked graph, before register allocation. Block
 -- instruction indices survive transport pruning, which renumbers SSA values.
 -- A consumer reads the current operands and definitions from the block.
-local facts: any = setmetatable({}, {__mode = "k"})
+local facts: any = metatable.weak("k")
 
 local function ensure(g: any): any
     local held = facts[g]

@@ -5,7 +5,7 @@ const json = require("nupp.codec.json.provider")
 const packet = require("nupp.graphics.transport.packet")
 const replay = require("nupp.graphics.transport.replay")
 
-const arguments = (rawget(_G, "arg") or {}) as {string}
+const arguments = (_G["arg"] or {}) as {string}
 const shape = arguments[1]
 const transport = arguments[2]
 const mode = arguments[3]

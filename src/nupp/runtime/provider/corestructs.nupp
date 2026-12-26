@@ -19,6 +19,7 @@ their type id finds, through which Lua reads and writes a field by name.
 
 const storage = require("nupp.runtime.storagecalls")
 const heap = require("nupp.runtime.provider.heapstorage")
+local metatable = require("nupp.internal.metatable")
 
 const _ARRAY_REQUIRES = "@requires-dynamically nupp.array"
 
@@ -50,7 +51,7 @@ local function scalarName(field: any): string?
     return kind
 end
 
-local descriptors: {[any]: any} = setmetatable({}, {__mode = "k"})
+local descriptors: {[any]: any} = metatable.weak("k")
 
 -- A zeroed instance: one block of the struct's bytes (heapstorage.block),
 -- its type id the declaration's once the struct is declared.
@@ -92,7 +93,7 @@ export function descriptor(class: any): any
         }
         fields[index], byName[field.name] = entry, entry
     end
-    known = setmetatable(
+    known = metatable.set(
         {
             kind = "struct",
             name = layout.name,
@@ -148,6 +149,73 @@ export function writefield(element: any, value: any, name: string, given: any): 
     cell[0] = given
 end
 
+-- One stored number or boolean of `field`, `base` bytes into `value`.
+local function cell(value: any, field: any, base: integer, name: string): any
+    local stored = storage.view(value, heap.scalar(name).kind, base + (field.offset as integer), 1)[0]
+    if field.kind == "boolean" then
+        return stored ~= 0
+    end
+
+    return stored
+end
+
+-- Calls `visit` with each part of a struct of `layout` that compares as one
+-- value, in declaration order: a number or boolean by its scalar's name, and an
+-- array, pointer or bit field byte by byte. A nested struct's parts are its own.
+-- Stops when `visit` answers false, and answers whether it reached the end.
+local function eachPart(layout: any, base: integer, visit: function(any, integer, string): boolean): boolean
+    for _, field in ipairs(layout.fields) do
+        local name = scalarName(field)
+        if name ~= nil then
+            if not visit(field, base, name as string) then
+                return false
+            end
+        elseif field.kind == "struct" and field.fields ~= nil then
+            if not eachPart(field, base + (field.offset as integer), visit) then
+                return false
+            end
+        else
+            for index = 0, field.size - 1 do
+                if not visit({offset = field.offset + index, kind = "uint8"}, base, "uint8") then
+                    return false
+                end
+            end
+        end
+    end
+
+    return true
+end
+
+-- Whether two instances of struct `class` are equal: as its `__eq` method says,
+-- else when every stored field is.
+local function equal(class: any, left: any, right: any): boolean
+    local method = rawget(class, "__eq")
+    if method ~= nil then
+        return method(left, right) == true
+    end
+
+    return eachPart(class[LAYOUT_KEY], 0, function(field: any, base: integer, name: string): boolean
+        return cell(left, field, base, name) == cell(right, field, base, name)
+    end)
+end
+
+-- The hash of an instance of struct `class`: its `__hash` method's, else one of
+-- every stored field.
+local function hash(class: any, value: any): uint64
+    local method = rawget(class, "__hash")
+    if method ~= nil then
+        return method(value) as uint64
+    end
+    local protocol = require("nupp.protocol")
+    local seed = 0ULL
+    eachPart(class[LAYOUT_KEY], 0, function(field: any, base: integer, name: string): boolean
+        seed = protocol.combine(seed, protocol.hash(cell(value, field, base, name)))
+        return true
+    end)
+
+    return seed
+end
+
 -- The metatable every instance of struct `class` shares, found by the type
 -- id beside its bytes: a field Lua reads or writes by name, where no static
 -- type gave its offset, is reached through the layout as `readfield` and
@@ -164,6 +232,13 @@ local function instances(class: any): any
         end,
         __newindex = function(self: any, name: any, value: any): nil
             writefield(descriptor(class), self, name, value)
+        end,
+        -- The runtime asks this only of two values of one struct.
+        __eq = function(left: any, right: any): boolean
+            return equal(class, left, right)
+        end,
+        __hash = function(value: any): uint64
+            return hash(class, value)
         end
     }
 end
@@ -230,12 +305,12 @@ export function declare(class: any, spec: any): nil
     -- A value of the declaration is one whose type id gives it `meta`.
     rawset(class, STRUCT_TYPE_KEY, {
         isa = function(_: any, value: any): boolean
-            return getmetatable(value) == meta
+            return metatable.get(value) == meta
         end
     })
-    local attached = getmetatable(class)
+    local attached = metatable.get(class)
     if attached == nil then
-        setmetatable(class, {__call = constructor(class, spec)})
+        metatable.set(class, {__call = constructor(class, spec)})
     elseif type(attached) == "table" and rawget(attached, "__call") == nil then
         rawset(attached, "__call", constructor(class, spec))
     end

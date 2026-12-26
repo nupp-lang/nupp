@@ -7,9 +7,10 @@ local recordflow = require("nupp.compiler.vm.recordflow")
 local recordplan = require("nupp.compiler.vm.recordplan")
 local recordkinds = require("nupp.compiler.vm.recordkinds")
 local {type Field} = require("nupp.compiler.vm.recordplan")
+local metatable = require("nupp.internal.metatable")
 
-local builds: any = setmetatable({}, {__mode = "k"})
-local reads: any = setmetatable({}, {__mode = "k"})
+local builds: any = metatable.weak("k")
+local reads: any = metatable.weak("k")
 
 local attachClass = recordplan.ATTACH_CLASS
 local readClass = library.id("GETMETATABLE")

@@ -16,8 +16,9 @@ local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
 local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
+local metatable = require("nupp.internal.metatable")
 local encoder = require("nupp.runtime.provider.checkpointencoder")
-local tracked = setmetatable({}, {__mode = "k"}) as {[any]: string}
+local tracked = metatable.weak("k") as {[any]: string}
 
 local function tableMetatable(object: any): any
     return hostcalls.snapshotmetatable(object)
@@ -243,7 +244,7 @@ local function recordPolicies(shapes: {[any]: any}, policies: any): ({[any]: any
         assert(type(policy) == "table", "snapshot: a record policy must be a table")
         local example = policy.shape
         local owner = type(example) == "string" and namedRecord(shapes, example, nil)
-            or type(example) == "table" and getmetatable(example)
+            or type(example) == "table" and metatable.get(example)
         local shape = shapes[owner]
         assert(shape ~= nil, "snapshot: unknown policy shape")
         local name = policy.name == nil and shape.name or policy.name
@@ -383,7 +384,7 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
     local function check(owner: any, value: any, deferred: boolean): nil
         local schema = schemaFor(owner)
         local policy = byOwner[owner]
-        assert(getmetatable(value) == owner, "snapshot: record metatable changed")
+        assert(metatable.get(value) == owner, "snapshot: record metatable changed")
         for index, field in ipairs(schema.fields) do
             local slot = rawget(value, field)
             local tag = schema.types[index]
@@ -391,7 +392,7 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
             if not (deferred and slot == nil and policy ~= nil and policy.transient[field] and policy.afterLoad ~= nil)
                 and tag ~= "any"
             then
-                local matches = target ~= nil and type(slot) == "table" and getmetatable(slot) == target
+                local matches = target ~= nil and type(slot) == "table" and metatable.get(slot) == target
                     or target == nil and type(slot) == primitive[tag]
                 assert(matches, "snapshot: invalid typed field " .. schema.name .. "." .. field)
             end
@@ -421,7 +422,7 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
             return namedRecord(shapes, name, nil) or ownerNamed(name)
         end,
         recordSchema = function(value: any): codec.RecordSchema?
-            local owner = getmetatable(value)
+            local owner = metatable.get(value)
             if shapes[owner] ~= nil then
                 return schemaFor(owner)
             end
@@ -429,7 +430,7 @@ local function recordCodec(policies: any, isolated: boolean?, checkpoint: boolea
             return nil
         end,
         captureSlots = function(value: any, schema: codec.RecordSchema): {any}
-            local owner = getmetatable(value)
+            local owner = metatable.get(value)
             local policy = byOwner[owner]
             if policy ~= nil and policy.beforeSave ~= nil then
                 if isolated then
@@ -572,8 +573,8 @@ local type Captures = {
     items: {[integer]: any}
 }
 
-local knownIds = setmetatable({}, {__mode = "k"}) as {[any]: integer | false}
-local knownCaptures = setmetatable({}, {__mode = "k"}) as {[any]: Captures}
+local knownIds = metatable.weak("k") as {[any]: integer | false}
+local knownCaptures = metatable.weak("k") as {[any]: Captures}
 
 local function functionIdOf(value: any): integer?
     local kind = type(value)
@@ -921,7 +922,7 @@ local function prepareGraph(
         storage = storage,
         checkRoot = function(root: any): nil
             if expected ~= nil then
-                assert(getmetatable(root) == expected, "snapshot: loaded root does not match requested type")
+                assert(metatable.get(root) == expected, "snapshot: loaded root does not match requested type")
             end
         end,
         rootReplacement = target ~= nil and {
@@ -1108,7 +1109,7 @@ end
 
 export function loadInto(bytes: string, target: any, policies: any, resources: any): (any, {any})
     assert(
-        type(target) == "table" and reflection.snapshotShapes()[getmetatable(target)] ~= nil,
+        type(target) == "table" and reflection.snapshotShapes()[metatable.get(target)] ~= nil,
         "snapshot: loadInto needs a record target"
     )
 
@@ -1122,7 +1123,7 @@ export function track(object: any, requested: string): nil
     if existing ~= nil then
         assert(existing == kind, "snapshot: the table is already tracked as " .. existing)
     else
-        assert(getmetatable(object) == nil, "snapshot: a tracked resource must start as a plain table")
+        assert(metatable.get(object) == nil, "snapshot: a tracked resource must start as a plain table")
         tracked[object] = kind
     end
 end
