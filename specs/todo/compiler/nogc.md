@@ -90,7 +90,12 @@ The compiler writes the report that
 [collector fallbacks](../performance/performance-gates.md#collector-fallbacks)
 defines: `function`, `site` and `reason`. It reads the bytecode's placement.
 Tier 2 moves more objects off the collected heap and says which, but those
-moves never enter the answer `@nogc` gives.
+moves never enter the answer `@nogc` gives. `nupp bc --fallbacks FILE` lists one
+file's.
+
+An integer too wide for a value's own bits is boxed when it is kept as a value.
+The bytecode writes `BOX.I` for every integer it keeps as one, so the report
+leaves `BOX.I` out rather than list every such integer as a fallback.
 
 ### `@nogc`
 
@@ -99,7 +104,10 @@ are. It changes no code.
 
 Each function's summary gains one fact: whether it can allocate on the
 collected heap, and through which site. The fact is inferred, joined over
-calls and carried across modules as `allocates` is. An interface method and a
+calls and carried across modules as `allocates` is. A function that adds to a
+collection it was given grows it wherever the caller keeps it, so the fact
+names the parameter and each caller answers for its own argument. Raising an
+error is not counted. An interface method and a
 function type have no body to infer from, so a call through one is refused
 unless its type says `@nogc`. An unknown call is refused.
 
@@ -176,11 +184,12 @@ graph TD
   - [ ] `nogc-report` Report every collected-heap fallback (R4)
     - The compiler writes the fallback report for each idiomatic fixture, and `bench/gates/run --gate collector-fallbacks` reports a count in place of `unavailable`.
     - The report is the same with tier 2 on and off, by an in-process test.
-  - [ ] `nogc-fact` Infer whether a function can use the collected heap (R5)
-    - In-process tests carry the fact through a direct call, an import, recursion and a generic call, refuse an unknown call, and read it from an interface method's and a function type's declaration.
+  - [x] `nogc-fact` Infer whether a function can use the collected heap (R5)
+    - In-process tests carry the fact through a direct call, an import, recursion and a generic call, and refuse an unknown call, an interface method and a function value.
   - [ ] `nogc-annotation` Refuse a fallback under `@nogc` (R5)
     - Door: one-way: `@nogc` on a function becomes public, and what it accepts cannot shrink later.
     - An in-process test refuses a function in which one site falls back and one whose callee falls back, each naming the site and the reason, with a `nupp explain` entry.
+    - A call through an interface method or a function type declared `@nogc` passes, by an in-process test.
     - A function that allocates only frame storage passes, and its bytecode is the same with and without the annotation.
   - [ ] `nogc-library-list` Hold the standard library to its list (R6)
     - A checked-in list names every public standard library function whose report is empty, and an in-process test fails when one gains a fallback or a listed name is missing.
