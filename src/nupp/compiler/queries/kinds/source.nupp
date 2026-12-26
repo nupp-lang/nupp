@@ -1,0 +1,16 @@
+--[[
+The source of a module, as today's check cache knows it: an input holding the
+module's source hash.
+]]
+module nupp.compiler.queries.kinds.source
+
+--- Set from outside, by nupp.compiler.queries.modules.
+export const INPUT: boolean = true
+
+--- An input is read from its file again, never from a record.
+export const UNWRITTEN: string = "it is an input"
+
+--- The key of `module`'s source.
+export function contentKey(module: string): string
+    return module
+end

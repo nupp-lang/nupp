@@ -147,6 +147,10 @@ M.DECLARED = {
         seconds = 6,
         reason = "not yet measured hosted; 35.1 s in a local container where randomtest takes 31.8 s against 3.2 s hosted"
     },
+    querykindstest = {
+        seconds = 6,
+        reason = "not yet measured hosted; 28.8 s on a busy MacBook, 0.1 s of it the tests and the rest loading"
+    },
     randomtest = {
         seconds = 6,
         reason = "3.2 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
