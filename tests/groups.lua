@@ -188,7 +188,8 @@ logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
-randomprogramstest fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
+randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest spinavigationtest
+cichangeclassifiertest authorcheckstest
 toollayeringtest testrunnertest declarationstest builderstest stencilstest stitchtest typedruntest bytecodeformattest bytecodeverifytest
 framerootstest allocationsitestest fallbackreporttest placementtest typedrecordstest typedsectionstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
@@ -243,7 +244,9 @@ for name in (
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
-for name in ("pooltest structpooltest randomtest stringhelperstest nuppsuitetest windowtest gamepadtest"):gmatch("%S+") do
+for name in (
+    "pooltest structpooltest randomtest stringhelperstest nuppsuitetest windowtest gamepadtest"
+):gmatch("%S+") do
     scopes[name] = "component"
 end
 for name in (
