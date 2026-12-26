@@ -293,15 +293,25 @@ const WORD = 8
 const INSTRUCTION = 16
 const DESCRIPTOR: {
     owners: integer,
-    records: integer
-} = {owners = 2, records = 4}
+    records: integer,
+    signatures: integer
+} = {owners = 2, records = 4, signatures = 5}
 const RECORD: {
     words: integer,
+    signature: integer,
     code: integer,
     instructions: integer,
     values: integer,
     lands: integer
-} = {words = 15, code = 5, instructions = 6, values = 7, lands = 14}
+} = {words = 15, signature = 3, code = 5, instructions = 6, values = 7, lands = 14}
+
+const SIGNATURE: {
+    words: integer,
+    parameters: integer
+} = {words = 4, parameters = 2}
+
+-- The kind of a parameter any value may be passed for.
+const ANY_VALUE = "\4\0\0\0\0\0\0\0"
 
 -- The little-endian word at byte `at` (from zero) of `bytes`.
 local function wordAt(bytes: string, at: integer): integer
@@ -428,6 +438,11 @@ export function runCode(code: {{any}}, main: string?, lands: boolean?): any
     end
     local text = table.concat(encoded)
     local patched = chunk:sub(1, start) .. text .. chunk:sub(start + count * INSTRUCTION + 1)
+    -- The carrier's signature asks for an integer, and `main` may pass anything.
+    local signatures = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.signatures * WORD)
+    local signature = signatures + wordAt(chunk, record + RECORD.signature * WORD) * SIGNATURE.words * WORD
+    local kind = CHUNK_HEADER + wordAt(chunk, signature + SIGNATURE.parameters * WORD)
+    patched = patched:sub(1, kind) .. ANY_VALUE .. patched:sub(kind + WORD + 1)
     if lands then
         local at = record + RECORD.lands * WORD
         patched = patched:sub(1, at) .. "\1" .. patched:sub(at + 2)
