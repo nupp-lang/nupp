@@ -84,4 +84,17 @@ function M.anAbsolutePathInTheCurrentProjectKeepsItsEdition(): nil
     test.eq(compilerEnv.editionForPath(env, outside), 1, "nor is a path outside the root")
 end
 
+-- A command run below a project finds the project above it, and names the file
+-- relative to where it runs.
+function M.aRelativePathInAProjectFoundAboveKeepsItsEdition(): nil
+    local above = fixture.fs.absolute(".")
+    local env = {roots = {above, above .. "/src"}, config = {edition = 2}, rootDir = above}
+    test.eq(compilerEnv.editionForPath(env, "src/nupp/compiler/edition.nupp"), 2, "a relative path below the root")
+    test.eq(compilerEnv.editionForPath(env, "../elsewhere/module.nupp"), 1, "a relative path outside the root")
+    local inner = {roots = {above .. "/src"}, config = {edition = 2}, rootDir = above .. "/src"}
+    test.eq(compilerEnv.editionForPath(inner, "tests/program.nupp"), 1, "a path below another folder")
+    local climbing = {roots = {"tests/../src"}, config = {edition = 2}, rootDir = "tests/.."}
+    test.eq(compilerEnv.editionForPath(climbing, "src/nupp/compiler/edition.nupp"), 2, "a relative root that climbs")
+end
+
 return M
