@@ -86,7 +86,7 @@ local function duplicate(
 ): projectgraph.Failure
     return {
         code = "NUPP1002",
-        filename = packagemanifest.located(root),
+        filename = assert(packagemanifest.located(root)),
         msg = ("module %q is defined twice in %s's project closure"):format(name, label),
         notes = {left .. " (" .. leftOwner .. ")", right .. " (" .. rightOwner .. ")"},
         help = "rename one module so each module name has one source in this project closure",

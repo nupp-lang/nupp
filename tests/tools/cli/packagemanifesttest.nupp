@@ -1,11 +1,12 @@
 -- A `package.nupp`: what its one `Manifest` value may hold, where it says a
 -- mistake was written, and which file names a package root.
+local loader: any = require
 local test = require("assert")
-local fs = require("nupp.compiler.fs")
-local editionmigrate = require("nupp.tools.editionmigrate")
-local manifest = require("nupp.tools.build.manifest")
-local packagemanifest = require("nupp.compiler.packagemanifest")
-local projectenv = require("nupp.compiler.project.env")
+local fs: any = loader("nupp.compiler.fs")
+local editionmigrate: any = loader("nupp.tools.editionmigrate")
+local manifest: any = loader("nupp.tools.build.manifest")
+local packagemanifest: any = loader("nupp.compiler.packagemanifest")
+local projectenv: any = loader("nupp.compiler.project.env")
 local suite = {}
 
 local function read(source: string): any
