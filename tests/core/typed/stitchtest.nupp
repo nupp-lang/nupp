@@ -1,0 +1,246 @@
+-- The stitcher (nupp.core.stitch): what it keeps in registers, what it writes
+-- back and where, the position map, and how each hole is filled.
+local test = require("assert")
+
+-- The stitcher is internal to the `nupp` namespace, so the suite reaches it by
+-- name when it runs.
+local loader: any = require
+local stitch: any = loader("nupp.core.stitch")
+local source: any = loader("nupp.core.stitch.source")
+local patch: any = loader("nupp.core.stitch.patch")
+local stencils: any = loader("nupp.core.stencils")
+local words: any = loader("nupp.core.bytecode.words")
+
+local M = {}
+
+local MACHINES = {"x64", "arm64"}
+local CODES = words.opcodeTable()
+
+-- The 16 bytes the runtime has each instruction in, from an address any
+-- machine's hole for one holds.
+const FIRST_ADDRESS: integer = 0x100000
+const INSTRUCTION_BYTES: integer = 16
+
+-- Where the functions outside are said to be.
+const OUTSIDE: integer = 0x123456789a
+
+-- A function of `instructions` whose frame's slots have `kinds`, as the
+-- stitcher takes it.
+local function read(instructions: {any}, kinds: {string}, layout: any?): any
+    local given: any = layout or {}
+
+    return source.read(
+        CODES,
+        {
+            name = "sample",
+            code = words.encodeAll(CODES, instructions),
+            pool = {},
+            layout = {
+                kinds = kinds,
+                structs = given.structs or {},
+                safepoints = {},
+                cleanups = given.cleanups or {},
+                suspends = false
+            }
+        },
+        function(index: integer): integer
+            return FIRST_ADDRESS + (index - 1) * INSTRUCTION_BYTES
+        end
+    )
+end
+
+local function stitched(machine: string, code: any): any
+    return stitch.stitch(stencils.shipped(machine), code, function(_: string): integer
+        return OUTSIDE
+    end)
+end
+
+local function stencil(machine: string, name: string): any
+    local found = stencils.shipped(machine).byName[name]
+    assert(found ~= nil, name)
+
+    return found
+end
+
+-- Whether `piece` reads or writes a slot of the frame through `hole`.
+local function touches(piece: any, hole: string): boolean
+    for _, found in ipairs(piece.holes) do
+        if found.to == hole then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- total, at, one, limit = 0, 0, 1, 1000
+-- repeat total, at = total + at, at + one until at >= limit
+local function summing(): any
+    return read(
+        {
+            {"ENTER", 4, 0, 0},
+            {"KINT", 0, 0},
+            {"KINT", 1, 0},
+            {"KINT", 2, 1},
+            {"KINT", 3, 1000},
+            {"ADD.I64", 0, 0, 1},
+            {"ADD.I64", 1, 1, 2},
+            {"JLT.I64", 1, 3, -4},
+            {"JMP", -1}
+        },
+        {"raw", "raw", "raw", "raw"}
+    )
+end
+
+local ADD, COMPARE, AFTER = 7, 8, 9
+
+function M.aFunctionIsReadWithItsJumpsAndSlots(): nil
+    local code = summing()
+    test.eq(#code.instructions, 9)
+    test.eq(code.instructions[COMPARE].target, 6)
+    test.eq(code.instructions[AFTER].target, AFTER)
+    test.eq(code.instructions[5].operands.d, 1000)
+    test.eq(code.values, 0)
+    test.eq(code.integers, 4)
+end
+
+function M.aSumStaysInARegisterUntilItsComparison(): nil
+    for _, machine in ipairs(MACHINES) do
+        local positions = stitched(machine, summing()).positions
+        local add = stencil(machine, "ADD.I64 " .. positions[ADD].variant)
+        local compare = stencil(machine, "JLT.I64 " .. positions[COMPARE].variant)
+        test.eq(positions[COMPARE].cached.r0, "i1", machine)
+        test.eq(positions[COMPARE].flushed, false, machine)
+        test.eq(touches(add.main, "NUPP_HOLE_SLOT_I_A"), false, machine .. " stores the sum")
+        test.eq(touches(compare.main, "NUPP_HOLE_SLOT_I_A"), false, machine .. " loads the sum")
+    end
+end
+
+function M.whatFollowsIsReachedWithoutAJump(): nil
+    for machine, jump in pairs({x64 = 5, arm64 = 4}) do
+        local positions = stitched(machine, summing()).positions
+        local add = stencil(machine, "ADD.I64 " .. positions[ADD].variant)
+        test.eq(add.falls, true, machine)
+        test.eq(positions[COMPARE].offset - positions[ADD].offset, #add.main.code - jump, machine)
+    end
+end
+
+function M.theFrameHoldsEverySlotAtABlocksStart(): nil
+    for _, machine in ipairs(MACHINES) do
+        local made = stitched(machine, summing())
+        local store = stencil(machine, "MOV.I s,r0")
+        for _, index in ipairs({1, 6, AFTER}) do
+            test.eq(made.positions[index].flushed, true, ("%s %d"):format(machine, index))
+            test.eq(next(made.positions[index].cached), nil, ("%s %d"):format(machine, index))
+        end
+        -- The sum is stored before the next block's entry, and once more
+        -- where the branch is taken.
+        local slot: integer = 8
+        local bytes = patch.fill(store.main.code, store.main.holes, 0, function(name: string): integer
+            return name:find("SLOT", 1, true) ~= nil and slot or #store.main.code
+        end):sub(1, 4)
+        local found, at = 0, 1
+        while true do
+            local from = made.code:find(bytes, at, true)
+            if from == nil then
+                break
+            end
+            found += 1
+            at = (from as integer) + 1
+        end
+        test.eq(found, 2, machine .. " writes the sum back on each way out")
+    end
+end
+
+-- Doubles an integer, then runs `instruction` over the frame.
+local function reaching(instruction: {any}): any
+    return read(
+        {{"ENTER", 2, 0, 0}, {"KINT", 0, 5}, {"ADD.I64", 1, 0, 0}, instruction, {"ADD.I64", 1, 1, 0}, {"JMP", -1}},
+        {"box", "box", "box", "raw", "raw"}
+    )
+end
+
+function M.theFrameHoldsEverySlotAroundACallAndASafepoint(): nil
+    for _, machine in ipairs(MACHINES) do
+        for _, instruction in ipairs({{"CALL", 0, 1, 1, 0}, {"BOX.I", 0, 1}}) do
+            local positions = stitched(machine, reaching(instruction)).positions
+            for _, index in ipairs({4, 5}) do
+                local name = ("%s %s %d"):format(machine, instruction[1] as string, index)
+                test.eq(positions[index].flushed, true, name)
+                test.eq(next(positions[index].cached), nil, name)
+            end
+        end
+    end
+end
+
+function M.aSlotAPointerReachesIsNeverLeftInARegister(): nil
+    local kinds = {"raw", "raw", "raw", "raw"}
+    local instructions = {{"ENTER", 4, 0, 0}, {"ADD.I64", 1, 1, 2}, {"ADD.I64", 0, 1, 1}, {"JMP", -1}}
+    local plain = read(instructions, kinds)
+    local pinned = read(instructions, kinds, {structs = {{first = 1, count = 1}}})
+    test.eq(pinned.pinned.i1, true)
+    for _, machine in ipairs(MACHINES) do
+        test.eq(stitched(machine, plain).positions[3].cached.r0, "i1", machine)
+        test.eq(next(stitched(machine, pinned).positions[3].cached), nil, machine)
+    end
+end
+
+function M.anOpcodeWithoutAStencilIsRefused(): nil
+    local code = summing()
+    local renamed: any = {}
+    for key, value in pairs(code.instructions[ADD].opcode) do
+        renamed[key] = value
+    end
+    renamed.name = "NONE"
+    code.instructions[ADD].opcode = renamed
+    local ok, problem = pcall(stitched, "x64", code)
+    test.eq(ok, false)
+    test.contains(tostring(problem), "stitch: no stencil NONE")
+end
+
+-- The word of an arm64 instruction, or `code` itself.
+local function word(value: integer): string
+    return patch.bytes(value, 4)
+end
+
+function M.eachHoleIsFilledAsItsInstructionEncodesIt(): nil
+    local cases: {
+        {any}
+    } = {
+        {"x64 relative", "\xe9\0\0\0\0", 1, "rel32", -4, 0x100, "\xe9" .. word(0x100 - 0x45)},
+        {"x64 absolute", "\xb8\0\0\0\0", 1, "abs32", 0, 7, "\xb8\7\0\0\0"},
+        {"a quad", ("\0"):rep(8), 0, "abs64", 0, OUTSIDE, patch.bytes(OUTSIDE, 8)},
+        {"b", word(0x14000000), 0, "branch26", 0, 0x20, word(0x17fffff8)},
+        {"b.lt", word(0x5400000b), 0, "branch19", 0, 0x60, word(0x5400010b)},
+        {"movz", word(0xd2800009), 0, "mov0", 0, 0x12345, word(0xd28468a9)},
+        {"movk", word(0xf2a00009), 0, "mov1", 0, 0x12345, word(0xf2a00029)},
+        {"ldr", word(0xf94002a9), 0, "slot", 0, 0x28, word(0xf94016a9)}
+    }
+    for _, case in ipairs(cases) do
+        local filled = patch.fill(
+            case[2],
+            {{offset = case[3], kind = case[4], to = "X", addend = case[5]}},
+            0x40,
+            function(_: string): integer
+                return case[6]
+            end
+        )
+        test.eq(filled, case[7], case[1])
+    end
+end
+
+function M.aBranchOutOfReachIsRefused(): nil
+    for kind, reach in pairs({branch19 = 1 << 20, branch26 = 1 << 27, rel32 = 1 << 31}) do
+        local hole = {offset = 0, kind = kind, to = "X", addend = 0}
+        local ok = pcall(patch.fill, "\0\0\0\0", {hole}, 0, function(_: string): integer
+            return reach - 4
+        end)
+        test.eq(ok, true, kind)
+        ok = pcall(patch.fill, "\0\0\0\0", {hole}, 0, function(_: string): integer
+            return reach
+        end)
+        test.eq(ok, false, kind)
+    end
+end
+
+return M

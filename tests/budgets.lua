@@ -63,8 +63,8 @@ M.DECLARED = {
         reason = "34.7 s at most over two hosted Linux arm64 runs on 25 December 2026, loading included: it compiles the programs its cases compile"
     },
     conformanceincrementaltest = {
-        seconds = 16,
-        reason = "9.7 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
+        seconds = 56,
+        reason = "34.7 s at most over five hosted Linux arm64 runs on 25 December 2026, loading included"
     },
     conformancelanguagetest = {
         seconds = 60,
@@ -111,8 +111,8 @@ M.DECLARED = {
         reason = "new on 24 December 2026, before a hosted-runner time: 22.2 s of cases in a dev container reprinting 19.8 MB"
     },
     gputest = {
-        seconds = 16,
-        reason = "9.5 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"
+        seconds = 55,
+        reason = "34.3 s at most over five hosted Linux arm64 runs on 25 December 2026, loading included"
     },
     handlerordertest = {
         seconds = 27,
@@ -181,6 +181,10 @@ M.DECLARED = {
     snapshotstoragetest = {
         seconds = 51,
         reason = "31.5 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
+    },
+    stencilstest = {
+        seconds = 60,
+        reason = "new on 26 December 2026, before a hosted-runner time: it checks the typed step function and derives every handler from it, in 1.8 times what declarationstest takes beside it"
     },
     streamadapterstest = {
         seconds = 60,

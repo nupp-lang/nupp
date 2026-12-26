@@ -101,7 +101,7 @@ counts unless `NUPP_CORE_JIT=1`.
 Generated C (`compiler/cemit/`, `nupp __core-c`, `scripts/core-c`) still
 builds the runtime on every target, and the owned backend's code is held to
 `clang -O2` on the same graph through `clang-comparison`'s C rendering
-(`tests/compiler/pe/graphc.lua`), recorded under
+(`src/nupp/core/stencils/render.nupp`), recorded under
 [`docs/evidence/backend-quality/`](../../../docs/evidence/backend-quality/README.md).
 
 The [core interpreter](core-interpreter.md#design) and the stencil tier
@@ -526,6 +526,7 @@ graph TD
     - A position reached with a fifth fact set takes the generic path, and a loop over dynamic data is never unrolled, each shown by an in-process test.
   - [ ] `opt-graph-differential` Run tier 2 graphs against the interpreter (R1, R4)
     - Every conformance case compiled through tier 2 with no passes gives the interpreter's result, including the f32, sized integer and `fma` rounding cases.
+    - The collected-heap fallback report (`nupp bc --fallbacks`) is the same with tier 2 on and off, by an in-process test.
 - [ ] `opt-speculation` Speculate with guards and recover at exits (**PHASE**)
   - [ ] `opt-profiles` Record profiles at every `assume` site (R2)
     - Tiers 0 and 1 record what each `assume` site observed and count function entries and loop headers, and an in-process test reads the profile a run left through the frame layout table.

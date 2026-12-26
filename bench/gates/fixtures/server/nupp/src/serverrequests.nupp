@@ -1,0 +1,84 @@
+--[[
+The server fixture's requests, from bytes to replies: what `server` does
+between a read and a write. It touches no socket, so the collector fallback
+profile (`bench/gates/fixtures/fallbacks`) runs the same code without one.
+]]
+module serverrequests
+
+local json = require("serde.json")
+
+local counts: {[string]: integer} = {}
+local size: integer = 0
+
+local function response(status: string, body: string): string
+    return "HTTP/1.1 "
+        .. status
+        .. "\r\ncontent-type: application/json\r\ncontent-length: "
+        .. #body
+        .. "\r\n\r\n"
+        .. body
+end
+
+local NOT_FOUND = response("404 Not Found", [[{"error":"not found"}]])
+local BAD_REQUEST = response("400 Bad Request", [[{"error":"bad request"}]])
+
+--- The answer to one request.
+local function answer(method: string, target: string, body: string): string
+    if method ~= "POST" or target ~= "/update" then
+        return NOT_FOUND
+    end
+    local request = json.decodevalue(body)
+    if type(request) ~= "table" then
+        return BAD_REQUEST
+    end
+    local key = request.key
+    local delta = request.delta
+    if type(key) ~= "string" or math.type(delta) ~= "integer" then
+        return BAD_REQUEST
+    end
+    local name = key as string
+    local previous = counts[name]
+    if previous == nil then
+        size = size + 1
+    end
+    local value = (previous or 0) + delta as integer
+    counts[name] = value
+
+    return response(
+        "200 OK",
+        "{\"key\":" .. json.encodevalue(name) .. ",\"value\":" .. value .. ",\"size\":" .. size .. "}"
+    )
+end
+
+--- One connection's bytes that no reply has answered yet.
+export record Connection
+    buffer: string = ""
+
+    --- Adds `bytes` read from the peer.
+    function receive(self, bytes: string): nil
+        self.buffer = self.buffer .. bytes
+    end
+
+    --- The reply to the next whole request, and whether the peer asked to close
+    --- after it. Nothing until more bytes arrive.
+    function reply(self): (string?, boolean)
+        local buffer = self.buffer
+        local headEnd = buffer:find("\r\n\r\n", 1, true)
+        if headEnd == nil then
+            return nil, false
+        end
+        local head = buffer:sub(1, headEnd + 1)
+        local lower = head:lower()
+        local length = math.tointeger(tonumber(lower:match("\r\ncontent%-length:%s*(%d+)\r\n") or "0")) or 0
+        local bodyStart = headEnd + 4
+        if #buffer < bodyStart + length - 1 then
+            return nil, false
+        end
+        local method, target = head:match("^(%u+) (%S+) HTTP/1%.1\r\n")
+        local body = buffer:sub(bodyStart, bodyStart + length - 1)
+        self.buffer = buffer:sub(bodyStart + length)
+        local reply = method == nil and BAD_REQUEST or answer(method as string, target as string, body)
+
+        return reply, lower:find("\r\nconnection:%s*close\r\n") ~= nil
+    end
+end

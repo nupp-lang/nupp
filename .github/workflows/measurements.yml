@@ -28,34 +28,22 @@ on:
 permissions:
   contents: read
 
-# A draft push can arrive after ready_for_review for the same ref.
-# Keep its skipped run from canceling the checks that just started.
 concurrency:
-  group: ${{ github.event.pull_request.draft && 'draft-' || '' }}${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   reification:
     name: Array-of-structs / ${{ matrix.name }}
-    # A draft runs nothing; marking it ready starts the run.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        # A pull request leaves hosted macOS out unless it is labeled
-        # `ci:macos`, as the Compiler matrix does: the change was measured on
-        # a Mac before it was pushed. Release tags, the nightly job and manual
-        # runs keep it.
-        include: >-
-          ${{ fromJSON(format('[{0},{1}{2}]',
-          '{"name":"Linux x64","os":"ubuntu-24.04","timeout":95,"artifact":"linux-x64"}',
-          '{"name":"Windows x64","os":"windows-2022","timeout":135,"artifact":"windows-x64"}',
-          (github.event_name != 'pull_request'
-          || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
-          && ',{"name":"macOS arm64","os":"macos-15","timeout":240,"artifact":"macos-arm64"}'
-          || '')) }}
+        include:
+          - {name: Linux x64, os: ubuntu-24.04, timeout: 95, artifact: linux-x64}
+          - {name: Windows x64, os: windows-2022, timeout: 135, artifact: windows-x64}
+          - {name: macOS arm64, os: macos-15, timeout: 240, artifact: macos-arm64}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
