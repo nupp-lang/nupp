@@ -526,27 +526,29 @@ end
 
 local type ResourceDescriptors = {[any]: string}
 
--- Loaded closures can capture the default environment and the original
--- builtin functions used by guarded calls. The scratch instance has its own
--- copies, with no application globals written into them.
-local AMBIENT = "nupp.scratch.environment"
+-- A closure of a chunk loaded from source captures the default environment and
+-- the original library functions its guarded calls use. They belong to the
+-- running program, down to its standard streams, so a graph that can hold code
+-- names them and is given the restoring program's own. Nothing a program wrote
+-- into its globals travels, as nothing does for a chunk compiled into it.
+const ENVIRONMENT = "nupp.environment"
 
-local function captureScratchBinding(object: any): (string?, string?)
+local function captureEnvironment(object: any): (string?, string?)
     if object == libraries.functions._G then
-        return AMBIENT, "globals"
+        return ENVIRONMENT, "globals"
     elseif object == libraries.originals then
-        return AMBIENT, "originals"
+        return ENVIRONMENT, "originals"
     elseif object == libraries.functions._G.require then
-        return AMBIENT, "require"
+        return ENVIRONMENT, "require"
     elseif object == libraries.originals["require"] then
-        return AMBIENT, "originalRequire"
+        return ENVIRONMENT, "originalRequire"
     end
 
     return nil, nil
 end
 
-local function bindScratchResource(kind: string, descriptor: string): any
-    if kind ~= AMBIENT then
+local function bindEnvironment(kind: string, descriptor: string): any
+    if kind ~= ENVIRONMENT then
         return nil
     end
     if descriptor == "globals" then
@@ -560,7 +562,7 @@ local function bindScratchResource(kind: string, descriptor: string): any
     elseif descriptor == "originalRequire" then
         loader = libraries.originals["require"]
     end
-    assert(type(loader) == "function", "snapshot: invalid or missing scratch loader")
+    assert(type(loader) == "function", "snapshot: this program has no loader")
 
     return loader
 end
@@ -771,6 +773,13 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
     for name, handle in pairs(files.standard) do
         bindings[handle], objects[name] = name, handle
     end
+    local globals = libraries.functions._G
+    for _, object in ipairs({globals, libraries.originals, globals.require}) do
+        local _, name = captureEnvironment(object)
+        if name ~= nil and bindings[object] == nil then
+            bindings[object], objects[name] = name, object
+        end
+    end
 
     return bindings, objects
 end
@@ -892,9 +901,7 @@ local function saveGraph(
         tableMetatable = tableMetatable,
         sets = setBindings,
         copyTableField = copyTableField,
-        captureBinding = checkpoint and captureCheckpointBinding
-        or copyTableField ~= nil and captureScratchBinding
-        or nil,
+        captureBinding = checkpoint and captureCheckpointBinding or executable and captureEnvironment or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,
@@ -995,7 +1002,7 @@ local function prepareGraph(
         tableMetatable = tableMetatable,
         sets = setBindings,
         prepareTables = prepareTables,
-        bindResource = checkpoint and bindCheckpointResource or prepareTables ~= nil and bindScratchResource or nil,
+        bindResource = checkpoint and bindCheckpointResource or executable and bindEnvironment or nil,
         callables = executable and callables or nil,
         threads = checkpoint and threadBindings or nil,
         storage = storage,

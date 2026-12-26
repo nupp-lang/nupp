@@ -58,6 +58,36 @@ function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
     end)
 end
 
+-- The suite is a chunk loaded from source itself, so its closures hold what
+-- such a chunk's do.
+function M.aClosureUsesTheGlobalsOfTheProgramThatRestoresIt(): nil
+    local uses = {count = 0}
+    local restored = snapshot.load(
+        snapshot.save({
+            uses = uses,
+            raise = function(problem: string): nil
+                uses.count += 1
+                error(problem)
+            end,
+            globals = function(): any
+                return _G
+            end
+        })
+    )
+    fails("no seed", function(): nil
+        restored.raise("no seed")
+    end)
+    assert(restored.uses.count == 1 and uses.count == 0, "what it captured is copied")
+    assert(restored.globals() == _G, "the globals are not")
+    local source = "return function(text) return require('string').upper(text) end"
+    local chunk = assert(load(source, "=globals", "t"))() as any
+    local shout = snapshot.load(snapshot.save({call = chunk})).call
+    assert(shout("a") == "A", "a chunk load compiled finds its libraries")
+    -- An environment of the chunk's own is ordinary data.
+    local own = assert(load("return function() return own end", "=own", "t", {own = 4}))() as any
+    assert(snapshot.load(snapshot.save({call = own})).call() == 4, "an environment load was given is saved")
+end
+
 function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
     local copy = snapshot.load(snapshot.save(markers))

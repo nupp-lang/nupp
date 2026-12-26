@@ -66,6 +66,10 @@ A save runs each policy it meets, so the module that declares the policy has to
 be loaded. The checker loads it for a type the saved value names. For a type
 reached only through `any`, the program has to have required that module first.
 
+A closure keeps copies of the variables it captured, but globals belong to the
+running program. A restored closure uses the globals of the program that restores
+it, so what a program wrote into `_G` is not in the save.
+
 ## Where a policy lives
 
 The checker finds a type's policy by the type's identity. No registry exists at
