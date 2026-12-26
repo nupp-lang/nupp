@@ -24,6 +24,10 @@ const bindingtimes = require("nupp.build.declarations.bindingtimes")
 const nativegraph = require("nupp.compiler.vm.nativegraph")
 const oracle = require("nupp.compiler.backend.oracle")
 const ir = require("nupp.compiler.backend.ir")
+const regex = require("regex")
+
+const LITERAL = regex.compile([=[^(?:([0-9A-Za-z_]+)[[:space:]]*=[[:space:]]*)?([0-9A-Za-z.]+)\n$]=])
+const SIGNATURE = regex.compile([=[^(\([^()]*(?:\([^()]*\)[^()]*)*\))[[:space:]]*:[[:space:]]*([0-9A-Za-z_]+)]=])
 
 --- A handler to compile: its opcode, and the constant its arm tests for.
 export type Arm = {
@@ -202,12 +206,16 @@ local function runtimeConstant(unit: Unit, node: any, name: string, field: strin
     local declared: string? = nil
     local value: string? = nil
     for _, form in ipairs({" = ", ": "}) do
-        local _, stop = text:find("\nexport const " .. field .. form, 1, true)
-        if stop ~= nil then
-            declared, value = text:match(
-                "^([%w_]*)%s*=?%s*([%w%.]+)\n",
-                (stop as integer) - (form == " = " and 2 or -1)
-            )
+        local opening = "\nexport const " .. field .. form
+        local start = text:index(opening)
+        if start ~= nil then
+            local from = start + #opening
+            local written = LITERAL:find(text:sub(from, text:index("\n", from)))
+            if written ~= nil and (form == ": " or written:get(1) == nil) then
+                declared, value = written:get(1) or "", written:get(2) as string
+            else
+                declared, value = nil, nil
+            end
         end
     end
     if value == nil then
@@ -240,8 +248,10 @@ local function runtimeSignature(unit: Unit, node: any, name: string, field: stri
         return known as Signature
     end
     local text = runtimeText(unit, node, name)
-    local _, stop = text:find("\nexport function " .. field .. "(", 1, true)
-    local params, result = text:match("^(%b())%s*:%s*([%w_]+)", stop as integer? or #text + 1)
+    local opening = "\nexport function " .. field
+    local start = text:index(opening .. "(")
+    local written = start and SIGNATURE:find(text:sub(start + #opening)) or nil
+    local params, result = written?.:get(1), written?.:get(2) as string
     if params == nil then
         fail(unit, node, key .. " is not an exported function")
     end

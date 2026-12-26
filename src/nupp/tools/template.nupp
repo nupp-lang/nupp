@@ -37,6 +37,9 @@ local bundled = require("nupp.compiler.bundledlist")
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 local syntax = require("nupp.compiler.shellsyntax")
+const regex = require("regex")
+
+const FORBIDDEN_IN_VALUE = regex.compile([=[[/\\\x00]]=])
 
 local join, normalize = fs.join, fs.normalize
 local basename = fs.basename
@@ -64,7 +67,6 @@ const REMOTE_STEPS = {git = true}
 --- A value reaches both file contents and path components, and a path component
 --- is where it can do harm. Refused here rather than after substitution so the
 --- message names the variable the user typed rather than the path it produced.
-const FORBIDDEN_IN_VALUE = "[/\\%z]"
 
 --- Where a template came from, after resolution and before anything is read.
 export record Source
@@ -633,7 +635,7 @@ export function substitute(text: string, values: {[string]: string}, where: stri
         return nil, failure
     end
 
-    return (expanded:gsub("%z" .. "ESCAPED" .. "%z", "${"))
+    return (expanded:replace("\0ESCAPED\0", "${"))
 end
 
 local function resolveValues(
@@ -686,7 +688,7 @@ local function resolveValues(
         -- actually produces is checked by `componentsAreSafe`, so this ban is the
         -- earlier and better-worded half of the same refusal rather than the only
         -- one.
-        if key ~= "directory" and value:find(FORBIDDEN_IN_VALUE) then
+        if key ~= "directory" and FORBIDDEN_IN_VALUE:test(value) then
             return nil, key .. " may not contain a path separator"
         end
         if declared and declared.pattern and not value:match(declared.pattern) then

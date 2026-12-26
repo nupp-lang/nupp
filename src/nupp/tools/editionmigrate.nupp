@@ -33,6 +33,9 @@ local relations = require("nupp.compiler.types.relations")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editiontypes = require("nupp.compiler.check.editiontypes")
 local migrate = require("nupp.tools.migrate")
+const regex = require("regex")
+
+const EDITION = regex.compile([=[(\bedition[[:space:]]*=[[:space:]]*)[0-9]+]=], {unicode = false})
 
 --- The code every flagged site is reported under.
 export const FLAGGED = "NUPP2157"
@@ -595,7 +598,10 @@ local function moveBytes(p: any, root: any, env: any, parents: {[any]: any}, sou
             end
         end
         local start: any = cst.firstToken(node)
-        local lineStart = source:sub(1, start.offset - 1):match("()[^\n]*$") as integer
+        local lineStart = start.offset as integer
+        while lineStart > 1 and source:byte(lineStart - 1) ~= 10 do
+            lineStart -= 1
+        end
         local indent = source:sub(lineStart, start.offset - 1):match("^[ \t]*$") or ""
         local text = making(made, name.text, chosen as string, indent)
         if not text then
@@ -1082,7 +1088,7 @@ export function planSource(source: string, path: string, env: any): (FilePlan?, 
     end
     eachNode(again.root, function(node: any): nil
         local callee = node.kind == "call" and node.obj or nil
-        local checking = callee and callee.kind == "dotIndex" and callee.name and callee.name.text:match("^checked")
+        local checking = callee and callee.kind == "dotIndex" and callee.name and callee.name.text:startswith("checked")
         if checking and node.editionUtf8 and node.args and node.args.exprs then
             local made = node.args.exprs[1]
             local token = made and made.editionUtf8 and cst.firstToken(made) or nil
@@ -1132,7 +1138,7 @@ end
 --- an `edition` key's value is replaced, and otherwise the key opens the table
 --- the manifest returns.
 export function manifestWithEdition(text: string): string?
-    local replaced, count = text:gsub("(%f[%w_]edition%s*=%s*)%d+", "%1" .. tostring(TARGET), 1)
+    local replaced, count = EDITION:replace(text, "${1}" .. tostring(TARGET), 1)
     if count == 1 then
         return replaced
     end

@@ -8,6 +8,9 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local formatter = require("nupp.tools.fmt")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
+const regex = require("regex")
+
+const BOUND_FUNCTION = regex.compile([=[\b(?:local|const)[[:space:]]+function[[:space:]]+]=], {unicode = false})
 
 export type ItemGroup = {
     title: string,
@@ -168,8 +171,7 @@ export function displaySignature(item: extractMod.Item): string
         if typed then
             return callableSignature(typed, item.returns)
         end
-        signature = signature:gsub("%f[%a]local%s+function%s+", "function ", 1)
-        signature = signature:gsub("%f[%a]const%s+function%s+", "function ", 1)
+        signature = BOUND_FUNCTION:replace(signature, "function ", 1)
         local prefix, suffix = signature:match("^(.-function)%s+[%w_%.:]+(.*)$")
         if prefix then
             return callableSignature(prefix .. suffix, item.returns)

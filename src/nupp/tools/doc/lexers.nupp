@@ -1,5 +1,10 @@
 module nupp.tools.doc.lexers
 
+const SPACE = " \t\r\n\v\f"
+-- What ends a shell word.
+const SHELL_BREAKS = " \t\r\n\v\f;|&()<>'\"`$"
+const SHELL_PARAMETERS = "?#@*!$-0123456789"
+
 --[[
 Token styles for the fence languages a technical document actually uses that
 are not Nupp or Lua: shell, PowerShell, JSON, TOML, C, Rust, ABNF and diffs.
@@ -87,7 +92,7 @@ local POWERSHELL: Spec = {
     foldCase = true,
     variables = true,
     commands = true,
-    word = "[%w_%-]",
+    word = "-",
 }
 
 local JSON: Spec = {quotes = "\"", escapes = true, constants = set("true false null"), stringKeys = true,}
@@ -98,7 +103,7 @@ local TOML: Spec = {
     escapes = true,
     constants = set("true false inf nan"),
     lineKeys = true,
-    word = "[%w_%-%.]",
+    word = "-.",
 }
 
 local C: Spec = {
@@ -130,7 +135,7 @@ local RUST: Spec = {
     constants = set("true false None Some Ok Err"),
 }
 
-local ABNF: Spec = {lineComments = {";"}, quotes = "\"", lineKeys = true, word = "[%w%-]",}
+local ABNF: Spec = {lineComments = {";"}, quotes = "\"", lineKeys = true, word = "-",}
 
 local SPECS: {
     [string]: Spec
@@ -176,6 +181,60 @@ local function stringEnd(source: string, at: integer, quote: string, escapes: bo
     return #source
 end
 
+local function isBlank(byte: integer): boolean
+    return byte == 0x20 or byte == 0x09 or byte == 0x0d
+end
+
+local function isWord(byte: integer): boolean
+    return byte >= 0x30 and byte <= 0x39
+        or byte >= 0x41 and byte <= 0x5a
+        or byte >= 0x61 and byte <= 0x7a
+        or byte == 0x5f
+end
+
+-- The run of bytes from `at` that `accepts` takes, which may be empty.
+local function run(source: string, at: integer, accepts: function(byte: integer): boolean): string
+    local stop = at
+    while stop <= #source and accepts(source:byte(stop) as integer) do
+        stop += 1
+    end
+
+    return source:sub(at, stop - 1)
+end
+
+-- The rest of the line from `at`.
+local function lineFrom(source: string, at: integer): string
+    local newline = source:index("\n", at)
+
+    return source:sub(at, newline and newline - 1 or #source)
+end
+
+-- The first byte at or after `at` that is not white space, or "" at the end.
+local function nextInk(source: string, at: integer): string
+    while at <= #source and SPACE:has(source:sub(at, at)) do
+        at += 1
+    end
+
+    return source:sub(at, at)
+end
+
+-- The variable a shell writes at `at`: `${name}`, `$name` or `$1`.
+local function shellVariable(source: string, at: integer): string?
+    local after = source:sub(at + 1, at + 1)
+    if after == "{" then
+        local line = lineFrom(source, at)
+        local close = line:index("}")
+
+        return close and line:sub(1, close) or line
+    end
+    local name = run(source, at + 1, isWord)
+    if name ~= "" then
+        return "$" .. name
+    end
+
+    return after ~= "" and SHELL_PARAMETERS:has(after) and "$" .. after or nil
+end
+
 local function keywordStyle(spec: Spec, word: string): string?
     local key = spec.foldCase and word:lower() or word
     if spec.keywords and spec.keywords[key] then
@@ -198,7 +257,21 @@ local function scan(source: string, spec: Spec): {Span}
         end
     end
 
-    local wordPattern = spec.word or "[%w_]"
+    -- What a word holds past letters, digits and underscores.
+    local extra = spec.word or ""
+
+    local function inWord(byte: integer): boolean
+        return isWord(byte) or extra:has(string.char(byte))
+    end
+
+    local function inShellWord(byte: integer): boolean
+        return not SHELL_BREAKS:has(string.char(byte))
+    end
+
+    local function inNumber(byte: integer): boolean
+        return isWord(byte) and byte ~= 0x5f or byte == 0x2e
+    end
+
     local index: integer = 1
     -- Whether nothing but blanks precede `index` on its line, and whether the
     -- next word starts a command.
@@ -212,13 +285,13 @@ local function scan(source: string, spec: Spec): {Span}
             lineStart, commandNext = true, true
             handled = true
         elseif char:match("%s") then
-            local blank = source:match("^[ \t\r]+", index) as string
+            local blank = run(source, index, isBlank)
             emit(blank)
             index = index + #blank
             handled = true
         end
         if not handled and spec.directives and lineStart and char == "#" then
-            local line = source:match("^[^\n]*", index) as string
+            local line = lineFrom(source, index)
             emit(line, "meta")
             index = index + #line
             handled = true
@@ -226,7 +299,7 @@ local function scan(source: string, spec: Spec): {Span}
         if not handled then
             for _, prefix in ipairs(spec.lineComments or {}) do
                 if startsWith(source, index, prefix) then
-                    local line = source:match("^[^\n]*", index) as string
+                    local line = lineFrom(source, index)
                     emit(line, "comment")
                     index = index + #line
                     handled = true
@@ -237,7 +310,7 @@ local function scan(source: string, spec: Spec): {Span}
         if not handled and spec.wordComments and char == "#" then
             local previous = index > 1 and source:sub(index - 1, index - 1) or " "
             if previous:match("[%s;|&(]") then
-                local line = source:match("^[^\n]*", index) as string
+                local line = lineFrom(source, index)
                 emit(line, "comment")
                 index = index + #line
                 handled = true
@@ -258,14 +331,13 @@ local function scan(source: string, spec: Spec): {Span}
         if not handled and spec.quotes and spec.quotes:find(char, 1, true) then
             local last = stringEnd(source, index, char, spec.escapes == true)
             local text = source:sub(index, last)
-            local key = spec.stringKeys and source:match("^%s*:", last + 1) ~= nil
+            local key = spec.stringKeys and nextInk(source, last + 1) == ":"
             emit(text, key and "property" or "string")
             index = last + 1
             handled = true
         end
         if not handled and spec.variables and char == "$" then
-            local braced = source:match("^%${[^}\n]*}?", index)
-            local named = braced or source:match("^%$[%w_]+", index) or source:match("^%$[%?#@%*!%$%-0-9]", index)
+            local named = shellVariable(source, index)
             if named then
                 local text = named as string
                 emit(text, keywordStyle(spec, text) or "variable")
@@ -276,9 +348,9 @@ local function scan(source: string, spec: Spec): {Span}
         end
         -- A shell word is whatever runs up to a blank or an operator, so a flag
         -- such as `-n` or a path such as `./bin/nupp` is one word.
-        local shellWord = spec.commands and not handled and source:match("^[^%s;|&()<>'\"`$]+", index) or nil
-        if shellWord and not (char:match("%d") and not commandNext) then
-            local word = shellWord as string
+        local shellWord = spec.commands and not handled and run(source, index, inShellWord) or ""
+        if shellWord ~= "" and not (char:match("%d") and not commandNext) then
+            local word = shellWord
             local style = keywordStyle(spec, word)
             if not style and commandNext then
                 style = "function"
@@ -289,19 +361,19 @@ local function scan(source: string, spec: Spec): {Span}
             handled = true
         end
         if not handled and char:match("%d") then
-            local number = source:match("^%d[%w%.]*", index) as string
+            local number = run(source, index, inNumber)
             emit(number, "number")
             index = index + #number
             handled = true
         end
         if not handled and char:match("[%a_]") then
-            local word = source:match("^[%a_]" .. wordPattern .. "*", index) as string
+            local word = run(source, index, inWord)
             local style = keywordStyle(spec, word)
-            if not style and spec.lineKeys and lineStart and source:match("^%s*=", index + #word) then
+            if not style and spec.lineKeys and lineStart and nextInk(source, index + #word) == "=" then
                 style = "property"
             elseif not style and spec.commands and commandNext then
                 style = "function"
-            elseif not style and source:match("^%(", index + #word) then
+            elseif not style and source:sub(index + #word, index + #word) == "(" then
                 style = "function"
             end
             emit(word, style)

@@ -3,6 +3,7 @@ module nupp.compiler.project.libraries
 local fs = require("nupp.compiler.fs")
 local targetLayout = require("nupp.compiler.targetlayout")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
 
 export type Binding = {
     name: string,
@@ -248,9 +249,9 @@ local function opensslName(directory: string?, base: string): string
     if directory == nil or package.config:sub(1, 1) ~= "\\" then
         return base
     end
+    local versioned = regex.compile("^(lib" .. regex.escape(base) .. [[-[0-9]+(?:-x64)?)\.dll$]])
     for name in fs.children(directory) do
-        local found = (name as string):match("^(lib" .. base .. "%-%d+%-x64)%.dll$")
-            or (name as string):match("^(lib" .. base .. "%-%d+)%.dll$")
+        local found = versioned:find(name as string)?.:get(1)
         if found ~= nil then
             return found
         end

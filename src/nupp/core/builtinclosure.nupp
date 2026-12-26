@@ -11,6 +11,7 @@ has to refuse the builds that do reach it, and say how.
 module nupp.core.builtinclosure
 
 local builtins = require("nupp.compiler.project.builtins")
+const regex = require("regex")
 
 --- The diagnostic code of a build that reaches a builtin it is built without.
 export const CODE = "NUPP0006"
@@ -70,19 +71,19 @@ local function relative(root: string, path: string): string
     return path
 end
 
-local function escaped(text: string): string
-    return (text:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"))
-end
-
 -- Where `source` reaches module `name`: a quoted `name` (a require, static
 -- or literal dynamic), else the name as a dotted path, else its first line.
 local function placeOf(source: string, name: string): (integer, integer)
-    local pattern = escaped(name)
-    for _, candidate in ipairs({"[\"']" .. pattern .. "[\"']", "%f[%w_%.]" .. pattern .. "%f[^%w_]"}) do
-        local at = source:find(candidate)
-        if at ~= nil then
-            return at, #name
-        end
+    local pattern = regex.escape(name)
+    local quoted = regex.compile("[\"']" .. pattern .. "[\"']"):find(source)
+    if quoted ~= nil then
+        return quoted.start, #name
+    end
+    local path = regex.compile([[(^|[^0-9A-Za-z_.])]] .. pattern .. [[(?:$|[^0-9A-Za-z_])]], {
+        unicode = false
+    }):find(source)
+    if path ~= nil then
+        return path.start + #(path:get(1) as string), #name
     end
 
     return 1, 0
@@ -90,8 +91,9 @@ end
 
 local function lineAt(source: string, offset: integer): (integer, string)
     local line: integer, start: integer = 1, 1
-    for position in source:gmatch("()\n") do
-        if position >= offset then
+    while true do
+        local position = source:index("\n", start)
+        if position == nil or position >= offset then
             break
         end
         line, start = line + 1, position + 1

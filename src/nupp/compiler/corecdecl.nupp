@@ -356,7 +356,7 @@ local function parseMode(source: string, probe: string, identity: integer, diagn
     local separator = paths.sep()
     local spelled = {"-x", "c", "-std=gnu11", "-fno-builtin", "-Wno-everything"}
     if separator == "\\" then
-        directory = (directory:gsub("/", separator))
+        directory = (directory:replace("/", separator))
         -- GCC's Windows headers define functions that Microsoft extension mode
         -- reserves as builtins. Parse GNU C while keeping declaration attributes
         -- and the Windows integer type keywords.

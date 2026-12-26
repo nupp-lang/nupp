@@ -12,6 +12,10 @@ const {type Module} = require("nupp.tools.doc.internal.extract")
 local filesMod = require("nupp.tools.doc.files")
 local syntax = require("nupp.compiler.syntax.docsyntax")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const WRITTEN_LINK = regex.compile([=[\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]\([^()]*(?:\([^()]*\)[^()]*)*\)]=])
+const LINK = regex.compile([=[\[([^\]]+)\]\(([^)]+)\)]=])
 
 local normalize, join, dirname = filesMod.normalize, filesMod.join, filesMod.dirname
 
@@ -53,7 +57,9 @@ end
 -- Inline code closes only on a run of exactly the same length. A link label may
 -- contain code, but the containing link still needs its destination rewritten.
 local function rewriteOutsideInlineCode(markdown: string, rewrite: function(string): string): string
-    local out, position, start = {}, 1, 1
+    local out = {}
+    local position: integer = 1
+    local start: integer = 1
     while position <= #markdown do
         local opening, openingEnd = markdown:find("`+", position)
         if not opening or not openingEnd then
@@ -76,12 +82,12 @@ local function rewriteOutsideInlineCode(markdown: string, rewrite: function(stri
                 -- length may still open a complete code span.
                 position = openingEnd + 1
             else
-                local linkOpening, linkClosing = markdown:find("%b[]%b()", start)
-                while linkClosing and linkClosing < opening do
-                    linkOpening, linkClosing = markdown:find("%b[]%b()", linkClosing + 1)
+                local link = WRITTEN_LINK:find(markdown, start)
+                while link and link.stop < opening do
+                    link = WRITTEN_LINK:find(markdown, link.stop + 1)
                 end
-                if linkOpening and linkClosing and linkOpening < opening and closingEnd < linkClosing then
-                    position = linkClosing + 1
+                if link and link.start < opening and closingEnd < link.stop then
+                    position = link.stop + 1
                 else
                     out[#out + 1] = rewrite(markdown:sub(start, opening - 1))
                     out[#out + 1] = markdown:sub(opening, closingEnd)
@@ -377,8 +383,9 @@ export function rewriteConfiguredPageLinks(markdown: string, candidate: Page, pa
     local sourceDirectory = candidate.source and dirname(normalize(candidate.source)) or nil
 
     return rewriteOutsideBackticks(markdown, function(prose: string): string
-        return (prose:gsub("%[([^%]]+)%]%(([^%)]+)%)", function(text, target)
-            local written = "[" .. text .. "](" .. target .. ")"
+        return (LINK:replace(prose, function(found: regex.Match): string
+            local text, target = found:get(1) as string, found:get(2) as string
+            local written = found.text
             local href, title = resolveRoutedLink(target, routes, sourceDirectory, file)
             if not href then
                 return written

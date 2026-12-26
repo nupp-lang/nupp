@@ -27,6 +27,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
 local S = require("nupp.compiler.check.syntaxreads")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
+const textparts = require("nupp.util.internal.textparts")
 
 local type View = syntaxview.View
 
@@ -956,7 +957,7 @@ export function prescan(view: View, root: any): Summaries
                 -- A function stored under a path answers to that path.
                 local value = exprs[j]
                 local key = value and keyOf(view, target) or nil
-                if key and literalUnder(ctx, value, key, key:match("%.([^.]+)$")) then
+                if key and literalUnder(ctx, value, key, key:has(".") and textparts.last(key, ".") or nil) then
                     handled[value] = true
                 end
                 walk(ctx, target)

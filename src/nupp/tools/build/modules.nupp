@@ -417,7 +417,9 @@ local function openSession(
             inc.env.roots[#inc.env.roots + 1] = stagedRoot
             stagedReady = true
         end
-        local suffix = resource:match("/init%.nupp$") and "/init.nupp" or resource:match("%.lua$") and ".lua" or ".nupp"
+        local suffix = resource:endswith("/init.nupp") and "/init.nupp"
+            or resource:endswith(".lua") and ".lua"
+            or ".nupp"
         local path = join(stagedRoot, name:gsub("%.", "/") .. suffix)
         if not isolated then
             local wrote, problem = writeFile(path, source)

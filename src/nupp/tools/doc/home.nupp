@@ -14,6 +14,10 @@ them and a marker says where the shape stops without inventing a syntax to say i
 module nupp.tools.doc.home
 
 local pageMod = require("nupp.tools.doc.page")
+const regex = require("regex")
+
+const FENCED = regex.compile([[(?s)\n```[^\n]*\n.*?\n```]])
+const HELD = regex.compile([[\x00([0-9]+)\x00]])
 
 local HERO_OPEN, HERO_CLOSE = "<!-- nupp:hero -->", "<!-- /nupp:hero -->"
 local FEATURES_OPEN, FEATURES_CLOSE = "<!-- nupp:features -->", "<!-- /nupp:features -->"
@@ -94,22 +98,22 @@ export function features(text: string): {pageMod.Feature}
     -- sample cannot open a card. The fences are stripped first for exactly that reason.
     local fences: {string} = {}
 
-    local function hold(fence: string): string
-        fences[#fences + 1] = fence
+    local function hold(fence: regex.Match): string
+        fences[#fences + 1] = fence.text
 
         return "\n\0" .. #fences .. "\0\n"
     end
 
-    local function release(index: string): string
-        return fences[tonumber(index) as integer] as string
+    local function release(index: regex.Match): string
+        return fences[tonumber(index:get(1) as string) as integer] as string
     end
 
-    local stripped = "\n" .. (text:gsub("\n```[^\n]*\n.-\n```", hold))
+    local stripped = "\n" .. (FENCED:replace(text, hold))
     -- Where each card opens, and where its title does. Found by walking the headings
     -- rather than by matching one card against the next, which would read every second
     -- card and consume the heading that opened the one between them.
     local opens: {integer}, titles: {integer} = {}, {}
-    local position = 1
+    local position: integer = 1
     while true do
         local from, to = stripped:find("\n##[ \t]+", position)
         if not from or not to then
@@ -122,7 +126,7 @@ export function features(text: string): {pageMod.Feature}
     for index, start in ipairs(titles) do
         local block = stripped:sub(start, (opens[index + 1] or #stripped + 1) - 1)
         local title, body = block:match("^([^\n]*)\n?(.*)$")
-        local restored = (body:gsub("%z(%d+)%z", release))
+        local restored = (HELD:replace(body, release))
         local language, code = restored:match("\n?```([^\n]*)\n(.-)\n```")
         local details: {string} = {}
         for _, paragraph in ipairs(paragraphs((restored:gsub("\n?```[^\n]*\n.-\n```", "")))) do

@@ -11,6 +11,15 @@ module nupp.compiler.annotatedlua
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
+const regex = require("regex")
+
+const FUN = regex.compile([[\bfun\b]], {unicode = false})
+const PARENTHESIZED_ARRAY = regex.compile([=[(\([^()]*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)[^()]*)*\))\[\]]=])
+const BINARY_OPERATOR = regex.compile(
+    [=[(?s)^([A-Za-z_][0-9A-Za-z_]*)[[:space:]]*(\(.*?\))[[:space:]]*:[[:space:]]*(.+)$]=]
+)
+const NOT_A_WORD = regex.compile("[^0-9A-Za-z_]$")
+const STARTS_WORD = regex.compile("^[0-9A-Za-z_]")
 
 export record Warning
     code: string
@@ -84,7 +93,7 @@ local function readTags(source: string, parsedTokens: {lexer.Token}?): {Tag}
                 local body = text:match("^%-%-%-%s*@(.+)$") or text:match("^%-%-%s+@(.+)$")
                 local member = not body and text:match("^%-%-%-%s*|%s*(.+)$") or nil
                 if body then
-                    local at = assert(text:find("@", 1, true))
+                    local at = text:index("@") as integer
                     appendTag(out, body, line, col + at - 1, offset + at - 1, text:sub(at), offset + #text)
                 elseif member then
                     -- A `---|` line lists one member of the multi-line alias above it.
@@ -164,19 +173,32 @@ local function nameMapOf(tags: {Tag}): {[string]: string}
     return names
 end
 
+-- `text` with each `word` that stands alone replaced: neither a name's middle nor
+-- its front counts, so `vec2` leaves `vec2_t` as it is.
+local function replaceWord(text: string, word: string, put: string): string
+    if NOT_A_WORD:test(word) or not STARTS_WORD:test(word) then
+        return text
+    end
+
+    return (regex.compile([[\b]] .. regex.escape(word) .. [[\b]], {
+        unicode = false
+    }):replace(text, function(_: regex.Match): string
+        return put
+    end))
+end
+
 --- Rewrites only dialect differences; the result is still parsed by Nupp's type
 --- parser, which is the authority on the common subset.
 local function translateType(text: string, names: {[string]: string}): string
     text = trim(text)
     text = text:gsub("^async%s+", "")
-    text = text:gsub("%f[%a]fun%f[^%w_]", "function")
+    text = FUN:replace(text, "function")
     -- LuaCATS permits an optional marker on a function parameter name.
     text = text:gsub("([%a_][%w_]*)%?%s*:%s*", "%1: ")
     for foreign, safe in pairs(names) do
-        local escaped = foreign:gsub("([^%w])", "%%%1")
-        text = text:gsub("%f[%w_]" .. escaped .. "%f[^%w_]", safe)
-        if foreign:match("[^%w_]$") then
-            text = text:gsub(escaped, safe)
+        text = replaceWord(text, foreign, safe)
+        if NOT_A_WORD:test(foreign) then
+            text = text:replace(foreign, safe)
         end
     end
 
@@ -186,7 +208,7 @@ local function translateType(text: string, names: {[string]: string}): string
     while changed do
         local before = text
         text = text:gsub("([%w_%.]+)%[%]", "{%1}")
-        text = text:gsub("(%b())%[%]", "{%1}")
+        text = PARENTHESIZED_ARRAY:replace(text, "{${1}}")
         changed = text ~= before
     end
 
@@ -464,7 +486,8 @@ local function declarationSource(
             end
         elseif field.name == "operator" then
             field.used = true
-            local operation, arguments, returns = field.value:match("^([%a_][%w_]*)%s*(%b())%s*:%s*(.+)$")
+            local operator = BINARY_OPERATOR:find(field.value)
+            local operation, arguments, returns = operator?.:get(1), operator?.:get(2), operator?.:get(3) as string
             if not operation then
                 operation, returns = field.value:match("^([%a_][%w_]*)%s*:%s*(.+)$")
                 arguments = "()"

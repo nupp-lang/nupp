@@ -185,7 +185,7 @@ end
 --- carries the comment colour it would have in source.
 local function hint(text: string, palette: Palette): string
     local out: {string} = {}
-    local cursor = 1
+    local cursor: integer = 1
     while true do
         local opens, closes = text:find("\"[^\"]*\"", cursor)
         if opens == nil then

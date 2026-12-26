@@ -16,6 +16,9 @@ const json = require("serde.json")
 const {type Source, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
 local explain = require("nupp.tools.explain")
 local diagnosticMod = require("nupp.compiler.diagnostics")
+const regex = require("regex")
+
+const ASCII = regex.compile([[^[\x00-\x7f]*$]])
 
 local function rangeAt(source: Source?, offset: number?, length: number?): any
     local start = positionAtByte(source, offset or 1)
@@ -56,7 +59,7 @@ end
 local REPLACEMENT = "\239\191\189"
 
 local function validUtf8(text: string): string
-    if not text:find("[\128-\255]") then
+    if ASCII:test(text) then
         return text
     end
     local out: {string} = {}
@@ -160,7 +163,7 @@ end
 local function indented(compact: string): string
     local out: {string} = {}
     local depth = 0
-    local index = 1
+    local index: integer = 1
     while index <= #compact do
         local at = compact:find("[%[%]{},:\"]", index)
         if not at then

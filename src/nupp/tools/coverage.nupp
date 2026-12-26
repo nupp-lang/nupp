@@ -13,6 +13,9 @@ local fs = require("nupp.compiler.fs")
 local cache = require("nupp.tools.build.cache")
 local highlight = require("nupp.tools.doc.internal.highlight")
 local report = require("nupp.tools.cli.report")
+const regex = require("regex")
+
+const UNSAFE = regex.compile([=[[^0-9A-Za-z._\-]]=], {unicode = false})
 
 local readFile, writeFile, normalize = fs.readFile, fs.writeFile, fs.normalize
 
@@ -272,8 +275,8 @@ local function safeSegment(segment)
         return segment:gsub("%.", "~2E")
     end
 
-    return (segment:gsub("[^%w._-]", function(character)
-        return ("~%02X"):format(character:byte())
+    return (UNSAFE:replace(segment, function(character: regex.Match): string
+        return ("~%02X"):format(character.text:byte())
     end))
 end
 

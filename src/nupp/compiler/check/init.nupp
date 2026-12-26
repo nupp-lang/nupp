@@ -85,6 +85,7 @@ local reflection = require("nupp.compiler.reflection")
 local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
 local S = require("nupp.compiler.check.syntaxreads")
+const textparts = require("nupp.util.internal.textparts")
 
 local type View = syntaxview.View
 
@@ -1662,7 +1663,7 @@ export function check(
     --- The type a name denotes and the declaration that introduced it, resolving a
     --- hoisted alias that is still pending on the way.
     c.lookupType = function(name)
-        local root = name:match("^([^.]+)%.")
+        local root = name:has(".") and textparts.first(name, ".") or nil
         local extensionRoot = root and builtinExtensions.has(root)
         local shadowed = false
         local s = c.scope
@@ -1680,7 +1681,13 @@ export function check(
                     return resolved, s.typeDefs[name]
                 end
             end
-            if extensionRoot and (s.vars[root] or S.field(view, s, "types")[root] or s.pending and s.pending[root]) then
+            if extensionRoot
+                and (
+                    s.vars[root as string]
+                    or S.field(view, s, "types")[root as string]
+                    or s.pending and s.pending[root as string]
+                )
+            then
                 shadowed = true
             end
             s = s.parent
@@ -1705,7 +1712,7 @@ export function check(
             local entry = c.lookupEntry(root)
             local builtin = env.globals[root]
             if entry and builtin and entry.definition == builtin.definition then
-                builtinExtensions.type(c, root)
+                builtinExtensions.type(c, root as string)
             end
         end
         if env and env.globalTypes then
@@ -2823,7 +2830,7 @@ export function check(
                 local path = apiidentity.sourceExpression(c, S.field(view, stat, "exprs")[1])
                 local moduleName, member = nil, nil
                 if path then
-                    moduleName, member = path:match("^(.*)%.([^.]+)$")
+                    moduleName, member = textparts.parent(path, "."), textparts.last(path, ".")
                 end
                 if moduleName then
                     local exports = c.env.resolveModuleExports(c.env, moduleName)

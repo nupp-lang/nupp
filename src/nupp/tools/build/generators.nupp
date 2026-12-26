@@ -57,8 +57,8 @@ export function run(root: string, outDir: string, config: any, records: any, pre
     for _, name in ipairs(names) do
         local configured = config.generators[name]
         local dependencyName, providerName = configured.using:match("^([^/]+)/([^/]+)$")
-        local record = deps.record(records, dependencyName, "tool")
-        local capability, capabilityErr = capabilities.find(record, dependencyName, "generator", providerName)
+        local record = deps.record(records, dependencyName as string, "tool")
+        local capability, capabilityErr = capabilities.find(record, dependencyName as string, "generator", providerName)
         if not capability then
             return nil, capabilityErr
         end

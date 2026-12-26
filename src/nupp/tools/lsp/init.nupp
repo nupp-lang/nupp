@@ -33,7 +33,10 @@ export function siteUrl(pointer: string): string?
     if not path then
         return nil
     end
-    local route = (path as string):gsub("/index$", ""):gsub("^index$", "")
+    local route = (path as string):cutsuffix("/index")
+    if route == "index" then
+        route = ""
+    end
 
     return "https://nupp.org/" .. route .. anchor
 end

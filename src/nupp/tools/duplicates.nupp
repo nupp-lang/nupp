@@ -479,9 +479,9 @@ export function scan(sources: {any}, given: any, checkpoint: any): any
                     local codeLines = file.codeLines[last] - file.codeLines[first] + 1
                     if codeLines >= options.minLines then
                         local a, b = tokens[first], tokens[last]
-                        local _, newlines = b.text:gsub("\n", "")
-                        local endColumn = newlines == 0 and b.col + #b.text
-                            or #b.text - (b.text:match(".*()\n") or 0) + 1
+                        local lines = b.text:split("\n")
+                        local newlines = #lines - 1
+                        local endColumn = newlines == 0 and b.col + #b.text or #lines[#lines] + 1
                         occurrences[
                             #occurrences + 1
                         ] = {

@@ -1,5 +1,17 @@
 module nupp.compiler.syntax.docsyntax
 
+const regex = require("regex")
+
+const TILDE_FENCE = regex.compile("^([[:space:]]*)(~~~+)(.*)$")
+const HEADING = regex.compile("^(#+)[[:space:]]+(.+)$")
+const DIRECTIVE = regex.compile([=[^[[:space:]]*:::[[:space:]]+([A-Za-z0-9_\-]+)[[:space:]]*(.*)$]=])
+const INFO = regex.compile([=[^[[:space:]]*([A-Za-z0-9_+\-]*)[[:space:]]*(.*)$]=])
+const NAME_VALUE = regex.compile("^([^[:space:]]+)[[:space:]]*(.*)$")
+
+local function pair(found: regex.Match?): (string?, string?)
+    return found?.:get(1), found?.:get(2) as string?
+end
+
 -- Fixed line recognizers shared by documentation extraction, rendering, and
 -- formatting. Keeping them as checked source avoids a compiler-startup PEG runtime.
 
@@ -23,7 +35,10 @@ export const fence = matcher(function(line: string): ...any
         return prefix, marker, rest
     end
 
-    return line:match("^(%s*)(~~~+)(.*)$")
+    local found = TILDE_FENCE:find(line)
+    if found then
+        return found:get(1), found:get(2), found:get(3)
+    end
 end)
 export const markdownFence = matcher(function(line: string): ...any
     local prefix = line:match("^( ? ? ?)") or ""
@@ -48,10 +63,10 @@ export const tag = matcher(function(line: string): ...any
     return name, line:sub(last + 1)
 end)
 export const heading = matcher(function(line: string): ...any
-    return line:match("^(#+)%s+(.+)$")
+    return pair(HEADING:find(line))
 end)
 export const directive = matcher(function(line: string): ...any
-    return line:match("^%s*:::%s+([A-Za-z0-9_-]+)%s*(.*)$")
+    return pair(DIRECTIVE:find(line))
 end)
 export const comment = matcher(function(line: string): ...any
     return line:match("^%-%-%-* ?(.*)$")
@@ -64,7 +79,7 @@ export const docComment = matcher(function(line: string): ...any
     return line:sub(line:byte(4) == 32 and 5 or 4)
 end)
 export const nameValue = matcher(function(line: string): ...any
-    return line:match("^(%S+)%s*(.*)$")
+    return pair(NAME_VALUE:find(line))
 end)
 export const blank = matcher(function(line: string): integer?
     if line:match("^%s*$") then
@@ -82,7 +97,7 @@ export const codeIndented = matcher(function(line: string): integer?
     end
 end)
 export const fenceInfo = matcher(function(line: string): ...any
-    return line:match("^%s*([A-Za-z0-9_+%-]*)%s*(.*)$")
+    return pair(INFO:find(line))
 end)
 export const caption = matcher(function(line: string): string?
     return line:match("%[([^%]]+)%]")

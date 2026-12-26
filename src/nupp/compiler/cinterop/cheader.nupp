@@ -20,6 +20,9 @@ local T = require("nupp.compiler.types")
 local cdecl = require("nupp.compiler.cinterop.cdecl")
 local ccompiler = require("nupp.compiler.cinterop.ccompiler")
 local hash = require("nupp.compiler.hash")
+const regex = require("regex")
+
+const BLOCK_COMMENT = regex.compile([[(?s)/\*.*?\*/]])
 
 -- C type inspection only needs LuaJIT. File and preprocessor operations resolve
 -- their host services lazily so the browser can use the same declaration model.
@@ -278,8 +281,8 @@ end
 -- refused, naming its line, unless it is one whose branch C itself settles: the
 -- whole-file include guard, which is taken, and a test of `__cplusplus`, which is not.
 local function unpreprocessedLines(text: string, display: string): ({string}?, string?)
-    text = text:gsub("/%*.-%*/", function(comment)
-        return " " .. newlinesOf(comment)
+    text = BLOCK_COMMENT:replace(text, function(comment: regex.Match): string
+        return " " .. newlinesOf(comment.text)
     end)
     local lines = linesOf(text)
     for index, line in ipairs(lines) do

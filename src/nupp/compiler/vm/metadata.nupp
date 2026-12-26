@@ -7,6 +7,9 @@ const assert2 = require("assert")
 local numbertext = require("nupp.compiler.numbertext")
 local callable = require("nupp.compiler.vm.callable")
 local namedArguments = require("nupp.compiler.vm.namedarguments")
+const regex = require("regex")
+
+const UNPRINTABLE = regex.compile([=[[\x00-\x1f"\\\x7f-\xff]]=], {unicode = false})
 
 -- Declaration keys are spelled independently of the checkout's location.
 local portable = require("nupp.compiler.reflection").portableKey
@@ -59,8 +62,8 @@ local function data(value)
     elseif kind == "boolean" then
         return node(value and "trueExpr" or "falseExpr")
     elseif kind == "string" then
-        local quoted = "\"" .. value:gsub("[%c\"\\\128-\255]", function(character)
-            return string.format("\\%03d", character:byte())
+        local quoted = "\"" .. UNPRINTABLE:replace(value, function(character: regex.Match): string
+            return string.format("\\%03d", character.text:byte())
         end) .. "\""
         return node("string", {token = {text = quoted}})
     elseif kind == "number" then

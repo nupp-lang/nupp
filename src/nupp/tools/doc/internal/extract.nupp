@@ -19,6 +19,7 @@ local docblock = require("nupp.compiler.syntax.docblock")
 local stringsMod = require("nupp.tools.doc.strings")
 local filesMod = require("nupp.tools.doc.files")
 local surfaces = require("nupp.compiler.check.surfaces")
+const regex = require("regex")
 
 local trim = stringsMod.trim
 local normalize, join = filesMod.normalize, filesMod.join
@@ -269,7 +270,7 @@ local function dedent(text: string): string
         return text
     end
 
-    return (text:gsub("\n" .. margin, "\n"))
+    return (text:replace("\n" .. margin, "\n"))
 end
 
 -- The `---` run and its tags are read by nupp.compiler.syntax.docblock, because the
@@ -343,7 +344,7 @@ end
 
 local function withoutHiddenTerminals(text: string): string
     local pieces: {string} = {}
-    local index = 1
+    local index: integer = 1
     while true do
         local start, open = text:find("affine[ \t\n]*%(", index)
         if start == nil or open == nil then
@@ -782,8 +783,8 @@ local function rotatedFunctionText(fn): string
     end
     pieces[#pieces + 1] = trim(cst.textOf(params[2]))
     local first = text:find(trim(cst.textOf(params[1])), 1, true) as integer
-    local _, lastEnd = text:find(trim(cst.textOf(params[#params])), first, true)
-    local close = text:find(")", (lastEnd as integer) + 1, true) as integer
+    local final = trim(cst.textOf(params[#params]))
+    local close = text:index(")", (text:index(final, first) as integer) + #final) as integer
     local head = trim(text:sub(1, first - 1))
 
     return head .. table.concat(pieces, ", ") .. text:sub(close)
@@ -2131,7 +2132,7 @@ local function literalBuilderMembers(root: any, item: any, imports: any, include
         args = constructor(node, "results") or constructor(node, "parameters")
         if args and #args == 1 and arguments[syntax(args[1])] then
             local name = syntax(node.obj):match("%.([%w_]+)$")
-            return "unpackof " .. namespace .. "." .. name .. "(" .. arguments[syntax(args[1])] .. ")"
+            return "unpackof " .. namespace .. "." .. (name as string) .. "(" .. arguments[syntax(args[1])] .. ")"
         end
 
         return nil
@@ -2141,7 +2142,8 @@ local function literalBuilderMembers(root: any, item: any, imports: any, include
         if node.kind == "name" then
             return arguments[node.token.text]
         end
-        local primitive = node.kind == "dotIndex" and syntax(node):match("^" .. namespace .. "%.([%w_]+)$")
+        local member = node.kind == "dotIndex" and syntax(node) or ""
+        local primitive = member:startswith(namespace .. ".") and member:sub(#namespace + 2)
         if primitive and primitives[primitive] then
             return primitive == "bool" and "boolean" or primitive
         end
@@ -2586,13 +2588,11 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     -- references use the module which hands that table to its callers.
     if result.moduleLocal then
         local localName = result.moduleLocal
+        local qualified = regex.compile([[(^|[^0-9A-Za-z_.:])]] .. regex.escape(localName) .. [[\.]], {unicode = false})
 
         local function publicName(text: string): string
-            return (text:gsub("()%f[%w_]" .. localName .. "%.", function(at: integer): string
-                if at > 1 and text:sub(at - 1, at - 1):match("[%.:]") then
-                    return localName .. "."
-                end
-                return name .. "."
+            return (qualified:replace(text, function(found: regex.Match): string
+                return (found:get(1) as string) .. name .. "."
             end))
         end
 
@@ -2626,10 +2626,13 @@ export function extract(source: string, path: string?, name: string, opts: Optio
             projection.documentationInternal = nil
             projection.namespaceProjection = true
             local localName = projection.moduleLocal
+            local qualified = localName and regex.compile([[\b]] .. regex.escape(localName) .. [[\.]], {
+                unicode = false
+            })
 
             local function publicName(text: string): string
-                if localName then
-                    return (text:gsub("%f[%w_]" .. localName .. "%.", namespace .. "."))
+                if qualified then
+                    return (qualified:replace(text, namespace .. "."))
                 end
                 return text
             end

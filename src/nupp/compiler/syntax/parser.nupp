@@ -17,6 +17,9 @@ module nupp.compiler.syntax.parser
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
 local fileDirectives = require("nupp.compiler.syntax.filedirectives")
+const regex = require("regex")
+
+const HIGH_BYTES = regex.compile([=[[\x80-\xff]]=], {unicode = false})
 
 --- A token, as the lexer produced it or the parser inserted it.
 local type Token = lexer.Token
@@ -258,8 +261,8 @@ export function parse(source: string, filename: string?): ParseResult
         -- Bytes from 0x80 up are spelled in hex, so the message is valid UTF-8
         -- whatever the source is and a JSON report can carry it.
 
-        return (("%q"):format(tok.text):gsub("[\128-\255]", function(b: string): string
-            return ("\\x%02X"):format(b:byte())
+        return (HIGH_BYTES:replace(("%q"):format(tok.text), function(b: regex.Match): string
+            return ("\\x%02X"):format(b.text:byte())
         end))
     end
 

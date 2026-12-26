@@ -10,6 +10,9 @@ module nupp.tools.fmt.comments
 
 local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
 local docSyntax = require("nupp.compiler.syntax.docsyntax")
+const regex = require("regex")
+
+const MARKDOWN_BLOCK = regex.compile([=[^(?:[\-*+] |[0-9]+[.)] |[>#|]|=+[[:space:]]*$|--+[[:space:]]*$)]=])
 
 -- The width a comment block's prose is filled to, marker and indent included.
 local DOC_WIDTH = 88
@@ -66,16 +69,8 @@ end
 -- one run of words, and a list item, heading, quote, or table row joined to the line
 -- above stops being one, so a paragraph holding any of these keeps every break it was
 -- written with.
-local MARKDOWN_BLOCK_STARTS = {"^[-*+] ", "^%d+[.)] ", "^[>#|]", "^=+%s*$", "^%-%-+%s*$",}
-
-local function opensMarkdownBlock(text)
-    for _, pattern in ipairs(MARKDOWN_BLOCK_STARTS) do
-        if text:match(pattern) then
-            return true
-        end
-    end
-
-    return false
+local function opensMarkdownBlock(text: string): boolean
+    return MARKDOWN_BLOCK:test(text)
 end
 
 -- A paragraph's line breaks are authorial and kept, until one of its lines does not

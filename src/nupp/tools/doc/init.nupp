@@ -40,6 +40,11 @@ local frontmatterMod = require("nupp.tools.doc.frontmatter")
 local diagnosticsMod = require("nupp.tools.doc.diagnostics")
 local stdlibMod = require("nupp.tools.doc.stdlib")
 local jsonCodec = require("serde.json")
+const regex = require("regex")
+
+const APPLIED_PATH = regex.compile("=[[:space:]]*([0-9A-Za-z_.]+)<.*>[[:space:]]*$")
+const APPLIED_MEMBER = regex.compile([=[=[[:space:]]*([0-9A-Za-z_]+)\.([0-9A-Za-z_]+)<.*>[[:space:]]*$]=])
+const APPLIED_NAME = regex.compile("=[[:space:]]*([0-9A-Za-z_]+)<.*>[[:space:]]*$")
 local sortedJson = require("nupp.tools.internal.sortedjson").encode
 
 local trim, htmlEscape = stringsMod.trim, stringsMod.htmlEscape
@@ -364,7 +369,7 @@ local function sourceFiles(root, config, settings, requested)
     local sources = requested and #requested > 0 and requested or settings.sources or config.include or {"."}
     for _, source in ipairs(sources) do
         local path = join(root, source)
-        local candidates = path:match("%.nupp$") and {path} or listFiles(path)
+        local candidates = path:endswith(".nupp") and {path} or listFiles(path)
         for _, candidate in ipairs(candidates) do
             candidate = normalize(candidate)
             if not seen[candidate] then
@@ -696,7 +701,7 @@ local function loadModules(root, config, settings, requested)
         if required and selected then
             return byPath[required .. "." .. selected]
         end
-        local path = aliasText:match("=%s*([%w_%.]+)%s*$") or aliasText:match("=%s*([%w_%.]+)%b<>%s*$")
+        local path = aliasText:match("=%s*([%w_%.]+)%s*$") or (APPLIED_PATH:find(aliasText)?.:get(1))
         local contracted = item.aliasSource
             and (item.signature:match("^const%s+[%w_]+%s*:") or item.signature:match("^local%s+[%w_]+%s*:"))
         local direct = path and reference(path, module)
@@ -705,10 +710,11 @@ local function loadModules(root, config, settings, requested)
         end
         local alias, member = aliasText:match("=%s*([%w_]+)%.([%w_]+)%s*$")
         if not alias then
-            alias, member = aliasText:match("=%s*([%w_]+)%.([%w_]+)%b<>%s*$")
+            local applied = APPLIED_MEMBER:find(aliasText)
+            alias, member = applied?.:get(1), applied?.:get(2) as string
         end
         if not alias then
-            local plucked = aliasText:match("=%s*([%w_]+)%s*$") or aliasText:match("=%s*([%w_]+)%b<>%s*$")
+            local plucked = aliasText:match("=%s*([%w_]+)%s*$") or (APPLIED_NAME:find(aliasText)?.:get(1))
             alias = plucked and module.importedMembers and module.importedMembers[plucked] and plucked or nil
             member = alias and module.importedMembers[alias] or nil
         end
@@ -1045,7 +1051,11 @@ local function loadModules(root, config, settings, requested)
         end
         -- Rename the declaration before resolving its references so a public name
         -- cannot be mistaken for an unrelated declaration in the origin module.
-        local signature, declarationOffset = renamed(expanded.signature, candidate.name:match("([%w_]+)$"), item.name)
+        local signature, declarationOffset = renamed(
+            expanded.signature,
+            candidate.name:match("([%w_]+)$") as string,
+            item.name
+        )
         -- Only a re-export changes the declaration name. A function
         -- defined on a public table keeps its qualified receiver.
         if candidate == item then
@@ -1166,7 +1176,11 @@ local function loadModules(root, config, settings, requested)
                     if #(target.members or {}) > 0 or #(target.supertypes or {}) > 0 then
                         field.isAlias, field.isType = nil, true
                         field.type = target.kind
-                        field.signature = renamed(target.signature, target.name:match("([%w_]+)$"), field.name)
+                        field.signature = renamed(
+                            target.signature,
+                            target.name:match("([%w_]+)$") as string,
+                            field.name
+                        )
                         field.members = copy(target.members)
                         field.typeargs = copy(target.typeargs)
                         field.supertypes = copy(target.supertypes)
@@ -1998,7 +2012,8 @@ local function renderSite(root, outDir, modules, title, settings, standardLibrar
             if candidate.path == "" then
                 -- A home page can put its long-form feature tour directly after an
                 -- interactive introduction, before its lower-priority link sections.
-                featureStart, featureEnd = markdown:find("<!-- nupp:features -->", 1, true)
+                featureStart = markdown:index("<!-- nupp:features -->")
+                featureEnd = featureStart and featureStart + #"<!-- nupp:features -->" - 1 or nil
             end
             if candidate.api and standardLibrary then
                 body[#body + 1] = markdownHtml(renderedMarkdown, links, 0)

@@ -22,6 +22,19 @@ local cdecl = require("nupp.compiler.cinterop.cdecl")
 local ccompiler = require("nupp.compiler.cinterop.ccompiler")
 local process = require("nupp.compiler.process")
 local hash = require("nupp.compiler.hash")
+const regex = require("regex")
+
+const ATTRIBUTE = regex.compile([=[__attribute(?:__)?[[:space:]]*\(]=])
+const ASSEMBLY = regex.compile([=[__asm(?:__)?[[:space:]]*\(]=])
+const DROPPED_WORDS = regex.compile("__restrict__|__restrict|__extension__|_Nullable|_Nonnull|_Null_unspecified")
+const PACK = regex.compile([=[^[[:space:]]*#[[:space:]]*pragma[[:space:]]+pack[[:space:]]*\(]=])
+const AGGREGATE = regex.compile([=[^(?:typedef[[:space:]]+)?(?:struct|union|enum)\b]=], {unicode = false})
+const TYPEDEF = regex.compile([[^typedef\b]], {unicode = false})
+const MACRO = regex.compile([=[#[[:space:]]*define[[:space:]]+([A-Za-z_][0-9A-Za-z_]*)\(]=])
+const UNPRINTABLE = regex.compile([=[[\x00-\x1f"\\\x7f-\xff]]=], {unicode = false})
+const OCTAL_DIGITS = regex.compile("^[0-7]{1,3}")
+const HEX_DIGITS = regex.compile("^[0-9A-Fa-f]+")
+const REFUSED = regex.compile("__nupp_refused_attribute_([0-9A-Za-z_]+)")
 
 ----------------------------------------------------------------------------
 -- Running the preprocessor
@@ -157,6 +170,55 @@ local function newlinesOf(text: string): string
     return (text:gsub("[^\n]", ""))
 end
 
+-- Where the parenthesis at `open` closes, or nil. What sits between is counted as
+-- written, quotes and all.
+local function closing(text: string, open: integer): integer?
+    local depth = 0
+    for at = open, #text do
+        local byte = text:byte(at)
+        if byte == 0x28 then
+            depth += 1
+        elseif byte == 0x29 then
+            depth -= 1
+            if depth == 0 then
+                return at
+            end
+        end
+    end
+
+    return nil
+end
+
+-- `text` with each run `opening` starts, through the parenthesis that closes its
+-- last byte, given to `put`: the whole run and its parenthesized part.
+local function replaceCalls(
+    text: string,
+    opening: regex.Regex,
+    put: function(whole: string, parens: string): string
+): string
+    local out: {string} = {}
+    local start: integer = 1
+    local from: integer = 1
+    while true do
+        local found = opening:find(text, from)
+        if not found then
+            break
+        end
+        local close = closing(text, found.stop)
+        if close then
+            out[#out + 1] = text:sub(start, found.start - 1)
+            out[#out + 1] = put(text:sub(found.start, close), text:sub(found.stop, close))
+            start = close + 1
+            from = start
+        else
+            from = found.stop + 1
+        end
+    end
+    out[#out + 1] = text:sub(start)
+
+    return table.concat(out)
+end
+
 -- The top-level items of an attribute list: `aligned(8), packed` is two.
 local function attributeItems(list: string): {string}
     local items: {string} = {}
@@ -202,31 +264,21 @@ end
 -- the attributes LuaJIT lays a declaration out by survive; without it, every attribute
 -- goes, which is what a scan that only looks for names wants.
 local function normalize(text: string, keepLayout: boolean?): string
-    for _, spelling in ipairs({"__attribute__", "__attribute"}) do
-        text = text:gsub(spelling .. "%s*(%(%b()%))", function(parens)
-            -- A lone pair of parentheses is not an attribute list, and whatever it is
-            -- stays as written.
-            if parens:sub(1, 2) ~= "((" then
-                return nil
-            end
-            return rewriteAttribute(spelling .. parens, parens, keepLayout)
-        end)
-    end
-    text = text:gsub("__asm__%s*%b()", newlinesOf)
-    text = text:gsub("__asm%s*%b()", newlinesOf)
-    text = text:gsub("__inline__", "inline"):gsub("__inline", "inline")
-    for _, word in ipairs({
-        "__restrict__",
-        "__restrict",
-        "__extension__",
-        "_Nullable",
-        "_Nonnull",
-        "_Null_unspecified"
-    }) do
-        text = text:gsub(word, "")
-    end
+    text = replaceCalls(text, ATTRIBUTE, function(whole: string, parens: string): string
+        -- A lone pair of parentheses is not an attribute list, and whatever it is
+        -- stays as written.
+        if not parens:startswith("((") or not parens:endswith("))") then
+            return whole
+        end
 
-    return text
+        return rewriteAttribute(whole, parens, keepLayout)
+    end)
+    text = replaceCalls(text, ASSEMBLY, function(whole: string, _: string): string
+        return newlinesOf(whole)
+    end)
+    text = text:gsub("__inline__", "inline"):gsub("__inline", "inline")
+
+    return (DROPPED_WORDS:replace(text, ""))
 end
 
 --- A statement of a header: its text, the header line it starts on, and whether a
@@ -240,10 +292,12 @@ export type Statement = {
 -- `#pragma pack(...)` state after one directive, as a stack of alignments. An empty
 -- stack or a zero top means the default layout.
 local function applyPack(directive: string, stack: {integer}): {integer}
-    local args = directive:match("^%s*#%s*pragma%s+pack%s*(%b())")
-    if not args then
+    local opening = PACK:find(directive)
+    local close = opening and closing(directive, opening.stop) or nil
+    if not opening or not close then
         return stack
     end
+    local args = directive:sub(opening.stop, close)
     local parts: {string} = {}
     for part in args:sub(2, -2):gmatch("[^,]+") do
         parts[#parts + 1] = (part:gsub("^%s+", ""):gsub("%s+$", ""))
@@ -302,13 +356,8 @@ local function statements(text: string, lineMap: {integer}?): {Statement}
                 depth = depth - 1
                 if depth == 0 then
                     local prefix = table.concat(buf):gsub("^%s+", "")
-                    local aggregate = prefix:match("^typedef%s+struct%f[%W]")
-                        or prefix:match("^typedef%s+union%f[%W]")
-                        or prefix:match("^typedef%s+enum%f[%W]")
-                        or prefix:match("^struct%f[%W]")
-                        or prefix:match("^union%f[%W]")
-                        or prefix:match("^enum%f[%W]")
-                    if prefix:find("%b()") and not aggregate then
+                    local open = prefix:index("(")
+                    if open and closing(prefix, open) and not AGGREGATE:test(prefix) then
                         -- A function definition has no declaration-ending semicolon.
                         -- Drop it here so it cannot glue itself to the declaration
                         -- which follows. Header-only functions are inventoried by the
@@ -381,7 +430,7 @@ local function collectTypedefs(stmts: {Statement})
     local defs, seen = {}, {}
     for _, statement in ipairs(stmts) do
         local stmt = statement.text
-        if stmt:match("^typedef%f[%W]") and not stmt:find("[{}()]") and not stmt:find(REFUSED_MARKER, 1, true) then
+        if TYPEDEF:test(stmt) and not stmt:find("[{}()]") and not stmt:find(REFUSED_MARKER, 1, true) then
             local body = stmt:gsub("^typedef%s+", "")
             local base, name = body:match("^(.-)%s*%f[%w_]([%a_][%w_]*)$")
             if base and name and base:match("%S") and not seen[name] then
@@ -706,7 +755,11 @@ local function cTokens(text: string): ({CToken}?, string?)
             tokens[#tokens + 1] = {kind = "number", text = text:sub(index, stop - 1)}
             index = stop
         elseif ch:match("[%a_]") then
-            local word = text:match("^[%a_][%w_]*", index) as string
+            local stop = index + 1
+            while text:sub(stop, stop):match("[%w_]") do
+                stop += 1
+            end
+            local word = text:sub(index, stop - 1)
             if text:sub(index + #word, index + #word):match("['\"]") then
                 return nil, "a wide or Unicode literal"
             end
@@ -760,7 +813,7 @@ local function literalBytes(body: string): ({integer}?, string?)
                 bytes[#bytes + 1] = simple
                 index = index + 2
             elseif escape:match("[0-7]") then
-                local digits = body:match("^[0-7][0-7]?[0-7]?", index + 1) as string
+                local digits = OCTAL_DIGITS:find(body:sub(index + 1, index + 3))?.text as string
                 local value = tonumber(digits, 8) as integer
                 if value > 255 then
                     return nil, "an escape wider than a byte"
@@ -768,7 +821,7 @@ local function literalBytes(body: string): ({integer}?, string?)
                 bytes[#bytes + 1] = value
                 index = index + 1 + #digits
             elseif escape == "x" then
-                local digits = body:match("^%x+", index + 2)
+                local digits = HEX_DIGITS:find(body:sub(index + 2))?.text
                 local value = digits and tonumber(digits, 16) or nil
                 if not digits or not value or value > 255 then
                     return nil, "an escape wider than a byte"
@@ -1401,8 +1454,8 @@ end
 -- A Lua string literal holding exactly `bytes`, with every byte that is not plain
 -- printable ASCII written as a decimal escape.
 local function luaString(bytes: string): string
-    return "\"" .. bytes:gsub("[%c\"\\\128-\255]", function(ch)
-        return ("\\%03d"):format(ch:byte())
+    return "\"" .. UNPRINTABLE:replace(bytes, function(ch: regex.Match): string
+        return ("\\%03d"):format(ch.text:byte())
     end) .. "\""
 end
 
@@ -1449,7 +1502,7 @@ local function macroConstant(value: string, values: {[string]: string}, name: st
     return numberText(number), "number"
 end
 
-local function balancedEnd(text, startAt, open, close)
+local function balancedEnd(text: string, startAt: integer, open: string, close: string): integer?
     local depth = 0
     for index = startAt, #text do
         local ch = text:sub(index, index)
@@ -1481,11 +1534,11 @@ end
 -- still index `text`, because `__attribute__((...))` would otherwise read as the name
 -- of the function.
 local function staticInlineSignatures(text: string)
-    local scan = text:gsub("__attribute_?_?%s*%b()", function(attribute)
+    local scan = replaceCalls(text, ATTRIBUTE, function(attribute: string, _: string): string
         return (attribute:gsub("[^\n]", " "))
     end)
     local found = {}
-    local cursor = 1
+    local cursor: integer = 1
     while true do
         local startAt, after, name = scan:find("%f[%w_]static%s+inline%s+.-%f[%w_]([%a_][%w_]*)%s*%(", cursor)
         if not startAt then
@@ -1498,7 +1551,7 @@ local function staticInlineSignatures(text: string)
             local signature = text:sub(startAt, close):gsub("^static%s+inline%s+", ""):gsub("%s+", " ")
             local bodyEnd = balancedEnd(scan, body, "{", "}")
             found[#found + 1] = {name = name, signature = signature, startAt = startAt, endAt = bodyEnd or close}
-            cursor = (bodyEnd or close) + 1
+            cursor = ((bodyEnd or close) as integer) + 1
         else
             cursor = (close or after) + 1
         end
@@ -1548,13 +1601,17 @@ end
 local function functionMacroArities(raw)
     local out = {}
     -- In C the opening parenthesis must immediately follow the macro name.
-    for name, params in raw:gmatch("#%s*define%s+([%a_][%w_]*)(%b())") do
-        local body = params:sub(2, -2)
+    for opening in MACRO:each(raw) do
+        local close = closing(raw, opening.stop)
+        local name = opening:get(1) as string
+        local body = close and raw:sub(opening.stop + 1, close - 1) or ""
         local count = body:match("^%s*$") and 0 or 1
         for _ in body:gmatch(",") do
             count = count + 1
         end
-        out[name] = body:find("%.%.%.", 1, false) and -1 or count
+        if close then
+            out[name] = body:has("...") and -1 or count
+        end
     end
 
     return out
@@ -1791,10 +1848,10 @@ export function import(headerPath: string, opts: Options): string?, {string}, De
     local rejectedTotal = #parsed.rejected + #refusedStatements
     if rejectedTotal > 0 then
         for _, statement in ipairs(refusedStatements) do
-            local attribute = statement.text:match(REFUSED_MARKER .. "([%w_]+)") or "?"
+            local attribute = (REFUSED:find(statement.text)?.:get(1)) or "?"
             local reason = ("the %s attribute changes it in a way LuaJIT would not see"):format(attribute)
             emit(("-- import-c: skipped declaration%s (unsupported-attribute: %s)"):format(at(statement.line), reason))
-            emit("--   " .. statement.text:gsub(REFUSED_MARKER, "__attribute__ "):sub(1, 100))
+            emit("--   " .. statement.text:replace(REFUSED_MARKER, "__attribute__ "):sub(1, 100))
             details.dispositions[
                 #details.dispositions + 1
             ] = {kind = "skipped", reason = "unsupported-attribute", detail = reason, line = statement.line,}
@@ -2026,7 +2083,9 @@ export function import(headerPath: string, opts: Options): string?, {string}, De
         bridgePreamble()
         -- The name as a whole identifier: `_` is part of one, so `vec2` must not
         -- match the front of `vec2_t`.
-        local wrapperDeclaration = cDeclaration:gsub("%f[%w_]" .. logicalName .. "%f[^%w_]", symbol, 1)
+        local wrapperDeclaration = regex.compile([[\b]] .. regex.escape(logicalName) .. [[\b]], {
+            unicode = false
+        }):replace(cDeclaration, symbol, 1)
         bridgeLines[#bridgeLines + 1] = "NUPP_BRIDGE_EXPORT " .. wrapperDeclaration .. " {"
         local call = callExpression or (logicalName .. "(" .. table.concat(callArgs, ", ") .. ")")
         bridgeLines[#bridgeLines + 1] = (ret and "    return " or "    ") .. call .. ";"

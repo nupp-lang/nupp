@@ -12,6 +12,9 @@ local json = require("nupp.serde.internal.json.values")
 local process = require("nupp.compiler.process")
 
 local workerchannel = require("nupp.compiler.workerchannel")
+const regex = require("regex")
+
+const ESCAPED_BYTES = regex.compile([=[[\x80-\xff\\]]=], {unicode = false})
 
 export type Failure = {
     @readonly code: string,
@@ -47,12 +50,12 @@ end
 -- string unconditionally, which is what makes it reversible -- a decoded string never
 -- has to be guessed at, because it can only have arrived in one representation.
 local function escapeBytes(text: string): string
-    if not text:find("[\128-\255\\]") then
+    if not ESCAPED_BYTES:test(text) then
         return text
     end
 
-    return (text:gsub("[\128-\255\\]", function(byte: string): string
-        return ("\\x%02X"):format(byte:byte())
+    return (ESCAPED_BYTES:replace(text, function(byte: regex.Match): string
+        return ("\\x%02X"):format(byte.text:byte())
     end))
 end
 
