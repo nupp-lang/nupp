@@ -213,8 +213,9 @@ through `compiledcode` and `nupp_core_code` as tier-up code does today, under
 `NUPP_CORE_JIT=1`.
 
 On arm64 a conditional branch straight to `NUPP_HOLE_TARGET` reaches 1 MB, or
-32 KB when it tests one bit. The stitcher sends one whose target is farther
-through a jump placed after the function's code.
+32 KB when it tests one bit. A jump placed after the function's code would be
+as far away, so the stitcher refuses a function with a branch that does not
+reach, and it stays in the interpreter.
 
 At run time a function's entry starts in the interpreter's first-call stub,
 which stitches it and repoints the entry. A loop header counts iterations in
@@ -397,7 +398,7 @@ graph TD
     - `nupp task stencils` writes `src/nupp/core/stencils/tables/arm64.nupp` and `x64.nupp`, and running it twice gives byte-identical files.
     - `stencilstest` regenerates both tables with the pinned clang and fails on any byte that differs, and without that clang compares each table's digest with the C the handlers render to.
 - [ ] `stencil-run` Run code loaded at run time on stitched code (**PHASE**)
-  - [ ] `stencil-stitcher` Stitch a function from its stencils (R3, R4)
+  - [x] `stencil-stitcher` Stitch a function from its stencils (R3, R4)
     - An in-process test stitches a summing loop and finds no frame load or store between its add and compare stencils, a fall-through with no jump, and a flushed entry at every block entry, call and safepoint in its position map.
   - [ ] `stencil-shims` Call the runtime from stencils through per-system shims (R5)
     - Allocation slow paths, failures and the dynamic edge reach the runtime from stitched code on Linux, macOS and Windows, each in a bridge contract that `scripts/core-bridge --sanitize --test` runs.

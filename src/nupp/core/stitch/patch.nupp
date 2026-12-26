@@ -1,0 +1,130 @@
+--[[
+Writes values into the holes of a copied stencil: each kind of hole the
+stencil objects have (nupp.core.stencils.elf), encoded for its machine. A
+value a hole cannot hold is refused, so a function whose code outgrows a
+branch's reach stays in the interpreter.
+]]
+module nupp.core.stitch.patch
+
+const {type Hole} = require("nupp.core.stencils.elf")
+
+const SIGNED_32: integer = 0x80000000
+const HALF: integer = 0xffff
+const HALF_BITS: integer = 16
+
+-- The arm64 instruction fields: where each starts, and its width.
+const IMMEDIATE_16_SHIFT: integer = 5
+const IMMEDIATE_19_SHIFT: integer = 5
+const IMMEDIATE_12_SHIFT: integer = 10
+const SLOT_BYTES: integer = 8
+const SLOT_LIMIT: integer = 4096
+const WORD_BYTES: integer = 4
+const ADDRESS_BYTES: integer = 8
+
+local function refuse(what: string, hole: Hole): never
+    error(("stitch: %s does not fit the %s hole at %d"):format(what, hole.kind, hole.offset), 0)
+end
+
+local function word(code: string, offset: integer): integer
+    local a, b, c, d = code:byte(offset + 1, offset + WORD_BYTES)
+
+    return (a as integer) | (b as integer) << 8 | (c as integer) << 16 | (d as integer) << 24
+end
+
+--- The low `count` bytes of `value`, the lowest first.
+export function bytes(value: integer, count: integer): string
+    local out: {string} = {}
+    for at = 0, count - 1 do
+        out[#out + 1] = string.char(value >> at * 8 & 0xff)
+    end
+
+    return table.concat(out)
+end
+
+-- The signed field of `bits` bits for a branch over `distance` bytes.
+local function branch(hole: Hole, distance: integer, bits: integer): integer
+    local limit = 1 << (bits - 1)
+    local words = distance // WORD_BYTES
+    if distance % WORD_BYTES ~= 0 or words < -limit or words >= limit then
+        refuse("a branch over " .. tostring(distance) .. " bytes", hole)
+    end
+
+    return words & ((1 << bits) - 1)
+end
+
+-- The bytes that take the place of what is at `hole` in `code`, which is at
+-- address `at` of the function, for `value` with the hole's addend.
+local function encoded(code: string, hole: Hole, value: integer, at: integer): string
+    local place = at + hole.offset
+
+    return switch hole.kind do
+        case "abs32" -> do
+            if value < -SIGNED_32 or value >= SIGNED_32 * 2 then
+                refuse(tostring(value), hole)
+            end
+            yield bytes(value & 0xffffffff, WORD_BYTES)
+        end
+        case "abs64" -> bytes(value, ADDRESS_BYTES)
+        case "rel32" -> do
+            local distance = value - place
+            if distance < -SIGNED_32 or distance >= SIGNED_32 then
+                refuse("a branch over " .. tostring(distance) .. " bytes", hole)
+            end
+            yield bytes(distance, WORD_BYTES)
+        end
+        case "branch26" -> bytes(word(code, hole.offset) | branch(hole, value - place, 26), WORD_BYTES)
+        case "branch19", "literal19" -> bytes(
+            word(code, hole.offset) | branch(hole, value - place, 19) << IMMEDIATE_19_SHIFT,
+            WORD_BYTES
+        )
+        case "branch14" -> bytes(
+            word(code, hole.offset) | branch(hole, value - place, 14) << IMMEDIATE_19_SHIFT,
+            WORD_BYTES
+        )
+        case "adr21" -> do
+            local distance = value - place
+            if distance < -0x100000 or distance >= 0x100000 then
+                refuse("a distance of " .. tostring(distance) .. " bytes", hole)
+            end
+            yield bytes(
+                word(code, hole.offset) | (distance & 3) << 29 | (distance >> 2 & 0x7ffff) << IMMEDIATE_19_SHIFT,
+                WORD_BYTES
+            )
+        end
+        case "mov0", "mov1", "mov2", "mov3" -> do
+            local half = math.tointeger(tonumber(hole.kind:sub(4))) as integer
+            yield bytes(word(code, hole.offset) | (value >> half * HALF_BITS & HALF) << IMMEDIATE_16_SHIFT, WORD_BYTES)
+        end
+        case "slot" -> do
+            if value < 0 or value % SLOT_BYTES ~= 0 or value // SLOT_BYTES >= SLOT_LIMIT then
+                refuse("slot offset " .. tostring(value), hole)
+            end
+            yield bytes(word(code, hole.offset) | value // SLOT_BYTES << IMMEDIATE_12_SHIFT, WORD_BYTES)
+        end
+        else -> do
+            refuse("a value", hole)
+            yield code
+        end
+    end
+end
+
+--- `code`, whose first byte is byte `at` of the function, with each of `holes`
+--- holding what `value` answers for the name it is of. A name's value is a
+--- place in the function, an operand or an address, as the hole's kind has it.
+--- Holes past the end of `code` went with the jump that was dropped.
+--- @raises string when a value does not fit its hole
+export function fill(code: string, holes: {Hole}, at: integer, value: function(string): integer): string
+    local out: {string} = {}
+    local from: integer = 0
+    for _, hole in ipairs(holes) do
+        if hole.offset < #code then
+            local written = encoded(code, hole, value(hole.to) + hole.addend, at)
+            out[#out + 1] = code:sub(from + 1, hole.offset)
+            out[#out + 1] = written
+            from = hole.offset + #written
+        end
+    end
+    out[#out + 1] = code:sub(from + 1)
+
+    return table.concat(out)
+end

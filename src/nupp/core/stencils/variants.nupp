@@ -94,9 +94,9 @@ export function slots(opcode: any): {any}
     return out
 end
 
--- An opcode whose slots are the frame's own when it runs: it may collect,
--- switch frames, or read slots its fields do not name.
-local function reachesFrame(opcode: any): boolean
+--- Whether `opcode`'s slots must be the frame's own when it runs: it may collect,
+--- switch frames, or read slots its fields do not name.
+export function reachesFrame(opcode: any): boolean
     return opcode.allocates
         or opcode.suspends
         or opcode.flow == "stop"
