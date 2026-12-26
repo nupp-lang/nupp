@@ -1149,6 +1149,7 @@ export function check(
         retiredNumbers = {},
         untypedTables = {},
         imports = {},
+        importedTypes = {},
         published = {},
         editionConstants = {},
         reducerMemo = {},
@@ -3739,6 +3740,7 @@ export function check(
         c.nativeOnly.sweep(result.root)
         inlinepath.sweep(c)
         publish.sweep(c)
+        imports.sweep(c, result.root)
         c.falseDefault.sweep(result.root)
         c.inlining.sweep(result.root)
         -- These needed the whole file before they could answer, so they answer here and

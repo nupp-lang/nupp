@@ -452,6 +452,7 @@ export function new(rootDir: string, opts: table?): Inc
             or a.moduleLocal ~= b.moduleLocal
             or #a.declarations ~= #b.declarations
             or #(a.dependencies or {}) ~= #(b.dependencies or {})
+            or table.concat(a.loads or {}, " ") ~= table.concat(b.loads or {}, " ")
         then
             return false
         end
@@ -612,6 +613,14 @@ export function new(rootDir: string, opts: table?): Inc
     )
 
     q:define(
+        "projectCycle",
+        function(self, module)
+            return (self:get("projectIndex", "root").cycles or {})[module]
+        end,
+        sameStable
+    )
+
+    q:define(
         "projectAnnotations",
         function(self, name)
             return self:get("projectIndex", "root").annotationsByName[name]
@@ -730,6 +739,9 @@ export function new(rootDir: string, opts: table?): Inc
     end
     env.projectRestorePolicies = function(_: any, package: string): any
         return q:get("projectRestorePolicies", package)
+    end
+    env.projectCycle = function(_: any, module: string): any
+        return q:get("projectCycle", module)
     end
 
     --- Where a module name resolves to, preferring project files.
@@ -937,6 +949,9 @@ export function new(rootDir: string, opts: table?): Inc
                 end,
                 projectRestorePolicies = function(_, package)
                     return self:get("projectRestorePolicies", package)
+                end,
+                projectCycle = function(_, module)
+                    return self:get("projectCycle", module)
                 end,
                 externalFile = function(_, externalPath)
                     return self:get("externalFile", externalPath)
@@ -1722,6 +1737,7 @@ export function new(rootDir: string, opts: table?): Inc
         projectModuleBasenames = true,
         projectAnnotations = true,
         projectRestorePolicies = true,
+        projectCycle = true,
         moduleCallGuarantees = true,
         moduleCallGuarantee = true,
         moduleCallableFact = true,
@@ -1790,7 +1806,7 @@ export function new(rootDir: string, opts: table?): Inc
             for _, site in ipairs(value or {}) do
                 add(q:get("projectModulePath", site.moduleName))
             end
-        elseif name == "projectModuleBasenames" then
+        elseif name == "projectModuleBasenames" or name == "projectCycle" then
             for _, module in ipairs(value or {}) do
                 add(q:get("projectModulePath", module))
             end

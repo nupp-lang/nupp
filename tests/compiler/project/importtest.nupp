@@ -365,6 +365,41 @@ end
     )
 end
 
+function M.topLevelCodeReadsNothingOfItsOwnCycle(): nil
+    local function files(use: string): {[string]: string}
+        return {
+            ["src/base.nupp"] = "export const SIZE = 3\n",
+            [
+                "src/left.nupp"
+            ] = "import right\n\nexport const SIZE = 2\n\nexport function other(): integer\n    return right.size()\nend\n",
+            [
+                "src/right.nupp"
+            ] = "import base\nimport left\n\nexport record Point\n    x: integer\nend\n\n" .. use
+        }
+    end
+
+    reported(
+        files("export const TWICE = left.SIZE * 2\n\nexport function size(): integer\n    return TWICE\nend\n"),
+        "right",
+        "NUPP2169",
+        "compute it inside a function"
+    )
+    clean(
+        files("export const TWICE = base.SIZE * 2\n\nexport function size(): integer\n    return left.SIZE\nend\n"),
+        "right"
+    )
+    -- A module that only reads types is loaded by nobody, so it closes no cycle.
+    clean(
+        {
+            ["src/left.nupp"] = "import right.{Point}\n\nexport const SIZE = 2\n\nexport type Spot = {at: Point}\n",
+            [
+                "src/right.nupp"
+            ] = "import left\n\nexport record Point\n    x: integer\nend\n\nexport const TWICE = left.SIZE * 2\n"
+        },
+        "right"
+    )
+end
+
 function M.onlyAnAliasThatRepeatsTheNameIsRedundant(): nil
     local files = {
         ["src/geom/shapes.nupp"] = SHAPES,

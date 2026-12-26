@@ -59,7 +59,11 @@ export type Header = {
     moduleLocal: string?,
 
     declarations: {Declaration},
-    dependencies: {string}
+    dependencies: {string},
+
+    --- The dependencies the module loads as it initializes: not the ones it reads
+    --- types alone from, nor the ones a function requires when it runs.
+    loads: {string}
 }
 
 local function declarationKind(stat): string
@@ -196,7 +200,7 @@ end
 --- of the project either way, and saying so is what keeps a syntax error from also
 --- reading as a module that vanished.
 export function of(path: string, moduleName: string?, parsed: parser.ParseResult?): Header
-    local produced: Header = {path = path, moduleName = moduleName, declarations = {}, dependencies = {}}
+    local produced: Header = {path = path, moduleName = moduleName, declarations = {}, dependencies = {}, loads = {}}
     if not parsed or #parsed.errors > 0 then
         return produced
     end
@@ -209,10 +213,20 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
         or cst.returnedLocal(parsed.root)
     produced.moduleLocal = moduleLocal
     local dependencySet: {[string]: boolean} = {}
+    local loadSet: {[string]: boolean} = {}
 
-    local function dependencies(node)
+    local function dependencies(node, deferred: boolean?)
         if not node or cst.isToken(node) then
             return
+        end
+        if node.kind == "funcbody" or node.kind == "shortfn" then
+            deferred = true
+        elseif node.kind == "localStmt" and node.pattern and #node.pattern > 0 then
+            local erased = true
+            for _, entry in ipairs(node.pattern) do
+                erased = erased and entry.typeOnly ~= nil
+            end
+            deferred = deferred or erased
         end
         if node.kind == "call"
             and node.obj
@@ -224,10 +238,11 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
             local name = argument and annotationString(argument)
             if name then
                 dependencySet[name] = true
+                loadSet[name] = loadSet[name] or not deferred
             end
         end
         for _, child in ipairs(node) do
-            dependencies(child)
+            dependencies(child, deferred)
         end
     end
 
@@ -236,6 +251,11 @@ export function of(path: string, moduleName: string?, parsed: parser.ParseResult
         produced.dependencies[#produced.dependencies + 1] = name
     end
     table.sort(produced.dependencies)
+    for _, name in ipairs(produced.dependencies) do
+        if loadSet[name] then
+            produced.loads[#produced.loads + 1] = name
+        end
+    end
     for _, block in ipairs(parsed.root.blocks or {}) do
         for _, stat in ipairs(block.stats or {}) do
             local declaration, isAnnotation, deprecated, exported = annotatedDeclaration(stat)

@@ -106,6 +106,9 @@ export function find(c: state.Checker, root: any): nil
                     for _, entry in ipairs(stat.pattern) do
                         local name = entry.sourceName
                         entry.importRefused = name ~= nil and not name.missing and not bind(name, path, true)
+                        if name and not entry.importRefused then
+                            c.importedTypes[name.text] = path
+                        end
                     end
                 elseif stat.names[1] and not stat.names[1].missing then
                     stat.importRefused = not bind(stat.names[1], path, false)
@@ -236,4 +239,73 @@ export function refuseValue(c: state.Checker, stat: any, entry: any, exports: an
     })
 
     return true
+end
+
+--- Reports top-level code that reads a module of the file's own import cycle. The
+--- modules of a cycle initialize in turn, so what such code reads may not be there
+--- yet. A function runs after they all have, and a type is nothing to read.
+export function sweep(c: state.Checker, root: any): nil
+    local env: any = c.env
+    local here = c.result.moduleName or c.result.declaredModuleName
+    if not env or not env.loadingCycle or not here then
+        return
+    end
+    if next(c.imports) == nil and next(c.importedTypes) == nil then
+        return
+    end
+    local members = env.loadingCycle(env, here)
+    if not members then
+        return
+    end
+    local cyclic: {[string]: boolean} = {}
+    for _, member in ipairs(members) do
+        cyclic[member] = member ~= here
+    end
+
+    local function report(at: any, spelled: string, module: string): nil
+        c.diag(
+            "NUPP2169",
+            at,
+            ("top-level code in `%s` reads `%s`, and `%s` and `%s` import each other"):format(
+                here,
+                spelled,
+                here,
+                module
+            ),
+            nil,
+            {help = ("compute it inside a function, or move `%s` out of the cycle"):format(spelled)}
+        )
+    end
+
+    local function walk(node: any): nil
+        if cst.isToken(node) or node.kind == "funcbody" or node.kind == "shortfn" or node.importTok then
+            return
+        end
+        if node.kind == "name" and node.token then
+            local module = c.importedTypes[node.token.text]
+            if module and cyclic[module] then
+                report(node.token, node.token.text, module)
+            end
+            return
+        end
+        local holder = node.obj
+        local module = holder and holder.qualifiedModule
+        if module
+            and cyclic[module]
+            and #(holder.qualifiedMembers or {}) == 0
+            and (node.qualifiedModule == nil or node.qualifiedModule == module)
+            and (node.kind == "dotIndex" or node.kind == "index" or node.kind == "methodCall")
+        then
+            local text = node.kind == "dotIndex" and cst.textOf(node):gsub("^%s+", "") or module
+            report(node, text, module)
+            return
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    for _, block in ipairs(root.blocks or {}) do
+        walk(block)
+    end
 end
