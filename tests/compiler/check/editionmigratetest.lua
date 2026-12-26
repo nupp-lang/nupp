@@ -177,6 +177,28 @@ function M.thePositionsFindReportsAreFollowedToTheLibraryPositionsTheyFeed()
     testAssert.eq(rules(plan.flagged), "position@6", "a reported position used as a number is flagged")
 end
 
+function M.aTableMeasuredByItsOwnLengthIsAList()
+    local plan = planned(
+        table.concat(
+            {
+                "local seen, stack = {}, {}",
+                "for _, name in ipairs({\"a\", \"b\"}) do",
+                "    seen[name], stack[#stack + 1] = true, name",
+                "end",
+                "local top = stack[#stack]",
+                "stack[#stack] = nil",
+                "return seen, top",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "seen: {[string]: boolean}, stack: {string} = {}, {}", "each table by its own use")
+    contains(plan.text, "seen[name], stack[#stack] = true, name", "an append beside another assignment")
+    contains(plan.text, "local top = stack[#stack - 1]\nstack[#stack - 1] = nil", "the last value read and taken away")
+    testAssert.eq(rules(plan.flagged), "", "nothing is left to a person")
+end
+
 function M.numberAndSizedNamesTakeTheTypesEditionTwoNames()
     local plan = planned(
         table.concat(

@@ -788,15 +788,16 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     end
                 end
             end
-        elseif node.kind == "assignStmt" and #node.targets == 1 and #node.exprs == 1 then
-            local target = node.targets[1]
-            local key = target.kind == "bracketIndex" and target.expr or nil
-            local counted = key and offsetBy(key, "+") == 1 and lengthOf(key.lhs) or nil
-            local objType = target.obj and target.obj.inferredType
-            if counted and (positional(objType) or open(objType)) and shape(counted) == shape(target.obj) then
-                p.replace(key, "#" .. p.text(counted))
-                p.rewrote(node, "append")
-                handled[target] = true
+        elseif node.kind == "assignStmt" then
+            for _, target in ipairs(node.targets) do
+                local key = target.kind == "bracketIndex" and target.expr or nil
+                local counted = key and offsetBy(key, "+") == 1 and lengthOf(key.lhs) or nil
+                local objType = target.obj and target.obj.inferredType
+                if counted and (positional(objType) or open(objType)) and shape(counted) == shape(target.obj) then
+                    p.replace(key, "#" .. p.text(counted))
+                    p.rewrote(node, "append")
+                    handled[target] = true
+                end
             end
         elseif node.kind == "localStmt" and node.exprs and #node.exprs == 1 and reportedCall(node.exprs[1]) then
             for _, name in ipairs(node.names) do
@@ -822,10 +823,21 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
         end
     end)
 
+    -- Whether the key of `node` is measured by its own table's length, as `t[#t]`
+    -- and `t[#t - 1]` are, which makes it a position whatever type `t` has.
+    local function measured(node: any): boolean
+        local by = lengthOf(node.expr)
+        if not by and (offsetBy(node.expr, "+") or offsetBy(node.expr, "-")) then
+            by = lengthOf(node.expr.lhs)
+        end
+
+        return by ~= nil and shape(by) == shape(node.obj)
+    end
+
     eachNode(root, function(node: any, parent: any): nil
         if node.kind == "bracketIndex" and not handled[node] and node.expr and node.expr.kind ~= "string" then
             local objType = node.obj and node.obj.inferredType
-            if open(objType) and numeric(node.expr.inferredType) then
+            if open(objType) and numeric(node.expr.inferredType) and not measured(node) then
                 p.flag(
                     node,
                     "position",
@@ -839,7 +851,7 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     "position",
                     ("the key `%s` holds a position that counts from 0 in edition 2"):format(p.text(node.expr))
                 )
-            elseif positional(objType) then
+            elseif positional(objType) or open(objType) and measured(node) then
                 local moved = lessOne(p, node.expr)
                 if moved then
                     p.replace(node.expr, moved)

@@ -8,7 +8,8 @@ implies, read once the whole file has been typed:
 
 - `t[#t] = v` or `table.insert(t, v)` make it an array of `v`'s type;
 - `t[k] = v` makes it a map from `k`'s type to `v`'s;
-- `t.name = v` makes it a map from `string` to `v`'s type.
+- `t.name = v` makes it a map from `string` to `v`'s type;
+- `f(t)` makes it the array or map `f` takes.
 
 A local whose uses say none of these is given `{any}`, which states that the
 table holds anything rather than leaving it to be guessed.
@@ -21,6 +22,9 @@ local S = require("nupp.compiler.check.syntaxreads")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
 local type View = syntaxview.View
+
+--- What a use says when it gives no type this file can name.
+const ANY = "any"
 
 --- The annotation offered when no use implies one.
 local FALLBACK: string = "{any}"
@@ -50,20 +54,43 @@ local function names(view: View, node: any, name: any): boolean
     return S.field(view, node, "token").text == name.text
 end
 
---- An edition 2 spelling of a value's type, widened from the literal it may be.
-local function typeName(t: T.Type?): string
+--- What says whether a type name means anything where the annotation goes.
+export type Named = function(name: string): boolean
+
+--- An edition 2 annotation for a value's type, widened from the literal it may
+--- be. A type this file has no name for, such as a record another module keeps
+--- to itself, is `any`.
+local function typeName(t: T.Type?, named: Named): string
     if not t then
-        return "any"
+        return ANY
     end
     local base = t.tag == "literal" and (t.base or T.string) or t
     if base == T.number then
         return "f64"
     end
     local text = T.tostring(base)
+    if text == "table" then
+        -- Edition 2 has no untyped table to name.
+        return ANY
+    elseif not text:match("^[%w_%.?]+$") then
+        if base.tag == "array" then
+            return "{" .. typeName((base as T.Array).elem, named) .. "}"
+        elseif base.tag == "map" then
+            local map = base as T.Map
 
-    return (text:gsub("%f[%w_]([%w_]+)%f[^%w_]", function(word: string): string
-        return editiontypes.shortName(word) or word
-    end))
+            return "{[" .. typeName(map.key, named) .. "]: " .. typeName(map.value, named) .. "}"
+        end
+
+        return ANY
+    end
+    local optional = text:sub(-1) == "?" and "?" or ""
+    local name = text:sub(1, #text - #optional)
+    local short = editiontypes.shortName(name)
+    if short then
+        return short .. optional
+    end
+
+    return named(name) and text or ANY
 end
 
 --- Whether `key` is `#t`, edition 2's append idiom: positions count from 0, so
@@ -76,22 +103,39 @@ local function appends(view: View, key: any, name: any): boolean
         and names(view, S.field(view, key, "operand"), name)
 end
 
---- The annotation one statement implies for the local, or nil when it says none.
-local function implied(view: View, stat: any, name: any): string?
-    if S.kind(view, stat) == "assignStmt" then
-        local target = S.field(view, stat, "targets")[1]
-        local value = S.field(view, stat, "exprs")[1]
-        if not target or not value then
-            return nil
+--- The annotation writing `value` to `target` implies for the local, or nil.
+local function written(view: View, target: any, value: any, name: any, named: Named): string?
+    -- Writing nil takes a value away, and says nothing of what the table holds.
+    if not target
+        or not value
+        or S.kind(view, value) == "nilExpr"
+        or not names(view, S.field(view, target, "obj"), name)
+    then
+        return nil
+    end
+    if S.kind(view, target) == "bracketIndex" then
+        local at = S.field(view, target, "expr")
+        if appends(view, at, name) then
+            return "{" .. typeName(value.inferredType, named) .. "}"
         end
-        if S.kind(view, target) == "bracketIndex" and names(view, S.field(view, target, "obj"), name) then
-            if appends(view, S.field(view, target, "expr"), name) then
-                return "{" .. typeName(value.inferredType) .. "}"
+
+        return "{[" .. typeName(at and at.inferredType, named) .. "]: " .. typeName(value.inferredType, named) .. "}"
+    elseif S.kind(view, target) == "dotIndex" then
+        return "{[string]: " .. typeName(value.inferredType, named) .. "}"
+    end
+
+    return nil
+end
+
+--- The annotation one statement implies for the local, or nil when it says none.
+local function implied(view: View, stat: any, name: any, named: Named): string?
+    if S.kind(view, stat) == "assignStmt" then
+        local values = S.field(view, stat, "exprs") or {}
+        for index, target in ipairs(S.field(view, stat, "targets") or {}) do
+            local found = written(view, target, values[index], name, named)
+            if found then
+                return found
             end
-            local key = S.field(view, target, "expr") and S.field(view, target, "expr").inferredType
-            return "{[" .. typeName(key) .. "]: " .. typeName(value.inferredType) .. "}"
-        elseif S.kind(view, target) == "dotIndex" and names(view, S.field(view, target, "obj"), name) then
-            return "{[string]: " .. typeName(value.inferredType) .. "}"
         end
     elseif S.kind(view, stat) == "callStmt" then
         local call = S.field(view, stat, "expr")
@@ -109,29 +153,90 @@ local function implied(view: View, stat: any, name: any): string?
             and #args >= 2
             and names(view, args[1], name)
         then
-            return "{" .. typeName(args[#args].inferredType) .. "}"
+            return "{" .. typeName(args[#args].inferredType, named) .. "}"
+        end
+    elseif S.kind(view, stat) == "call" then
+        -- Passed to a function, it is what the parameter takes.
+        local callee = S.field(view, stat, "obj")
+        local takes = callee and callee.inferredType
+        local args = S.field(view, stat, "args") and S.field(view, S.field(view, stat, "args"), "exprs")
+        for index, value in ipairs(args or {}) do
+            local expected = takes and takes.tag == "func" and names(view, value, name) and takes.params[index] or nil
+            if expected and (expected.tag == "array" or expected.tag == "map") then
+                return typeName(expected, named)
+            end
         end
     end
 
     return nil
 end
 
---- The annotation the first use after `pending.stat` implies, or `{any}`.
-export function annotation(view: View, pending: Pending): string
+--- The annotation the first use in `node`, or in anything inside it, implies.
+local function within(view: View, node: any, name: any, named: Named): string?
+    local found = implied(view, node, name, named)
+    if found then
+        return found
+    end
+    for _, child in ipairs(syntaxview.children(view, node)) do
+        found = within(view, child, name, named)
+        if found then
+            return found
+        end
+    end
+
+    return nil
+end
+
+--- Whether anything in `node` reads the local as a list: takes its length or
+--- passes it to `ipairs` or to a `table` function.
+local function asList(view: View, node: any, name: any): boolean
+    if S.kind(view, node) == "unop" and S.field(view, node, "op").text == "#" then
+        return names(view, S.field(view, node, "operand"), name)
+    elseif S.kind(view, node) == "call" then
+        local callee = S.field(view, node, "obj")
+        local owner = callee and S.kind(view, callee) == "dotIndex" and S.field(view, callee, "obj") or callee
+        local token = owner and S.kind(view, owner) == "name" and S.field(view, owner, "token") or nil
+        local args = S.field(view, node, "args") and S.field(view, S.field(view, node, "args"), "exprs")
+        if token
+            and (owner == callee and token.text == "ipairs" or owner ~= callee and token.text == "table")
+            and names(view, args and args[1], name)
+        then
+            return true
+        end
+    end
+    for _, child in ipairs(syntaxview.children(view, node)) do
+        if asList(view, child, name) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- The annotation the first use after `pending.stat` implies, or `{any}`. A use
+--- inside a loop, a branch or a function counts as one beside the statement does.
+---
+--- @param named whether a type name means anything in this file
+export function annotation(view: View, pending: Pending, named: Named): string
     local stats = pending.block and S.field(view, pending.block, "stats") or {}
-    local after = false
+    local name = S.field(view, pending, "name")
+    local after, list = false, false
+    local found: string? = nil
     for _, stat in ipairs(S.items(view, stats)) do
         if after then
-            local found = implied(view, stat, S.field(view, pending, "name"))
-            if found then
-                return found
-            end
+            found = found or within(view, stat, name, named)
+            list = list or asList(view, stat, name)
         elseif stat == S.field(view, pending, "stat") then
             after = true
         end
     end
 
-    return FALLBACK
+    if found and list then
+        -- Keyed by an integer and read as a list, the keys are positions.
+        return (found:gsub("^{%[i64%]: (.*)}$", "{%1}"))
+    end
+
+    return found or FALLBACK
 end
 
 --- The block a statement checked in `scope` belongs to.

@@ -254,7 +254,13 @@ export function install(c: state.Checker): state.StatHandlers
         then
             c.raises.checkParams(stat, (S.field(view, stat, "types")[1] as any).params or {})
         end
-        for index, typeNode in ipairs(S.field(view, stat, "types") or {}) do
+        -- By name, because a name with no annotation leaves its slot absent.
+        local written = S.field(view, stat, "types") or {}
+        for index = 1, #S.field(view, stat, "names") do
+            local typeNode = written[index]
+            if not typeNode then
+                continue
+            end
             local annotation = c.resolveType(typeNode)
             -- Retain the resolved annotation beside its source node. Later
             -- consumers need the exact alias-expanded type the checker bound,
@@ -265,10 +271,6 @@ export function install(c: state.Checker): state.StatHandlers
             local initializer = initializers[index]
             if initializer ~= nil then
                 (initializer as any).expectedResult = annotation
-                if c.edition == 2 then
-                    -- What an edition 2 `number` annotation is replaced by.
-                    (typeNode as any).numberInitializer = initializer
-                end
             end
             if initializer and S.kind(view, initializer) == "comptimeExpr" then
                 initializer.materializationExpected = annotation

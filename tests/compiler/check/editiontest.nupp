@@ -60,7 +60,7 @@ function M.aModuleIsCheckedByEditionOneUnlessItsPackageSaysTwo(): nil
     testAssert.eq(two.edition, 2, "asking for edition 2 checks by it")
 end
 
-function M.numberIsRefusedInEditionTwoWithTheTypeItsInitializerImplies(): nil
+function M.numberIsRefusedInEditionTwoWithTheTypeItsValuesImply(): nil
     local cases = {
         {"local count: number = 1\nreturn count\n", "i64"},
         {"local ratio: number = 0.5\nreturn ratio\n", "f64"},
@@ -74,6 +74,51 @@ function M.numberIsRefusedInEditionTwoWithTheTypeItsInitializerImplies(): nil
         testAssert.eq(text, case[2], "the fix writes the implied type\n" .. case[1])
         testAssert.eq(title, "write `" .. case[2] .. "`", "and says so")
         testAssert.eq(#withCode(case[1], 1, "NUPP2152"), 0, "edition 1 keeps number\n" .. case[1])
+    end
+end
+
+--- What each `number` in `src` is replaced by, in source order.
+local function numbersOf(src: string): string
+    local written: {string} = {}
+    for _, one in ipairs(withCode(src, 2, "NUPP2152")) do
+        local _, text = onlyFix(one)
+        written[#written + 1] = text
+    end
+
+    return table.concat(written, " ")
+end
+
+function M.aNumberTakesTheTypeOfTheValuesThatReachIt(): nil
+    local cases = {
+        {"local names: {[number]: string} = {}\nnames[1] = \"a\"\nreturn names\n", "i64", "a key written"},
+        {
+            "local function add(a: number, b: number): number\n    return a + b\nend\nreturn add(#\"ab\", 2)\n",
+            "i64 i64 i64",
+            "arguments, through the arithmetic returned"
+        },
+        {
+            "local function twice(x: number): number\n    local y = x * 2\n    return y\nend\nreturn twice(0.5)\n",
+            "f64 f64",
+            "a float argument, through a local with no annotation"
+        },
+        {"local n: number = 1\nn = n / 2\nreturn n\n", "f64", "a float written later, over an integer constant"},
+        {"local total: number = 0\ntotal += 0.5\nreturn total\n", "f64", "a compound assignment"},
+        {"local list: {number} = {1, 2}\nreturn list\n", "i64", "the values a table is written with"},
+        {
+            "local function pair(a: number): (number, number)\n    return a, a + 1\nend\n"
+            .. "local function take(a: number, b: number): number\n    return a + b\nend\nreturn take(pair(#\"a\"))\n",
+            "i64 i64 i64 i64 i64 i64",
+            "every result a call spreads over the arguments"
+        },
+        {
+            "export function same(a: number): number\n    return a\nend\nlocal n = same(#\"a\")\nprint(n)\n",
+            "i64 i64",
+            "an exported function called in its own file"
+        },
+        {"local function ask(x: number): boolean\n    return x > 1\nend\nreturn ask\n", "f64", "no value at all"},
+    }
+    for _, case in ipairs(cases) do
+        testAssert.eq(numbersOf(case[1]), case[2], case[3])
     end
 end
 
@@ -171,6 +216,26 @@ function M.anEmptyTableWithNoTypeIsAnnotatedByItsFirstUse(): nil
         {"local seen = {}\nseen.ada = true\nreturn seen\n", "seen: {[string]: boolean}"},
         {"local list = {}\ntable.insert(list, 0.5)\nreturn list\n", "list: {f64}"},
         {"local bag = {}\nreturn bag\n", "bag: {any}"},
+        {"local out, seen = 1, {}\nseen.ada = true\nreturn seen, out\n", "seen: {[string]: boolean}"},
+        {
+            "local lines = {}\nfor i = 1, 3 do\n    if i > 1 then\n        lines[#lines] = \"x\"\n    end\nend\nreturn lines\n",
+            "lines: {string}"
+        },
+        {"local rows = {}\nrows.first = {}\nreturn rows\n", "rows: {[string]: any}"},
+        {
+            "local function make()\n    local record Kept\n        x: i64\n    end\n    return Kept(x = 1)\nend\n"
+            .. "local kept = {}\nkept.one = make()\nreturn kept\n",
+            "kept: {[string]: any}"
+        },
+        {"local last = {}\nlast[#last] = nil\nlast[#last] = 1\nreturn last\n", "last: {i64}"},
+        {
+            "local rows = {}\nfor i, v in ipairs({\"a\"}) do\n    rows[i] = v\nend\ntable.sort(rows)\nreturn rows\n",
+            "rows: {string}"
+        },
+        {
+            "local function fill(m: {[string]: i64}): nil\n    m.a = 1\nend\nlocal held = {}\nfill(held)\nreturn held\n",
+            "held: {[string]: i64}"
+        },
     }
     for _, case in ipairs(cases) do
         local found = withCode(case[1], 2, "NUPP2154")
