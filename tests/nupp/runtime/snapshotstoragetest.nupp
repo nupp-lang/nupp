@@ -12,17 +12,23 @@ end
 local struct Node
     value: int64
     next: Node*?
-    samples: int32*?
+    nearest: Point*?
 end
 
 cdef struct Holder
     opaque: voidptr
 end
 
+-- Only a C struct may hold an untyped pointer, and a struct may hold one of those.
+local struct Handles
+    count: int64
+    held: Holder
+end
+
 local record Chain
     first: Node
     second: Node
-    samples: any
+    points: any
 end
 
 function M.numericStorageRestoresValuesAndKeepsViewsOnOneOwner(): nil
@@ -83,16 +89,16 @@ end
 
 -- Two structs that point at each other, and one that points into an array.
 local function chain(): Chain
-    local samples: any = storage.allocateArray(storage.scalar("int32"), 4)
-    samples[2] = 42
+    local points: any = storage.allocateArray(ffi.typeof<Point>(), 3)
+    points[1].x = 42.0
     local first, second = Node(1), Node(2)
     @unsafe do
         first.next = second
         second.next = first
-        first.samples = samples
+        first.nearest = points[1]
     end
 
-    return Chain(first = first, second = second, samples = samples)
+    return Chain(first = first, second = second, points = points)
 end
 
 function M.typedPointersFollowTheStorageTheyPointAt(): nil
@@ -100,14 +106,14 @@ function M.typedPointersFollowTheStorageTheyPointAt(): nil
     local value: any = snapshot.load(snapshot.save(original))
     local copy = value as Chain
     copy.second.value = 20
-    copy.samples[2] = 43
+    copy.points[1].x = 43.0
     @unsafe do
         local ahead = copy.first.next as Node*
         local back = copy.second.next as Node*
-        local samples = copy.first.samples as int32*
-        assert(ahead.value == 20 and back.value == 1 and samples[2] == 43)
+        local nearest = copy.first.nearest as Point*
+        assert(ahead.value == 20 and back.value == 1 and nearest.x == 43.0)
     end
-    assert(original.second.value == 2 and original.samples[2] == 42)
+    assert(original.second.value == 2 and original.points[1].x == 42.0)
 end
 
 function M.aPointerOutsideTheSnapshotIsRefused(): nil
@@ -118,16 +124,25 @@ end
 
 function M.anUntypedPointerIsRefusedUnlessNull(): nil
     local held: any = storage.allocateBytes(4)
-    local holder = Holder()
+    local handles = Handles(3)
     -- The checker refuses a capture that names the type.
-    local unnamed: any = {holder = holder, held = held}
+    local unnamed: any = {handles = handles, held = held}
     local value: any = snapshot.load(snapshot.save(unnamed))
-    assert(value.holder ~= nil)
+    -- Structs with equal fields are equal, so a change tells the copy apart.
+    assert(value.handles == handles)
+    value.handles.count = 5
+    assert(value.handles ~= handles and handles.count == 3)
     @unsafe do
-        holder.opaque = held
+        handles.held.opaque = held
     end
     local ok, problem = pcall(snapshot.save, unnamed)
-    assert(not ok and tostring(problem):find("Holder.opaque holds a pointer that does not say", 1, true) ~= nil)
+    assert(not ok and tostring(problem):find("Handles.held.opaque holds a pointer that does not say", 1, true) ~= nil)
+end
+
+function M.aCStructSaysHowToMakeItSaveable(): nil
+    local unnamed: any = {holder = Holder()}
+    local ok, problem = pcall(snapshot.save, unnamed)
+    assert(not ok and tostring(problem):find("declare it with `struct`", 1, true) ~= nil)
 end
 
 return M

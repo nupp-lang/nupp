@@ -211,7 +211,12 @@ export function capture(crossing: boolean): Capture
         local shape = instanceShape(value)
         if owner == nil then
             if shape == nil then
-                error("snapshot: this storage holds structs whose declaration is not known", 0)
+                -- Nothing of a `cdef struct` is left once it is compiled.
+                error(
+                    "snapshot: a `cdef struct` does not say how it is laid out when the program runs; "
+                    .. "declare it with `struct`, or keep it in a record with a restore policy",
+                    0
+                )
             end
             owners[#owners + 1] = {value, extent}
             local count = shape.size > 0 and extent // shape.size or 0

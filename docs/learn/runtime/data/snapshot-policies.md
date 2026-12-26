@@ -177,7 +177,8 @@ A choice travels with the buffer, so a restored one is saved the same way.
 ## Structs and pointers
 
 A struct is saved as its bytes, with every view of it and every alias kept. A
-program whose declaration has another layout refuses the save.
+program whose declaration has another layout refuses the save. A `cdef struct`
+isn't saved by itself yet, only as a field of a `struct`.
 
 A pointer field of a type such as `Node*` or `int32*` is saved as the place it
 points at, and points at the restored copy of it. Whatever it points at has to be
