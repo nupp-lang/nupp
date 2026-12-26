@@ -157,6 +157,67 @@ function M.aDeclarationThatIsGoneLeavesNoPlace(): nil
     testAssert.eq(back.message, stored.message)
 end
 
+function M.everyKeptSpanHasItsOwnDeclaration(): nil
+    local known = {
+        ["a.nupp"] = diagnostic.anchors({
+            {name = "f", start = 11, stop = 40}
+        }),
+        ["b.nupp"] = diagnostic.anchors({{name = "T", start = 101, stop = 150}}),
+    }
+
+    local function anchorsOf(file: string): any
+        return known[file]
+    end
+
+    local value = diagnostic.at("a.nupp", 15, 3, "NUPP2001", "wrong", {
+        related = {
+            {span = diagnostic.Span(file = "b.nupp", offset = 103, length = 2), message = "declared here"},
+            {offset = 12, length = 1, message = "from here"},
+        },
+        fixes = {{title = "drop it", edits = {{offset = 2, length = 4, newText = ""}}}},
+    })
+    testAssert.eq(value.related[2].span.file, "a.nupp", "a place without a file is in the diagnostic's own")
+    local expected = diagnostic.Stored(
+        severity = "error",
+        code = "NUPP2001",
+        message = "wrong",
+        file = "a.nupp",
+        span = diagnostic.StoredSpan(file = "a.nupp", anchor = "f", start = 4, stop = 7),
+        help = nil,
+        notes = nil,
+        related = {
+            diagnostic.StoredRelated(
+                span = diagnostic.StoredSpan(file = "b.nupp", anchor = "T", start = 2, stop = 4),
+                message = "declared here"
+            )
+        },
+        fixes = {
+            diagnostic.StoredFix(
+                title = "drop it",
+                edits = {
+                    diagnostic.StoredEdit(
+                        span = diagnostic.StoredSpan(file = "a.nupp", anchor = nil, start = 2, stop = 6),
+                        newText = ""
+                    )
+                }
+            )
+        },
+        lint = nil
+    )
+    local stored = diagnostic.store(value, anchorsOf)
+    for name, pair in pairs({
+        primary = {stored.span, expected.span},
+        related = {stored.related[1].span, expected.related[1].span},
+        edit = {stored.fixes[1].edits[1].span, expected.fixes[1].edits[1].span},
+    }) do
+        for _, field in ipairs({"file", "anchor", "start", "stop"}) do
+            testAssert.eq(pair[1][field], pair[2][field], name .. " " .. field)
+        end
+    end
+    testAssert.eq(diagnostic.absolute(expected, anchorsOf).related[1].span.offset, 103)
+    testAssert.eq(diagnostic.absolute(expected, anchorsOf).fixes[1].edits[1].span.offset, 2)
+end
+
 -- One check of a project, as everything its diagnostics hold.
 local function answer(dir: string): string
     local found: any = {}

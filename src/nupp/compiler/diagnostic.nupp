@@ -66,8 +66,9 @@ export record Diagnostic
     end
 end
 
---- What a diagnostic can carry beside its message. Spans in `fixes` may be left
---- as `offset` and `length`, which then name the diagnostic's own file.
+--- What a diagnostic can carry beside its message. A place in `related` or `fixes`
+--- may be written as `offset` and `length` instead of a span, which then names the
+--- diagnostic's own file.
 export type Details = {
     severity: string?,
     help: string?,
@@ -111,6 +112,25 @@ local function fixesIn(file: string, fixes: {any}?): {Fix}?
     return out
 end
 
+-- Related places as records, on the same terms as an edit.
+local function relatedIn(file: string, related: {any}?): {Related}?
+    if related == nil or #related == 0 then
+        return nil
+    end
+    local out: {Related} = {}
+    for index, item in ipairs(related) do
+        local span: any = item.span or item
+        out[
+            index
+        ] = Related(
+            span = Span(file = span.file or file, offset = span.offset, length = span.length),
+            message = item.message
+        )
+    end
+
+    return out
+end
+
 -- A list with nothing in it is left out, so an ordinary diagnostic is two records.
 local function filled<T>(list: {T}?): {T}?
     return list ~= nil and #list > 0 and list or nil
@@ -135,7 +155,7 @@ export function at(
         span = Span(file = name, offset = offset, length = length),
         help = more.help,
         notes = filled(more.notes),
-        related = filled(more.related),
+        related = relatedIn(name, more.related),
         fixes = fixesIn(name, more.fixes),
         lint = more.lint
     )
