@@ -3,6 +3,7 @@ module nupp.runtime.core.frames
 const native = require("nupp.runtime.vm.intrinsics")
 const values = require("nupp.runtime.vm.values")
 const arena = require("nupp.runtime.core.arena")
+const hostpages = require("nupp.runtime.core.hostpages")
 
 -- These descriptors are Nupp-owned logical metadata, not the interim VM layout.
 -- Immutable function/plan storage and State live outside the logical frame pool.
@@ -112,10 +113,14 @@ export struct DataStacks
     raw: DataStack
 end
 
--- The most bytes one data stack holds, so a frame's data mark packs both
--- stacks' depths into one word: the values stack's below bit 32, the raw
--- stack's above.
-export const DATA_BYTES: uint64 = 1048576ULL
+-- The most bytes one data stack holds. All of it is reserved address space, so
+-- nothing on the stack moves as it grows, and only what the cursor reaches is
+-- committed. A frame's data mark packs both stacks' depths into one word: the
+-- values stack's below bit 32, the raw stack's above.
+export const DATA_BYTES: uint64 = 67108864ULL
+-- What a stack keeps committed past its cursor when a return pops it, so frames
+-- of ordinary size never ask the system for pages. The rest is given back.
+export const DATA_KEPT: uint64 = 1048576ULL
 const DATA_SHIFT: uint64 = 32ULL
 const DATA_LOW: uint64 = 0xffffffffULL
 
@@ -139,12 +144,28 @@ export function dataMark(state: voidptr): uint64
         | (depth(native.offset(stacks, native.fieldOffset<DataStacks>("raw"))) << DATA_SHIFT)
 end
 
-local function popTo(stack: voidptr, used: uint64): nil
-    native.store64(
-        stack,
-        native.fieldOffset<DataStack>("cursor"),
-        native.load64(stack, native.fieldOffset<DataStack>("base")) + used
-    )
+-- Gives back the pages `stack` holds committed more than DATA_KEPT past
+-- `cursor`. They stay committed when the system refuses.
+local function giveBack(stack: voidptr, cursor: uint64): nil
+    local base = native.load64(stack, native.fieldOffset<DataStack>("base"))
+    local committed = native.load64(stack, native.fieldOffset<DataStack>("committed"))
+    local kept = base + ((cursor - base + DATA_KEPT * 2ULL - 1ULL) & ~(DATA_KEPT - 1ULL))
+    if kept < committed and hostpages.guardPages(native.pointer(kept), committed - kept) == 0ULL then
+        native.store64(stack, native.fieldOffset<DataStack>("committed"), kept)
+    end
+end
+
+--- Moves the cursor of `stack`, one of a task's data stacks (a DataStack),
+--- down to the address `cursor`: every pop goes through here, so that deep
+--- frames give their pages back however their objects leave the stack.
+export function popStack(stack: voidptr, cursor: uint64): nil
+    if cursor == native.load64(stack, native.fieldOffset<DataStack>("cursor")) then
+        return
+    end
+    native.store64(stack, native.fieldOffset<DataStack>("cursor"), cursor)
+    if native.load64(stack, native.fieldOffset<DataStack>("committed")) - cursor > DATA_KEPT * 2ULL then
+        giveBack(stack, cursor)
+    end
 end
 
 -- Pops `state`'s data stacks back to `mark` (`dataMark`). Answers 1, or 0
@@ -160,8 +181,8 @@ export function restoreData(state: voidptr, mark: uint64): uint64
     if mark & DATA_LOW > depth(tagged) or mark >> DATA_SHIFT > depth(raw) then
         return 0ULL
     end
-    popTo(tagged, mark & DATA_LOW)
-    popTo(raw, mark >> DATA_SHIFT)
+    popStack(tagged, native.load64(tagged, native.fieldOffset<DataStack>("base")) + (mark & DATA_LOW))
+    popStack(raw, native.load64(raw, native.fieldOffset<DataStack>("base")) + (mark >> DATA_SHIFT))
 
     return 1ULL
 end

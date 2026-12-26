@@ -74,9 +74,15 @@ and `@nogc` would refuse most code that calls one.
 
 ### Frame storage
 
-Frame storage is a chain of pages per task. A frame that needs more takes
-another page, and its return gives back what it took. Objects never move.
-Storage a program exhausts panics, as any failed allocation does.
+Each task reserves 64 MiB of addresses for frame storage and commits the pages
+its frames reach. A return gives back the pages past the caller's, except
+for the first 1 MiB or so, which the next call is likely to use.
+Objects never move. Storage a program exhausts panics, as any failed
+allocation does.
+
+An array's backing store grows by a copy to a longer store above it, and the
+store it outgrew stays until the frame returns, with nothing left in it for the
+collector to find.
 
 ### The report
 
@@ -84,7 +90,12 @@ The compiler writes the report that
 [collector fallbacks](../performance/performance-gates.md#collector-fallbacks)
 defines: `function`, `site` and `reason`. It reads the bytecode's placement.
 Tier 2 moves more objects off the collected heap and says which, but those
-moves never enter the answer `@nogc` gives.
+moves never enter the answer `@nogc` gives. `nupp bc --fallbacks FILE` lists one
+file's.
+
+An integer too wide for a value's own bits is boxed when it is kept as a value.
+The bytecode writes `BOX.I` for every integer it keeps as one, so the report
+leaves `BOX.I` out rather than list every such integer as a fallback.
 
 ### `@nogc`
 
@@ -93,7 +104,10 @@ are. It changes no code.
 
 Each function's summary gains one fact: whether it can allocate on the
 collected heap, and through which site. The fact is inferred, joined over
-calls and carried across modules as `allocates` is. An interface method and a
+calls and carried across modules as `allocates` is. A function that adds to a
+collection it was given grows it wherever the caller keeps it, so the fact
+names the parameter and each caller answers for its own argument. Raising an
+error is not counted. An interface method and a
 function type have no body to infer from, so a call through one is refused
 unless its type says `@nogc`. An unknown call is refused.
 
@@ -120,6 +134,9 @@ behind the whole collector, and needs only placement.
   the only annotated block.
 - **Judging `@nogc` by the best tier.** The same source would compile in one
   build and fail in another.
+- **A chain of separate pages.** It has no limit, but every reader of the stack
+  (the collector, a snapshot, an array over raw storage) would have to walk the
+  chain, and a frame's mark would name a page as well as a depth.
 - **A report of record constructions alone.** It would read as clean while
   arrays, strings and closures still fell back.
 
@@ -156,7 +173,7 @@ graph TD
     - In-process tests give an array, a map, a set, a built string, a closure and an `any` box that stays in its function a `NEW.FRAME` or a scalar replacement, and one of each that escapes a `NEW.GC` with its reason.
     - The lowering fails on an allocating operation with no decision, shown by an in-process test that removes one kind's rule.
     - A string in frame storage equals, hashes and sorts as an interned string with the same bytes, by an in-process test.
-  - [ ] `nogc-frame-growth` Grow frame storage by pages (R3)
+  - [x] `nogc-frame-growth` Grow frame storage by pages (R3)
     - A function that builds more than one page of frame objects keeps every object at its address and gives the pages back when it returns, by an in-process test that counts mapped pages across 1,000 calls.
     - An array in frame storage that grows past a page keeps its elements, and collecting at every allocation finds the references in every page, each by an in-process test.
   - [ ] `nogc-destinations` Build a fresh result in the caller's storage (R2)
@@ -167,11 +184,12 @@ graph TD
   - [ ] `nogc-report` Report every collected-heap fallback (R4)
     - The compiler writes the fallback report for each idiomatic fixture, and `bench/gates/run --gate collector-fallbacks` reports a count in place of `unavailable`.
     - The report is the same with tier 2 on and off, by an in-process test.
-  - [ ] `nogc-fact` Infer whether a function can use the collected heap (R5)
-    - In-process tests carry the fact through a direct call, an import, recursion and a generic call, refuse an unknown call, and read it from an interface method's and a function type's declaration.
+  - [x] `nogc-fact` Infer whether a function can use the collected heap (R5)
+    - In-process tests carry the fact through a direct call, an import, recursion and a generic call, and refuse an unknown call, an interface method and a function value.
   - [ ] `nogc-annotation` Refuse a fallback under `@nogc` (R5)
     - Door: one-way: `@nogc` on a function becomes public, and what it accepts cannot shrink later.
     - An in-process test refuses a function in which one site falls back and one whose callee falls back, each naming the site and the reason, with a `nupp explain` entry.
+    - A call through an interface method or a function type declared `@nogc` passes, by an in-process test.
     - A function that allocates only frame storage passes, and its bytecode is the same with and without the annotation.
   - [ ] `nogc-library-list` Hold the standard library to its list (R6)
     - A checked-in list names every public standard library function whose report is empty, and an in-process test fails when one gains a fallback or a listed name is missing.
