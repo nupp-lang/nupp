@@ -18,17 +18,15 @@ local type Code = {{any}}
 -- `ENTER` for two integer and two float slots and no typed entry.
 const ENTER: {any} = {"ENTER", 2, 2, 0, 0, 0}
 
--- Whether this process's runtime dispatches every typed opcode: one built by
--- an older compiler sends them to its invalid handler.
-local function runtimeRunsTyped(): boolean
+-- Skips the test unless this process's runtime dispatches every typed opcode:
+-- one built by an older compiler sends them to its invalid handler.
+local function needsTypedRuntime(): nil
     local snapshot = coretarget.capture()
     for name, id in pairs(bytecode.typedIds()) do
         if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
-            return false
+            test.suite.skip("the runtime does not dispatch " .. name)
         end
     end
-
-    return true
 end
 
 -- Raises unless `code` loads and answers `expected`.
@@ -72,9 +70,7 @@ local function object(class: string): Code
 end
 
 function M.fieldsStayInsideTheirObject(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     for _, class in ipairs(objectrules.CLASSES) do
         local code = object(class)
         accepted(class, code, 7)
@@ -90,9 +86,7 @@ function M.fieldsStayInsideTheirObject(): nil
 end
 
 function M.aStoreNamesItsObjectsClass(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     for _, class in ipairs(objectrules.CLASSES) do
         for _, other in ipairs(objectrules.CLASSES) do
             if class ~= other then
@@ -103,9 +97,7 @@ function M.aStoreNamesItsObjectsClass(): nil
 end
 
 function M.onlyAnObjectHasFields(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     local code = object("FRAME")
     refused("a load from the argument", changed(code, 7, {"LOADF.I64", 1, 1, 2}))
     refused("a store into the argument", changed(code, 6, {"STOREF.I64.FRAME", 1, 0, 2}))
@@ -114,9 +106,7 @@ function M.onlyAnObjectHasFields(): nil
 end
 
 function M.aCopyIsTheSameObject(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     for _, copy in ipairs({"Move", "MOV.V"}) do
         local code: Code = {
             ENTER,
@@ -135,9 +125,7 @@ end
 
 -- Two paths that meet agree on what a slot holds, or nothing reads it.
 function M.pathsThatMeetAgree(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     local code: Code = {
         ENTER,
         {"NEW.FRAME", 2, 0, 1, 0},
@@ -157,9 +145,7 @@ end
 
 -- What the end of a loop leaves in a slot reaches its start.
 function M.aLoopIsCheckedUntilItSettles(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     local code: Code = {
         ENTER,
         {"NEW.FRAME", 2, 0, 1, 0},
@@ -176,9 +162,7 @@ function M.aLoopIsCheckedUntilItSettles(): nil
 end
 
 function M.nothingElseReadsAnObject(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     local code: Code = {
         ENTER,
         {"NEW.FRAME", 2, 1, 0, 0},
@@ -204,9 +188,7 @@ end
 -- A metamethod's call is staged in the frame's last slots, which the
 -- instruction that makes it does not name.
 function M.noObjectSitsWhereACallIsStaged(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     local slots = conformance.valueSlots()
 
     local function parked(slot: integer): Code
@@ -238,9 +220,7 @@ end
 
 -- The opcodes no loaded chunk may hold are refused whatever they are given.
 function M.refusedOpcodesAreRefused(): nil
-    if not runtimeRunsTyped() then
-        return
-    end
+    needsTypedRuntime()
     for name, rule in pairs(objectrules.rows() as {[string]: any}) do
         if rule.kind == "refused" then
             local instruction: {any} = {name}

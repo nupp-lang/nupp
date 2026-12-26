@@ -64,7 +64,7 @@ after it: `Add`, `Lt` and `GetIdx` dispatch on tags at run time.
 calls the tag-dispatching guest operations. Nothing calls it.
 [`pe/handlers.nupp`](../../../src/nupp/compiler/pe/handlers.nupp) evaluates it
 with the opcode known, and each result is lowered to native code by either
-generated C (`cemit/handlergraph.nupp`) or the owned backend (`compiler/s0`),
+generated C (`cemit/handlergraph.nupp`) or the owned backend (`compiler/backend/`),
 as a handler that tail-calls the next through a 256-entry table. There is no
 interpreter loop in C.
 

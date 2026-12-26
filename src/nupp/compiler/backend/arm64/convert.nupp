@@ -1,0 +1,73 @@
+module nupp.compiler.backend.arm64.convert
+
+-- Conversions between widths, banks and number kinds.
+
+const ir = require("nupp.compiler.backend.ir")
+const arm = require("nupp.compiler.backend.arm64.encode")
+const shape = require("nupp.compiler.backend.arm64.shape")
+const state = require("nupp.compiler.backend.arm64.state")
+
+const IREDUCE: 26 = ir.OP_IREDUCE as 26
+const UEXTEND: 27 = ir.OP_UEXTEND as 27
+const SEXTEND: 28 = ir.OP_SEXTEND as 28
+const BITCAST: 29 = ir.OP_BITCAST as 29
+const FPROMOTE: 30 = ir.OP_FPROMOTE as 30
+const FDEMOTE: 31 = ir.OP_FDEMOTE as 31
+const FCVT_FROM_SINT: 42 = ir.OP_FCVT_FROM_SINT as 42
+const FCVT_FROM_UINT: 43 = ir.OP_FCVT_FROM_UINT as 43
+const FCVT_TO_SINT_SAT: 44 = ir.OP_FCVT_TO_SINT_SAT as 44
+const FCVT_TO_UINT_SAT: 45 = ir.OP_FCVT_TO_UINT_SAT as 45
+
+--- Selects a conversion.
+export function convert(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local op, kind, width, firstArg, rd, x = i.op, i.kind, i.width, i.firstArg, i.rd, i.x
+    local _ = switch op do
+        case IREDUCE, UEXTEND, SEXTEND -> do
+            local from = shape.bits(f.valueKinds[f.args[firstArg]])
+            local retained = math.min(from, shape.bits(kind))
+            state.emit(
+                s,
+                op == SEXTEND and arm.sbfm(width, rd, x, 0, retained - 1) or arm.ubfm(width, rd, x, 0, retained - 1)
+            )
+            s.extended = op ~= SEXTEND
+            yield true
+        end
+        case BITCAST -> do
+            local from = f.valueKinds[f.args[firstArg]]
+            assert(shape.bits(from) == shape.bits(kind), "S0 select: bitcast width")
+            if ir.isFloat(kind) == ir.isFloat(from) then
+                state.emit(s, ir.isFloat(kind) and arm.fmov(shape.bits(kind), rd, x) or arm.mov_reg(width, rd, x))
+            else
+                state.emit(
+                    s,
+                    ir.isFloat(kind) and arm.fmov_from_int(shape.bits(kind), rd, x)
+                    or arm.fmov_to_int(shape.bits(kind), rd, x)
+                )
+            end
+            yield true
+        end
+        case FPROMOTE, FDEMOTE -> state.emit(
+            s,
+            arm.fcvt(shape.bits(kind), shape.bits(f.valueKinds[f.args[firstArg]]), rd, x)
+        )
+        case FCVT_FROM_SINT, FCVT_FROM_UINT -> do
+            local from = f.valueKinds[f.args[firstArg]]
+            if op == FCVT_FROM_SINT and shape.bits(from) < 32 then
+                local t = state.temporary(s, false);
+                state.emit(s, arm.sbfm(32, t, x, 0, shape.bits(from) - 1));
+                x = t
+            end
+            local encode = op == FCVT_FROM_SINT and arm.scvtf or arm.ucvtf
+            state.emit(s, encode(shape.bits(kind), shape.machine(from), rd, x))
+            yield true
+        end
+        case FCVT_TO_SINT_SAT, FCVT_TO_UINT_SAT -> do
+            assert(shape.bits(kind) >= 32, "S0 select: narrow saturating conversion unsupported")
+            local encode = op == FCVT_TO_SINT_SAT and arm.fcvtzs or arm.fcvtzu
+            state.emit(s, encode(shape.bits(f.valueKinds[f.args[firstArg]]), width, rd, x))
+            yield true
+        end
+        else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
+    end
+end

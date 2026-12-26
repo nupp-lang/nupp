@@ -1,0 +1,202 @@
+module nupp.core.optimize.construct
+
+--[[
+Builds tier 2's graph of a function
+(specs/design/planning/rewrite-core/handlers-and-staging.md#builder-functions):
+one walk over its bytecode that calls each instruction's builder.
+
+Each point the walk reaches is keyed by its instruction and the facts assumed
+on the way there, and is built once for each key. An instruction takes at most
+`FACT_SETS` sets of facts; a walk that comes with one more drops its facts and
+builds the instruction as it is for any, so a graph is at most that much
+larger than the function.
+]]
+
+const staged = require("nupp.core.optimize.builder")
+const flat = require("nupp.compiler.vm.graphflat")
+const flatverify = require("nupp.compiler.vm.graphflatverify")
+const opcodes = require("nupp.core.bytecode.opcodes")
+const {type Builder, type Facts, type Operands} = require("nupp.core.optimize.builder")
+
+--- How many sets of facts one instruction is built for.
+export const FACT_SETS = 4
+
+--- An instruction: its opcode's name, then its operands in the order of the
+--- opcode's fields. A jump's counts instructions from the one after it.
+export type Instruction = {any}
+
+--- The generated builders by opcode name (nupp.core.optimize.builders).
+export type Builders = {[string]: function(Builder, integer): nil}
+
+--- How an opcode no builder covers goes on: `next`, `jump`, `branch` or
+--- `stop`, and which of its operands is a jump.
+export type Flow = {
+    flow: string,
+    jump: integer?
+}
+
+export type Options = {
+    --- The flow of an opcode without a builder, which the graph leaves to the
+    --- interpreter. None is refused when this is left out.
+    flowOf: (function(string): Flow?)?,
+
+    --- Called ahead of each builder: what a profile assumes there, given to
+    --- `staged.assume`.
+    observe: (function(Builder, integer): nil)?
+}
+
+export type Result = {
+    graph: flat.Graph,
+
+    --- How many builders ran.
+    built: integer,
+
+    --- The blocks each instruction starts, one for each set of facts.
+    blocks: {{integer}}
+}
+
+-- One instruction under one set of facts.
+local type Point = {
+    index: integer,
+    facts: Facts,
+    block: integer
+}
+
+-- The key of `facts`: each variable and its fact, in the variables' order.
+local function keyOf(facts: Facts): string
+    local variables: {integer} = {}
+    for variable in pairs(facts) do
+        variables[#variables + 1] = variable
+    end
+    table.sort(variables)
+    local parts: {string} = {}
+    for index, variable in ipairs(variables) do
+        parts[index] = variable .. "=" .. (facts[variable] as string)
+    end
+
+    return table.concat(parts, ";")
+end
+
+-- The operand columns of `instructions`.
+local function columns(instructions: {Instruction}): Operands
+    local out: Operands = {a = {}, b = {}, c = {}, d = {}, w = {}}
+    for index, instruction in ipairs(instructions) do
+        out.a[index], out.b[index], out.c[index], out.d[index], out.w[index] = 0, 0, 0, 0, 0
+        local opcode = opcodes.BY_NAME[instruction[1] as string]
+        for place, field in ipairs(opcode ~= nil and opcode.fields or {}) do
+            local column = field.offset == 1 and out.a
+                or field.offset == 2 and out.b
+                or field.offset == 3 and out.c
+                or field.offset == 4 and out.d
+                or out.w
+            column[index] = instruction[place + 1] as integer
+        end
+    end
+
+    return out
+end
+
+--- The graph of the function `instructions` is, built by `builders` and
+--- verified.
+--- @raises string when an instruction has no builder and no flow, or a jump
+--- leaves the function
+export function build(instructions: {Instruction}, builders: Builders, options: Options?): Result
+    -- By instruction, the block of each set of facts it is built for.
+    local points: {{[string]: integer}} = {}
+    local blocks: {{integer}} = {}
+    for index in ipairs(instructions) do
+        points[index], blocks[index] = {}, {}
+    end
+    local work: {Point} = {}
+    local b: Builder
+
+    local function goTo(pc: integer): nil
+        local index = pc // staged.INSTRUCTION_BYTES + 1
+        local known = points[index]
+        if known == nil then
+            error(("graph construction: instruction %d is outside the function"):format(index), 0)
+        end
+        local facts = b.facts
+        local key = keyOf(facts)
+        if known[key] == nil and #blocks[index] >= FACT_SETS then
+            facts, key = {}, ""
+        end
+        local block = known[key]
+        if block == nil then
+            block = staged.newBlock(b)
+            known[key] = block
+            blocks[index][#blocks[index] + 1] = block as integer
+            work[#work + 1] = {index = index, facts = facts, block = block as integer}
+        end
+        staged.reach(b, block as integer)
+    end
+
+    b = staged.new(columns(instructions), goTo)
+    local entry = staged.newBlock(b)
+    staged.begin(b, entry)
+    b.closed[entry] = true
+    staged.enter(b, entry)
+    goTo(0)
+
+    -- Leaves instruction `index`, which has no builder, to the interpreter.
+    local function interpret(index: integer): nil
+        local name = instructions[index][1] as string
+        local described = options ~= nil and options.flowOf ~= nil and options.flowOf(name) or nil
+        if described == nil then
+            error("graph construction: no builder for " .. name, 0)
+        end
+        local resumes: {integer} = {}
+        if described.flow == "next" or described.flow == "branch" then
+            resumes[1] = index * staged.INSTRUCTION_BYTES
+        end
+        if described.jump ~= nil then
+            local target = index + (instructions[index][(described.jump as integer) + 1] as integer)
+            resumes[#resumes + 1] = target * staged.INSTRUCTION_BYTES
+        end
+        local pc = (index - 1) * staged.INSTRUCTION_BYTES
+        staged.leave(
+            b,
+            {
+                staged.constant(b, "voidptr", pc),
+                staged.regs(b),
+                staged.ints(b),
+                staged.floats(b),
+                staged.ctx(b),
+                staged.frame(b)
+            },
+            resumes
+        )
+    end
+
+    local built: integer = 0
+    local at: integer = 1
+    while at <= #work do
+        local point = work[at]
+        at += 1
+        staged.enter(b, point.block)
+        b.facts, b.position = point.facts, point.index
+        local pc = (point.index - 1) * staged.INSTRUCTION_BYTES
+        if options ~= nil and options.observe ~= nil then
+            options.observe(b, point.index)
+        end
+        local builder = builders[instructions[point.index][1] as string]
+        if builder == nil then
+            interpret(point.index)
+        else
+            builder(b, pc)
+            built += 1
+        end
+        if b.current ~= 0 then
+            error("graph construction: the builder of " .. tostring(instructions[point.index][1]) .. " never ends", 0)
+        end
+    end
+    for index in ipairs(instructions) do
+        for _, block in ipairs(blocks[index]) do
+            staged.seal(b, block)
+        end
+    end
+    local graph = staged.finish(b)
+    flatverify.verify(graph)
+
+    return {graph = graph, built = built, blocks = blocks}
+end
