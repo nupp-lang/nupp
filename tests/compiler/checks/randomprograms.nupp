@@ -63,7 +63,7 @@ end
 local function answer(source: string, display: string): (string?, string?, string?)
     executable.useTyped(TYPED)
     local compiled, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
     if not compiled then
         return nil, "the compiler faulted", tostring(bytes)
     elseif bytes == nil then

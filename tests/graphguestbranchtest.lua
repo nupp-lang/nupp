@@ -928,7 +928,7 @@ local function numericProgram(source, path, version)
     local normalized = contracts.normalize(complete, version)
     semantic.semantic(normalized)
     test.eq(normalized.schema.version, version)
-    local result = executable.fromChecked(complete, version)
+    local result = executable.fromChecked(complete, version, nil, false)
     executable.validate(result)
 
     return result, complete

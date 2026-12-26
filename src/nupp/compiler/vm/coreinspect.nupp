@@ -429,7 +429,8 @@ end
 ---
 --- @param catalog the catalog `corechunk.describeModule` made of the source
 --- @param path names the source in a refusal
---- @param typed lists the typed interpreter's form (`nupp bc --core typed`)
+--- @param typed lists the typed interpreter's form, or with false the untyped one;
+--- nil lists the one this process builds
 --- @return the listing, or nil and why the core does not lower it
 --- @raises never
 export function list(catalog: any, path: string, typed: boolean?): (Listing?, Problem?)
@@ -485,7 +486,7 @@ end
 --- @param root the project directory the file is checked in
 --- @param path the source file, which names it in errors
 --- @param text the source to list in place of the file's contents
---- @param typed lists the typed interpreter's form
+--- @param typed as `list` takes it
 --- @return the listing, or nil and why there is none
 --- @raises never
 export function inspect(root: string, path: string, text: string?, typed: boolean?): (Listing?, Problem?)

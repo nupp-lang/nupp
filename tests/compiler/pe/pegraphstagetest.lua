@@ -880,7 +880,7 @@ function M.scalarBranchesResumeAtEveryInstructionBoundary()
     local executable = require("nupp.compiler.vm.coregraphexecutable")
     local path = paths.tests .. "/compiler/pe/corpus/scalar.nupp"
     local catalog = assert(chunk.describeModule(harness.source(path), path, "@" .. path, "pecorpus"))
-    local derived = executable.fromChecked(programgraph.compile(catalog, route.profile()), 8, true)
+    local derived = executable.fromChecked(programgraph.compile(catalog, route.profile()), 8, true, false)
     local s = extended()
     for _, name in ipairs({"Jmp", "Le", "Eq", "Sub"}) do
         addHandler(s, name)

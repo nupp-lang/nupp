@@ -1,4 +1,4 @@
--- Programs on the typed interpreter (nupp run --core typed): compiled by the
+-- Programs on the typed interpreter (nupp.runtime.typed): compiled by the
 -- chunk compiler with the typed lowering on (nupp.compiler.vm.coretyping),
 -- loaded and run in this process, where the runtime dispatches the typed
 -- opcodes beside today's.
@@ -621,6 +621,52 @@ return grow(1)
     local typedOk, problem = run(source, true)
     test.eq(typedOk, false)
     test(tostring(problem):find("integer overflow", 1, true) ~= nil, tostring(problem))
+end
+
+-- A claimed `float64` is one: typed code keeps it in a float register, and today's
+-- interpreter keeps the integer it was. The numbers are equal.
+function M.anIntegerClaimedAsAFloatPrintsAsOne(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local source = [[
+local function ratio(part: integer): float64
+    return part as float64
+end
+
+return tostring(ratio(0)) .. " " .. tostring(ratio(3) - 9)
+]]
+    local ok, value = run(source, false)
+    test(ok, value)
+    test.eq(value, "0 -6")
+    local typedOk, typedValue = run(source, true)
+    test(typedOk, typedValue)
+    test.eq(typedValue, "0.0 -6.0")
+end
+
+-- A function cast to a signature it doesn't have checks each number it is given.
+function M.aWrongNumberThroughACastRaisesWhenTyped(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local source = [[
+local function twice(n: integer): integer
+    return n + n
+end
+
+local cast = (twice as any) as function(n: number): number
+local whole = cast(4.0)
+local ok, problem = pcall(cast, 2.5)
+
+return tostring(whole == 8) .. " " .. tostring(ok) .. " " .. tostring(problem)
+]]
+    local ok, value = run(source, false)
+    test(ok, value)
+    test.eq(value, "true true 5.0")
+    local typedOk, typedValue = run(source, true)
+    test(typedOk, typedValue)
+    test.contains(typedValue, "true false ")
+    test.contains(typedValue, "number has no integer representation")
 end
 
 -- The error names the way to wrap, which both forms do alike.

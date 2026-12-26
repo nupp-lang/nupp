@@ -1764,19 +1764,24 @@ local function runsTyped(target: coretarget.Snapshot): boolean
     return true
 end
 
--- Whether this process builds for the typed interpreter (useTyped).
-local typedChosen = false
+-- What `useTyped` chose for this process, or nil where it is left to the default.
+local typedChosen: boolean? = nil
 
---- Builds every executable after this for the typed interpreter, as
---- `nupp run --core typed` asks.
-export function useTyped(chosen: boolean): nil
+--- Builds every executable after this for the typed interpreter, or for the untyped
+--- one, and with nil by the default again.
+export function useTyped(chosen: boolean?): nil
     typedChosen = chosen
 end
 
---- Whether a build is for the typed interpreter: `--core typed`, or
---- NUPP_CORE_TYPED=1 in the environment.
+--- Whether a build is for the typed interpreter: as `useTyped` chose, and else
+--- unless NUPP_CORE_TYPED=0 is in the environment, which lasts as long as the untyped
+--- bytecode does.
 export function typedRequested(): boolean
-    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
+    if typedChosen ~= nil then
+        return typedChosen as boolean
+    end
+
+    return os.getenv("NUPP_CORE_TYPED") ~= "0"
 end
 
 --- Whether a build for runtime `target` lowers for the typed interpreter: this process
@@ -1881,8 +1886,8 @@ end
 -- This issuer is not a native loader or production frame/effect authority.
 -- A `chunk` is installed into a program whose library may raise argument
 -- errors or read call names at the chunk's own calls, so it always carries
--- its calls' rows. `listedTyped` derives the typed form for a listing
--- (`nupp bc --core typed`), whatever runtime is at hand. A program typed
+-- its calls' rows. `listedTyped` derives the typed form, or with false the untyped
+-- one, whatever runtime is at hand and this process builds for. A program typed
 -- `apart` is the one its modules' pieces link to.
 export function fromChecked(
     compiled: any,
@@ -1898,7 +1903,11 @@ export function fromChecked(
         "at most three module initializers are executable before v8"
     )
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
-    local typedFrom = (typedRequested() or listedTyped == true) and compiled or nil
+    local typed = listedTyped
+    if typed == nil then
+        typed = typedRequested()
+    end
+    local typedFrom = typed and compiled or nil
     local result = deriveCatalog(normalized, target, typedFrom, listedTyped, apart)
     described(result, compiled.catalog)
     if variablerows.requested() then

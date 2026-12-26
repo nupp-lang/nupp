@@ -254,7 +254,7 @@ return square(3)
         nogc.allow(true)
         local ok, bytes, problem = pcall(corechunk.compileProgram, source, "nogc.nupp", "@nogc.nupp", "main")
         nogc.allow(false)
-        executable.useTyped(false)
+        executable.useTyped(nil)
         assert(ok, bytes)
 
         return assert(bytes, problem) as string

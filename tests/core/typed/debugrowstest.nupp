@@ -85,7 +85,7 @@ local function compiled(source: string, typed: boolean, rows: boolean): (string?
 
             return loader("nupp.compiler.vm.corechunk").compileProgram(source, "rows.nupp", "@rows.nupp", "main")
         end)
-        loader("nupp.compiler.vm.coregraphexecutable").useTyped(false)
+        loader("nupp.compiler.vm.coregraphexecutable").useTyped(nil)
         if not ok then
             return {problem = bytes}
         end

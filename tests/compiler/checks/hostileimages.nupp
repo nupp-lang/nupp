@@ -410,7 +410,7 @@ local function donated(): string
         "@hostiledonor.nupp",
         "hostiledonor"
     )
-    executable.useTyped(false)
+    executable.useTyped(nil)
     assert(ok, bytes)
 
     return assert(bytes, problem) as string

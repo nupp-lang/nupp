@@ -437,7 +437,6 @@ Examples:
 
     nupp bc src/main.nupp
     nupp bc --json src/main.nupp
-    nupp bc --core typed src/main.nupp
     nupp bc --fallbacks src/main.nupp
 
 Usage:
@@ -449,10 +448,6 @@ Arguments:
 Options:
   --format FORMAT, --json, --text
                    Select the report representation.
-  --core CORE, --default, --typed
-                   Which core to list for: `typed` lists the typed
-                   interpreter's form, whose arithmetic on numbers known by
-                   their types is unboxed.
   --fallbacks      List each allocation the typed interpreter's form leaves on
                    the collected heap, and why, in place of the bytecode.
   --width COLUMNS  Columns the listing may use. Defaults to the terminal's
@@ -1918,8 +1913,6 @@ Options:
   --debug             Save each failure's stack and variables for `nupp debug`.
   --gpu-costs PATH    Write GPU operation costs and device timestamps to this
                       JSONL file.
-  --core INTERPRETER  The interpreter to run on: `typed` holds the numbers the
-                      checker typed unboxed, in the typed core's registers.
   -h, --help          Show this help
   --color[=WHEN]      When to color output: always, never, or auto
   --no-color          Never color output

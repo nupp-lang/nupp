@@ -73,7 +73,7 @@ local function run(source: string): any
     local display = ("firstcall%d.nupp"):format(serial)
     executable.useTyped(true)
     local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
     assert(ok, bytes)
     assert(bytes, problem)
     local value, failure = load(bytes, "@" .. display, "b")

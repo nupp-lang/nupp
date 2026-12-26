@@ -206,7 +206,7 @@ local function lowered(source: string, path: string, module: string?, typed: boo
     local executable = carried("nupp.compiler.vm.coregraphexecutable")
     executable.useTyped(true)
     local ok, bytes, problem = pcall(compile, source, path, module)
-    executable.useTyped(false)
+    executable.useTyped(nil)
     if not ok then
         error(bytes, 0)
     end
@@ -603,7 +603,7 @@ export function linksWith(op: string, provider: string, consumer: string): nil
 
         return executable.fromChecked(graphs, 8, nil, nil, true)
     end)
-    executable.useTyped(false)
+    executable.useTyped(nil)
     if not ok then
         error(code, 0)
     end

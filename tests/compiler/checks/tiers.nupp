@@ -142,7 +142,7 @@ local type Case = {
 local function compile(source: string, display: string): string?
     executable.useTyped(true)
     local ok, bytes = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
 
     return ok and bytes as string? or nil
 end
