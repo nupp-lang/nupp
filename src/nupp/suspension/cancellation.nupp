@@ -34,7 +34,7 @@ local function taskCancellation(operation: string, reason: string?): any
     return TaskCancellation(operation = operation, reason = reason)
 end
 
-local function isTaskCancellation(value: any): boolean
+local function isTaskCancellation<E>(borrows value: E): boolean
     return value is TaskCancellation
 end
 
