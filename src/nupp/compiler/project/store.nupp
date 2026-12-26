@@ -38,6 +38,10 @@ if not loaded then
 end
 
 local buffer = nativeBuffer
+
+--- The codec for plain data, for a caller that keeps an encoded value in its own entry.
+export const plain: any = buffer
+
 local fs = require("nupp.compiler.fs")
 
 -- Bumped when an entry's shape changes and old entries would decode into something the

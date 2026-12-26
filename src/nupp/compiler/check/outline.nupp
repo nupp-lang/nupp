@@ -1,0 +1,448 @@
+--[[
+What each top-level function of a file can see, worked out from its text alone.
+
+A body reads the names it spells: the declarations of this file those lead to, in
+turn, and the modules they are required from. `of` splits a file into its top-level
+statements and says, for each function whose signature is all written, the digest of
+everything its check can depend on besides what other functions do. Two checks that
+give a function the same digest find the same things in it, given the same facts
+about the functions it calls (nupp.compiler.check.bodies).
+
+A name counts wherever it is spelled, in code or in a string, whatever it means
+there. That is wider than what is read and never narrower:
+
+- a function contributes its signature to its readers and everything else its whole
+  text, comments included;
+- a method or a member written outside its type belongs to the type, so whoever
+  reaches the type reaches its signature;
+- a statement that declares nothing, an assignment or an `if`, may change what any
+  name means, so every function depends on it;
+- a function that assigns a name of the file belongs to whoever spells that name.
+]]
+module nupp.compiler.check.outline
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+
+local type Token = lexer.Token
+
+--- One top-level function whose signature is all written.
+export type Unit = {
+    --- What it is called: its names joined by `.` or `:`, and how many earlier
+    --- functions of the file are called the same.
+    name: string,
+
+    --- Its place among the file's statements.
+    index: integer,
+
+    --- The whole statement, the function in it, and the function's body node.
+    stat: any,
+    decl: any,
+    body: any,
+
+    --- The token of the name it declares.
+    nameToken: Token?,
+
+    --- Where the statement starts and stops, as byte offsets.
+    from: integer,
+    to: integer,
+
+    --- The column it starts at.
+    column: integer,
+
+    --- Every name its text spells.
+    spelled: {[string]: boolean},
+
+    --- The modules its digest holds a view of.
+    viewed: {[string]: boolean},
+
+    --- The other units it can reach, by name.
+    reaches: {string},
+
+    --- What its check depends on, or nil when it cannot be told apart from the
+    --- rest of the file.
+    digest: string?
+}
+
+--- A file's functions, by body node and in source order.
+export type Outline = {
+    units: {Unit},
+    byBody: {[any]: Unit}
+}
+
+-- One top-level statement.
+local type Item = {
+    index: integer,
+
+    -- What a reader depends on: the signature of a unit, any other's whole text.
+    shown: string,
+    text: string,
+
+    -- The names whose readers reach it.
+    declares: {[string]: boolean},
+
+    -- The names it leads to, in what it shows and in all of it.
+    shownNames: {[string]: boolean},
+    spelled: {[string]: boolean},
+
+    -- The names of the file it assigns.
+    assigns: {[string]: boolean},
+
+    -- The modules it requires.
+    modules: {string},
+    ambient: boolean,
+    unit: Unit?,
+
+    -- Whether it names the module's table other than by member.
+    whole: boolean
+}
+
+const TYPE_DECLARATION: {[string]: boolean} = {recordDecl = true, typeAlias = true}
+
+const ASSIGNMENT: {
+    [string]: boolean
+} = {
+    ["+="] = true,
+    ["-="] = true,
+    ["*="] = true,
+    ["/="] = true,
+    ["//="] = true,
+    ["%="] = true,
+    ["^="] = true,
+    ["..="] = true,
+    ["&="] = true,
+    ["|="] = true,
+    ["~="] = false,
+    ["<<="] = true,
+    [">>="] = true,
+}
+
+-- The declaration under a statement's `export` and pragmas.
+local function declarationOf(stat: any): any
+    local decl = stat
+    while decl and (decl.kind == "pragmaStmt" or decl.kind == "exportStmt") do
+        if decl.stat == nil then
+            return decl
+        end
+        decl = decl.stat
+    end
+
+    return decl
+end
+
+-- Whether every type a caller could need is written.
+local function written(body: any): boolean
+    if not body or not body.returnPack or not body.body or body.kind == "shortfn" then
+        return false
+    end
+    for _, parameter in ipairs(body.params or {}) do
+        if not parameter.type and not parameter.constDomainTok then
+            local named = parameter.name
+            if not named or named.text ~= "self" then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+-- The names of a function statement, in order, the method last.
+local function functionNames(decl: any): {Token}
+    local names: {Token} = {}
+    if decl.kind == "localFuncStmt" then
+        names[1] = decl.name
+        return names
+    end
+    local name = decl.name
+    for _, child in ipairs(name or {}) do
+        if cst.isToken(child) and child.kind == "name" then
+            names[#names + 1] = child as Token
+        end
+    end
+
+    return names
+end
+
+local function spell(into: {[string]: boolean}, token: Token): nil
+    if token.kind == "name" then
+        into[token.text] = true
+    elseif #token.text > 1 then
+        for word in token.text:gmatch("[%a_][%w_]*") do
+            into[word] = true
+        end
+    end
+end
+
+local function sorted(set: {[string]: boolean}): {string}
+    local names: {string} = {}
+    for name in pairs(set) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return names
+end
+
+--- Splits a file into what its functions can see.
+---
+--- @param result the file's parse
+--- @param settings what else the check of the file depends on
+--- @param digest hashes a text
+--- @param seen answers what a module looks like to a reader that spells `names`, or
+---     nil for one still being checked
+export function of(
+    result: any,
+    settings: string,
+    digest: function(text: string): string,
+    seen: function(module: string, names: {[string]: boolean}): string?
+): Outline
+    local outline: Outline = {units = {}, byBody = {}}
+    local source: string? = result.source
+    local block = result.root.blocks and result.root.blocks[1]
+    if source == nil or block == nil or #result.root.blocks ~= 1 then
+        return outline
+    end
+    local text = source as string
+    local tokens: {Token} = result.tokens
+    local stats: {any} = block.stats or {}
+    local moduleLocal = cst.returnedLocal(result.root) or cst.exportedLocal(result.root)
+    local items: {Item} = {}
+    local counts: {[string]: integer} = {}
+    local at: integer = 1
+    -- A statement's text starts where the last one stopped, so the comments that
+    -- document it are its own.
+    local from: integer = 0
+    for index, stat in ipairs(stats) do
+        local first, last = cst.firstToken(stat), cst.lastToken(stat)
+        if first == nil or last == nil then
+            return {units = {}, byBody = {}}
+        end
+        local to = last.offset + #last.text
+        local decl = declarationOf(stat)
+        local kind: string = decl.kind
+        local item: Item = {
+            index = index as integer,
+            shown = "",
+            text = text:sub(from + 1, to),
+            declares = {},
+            shownNames = {},
+            spelled = {},
+            assigns = {},
+            modules = {},
+            ambient = false,
+            unit = nil,
+            whole = false,
+        }
+        local body = (kind == "localFuncStmt" or kind == "funcStmt") and decl.body or nil
+        local opens = body and body.body and cst.firstToken(body.body) or nil
+        local bodyFrom: integer = opens and opens.offset or to
+        local isUnit = body ~= nil and not decl.comptimeTok and not decl.comptimeFunction and written(body)
+        while at <= #tokens and tokens[at].offset < to do
+            local token = tokens[at]
+            if token.offset >= from then
+                spell(item.spelled, token)
+                if isUnit and token.offset < bodyFrom then
+                    spell(item.shownNames, token)
+                end
+                local after = tokens[at + 1]
+                if token.kind == "name" then
+                    local before = tokens[at - 1]
+                    local member = before and (before.kind == "." or before.kind == ":")
+                    if token.text == "require" then
+                        local name = after and after.kind == "(" and tokens[at + 2] or nil
+                        if name and name.kind == "string" then
+                            item.modules[#item.modules + 1] = name.text:sub(2, -2)
+                        end
+                    end
+                    if not member and after and (after.kind == "=" or after.kind == "," or ASSIGNMENT[after.text]) then
+                        item.assigns[token.text] = true
+                    end
+                    if token.text == moduleLocal
+                        and not member
+                        and not (after and (after.kind == "." or after.kind == ":"))
+                    then
+                        item.whole = true
+                    end
+                end
+            end
+            at = at + 1
+        end
+        if body then
+            local names = functionNames(decl)
+            local name = names[#names]
+            if name == nil then
+                item.ambient = true
+            else
+                local spelledName: {string} = {}
+                for place, each in ipairs(names) do
+                    spelledName[place] = each.text
+                    if not (place == 1 and #names > 1 and each.text == moduleLocal) then
+                        item.declares[each.text] = true
+                    end
+                end
+                local called = table.concat(spelledName, ".")
+                local ordinal = (counts[called] or 0) + 1
+                counts[called] = ordinal
+                if isUnit then
+                    local unit: Unit = {
+                        name = called .. "#" .. ordinal,
+                        index = index as integer,
+                        stat = stat,
+                        decl = decl,
+                        body = body,
+                        nameToken = name,
+                        from = from,
+                        to = to,
+                        column = first.col,
+                        spelled = item.spelled,
+                        viewed = {},
+                        reaches = {},
+                        digest = nil,
+                    }
+                    item.unit = unit
+                    item.shown = text:sub(from + 1, bodyFrom)
+                    outline.units[#outline.units + 1] = unit
+                    outline.byBody[body] = unit
+                end
+            end
+        elseif kind == "localStmt" then
+            for _, name in ipairs(decl.names or {}) do
+                item.declares[name.text] = true
+            end
+            -- A pattern's names are among what it spells.
+            if next(item.declares) == nil then
+                for name in pairs(item.spelled) do
+                    item.declares[name] = true
+                end
+            end
+        elseif TYPE_DECLARATION[kind] then
+            local declared = false
+            for _, child in ipairs(decl) do
+                if not declared and cst.isToken(child) and child.kind == "name" and child.text ~= "type" then
+                    item.declares[(child as Token).text] = true
+                    declared = true
+                end
+            end
+            if decl.name then
+                local last_ = cst.lastName(decl.name)
+                if last_ then
+                    item.declares[last_] = true
+                    declared = true
+                end
+            end
+            item.ambient = not declared
+        elseif kind ~= "returnStmt" then
+            item.ambient = true
+        end
+        if not item.unit then
+            item.shown, item.shownNames = item.text, item.spelled
+        end
+        items[#items + 1] = item
+        from = to
+    end
+
+    local declaring: {[string]: {Item}} = {}
+    local assigning: {[string]: {Item}} = {}
+    local everywhere: {string} = {settings}
+    local ambientNames: {[string]: boolean} = {}
+    for _, item in ipairs(items) do
+        for name in pairs(item.declares) do
+            local those = declaring[name] or {}
+            declaring[name] = those
+            those[#those + 1] = item
+        end
+        if item.ambient then
+            everywhere[#everywhere + 1] = item.text
+            for name in pairs(item.spelled) do
+                ambientNames[name] = true
+            end
+        end
+    end
+    for _, item in ipairs(items) do
+        if item.unit then
+            for name in pairs(item.assigns) do
+                if declaring[name] then
+                    local those = assigning[name] or {}
+                    assigning[name] = those
+                    those[#those + 1] = item
+                end
+            end
+        end
+    end
+    local shared = digest(table.concat(everywhere, "\0"))
+    local textDigests: {[string]: string} = {}
+
+    local function hashed(piece: string): string
+        local known = textDigests[piece]
+        if known == nil then
+            known = digest(piece)
+            textDigests[piece] = known
+        end
+
+        return known as string
+    end
+
+    for _, item in ipairs(items) do
+        local unit = item.unit
+        -- A module loaded inside a body is read when the body is, and by nothing
+        -- the rest of the file would read again.
+        if unit and #item.modules == 0 and not item.whole then
+            local reached: {[integer]: string} = {}
+            local names: {[string]: boolean} = {}
+            local modules: {[string]: boolean} = {}
+            local pending: {string} = {}
+
+            local function see(spelledNames: {[string]: boolean}): nil
+                for name in pairs(spelledNames) do
+                    if not names[name] then
+                        names[name] = true
+                        pending[#pending + 1] = name
+                    end
+                end
+            end
+
+            see(item.spelled)
+            see(ambientNames)
+            while #pending > 0 do
+                local name = table.remove(pending) as string
+                for _, other in ipairs(declaring[name] or {}) do
+                    if other ~= item and reached[other.index] ~= other.text then
+                        reached[other.index] = reached[other.index] or other.shown
+                        see(other.shownNames)
+                        for _, module in ipairs(other.modules) do
+                            modules[module] = true
+                        end
+                    end
+                end
+                for _, other in ipairs(assigning[name] or {}) do
+                    if other ~= item and reached[other.index] ~= other.text then
+                        reached[other.index] = other.text
+                        see(other.spelled)
+                    end
+                end
+            end
+            local parts: {string} = {shared, hashed(item.text), tostring(unit.column)}
+            for _, other in ipairs(items) do
+                if other == item then
+                    parts[#parts + 1] = "here"
+                elseif reached[other.index] then
+                    if other.unit then
+                        unit.reaches[#unit.reaches + 1] = other.unit.name
+                    end
+                    parts[#parts + 1] = hashed(reached[other.index] as string)
+                end
+            end
+            local whole = true
+            for _, module in ipairs(sorted(modules)) do
+                local view = seen(module, names)
+                whole = whole and view ~= nil
+                parts[#parts + 1] = module .. "=" .. (view or "")
+                unit.viewed[module] = true
+            end
+            unit.digest = whole and digest(table.concat(parts, "\0")) or nil
+        end
+    end
+
+    return outline
+end

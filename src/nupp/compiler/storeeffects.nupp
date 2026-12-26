@@ -880,7 +880,7 @@ export function run(
     -- The functions that read each function's facts, and so follow a change in them.
     local readersOf: {[any]: {[any]: boolean}} = {}
     for _, info in ipairs(functions) do
-        if info.body then
+        if info.body and not info.restored then
             info.summary.stores = empty
             pending[info] = true
         end

@@ -188,6 +188,18 @@ export function digest(
     return table.concat(parts, "\0")
 end
 
+--- What a construction of a module's records fills in from their declarations.
+export function defaults(exports: any): string
+    local found: {string} = {}
+    for part in ((exports and exports.nominalEffectFingerprint or "") as string):gmatch("[^%z]+") do
+        if part:find(":default:", 1, true) then
+            found[#found + 1] = part
+        end
+    end
+
+    return table.concat(found, "\0")
+end
+
 --- Defines the queries a view is worked out by.
 ---
 --- `moduleNames` is what the text at a path names, `moduleDeclarations` a module's
@@ -216,21 +228,13 @@ export function define(q: query.Q): nil
             return self:get("moduleDeclarations", module)
         end)
 
-        -- What a construction leaves out is filled in from the declaration.
-        local defaults: {string} = {}
-        for part in ((exports and exports.nominalEffectFingerprint or "") as string):gmatch("[^%z]+") do
-            if part:find(":default:", 1, true) then
-                defaults[#defaults + 1] = part
-            end
-        end
-
         -- The two module-wide fingerprints are of recipes and comptime code a reader
         -- runs rather than names.
 
         return table.concat(
             {
                 seen,
-                table.concat(defaults, "\0"),
+                defaults(exports),
                 exports and exports.deriveInterfaceFingerprint or "",
                 exports and exports.comptimeFunctionFingerprint or "",
             },

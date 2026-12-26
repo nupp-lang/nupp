@@ -60,6 +60,56 @@ local FLAGS = {"allocates", "yields", "raises", "external"}
 local INFERRED_FLAGS = {"rawYields", "allocatesBeyondWideArithmetic", "raisesBeyondBounds", "topYields"}
 const MAX_ESCAPE_ROUNDS: integer = 16
 
+--- The facts a call joins into its caller's as they are. What a caller makes of any
+--- other fact of a callee depends on the caller's own body.
+export const JOINS: {
+    [string]: boolean
+} = {
+    allocates = true,
+    yields = true,
+    raises = true,
+    external = true,
+    rawYields = true,
+    allocatesBeyondWideArithmetic = true,
+    raisesBeyondBounds = true,
+    topYields = true,
+}
+
+-- Joins one callee's flags into a summary, the way the call reaches it: `c` an ordinary
+-- call, `p` one whose bounds are proven, `t` a cleanup that may do anything and `k` any
+-- other cleanup.
+local function joinFlags(into: Summary, effects: Summary, how: string): nil
+    if how == "c" or how == "p" then
+        for flag in pairs(JOINS) do
+            if effects[flag] and not (flag == "raises" and how == "p" and effects.raisesBeyondBounds == false) then
+                into[flag] = true
+            end
+        end
+        return
+    end
+    if how == "t" and effects.topYields then
+        into.topYields = true
+    end
+    if effects.yields then
+        into.yields = true
+    end
+    if effects.rawYields then
+        into.rawYields = true
+    end
+    if how == "k" then
+        if effects.allocates then
+            into.allocates = true
+        end
+        if effects.allocatesBeyondWideArithmetic then
+            into.allocatesBeyondWideArithmetic = true
+        end
+        if effects.raises then
+            into.raises = true
+            into.raisesBeyondBounds = true
+        end
+    end
+end
+
 local function setOf(values)
     local out = {}
     for _, value in ipairs(values or {}) do
@@ -486,6 +536,16 @@ local PURE_BUILTINS = {
 
 local function inferFunction(info, byDefinition)
     local out = emptySummary()
+    -- The callees whose flags join this function's, with every way each is reached.
+    local joined: {[any]: string} = {}
+
+    local function joinCallee(callee: any, how: string): nil
+        local ways = joined[callee] or ""
+        if not ways:find(how, 1, true) then
+            joined[callee] = ways .. how
+        end
+    end
+
     local localDefinitions = {}
     local find, union = unionFind()
 
@@ -647,18 +707,7 @@ local function inferFunction(info, byDefinition)
                     substitute(out[list], path, known, args)
                 end
             end
-            for _, flag in ipairs(FLAGS) do
-                if effects[flag]
-                    and not (flag == "raises" and call.callBoundsProven and effects.raisesBeyondBounds == false)
-                then
-                    out[flag] = true
-                end
-            end
-            for _, flag in ipairs(INFERRED_FLAGS) do
-                if effects[flag] then
-                    out[flag] = true
-                end
-            end
+            joinCallee(known, call.callBoundsProven and "p" or "c")
             return
         end
         local name = callName(call)
@@ -869,32 +918,9 @@ local function inferFunction(info, byDefinition)
             -- A known terminal keeps what it knows about suspension even
             -- when its other effects are unknown.
             out.top = true
-            if known.summary.topYields then
-                out.topYields = true
-            end
-            if known.summary.yields then
-                out.yields = true
-            end
-            if known.summary.rawYields then
-                out.rawYields = true
-            end
+            joinCallee(known, "t")
         else
-            if known.summary.allocates then
-                out.allocates = true
-            end
-            if known.summary.allocatesBeyondWideArithmetic then
-                out.allocatesBeyondWideArithmetic = true
-            end
-            if known.summary.raises then
-                out.raises = true
-                out.raisesBeyondBounds = true
-            end
-            if known.summary.yields then
-                out.yields = true
-            end
-            if known.summary.rawYields then
-                out.rawYields = true
-            end
+            joinCallee(known, "k")
         end
     end
 
@@ -926,6 +952,16 @@ local function inferFunction(info, byDefinition)
     end
 
     cleanupEffects(bodyContents(info.body))
+    local own: {[string]: boolean} = {}
+    for flag in pairs(JOINS) do
+        own[flag] = out[flag] == true
+    end
+    info.own, info.joined = own, joined
+    for callee, ways in pairs(joined) do
+        for how in ways:gmatch(".") do
+            joinFlags(out, callee.summary, how)
+        end
+    end
 
     return out
 end
@@ -1383,6 +1419,17 @@ export type Target = {
 --- naming its record here would close the require graph into a loop.
 export type Reporter = {@readonly diag: function(code: string, at: any, msg: string, fixes: any?, details: any?)}
 
+--- What an earlier check found of the functions this one left out.
+export type Restore = {
+    --- Told the functions of the file before anything is inferred. Marks each it
+    --- restores with `restored` and `restoredSummary`, and answers the bindings their
+    --- bodies change.
+    found: function(functions: {any}): {any},
+
+    --- What a record calls `key`, with its summary, or nil when it is gone.
+    callee: function(key: string): any
+}
+
 --- The questions, bound to what a run worked out.
 ---
 --- @param facts what `analysis.run` returned
@@ -1430,14 +1477,41 @@ local function bindQueries(facts: Facts?): Queries?
     return bound
 end
 
-export function run(result: Target, checker: Reporter?): Facts
+--- @param restore what an earlier check found of the functions this one left out
+export function run(result: Target, checker: Reporter?, restore: Restore?): Facts
     callfacts.reset(result.root)
     local functions, byDefinition = collectFunctions(result.root)
+    local unstable = restore and restore.found(functions) or nil
+
+    -- A restored function's facts stand but for the flags its callees join.
+    local function inferRestored(info: any): Summary
+        local out = copy(info.restoredSummary)
+        for flag in pairs(JOINS) do
+            out[flag] = info.restored.own[flag] == true
+        end
+        for key, ways in pairs(info.restored.joined) do
+            local callee = (restore as Restore).callee(key as string)
+            if callee then
+                for how in (ways as string):gmatch(".") do
+                    joinFlags(out, callee.summary, how)
+                end
+            end
+        end
+        for _, name in ipairs({"escape", "stores", "heap"}) do
+            out[name] = info.restoredSummary[name]
+        end
+
+        return out
+    end
+
     for _, info in ipairs(functions) do
         if info.contract then
             info.summary = fromContract(info.contract)
         end
-        if info.body then
+        if info.restored then
+            info.summary = inferRestored(info)
+            info.relations = info.body.callableRelations
+        elseif info.body then
             info.summary.escape = escapeeffects.bottom()
         end
     end
@@ -1447,7 +1521,7 @@ export function run(result: Target, checker: Reporter?): Facts
     end
 
     for phase = 1, 2 do
-        callfacts.run(result.root, functions, byDefinition)
+        callfacts.run(result.root, functions, byDefinition, unstable)
         -- Summaries start empty and grow to the least fixpoint, which is what
         -- lets a recursive function see its own effects rather than unknown.
         -- A pass that has not settled within the bound falls back to unknown.
@@ -1455,7 +1529,14 @@ export function run(result: Target, checker: Reporter?): Facts
         for round = 1, #functions * 4 + 8 do
             local changed = false
             for _, info in ipairs(functions) do
-                if info.body then
+                if info.restored then
+                    local again = inferRestored(info)
+                    if not same(info.summary, again) then
+                        info.summary, changed = again, true
+                    end
+                    info.body.effectSummary = info.summary
+                    info.body.callableEffects = {summary = info.summary, paramNames = info.paramNames}
+                elseif info.body then
                     local inferred = inferFunction(info, byDefinition)
                     local nextSummary = info.contract and fromContract(info.contract) or inferred
                     if not nextSummary.top and round <= MAX_ESCAPE_ROUNDS then
@@ -1517,7 +1598,7 @@ export function run(result: Target, checker: Reporter?): Facts
         end
     end
     for _, info in ipairs(functions) do
-        if info.body then
+        if info.body and not info.restored then
             local viewBody = viewfacts.infer(info.body)
             info.body.viewBody = viewBody.nodes and viewBody or nil
             local parameters = {}

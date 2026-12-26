@@ -817,6 +817,10 @@ export record Checker
 
     checkFuncbody: function(body: any, selfType: Type?): Type
 
+    --- Keeps and restores the checks of single functions, in a run that records them
+    --- (nupp.compiler.check.bodies).
+    bodies: any
+
     --- The `ffi.C` namespace as the program has declared it.
     cNamespaceType: function(): Type
 

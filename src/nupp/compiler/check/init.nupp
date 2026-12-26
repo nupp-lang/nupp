@@ -32,6 +32,7 @@ local consteval = require("nupp.compiler.types.consteval")
 local lintRegistry = require("nupp.compiler.lints")
 local fixits = require("nupp.compiler.check.fixits")
 local annotate = require("nupp.compiler.check.annotate")
+local bodies = require("nupp.compiler.check.bodies")
 local ownership = require("nupp.compiler.check.ownership")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local protocolrefusals = require("nupp.compiler.check.protocolrefusals")
@@ -1096,6 +1097,7 @@ export function check(
     opts: state.Options?
 ): {Diagnostic}, Type?, state.ModuleExports
     local checkedState: any = result
+    bodies.reopen(result.root)
     checkpoint.restore(checkedState)
     checkpoint.withdrawSpecialized(checkedState)
     checkedState.optimizationSyntax = nil
@@ -3640,6 +3642,9 @@ export function check(
         redeclare.find(result.root)
     end
 
+    if opts and opts.bodies then
+        c.bodies = bodies.install(c, opts.bodies)
+    end
     -- Bind top-level statements in the root scope for module returns.
     for _, block in ipairs(result.root.blocks) do
         c.checkBlock(block, true)
@@ -3797,6 +3802,14 @@ export function check(
                         exact.member,
                         "callableRelations"
                     )
+                    if c.bodies then
+                        c.bodies.imported(
+                            node,
+                            node.importedEffects,
+                            node.importedRelations,
+                            exact.module .. "\0" .. exact.member
+                        )
+                    end
                 end
             end
             for _, child in ipairs(S.items(view, node)) do
@@ -3806,12 +3819,15 @@ export function check(
 
         importEffects(result.root)
 
-        local analysisFacts = analysis.run(result as Target, c)
+        local analysisFacts = analysis.run(result as Target, c, c.bodies)
         -- The narrow direct case needs no protected call: the acquisition is the
         -- block's final statement, there is no live-interval body to raise, and every
         -- cleanup body is visible and proven non-raising by the same effect summaries
         -- used elsewhere. Everything less certain keeps the shared protected lowering.
-        local effectQueries = analysis.queries(analysisFacts)
+        local effectQueries: any = analysis.queries(analysisFacts)
+        if c.bodies then
+            effectQueries = c.bodies.noting(effectQueries)
+        end
         -- An editor offers per-function inspection, so it asks for the functions the
         -- analysis found, each with the name it is shown under.
         if opts and opts.functionInspection then
@@ -3949,6 +3965,9 @@ export function check(
         c.moduleExports.comptimeFunctionFingerprint = table.concat(comptimeIdentities, "\0")
         editions.report(c)
         protocolrefusals.report(c)
+        if c.bodies then
+            c.bodies.settle(analysisFacts.functions)
+        end
         -- By position, and at one position in the order they were reported: a sort
         -- that is not stable answered differently on LuaJIT and the VM.
         local reported: {[any]: integer} = {}

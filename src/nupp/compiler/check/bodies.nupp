@@ -1,0 +1,803 @@
+--[[
+One function's check at a time.
+
+A check of a file that was checked before walks only the functions whose record no
+longer holds. The rest are restored: their bodies are left out of the walk, and what
+the file learns from them comes from the record the last check left. A record holds
+while the function's digest does (nupp.compiler.check.outline), which covers all it
+can see written down, and while what it was told about the rest of the file, its
+facts, is still what it would be told:
+
+- what the functions it can reach were found to be: the modes their parameters take,
+  what they change, whether they return, and the paths and stores in their effects;
+- of each effect flag a check asked about, the answer. A flag nothing asked about
+  reaches the function's own effects and no further, so a callee that starts to
+  allocate changes what this function is said to do without checking it again;
+- which names of the file are assigned again, or hold a table whose functions may
+  be replaced.
+
+Those are known only once the whole file is checked, so `settle` compares them then
+and names the functions to walk after all.
+
+Only a function that said nothing is recorded: one with a diagnostic is checked every
+time. So is one that does something a record has no place for, which `keep` lists.
+]]
+module nupp.compiler.check.bodies
+
+local analysis = require("nupp.compiler.analysis")
+local cst = require("nupp.compiler.syntax.cst")
+local metatable = require("nupp.internal.metatable")
+local outlineMod = require("nupp.compiler.check.outline")
+local stable = require("nupp.compiler.stable")
+local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local T = require("nupp.compiler.types")
+
+local type Unit = outlineMod.Unit
+
+--- One read of something outside the file, with what it answered.
+export type Read = {
+    --- The query it was read through, and what was asked of it.
+    name: string,
+    key: string,
+
+    --- For a module only another module's types led to, that module.
+    from: string?,
+
+    --- What the answer amounted to.
+    fingerprint: string
+}
+
+--- What the check of one function found.
+export type Record = {
+    digest: string,
+
+    --- The names of the file it reads.
+    reads: {string},
+
+    --- Whether narrowings of captured state end where it is written.
+    mayMutate: boolean,
+
+    --- What the file's readers learn from its body node.
+    fields: {[string]: any},
+
+    --- The paths it changes under bindings of the file, by name.
+    capturedPaths: {[string]: {string}},
+
+    --- The shape its callers see.
+    shape: string,
+
+    --- What it read outside the file, but for what its digest holds.
+    outside: {Read},
+
+    --- The names of the file whose functions it may replace.
+    replaces: {string},
+
+    --- Its own effect flags, and the callees whose flags join them.
+    own: {[string]: boolean},
+    joined: {[string]: string},
+
+    --- The facts it was told, by what they are about.
+    facts: {[string]: string},
+
+    --- The answers about effect flags it asked for, by callee and flag.
+    asked: {[string]: boolean},
+    effects: {string}
+}
+
+--- What a run is given to restore from, and where it leaves its records.
+export type Store = {
+    --- What the last check of the file left.
+    previous: {[string]: Record},
+
+    --- The functions to walk whatever their record says.
+    forced: {[string]: boolean},
+
+    --- What else the check of the file depends on.
+    settings: string,
+    digest: function(text: string): string,
+
+    --- What a module looks like to a reader that spells `names`, or nil for one still
+    --- being checked.
+    seen: function(module: string, names: {[string]: boolean}): string?,
+
+    --- Runs `walk` and answers what it answered, with what it read outside the file, or
+    --- nil in place of that when some read has no fingerprint.
+    reading: function(walk: function(): any, viewed: {[string]: boolean}): (any, {Read}?),
+
+    --- Reads the same again, and whether every answer is the same.
+    replay: function(reads: {Read}): boolean,
+
+    --- The members of other modules whose guarantees moved since `previous`.
+    moved: {[string]: boolean},
+
+    --- Set by a run: every function's record, and the names of those it walked and
+    --- restored.
+    records: {[string]: Record}?,
+    walked: {string},
+    restored: {string},
+
+    --- Set by a run that restored a function it should have walked: the functions to
+    --- force in the next one.
+    stale: {[string]: boolean}?
+}
+
+--- The run's side of it.
+export type Ops = {
+    --- Checks a function's body, or restores it.
+    body: function(body: any, selfType: any, walk: function(body: any, selfType: any): any): any,
+
+    --- Notes the effects one call imports, under the module and member it names.
+    imported: function(call: any, effects: any, relations: any, key: string): nil,
+
+    --- Told the file's functions before effects are inferred (nupp.compiler.analysis).
+    found: function(functions: {any}): {any},
+    callee: function(key: string): any,
+
+    --- The effect queries, noting what each function asks.
+    noting: function(queries: any): any,
+
+    --- Called once every judgement is in: compares what restored functions were told,
+    --- records the walked ones and drops what was said of an emptied body.
+    settle: function(functions: {any}): nil
+}
+
+-- What the rest of the file reads from a body node once effects are inferred.
+const FIELDS: {
+    string
+} = {"effectSummary", "callableRelations", "representation", "viewBody", "inlineBody", "inlineEligibility"}
+
+-- What it reads as soon as the body is walked.
+const WALKED: {string} = {"mutatesParams", "mutatesParamPaths", "mutatesSelf", "mutatesSelfPaths"}
+
+-- A lint about the declaration itself, which the rest of the file decides.
+const DECLARATION_CODE: {[string]: boolean} = {NUPP2507 = true}
+
+-- A record is no place for a syntax tree: past this many values it holds one.
+const MOST_VALUES: integer = 4000
+
+-- A copy that shares nothing, and whether a record can hold the value.
+local function plain(value: any): (any, boolean)
+    local left = MOST_VALUES
+    local ok = true
+
+    local function copy(item: any): any
+        local kind = type(item)
+        if item == nil or kind == "string" or kind == "number" or kind == "boolean" then
+            return item
+        end
+        left = left - 1
+        if kind ~= "table" or left < 0 or item.tag ~= nil and item.id ~= nil then
+            ok = false
+            return nil
+        end
+        local out: {[any]: any} = {}
+        for key, inner in pairs(item) do
+            if type(key) ~= "string" and type(key) ~= "number" then
+                ok = false
+            end
+            if not ok then
+                return nil
+            end
+            out[key] = copy(inner)
+        end
+
+        return out
+    end
+
+    local copied = copy(value)
+
+    return ok and copied or nil, ok
+end
+
+local function moveHeap(summary: any, lines: integer): nil
+    local reach = summary and summary.heap and summary.heap.reach
+    if reach and reach.line then
+        reach.line = reach.line + lines
+    end
+end
+
+--- Installs the per-function check on a run, or answers nil when the run has nowhere
+--- to keep records.
+---
+--- @param c the run's state
+--- @param store what to restore from
+export function install(c: state.Checker, store: Store): Ops
+    local result = c.result
+    local outline = outlineMod.of(result, store.settings, store.digest, store.seen)
+    local restored: {[Unit]: Record} = {}
+    -- What the walk of each function left to record, or false for one that cannot be.
+    local walked: {[Unit]: any} = {}
+    -- What each function was found to be this time, by what a record calls it.
+    local infoKeys: {[any]: string} = {}
+    local infoOf: {[string]: any} = {}
+    -- What each call out of the file imports, and which functions make it.
+    local importedKeys: {[any]: string} = {}
+    local importedOf: {[string]: any} = {}
+    local importsOf: {[Unit]: {[string]: boolean}} = {}
+    local askedOf: {[Unit]: {[string]: boolean}} = {}
+    local ops: any = {}
+
+    local function rootNames(): {[any]: string}
+        local names: {[any]: string} = {}
+        for name, entry in pairs(c.rootScope.vars) do
+            names[entry] = name
+            if entry.definition then
+                names[entry.definition] = name
+            end
+            if entry.ownershipOrigin then
+                names[entry.ownershipOrigin] = name
+            end
+        end
+
+        return names
+    end
+
+    local function walkBody(unit: Unit, body: any, selfType: any, walk: function(body: any, selfType: any): any): any
+        local diagnostics = #c.diags
+        local signature = c.signatureOf(body, selfType)
+        for index = #c.diags, diagnostics + 1, -1 do
+            c.diags[index] = nil
+        end
+        local readsBefore, effectsBefore = c.reads, result.effects
+        local sendable = #(result.sendableLiterals or {})
+        local cleanups = #c.cleanupBindings
+        c.reads, result.effects = {}, {}
+        local external = #(result.externalInputs or {})
+        local checked, outside = store.reading(
+            function(): any
+                return walk(body, selfType)
+            end,
+            unit.viewed
+        )
+        local reads, effects = c.reads, result.effects
+        c.reads, result.effects = readsBefore, effectsBefore
+        for definition in pairs(reads) do
+            c.reads[definition] = true
+        end
+        local effectNames: {string} = {}
+        for effect in pairs(effects) do
+            result.effects[effect] = true
+            effectNames[#effectNames + 1] = effect
+        end
+        table.sort(effectNames)
+        walked[unit] = false
+        if unit.digest == nil
+            or outside == nil
+            or #(result.externalInputs or {}) > external
+            or next(body.mutatesCapturedEntries or {}) ~= nil
+            or signature ~= checked
+            or #c.diags > diagnostics
+            or #(body.borrowCaptures or {}) > 0
+            or #(body.takenCaptures or {}) > 0
+            or #(result.sendableLiterals or {}) > sendable
+            or #c.cleanupBindings > cleanups
+        then
+            return checked
+        end
+        local names = rootNames()
+        local readNames: {string} = {}
+        for definition in pairs(reads) do
+            if names[definition] then
+                readNames[#readNames + 1] = names[definition] as string
+            end
+        end
+        table.sort(readNames)
+        local capturedPaths: {[string]: {string}} = {}
+        for entry, paths in pairs(body.mutatesCapturedPaths or {}) do
+            local name = names[entry]
+            if name == nil then
+                return checked
+            end
+            local list: {string} = {}
+            for path in pairs(paths) do
+                list[#list + 1] = path
+            end
+            table.sort(list)
+            capturedPaths[name as string] = list
+        end
+        local fields: {[string]: any} = {}
+        for _, field in ipairs(WALKED) do
+            local copy, ok = plain(body[field])
+            if not ok then
+                return checked
+            end
+            fields[field] = copy
+        end
+        walked[
+            unit
+        ] = {
+            digest = unit.digest,
+            reads = readNames,
+            mayMutate = c.callMayMutate == true,
+            fields = fields,
+            capturedPaths = capturedPaths,
+            shape = store.digest(
+                table.concat(
+                    {
+                        T.tostring(checked),
+                        stable({
+                            fields,
+                            capturedPaths,
+                            c.callMayMutate == true
+                        })
+                    },
+                    "\0"
+                )
+            ),
+            outside = outside,
+            replaces = {},
+            own = {},
+            joined = {},
+            facts = {},
+            asked = {},
+            effects = effectNames
+        }
+
+        return checked
+    end
+
+    local function restoreBody(
+        unit: Unit,
+        record: Record,
+        body: any,
+        selfType: any,
+        walk: function(body: any, selfType: any): any
+    ): any
+        restored[unit] = record
+        store.restored[#store.restored + 1] = unit.name
+        local signature = c.signatureOf(body, selfType)
+        -- The signature is checked as it always is, over a body that does nothing.
+        local emptied: any = {kind = "block", stats = {}}
+        syntaxview.detach(c.view, body)
+        body.restoredBody = {block = body.body}
+        for index, child in ipairs(body) do
+            if child == body.body then
+                body[index] = emptied
+                body.restoredBody.index = index
+            end
+        end
+        body.body = emptied
+        body.restored = record
+        walk(body, selfType)
+        for _, field in ipairs(WALKED) do
+            body[field] = plain(record.fields[field])
+        end
+        body.mutatesCapturedEntries, body.mutatesCapturedPaths = nil, nil
+        for name, paths in pairs(record.capturedPaths) do
+            local entry = c.rootScope.vars[name]
+            if entry then
+                local set: {[string]: boolean} = {}
+                for _, path in ipairs(paths) do
+                    set[path] = true
+                end
+                body.mutatesCapturedPaths = body.mutatesCapturedPaths or {}
+                body.mutatesCapturedPaths[entry] = set
+            end
+        end
+        for _, name in ipairs(record.reads) do
+            local entry = c.rootScope.vars[name]
+            if entry and entry.definition then
+                c.reads[entry.definition] = true
+            end
+        end
+        for _, effect in ipairs(record.effects) do
+            result.effects[effect] = true
+        end
+        c.callMayMutate = record.mayMutate
+        body.signatureType = signature
+
+        return signature
+    end
+
+    function ops.body(body: any, selfType: any, walk: function(body: any, selfType: any): any): any
+        local unit = outline.byBody[body]
+        if unit == nil or c.scope ~= c.rootScope or walked[unit] ~= nil or restored[unit] ~= nil then
+            return walk(body, selfType)
+        end
+        local record = store.previous[unit.name]
+        if record and record.digest == unit.digest and not store.forced[unit.name] and store.replay(record.outside) then
+            return restoreBody(unit, record, body, selfType, walk)
+        end
+
+        return walkBody(unit, body, selfType, walk)
+    end
+
+    -- The function whose text holds an offset.
+    local function unitAt(offset: integer?): Unit?
+        if offset == nil then
+            return nil
+        end
+        local low: integer, high: integer = 1, #outline.units
+        while low <= high do
+            local middle = (low + high) // 2
+            local unit = outline.units[middle]
+            if offset < unit.from then
+                high = middle - 1
+            elseif offset >= unit.to then
+                low = middle + 1
+            else
+                return unit
+            end
+        end
+
+        return nil
+    end
+
+    local function unitOf(node: any): Unit?
+        local token = cst.firstToken(node)
+
+        return unitAt(token and token.offset)
+    end
+
+    function ops.imported(call: any, effects: any, relations: any, key: string): nil
+        local name = "@" .. key
+        local unit = unitOf(call)
+        if unit then
+            local names = importsOf[unit] or {}
+            importsOf[unit] = names
+            names[name] = true
+        end
+        if effects then
+            importedKeys[effects] = name
+            importedOf[name] = {summary = effects.summary, paramNames = effects.paramNames, relations = relations}
+        else
+            importedOf[name] = false
+        end
+    end
+
+    function ops.found(functions: {any}): {any}
+        infoKeys, infoOf, askedOf = {}, {}, {}
+        local ordinals: {[string]: integer} = {}
+        local replaced: {any} = {}
+        for _, info in ipairs(functions) do
+            local unit = info.body and outline.byBody[info.body] or nil
+            local key: string
+            if unit then
+                key = unit.name
+                local record = restored[unit]
+                if record then
+                    for _, field in ipairs(FIELDS) do
+                        info.body[field] = plain(record.fields[field])
+                    end
+                    moveHeap(info.body.effectSummary, (cst.firstToken(unit.stat) as any).line)
+                    info.restored = record
+                    info.restoredSummary = info.body.effectSummary
+                    for _, name in ipairs(record.replaces) do
+                        local entry = c.rootScope.vars[name]
+                        replaced[#replaced + 1] = entry and entry.definition or name
+                    end
+                end
+            else
+                local inside = unitOf(info.node)
+                local called = (inside and inside.name or "") .. "/" .. (cst.functionName(info.node) or "")
+                local ordinal = (ordinals[called] or 0) + 1
+                ordinals[called] = ordinal
+                key = called .. "#" .. ordinal
+            end
+            infoKeys[info] = key
+            infoOf[key] = info
+        end
+
+        return replaced
+    end
+
+    function ops.callee(key: string): any
+        if key:sub(1, 1) ~= "@" then
+            return infoOf[key]
+        end
+        local known = importedOf[key]
+        if known == nil then
+            local module, member = key:match("^@([^%z]+)%z(.+)$")
+            local effects = c.env.resolveCallableFact(c.env, module, member, "callableEffects")
+            local relations = c.env.resolveCallableFact(c.env, module, member, "callableRelations")
+            known = effects and {summary = effects.summary, paramNames = effects.paramNames, relations = relations}
+                or false
+            importedOf[key] = known
+        end
+
+        return known or nil
+    end
+
+    function ops.noting(queries: any): any
+        if queries == nil then
+            return nil
+        end
+
+        -- What a function asks of a callee's flags is noted as it reads them.
+        local function note(node: any, info: any): any
+            local unit = info and info.summary and unitOf(node) or nil
+            local key = info and (infoKeys[info] or importedKeys[info])
+            if unit == nil or key == nil then
+                return info
+            end
+            local asked = askedOf[unit] or {}
+            askedOf[unit] = asked
+            local summary = metatable.set({}, {
+                __index = function(_, flag: any): any
+                    local answer = info.summary[flag]
+                    if analysis.JOINS[flag] then
+                        asked[key .. "\0" .. flag] = answer == true
+                    end
+
+                    return answer
+                end
+            })
+
+            return metatable.set({summary = summary}, {__index = info})
+        end
+
+        return {
+            visible = queries.visible,
+            free = queries.free,
+            known = function(token: any): any
+                return note(token, queries.known(token))
+            end,
+            callee = function(call: any): any
+                return note(call, queries.callee(call))
+            end,
+            body = queries.body
+        }
+    end
+
+    -- All a callee's callers learn of it but the flags that join: their own paths,
+    -- stores and escapes are worked out from it.
+    local function restOf(info: any): string
+        local rest: {[string]: any} = {}
+        for key, value in pairs(info.summary or {}) do
+            if not analysis.JOINS[key] then
+                rest[key] = value
+            end
+        end
+        -- Where a function reaches the heap is a place in it, for a reader to be told.
+        local heap = rest.heap
+        if heap then
+            rest.heap = {grows = heap.grows, reaches = heap.reach ~= nil}
+        end
+        local copy, ok = plain({rest, info.relations or false, info.paramNames or {}})
+
+        return ok and store.digest(stable(copy)) or "?"
+    end
+
+    -- Folds the callees inside a function into its own flags: a record of it names
+    -- only what is outside. False when one is reached in a way that does not fold.
+    local function fold(unit: Unit, info: any, found: any): boolean
+        local own: {[string]: boolean} = {}
+        local joined: {[string]: string} = {}
+        local seen: {[any]: boolean} = {}
+        local ok = true
+
+        local function visit(each: any): nil
+            if seen[each] then
+                return
+            end
+            seen[each] = true
+            for flag, does in pairs(each.own or {}) do
+                own[flag] = own[flag] or does
+            end
+            for callee, ways in pairs(each.joined or {}) do
+                local key = infoKeys[callee] or importedKeys[callee]
+                if key == nil then
+                    ok = false
+                elseif key:sub(1, #unit.name + 1) == unit.name .. "/" then
+                    ok = ok and ways == "c" and callee.own ~= nil and callee.contract == nil
+                    visit(callee)
+                else
+                    if each ~= info and ways ~= "c" then
+                        ok = false
+                    end
+                    local before = joined[key] or ""
+                    for how in (ways as string):gmatch(".") do
+                        if not before:find(how, 1, true) then
+                            before = before .. how
+                        end
+                    end
+                    joined[key] = before
+                end
+            end
+        end
+
+        visit(info)
+        found.own, found.joined = own, joined
+
+        return ok
+    end
+
+    function ops.settle(functions: {any}): nil
+        local rests: {[string]: string} = {}
+        local others: {string} = {}
+        for _, info in ipairs(functions) do
+            local key = infoKeys[info] as string
+            local rest = restOf(info)
+            rests[key] = rest
+            -- A function outside every unit is told to all of them: their digests
+            -- hold its text and not what it calls.
+            if key:sub(1, 1) == "/" then
+                others[#others + 1] = key .. "=" .. rest
+            end
+        end
+        table.sort(others)
+        local otherRests = store.digest(table.concat(others, "\0"))
+        local named: {[string]: Unit} = {}
+        local shapes: {[string]: string} = {}
+        for _, unit in ipairs(outline.units) do
+            named[unit.name] = unit
+            local record: any = restored[unit] or walked[unit]
+            shapes[unit.name] = record and record.shape or store.digest(
+                stable({
+                    T.tostring(unit.body.signatureType or T.any),
+                    (plain({unit.body.mutatesParams, unit.body.mutatesParamPaths, unit.body.mutatesSelf})),
+                })
+            )
+        end
+        local unstable = result.root.unstable or {changed = {}, sites = {}}
+        local names = rootNames()
+        local changed: {string} = {}
+        for definition in pairs(unstable.changed) do
+            local name = type(definition) == "string" and definition or names[definition]
+            if name then
+                changed[#changed + 1] = name
+            end
+        end
+        for name, entry in pairs(c.rootScope.vars) do
+            if entry.definition and entry.definition.reassigned then
+                changed[#changed + 1] = "=" .. name
+            end
+        end
+        table.sort(changed)
+
+        local function factsOf(unit: Unit, imports: {[string]: boolean}): {[string]: string}
+            local told: {[string]: string} = {["/"] = otherRests}
+            for _, name in ipairs(unit.reaches) do
+                told[name] = (shapes[name] or "") .. ":" .. (rests[name] or "")
+            end
+            local mine: {string} = {}
+            for _, name in ipairs(changed) do
+                if unit.spelled[name:match("([%a_][%w_]*)$") or name] then
+                    mine[#mine + 1] = name
+                end
+            end
+            told["="] = table.concat(mine, " ")
+            for key in pairs(imports) do
+                local known = ops.callee(key)
+                told[key] = known and restOf(known) or "absent"
+            end
+
+            return told
+        end
+
+        -- What each walked function may replace, which its next check is told of when
+        -- the function is not walked.
+        local replaces: {[Unit]: {string}} = {}
+        local refused: {[Unit]: boolean} = {}
+        for _, site in ipairs(unstable.sites) do
+            local unit = unitOf(site.at)
+            if unit then
+                local name = type(site.def) == "string" and site.def or names[site.def]
+                if name and site.alias then
+                    refused[unit] = true
+                elseif name then
+                    local list = replaces[unit] or {}
+                    replaces[unit] = list
+                    list[#list + 1] = name
+                end
+            end
+        end
+        local records: {[string]: Record} = {}
+        local stale: {[string]: boolean} = {}
+        local walkedNames: {string}, restoredNames: {string} = {}, {}
+        for _, unit in ipairs(outline.units) do
+            local record = restored[unit]
+            if record then
+                restoredNames[#restoredNames + 1] = unit.name
+                local imports: {[string]: boolean} = {}
+                for key in pairs(record.facts) do
+                    if key:sub(1, 1) == "@" then
+                        imports[key] = true
+                    end
+                end
+                local told = factsOf(unit, imports)
+                local holds = true
+                for key, fact in pairs(record.facts) do
+                    holds = holds and told[key] == fact
+                end
+                for key in pairs(told) do
+                    holds = holds and record.facts[key] ~= nil
+                end
+                for question, answer in pairs(record.asked) do
+                    local key, flag = question:match("^(.*)%z([^%z]*)$")
+                    local callee = ops.callee(key as string)
+                    holds = holds and callee ~= nil and (callee.summary[flag as string] == true) == answer
+                end
+                for member in pairs(store.moved) do
+                    holds = holds and member ~= "*" and not unit.spelled[member]
+                end
+                if not holds then
+                    stale[unit.name] = true
+                end
+                records[unit.name] = record
+            else
+                walkedNames[#walkedNames + 1] = unit.name
+                local found: any = walked[unit]
+                local info = infoOf[unit.name]
+                if found and info and info.own and not info.contract and not refused[unit] then
+                    local ok = fold(unit, info, found)
+                    for _, field in ipairs(FIELDS) do
+                        local copy, fits = plain(unit.body[field])
+                        ok = ok and fits
+                        found.fields[field] = copy
+                    end
+                    moveHeap(found.fields.effectSummary, -((cst.firstToken(unit.stat) as any).line as integer))
+                    found.replaces = replaces[unit] or {}
+                    found.facts = factsOf(unit, importsOf[unit] or {})
+                    found.asked = askedOf[unit] or {}
+                    for question in pairs(found.asked) do
+                        ok = ok and question:sub(1, #unit.name + 1) ~= unit.name .. "/"
+                    end
+                    for _, fact in pairs(found.facts) do
+                        ok = ok and fact:find("?", 1, true) == nil
+                    end
+                    if ok then
+                        records[unit.name] = found
+                    end
+                end
+            end
+        end
+
+        local function aboutDeclaration(unit: Unit, diagnostic: any): boolean
+            local head = unit.nameToken
+
+            return head ~= nil and diagnostic.offset == head.offset and DECLARATION_CODE[diagnostic.code] == true
+        end
+
+        local kept: {any} = {}
+        for _, diagnostic in ipairs(c.diags) do
+            local unit = unitAt(diagnostic.offset)
+            if unit == nil or aboutDeclaration(unit, diagnostic) then
+                kept[#kept + 1] = diagnostic
+            elseif not restored[unit] then
+                -- A function that said something is checked again next time.
+                records[unit.name] = nil
+                kept[#kept + 1] = diagnostic
+                if diagnostic.code == "NUPP2712" then
+                    -- It follows calls through the bodies of other functions.
+                    for _, name in ipairs(restoredNames) do
+                        stale[name] = true
+                    end
+                end
+            end
+            -- What is left was said of the empty body a restored function was given.
+        end
+        for index = #c.diags, 1, -1 do
+            c.diags[index] = nil
+        end
+        for index, diagnostic in ipairs(kept) do
+            c.diags[index] = diagnostic
+        end
+        store.records, store.walked, store.restored = records, walkedNames, restoredNames
+        store.stale = next(stale) ~= nil and stale or nil
+    end
+
+    return ops as Ops
+end
+
+--- Puts back the bodies the last check of a parse left out, before it is checked again.
+export function reopen(root: any): nil
+    for _, block in ipairs(root.blocks or {}) do
+        for _, stat in ipairs(block.stats or {}) do
+            local decl = stat
+            while decl and (decl.kind == "pragmaStmt" or decl.kind == "exportStmt") do
+                decl = decl.stat
+            end
+            local body = decl and decl.body
+            local left = body and body.restoredBody
+            if left then
+                body.body = left.block
+                if left.index then
+                    body[left.index] = left.block
+                end
+                body.restoredBody, body.restored = nil, nil
+            end
+        end
+    end
+end

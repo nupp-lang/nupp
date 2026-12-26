@@ -400,7 +400,7 @@ export function run(
     local bodies: {Body} = {}
     local bodyOf: {[any]: Body} = {}
     for _, info in ipairs(functions) do
-        if info.body then
+        if info.body and not info.restored then
             local body = read(info, contentsOf(info.body))
             bodies[#bodies + 1] = body
             bodyOf[info] = body
