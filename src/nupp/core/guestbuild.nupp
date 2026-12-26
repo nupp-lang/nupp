@@ -148,7 +148,7 @@ local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
     list[#list + 1] = "src/nupp/compiler/pe/tierup"
-    list[#list + 1] = "src/nupp/compiler/s0/x64entry"
+    list[#list + 1] = "src/nupp/compiler/backend/x64/entry"
     list[#list + 1] = "src/nupp/core/x64runtime"
 
     return list

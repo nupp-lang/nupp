@@ -1,0 +1,126 @@
+module nupp.compiler.backend.x64.float
+
+-- Float arithmetic and the conversions between widths, banks and number kinds.
+
+const ir = require("nupp.compiler.backend.ir")
+const encoding = require("nupp.compiler.backend.x64.encode")
+const scalar = require("nupp.compiler.backend.x64.scalar")
+const convert = require("nupp.compiler.backend.x64.convert")
+const target = require("nupp.compiler.backend.x64.target")
+const state = require("nupp.compiler.backend.x64.state")
+
+const RAX = target.RAX
+
+const OP_IREDUCE: 26 = ir.OP_IREDUCE as 26
+const OP_UEXTEND: 27 = ir.OP_UEXTEND as 27
+const OP_SEXTEND: 28 = ir.OP_SEXTEND as 28
+const OP_BITCAST: 29 = ir.OP_BITCAST as 29
+const OP_FADD: 32 = ir.OP_FADD as 32
+const OP_FSUB: 33 = ir.OP_FSUB as 33
+const OP_FMUL: 34 = ir.OP_FMUL as 34
+const OP_FDIV: 35 = ir.OP_FDIV as 35
+const OP_FNEG: 36 = ir.OP_FNEG as 36
+const OP_FABS: 37 = ir.OP_FABS as 37
+const OP_SQRT: 38 = ir.OP_SQRT as 38
+const OP_FPROMOTE: 30 = ir.OP_FPROMOTE as 30
+const OP_FDEMOTE: 31 = ir.OP_FDEMOTE as 31
+const OP_FLOOR: 39 = ir.OP_FLOOR as 39
+const OP_CEIL: 40 = ir.OP_CEIL as 40
+const OP_FCVT_FROM_SINT: 42 = ir.OP_FCVT_FROM_SINT as 42
+const OP_FCVT_FROM_UINT: 43 = ir.OP_FCVT_FROM_UINT as 43
+const OP_FCVT_TO_SINT_SAT: 44 = ir.OP_FCVT_TO_SINT_SAT as 44
+const OP_FCVT_TO_UINT_SAT: 45 = ir.OP_FCVT_TO_UINT_SAT as 45
+
+local floatBin: {
+    [integer]: string
+} = {[ir.OP_FADD] = "\x58", [ir.OP_FSUB] = "\x5c", [ir.OP_FMUL] = "\x59", [ir.OP_FDIV] = "\x5e"}
+
+--- Selects a float operation.
+export function float(s: state.State, i: state.Instruction): nil
+    local b = s.b
+    local op, bits, x, y, dst = i.op, i.bits, i.x, i.y, i.dst
+    local _ = switch op do
+        case OP_FADD, OP_FSUB, OP_FMUL, OP_FDIV -> do
+            if x ~= dst then
+                state.emit(s, encoding.registers(32, "\x0f\x28", dst, x))
+            end
+            state.emit(s, encoding.registers(32, "\x0f" .. assert(floatBin[op]), dst, y, scalar.prefix(bits)))
+            yield true
+        end
+        case OP_FNEG, OP_FABS -> do
+            scalar.toBits(b, RAX, x, bits)
+            state.emit(s, encoding.registers(bits, "\x0f\xba", op == OP_FNEG and 7 or 6, RAX) .. string.char(bits - 1))
+            scalar.fromBits(b, dst, RAX, bits)
+            yield true
+        end
+        case OP_SQRT -> do
+            state.emit(s, encoding.registers(32, "\x0f\x51", dst, x, scalar.prefix(bits)))
+            yield true
+        end
+        case OP_FLOOR, OP_CEIL -> do
+            convert.integral(b, x, bits, op == OP_FLOOR, state.label(s), state.label(s))
+            yield true
+        end
+        else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
+    end
+    i.dst = dst
+end
+
+--- Selects a conversion.
+export function conversion(s: state.State, i: state.Instruction): nil
+    local b = s.b
+    local op, kind, bits, srcKind, srcBits, x = i.op, i.kind, i.bits, i.srcKind, i.srcBits, i.x
+    local dst = i.dst
+    local _ = switch op do
+        case OP_IREDUCE, OP_UEXTEND, OP_SEXTEND -> do
+            if op == OP_SEXTEND then
+                scalar.extendSigned(b, dst, x, srcBits)
+            else
+                scalar.moveInteger(b, dst, x, 64)
+            end
+            scalar.narrow(b, dst, bits)
+            yield true
+        end
+        case OP_BITCAST -> do
+            assert(srcBits == bits, "x64: mismatched bitcast widths")
+            if ir.isFloat(kind) == ir.isFloat(srcKind) then
+                if ir.isFloat(kind) then
+                    if dst ~= x then
+                        state.emit(s, encoding.registers(32, "\x0f\x28", dst, x))
+                    end
+                else
+                    scalar.moveInteger(b, dst, x, 64)
+                end
+            elseif ir.isFloat(kind) then
+                scalar.fromBits(b, dst, x, bits)
+            else
+                scalar.toBits(b, dst, x, bits)
+            end
+            yield true
+        end
+        case OP_FCVT_FROM_SINT, OP_FCVT_FROM_UINT -> do
+            convert.fromInteger(b, x, srcBits, bits, op == OP_FCVT_FROM_SINT, state.label(s), state.label(s))
+            yield true
+        end
+        case OP_FCVT_TO_SINT_SAT, OP_FCVT_TO_UINT_SAT -> do
+            convert.toInteger(
+                b,
+                x,
+                srcBits,
+                bits,
+                op == OP_FCVT_TO_UINT_SAT,
+                state.label(s),
+                state.label(s),
+                state.label(s),
+                state.label(s)
+            )
+            yield true
+        end
+        case OP_FPROMOTE, OP_FDEMOTE -> do
+            state.emit(s, encoding.registers(32, "\x0f\x5a", dst, x, scalar.prefix(srcBits)))
+            yield true
+        end
+        else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
+    end
+    i.dst = dst
+end

@@ -1,0 +1,298 @@
+module nupp.compiler.backend.arm64.compare
+
+-- Comparisons, the selects and branches that read their flags, and the ends of
+-- blocks.
+
+const ir = require("nupp.compiler.backend.ir")
+const arm = require("nupp.compiler.backend.arm64.encode")
+const target = require("nupp.compiler.backend.arm64.target")
+const shape = require("nupp.compiler.backend.arm64.shape")
+const state = require("nupp.compiler.backend.arm64.state")
+const flow = require("nupp.compiler.backend.arm64.flow")
+
+const ISUB: 4 = ir.OP_ISUB as 4
+const ICMP: 20 = ir.OP_ICMP as 20
+const FCMP: 21 = ir.OP_FCMP as 21
+const SELECT: 22 = ir.OP_SELECT as 22
+const JUMP: 51 = ir.OP_JUMP as 51
+const BRIF: 52 = ir.OP_BRIF as 52
+const RETURN: 53 = ir.OP_RETURN as 53
+const TRAP: 54 = ir.OP_TRAP as 54
+
+local integerConditions = {0, 1, 11, 13, 12, 10, 3, 9, 8, 2}
+-- Flags (NZCV) under which each condition code (EQ 0 through LE 13) holds:
+-- what a conditional compare sets when it does not compare.
+local holdingFlags = {[0] = 4, 0, 2, 0, 8, 0, 1, 0, 2, 0, 0, 8, 0, 4}
+local floatConditions: {
+    [integer]: integer
+} = {[1] = 0, [2] = 1, [11] = 7, [12] = 6, [13] = 4, [14] = 9, [15] = 12, [16] = 10, [19] = 6}
+local SIGNED_LT, SIGNED_GE = ir.condition("slt"), ir.condition("sge")
+local EQUAL, NOT_EQUAL = ir.condition("eq"), ir.condition("ne")
+local UNORDERED_EQ, ORDERED_NE, LESS_GREATER = ir.condition("ueq"), ir.condition("one"), ir.condition("ltgt")
+
+-- A comparison against zero can use the flags of the preceding subtract
+-- when that instruction writes the compared register at the same width.
+local function subtractFlags(words: {integer}, first: integer, value: integer, width: integer): boolean
+    local last = #words
+    local word = last >= first and words[last] or 0
+    local form = width == 64 and 0xd1000000 or 0x51000000
+    if value == 31 or word & 0xff00001f ~= (form | value) then
+        return false
+    end
+    words[last] = word | 0x20000000
+
+    return true
+end
+
+--- Selects a comparison or a select.
+export function compare(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local a = s.a
+    local code = s.code
+    local at, op, result, kind, width, block = i.at, i.op, i.result, i.kind, i.width, i.block
+    local order, args, firstArg, recipe, immediate, branched = i.order, i.args, i.firstArg, i.recipe, i.immediate, i.branched
+    local fused, selected, rd, x, y, z = i.fused, i.selected, i.rd, i.x, i.y, i.z
+    local _ = switch op do
+        case ICMP -> do
+            local condition = f.aux[at]
+            local operandKind = f.valueKinds[args[firstArg]]
+            local w = shape.machine(operandKind)
+            if condition >= SIGNED_LT and condition <= SIGNED_GE and shape.bits(operandKind) < 32 then
+                local tx, ty = state.temporary(s, false), state.temporary(s, false)
+                state.emit(s, arm.sbfm(32, tx, x, 0, shape.bits(operandKind) - 1));
+                state.emit(s, arm.sbfm(32, ty, y, 0, shape.bits(operandKind) - 1));
+                x, y = tx, ty
+            end
+            local cc = assert(integerConditions[condition], "S0 select: integer comparison")
+            -- A block whose first act is this test, entered
+            -- only by falling through from a branch to where
+            -- this test may branch too, chains it: that branch
+            -- goes, and this compares only when it would not
+            -- have been taken, else sets flags that go there.
+            -- Blocks that selected nothing between (a jump
+            -- that falls through) are passed through, each
+            -- entered by that fall alone.
+            local pending = #s.localBlock > 0 and s.localBlock[#s.localBlock] or 0
+            local toTaken: integer = 0
+            local alone = true
+            local back = order
+            while back >= 1 and code.blockWord[s.emitted[back]] == #code.words + 1 do
+                alone = alone and s.named[s.emitted[back]] == 1
+                back = back - 1
+            end
+            -- Only where no reload can come between the
+            -- compare and its branch: nothing is saved, or it
+            -- is saved lazily (every block starts current).
+            if fused
+                and alone
+                and (#s.saved == 0 or s.lazy)
+                and not s.lrStale
+                and not s.entersLoop[block]
+                and code.blockWord[block] == #code.words + 1
+                and s.localWord[#s.localWord] == #code.words
+                and (pending >> 32) > 0
+                and (immediate == nil or immediate >= 0 and immediate < 32)
+                and recipe == nil
+            then
+                local edges = f.firstEdge[at + 1]
+                local into = pending & 0xffffffff
+                if f.edgeTarget[edges] == into and f.edgeTarget[edges + 1] ~= into then
+                    toTaken = edges
+                elseif f.edgeTarget[edges + 1] == into and f.edgeTarget[edges] ~= into then
+                    toTaken = edges + 1
+                end
+                if toTaken ~= 0 and a.nmoves[toTaken] ~= 0 then
+                    toTaken = 0
+                end
+            end
+            if toTaken ~= 0 then
+                local unless = ((pending >> 32) - 1) ~ 1
+                local flags = holdingFlags[toTaken == f.firstEdge[at + 1] and cc or cc ~ 1]
+                code.words[#code.words] = nil
+                s.localWord[#s.localWord], s.localBlock[#s.localBlock] = nil, nil
+                code.blockWord[block] = #code.words + 1
+                state.emit(
+                    s,
+                    immediate ~= nil and arm.ccmp_imm(w, x, immediate, flags, unless)
+                    or arm.ccmp_reg(w, x, y, flags, unless)
+                )
+                s.chained = #code.words
+            elseif recipe then
+                state.emit(s, arm.tst_imm(w, x, shape.logical(recipe[2], w)))
+            elseif immediate ~= nil then
+                local reusedFlags = false
+                if fused
+                    and immediate == 0
+                    and shape.bits(operandKind) >= 32
+                    and (cc == target.EQ or cc == target.NE)
+                then
+                    local previous = at - 1
+                    local start = f.blockStart[block]
+                    while previous > start and s.plan.omitted[previous] do
+                        previous -= 1
+                    end
+                    reusedFlags = previous >= start
+                        and f.op[previous] == ISUB
+                        and f.result[previous] == args[firstArg]
+                        and subtractFlags(code.words, code.blockWord[block], x, w)
+                end
+                if not reusedFlags then
+                    state.emit(
+                        s,
+                        arm.cmp_imm(
+                            w,
+                            x,
+                            immediate > 4095 and immediate >> 12 or immediate,
+                            immediate > 4095 and 1 or 0
+                        )
+                    )
+                end
+            else
+                state.emit(s, arm.cmp_reg(w, x, y))
+            end
+            if not fused and not selected then
+                state.emit(s, arm.cset(32, rd, cc))
+                s.extended = true
+            end
+            if branched or selected then
+                s.fusedCondition = cc
+                s.fusedValue = result
+            end
+            yield true
+        end
+        case FCMP -> do
+            local condition = f.aux[at]
+            state.emit(s, arm.fcmp(shape.bits(f.valueKinds[f.args[firstArg]]), x, y))
+            local cc = floatConditions[condition]
+            s.extended = true
+            if cc ~= nil then
+                state.emit(s, arm.cset(32, rd, cc))
+            elseif condition == UNORDERED_EQ then
+                local t = state.temporary(s, false)
+                state.emit(s, arm.cset(32, t, target.VS));
+                state.emit(s, arm.cset(32, rd, target.EQ));
+                state.emit(s, arm.orr_reg(32, rd, rd, t))
+            elseif condition == ORDERED_NE or condition == LESS_GREATER then
+                state.emit(s, arm.cset(32, rd, target.NE));
+                state.emit(s, arm.csel(32, rd, rd, 31, target.VC))
+            else
+                error("S0 select: float comparison")
+            end
+            yield true
+        end
+        case SELECT -> do
+            local condition = s.fusedCondition
+            if condition < 0 then
+                state.emit(s, arm.cmp_imm(32, x, 0, 0))
+                condition = target.NE
+            end
+            s.fusedReaders = s.fusedReaders - 1
+            if s.fusedReaders <= 0 then
+                s.fusedCondition = -1
+            end
+            state.emit(
+                s,
+                ir.isFloat(kind) and arm.fcsel(shape.bits(kind), rd, y, z, condition)
+                or arm.csel(width, rd, y, z, condition)
+            )
+            yield true
+        end
+        else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
+    end
+end
+
+--- Selects a block's end: a jump, a branch, a return or a trap.
+export function leave(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local a = s.a
+    local code = s.code
+    local at, op, block, order, nextBlock = i.at, i.op, i.block, i.order, i.nextBlock
+    local args, firstArg, nargs = i.args, i.firstArg, i.nargs
+    local _ = switch op do
+        case JUMP -> do
+            if s.lrStale and flow.joins(f, s.named, s.emitted, order, at) then
+                state.restoreLink(s)
+            end
+            state.holdLive(s, block)
+            state.holdEdge(s, f.firstEdge[at])
+            state.edge(s, f.firstEdge[at], nextBlock)
+            yield true
+        end
+        case BRIF -> do
+            local condition = s.fusedCondition
+            if condition < 0 then
+                local value = state.source(s, f.args[firstArg])
+                state.emit(s, arm.cmp_imm(32, value, 0, 0))
+                condition = target.NE
+                state.finish(s, 0, 0)
+            end
+            -- Only loads restore borrowed scratch after CMP; flags survive.
+            -- The final edge can fall through, after its own parallel moves.
+            local first, last = f.firstEdge[at], f.firstEdge[at] + 1
+            -- A way into a join leaves LR as it was (flags survive a load).
+            if s.lrStale and flow.joins(f, s.named, s.emitted, order, at) then
+                state.restoreLink(s)
+            end
+            state.holdLive(s, block)
+            state.holdEdge(s, first)
+            state.holdEdge(s, last)
+            -- A chained compare's flags reach its branch directly:
+            -- a reload between would run on the chained path too.
+            assert(
+                s.chained == 0 or s.chained == #code.words,
+                "S0 select: a reload between a conditional compare and its branch"
+            )
+            s.chained = 0
+            local skip = condition ~ 1
+            if f.edgeTarget[first] == nextBlock and f.edgeTarget[last] ~= nextBlock then
+                first, last, skip = last, first, condition
+            end
+            -- An edge that moves nothing is a conditional branch.
+            if a.nmoves[last] == 0 and a.nmoves[first] ~= 0 and f.edgeTarget[last] ~= nextBlock then
+                first, last, skip = last, first, skip ~ 1
+            end
+            if a.nmoves[first] == 0 then
+                s.localWord[#s.localWord + 1] = #code.words + 1
+                s.localBlock[#s.localBlock + 1] = f.edgeTarget[first] | (((skip ~ 1) + 1) << 32)
+                state.emit(s, arm.b_cond(skip ~ 1, 0))
+                state.edge(s, last, nextBlock)
+            elseif (s.rank[f.edgeTarget[first]] or 0) > order then
+                -- An edge forward that moves something does so out
+                -- of line, so the way on takes no branch.
+                local later = #s.laterWord + 1
+                s.laterWord[later], s.laterEdge[later] = #code.words + 1, first
+                s.laterCondition[later] = skip ~ 1
+                state.emit(s, arm.b_cond(skip ~ 1, 0))
+                state.edge(s, last, nextBlock)
+            else
+                local branch = #code.words + 1
+                state.emit(s, arm.b_cond(skip, 0))
+                state.edge(s, first, 0)
+                code.words[branch] = arm.b_cond(skip, (#code.words + 1 - branch) * 4)
+                state.edge(s, last, nextBlock)
+            end
+            s.fusedCondition = -1
+            yield true
+        end
+        case RETURN -> do
+            assert(nargs <= 2, "S0 select: multiple return values")
+            local sources, destinations, kinds = s.transportSources, s.transportDestinations, s.transportKinds
+            for p = 1, nargs do
+                local value = args[firstArg + p - 1]
+                assert(nargs == 1 or not ir.isFloat(f.valueKinds[value]), "S0 select: paired return requires integers")
+                sources[p], destinations[p], kinds[p] = a.location[value], ir.isFloat(f.valueKinds[value]) and 65
+                    or p, f.valueKinds[value]
+            end
+            for p = 1, nargs do
+                state.hold(s, args[firstArg + p - 1], false)
+            end
+            state.transport(s, nargs)
+            state.restoreLink(s)
+            state.restorePreserved(s)
+            state.emit(s, arm.ret(30))
+            yield true
+        end
+        case TRAP -> state.emit(s, arm.brk(f.imm[at]))
+        else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
+    end
+end

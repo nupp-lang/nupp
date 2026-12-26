@@ -1,0 +1,133 @@
+module nupp.compiler.backend.arm64.memory
+
+-- Loads and stores, and the vector operations.
+
+const ir = require("nupp.compiler.backend.ir")
+const arm = require("nupp.compiler.backend.arm64.encode")
+const shape = require("nupp.compiler.backend.arm64.shape")
+const state = require("nupp.compiler.backend.arm64.state")
+
+const IMUL: 5 = ir.OP_IMUL as 5
+const LOAD: 23 = ir.OP_LOAD as 23
+const SLOAD: 24 = ir.OP_SLOAD as 24
+const STORE: 25 = ir.OP_STORE as 25
+const VLOAD: 55 = ir.OP_VLOAD as 55
+const VSPLAT: 56 = ir.OP_VSPLAT as 56
+const VBIN: 57 = ir.OP_VBIN as 57
+const VREDUCE: 58 = ir.OP_VREDUCE as 58
+
+-- Whether a word or wide load joined the previous load in this block.
+-- The pair reads adjacent offsets from the same base into distinct registers.
+local function paired(
+    words: {integer},
+    first: integer,
+    rt: integer,
+    rn: integer,
+    offset: integer,
+    bytes: integer
+): boolean
+    local last = #words
+    local word = last >= first and words[last] or 0
+    local wide = bytes == 16
+    if word & 0xffc00000 ~= (wide and 0x3dc00000 or 0xf9400000) then
+        return false
+    end
+    local before, base, at = word & 31, (word >> 5) & 31, ((word >> 10) & 0xfff) * bytes
+    if base ~= rn or before == rt or not wide and (before == rn or rt == 31 or before == 31) then
+        return false
+    end
+    local lower = math.min(at, offset)
+    if math.abs(at - offset) ~= bytes or lower < 0 or lower >= bytes * 64 then
+        return false
+    end
+    local lo, hi = at < offset and before or rt, at < offset and rt or before
+    words[last] = wide and arm.ldp_q(lo, hi, rn, lower) or arm.ldp(64, lo, hi, rn, lower, 0)
+
+    return true
+end
+
+--- Selects a scalar load or store.
+export function access(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local code = s.code
+    local at, op, kind, block, args, firstArg = i.at, i.op, i.kind, i.block, i.args, i.firstArg
+    local recipe, immediateArg, rd, x, y, z = i.recipe, i.immediateArg, i.rd, i.x, i.y, i.z
+    local _ = switch op do
+        case LOAD, SLOAD, STORE -> do
+            local store = op == STORE
+            local valueKind = store and f.valueKinds[args[firstArg]] or kind
+            local bytes = (f.aux[at] ~= 0 and f.aux[at] or shape.bits(valueKind)) // 8
+            local address, value = store and y or x, store and x or rd
+            if store and immediateArg == 1 then
+                value = 31
+            end
+            local offset = recipe and recipe[2] or f.imm[at]
+            if offset < 0 or offset % bytes ~= 0 or offset // bytes >= 4096 then
+                local temp = state.temporary(s, false)
+                state.constant(s, temp, offset, 64);
+                state.emit(s, arm.add_reg(64, temp, address, temp, 0));
+                address, offset = temp, 0
+            end
+            if recipe and recipe[1] == IMUL then
+                state.emit(s, arm.memory64(store, value, address, store and z or y))
+            elseif ir.isFloat(valueKind) then
+                local transfer = store and arm.str_fp or arm.ldr_fp
+                state.emit(s, transfer(shape.bits(valueKind), value, address, offset))
+            elseif store then
+                state.emit(s, arm.str(bytes, value, address, offset))
+            elseif op == SLOAD and bytes == 4 and shape.machine(valueKind) == 64 then
+                state.emit(s, arm.ldrsw(value, address, offset))
+            elseif op == LOAD
+                and bytes == 8
+                and paired(code.words, code.blockWord[block], value, address, offset, 8)
+            then
+                s.extended = true
+            else
+                state.emit(s, arm.ldr(bytes, value, address, offset))
+                if op == SLOAD then
+                    state.emit(s, arm.sbfm(shape.machine(valueKind), value, value, 0, bytes * 8 - 1))
+                else
+                    s.extended = bytes * 8 <= shape.bits(valueKind)
+                end
+            end
+            yield true
+        end
+        else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
+    end
+end
+
+--- Selects a vector operation.
+export function vector(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    local code = s.code
+    local at, op, block, nargs, rd, x = i.at, i.op, i.block, i.nargs, i.rd, i.x
+    local y = i.y
+    local _ = switch op do
+        case VLOAD -> do
+            local offset = f.imm[at]
+            if nargs == 2 then
+                state.emit(s, arm.ldr_q_reg(rd, x, y))
+            elseif offset < 0 or offset % 16 ~= 0 or offset // 16 >= 4096 then
+                local temp = state.temporary(s, false)
+                state.constant(s, temp, offset, 64);
+                state.emit(s, arm.ldr_q_reg(rd, x, temp))
+            elseif not paired(code.words, code.blockWord[block], rd, x, offset, 16) then
+                state.emit(s, arm.ldr_q(rd, x, offset))
+            end
+            yield true
+        end
+        case VSPLAT -> do
+            assert(f.imm[at] == 0, "S0 select: vsplat of a nonzero literal unsupported")
+            state.emit(s, arm.movi_zero(rd))
+            yield true
+        end
+        case VBIN -> state.emit(s, arm.add_2d(rd, x, y))
+        case VREDUCE -> do
+            local sum = state.temporary(s, true)
+            state.emit(s, arm.addp_d(sum, x));
+            state.emit(s, arm.fmov_to_int(64, rd, sum))
+            yield true
+        end
+        else -> error("S0 select: unsupported operation " .. tostring(ir.opNames[op]))
+    end
+end

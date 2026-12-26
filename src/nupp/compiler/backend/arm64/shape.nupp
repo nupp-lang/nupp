@@ -1,0 +1,60 @@
+module nupp.compiler.backend.arm64.shape
+
+-- What a value of each kind takes in a register and which literals an
+-- instruction encodes.
+
+const ir = require("nupp.compiler.backend.ir")
+
+export function bits(kind: integer): integer
+    if kind == ir.V128 then
+        return 128
+    end
+
+    return kind == ir.I8 and 8 or kind == ir.I16 and 16 or (kind == ir.I32 or kind == ir.F32) and 32 or 64
+end
+
+export function machine(kind: integer): integer
+    return bits(kind) <= 32 and 32 or 64
+end
+
+export function align(value: integer, boundary: integer): integer
+    assert(boundary > 0 and (boundary & (boundary - 1)) == 0, "S0 select: invalid alignment")
+    return (value + boundary - 1) & -boundary
+end
+
+-- Return raw logical-immediate fields; the encoder validates their shape.
+export function logical(value: integer, width: integer): (integer, integer, integer)
+    local mask = width == 64 and -1 or 0xffffffff
+    value = value & mask
+    if value == 0 or value == mask then
+        return -1, 0, 0
+    end
+    for length = 1, width == 64 and 6 or 5 do
+        local size = 1 << length
+        local elementMask = size == 64 and -1 or (1 << size) - 1
+        local element = value & elementMask
+        local repeated = element
+        local shift = size
+        while shift < width do
+            repeated = repeated | (element << shift)
+            shift = shift + size
+        end
+        if repeated == value then
+            for rotation = 0, size - 1 do
+                local rotated = rotation == 0 and element
+                    or ((element >> rotation) | (element << (size - rotation))) & elementMask
+                if rotated ~= 0 and rotated ~= elementMask and (rotated & (rotated + 1)) == 0 then
+                    local ones = 0
+                    while rotated ~= 0 do
+                        rotated, ones = rotated >> 1, ones + 1
+                    end
+                    local n = size == 64 and 1 or 0
+                    local imms = ((~(size - 1) << 1) | (ones - 1)) & 63
+                    return n, (size - rotation) % size, imms
+                end
+            end
+        end
+    end
+
+    return -1, 0, 0
+end

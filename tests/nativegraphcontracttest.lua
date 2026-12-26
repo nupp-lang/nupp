@@ -1334,9 +1334,9 @@ end
 -- place, lowered by the owned backend as a derived handler and run by its
 -- reference interpreter: the word the entered code is given.
 local function chosenWord(sign, high, mask, argument)
-    local sink = require("nupp.compiler.s0.nativegraph")
-    local oracle = require("nupp.compiler.s0.oracle")
-    local ir = require("nupp.compiler.s0.ir")
+    local sink = require("nupp.compiler.backend.nativegraph")
+    local oracle = require("nupp.compiler.backend.oracle")
+    local ir = require("nupp.compiler.backend.ir")
     local g, b = fresh()
     local x = G.emitNative(g, b, "NativeWordCast", {1}, "uint64")
     if mask then

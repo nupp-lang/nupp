@@ -376,7 +376,7 @@ function M.theKernelKeyLeavesOutOnlyTheGuestProgramsLowering(): nil
             "src/nupp/compiler/pe/evaluate.nupp",
             "src/nupp/compiler/vm/coregraphexecutable.nupp",
             "src/nupp/compiler/check/init.nupp",
-            "src/nupp/compiler/s0/select.nupp",
+            "src/nupp/compiler/backend/arm64/select.nupp",
             "src/nupp/runtime/vm/atomic.nupp",
             "src/nupp/runtime/vm/frames.nupp",
             "src/nupp/runtime/vm/intrinsics.nupp",

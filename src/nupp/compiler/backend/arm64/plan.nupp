@@ -1,0 +1,476 @@
+module nupp.compiler.backend.arm64.plan
+
+-- What selection decides before it emits anything: the operations it drops, the
+-- literals it folds and the instruction pairs it fuses.
+
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+const shape = require("nupp.compiler.backend.arm64.shape")
+
+const ICONST: 1 = ir.OP_ICONST as 1
+const IADD: 3 = ir.OP_IADD as 3
+const ISUB: 4 = ir.OP_ISUB as 4
+const IMUL: 5 = ir.OP_IMUL as 5
+const UMULHI: 10 = ir.OP_UMULHI as 10
+const BAND: 12 = ir.OP_BAND as 12
+const BOR: 13 = ir.OP_BOR as 13
+const BXOR: 14 = ir.OP_BXOR as 14
+const ISHL: 16 = ir.OP_ISHL as 16
+const USHR: 17 = ir.OP_USHR as 17
+const SSHR: 18 = ir.OP_SSHR as 18
+const ICMP: 20 = ir.OP_ICMP as 20
+const FCMP: 21 = ir.OP_FCMP as 21
+const SELECT: 22 = ir.OP_SELECT as 22
+const LOAD: 23 = ir.OP_LOAD as 23
+const SLOAD: 24 = ir.OP_SLOAD as 24
+const STORE: 25 = ir.OP_STORE as 25
+const IREDUCE: 26 = ir.OP_IREDUCE as 26
+const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
+
+--- What selection drops, folds and fuses, by instruction.
+export type Plan = {
+    --- How many times each value is read.
+    uses: {integer},
+
+    --- The literal an instruction encodes, and which operand it is.
+    immediates: {[integer]: integer},
+    immediateArgs: {[integer]: integer},
+
+    --- The instructions that select as nothing.
+    omitted: {[integer]: boolean},
+
+    --- An instruction fused with its producer: the producer's opcode, two
+    --- encoding fields, then the operands of both.
+    recipes: {[integer]: {integer}}
+}
+
+local EQUAL, NOT_EQUAL = ir.condition("eq"), ir.condition("ne")
+
+export function stackBorrowed(f: ir.Function): {boolean}
+    local borrowed: {boolean} = {}
+    if #f.stackBytes == 0 then
+        return borrowed
+    end
+    for v = 1, #f.valueKinds do
+        borrowed[v] = false
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for at, opid in ipairs(f.op) do
+            local value, op = f.result[at], opid
+            if value ~= 0 and not borrowed[value] then
+                local derives = op == STACK_ADDR
+                if op ~= LOAD and op ~= SLOAD and op ~= ICMP and op ~= FCMP then
+                    for p = f.firstArg[at], f.firstArg[at] + f.nargs[at] - 1 do
+                        if (op ~= SELECT or p ~= f.firstArg[at]) and borrowed[f.args[p]] then
+                            derives = true
+                        end
+                    end
+                end
+                if derives then
+                    borrowed[value], changed = true, true
+                end
+            end
+            local second = f.result2[at]
+            if second ~= 0 and borrowed[value] and not borrowed[second] then
+                borrowed[second], changed = true, true
+            end
+        end
+        for edge, block in ipairs(f.edgeTarget) do
+            for p = 0, f.edgeNargs[edge] - 1 do
+                local value, parameter = f.edgeArgs[f.edgeFirstArg[edge] + p], f.params[f.firstParam[block] + p]
+                if borrowed[value] and not borrowed[parameter] then
+                    borrowed[parameter], changed = true, true
+                end
+            end
+        end
+    end
+
+    return borrowed
+end
+
+-- Whether the instructions between `producer` and `consumer` leave the
+-- producer's operands where they are: each selects as nothing, or computes a
+-- value without an effect into a register none of the operands is in.
+export function transparent(
+    f: ir.Function,
+    location: {integer},
+    dead: {[integer]: boolean},
+    omitted: {[integer]: boolean},
+    producer: integer,
+    consumer: integer
+): boolean
+    for at = producer + 1, consumer - 1 do
+        local op, result = f.op[at], f.result[at]
+        local quiet = dead[at] or omitted[at] and op == ICONST
+        if not quiet then
+            local pure = op <= IMUL or op >= UMULHI and op <= SELECT or op >= IREDUCE and op <= STACK_ADDR
+            if not (pure or op == LOAD or op == SLOAD)
+                or result == 0
+                or f.result2[at] ~= 0
+                or location[result] <= 0
+            then
+                return false
+            end
+            -- A literal folded into the producer is in no register.
+            for p = f.firstArg[producer], f.firstArg[producer] + f.nargs[producer] - 1 do
+                local operand = f.args[p]
+                local definition = f.definitions[operand]
+                local folded = definition > 0 and omitted[definition] == true and f.op[definition] == ICONST
+                if not folded and location[operand] == location[result] then
+                    return false
+                end
+            end
+        end
+    end
+
+    return true
+end
+
+-- Whether instruction `at` selects without setting the flags: nothing, or
+-- integer arithmetic and logic on registers and literals.
+export function keepsFlags(
+    f: ir.Function,
+    omitted: {[integer]: boolean},
+    recipes: {[integer]: {integer}},
+    at: integer
+): boolean
+    local op = f.op[at]
+    if omitted[at] then
+        return true
+    end
+    local kind = f.kind[at]
+
+    return (kind == ir.I64 or kind == ir.I32)
+        and f.result2[at] == 0
+        and (op == ICONST or op == IADD or op == ISUB or op == BAND or op == BOR or op == BXOR)
+        and (recipes[at] == nil or op == BAND)
+end
+
+-- What selection decides before it emits anything: each value's uses, the
+-- operations it drops, the literals it folds into an instruction and the
+-- instruction pairs it fuses (recipes).
+export function prepare(f: ir.Function, a: allocate.Allocation, reached: {[integer]: boolean}): Plan
+    local used, location = a.used, a.location
+    local colArgs = f.args
+    local colAux = f.aux
+    local colDefinitions = f.definitions
+    local colFirstArg = f.firstArg
+    local colImm = f.imm
+    local colKind = f.kind
+    local colOp = f.op
+    local colValueKinds = f.valueKinds
+    -- Edge arguments count as uses too: a branch may both test a boolean and
+    -- carry it into a successor. Only its sole adjacent test can use flags.
+    local uses: {integer} = {}
+    for value = 1, #colValueKinds do
+        uses[value] = 0
+    end
+    -- Only what a branch reaches uses anything (flow.emittedBlocks).
+    local reaching: {boolean} = {}
+    for block, start in ipairs(f.blockStart) do
+        for at = start, f.blockEnd[block] do
+            reaching[at] = reached[block] == true
+        end
+    end
+    for at = 1, #colOp do
+        for p = colFirstArg[at], reaching[at] and colFirstArg[at] + f.nargs[at] - 1 or colFirstArg[at] - 1 do
+            uses[colArgs[p]] = uses[colArgs[p]] + 1
+        end
+    end
+    -- An edge no instruction names (a threaded jump's, allocate.simplify) is
+    -- never taken.
+    for at = 1, #colOp do
+        for e = f.firstEdge[at], reaching[at] and f.firstEdge[at] + f.nedges[at] - 1 or f.firstEdge[at] - 1 do
+            local parameters = f.firstParam[f.edgeTarget[e]]
+            for p = 0, f.edgeNargs[e] - 1 do
+                -- A literal an edge makes where it goes is not read (passesLiteral).
+                local value = f.edgeArgs[f.edgeFirstArg[e] + p]
+                if used[f.params[parameters + p]] ~= false
+                    and not allocate.passesLiteral(f, a, f.params[parameters + p], value)
+                then
+                    uses[value] = uses[value] + 1
+                end
+            end
+        end
+    end
+    -- Operations without effects whose results nothing reads, which
+    -- simplification leaves behind (allocate.simplify), are not selected.
+    -- Uses of their operands do not count; one no branch reaches was never
+    -- counted, so dropping it takes nothing off.
+    local dead: {[integer]: boolean} = {}
+    local changed = true
+    while changed do
+        changed = false
+        for at = #colOp, 1, -1 do
+            local op, result = colOp[at], f.result[at]
+            local pure = op <= IMUL or op >= UMULHI and op <= SELECT or op >= IREDUCE and op <= STACK_ADDR
+            if pure and not dead[at] and result ~= 0 and f.result2[at] == 0 and uses[result] == 0 then
+                dead[at], changed = true, true
+                for p = colFirstArg[at], reaching[at] and colFirstArg[at] + f.nargs[at] - 1 or colFirstArg[at] - 1 do
+                    uses[colArgs[p]] = uses[colArgs[p]] - 1
+                end
+            end
+        end
+    end
+    -- Decide folds before emission so a sole-use literal has no machine result.
+    local immediates: {[integer]: integer} = {}
+    local immediateArgs: {[integer]: integer} = {}
+    local omitted: {[integer]: boolean} = {}
+    -- How many of each literal's uses take it as an immediate: one that
+    -- every use does is not made at all.
+    local folded: {[integer]: integer} = {}
+    for at, opid in ipairs(colOp) do
+        local op = (dead[at] or f.nargs[at] ~= 2) and 0 or opid
+        local shift = op == ISHL or op == USHR or op == SSHR
+        local arithmetic = op == IADD or op == ISUB
+        local bitwise = op == BAND or op == BOR or op == BXOR
+        if bitwise or op == IMUL then
+            -- A mask the logical immediates encode, or a multiplier that is
+            -- a power of two, which becomes a shift; either operand may be it.
+            local width = shape.machine(colKind[at])
+            for position = 2, 1, -1 do
+                local value = colArgs[colFirstArg[at] + position - 1]
+                local definition = colDefinitions[value]
+                if immediates[at] == nil
+                    and definition > 0
+                    and colOp[definition] == ICONST
+                    and shape.bits(colValueKinds[value]) >= 32
+                then
+                    local literal = colImm[definition] & (width == 64 and -1 or 0xffffffff)
+                    -- A mask may be negative (its high bits set), so
+                    -- whether there is one is kept apart from its value.
+                    local amount: integer = 0
+                    local encodes = false
+                    if bitwise and shape.logical(literal, width) >= 0 then
+                        amount, encodes = literal, true
+                    elseif op == IMUL and literal > 1 and (literal & (literal - 1)) == 0 then
+                        encodes = true
+                        while (1 << amount) ~= literal do
+                            amount = amount + 1
+                        end
+                    end
+                    if encodes then
+                        immediates[at], immediateArgs[at] = amount, position
+                        folded[definition] = (folded[definition] or 0) + 1
+                    end
+                end
+            end
+        end
+        if shift or arithmetic or op == ICMP then
+            local position: integer = 2
+            local value = colArgs[colFirstArg[at] + 1]
+            local definition = colDefinitions[value]
+            if op == IADD and (definition <= 0 or colOp[definition] ~= ICONST) then
+                position, value = 1, colArgs[colFirstArg[at]]
+                definition = colDefinitions[value]
+            end
+            local width = shape.bits(colValueKinds[value])
+            if definition > 0 and colOp[definition] == ICONST and width >= 32 then
+                local literal = colImm[definition]
+                if width == 32 then
+                    literal = literal & 0xffffffff
+                    if arithmetic and literal >= 0x80000000 then
+                        literal = literal - 0x100000000
+                    end
+                end
+                if shift then
+                    literal = literal & (width - 1)
+                end
+                if shift
+                    or (
+                        literal >= (arithmetic and -16773120 or 0)
+                        and literal <= 16773120
+                        and (math.abs(literal) < 4096 or literal % 4096 == 0)
+                    )
+                then
+                    immediates[at], immediateArgs[at] = literal, position
+                    folded[definition] = (folded[definition] or 0) + 1
+                end
+            end
+        end
+    end
+    -- A store of an integer zero stores the zero register.
+    for at, opid in ipairs(colOp) do
+        if opid == STORE and not dead[at] and f.nargs[at] == 2 then
+            local value = colArgs[colFirstArg[at]]
+            local definition = colDefinitions[value]
+            if definition > 0
+                and colOp[definition] == ICONST
+                and colImm[definition] == 0
+                and not ir.isFloat(colValueKinds[value])
+            then
+                immediates[at], immediateArgs[at] = 0, 1
+                folded[definition] = (folded[definition] or 0) + 1
+            end
+        end
+    end
+    for definition, count in pairs(folded) do
+        if count == uses[f.result[definition]] then
+            omitted[definition] = true
+        end
+    end
+    -- Recipes contain producer opcode, encoding fields, then expanded operands.
+    -- Only adjacency (or an omitted literal gap) preserves allocated lifetimes.
+    local recipes: {[integer]: {integer}} = {}
+    for block, start in ipairs(f.blockStart) do
+        for at = start + 1, f.blockEnd[block] do
+            local op, first = colOp[at], colFirstArg[at]
+            if dead[at] then
+                op = 0
+            end
+            local memory = op == LOAD or op == SLOAD or op == STORE
+            local arithmetic = op == IADD or op == ISUB
+            local previous = at - 1
+            if op == BAND and colOp[previous] == ICONST then
+                previous = previous - 1
+            end
+            -- What selects as nothing keeps the producer's operands in place.
+            while previous > start and (dead[previous] or omitted[previous] and colOp[previous] == ICONST) do
+                previous = previous - 1
+            end
+            -- So does a producer further back, when nothing between writes
+            -- where its operands are or has an effect (transparent). Only a
+            -- producer the consumer can fuse is sought: an add for an
+            -- address, a multiply or shift for an add, a shift for a mask.
+            -- A load or store fuses only its address: a store's value,
+            -- though made nearer, is no address.
+            local fusable = memory and IADD or arithmetic and IMUL or op == BAND and USHR or 0
+            local fusableShift = arithmetic and ISHL or fusable
+            local adjacent = previous >= start
+                and (colOp[previous] == fusable or colOp[previous] == fusableShift)
+                and (
+                    f.result[previous] == colArgs[first]
+                    or f.nargs[at] >= 2 and f.result[previous] == colArgs[first + 1]
+                )
+            if fusable ~= 0 and f.nargs[at] >= 1 and not adjacent then
+                local address = op == STORE and 2 or 1
+                for position = memory and address or 1, memory and address or math.min(f.nargs[at], 2) do
+                    local definition = colDefinitions[colArgs[first + position - 1]]
+                    if definition >= start
+                        and definition < previous
+                        and (colOp[definition] == fusable or colOp[definition] == fusableShift)
+                        and transparent(f, location, dead, omitted, definition, at)
+                    then
+                        previous = definition
+                    end
+                end
+            end
+            -- A mask tested against zero is a test under the mask.
+            if op == ICMP
+                and previous >= start
+                and colOp[previous] == BAND
+                and not recipes[previous]
+                and immediates[at] == 0
+                and immediates[previous] ~= nil
+                and (colAux[at] == EQUAL or colAux[at] == NOT_EQUAL)
+                and f.result[previous] == colArgs[first]
+                and uses[f.result[previous]] == 1
+                and shape.bits(colKind[previous]) >= 32
+            then
+                local base = colArgs[colFirstArg[previous] + (immediateArgs[previous] == 1 and 1 or 0)]
+                recipes[at], omitted[previous] = {BAND, immediates[previous] as integer, 0, base}, true
+            end
+            if previous >= start and (memory or (arithmetic or op == BAND) and not recipes[previous]) then
+                local value, producer = f.result[previous], colOp[previous]
+                local position = (op == STORE or op == ISUB) and 2 or 1
+                if op == IADD and colArgs[first] ~= value then
+                    position = 2
+                end
+                local width = shape.bits(colKind[previous])
+                if value ~= 0 and uses[value] == 1 and colArgs[first + position - 1] == value and width >= 32 then
+                    local left, right = colArgs[colFirstArg[previous]], colArgs[colFirstArg[previous] + 1]
+                    local amount = immediates[previous]
+                    local recipe: {integer}? = nil
+                    if memory and producer == IADD and width == 64 then
+                        local kind = op == STORE and colValueKinds[colArgs[first]] or colKind[at]
+                        local bytes = (colAux[at] ~= 0 and colAux[at] or shape.bits(kind)) // 8
+                        local mul = recipes[previous]
+                        local indexed = kind == ir.I64 and bytes == 8 and op ~= SLOAD and colImm[at] == 0
+                        local shift: {integer} = mul and mul[1] == ISHL and mul[2] == 3 and indexed and mul or {}
+                        local shifted = #shift > 0 and colDefinitions[shift[5]] or 0
+                        if shifted > 0
+                            and colOp[shifted] == ICONST
+                            and colImm[shifted] >= 0
+                            and colImm[shifted] < 4096
+                        then
+                            -- A small literal index is an offset (as below).
+                            local offset = colImm[shifted] * 8
+                            recipe = op == STORE and {IADD, offset, 0, colArgs[first], shift[4]}
+                                or {IADD, offset, 0, shift[4]}
+                            omitted[shifted] = uses[shift[5]] == 1 or omitted[shifted] == true
+                        elseif mul and mul[1] == ISHL and mul[2] == 3 and indexed then
+                            recipe = op == STORE and {IMUL, 0, 0, colArgs[first], mul[4], mul[5]}
+                                or {IMUL, 0, 0, mul[4], mul[5]}
+                        elseif mul and mul[1] == IMUL and indexed then
+                            local index, scale = mul[4], mul[5]
+                            local definition = colDefinitions[scale]
+                            if definition > 0 and colOp[definition] == ICONST and colImm[definition] == 8 then
+                                -- A small literal index is an offset.
+                                local literal = colDefinitions[index]
+                                local known = literal > 0
+                                    and colOp[literal] == ICONST
+                                    and colImm[literal] >= 0
+                                    and colImm[literal] < 4096
+                                if known then
+                                    local offset = colImm[literal] * 8
+                                    recipe = op == STORE and {IADD, offset, 0, colArgs[first], mul[6]}
+                                        or {IADD, offset, 0, mul[6]}
+                                    omitted[literal] = uses[index] == 1 or omitted[literal] == true
+                                else
+                                    recipe = op == STORE and {IMUL, 0, 0, colArgs[first], mul[6], index}
+                                        or {IMUL, 0, 0, mul[6], index}
+                                end
+                                omitted[definition] = uses[scale] == 1 or omitted[definition] == true
+                            end
+                        elseif amount ~= nil then
+                            local offset = amount + colImm[at]
+                            local base = immediateArgs[previous] == 1 and right or left
+                            if offset >= 0 and offset % bytes == 0 and offset // bytes < 4096 then
+                                recipe = op == STORE and {producer, offset, 0, colArgs[first], base}
+                                    or {producer, offset, 0, base}
+                            end
+                        end
+                    elseif arithmetic and width == shape.bits(colKind[at]) and immediates[at] == nil then
+                        local other = colArgs[first + 2 - position]
+                        if producer == IMUL and amount == nil then
+                            recipe = {producer, 0, 0, left, right, other}
+                        elseif producer == IMUL then
+                            local base: integer = immediateArgs[previous] == 1 and right or left
+                            recipe = {ISHL, amount as integer, 0, other, base}
+                        elseif producer == ISHL and amount ~= nil then
+                            recipe = {producer, amount, 0, other, left}
+                        end
+                    elseif op == BAND and producer == USHR and amount ~= nil and width == shape.bits(colKind[at]) then
+                        local maskValue = colArgs[first + 1]
+                        local definition = colDefinitions[maskValue]
+                        if definition > 0
+                            and colOp[definition] == ICONST
+                            and (previous == at - 1 or definition == at - 1 and uses[maskValue] == 1)
+                        then
+                            local mask = colImm[definition] & (width == 64 and -1 or 0xffffffff)
+                            local n, _, last = shape.logical(mask, width)
+                            if mask > 0 and (mask & (mask + 1)) == 0 and n >= 0 and last + amount < width then
+                                recipe = {producer, amount, last + amount, left}
+                                if uses[maskValue] == 1 then
+                                    omitted[definition] = true
+                                end
+                            end
+                        end
+                    end
+                    if recipe then
+                        recipes[at], omitted[previous] = recipe, true
+                    end
+                end
+            end
+        end
+    end
+
+    -- A dropped operation is selected as an omitted literal is: as nothing.
+    for at in pairs(dead) do
+        omitted[at] = true
+    end
+
+    return {uses = uses, immediates = immediates, immediateArgs = immediateArgs, omitted = omitted, recipes = recipes}
+end

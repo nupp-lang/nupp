@@ -1,4 +1,4 @@
--- Code cases for the owned backend (nupp.compiler.s0): small IR functions,
+-- Code cases for the owned backend (nupp.compiler.backend): small IR functions,
 -- each selected by the backend as this checkout has it, checked for the
 -- instructions it is meant to select, and run natively through the core
 -- bridge on inputs whose results are known. Seconds per case, no runtime
@@ -6,7 +6,7 @@
 --
 --   cd tests/core/s0 && NUPP_COMPILER_ROOT=$PWD/../../.. ../../../bin/nupp run run.lua [CASE...]
 --
--- `nupp run` resolves nupp.compiler.s0 to the compiler running it, so the
+-- `nupp run` resolves nupp.compiler.backend to the compiler running it, so the
 -- backend's sources are staged under build/s0cases as `s0lab` first.
 -- NUPP_S0_DISASSEMBLE=1 prints each case's code (clang and llvm-objdump).
 -- NUPP_S0_MEASURE=1 also times the cases that ask to be (`measure`), and
@@ -45,16 +45,21 @@ local function shell(command)
 end
 
 -- Stage the backend under s0lab.*, with the internal module it reads.
-assert(os.execute("mkdir -p " .. quote(STAGE .. "/s0lab") .. " " .. quote(OUT)))
-local _, listing = shell("ls " .. quote(ROOT .. "/src/nupp/compiler/s0"))
+local BACKEND = ROOT .. "/src/nupp/compiler/backend"
+assert(
+    os.execute(
+        "mkdir -p " .. quote(STAGE .. "/s0lab/arm64") .. " " .. quote(STAGE .. "/s0lab/x64") .. " " .. quote(OUT)
+    )
+)
+local _, listing = shell("cd " .. quote(BACKEND) .. " && ls *.nupp arm64/*.nupp x64/*.nupp")
 local sources = {}
-for name in listing:gmatch("[%w_]+%.nupp") do
-    sources[#sources + 1] = {ROOT .. "/src/nupp/compiler/s0/" .. name, STAGE .. "/s0lab/" .. name}
+for name in listing:gmatch("[%w_/]+%.nupp") do
+    sources[#sources + 1] = {BACKEND .. "/" .. name, STAGE .. "/s0lab/" .. name}
 end
 sources[#sources + 1] = {ROOT .. "/src/nupp/compiler/floatparts.nupp", STAGE .. "/s0lab/floatparts.nupp"}
 for _, pair in ipairs(sources) do
     local text = assert(read(pair[1]), pair[1])
-    text = text:gsub("nupp%.compiler%.s0%.", "s0lab."):gsub("nupp%.compiler%.floatparts", "s0lab.floatparts")
+    text = text:gsub("nupp%.compiler%.backend%.", "s0lab."):gsub("nupp%.compiler%.floatparts", "s0lab.floatparts")
     if read(pair[2]) ~= text then
         write(pair[2], text)
     end
@@ -63,10 +68,10 @@ end
 local reader = require("s0lab.reader")
 local allocate = require("s0lab.allocate")
 local check = require("s0lab.allocationcheck")
-local selector = require("s0lab.select")
+local selector = require("s0lab.arm64.select")
 local inliner = require("s0lab.inline")
 local json = require("serde.json")
-local arm = require("s0lab.arm64")
+local arm = require("s0lab.arm64.encode")
 local ir = require("s0lab.ir")
 local transport = require("nupp.core.transportbundle")
 local cases = dofile(ROOT .. "/tests/core/s0/cases.lua")
