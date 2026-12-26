@@ -3,7 +3,6 @@ module nupp.compiler.backend.arm64.backend
 
 const {type Backend, type Call, type Code, type Convention, type Options} = require("nupp.compiler.backend.backend")
 const allocate = require("nupp.compiler.backend.allocate")
-const family = require("nupp.compiler.backend.family")
 const ir = require("nupp.compiler.backend.ir")
 const placing = require("nupp.compiler.backend.arm64.place")
 const select = require("nupp.compiler.backend.arm64.select")

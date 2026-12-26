@@ -27,7 +27,6 @@ local floatConditions: {
     [integer]: integer
 } = {[1] = 0, [2] = 1, [11] = 7, [12] = 6, [13] = 4, [14] = 9, [15] = 12, [16] = 10, [19] = 6}
 local SIGNED_LT, SIGNED_GE = ir.condition("slt"), ir.condition("sge")
-local EQUAL, NOT_EQUAL = ir.condition("eq"), ir.condition("ne")
 local UNORDERED_EQ, ORDERED_NE, LESS_GREATER = ir.condition("ueq"), ir.condition("one"), ir.condition("ltgt")
 
 -- A comparison against zero can use the flags of the preceding subtract
