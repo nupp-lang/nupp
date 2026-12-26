@@ -104,19 +104,31 @@ local function slurp(path)
     return text
 end
 
+--- The longest a check may take to load before its clock starts, in seconds.
+runner.PREPARE = 300
+
 -- Milliseconds on the clock the command's budget reads.
 local clock = os.monotonic or function()
     return os.time() * 1000
 end
 
---- Runs `check`'s command and returns its verdict. The journal is kept under
---- `build/compiler-checks/` for the run's summary.
+--- Runs `check`'s command and returns its verdict. The command runs once before
+--- its clock starts, only to load (`budget.open` ends it there): a runner without
+--- a build cache compiles what the check requires, which took a hosted one most of
+--- the check's time. A failure to load is the timed run's to report. The journal is
+--- kept under `build/compiler-checks/` for the run's summary.
 function runner.run(check)
     local journal = "build/compiler-checks/" .. check.name .. ".journal"
     local words = {}
     for index, word in ipairs(check.command) do
         words[index] = quote(word)
     end
+    os.execute(
+        (
+            "limit=; if command -v timeout >/dev/null 2>&1; then limit='timeout --signal=KILL %d'; fi\n"
+            .. "NUPP_CHECK_PREPARE=1 $limit %s >/dev/null 2>&1"
+        ):format(runner.PREPARE, table.concat(words, " "))
+    )
     local started = clock()
     -- Without `timeout`, as on a Mac by default, the elapsed time still fails a
     -- check that overran; only the kill is lost.

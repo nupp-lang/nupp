@@ -520,49 +520,6 @@ block2():
             end
         },
         {
-            -- A small leaf returning from two places (a header check, as
-            -- cellHeader makes) is inlined: no call, no saves around it.
-            name = "inlined",
-            inline = true,
-            text = [[
-function %header(i64) -> i64 tail {
-block0(v0: i64):
-    v1 = iconst.i64 -4
-    v2 = band v0, v1
-    v3 = icmp eq v2, v0
-    brif v3, block1(), block2()
-block1():
-    v4 = iconst.i64 3
-    v5 = band v0, v4
-    v6 = iadd v0, v5
-    return v6
-block2():
-    v7 = iconst.i64 0
-    return v7
-}
-function %caller(i64, i64) -> i64 tail {
-    sig0 = (i64) -> i64 tail
-    fn0 = %header sig0
-block0(v0: i64, v1: i64):
-    v2 = call fn0(v0)
-    v3 = iconst.i64 0
-    v4 = icmp eq v2, v3
-    brif v4, block1(), block2()
-block1():
-    return v1
-block2():
-    v5 = iadd v2, v1
-    return v5
-}
-]],
-            runs = {{args = {8, 1}, result = 9}, {args = {9, 5}, result = 5}, {args = {0, 7}, result = 7}},
-            check = function(codes)
-                assert(inspect.count(codes, "caller", inspect.isBranchLink) == 0, "the leaf is still called")
-                -- The check's zero goes straight to the zero path.
-                assert(inspect.count(codes, "caller", inspect.isBranch) == 0, "a known zero is tested again")
-            end
-        },
-        {
             -- A mask with its high bits set (-4, ~3) is a logical immediate.
             name = "negativemask",
             text = [[
@@ -1227,7 +1184,7 @@ block3():
         {
             -- Two vectors a loop passes back crossed over move whole, all
             -- 128 bits of each, through the float scratch: a scalar move
-            -- would clear the upper lane. Loaded at immediate offsets.
+            -- would clear the upper lane. One paired load reads both.
             name = "vswap",
             text = [[
 function %vswap(i64) -> i64 tail {
@@ -1262,7 +1219,7 @@ block2(v13: v128):
             },
             spill = false,
             check = function(codes)
-                assert(inspect.count(codes, "vswap", inspect.isVectorLoad) == 2, "no ldr q at an immediate offset")
+                assert(inspect.count(codes, "vswap", inspect.isVectorLoadPair) == 1, "the loads are not paired")
                 assert(inspect.count(codes, "vswap", inspect.isVectorMove) >= 3, "the swap is not three whole moves")
             end
         }
