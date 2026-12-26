@@ -3529,7 +3529,7 @@ function M.aConstParameterIsAValueOfItsDomain(): nil
     oneDiagnostic(
         "local function wrong<const N: integer>(value: N): string return value end\nreturn wrong",
         "NUPP2002",
-        "blocked type term N is not identical to string"
+        "return 1: blocked type term N is not identical to string"
     )
 end
 
