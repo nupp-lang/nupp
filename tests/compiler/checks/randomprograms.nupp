@@ -1,0 +1,331 @@
+-- A compiler check: random programs on the typed interpreter.
+--
+-- `random/programs.nupp` draws each program and works out the lines it logs on
+-- its own, so nothing here compares one build of Nupp with another. Each is
+-- compiled with the typed lowering and run in this process, and must log those
+-- lines. A fault raised inside the compiler fails, and so does a refusal, unless
+-- REFUSED names a construct the program holds and what the refusal says.
+--
+-- A run takes the committed corpus (`random/corpus/`) first, then seeds 1 to
+-- 60, which every run shares, then seeds from the head commit until its time is
+-- up, so each commit also runs programs no commit before it did. It prints the
+-- first of those. The budget (`budget.nupp`) stops it within its 60 s, and
+-- `randomprograms.json` holds it to its floor. Seeds compile a batch at a time,
+-- because a record costs a compile half a second however many use it; a batch
+-- that answers wrongly runs again a seed at a time.
+--
+-- Set NUPP_RANDOM_SEED to start at a seed alone, and NUPP_RANDOM_PROGRAMS to
+-- explore for longer. A failure is shrunk and printed as a corpus file.
+local loader: any = require
+local budget = require("tests.compiler.checks.budget")
+local programs = require("tests.compiler.checks.random.programs")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local coretarget: any = loader("nupp.compiler.vm.coretarget")
+
+const FIXED = 60
+const FROM_COMMIT = 300
+const BATCH = 10
+const FAILURES = 5
+
+-- NUPP_RANDOM_CORE=today asks today's interpreter instead, which says whether
+-- a failure is the typed one's alone.
+local TYPED = os.getenv("NUPP_RANDOM_CORE") ~= "today"
+const CORPUS = "tests/compiler/checks/random/corpus"
+
+-- Constructs the typed interpreter refuses yet: the name
+-- `programs.constructs` gives one, and what its refusal says.
+const REFUSED: {[string]: string} = {}
+
+-- A runtime an older compiler built sends typed opcodes to its invalid
+-- handler, and the lowering leaves them out: the check would run today's
+-- instructions and say nothing.
+local function requireTypedRuntime(): nil
+    local snapshot = coretarget.capture()
+    for name, id in pairs(bytecode.typedIds()) do
+        assert(
+            coretarget.supports(snapshot, (name:gsub("%.", "_")), id),
+            "this runtime does not dispatch " .. tostring(name) .. ", so it is not the typed interpreter"
+        )
+    end
+end
+
+-- Runs `source` on the typed interpreter. Answers what it returned, or nil,
+-- how it failed and what it said.
+local function answer(source: string, display: string): (string?, string?, string?)
+    executable.useTyped(TYPED)
+    local compiled, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
+    executable.useTyped(false)
+    if not compiled then
+        return nil, "the compiler faulted", tostring(bytes)
+    elseif bytes == nil then
+        return nil, "the compiler refused it", tostring(problem)
+    end
+    local ran, value, failure = pcall(load as any, bytes, "@" .. display, "b")
+    if not ran or failure ~= nil then
+        return nil, "it raised", tostring(ran and failure or value)
+    end
+
+    return tostring(value)
+end
+
+-- What is wrong with `source` against the lines it should log: how it failed
+-- and the detail, or nil twice.
+local function wrong(source: string, expected: string, display: string): (string?, string?)
+    local logged, how, detail = answer(source, display)
+    if how ~= nil then
+        return how, detail
+    elseif logged ~= expected then
+        return "it logged the wrong lines", "expected:\n" .. expected .. "\nlogged:\n" .. (logged ?? "")
+    end
+
+    return nil, nil
+end
+
+local function refusedConstruct(program: programs.Program, how: string, detail: string): string?
+    if how ~= "the compiler refused it" then
+        return nil
+    end
+    for name in pairs(programs.constructs(program)) do
+        local says = REFUSED[name]
+        if says ~= nil and detail:find(says, 1, true) ~= nil then
+            return name
+        end
+    end
+
+    return nil
+end
+
+-- A corpus file: its expected lines as leading `-- > ` comments, then the
+-- program.
+const MARK = "-- > "
+
+local function corpusFile(source: string, expected: string): string
+    return MARK .. expected:gsub("\n", "\n" .. MARK) .. "\n" .. source
+end
+
+local function expectedOf(text: string): string
+    local lines: {string} = {}
+    for line in text:gmatch("[^\n]+") do
+        if line:sub(1, #MARK) ~= MARK then
+            break
+        end
+        lines[#lines + 1] = line:sub(#MARK + 1)
+    end
+
+    return table.concat(lines, "\n")
+end
+
+-- What the typed interpreter gets wrong yet: a corpus file that shows it, and
+-- what its failures say. Such a failure is counted and is not one of the
+-- check's. The file fails the check once it passes, which asks for its row to
+-- be removed.
+const PENDING: {[string]: string} = {}
+
+local refusals: integer = 0
+local waiting: integer = 0
+
+-- Whether a failure of `program` is one PENDING knows: only 64-bit words
+-- overflow where they should not.
+local function pending(program: programs.Program, detail: string): boolean
+    local scenario = program.scenarios[1]
+    if not TYPED or scenario == nil or scenario.family ~= "words" or scenario.bits ~= 64 then
+        return false
+    end
+    for _, says in pairs(PENDING) do
+        if detail:find(says, 1, true) ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function linesOf(program: programs.Program): string
+    return table.concat(assert(programs.expected(program)), "\n")
+end
+
+-- The seeds a batch showed to be right, by seed, and those a batch has run.
+local passed: {[integer]: boolean} = {}
+local batched: {[integer]: boolean} = {}
+
+-- Runs the batch of `seeds` that starts at `at`. 64-bit words stay out while
+-- they are known to fail: each would fail its whole batch.
+local function runBatch(seeds: {integer}, at: integer): nil
+    local members: {integer} = {}
+    local drawn: {programs.Program} = {}
+    for index = at, math.min(at + BATCH - 1, #seeds) do
+        local seed = seeds[index]
+        batched[seed] = true
+        local program = programs.generate(seed)
+        if not pending(program, "integer overflow") then
+            members[#members + 1] = seed
+            drawn[#drawn + 1] = program
+        end
+    end
+    local all = programs.joined(drawn)
+    if wrong(programs.source(all), linesOf(all), "batch.nupp") == nil then
+        for _, seed in ipairs(members) do
+            passed[seed] = true
+        end
+    end
+end
+
+local function runSeed(seed: integer): nil
+    local display = ("random%d.nupp"):format(seed)
+    local program = programs.generate(seed)
+    local expected = table.concat(assert(programs.expected(program)), "\n")
+    local how, detail = wrong(programs.source(program), expected, display)
+    if how == nil then
+        return
+    end
+    if refusedConstruct(program, how, detail ?? "") ~= nil then
+        refusals += 1
+        return
+    elseif pending(program, detail ?? "") then
+        waiting += 1
+        return
+    end
+    local smallest = programs.shrink(program, function(candidate: programs.Program): boolean
+        local lines = table.concat(programs.expected(candidate) ?? {}, "\n")
+        local again, said = wrong(programs.source(candidate), lines, display)
+
+        return again == how
+            and refusedConstruct(candidate, how, said ?? "") == nil
+            and not pending(candidate, said ?? "")
+    end)
+    local lines = table.concat(assert(programs.expected(smallest)), "\n")
+    local source = programs.source(smallest)
+    local _, why = wrong(source, lines, display)
+    error(
+        (
+            "seed %d: %s: %s\ncheck this in under %s/:\n%s"
+        ):format(seed, how, why ?? detail ?? "", CORPUS, corpusFile(source, lines)),
+        0
+    )
+end
+
+local function readAll(path: string): string?
+    local file = io.open(path, "rb")
+    if file == nil then
+        return nil
+    end
+    local text = file:read("*a") as string
+    file:close()
+
+    return text
+end
+
+-- The head commit, read where git keeps it rather than by starting git.
+local function headCommit(): string?
+    local named = os.getenv("GITHUB_SHA")
+    if named ~= nil and named ~= "" then
+        return named
+    end
+    local git = ".git"
+    local pointer = readAll(".git")
+    if pointer ~= nil then
+        git = pointer:match("^gitdir: ([^\n]+)") or git
+    end
+    local head = (readAll(git .. "/HEAD") ?? ""):match("^[^\n]+")
+    if head == nil then
+        return nil
+    end
+    local ref = head:match("^ref: (.+)$")
+    if ref == nil then
+        return head
+    end
+    local common = git .. "/" .. ((readAll(git .. "/commondir") ?? "."):match("^[^\n]+") or ".")
+    local text = readAll(git .. "/" .. ref) ?? readAll(common .. "/" .. ref)
+    if text ~= nil then
+        return text:match("^[^\n]+")
+    end
+    for commit, name in (readAll(common .. "/packed-refs") ?? ""):gmatch("(%x+) ([^\n]+)") do
+        if name == ref then
+            return commit
+        end
+    end
+
+    return nil
+end
+
+requireTypedRuntime()
+
+local check = budget.open()
+local chosen = tonumber(os.getenv("NUPP_RANDOM_SEED") or "")
+local count = tonumber(os.getenv("NUPP_RANDOM_PROGRAMS") or "") or FROM_COMMIT
+local seeds: {integer} = {}
+if chosen == nil then
+    for seed = 1, FIXED do
+        seeds[#seeds + 1] = seed
+    end
+end
+local first = math.tointeger(chosen or tonumber((headCommit() ?? "1"):sub(1, 7), 16) or 1) ?? 1
+for offset = 0, count - 1 do
+    seeds[#seeds + 1] = first + offset
+end
+print(("random programs: seeds from %d"):format(first))
+
+local corpus: {string} = {}
+if chosen == nil then
+    for name in os.list(CORPUS) do
+        corpus[#corpus + 1] = name
+    end
+    table.sort(corpus)
+    for _, name in ipairs(corpus) do
+        budget.plan(check, name)
+    end
+end
+for _, seed in ipairs(seeds) do
+    budget.plan(check, "seed " .. tostring(seed))
+end
+
+-- One failure can hide others, so a run goes on to a few more before it stops.
+local failures: {string} = {}
+
+local function case(name: string, body: function(): nil): nil
+    if #failures >= FAILURES then
+        return
+    end
+    local ok, failure = pcall(budget.run, check, name, body)
+    if not ok then
+        failures[#failures + 1] = tostring(failure)
+    end
+end
+
+for _, name in ipairs(corpus) do
+    case(name, function(): nil
+        local text = assert(readAll(CORPUS .. "/" .. name), "no such corpus file")
+        local how, detail = wrong(text, expectedOf(text), name)
+        local says = TYPED and PENDING[name] or nil
+        if says ~= nil then
+            if how == nil then
+                error(name .. " passes now; remove its PENDING row", 0)
+            elseif (detail ?? ""):find(says, 1, true) == nil then
+                error(name .. " fails another way: " .. how .. ": " .. (detail ?? ""), 0)
+            end
+            waiting += 1
+        elseif how ~= nil then
+            error(name .. ": " .. how .. ": " .. (detail ?? ""), 0)
+        end
+    end)
+end
+for index, seed in ipairs(seeds) do
+    case("seed " .. tostring(seed), function(): nil
+        if not batched[seed] then
+            runBatch(seeds, index)
+        end
+        if not passed[seed] then
+            runSeed(seed)
+        end
+    end)
+end
+print(
+    (
+        "random programs: %d ran, %d refused, %d waiting on a known bug, %d failed"
+    ):format(check.completed, refusals, waiting, #failures)
+)
+if #failures > 0 then
+    error(table.concat(failures, "\n\n"), 0)
+end

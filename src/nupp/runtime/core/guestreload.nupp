@@ -3,6 +3,7 @@ module nupp.runtime.core.guestreload
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")
+const frames = require("nupp.runtime.core.frames")
 const storage = require("nupp.runtime.core.corestorage")
 
 const WORD: uint64 = 4ULL
@@ -55,6 +56,11 @@ local function signature(c: voidptr, fn: voidptr): voidptr
     return native.offset(signatures, native.index(id * native.sizeOf<catalog.Signature>()))
 end
 
+-- The typed entry of the function `info` describes, or 0 for none.
+local function typedEntry(info: voidptr): uint64
+    return catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
+end
+
 local function sameConvention(c: voidptr, before: uint64, after: uint64): boolean
     local records = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("records"))
     local stride = native.sizeOf<catalog.Function>()
@@ -86,6 +92,24 @@ local function sameConvention(c: voidptr, before: uint64, after: uint64): boolea
             return false
         end
         i = i + 1ULL
+    end
+    -- Typed callers pass and take slots by the typed signature they were
+    -- lowered against.
+    local infos = native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos"))
+    local row = native.sizeOf<frames.FunctionInfo>()
+    local was, is = native.offset(infos, native.index(before * row)), native.offset(infos, native.index(after * row))
+    if native.load64(
+        was,
+        native.fieldOffset<frames.FunctionInfo>("parameterClass")
+    ) ~= native.load64(is, native.fieldOffset<frames.FunctionInfo>("parameterClass"))
+        or native.load64(
+            was,
+            native.fieldOffset<frames.FunctionInfo>("resultClass")
+        ) ~= native.load64(is, native.fieldOffset<frames.FunctionInfo>("resultClass"))
+        or typedEntry(was) == 0ULL and typedEntry(is) ~= 0ULL
+        or typedEntry(was) ~= 0ULL and typedEntry(is) == 0ULL
+    then
+        return false
     end
 
     return true

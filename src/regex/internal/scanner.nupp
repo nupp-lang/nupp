@@ -1,0 +1,217 @@
+@!internal
+
+--[[
+What the regex parser's pieces share: its limits and flags, the cursor over
+the pattern with the arena it fills, and the helpers that read bytes, add
+nodes and refuse a pattern with the span at fault.
+]]
+module regex.internal.scanner
+
+const sets = require("regex.internal.sets")
+const unicode = require("regex.internal.unicode")
+const syntax = require("regex.internal.syntax")
+const {type Ranges} = require("regex.internal.sets")
+const {type Node, type Error} = require("regex.internal.syntax")
+
+export record Limits
+    --- The longest pattern, in bytes.
+    patternbytes: integer = 1000000
+
+    --- The deepest nesting of groups, classes and repetitions.
+    nesting: integer = 250
+
+    --- The largest bound a counted repetition may write.
+    repetition: integer = 10000
+
+    --- The largest compiled size, in the parser's estimate of program states.
+    size: integer = 200000
+
+    --- The most distinct sets one pattern may hold.
+    sets: integer = 20000
+end
+
+export record Flags
+    ignorecase: boolean = false
+    multiline: boolean = false
+    dotall: boolean = false
+    extended: boolean = false
+    unicode: boolean = true
+    swapgreed: boolean = false
+    crlf: boolean = false
+end
+
+export record Parser
+    source: string
+    at: integer
+    flags: Flags
+    limits: Limits
+    nodes: {Node}
+    depthof: {integer}
+    sizeof: {integer}
+    sets: {Ranges}
+    setindex: {[string]: integer}
+    groups: integer
+    names: {[string]: integer}
+    groupnames: {string | false}
+end
+
+-- Raised through `error` and caught by `parse`.
+export record Failure
+    problem: Error
+end
+
+export function fail(p: Parser, message: string, start: integer, stop: integer): never
+    local last = math.max(start, math.min(stop, #p.source)) as integer
+    error(Failure(problem = syntax.Error(message = message, start = start, stop = last)), 0)
+end
+
+export function copyflags(flags: Flags): Flags
+    return Flags(
+        ignorecase = flags.ignorecase,
+        multiline = flags.multiline,
+        dotall = flags.dotall,
+        extended = flags.extended,
+        unicode = flags.unicode,
+        swapgreed = flags.swapgreed,
+        crlf = flags.crlf
+    )
+end
+
+export function restoreflags(target: Flags, saved: Flags): nil
+    target.ignorecase = saved.ignorecase
+    target.multiline = saved.multiline
+    target.dotall = saved.dotall
+    target.extended = saved.extended
+    target.unicode = saved.unicode
+    target.swapgreed = saved.swapgreed
+    target.crlf = saved.crlf
+end
+
+export function peek(p: Parser): integer?
+    return string.byte(p.source, p.at)
+end
+
+export function peekat(p: Parser, offset: integer): integer?
+    return string.byte(p.source, p.at + offset)
+end
+
+export function saturate(value: number, limit: integer): integer
+    if value > limit then
+        return limit + 1
+    end
+
+    return math.floor(value) as integer
+end
+
+export function addnode(p: Parser, node: Node, depth: integer, size: integer, start: integer): integer
+    if depth > p.limits.nesting then
+        fail(p, "pattern nests deeper than its limit", start, p.at - 1)
+    end
+    local index = #p.nodes + 1
+    p.nodes[index] = node
+    p.depthof[index] = depth
+    p.sizeof[index] = saturate(size, p.limits.size)
+
+    return index
+end
+
+export function addset(p: Parser, ranges: Ranges, start: integer): integer
+    local key = sets.key(ranges)
+    local index = p.setindex[key]
+    if index == nil then
+        if #p.sets >= p.limits.sets then
+            fail(p, "pattern holds more distinct sets than its limit", start, p.at - 1)
+        end
+        index = #p.sets + 1
+        p.sets[index] = ranges
+        p.setindex[key] = index
+    end
+
+    return addnode(p, syntax.Node(kind = syntax.SET, value = index), 1, 1 + #ranges // 2, start)
+end
+
+export function addlook(p: Parser, look: integer, start: integer): integer
+    return addnode(p, syntax.Node(kind = syntax.LOOK, value = look), 1, 1, start)
+end
+
+export function addempty(p: Parser, start: integer): integer
+    return addnode(p, syntax.Node(kind = syntax.EMPTY), 1, 0, start)
+end
+
+-- Folds a set when the pattern ignores case.
+export function folded(p: Parser, ranges: Ranges): Ranges
+    if not p.flags.ignorecase then
+        return ranges
+    end
+    if p.flags.unicode then
+        return unicode.fold(ranges)
+    end
+
+    return unicode.foldascii(ranges)
+end
+
+-- With Unicode off a set may only match ASCII: anything wider could match
+-- a byte that splits a scalar.
+export function checkascii(p: Parser, ranges: Ranges, start: integer): Ranges
+    if not p.flags.unicode and #ranges > 0 and ranges[#ranges] > 0x7f then
+        fail(p, "pattern can match invalid UTF-8 with Unicode turned off", start, p.at - 1)
+    end
+
+    return ranges
+end
+
+export function isspace(byte: integer): boolean
+    return byte == 32 or (byte >= 9 and byte <= 13)
+end
+
+-- Skips whitespace and comments in extended mode.
+export function skipspace(p: Parser): nil
+    if not p.flags.extended then
+        return
+    end
+    while true do
+        local byte = peek(p)
+        if byte == nil then
+            return
+        end
+        if isspace(byte) then
+            p.at += 1
+        elseif byte == 35 then
+            while true do
+                local skipped = peek(p)
+                if skipped == nil then
+                    return
+                end
+                p.at += 1
+                if skipped == 10 then
+                    break
+                end
+            end
+        else
+            return
+        end
+    end
+end
+
+export function hexvalue(byte: integer?): integer
+    if byte == nil then
+        return -1
+    end
+    if byte >= 48 and byte <= 57 then
+        return byte - 48
+    elseif byte >= 65 and byte <= 70 then
+        return byte - 55
+    elseif byte >= 97 and byte <= 102 then
+        return byte - 87
+    end
+
+    return -1
+end
+
+export function isdigit(byte: integer?): boolean
+    return byte ~= nil and byte >= 48 and byte <= 57
+end
+
+export function isalnum(byte: integer): boolean
+    return (byte >= 48 and byte <= 57) or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
+end

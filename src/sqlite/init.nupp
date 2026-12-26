@@ -32,7 +32,6 @@ const contracts = require("sqlite.internal.contracts")
 const serde = require("serde")
 const document = require("serde.document")
 local target = require("nupp.runtime.target")
-local metatable = require("nupp.internal.metatable")
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativesqlite"
 
@@ -188,7 +187,7 @@ local function bindvalue(exclusive statement: contracts.Statement, index: intege
         end
     elseif kind == "string" then
         statement:bindtext(index, value as string)
-    elseif kind == "table" and metatable.get(value) == Blob then
+    elseif kind == "table" and value is Blob then
         statement:bindblob(index, (value as Blob).bytes)
     else
         error(("sqlite: parameter %d cannot bind a %s"):format(index, kind), level + 1)
@@ -562,7 +561,7 @@ end
 -- Adds a failure raised while handling `problem` to it, where it can carry
 -- one.
 local function withSuppressed(problem: unknown, later: unknown): unknown
-    if metatable.get(problem) == Error then
+    if problem is Error then
         local original = problem as Error
         local suppressed: {unknown} = {}
         for index, value in ipairs(original.suppressed) do

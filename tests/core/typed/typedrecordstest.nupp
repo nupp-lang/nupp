@@ -26,7 +26,7 @@ local function counter(class: string, fields: {{string}}?): any
     end
     local proof = {class = class, opcode = placement.OPCODES[class], reason = "the test says so", refused = {}}
 
-    return {name = "Counter", fields = list, proof = proof}
+    return {name = "Counter", key = "main\0runtime\x001", fields = list, proof = proof}
 end
 
 -- A block of operations `ops`, each `{op, dst, args...}`, ending in `term`.

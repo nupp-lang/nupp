@@ -57,7 +57,7 @@ workloads.
 
 Card size and the discard page are measured again with the collector's own
 table in place, by
-[`collector-budgets-measured`](collector-and-barrier.md#tasks).
+[`collector-budgets-measured`](../performance/performance-tuning.md#tasks).
 
 ### Captures
 

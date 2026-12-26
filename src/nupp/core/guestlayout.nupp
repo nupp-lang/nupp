@@ -9,7 +9,7 @@ local function align(value: integer): integer
 end
 
 -- The most bytes of frames an entry's stack may reach: its catalog's frame
--- depth (at most coregraphexecutable.depthbound) times its largest frame.
+-- depth (at most coregraphextent.depthbound) times its largest frame.
 local POOL_BOUND: integer = 536870912
 -- The most bytes of a mapped pool, the first chunk of an initializer's
 -- stack, unless its largest frame needs more: a stack that recurses deeper

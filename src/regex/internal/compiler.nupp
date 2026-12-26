@@ -1,0 +1,339 @@
+@!internal
+
+--[[
+Lowers the IR to a [](regex.internal.program).
+
+The program is built back to front: compiling a node is given the state that
+follows it and answers the state that enters it, so nothing is patched after
+the fact except the loop of an unbounded repetition, whose `SPLIT` exists
+before its body.
+
+A set becomes UTF-8. Each scalar range is cut into ranges whose encodings
+share a length and differ only in the trailing bytes, so every piece is a
+sequence of at most four byte ranges. The sequences arrive in byte order,
+which lets them be folded into a trie as they come: the part of a sequence
+that repeats the one before it shares that one's states, and a finished state
+is looked up by its transitions so identical suffixes are shared too.
+]]
+module regex.internal.compiler
+
+const program = require("regex.internal.program")
+const syntax = require("regex.internal.syntax")
+const {type Program} = require("regex.internal.program")
+const {type Ast, type Node} = require("regex.internal.syntax")
+const {EMPTY, SET, LOOK, CONCAT, ALTERNATE, REPEAT, CAPTURE} = require("regex.internal.syntax")
+const {type Ranges} = require("regex.internal.sets")
+
+local record Compiler
+    ast: Ast
+
+    --- Each node's shortest match, in bytes, filled as it is asked for.
+    minimum: {[integer]: integer}
+
+    program: Program
+
+    --- Finished `TRANS` states by their transitions.
+    cache: {[string]: integer}
+
+    --- Each set's entry state by successor, so a set compiled twice before
+    --- the same state is one state.
+    entries: {[string]: integer}
+
+    fail: integer
+end
+
+-- The bytes of a scalar's encoding at a given length.
+local function encode(scalar: integer, length: integer): {integer}
+    if length == 2 then
+        return {0xc0 | (scalar >> 6), 0x80 | (scalar & 0x3f)}
+    elseif length == 3 then
+        return {0xe0 | (scalar >> 12), 0x80 | ((scalar >> 6) & 0x3f), 0x80 | (scalar & 0x3f)}
+    end
+
+    return {
+        0xf0 | (scalar >> 18),
+        0x80 | ((scalar >> 12) & 0x3f),
+        0x80 | ((scalar >> 6) & 0x3f),
+        0x80 | (scalar & 0x3f),
+    }
+end
+
+-- The UTF-8 byte-range sequences covering scalars `first` through `last`,
+-- appended to `out` as arrays of alternating low and high bytes.
+local function sequences(first: integer, last: integer, out: {{integer}}): nil
+    local bounds: {integer} = {0x7f, 0x7ff, 0xffff}
+    for _, bound in ipairs(bounds) do
+        if first <= bound and last > bound then
+            sequences(first, bound, out)
+            sequences(bound + 1, last, out)
+            return
+        end
+    end
+    local length: integer
+    if last <= 0x7f then
+        out[#out + 1] = {first, last}
+        return
+    elseif last <= 0x7ff then
+        length = 2
+    elseif last <= 0xffff then
+        length = 3
+    else
+        length = 4
+    end
+    for index = 1, length - 1 do
+        local mask = (1 << (6 * index)) - 1
+        if (first & ~mask) ~= (last & ~mask) then
+            if (first & mask) ~= 0 then
+                sequences(first, first | mask, out)
+                sequences((first | mask) + 1, last, out)
+                return
+            end
+            if (last & mask) ~= mask then
+                sequences(first, (last & ~mask) - 1, out)
+                sequences(last & ~mask, last, out)
+                return
+            end
+        end
+    end
+    local low = encode(first, length)
+    local high = encode(last, length)
+    local sequence: {integer} = {}
+    for index = 1, length do
+        sequence[2 * index - 1] = low[index]
+        sequence[2 * index] = high[index]
+    end
+    out[#out + 1] = sequence
+end
+
+-- A trie node still being filled: its finished transitions, and the last
+-- one, whose successor is not known until the next sequence diverges.
+local record Pending
+    lo: {integer}
+    hi: {integer}
+    to: {integer}
+    lastlo: integer = -1
+    lasthi: integer = -1
+end
+
+local function finish(c: Compiler, node: Pending): integer
+    local parts: {string} = {}
+    for index = 1, #node.lo do
+        parts[#parts + 1] = node.lo[index] .. "-" .. node.hi[index] .. ">" .. node.to[index]
+    end
+    local key = table.concat(parts, ",")
+    if found = c.cache[key] then
+        return found
+    end
+    local state = program.addtrans(c.program, node.lo, node.hi, node.to)
+    c.cache[key] = state
+
+    return state
+end
+
+local function freezelast(node: Pending, target: integer): nil
+    if node.lastlo >= 0 then
+        node.lo[#node.lo + 1] = node.lastlo
+        node.hi[#node.hi + 1] = node.lasthi
+        node.to[#node.to + 1] = target
+        node.lastlo = -1
+        node.lasthi = -1
+    end
+end
+
+local function pending(): Pending
+    return Pending(lo = {}, hi = {}, to = {})
+end
+
+local function compileset(c: Compiler, ranges: Ranges, target: integer): integer
+    if #ranges == 0 then
+        return c.fail
+    end
+    local stack: {Pending} = {pending()}
+
+    local function compilefrom(from: integer): nil
+        local nextState = target
+        while from + 1 < #stack do
+            local node = stack[#stack] as Pending
+            stack[#stack] = nil
+            freezelast(node, nextState)
+            nextState = finish(c, node)
+        end
+        freezelast(stack[#stack] as Pending, nextState)
+    end
+
+    for index = 1, #ranges, 2 do
+        local pieces: {{integer}} = {}
+        sequences(ranges[index], ranges[index + 1], pieces)
+        for _, sequence in ipairs(pieces) do
+            local length = #sequence // 2
+            local prefix: integer = 0
+            while prefix < length and prefix < #stack do
+                local node = stack[prefix + 1] as Pending
+                if node.lastlo ~= sequence[2 * prefix + 1] or node.lasthi ~= sequence[2 * prefix + 2] then
+                    break
+                end
+                prefix += 1
+            end
+            compilefrom(prefix)
+            local top = stack[#stack] as Pending
+            top.lastlo = sequence[2 * prefix + 1]
+            top.lasthi = sequence[2 * prefix + 2]
+            for position = prefix + 2, length do
+                local node = pending()
+                node.lastlo = sequence[2 * position - 1]
+                node.lasthi = sequence[2 * position]
+                stack[#stack + 1] = node
+            end
+        end
+    end
+    compilefrom(0)
+
+    return finish(c, stack[1] as Pending)
+end
+
+local compile: function(c: Compiler, index: integer, target: integer): integer
+
+-- The fewest bytes a node can match.
+local function shortest(c: Compiler, index: integer): integer
+    if known = c.minimum[index] then
+        return known
+    end
+    local node = c.ast.nodes[index]
+    local kind = node.kind
+    local length: integer = switch kind do
+        case SET -> 1
+        case CONCAT -> do
+            local total: integer = 0
+            for _, child in ipairs(node.children as {integer}) do
+                total += shortest(c, child)
+            end
+            yield total
+        end
+        case ALTERNATE -> do
+            local least: integer = math.maxinteger
+            for _, child in ipairs(node.children as {integer}) do
+                least = math.min(least, shortest(c, child)) as integer
+            end
+            yield least
+        end
+        case REPEAT -> node.min > 0 and shortest(c, node.child) * node.min or 0
+        case CAPTURE -> shortest(c, node.child)
+        else -> 0
+    end
+    c.minimum[index] = length
+
+    return length
+end
+
+local function compilerepeat(c: Compiler, node: Node, target: integer): integer
+    local child = node.child
+    local minimum = node.min
+    local maximum = node.max
+    local entry = target
+    if maximum == syntax.UNBOUNDED and minimum == 0 and shortest(c, child) == 0 then
+        -- A star over something that can match nothing is compiled as
+        -- `(x+)?`: looping back to the entry would let an empty iteration
+        -- reach the exit only after the threads that consume more, which
+        -- inverts the preference order.
+        local loop = program.add(c.program, program.SPLIT, 0, 0)
+        local body = compile(c, child, loop)
+        if node.greedy then
+            c.program.a[loop] = body
+            c.program.b[loop] = target
+            return program.add(c.program, program.SPLIT, body, target)
+        end
+        c.program.a[loop] = target
+        c.program.b[loop] = body
+        return program.add(c.program, program.SPLIT, target, body)
+    elseif maximum == syntax.UNBOUNDED then
+        local loop = program.add(c.program, program.SPLIT, 0, 0)
+        local body = compile(c, child, loop)
+        if node.greedy then
+            c.program.a[loop] = body
+            c.program.b[loop] = target
+        else
+            c.program.a[loop] = target
+            c.program.b[loop] = body
+        end
+        if minimum == 0 then
+            return loop
+        end
+        entry = body
+        minimum -= 1
+    else
+        for _ = 1, maximum - minimum do
+            local body = compile(c, child, entry)
+            if node.greedy then
+                entry = program.add(c.program, program.SPLIT, body, target)
+            else
+                entry = program.add(c.program, program.SPLIT, target, body)
+            end
+        end
+    end
+    for _ = 1, minimum do
+        entry = compile(c, child, entry)
+    end
+
+    return entry
+end
+
+compile = function(c: Compiler, index: integer, target: integer): integer
+    local node = c.ast.nodes[index]
+    local kind = node.kind
+    return switch kind do
+        case EMPTY -> target
+        case SET -> do
+            local key = node.value .. ">" .. target
+            local found = c.entries[key]
+            if found == nil then
+                found = compileset(c, c.ast.sets[node.value], target)
+                c.entries[key] = found
+            end
+            yield found
+        end
+        case LOOK -> do
+            if node.value >= syntax.LOOKWORD then
+                c.program.words = true
+            end
+            yield program.add(c.program, program.LOOK, target, node.value)
+        end
+        case CONCAT -> do
+            local children = node.children as {integer}
+            local entry = target
+            for position = #children, 1, -1 do
+                entry = compile(c, children[position], entry)
+            end
+            yield entry
+        end
+        case ALTERNATE -> do
+            local children = node.children as {integer}
+            local entry = compile(c, children[#children], target)
+            for position = #children - 1, 1, -1 do
+                local arm = compile(c, children[position], target)
+                entry = program.add(c.program, program.SPLIT, arm, entry)
+            end
+            yield entry
+        end
+        case REPEAT -> compilerepeat(c, node, target)
+        case CAPTURE -> do
+            local slot = 2 * node.index + 1
+            local close = program.add(c.program, program.SAVE, target, slot + 1)
+            local body = compile(c, node.child, close)
+            yield program.add(c.program, program.SAVE, body, slot)
+        end
+        else -> c.fail
+    end
+end
+
+--- Compiles a parsed pattern.
+export function lower(ast: Ast): Program
+    local result = program.new()
+    local matchState = program.add(result, program.MATCH, 0, 0)
+    local failState = program.add(result, program.FAIL, 0, 0)
+    local c = Compiler(ast = ast, minimum = {}, program = result, cache = {}, entries = {}, fail = failState)
+    assert(matchState == 1)
+    result.start = compile(c, ast.root, matchState)
+    result.slots = 2 * ast.groups
+
+    return result
+end

@@ -26,6 +26,7 @@ local numbertext = require("nupp.compiler.numbertext")
 const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.execute")
 local execute = require("nupp.compiler.comptime.execute")
 local metatable = require("nupp.internal.metatable")
+local stringhelpers = require("nupp.runtime.stringhelpers")
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -588,6 +589,34 @@ local function buildEnvironment(state)
             return boundedString(value, "string.gsub result"), count
         end,
         gmatch = string.gmatch,
+        index = stringhelpers.index,
+        rindex = stringhelpers.rindex,
+        has = stringhelpers.has,
+        startswith = stringhelpers.startswith,
+        endswith = stringhelpers.endswith,
+        cutprefix = stringhelpers.cutprefix,
+        cutsuffix = stringhelpers.cutsuffix,
+        count = stringhelpers.count,
+        split = stringhelpers.split,
+        fields = stringhelpers.fields,
+        lines = stringhelpers.lines,
+        codes = stringhelpers.codes,
+        trim = stringhelpers.trim,
+        trimstart = stringhelpers.trimstart,
+        trimend = stringhelpers.trimend,
+        replace = function(subject, old, replacement, n)
+            if type(subject) == "string"
+            and type(replacement) == "string"
+            and #subject * math.max(1, #replacement) > MAX_RESULT_BYTES
+            then
+                error("string.replace result may exceed the comptime value limit", 0)
+            end
+
+            return stringhelpers.replace(subject, old, replacement, n)
+        end,
+        fromcodes = function(...)
+            return boundedString(stringhelpers.fromcodes(...), "string.fromcodes result")
+        end,
     }
 
     -- `clone` is written out rather than borrowed, because the compiler runs on a

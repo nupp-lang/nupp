@@ -129,14 +129,14 @@ storage is the one edition 1 reads, so an array crosses between the editions
 unchanged. `for i, v in ipairs(a)` binds `i` from 0, as does the iterator
 `ipairs(a)` returns elsewhere, and the positions passed to `table.insert`,
 `table.remove`, `table.move`, `table.concat`, `table.unpack`, `select`,
-`string.sub`, `string.byte`, `string.find`, `string.match`, `utf8.codepoint`,
-`utf8.decodeat` and `utf8.decodebefore` count from 0, with a negative constant
-still counting from the end. What `string.find`, `utf8.decodeat` and
-`utf8.decodebefore` report counts from 0 too, so a match `string.find` reports
+`string.sub`, `string.byte`, `string.find`, `string.match`, `string.index`,
+`string.rindex`, `string.codes`, `utf8.codepoint`, `utf8.decodeat`,
+`utf8.decodebefore` and `utf8.offset` count from 0, with a negative constant
+still counting from the end. What `string.find`, `string.index`,
+`string.rindex`, `string.codes`, `utf8.decodeat`, `utf8.decodebefore` and
+`utf8.offset` report counts from 0 too, so a match `string.find` reports
 is the range `string.sub` reads. A constant pattern with a position capture,
-`()`, whose answer would count from 1, is refused (`NUPP2156`), as are
-`string.index`, `string.rindex`, `utf8.offset` and `utf8.codes` until the
-library has them. A position held as
+`()`, whose answer would count from 1, is refused (`NUPP2156`). A position held as
 an integer does not cross an edition boundary: an edition 1 offset passed to
 edition 2 code is one off.
 

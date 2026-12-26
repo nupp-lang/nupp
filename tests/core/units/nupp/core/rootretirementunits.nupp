@@ -158,7 +158,7 @@ export function frameSafepoint(): uint64
             local slot = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
             local integers = native.loadPointer(frame, native.fieldOffset<frames.Frame>("integers"))
             local h = heap.create(a)
-            local pairs = frames.rootRangeCount(
+            local pairs = frameroots.rootRangeCount(
                 state,
                 control,
                 serial,

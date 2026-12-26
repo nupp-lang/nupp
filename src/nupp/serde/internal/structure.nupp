@@ -3,7 +3,6 @@ module nupp.serde.internal.structure
 const assert2 = require("assert")
 
 local core = require("nupp.serde.internal.value")
-local metatable = require("nupp.internal.metatable")
 
 export type Has<T> = function(borrows value: T): boolean
 export type BorrowGet<T, V is own.Copyable> = function(borrows value: T): V borrows (value)
@@ -291,7 +290,7 @@ export function adapter<T, S is own.Closeable, M is core.Member>(
 end
 
 export function inspect<T, M is core.Member, R>(selected: core.Adapter<T, M>, consumer: Consumer<T, M, R>): R?
-    if metatable.get(selected) ~= Adapter then
+    if not (selected is Adapter<any, any, any>) then
         return nil
     end
     return (selected as Operations<T, M>):inspect(consumer)
@@ -300,9 +299,9 @@ end
 -- Opting in promises that field setters can run after syntax validation, in
 -- declaration order. The default retains the visitor's immediate callbacks.
 export function canDefer<T, M is core.Member>(selected: core.Adapter<T, M>): boolean
-    return metatable.get(selected) == Adapter and (selected as Adapter<T, own.Closeable, M>).deferredConstruction
+    return selected is Adapter<any, any, any> and (selected as Adapter<T, own.Closeable, M>).deferredConstruction
 end
 
 export function rejectsUnknown<S is own.Closeable>(consumer: core.UnknownConsumer<S>): boolean
-    return metatable.get(consumer) == Reject
+    return consumer is Reject<any>
 end

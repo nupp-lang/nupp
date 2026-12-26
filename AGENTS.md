@@ -195,6 +195,8 @@ formatted spelling and `nupp fmt --write` produces it — and the one most worth
 catching here, because several worktrees land on one trunk through one merge
 queue, and a queued run that fails on it holds up the PRs behind it. `git push
 --no-verify` skips it, and then only the nightly run asks.
+The hook never builds. When the compiler isn't built from the current
+sources, as after a merge, it says so and skips the checks that need one.
 
 C is laid out as PUC-Rio Lua's own C is (`.clang-format`): two-space
 indentation, braces on the line that opens them, `else` on the line after the

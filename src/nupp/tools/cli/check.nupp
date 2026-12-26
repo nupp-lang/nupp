@@ -75,6 +75,12 @@ local REPORT_SCHEMA = {
     required = {"ok", "diagnostics"},
 }
 
+-- Whether `path` is a package manifest, which is data rather than a module of the
+-- package it describes. A module may still be named `package`.
+local function holdsManifest(path: string, source: string): boolean
+    return fs.basename(path) == packagemanifest.FILE and packagemanifest.isManifest(source)
+end
+
 local function run(options: any): integer
     local positional: {string} = options.files
     local paths: {string} = positional
@@ -176,7 +182,7 @@ local function run(options: any): integer
     -- the project checks it -- same manifest, same dependencies -- and
     -- not the way a file that happens to be lying there would be.
     --
-    -- What is left over is a `.lua`, a file from outside the
+    -- What is left over is a `.lua`, the package manifest, a file from outside the
     -- project, or every file when there is no project here at all. Those are parsed and
     -- checked on their own below, which is what every named file used to get.
     local remaining = readable
@@ -209,7 +215,7 @@ local function run(options: any): integer
         local roots = envMod.projectRoots(directory, config as {[string]: any})
         local mine: {string} = {}
         for _, path in ipairs(readable) do
-            if envMod.moduleNameInRoots(roots, path) then
+            if envMod.moduleNameInRoots(roots, path) and not holdsManifest(path, sources[path] as string) then
                 mine[#mine + 1] = path
             end
         end
@@ -263,7 +269,7 @@ local function run(options: any): integer
         local fileStarted = progress.now()
         local source = sources[path] as string
         local result = parser.parse(source, path)
-        if fs.basename(path) == packagemanifest.FILE and packagemanifest.isManifest(source) then
+        if holdsManifest(path, source) then
             local found = require("nupp.tools.build.manifest").diagnose(source, path)
             if asJson then
                 diagnostics[#diagnostics + 1] = found[1]
