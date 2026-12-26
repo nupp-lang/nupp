@@ -271,7 +271,7 @@ export function mismatch(value: any, t: any, where: string, depth: integer?): st
     elseif tag == "literal" then
         return value ~= t.constant and wrong() or nil
     elseif tag == "constrained" or tag == "const" then
-        local base = t.base or t.payload
+        local base = t.base or t.inner
         return base ~= nil and mismatch(value, base, where, level) or nil
     elseif tag == "union" then
         for _, member in ipairs(t.members) do
