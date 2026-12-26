@@ -10,6 +10,11 @@ local frozen: any = loader("nupp.core.bytecode.frozen")
 
 local M = {}
 
+-- What a table with a metatable is in a program: an instance of a record.
+local record Behaving
+    name: string
+end
+
 local function again(value: any): any
     return frozen.decode(frozen.encode(value))
 end
@@ -53,9 +58,9 @@ end
 function M.aTableReachedTwiceIsOneTable(): nil
     local shared = {name = "shared"}
     local read = again({first = shared, second = {inner = shared}, list = {shared, shared}, other = {name = "shared"}})
-    test(rawequal(read.first, read.second.inner), "one table by two paths")
-    test(rawequal(read.list[1], read.list[2]) and rawequal(read.first, read.list[1]), "one table in a sequence")
-    test(not rawequal(read.first, read.other), "an equal table stays another one")
+    test(read.first == read.second.inner, "one table by two paths")
+    test(read.list[1] == read.list[2] and read.first == read.list[1], "one table in a sequence")
+    test(read.first ~= read.other, "an equal table stays another one")
     test.eq(read.first.name, "shared")
 end
 
@@ -63,7 +68,7 @@ function M.aCycleIsWrittenOnce(): nil
     local left: any, right: any = {name = "left"}, {name = "right"}
     left.next, right.next, left.itself = right, left, left
     local read = again(left)
-    test(rawequal(read.next.next, read) and rawequal(read.itself, read), "the cycle closes on itself")
+    test(read.next.next == read and read.itself == read, "the cycle closes on itself")
     test.eq(read.next.name, "right")
 end
 
@@ -100,7 +105,7 @@ end
 function M.aSetIsStillASet(): nil
     local members = table.createset("red", "blue", 3 as any)
     local read = again({members = members, again = members})
-    test(rawequal(read.members, read.again), "one set by two paths")
+    test(read.members == read.again, "one set by two paths")
     test.eq(#read.members, 3)
     test(table.contains(read.members, "red") and table.contains(read.members, 3), "its members")
     test(not table.contains(read.members, "green"), "and no other")
@@ -151,10 +156,7 @@ function M.whatNoRegionCanHoldIsNamedByItsPath(): nil
         {{["a b"] = {x = print}}, "a function cannot be frozen, at [\"a b\"].x"},
         {{[{}] = 1}, "a table is no key a frozen table can have"},
         {print, "a function cannot be frozen, at the root"},
-        {
-            {list = {{behavior = setmetatable({} as any, {})}}},
-            "a table with a metatable cannot be frozen, at list[1].behavior"
-        }
+        {{list = {{behavior = Behaving(name = "a")}}}, "a table with a metatable cannot be frozen, at list[1].behavior"}
     }
     for _, case in ipairs(cases) do
         local message = refusal(function(): any
