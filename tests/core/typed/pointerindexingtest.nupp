@@ -309,6 +309,40 @@ return past(whole.r)
     )
 end
 
+-- A slice of a byte span lends C the address its first byte is at, whether the
+-- span is over memory C gave or a C array of the program's.
+function M.aSliceOfAByteSpanStartsAtItsFirstByte(): nil
+    same(
+        [[
+const span = require("bytes.span")
+]]
+        .. MEMORY
+        .. [[
+cdef function memchr(borrows p: voidptr, c: int32, n: uint64): voidptr?
+cdef struct Held
+    bytes: uint8[16]
+end
+local out = ""
+@unsafe do
+    local bytes = m as uint8*
+    bytes[2] = 7
+    local whole = span.fromcarray(bytes as uint8[?], 16)
+    local part = whole:slice(3, 8)
+    local p, n = part:ref()
+    out = tostring(memchr(p, 7, 1ULL) ~= nil) .. n
+    local held = Held()
+    held.bytes[2] = 7
+    local own = span.fromcarray(held.bytes, 16):slice(3, 8)
+    local q, count = own:ref()
+    out = out .. tostring(memchr(q, 7, 1ULL) ~= nil) .. count
+end
+free(m)
+return out
+]],
+        "true6true6"
+    )
+end
+
 function M.aNullPointerAndAFractionStopClearly(): nil
     stops([[
 @unsafe do
