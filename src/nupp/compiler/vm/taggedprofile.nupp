@@ -1408,6 +1408,12 @@ export function hooks(keepRecords: boolean?): any
         if declared then
             return taggedstructs.elementAt(ctx, node, declared, operands[1], operands[2])
         end
+        -- An element of what a pointer points at.
+        local pointed = taggedstructs.pointed(node.obj.inferredType)
+        if pointed then
+            local place = catalog(ctx).pointedPlaces[node] == true
+            return taggedstructs.readPointed(ctx, node, pointed, operands[1], operands[2], place)
+        end
 
         return ctx.emit(node, "GetIdx", operands, "tagged") as integer
     end
@@ -1645,6 +1651,10 @@ export function hooks(keepRecords: boolean?): any
             local slot = taggedstructs.elementAt(ctx, node, declared, operands[1], operands[2])
             return {receiver = slot, kind = "tagged", structElement = declared}
         end
+        local pointed = access == nil and taggedstructs.pointed(node.obj.inferredType) or nil
+        if pointed then
+            return {receiver = operands[1], index = operands[2], kind = "tagged", pointed = pointed}
+        end
 
         return {receiver = operands[1], index = operands[2], kind = "tagged", indexed = access}
     end
@@ -1655,6 +1665,10 @@ export function hooks(keepRecords: boolean?): any
         end
         if target.structElement then
             taggedstructs.assignElement(ctx, node, target.structElement, receiver, value)
+            return
+        end
+        if target.pointed then
+            taggedstructs.writePointed(ctx, node, target.pointed, receiver, ctx.readHeld(target.heldIndex), value)
             return
         end
         if target.indexed then
