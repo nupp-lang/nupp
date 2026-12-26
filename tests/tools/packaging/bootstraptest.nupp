@@ -526,12 +526,12 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         assert(builds() == 1, "running it builds nothing")
         -- Reading the first line alone would accept a torn marker. Also
         -- accept a complete value written without a final newline.
-        local key = built:gsub("%s+$", "")
-        local formatPath = "b/.nupp/core-cli/" .. key .. "/format"
+        local builtKey = built:gsub("%s+$", "")
+        local formatPath = "b/.nupp/core-cli/" .. builtKey .. "/format"
         local format = assert(readFile(dir .. "/" .. formatPath))
-        plant("b/.nupp/core-cli/current", key .. "\nother")
+        plant("b/.nupp/core-cli/current", builtKey .. "\nother")
         assert(not select(2, cli("b", "current")), "a second selection was ignored")
-        plant("b/.nupp/core-cli/current", key)
+        plant("b/.nupp/core-cli/current", builtKey)
         plant(formatPath, format .. "other\n")
         assert(not select(2, cli("b", "current")), "a second format was ignored")
         plant(formatPath, format)

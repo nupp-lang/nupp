@@ -123,7 +123,7 @@ that page:
 | --- | --- | --- |
 | Affine types | [affine-types.md](../learn/runtime/ownership/affine-types.md) | `NUPP2606` |
 | Ahead-of-time compilation | [ahead-of-time.md](../learn/performance/ahead-of-time/index.md) | `NUPP2902`, `NUPP2903`, `NUPP2909` through `NUPP2911`; `NUPP2905` through `NUPP2908` are retired |
-| Annotations | [../learn/language/annotations.md](../learn/language/annotations.md) | `NUPP2108`, `NUPP2112`, `NUPP2113`, `NUPP2119`, `NUPP2902`, `NUPP2903` |
+| Annotations | [../learn/language/annotations.md](../learn/language/annotations.md) | `NUPP2108`, `NUPP2112`, `NUPP2113`, `NUPP2119`, `NUPP2158`, `NUPP2902`, `NUPP2903` |
 | Associated types | [associated-types.md](../learn/language/types/associated-types.md) | `NUPP2127`, `NUPP2128`, `NUPP2129`, `NUPP2134`, `NUPP2135`, `NUPP2150`, `NUPP2151`, `NUPP2511` |
 | Builtin libraries | [builtins.md](../learn/projects/builtins.md) | `NUPP0006` |
 | C interop | [c-interop.md](../learn/runtime/c-interop/index.md) | `NUPP2201`, `NUPP2402`, `NUPP2403`, `NUPP2904`, `NUPP2912` |
@@ -161,6 +161,7 @@ that page:
 | Do expressions | [do-expressions.md](../learn/language/do-expressions.md) | `NUPP2141`, `NUPP2142` |
 | Exit suffixes | [exit-suffixes.md](../learn/language/exit-suffixes.md) | `NUPP2002`, `NUPP2149`, `NUPP2517`, `NUPP2605` |
 | Switch expressions | [switch-expressions.md](../learn/language/switch-expressions.md) | `NUPP2137` through `NUPP2142`, `NUPP3001` |
+| Syntax | [syntax.md](../learn/language/syntax.md) | `NUPP1005`, `NUPP2008`, `NUPP2159` |
 | Target capability profiles | [build.md](../learn/projects/build.md) | `NUPP2904` |
 | Type packs | [packs.md](../learn/language/types/packs.md) | `NUPP2007`, `NUPP2010`, `NUPP2121`, `NUPP2148`, `NUPP2605` |
 | Type system | [overview.md](../learn/language/types/index.md) | `NUPP2001`, `NUPP2004`, `NUPP2011`, `NUPP2012`, `NUPP2105`, `NUPP2106` |

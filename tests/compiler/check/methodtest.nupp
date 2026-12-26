@@ -2299,7 +2299,7 @@ function M.constructorsInitializeFieldsOnEveryReturningPath(): nil
         "repeat if flag then break end; self.x = 1 until true",
         "repeat if flag then continue end; self.x = 1 until true",
         "local function later() self.x = 1 end",
-        "local self: any = {}; self.x = 1",
+        "do local self: any = {}; self.x = 1 end",
         "self = {} as any; self.x = 1",
         "goto done; self.x = 1; ::done::",
         "if flag then return end; while true do end",
@@ -2362,7 +2362,7 @@ return (R(true)).x + (R(false)).x
 local record R
     x: integer = 3
     constructor(self)
-        local self: any = {}
+        do local self: any = {} end
         return
     end
 end

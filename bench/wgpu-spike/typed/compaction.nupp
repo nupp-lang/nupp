@@ -92,7 +92,7 @@ end
 
 --- Joins block-local packed segments into one globally stable sequence.
 @gpu
-local function scatter(
+local function scatterKernel(
     exclusive output: span.WriteSpan<uint32>,
     borrows blocked: span.Span<uint32>,
     borrows counts: span.Span<uint32>,
@@ -124,4 +124,4 @@ end
 
 export const blocks = compactBlocks
 export const offsets = exclusiveOffsets
-export const scatter = scatter
+export const scatter = scatterKernel

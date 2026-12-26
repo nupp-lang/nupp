@@ -345,7 +345,18 @@ export function install(c: state.Checker): state.StatHandlers
             end
             return
         end
-        if written == "unsafe" then
+        if written == "unsafe" and targetBody then
+            -- On a function `@unsafe` is a contract for its callers, as `unsafe fn` is
+            -- in Rust: each call needs `@unsafe`. The body is checked as any other,
+            -- so the unsafe operations inside it are still marked one by one.
+            if valid then
+                (targetBody as any).declaredUnsafe = true
+            end
+            if stat.stat then
+                c.checkStat(stat.stat)
+            end
+            return
+        elseif written == "unsafe" then
             if decorated then
                 if valid then
                     c.withUnsafe(true, function()
@@ -367,6 +378,9 @@ export function install(c: state.Checker): state.StatHandlers
 
         elseif written == "nosuspend" or written == "noalloc" or written == "noraise" then
             if valid and target and field(view, target, "body") then
+                -- On a function the region is its body, and the guarantee is part of
+                -- what the function promises its callers.
+                local regionBody: any = targetBody and (targetBody as any).body or targetAny.body
                 if written == "nosuspend" then
                     -- A loop annotation covers its header, implicit iterator and
                     -- loop-owned cleanup as well as statements in its body.
@@ -374,12 +388,17 @@ export function install(c: state.Checker): state.StatHandlers
                         or targetKind == "forinStmt"
                         or targetKind == "whileStmt"
                         or targetKind == "repeatStmt"
-                    local regionBody = loopTarget and target or field(view, target, "body")
+                    if loopTarget then
+                        regionBody = target
+                    end
+                    if targetBody then
+                        (targetBody as any).declaredNoSuspend = true
+                    end
                     c.nosuspend.region({body = regionBody})
                     c.noSuspendDepth = c.noSuspendDepth + 1
                 else
                     local effect = written == "noalloc" and "allocates" or "raises"
-                    c.effectRegions.region({body = field(view, target, "body"), effect = effect} as any)
+                    c.effectRegions.region({body = regionBody, effect = effect} as any)
                     c.effectRegionDepths[effect] = (c.effectRegionDepths[effect] or 0) + 1
                 end
             end
@@ -393,6 +412,16 @@ export function install(c: state.Checker): state.StatHandlers
                     local effect = written == "noalloc" and "allocates" or "raises"
                     c.effectRegionDepths[effect] = (c.effectRegionDepths[effect] or 1) - 1
                 end
+            end
+            return
+
+        elseif written == "inline" then
+            if valid and targetBody then
+                (targetBody as any).declaredInline = true
+                c.inlining.declared(target, targetBody)
+            end
+            if stat.stat then
+                c.checkStat(stat.stat)
             end
             return
 

@@ -426,7 +426,7 @@ end
 function M.precedenceArithmetic(): nil
     testAssert.eq(exprDump("1 + 2 * 3"), "(binop (number 1) + (binop (number 2) * (number 3)))")
     testAssert.eq(exprDump("-x^2"), "(unop - (binop (name x) ^ (number 2)))")
-    testAssert.eq(exprDump("not a == b"), "(binop (unop not (name a)) == (name b))")
+    testAssert.eq(exprDump("(not a) == b"), "(binop (paren ( (unop not (name a)) )) == (name b))")
     -- A unary operator binds tighter than every binary one but `^`.
     testAssert.eq(exprDump("-a + b"), "(binop (unop - (name a)) + (name b))")
     testAssert.eq(exprDump("-a * b"), "(binop (unop - (name a)) * (name b))")
@@ -499,7 +499,7 @@ function M.namedVarargs(): nil
 end
 
 -- The .nupp rules a .lua file is not held to [CS-27].
-function M.nuppFilesTightenTheLuaGrammar()
+function M.nuppFilesTightenTheLuaGrammar(): nil
     local quoted = refused("local s = 'it'", "double quotes")
     testAssert.eq(applyFix("local s = 'it'", quoted.errors[1].fixes[1]), "local s = \"it\"")
     for _, word in ipairs({"continue", "export", "global", "interface", "sealed", "struct", "switch"}) do

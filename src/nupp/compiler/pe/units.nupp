@@ -593,7 +593,7 @@ local function plainReturn(d: any, rules: any, owner: any, value: integer?, node
     if falling and g.native.result ~= "nil" then
         -- Code the checker proved unreachable still ends in a return.
         local kind = g.native.result
-        value = rules.lift(rules.typed(kind == "boolean" and false or 0, kind), kind)
+        value = rules.lift(rules.typed(kind == "boolean" ? false : 0, kind), kind)
     end
     if falling or g.nativePhysical == nil or value == nil or node == nil or node.kind ~= "returnStmt" then
         rules.finish({kind = "return", value = value})

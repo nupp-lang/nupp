@@ -84,7 +84,7 @@ local function bits(x: int64, s: int64): int64
 end
 
 local function either(a: boolean, b: boolean): boolean
-    return not a ~= b
+    return (not a) ~= b
 end
 
 local function powers(n: int64): int64

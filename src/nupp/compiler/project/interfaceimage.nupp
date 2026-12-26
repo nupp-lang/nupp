@@ -151,6 +151,8 @@ local function copyDefinition(definition: any): any?
         requiredModule = definition.requiredModule,
         namespacePath = definition.namespacePath,
         scalarIntrinsic = definition.scalarIntrinsic,
+        -- What an exported `@inline` function's callers are compiled from.
+        inlineBody = definition.inlineBody,
         associated = definition.associated,
         cdefIdentity = definition.cdefIdentity,
         bitWidth = definition.bitWidth,
@@ -598,6 +600,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
             out.closed = t.closed == true
         elseif tag == "func" then
             out.sendable = t.sendable or false
+            out.unsafeCall = t.unsafeCall or false
             if t.equalities ~= nil then
                 out.equalities = {}
                 for index, equality in ipairs(t.equalities) do
@@ -1151,7 +1154,8 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
                 node.hasExplicitPreserves and node.explicitPreserves or nil,
                 node.sendable == true,
                 node.borrowedResult,
-                equalities
+                equalities,
+                node.unsafeCall == true
             )
         elseif kind == "genericAlias" then
             made = T.genericAlias(

@@ -68,15 +68,15 @@ end
 -- an
 -- index call rather than a link.
 local function prose(text: string?): string
-    local text = tostring(text or "")
+    local shown = tostring(text or "")
     -- Its own binding: `anchors` is reassigned by a later run, and the callback
     -- would otherwise see it as whatever it may hold by then.
     local links = anchors
     if not links then
-        return text
+        return shown
     end
 
-    return rewriteSymbolLinks(text, function(name: string): string?
+    return rewriteSymbolLinks(shown, function(name: string): string?
         return links[name] or known and known[name]
     end)
 end
@@ -563,7 +563,7 @@ function markdown.items(
         constructionIndex = constructors.index({{name = "", items = items}})
     end
     local out = {}
-    local seen = seen or {}
+    local used = seen or {}
     for _, item in ipairs(items) do
         if legacy then
             local heading = "`" .. item.name .. "` _" .. displayKind(item) .. "_" .. (item.lua and " _Lua_" or "")
@@ -572,7 +572,7 @@ function markdown.items(
                 out[#out + 1] = "<span id=\"" .. old .. "\"></span>"
             end
         end
-        renderMarkdownItem(out, item, level or 3, false, overloadAnchor(item.path, seen))
+        renderMarkdownItem(out, item, level or 3, false, overloadAnchor(item.path, used))
     end
 
     anchors, constructionIndex = previous, previousIndex
@@ -697,15 +697,15 @@ function markdown.render(
     prefix: string?,
     siteLinks: Links?
 ): string
-    local all = all or modules
-    constructionIndex = constructors.index(all)
+    local listed = all or modules
+    constructionIndex = constructors.index(listed)
     anchors = symbolLinkIndex(modules, function(module: string, path: string?): string
         if prefix then
             return prefix .. urlsMod.moduleFile(module) .. (path and "#" .. path or "")
         end
         return "#" .. (path or module)
     end)
-    known = siteLinks or symbolLinkIndex(all, function(module: string, path: string?): string
+    known = siteLinks or symbolLinkIndex(listed, function(module: string, path: string?): string
         if prefix then
             return prefix .. urlsMod.moduleFile(module) .. (path and "#" .. path or "")
         end
@@ -742,7 +742,7 @@ function markdown.render(
             out[#out + 1] = prose(module.text);
             out[#out + 1] = ""
         end
-        out[#out + 1] = markdown.moduleOverview(module, all, prefix)
+        out[#out + 1] = markdown.moduleOverview(module, listed, prefix)
         for _, group in ipairs(itemGroups(module.items)) do
             if #group.items > 0 then
                 out[#out + 1] = "::: api-group"
