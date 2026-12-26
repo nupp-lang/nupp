@@ -2164,6 +2164,57 @@ end
     assert(#stop.raises == 1)
 end
 
+-- `export const` can publish a local under another name. The local holds the
+-- documentation, and a reader reaches it, and what hangs off it, by that name.
+function M.directlyExportedNamesDocumentTheLocalsTheyPublish(): nil
+    local testAssert = require("assert")
+    local module = assert(
+        doc.extract(
+            [[
+module job
+
+--- Numbers a job.
+--- @param name the job
+local function numberFor(name: string): integer
+    return #name
+end
+
+--- Shared operations.
+--- @export
+local operations = {}
+
+--- Starts one.
+--- @export
+function operations.start(name: string): nil
+end
+
+--- Kept to the module.
+local function hidden(): nil
+end
+
+--- Shared with another module.
+--- @internal
+export const shared = hidden
+
+export const id = numberFor
+export const ops = operations
+]],
+            "src/job.nupp",
+            "job"
+        )
+    )
+    local items: any = {}
+    for _, item in ipairs(module.items) do
+        assert(items[item.path] == nil, item.path .. " is documented twice")
+        items[item.path] = item
+    end
+    assert(#module.items == 3, "only the published names are documented")
+    testAssert.eq(items["job.id"].kind, "function")
+    testAssert.eq(items["job.id"].doc.text, "Numbers a job.")
+    testAssert.eq(items["job.ops"].doc.text, "Shared operations.")
+    testAssert.eq(items["job.ops.start"].kind, "function")
+end
+
 -- An explicitly typed or owned receiver has to be written as an ordinary first
 -- parameter in source. It is still a method at the call site, and the documentation
 -- signature should show that surface rather than make `worker.send(...)` look like the

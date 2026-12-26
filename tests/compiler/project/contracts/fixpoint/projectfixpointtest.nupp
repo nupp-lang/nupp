@@ -28,7 +28,7 @@ function M.binaryFixpointReadsThePlatformNamedHostOutput(): nil
         ["src/main.nupp"] = "return 1\n",
     })
     local output = dir .. "/out/app.exe"
-    local packager = require("nupp.tools.build.package")
+    local packager: any = loader("nupp.tools.build.package")
     local oldBinary, oldSuffix = packager.coreBinary, buildPlatform.hostExecutableSuffix
     local oldRun, oldCapture = process.run, process.capture
     buildPlatform.hostExecutableSuffix = function()

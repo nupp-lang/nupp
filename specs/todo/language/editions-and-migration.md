@@ -208,7 +208,7 @@ its workspace manifest on it.
 ### Order after retire-metatables
 
 The flip also rewrites code that
-[`retire-metatables`](retire-metatables.md#metatables-replace) changes, and
+[`retire-metatables`](retire-metatables.md) changes, and
 the language core contract takes its method protocol as given. The first
 task waited on that phase by hand.
 

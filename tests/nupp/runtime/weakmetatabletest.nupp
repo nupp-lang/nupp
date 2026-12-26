@@ -1,12 +1,12 @@
 -- nupp.internal.metatable.weak: the standard library's weak tables, whose
 -- mode is fixed when they are made.
+module nupp.runtime.weakmetatabletest
+
 local test = require("assert")
 local metatable = require("nupp.internal.metatable")
 
-local M = {}
-
-local function count(entries)
-    local n = 0
+local function count(entries: any): integer
+    local n: integer = 0
     for _ in pairs(entries) do
         n = n + 1
     end
@@ -14,14 +14,14 @@ local function count(entries)
     return n
 end
 
-local function collect()
+local function collect(): nil
     collectgarbage("collect")
     collectgarbage("collect")
 end
 
 -- Stores an entry nothing else holds. It is made in a frame of its own, so no
 -- register of the caller's keeps it alive.
-local function store(entries, key, value)
+local function store(entries: any, key: any, value: any): nil
     if key == nil then
         key = {}
     end
@@ -31,9 +31,9 @@ local function store(entries, key, value)
     entries[key] = value
 end
 
-function M.aWeakKeyIsCollectedAndAStrongOneKept()
+export function aWeakKeyIsCollectedAndAStrongOneKept(): nil
     local labels = metatable.weak("k")
-    local kept = {}
+    local kept: any = {}
     labels[kept] = "kept"
     store(labels, nil, "dropped")
     collect()
@@ -41,9 +41,9 @@ function M.aWeakKeyIsCollectedAndAStrongOneKept()
     test.eq(labels[kept], "kept")
 end
 
-function M.aWeakValueIsCollectedAndAStrongOneKept()
+export function aWeakValueIsCollectedAndAStrongOneKept(): nil
     local values = metatable.weak("v")
-    local kept = {}
+    local kept: any = {}
     store(values, 1, nil)
     values[2] = kept
     collect()
@@ -51,9 +51,9 @@ function M.aWeakValueIsCollectedAndAStrongOneKept()
     test.eq(values[2], kept)
 end
 
-function M.aWeakKeyAndValueTableKeepsOnlyEntriesHeldBothWays()
+export function aWeakKeyAndValueTableKeepsOnlyEntriesHeldBothWays(): nil
     local pairsOf = metatable.weak("kv")
-    local key, other, value = {}, {}, {}
+    local key: any, other: any, value: any = {}, {}, {}
     store(pairsOf, key, nil)
     store(pairsOf, nil, value)
     pairsOf[other] = value
@@ -63,17 +63,15 @@ function M.aWeakKeyAndValueTableKeepsOnlyEntriesHeldBothWays()
     test.eq(pairsOf[other], value)
 end
 
-function M.anEphemeronCycleIsCollected()
+export function anEphemeronCycleIsCollected(): nil
     local owners = metatable.weak("k")
     do
-        local key = {}
+        local key: any = {}
         owners[key] = {key}
     end
-    local kept = {}
+    local kept: any = {}
     owners[kept] = {kept}
     collect()
     test.eq(count(owners), 1)
     test.eq(owners[kept][1], kept)
 end
-
-return M

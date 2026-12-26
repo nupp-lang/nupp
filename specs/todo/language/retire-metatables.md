@@ -4,15 +4,15 @@ category: Language
 
 # Retire metatables
 
-Nupp no longer runs plain Lua, so nothing a Nupp program does needs a
-metatable. A type's behavior is in its declaration: a fixed set of
-methods with reserved names says how its values compare, hash, order,
-compute, index, iterate, construct from a literal, close and drop, and
-the checker binds each one from the declaration at compile time. This
-spec removes `setmetatable`, `getmetatable` and the `metamethod`
-declaration from the language and gives each use a typed replacement.
-The protocol is the
-[language core's](../../design/planning/rewrite-core/language-core.md#method-protocol),
+Nupp source is a language of its own, not plain Lua, so nothing a Nupp
+program does needs a metatable. A type's behavior is in its
+declaration: a fixed set of methods with reserved names says how its
+values compare, hash, order, compute, index, iterate, construct from a
+literal, close and drop, and the checker binds each one from the
+declaration at compile time. This spec removes `setmetatable`,
+`getmetatable` and the `metamethod` declaration from the language and
+gives each use a typed replacement. The protocol is the [language
+core's](../../design/planning/rewrite-core/language-core.md#method-protocol),
 and this spec builds it in the current compiler, under both editions.
 
 ```nupp

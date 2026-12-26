@@ -288,11 +288,11 @@ end
 
 -- base-passes: the annotation API already shares the registry by name.
 function M.annotationProseRetainsItsDynamicallyKeyedTable(): nil
-    local prose = require("nupp.tools.doc.annotationprose")
+    local prose = loader("nupp.tools.doc.annotationprose")
     for _, name in ipairs({"gpu", "!internal"}) do
         assert(type(prose[name]) == "string", name)
     end
-    assert(legacy.rawequal(prose, require("nupp.tools.doc.annotationprose")))
+    assert(legacy.rawequal(prose, loader("nupp.tools.doc.annotationprose")))
 end
 
 return M

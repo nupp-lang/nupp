@@ -199,7 +199,16 @@ export function assign(c: state.Checker, stat: any): boolean
     end
     if #targets == 1 and #values == 1 then
         local target = targets[1]
-        become(c.view, stat, callStatement(methodCall(firstToken(c.view, target), target.obj, "__newindex", {target.expr, values[1]})))
+        become(
+            c.view,
+            stat,
+            callStatement(
+                methodCall(firstToken(c.view, target), target.obj, "__newindex", {
+                    target.expr,
+                    values[1]
+                })
+            )
+        )
         return true
     end
 
