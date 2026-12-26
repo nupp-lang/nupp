@@ -302,6 +302,7 @@ export const implementations: {
     ["nupp.runtime.coderecipe"] = "/nupp/runtime/coderecipe.nupp",
     ["nupp.runtime.coroutineconstructors"] = "/nupp/runtime/coroutineconstructors.nupp",
     ["nupp.runtime.libraryvalues"] = "/nupp/runtime/libraryvalues.nupp",
+    ["nupp.runtime.stringhelpers"] = "/nupp/runtime/stringhelpers.nupp",
     ["nupp.runtime.luaargs"] = "/nupp/runtime/luaargs.nupp",
     ["nupp.runtime.luaio"] = "/nupp/runtime/luaio.nupp",
     ["nupp.runtime.luaprocess"] = "/nupp/runtime/luaprocess.nupp",

@@ -179,7 +179,7 @@ materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
 gentest loopclosuretest loweringinvarianttest neutralpolicytest optimizetest
 passpermutationtest runtimereflectiontest spanloweringtest switchplantest tableintrinsictest
-tier2test zoneintrinsictest analysisquerytest bundleddeclstest interfaceimagetest plaincodectest
+tier2test zoneintrinsictest analysisquerytest bundleddeclstest interfacehashtest interfaceimagetest plaincodectest
 parallelcheckprotocoltest annotationtest elseiftest lexertest
 parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
@@ -189,7 +189,7 @@ quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiin
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
 docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest builderstest typedruntest bytecodeformattest bytecodeverifytest
+toollayeringtest testrunnertest declarationstest builderstest stencilstest stitchtest typedruntest bytecodeformattest bytecodeverifytest
 framerootstest frozenregiontest allocationsitestest fallbackreporttest placementtest typedrecordstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
@@ -243,7 +243,7 @@ for name in (
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
-for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest gamepadtest"):gmatch("%S+") do
+for name in ("pooltest structpooltest randomtest stringhelperstest nuppsuitetest windowtest gamepadtest"):gmatch("%S+") do
     scopes[name] = "component"
 end
 for name in (

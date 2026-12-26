@@ -975,6 +975,12 @@ export function install(c: state.Checker): Ops
         end
     end
 
+    -- The type of an index's key. A key already checked is not checked again, which
+    -- would move the owners it takes twice.
+    local function keyType(key: any): T.Type
+        return key.inferredType or c.infer(key)
+    end
+
     function own.regionOf(expr)
         while expr
             and (
@@ -1016,7 +1022,7 @@ export function install(c: state.Checker): Ops
                 if root then
                     path = T.regionField(path, expr.indexedField.name)
                     local key = syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr")
-                        and c.infer(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr"))
+                        and keyType(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr"))
                         or nil
                     local exact = key
                         and key.tag == "literal"
@@ -1052,7 +1058,7 @@ export function install(c: state.Checker): Ops
         elseif F.BracketIndex.is(c.view, expr) or F.SafeBracket.is(c.view, expr) then
             local root, path = own.regionOf(syntaxview.field(c.view, expr, "obj"))
             if root then
-                local key = syntaxview.field(c.view, expr, "expr") and c.infer(syntaxview.field(c.view, expr, "expr"))
+                local key = syntaxview.field(c.view, expr, "expr") and keyType(syntaxview.field(c.view, expr, "expr"))
                     or nil
                 local exact = key
                     and key.tag == "literal"
