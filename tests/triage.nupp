@@ -249,6 +249,7 @@ inlinemethodtest              | keep        | -                     | the checke
 inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
+interfacehashtest             | keep        | -                     | the project model: what a module's whole digest and each declaration's digest say moved after an edit
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence
@@ -412,6 +413,11 @@ redeclaretest                 | port        | -                     | the checke
 referencetest                 | keep        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples
 reflectionnamestest           | keep        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | keep        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
+regexapitest                  | keep        | -                     | the standard library: the public regex API's search methods, matches, groups, replacement templates, splitting and escaping
+regexcorpustest               | port        | -                     | the standard library: the Rust regex crate's cases through the public API: every match with its groups, or the refusal
+regexenginetest               | port        | -                     | the standard library: every regex search strategy reports what the plain Pike VM does on random patterns
+regexparsertest               | port        | -                     | the standard library: the regex parser's IR, the sets atoms resolve to and the byte span of each refusal
+regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables and case folding, pinned by count and hash
 reifiablerecordtest           | keep        | -                     | the checker: its cases
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
@@ -471,6 +477,7 @@ storeeffectstest              | keep        | -                     | the compil
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor
 stringbuffernamespacetest     | keep        | -                     | the standard library: the retired namespace is not declared; the canonical buffer works without a require
+stringhelperstest             | keep        | -                     | the standard library: plain-text index, rindex, hasstartswith, hasendswith and the cut helpers
 structpooltest                | keep        | -                     | table.Pool: zero-filled struct rows leased from pages that never move
 structtest                    | keep        | -                     | the checker: grouped fields rejected; field validation
 substitutiontest              | keep        | -                     | the type system: nominal arguments retain their cleanup identity during inference; generic method calls keep the enclosing result binder
