@@ -324,10 +324,19 @@ Runtime initialization is still eager. Each module publishes its stable export
 table and hoisted function closures before loading dependencies. That makes the
 cycle above safe: neither function is called until both modules finish loading.
 
-A cycle is not safe when top-level evaluation immediately reads or calls an
-export that the other module has not initialized. Moving that work behind an
-exported function breaks the temporal dependency. Grouped checking makes names
-available early; it does not invent results for cyclic top-level computation.
+Top-level code can't read or call an export of an imported module in its own
+cycle, because that module may not have initialized yet. It reports `NUPP2169`:
+
+```nupp:fragment
+import b
+
+export const scale = b.base * 2      -- refused: `b` imports this module too
+```
+
+Compute the value inside a function, or move `base` to a module outside the
+cycle. An import of types alone loads nothing, so it never closes a cycle. A
+module bound with `require` isn't checked this way, and such a read fails when
+the program runs.
 
 An initialization failure clears the partial `package.loaded` entry and rethrows
 the original error rather than leaving a half-loaded module cached.

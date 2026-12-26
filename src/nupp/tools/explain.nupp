@@ -888,6 +888,13 @@ return use
         docs = "docs/learn/language/modules.md#publishing-an-internal-declaration",
     },
     {
+        code = "NUPP2169",
+        summary = "Top-level code reads a module of its own import cycle",
+        rule = "Modules that import each other initialize one after another, so top-level code in one can run before another has its exports. Reading or calling an export of an imported module in the same cycle is refused there. It is accepted inside a function, which runs once all of them have loaded, and a type can always be named. An import that binds types alone loads nothing and closes no cycle.",
+        related = {"NUPP2164"},
+        docs = "docs/learn/language/modules.md#grouped-checking-and-cycles",
+    },
+    {
         code = "NUPP2157",
         summary = "A site `nupp migrate --edition 2` cannot rewrite",
         rule = "The edition 2 migration rewrites what it can follow from the checked types "
