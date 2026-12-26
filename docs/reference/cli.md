@@ -440,6 +440,7 @@ Examples:
     nupp bc src/main.nupp
     nupp bc --json src/main.nupp
     nupp bc --core typed src/main.nupp
+    nupp bc --fallbacks src/main.nupp
 
 Usage:
   nupp bc [options] FILE
@@ -454,6 +455,8 @@ Options:
                    Which core to list for: `typed` lists the typed
                    interpreter's form, whose arithmetic on numbers known by
                    their types is unboxed.
+  --fallbacks      List each allocation the typed interpreter's form leaves on
+                   the collected heap, and why, in place of the bytecode.
   --width COLUMNS  Columns the listing may use. Defaults to the terminal's
                    width.
   --schema         Print the JSON Schema of JSON output and exit.
