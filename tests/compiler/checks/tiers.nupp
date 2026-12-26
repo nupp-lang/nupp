@@ -13,7 +13,8 @@
 --
 -- It needs a runtime that maps code, `NUPP_CORE_JIT=1`. A file's name compares
 -- that program alone, and `NUPP_TIER_ONLY="code 12"` that case, naming each
--- function it compiles.
+-- function it compiles. `tiers.sh` runs it as several processes, each told in
+-- `NUPP_TIER_PART="2/4"` which share of the cases it has.
 local loader: any = require
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")
@@ -418,9 +419,58 @@ local module: any, problem = load(chunk, "@builders.nupp", "b")
 assert(problem == nil, problem)
 builders = (type(module) == "function" and module() or module).BY_NAME
 
-local wanted: {Case} = {}
+-- `cases` with those of each kind, whose names start alike, spread evenly
+-- through them, so a run that stops early or takes a share has some of each.
+local function spread(from: {Case}): {Case}
+    local kinds: {[string]: {Case}} = {}
+    for _, case_ in ipairs(from) do
+        local kind = case_.name:match("^%S+") as string
+        local held = kinds[kind] or {}
+        held[#held + 1] = case_
+        kinds[kind] = held
+    end
+    local placed: {{
+        place: number,
+        case_: Case
+    }} = {}
+    for _, held in pairs(kinds) do
+        for index, case_ in ipairs(held) do
+            placed[#placed + 1] = {place = index / (#held + 1), case_ = case_}
+        end
+    end
+    table.sort(placed, function(left: {
+        place: number,
+        case_: Case
+    }, right: {
+        place: number,
+        case_: Case
+    }): boolean
+        if left.place ~= right.place then
+            return left.place < right.place
+        end
+
+        return left.case_.name < right.case_.name
+    end)
+    local out: {Case} = {}
+    for index, item in ipairs(placed) do
+        out[index] = item.case_
+    end
+
+    return out
+end
+
+local comparable: {Case} = {}
 for _, case_ in ipairs(cases) do
     if (ONLY == nil or ONLY == case_.name) and not snapshots(case_) then
+        comparable[#comparable + 1] = case_
+    end
+end
+local part = os.getenv("NUPP_TIER_PART") or "1/1"
+local share = math.tointeger(tonumber((part:match("^%d+")))) as integer
+local shares = math.tointeger(tonumber((part:match("%d+$")))) as integer
+local wanted: {Case} = {}
+for index, case_ in ipairs(spread(comparable)) do
+    if index % shares == share % shares then
         wanted[#wanted + 1] = case_
         budget.plan(check, case_.name)
     end
@@ -436,6 +486,7 @@ for _, case_ in ipairs(wanted) do
     end
 end
 print(("%d cases, %d functions compiled, %d cases differ"):format(#wanted, compiledCount, failed))
+-- What one share of the cases leaves out, another may hold.
 local missed: {string} = {}
 for name in pairs(builders as {[string]: any}) do
     if not reached[name] then
@@ -443,7 +494,9 @@ for name in pairs(builders as {[string]: any}) do
     end
 end
 table.sort(missed)
-print(("%d opcodes no case holds: %s"):format(#missed, table.concat(missed, " ")))
+if #wanted == #comparable then
+    print(("%d opcodes no case holds: %s"):format(#missed, table.concat(missed, " ")))
+end
 for _, name in ipairs(check.notReached) do
     print("not reached: " .. name)
 end
