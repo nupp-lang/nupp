@@ -74,8 +74,8 @@ Read-only and write-only views stay independent, and member completion contains
 the union of the available names. See [Property
 capabilities](properties.md#variance) for how the two directions compare.
 
-The same composition applies to methods, property indexers, and [metamethod
-contracts](../metamethods.md). Method receiver specialization
+The same composition applies to methods, property indexers, and [protocol
+methods](../metamethods.md). Method receiver specialization
 preserves every callable member.
 
 ## Subtyping

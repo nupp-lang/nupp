@@ -5,6 +5,8 @@ The private declaration registry and runtime helpers used by derive recipes.
 ]]
 module nupp.derive
 
+local metatable = require("nupp.internal.metatable")
+
 export record Entry
     key: string?
     mt: any
@@ -15,10 +17,10 @@ export record Entry
 end
 
 local entryKey: table = {}
-local derivedByType: any = setmetatable({}, {__mode = "kv"})
+local derivedByType: any = metatable.weak("kv")
 -- LuaJIT owns interned ctypes and their metatables. Record entries instead live
 -- on the declaration so a temporary record and its recipes can be collected.
-local ctypes: any = setmetatable({}, {__mode = "k"})
+local ctypes: any = metatable.weak("k")
 
 local function register(key: string, mt: any, schema: any): any
     local entry = {key = key, mt = mt, schema = schema}

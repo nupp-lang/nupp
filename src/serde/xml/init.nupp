@@ -30,6 +30,7 @@ local plans = require("serde.xml.internal.plan")
 local trees = require("serde.xml.internal.tree")
 local writers = require("serde.xml.internal.writer")
 local declarations = require("nupp.serde.internal.declaration")
+local metatable = require("nupp.internal.metatable")
 
 local type Cursor = cursors.Cursor
 
@@ -518,7 +519,7 @@ local function planOptions(options: CodecOptions?): any
     return result
 end
 
-local codecs: {[any]: any} = setmetatable({}, {__mode = "k"})
+local codecs: {[any]: any} = metatable.weak("k")
 
 --- Builds a typed codec for a record declaration.
 ---
@@ -572,7 +573,7 @@ export function codec<T is own.Copyable>(target: Type<T>, options: CodecOptions?
     return result
 end
 
-local bindingCodecs: {[any]: any} = setmetatable({}, {__mode = "k"})
+local bindingCodecs: {[any]: any} = metatable.weak("k")
 
 local function bindingCodec<T is own.Copyable>(binding: serde.Binding<T>): Codec<T>
     local cached = bindingCodecs[binding]

@@ -103,9 +103,7 @@ assert(witness == User)
 assert(User ~= user)
 ```
 
-An API that accepts a declared record or struct takes `Type<T>`. A record name
-is never a `metatable<T>`, which remains for an explicit table passed to the
-metatable functions.
+An API that accepts a declared record or struct takes `Type<T>`.
 
 ## Serialization bindings
 
@@ -180,7 +178,7 @@ descriptor fingerprint and invalidates results derived from it.
 
 `types.reflect.fieldcodec` is a materialization boundary. It produces a
 `types.reflect.FieldCodec<R>` for the same nominal record `R` and copies exactly
-that record's declared present fields with `rawget`. Encoding and decoding are
+that record's declared present fields. Encoding and decoding are
 shallow; decoding selects the same fields from a keyed table and restores the
 record's runtime identity. Its compatibility fingerprint is `t:` followed by
 those field names in declaration order, and the declared codec type must name

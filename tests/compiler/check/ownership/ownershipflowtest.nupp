@@ -2,6 +2,7 @@
 -- diagnostic spelling: accepted rows must keep the obligation usable exactly once;
 -- rejected rows must stop weakening at the first unsafe boundary.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -184,7 +185,7 @@ function M.capabilityRechecksAliasedAndInheritedFlowFacts(): nil
     local borrowed = T.capability(T.string, facts)
     assert(borrowed ~= empty and #borrowed.loans == 1)
     assert(borrowed.loans[1].roots[1] == root)
-    assert(T.capability(T.string, setmetatable({}, {__index = facts})) == borrowed)
+    assert(T.capability(T.string, legacy.set({}, {__index = facts})) == borrowed)
     alias.roots = nil
     assert(T.capability(T.string, facts) == empty)
     alias.retention = root

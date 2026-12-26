@@ -5,6 +5,7 @@ const {type Entry} = require("nupp.derive")
 
 local parser = require("nupp.cli.internal.optparser")
 local derive = require("nupp.derive")
+local metatable = require("nupp.internal.metatable")
 
 export type DecodeError = {
     @readonly kind: string,
@@ -36,7 +37,7 @@ local function failure(kind: string, message: string, token: parser.OptParser?, 
     }
 end
 
-local PREPARED: {[any]: any} = setmetatable({}, {__mode = "k"})
+local PREPARED: {[any]: any} = metatable.weak("k")
 
 local function prepared(entry: Entry): any
     local schema = entry.schema.data.cli
@@ -265,7 +266,7 @@ export function fromCLI(argv: {string}, entry: Entry): any, DecodeError?
     if initializer == nil then
         return nil, failure("invalidSchema", "CLI initializer is unavailable", nil, nil)
     end
-    local storage = setmetatable({}, entry.mt)
+    local storage = metatable.set({}, entry.mt)
 
     return initializer(storage, table.unpack(values, 1, schema.fieldCount)), nil
 end

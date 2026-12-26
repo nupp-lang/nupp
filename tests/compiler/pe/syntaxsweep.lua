@@ -644,7 +644,10 @@ M.STATEMENTS = {
     {"namedVararg", "local function f(...xs: any): any return xs[1] end say(f(4, 5))"},
     {"genericFunction", "local function f<A>(v: A): A return v end say(f(4))"},
     {"constructor", "local record Q x: integer constructor(self, n: integer) self.x = n end end say(Q(4).x)"},
-    {"metamethod", "local q: any = setmetatable({}, {__add = function(a: any, b: any): any return 7 end}) say(q + 1)"},
+    {
+        "metamethod",
+        "local record Q function __add(self, _other: any): any return 7 end end local q: any = Q() say(q + 1)"
+    },
     {
         "coroutine",
         "local c = coroutine.wrap(function(a: any): any local b = coroutine.yield(a) return b end) say(c(1)) say(c(2))"

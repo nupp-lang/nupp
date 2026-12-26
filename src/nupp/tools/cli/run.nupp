@@ -11,6 +11,7 @@ local errors = require("nupp.tools.cli.error")
 local usageError = errors.forCommand("run")
 local report = require("nupp.tools.cli.report")
 local cliModule = require("io.cli")
+local metatable = require("nupp.internal.metatable")
 
 local function configureGpuCosts(path: string?): (boolean, string?)
     local loaded, provider = pcall(require, "nupp.runtime.provider.gpucosts")
@@ -155,7 +156,7 @@ local function run(options: any): integer
     for index, value in ipairs(programArgs) do
         programArg[index] = value
     end
-    setmetatable(programArg, getmetatable(toolArg))
+    metatable.set(programArg, metatable.get(toolArg))
 
     local function activateArguments(arguments: any): nil
         rawset(_G, "arg", arguments)

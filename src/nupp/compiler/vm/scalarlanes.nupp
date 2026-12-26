@@ -15,6 +15,7 @@ element.
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local types = require("nupp.compiler.types")
+local metatable = require("nupp.internal.metatable")
 
 export const MODULE = "simd"
 export const RUNTIME = "lane"
@@ -116,7 +117,7 @@ export function species(node: any): boolean
     return named == "Species"
 end
 
-local calls: {[any]: any} = setmetatable({}, {__mode = "k"})
+local calls: {[any]: any} = metatable.weak("k")
 
 --- The callsite of node `node`'s lane runtime call, made once, or nil when
 --- the node is no lane operation.

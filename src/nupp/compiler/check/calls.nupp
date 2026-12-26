@@ -15,6 +15,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local members = require("nupp.compiler.types.members")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local relations = require("nupp.compiler.types.relations")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local generics = require("nupp.compiler.types.generics")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
@@ -982,6 +983,7 @@ export function install(c: state.Checker): Ops
     local function metamethodAs(bound: Type, name: string, receiver: Type): Type?
         if bound.tag == "nominal" then
             local ft = bound.metamethods and bound.metamethods[name]
+                or protocolmethods.contract(bound as T.Nominal, name)
             return ft and specializeSelf(bound, ft, receiver) or nil
         end
         if bound.tag == "intersection" then
@@ -1023,7 +1025,7 @@ export function install(c: state.Checker): Ops
             -- is the declaration applied to its own binders, the way it reads inside
             -- the body. The unapplied declaration is a type nothing can be written
             -- as, so a contract naming it could not be fulfilled by any function.
-            local ft = t.metamethods[name]
+            local ft = t.metamethods[name] or protocolmethods.contract(t as T.Nominal, name)
             return ft and specializeSelf(t, ft, generics.ownInstance(t)) or nil
         end
 
@@ -1469,6 +1471,8 @@ export function install(c: state.Checker): Ops
         end
         if regionCandidate then
             regionCandidate.calleeType = ft
+            -- `self` is the type whose method runs, whichever operand it is.
+            regionCandidate.receiver = ft.params[1]
         end
         local params, rets = ft.params, ft.rets
         local paramPack, retPack = ft.paramPack, ft.retPack

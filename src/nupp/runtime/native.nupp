@@ -6,6 +6,7 @@ The loader for the versioned Rust-native provider.
 module nupp.runtime.native
 
 export const ffi = require("ffi")
+local metatable = require("nupp.internal.metatable")
 
 ffi.cdef(
     [[
@@ -90,7 +91,7 @@ end
 
 --- Lazily resolved versioned symbols.
 --- @export
-export const C = setmetatable({}, {
+export const C = metatable.set({}, {
     __index = function(self: any, symbol: string): any
         local found = library()[symbol]
         rawset(self, symbol, found)

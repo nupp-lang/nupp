@@ -755,7 +755,7 @@ return run(function(): nil end)
         {
             "unproved record class exposure",
             [[
-rawset(Pair as any, "__gc", function(): nil end)
+(Pair as any).__gc = function(): nil end
 local p = Pair(left = 2, right = 3)
 return p.left
 ]]

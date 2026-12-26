@@ -286,11 +286,10 @@ surface, so a reader never sees a name the documentation refuses to describe.
 `--include-private`, or `includePrivate = true` on the docs target, includes
 every one of them.
 
-Metamethods are the one exception to the `_` rule. A metamethod is named for
-the operation it implements, so `__index` says which operator this is
-rather than that it is private, and a declared `metamethod` is documented like
-any other member. `@internal` still opts one out. See
-[metamethods.md](../language/metamethods.md) for declaring them.
+[Protocol methods](../language/metamethods.md) are the one exception to the `_`
+rule. One is named for the operation it implements, so `__index` says which
+operator this is rather than that it is private, and it is documented like any
+other member. `@internal` still opts one out.
 
 `@!internal` is a file-level inner annotation, not a docblock tag. Put it first
 in a namespace's `init.nupp` to keep that module and every descendant out of

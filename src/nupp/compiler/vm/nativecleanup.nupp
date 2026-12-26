@@ -4,9 +4,10 @@ local graph = require("nupp.compiler.vm.graph")
 local cleanup = require("nupp.compiler.vm.functioncleanup")
 local service = require("nupp.compiler.vm.nativeservice")
 local physical = require("nupp.compiler.vm.nativephysical")
+local metatable = require("nupp.internal.metatable")
 
 local primitive = {["nil"] = true, boolean = true, int64 = true, uint64 = true, float32 = true, float64 = true}
-local scalarPlans = setmetatable({}, {__mode = "k"})
+local scalarPlans = metatable.weak("k")
 
 local function need(ok: any, message: string): any
     -- The message is built only for a failure: checks run millions of times.
@@ -60,7 +61,7 @@ end
 -- copying callbacks cannot issue a service graph or a cleanup declaration.
 -- Default native profiles retain their existing refusal and control behavior.
 export function profile(base: any): any
-    need(type(base) == "table" and getmetatable(base) == nil, "plain native profile required")
+    need(type(base) == "table" and metatable.get(base) == nil, "plain native profile required")
     local profile = {}
     for key, value in pairs(base) do
         profile[key] = value

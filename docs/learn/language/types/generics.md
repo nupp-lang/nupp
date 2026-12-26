@@ -152,7 +152,7 @@ local record Registry<T is Named>
 end
 ```
 
-Inside the body, the parameter's fields, methods, and metamethods are read from
+Inside the body, the parameter's fields and methods are read from
 its bound, with `self` specialized back to the parameter.
 
 Bounds are checked where a generic is instantiated, not inside the subtyping
@@ -257,8 +257,8 @@ terminates.
 An application writes as many arguments as the declaration binds parameters.
 Fewer or more is `NUPP2146`, reported where the name is written rather than
 left to surface as a mismatch between two types that print the same. A trailing
-parameter the declaration defaulted may be left out, and `Type<Box>` and
-`metatable<Box>` name the declaration itself and so take none.
+parameter the declaration defaulted may be left out, and `Type<Box>`
+names the declaration itself and so takes none.
 
 The one other place a generic name stands alone is inside its own declaration,
 where it means that declaration applied to its own parameters -- `Node` in
@@ -289,25 +289,26 @@ end
 
 A subtype inheriting a `self`-returning contract gets its own type back rather
 than the declaring type. This is what makes an inherited
-`metamethod __call: function(self, ...): self` return the concrete record.
+`__add: function(self, other: self): self` return the concrete record.
 
-## Generic metamethods
+## Generic protocol methods
 
-A [metamethod contract](../metamethods.md#generic-indexing) may carry
-its own type parameters, which lets a typed key determine the result of an
-index:
+A [protocol method](../metamethods.md#indexing) may have its own type
+parameters, which lets a typed key determine the result of an index:
 
 ```nupp:fragment
 local record Key<T>
 end
 
 local record Store
-    metamethod __index: function<T>(self, key: Key<T>): T
-    metamethod __newindex: function<T>(self, key: Key<T>, value: T)
-end
+    function __index<T>(self, key: Key<T>): T
+        return self:find(key)
+    end
 
-local store: Store
-local namekey: Key<string>
+    function __newindex<T>(self, key: Key<T>, value: T)
+        self:put(key, value)
+    end
+end
 
 local name: string = store[namekey]
 store[namekey] = "saved"

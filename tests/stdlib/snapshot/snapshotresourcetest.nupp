@@ -3,6 +3,7 @@
 -- candidate fails.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local snapshot: any = loader("nupp.snapshot")
 local M = {}
 
@@ -29,12 +30,12 @@ function M.resourcesRestoreOnceWithAliasesAndCycles(): nil
     local value: any = {count = 42}
     snapshot.track(value, "game.counter")
     local root: any = {value, value}
-    rawset(root, "self", root)
+    legacy.rawset(root, "self", root)
     local bytes = snapshot.save(root, options)
     test.eq(calls, 1)
     local copy: any = snapshot.load(bytes, options)
-    test.truthy(rawequal(copy.self, copy) and rawequal(copy[1], copy[2]))
-    test.truthy(not rawequal(copy[1], value))
+    test.truthy(legacy.rawequal(copy.self, copy) and legacy.rawequal(copy[1], copy[2]))
+    test.truthy(not legacy.rawequal(copy[1], value))
     test.eq(copy[1].count, 42)
     test.falsy(pcall(snapshot.loadData, bytes))
     test.falsy(pcall(snapshot.saveData, value))

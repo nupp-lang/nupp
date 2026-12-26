@@ -17,6 +17,7 @@ key bottom-up never cycles.
 module nupp.compiler.types
 
 local numbertext = require("nupp.compiler.numbertext")
+local metatables = require("nupp.internal.metatable")
 
 -- These constructors refer to one another before their definitions.
 local constructors = {}
@@ -1105,7 +1106,7 @@ local arena: {[string]: Type} = {}
 local packArena: {[string]: Pack} = {}
 local packVarArena: {[string]: PackVar} = {}
 local capabilityArena: {[string]: Capability} = {}
-local capabilityIdentity = setmetatable({}, {__mode = "k"})
+local capabilityIdentity = metatables.weak("k")
 local nextCapabilityIdentity: integer = 0
 local identityNamespace = ""
 local constArena: {[string]: ConstTerm} = {}
@@ -1690,7 +1691,7 @@ end
 --- and over. What a union of two is depends only on their identities, ids and names,
 --- none of which change once a type exists, and on the arena, which only grows, so the
 --- same two give the same union for the life of the process.
-local unionPairs: {[Type]: {[Type]: Type}} = setmetatable({}, {__mode = "k"}) as {[Type]: {[Type]: Type}}
+local unionPairs: {[Type]: {[Type]: Type}} = metatables.weak("k") as {[Type]: {[Type]: Type}}
 
 function constructors.union(members: {Type}): Type
     if #members ~= 2 then
@@ -1707,7 +1708,7 @@ function constructors.union(members: {Type}): Type
     end
     local made = unionOf(members)
     if not known then
-        known = setmetatable({}, {__mode = "k"}) as {[Type]: Type}
+        known = metatables.weak("k") as {[Type]: Type}
         unionPairs[first] = known
     end
     known[second] = made

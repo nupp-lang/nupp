@@ -17,6 +17,7 @@ Functions, resources, and encoded behavior are refused.
 module nupp.compiler.project.plaincodec
 
 local imagebytes = require("nupp.compiler.vm.imagebytes")
+local metatableaccess = require("nupp.internal.metatable")
 
 -- The frame: magic, kind, payload length, payload checksum, payload.
 const MAGIC = "NUPPSAV1"
@@ -480,7 +481,7 @@ export function classifier(value: any, options: Options?): Classifier
             if tableMetatable ~= nil then
                 metatable = tableMetatable(item)
             else
-                metatable = getmetatable(item)
+                metatable = metatableaccess.get(item)
             end
             local schema = metatable ~= nil and recordSchema ~= nil and recordSchema(item) or nil
             if schema ~= nil then
@@ -1102,7 +1103,7 @@ export function decode(bytes: string, options: Options?): any
                         binding = bindRecord(schema)
                         bindings[shape] = binding
                     end
-                    setmetatable(values[i], binding.owner)
+                    metatableaccess.set(values[i], binding.owner)
                     local record: BoundRecord = {value = values[i], binding = binding}
                     records[#records + 1] = record
                     if i - 1 == rootObject then
@@ -1114,7 +1115,7 @@ export function decode(bytes: string, options: Options?): any
     end
     if replacement ~= nil then
         assert(rootRecord ~= nil, "snapshot: in-place root is not a record")
-        assert(rootRecord.binding.owner == getmetatable(replacement.target), "snapshot: in-place shape mismatch")
+        assert(rootRecord.binding.owner == metatableaccess.get(replacement.target), "snapshot: in-place shape mismatch")
     end
     for i, node in ipairs(nodes) do
         if node.kind == KIND_SLICE then
@@ -1237,7 +1238,7 @@ export function decode(bytes: string, options: Options?): any
             for index = #path, 1, -1 do
                 local tableIndex = path[index]
                 local owner = assert(metatables[tableIndex])
-                setmetatable(values[tableIndex], values[owner])
+                metatableaccess.set(values[tableIndex], values[owner])
                 metatables[tableIndex] = nil
             end
         end
