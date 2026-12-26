@@ -1,0 +1,158 @@
+module nupp.compiler.backend.x64.select
+
+--[[
+Instruction selection for x86-64: machine IR under an allocation to the bytes
+of one function. Each family of operations has a selection function of its own
+(integer, float, compare, memory and calls), which selects through the
+operations of nupp.compiler.backend.x64.state.
+]]
+
+const {type Family} = require("nupp.compiler.backend.backend")
+const allocate = require("nupp.compiler.backend.allocate")
+const ir = require("nupp.compiler.backend.ir")
+const family = require("nupp.compiler.backend.family")
+const code = require("nupp.compiler.backend.x64.code")
+const scalar = require("nupp.compiler.backend.x64.scalar")
+const target = require("nupp.compiler.backend.x64.target")
+const state = require("nupp.compiler.backend.x64.state")
+const calls = require("nupp.compiler.backend.x64.calls")
+const integer = require("nupp.compiler.backend.x64.integer")
+const float = require("nupp.compiler.backend.x64.float")
+const compare = require("nupp.compiler.backend.x64.compare")
+const memory = require("nupp.compiler.backend.x64.memory")
+
+const FIRST_ARGUMENT = 16
+const RAX = target.RAX
+const TMP = target.COPY
+const TMP2 = target.SCRATCH
+const FPTMP = target.FLOAT_COPY
+const FPTMP2 = target.FLOAT_SCRATCH
+const ARENA = target.ARENA
+
+const FAMILY_INTEGER: 1 = family.INTEGER as 1
+const FAMILY_FLOAT: 2 = family.FLOAT as 2
+const FAMILY_COMPARE: 3 = family.COMPARE as 3
+const FAMILY_BRANCH: 4 = family.BRANCH as 4
+const FAMILY_CONVERT: 5 = family.CONVERT as 5
+const FAMILY_MEMORY: 6 = family.MEMORY as 6
+const FAMILY_CALL: 7 = family.CALL as 7
+
+const OP_ICONST: 1 = ir.OP_ICONST as 1
+const OP_FCONST: 2 = ir.OP_FCONST as 2
+
+--- The selection function of each operation family.
+export const families: {
+    Family
+} = {
+    [FAMILY_INTEGER] = integer.integer,
+    [FAMILY_FLOAT] = float.float,
+    [FAMILY_COMPARE] = compare.compare,
+    [FAMILY_BRANCH] = compare.leave,
+    [FAMILY_CONVERT] = float.conversion,
+    [FAMILY_MEMORY] = memory.access,
+    [FAMILY_CALL] = calls.call,
+    [family.VECTOR] = memory.vector
+}
+
+--- One selected function.
+export type Result = state.Result
+
+--- Allocates the registers of `f`, whose C calls follow System V or Win64.
+export function allocateRegisters(f: ir.Function, systemV: boolean): allocate.Allocation
+    return allocate.run(f, target.allocator(systemV))
+end
+
+-- Moves the parameters to where they live.
+local function entry(s: state.State): nil
+    local f = s.f
+    local a = s.a
+    local b = s.b
+    local src: {integer}, dst: {integer}, kinds: {integer} = {}, {}, {}
+    for i, kind in ipairs(f.signature.params) do
+        local value = f.params[f.firstParam[1] + i - 1]
+        local from = s.incoming.registers[i]
+        if from ~= nil then
+            src[#src + 1], dst[#dst + 1], kinds[#kinds + 1] = from, a.location[value], kind
+        end
+    end
+    state.move(s, src, dst, kinds)
+    for i, kind in ipairs(f.signature.params) do
+        local offset = s.incoming.offsets[i]
+        if offset ~= nil then
+            local dest = ir.isFloat(kind) and FPTMP or TMP
+            scalar.load(b, dest, ARENA, FIRST_ARGUMENT + offset, kind, 0, false)
+            state.write(s, f.params[f.firstParam[1] + i - 1], dest)
+        end
+    end
+end
+
+-- Fills `i` with the instruction at `at` and reads its first two operands.
+local function describe(s: state.State, i: state.Instruction, at: integer): nil
+    local f = s.f
+    local op, kind, first, n = f.op[at], f.kind[at], f.firstArg[at], f.nargs[at]
+    i.at, i.op, i.kind, i.first, i.n = at, op, kind, first, n
+    i.aux, i.imm, i.result = f.aux[at], f.imm[at], f.result[at]
+    i.bits = state.bitsOf(kind)
+    i.srcKind = n >= 1 and f.valueKinds[f.args[first]] or kind
+    i.srcBits = state.bitsOf(i.srcKind)
+    i.mathWidth = i.bits < 32 and 32 or i.bits
+    i.immediate = s.immediates[at]
+    i.dst = ir.isFloat(kind) and FPTMP or RAX
+end
+
+-- Reads the first two operands of `i`, less a literal it encodes.
+local function operands(s: state.State, i: state.Instruction): nil
+    local f = s.f
+    i.x = i.n >= 1 and state.read(s, f.args[i.first], TMP, FPTMP) or 0
+    i.y = i.n >= 2 and i.immediate == nil and state.read(s, f.args[i.first + 1], TMP2, FPTMP2) or 0
+end
+
+-- Selects instruction `at` through its family's function.
+local function selectInstruction(s: state.State, at: integer): nil
+    local i = s.instruction
+    describe(s, i, at)
+    local op, kind = i.op, family.of[i.op]
+    if kind == FAMILY_BRANCH then
+        compare.leave(s, i)
+        return
+    elseif kind == FAMILY_CALL then
+        calls.call(s, i)
+        return
+    elseif s.block.fused and at == s.block.compareAt then
+        compare.fusedFlags(s, i)
+        return
+    elseif (op == OP_ICONST or op == OP_FCONST) and (s.uses[i.result] or 0) == 0 then
+        -- A folded displacement can leave its constant without a machine use.
+        return
+    end
+    operands(s, i)
+    local _ = switch kind do
+        case FAMILY_INTEGER -> integer.integer(s, i)
+        case FAMILY_FLOAT -> float.float(s, i)
+        case FAMILY_COMPARE -> compare.compare(s, i)
+        case FAMILY_CONVERT -> float.conversion(s, i)
+        case FAMILY_MEMORY -> memory.access(s, i)
+        else -> memory.vector(s, i)
+    end
+    if i.result ~= 0 then
+        state.write(s, i.result, i.dst)
+    end
+end
+
+--- Selects `f`, whose C calls follow System V or Win64, under `allocation` or
+--- one made here.
+export function run(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?): Result
+    local s = state.new(f, systemV, allocation)
+    entry(s)
+    local order = s.a.blockOrder
+    for at, block in ipairs(order) do
+        code.label(s.b, block)
+        compare.prepare(s, block, order[at + 1] or 0)
+        for instruction = f.blockStart[block], f.blockEnd[block] do
+            selectInstruction(s, instruction)
+        end
+    end
+    local finished = code.finish(s.b)
+
+    return {bytes = finished.bytes, calls = finished.calls, frameBytes = s.frame}
+end

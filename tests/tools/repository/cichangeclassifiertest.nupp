@@ -515,7 +515,7 @@ function M.theCoreSurfaceNamesWhatTheCoreRegressionStepRuns(): nil
         "src/nupp/runtime/core/frames.nupp",
         "src/nupp/core/guestbuild.nupp",
         "src/nupp/compiler/vm/programgraph.nupp",
-        "src/nupp/compiler/s0/select.nupp",
+        "src/nupp/compiler/backend/arm64/select.nupp",
         "tests/core/guests/inventory.json",
         "tests/core/units/run.lua"
     }) do
@@ -1166,9 +1166,9 @@ function M.everyTierUpInputReachesTheTierUpSurface(): nil
         "tests/compiler/pe/corpus/scalar.nupp",
         "tests/compiler/pe/corpus/scalarsamples.lua",
         "src/nupp/compiler/pe/graphstage.nupp",
-        "src/nupp/compiler/s0/x64select.nupp",
-        "src/nupp/compiler/s0/allocate.nupp",
-        "src/nupp/compiler/s0/nativegraph.nupp",
+        "src/nupp/compiler/backend/x64/select.nupp",
+        "src/nupp/compiler/backend/allocate.nupp",
+        "src/nupp/compiler/backend/nativegraph.nupp",
         "src/nupp/compiler/vm/nativeservice.nupp",
         "native/corebridge/main.c",
         "src/nupp/core/guestshim.nupp",

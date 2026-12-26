@@ -1,0 +1,88 @@
+-- The allocations a file's typed bytecode leaves on the collected heap
+-- (nupp.compiler.vm.fallbackreport), as `nupp bc --fallbacks` lists them.
+local M = {}
+
+local loader: any = require
+local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
+local fallbackreport: any = loader("nupp.compiler.vm.fallbackreport")
+local scratchdir: any = loader("helpers.scratchdir")
+local test = loader("assert")
+
+const SOURCE = [[
+module sample
+
+export record Point
+    x: number
+    y: number
+end
+
+export function stays(): number
+    local point = Point(x = 1.0, y = 2.0)
+    return point.x + point.y
+end
+
+export function returned(): Point
+    return Point(x = 1.0, y = 3.0)
+end
+
+export function items(n: integer): integer
+    local found: {integer} = {}
+    found[1] = n
+    return found[1]
+end
+
+export function joined(a: string, b: string): string
+    return a .. b
+end
+
+export function counts(a: integer, b: integer): integer
+    return a + b
+end
+]]
+
+-- The report of SOURCE: each function's lines and reasons.
+local function reported(): {[string]: string}
+    local dir = scratchdir.holding({["nupp.lua"] = "return {include = {\".\"}}\n", ["sample.nupp"] = SOURCE})
+    local ok, found, problem = pcall(coreinspect.fallbacks, dir, dir .. "/sample.nupp")
+    scratchdir.remove(dir)
+    assert(ok, tostring(found))
+    assert(found, problem and problem.message)
+    local out: {[string]: string} = {}
+    for _, fallback in ipairs(found) do
+        local row = ("%d %s"):format(fallback.line, fallback.reason)
+        local before = out[fallback.name]
+        out[fallback.name] = before and before .. "; " .. row or row
+    end
+
+    return out
+end
+
+function M.listsWhatTheBytecodeLeavesOnTheCollectedHeap(): nil
+    local found = reported()
+    test.eq(found.stays, nil, "a record in frame storage")
+    test.eq(found.counts, nil, "a function that allocates nothing")
+    test.eq(found.returned, "14 a record: it is returned")
+    test.eq(found.joined, "24 a string: it is returned")
+    test.eq(found.items, "18 an array: placement gives it frame storage, which the bytecode has no form for yet")
+end
+
+function M.leavesOutWhatTheLoweringAdds(): nil
+    for name in pairs(reported()) do
+        test.eq(SOURCE:find("function " .. name, 1, true) ~= nil, true, name)
+    end
+end
+
+-- An instruction this list does not know must not pass for one that allocates nothing.
+function M.aLibraryCallNobodyListedIsReported(): nil
+    local catalog = {
+        modules = {{parsed = {root = {}, analysis = {functions = {}, byDefinition = {}, bodies = {}}}}},
+        owners = {{name = "f", kind = "function"}}
+    }
+    local code = {functions = {{owner = 0, instructions = {{"LibCall", 0, 65535, 0, 0}, {"Ret", 0}}, lines = {3, 4}}}}
+    local found = fallbackreport.of(code, catalog)
+    test.eq(#found, 1)
+    test.eq(found[1].line, 3)
+    test.eq(found[1].reason, "the library call UNKNOWN may allocate its result")
+end
+
+return M

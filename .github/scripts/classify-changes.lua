@@ -303,7 +303,7 @@ local rules = {
     {"^src/nupp/runtime/core/", {"core"}},
     {"^src/nupp/core/", {"core"}},
     {"^src/nupp/compiler/vm/", {"core"}},
-    {"^src/nupp/compiler/s0/", {"core"}},
+    {"^src/nupp/compiler/backend/", {"core"}},
     {"^tests/core/", {"core"}},
     -- The C bridge the guests run through, which that leg also runs under
     -- the sanitizers.
@@ -361,9 +361,9 @@ local rules = {
     -- the fixture itself. The other rules still contribute their own surfaces.
     {"^src/nupp/compiler/pe/tierup%.nupp$", {"tier-up"}},
     {"^src/nupp/compiler/pe/graphstage%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/s0/x64", {"tier-up"}},
-    {"^src/nupp/compiler/s0/allocate%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/s0/nativegraph%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/backend/x64/", {"tier-up"}},
+    {"^src/nupp/compiler/backend/allocate%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/backend/nativegraph%.nupp$", {"tier-up"}},
     {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"tier-up"}},
     {"^native/corebridge/main%.c$", {"tier-up"}},
     {"^src/nupp/core/guestshim%.nupp$", {"tier-up"}},

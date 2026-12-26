@@ -1,0 +1,93 @@
+module nupp.compiler.backend.x64.memory
+
+-- Loads and stores, and the vector operations.
+
+const ir = require("nupp.compiler.backend.ir")
+const encoding = require("nupp.compiler.backend.x64.encode")
+const scalar = require("nupp.compiler.backend.x64.scalar")
+const target = require("nupp.compiler.backend.x64.target")
+const state = require("nupp.compiler.backend.x64.state")
+
+const RDX = target.RDX
+const FPTMP = target.FLOAT_COPY
+const FPTMP2 = target.FLOAT_SCRATCH
+const SIGNED_DWORD_LIMIT = 1 << 31
+
+const OP_LOAD: 23 = ir.OP_LOAD as 23
+const OP_SLOAD: 24 = ir.OP_SLOAD as 24
+const OP_STORE: 25 = ir.OP_STORE as 25
+const OP_VLOAD: 55 = ir.OP_VLOAD as 55
+const OP_VSPLAT: 56 = ir.OP_VSPLAT as 56
+const OP_VBIN: 57 = ir.OP_VBIN as 57
+const OP_VREDUCE: 58 = ir.OP_VREDUCE as 58
+
+local function vectorDestination(s: state.State, result: integer): integer
+    local a = s.a
+    local location = a.location[result]
+    return location > 0 and target.register(location) or FPTMP
+end
+
+local function vectorLoad(s: state.State, dst: integer, base: integer, offset: integer, index: integer?): nil
+    if offset < -SIGNED_DWORD_LIMIT or offset >= SIGNED_DWORD_LIMIT then
+        assert(index == nil and base ~= RDX, "x64: large vector address s.uses its displacement register")
+        state.emit(s, encoding.moveImmediate(RDX, offset))
+        state.emit(s, encoding.loadVector(dst, base, 0, RDX))
+    else
+        state.emit(s, encoding.loadVector(dst, base, offset, index))
+    end
+end
+
+--- Selects a scalar load or store.
+export function access(s: state.State, i: state.Instruction): nil
+    local b = s.b
+    local op, aux, kind, imm, srcKind, x = i.op, i.aux, i.kind, i.imm, i.srcKind, i.x
+    local y, dst = i.y, i.dst
+    local _ = switch op do
+        case OP_LOAD, OP_SLOAD -> do
+            scalar.load(b, dst, x, imm, kind, aux, op == OP_SLOAD)
+            yield true
+        end
+        case OP_STORE -> do
+            scalar.store(b, x, y, imm, srcKind, aux)
+            yield true
+        end
+        else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
+    end
+    i.dst = dst
+end
+
+--- Selects a vector operation.
+export function vector(s: state.State, i: state.Instruction): nil
+    local op, imm, result, n, x, y = i.op, i.imm, i.result, i.n, i.x, i.y
+    local dst = i.dst
+    local _ = switch op do
+        case OP_VLOAD -> do
+            dst = vectorDestination(s, result)
+            vectorLoad(s, dst, x, imm, n == 2 and y or nil)
+            yield true
+        end
+        case OP_VSPLAT -> do
+            assert(imm == 0, "x64: vector splat needs a zero literal")
+            dst = vectorDestination(s, result)
+            state.emit(s, encoding.zeroVector(dst))
+            yield true
+        end
+        case OP_VBIN -> do
+            dst = vectorDestination(s, result)
+            if dst == y then
+                x, y = y, x
+            end
+            if dst ~= x then
+                state.emit(s, encoding.registers(32, "\x0f\x28", dst, x))
+            end
+            state.emit(s, encoding.addI64x2(dst, y))
+            yield true
+        end
+        case OP_VREDUCE -> do
+            state.emit(s, encoding.sumI64x2(dst, x, FPTMP2))
+            yield true
+        end
+        else -> error("x64: unsupported operation " .. ir.opNames[op], 0)
+    end
+    i.dst = dst
+end

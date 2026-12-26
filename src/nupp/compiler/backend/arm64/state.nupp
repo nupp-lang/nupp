@@ -1,0 +1,801 @@
+module nupp.compiler.backend.arm64.state
+
+--[[
+What selecting one function on arm64 keeps as it goes, and the operations
+every family of instructions selects through: emitting a word, reading and
+writing values where the allocator put them, and moving them.
+]]
+
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+const arm = require("nupp.compiler.backend.arm64.encode")
+const target = require("nupp.compiler.backend.arm64.target")
+const shape = require("nupp.compiler.backend.arm64.shape")
+const flow = require("nupp.compiler.backend.arm64.flow")
+const plan = require("nupp.compiler.backend.arm64.plan")
+
+const ICONST: 1 = ir.OP_ICONST as 1
+const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
+const RETURN_CALL: 49 = ir.OP_RETURN_CALL as 49
+const RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
+
+-- The arena frame's header holds LR and a temporary general register.
+const HEADER_BYTES: integer = 16
+const WORD: integer = 8
+-- The words borrowed temporaries are put aside in, and a call's arguments
+-- are staged in.
+const SCRATCH_WORDS: integer = 8
+const STAGE_WORDS: integer = 17
+
+--- The relocations a selected function leaves for whoever places it: a tail
+--- branch or a call of a function by name, and an import's table word.
+export const B26 = 1
+
+export const BL26 = 2
+
+export const IMPORT_LOAD = 3
+
+--- A foreign symbol's table word: the linker adds the slot to the scaled offset.
+export const FOREIGN_CELL = 4
+
+--- One selected function.
+export type Code = {
+    words: {integer},
+    fixupWord: {integer},
+    fixupKind: {integer},
+    fixupName: {string},
+    fixupAddend: {integer},
+    blockWord: {integer},
+    frameBytes: integer,
+    stackOffsets: {integer},
+    opWords: {integer},
+    opCounts: {integer}
+}
+
+--- The selection of one function `f` under allocation `a`, into `code`.
+export type State = {
+    f: ir.Function,
+    a: allocate.Allocation,
+    code: Code,
+
+    --- Where the scratch, call staging and preserved-register words of the
+    --- arena frame begin.
+    scratchBase: integer,
+    stageBase: integer,
+    preservedBase: integer,
+
+    --- The registers the internal convention preserves that this function
+    --- puts a value in, stored on entry and loaded before it leaves, by
+    --- their place in target.internalIntegerPreserved.
+    preservedUsed: {integer},
+
+    --- A local branch's word, its block, and above bit 32 of that its
+    --- condition plus one (zero for an unconditional branch).
+    localWord: {integer},
+    localBlock: {integer},
+
+    --- The registers borrowed as temporaries, and which registers this
+    --- instruction's values are in (occupied) and it already took (used).
+    borrowed: {integer},
+    borrowedCount: integer,
+    occupied: {integer},
+    occupiedStamp: integer,
+    used: {integer},
+    usedStamp: integer,
+
+    moveTarget: allocate.Target,
+    moveWorkspace: any,
+    transportSources: {integer},
+    transportDestinations: {integer},
+    transportKinds: {integer},
+
+    --- Where abi puts each argument: its register, or 0 for one on the C
+    --- stack, at its offset with its size; and what a staged call restores.
+    abiRegisters: {integer},
+    abiOffsets: {integer},
+    abiSizes: {integer},
+    stagedRegisters: {integer},
+
+    --- What prepare decided (nupp.compiler.backend.arm64.plan).
+    plan: plan.Plan,
+
+    --- The register of each operand of this instruction.
+    regs: {integer},
+
+    --- The instruction being selected.
+    instruction: Instruction,
+
+    --- A value with a save slot keeps its register: it is written to the slot
+    --- where it is defined, a call that clobbers the register marks it stale,
+    --- and its next use reloads it (Allocation.saveSlot). `current` holds the
+    --- values whose register is known to hold them here, `saved` lists the
+    --- values with a save slot, and `exits` what each selected block leaves
+    --- current.
+    current: {[integer]: boolean},
+    saved: {integer},
+    exits: {[integer]: {[integer]: boolean}},
+
+    --- Whether the instruction selected last left its narrow result
+    --- zero-extended already.
+    extended: boolean,
+
+    --- The call arguments made in their registers after the moves.
+    late: {integer},
+
+    --- A function that dispatches (a tail call) saves lazily: a value is
+    --- stored before a call it is live across, unless this block stored
+    --- it already, and every block ends with what is live out of it in
+    --- its registers. Its paths that call nothing touch no save slot.
+    --- `storedExits` holds the values each selected block leaves stored.
+    lazy: boolean,
+    stored: {[integer]: boolean},
+    storedExits: {[integer]: {[integer]: boolean}},
+
+    --- The blocks selected, in order, and which those are (flow.emittedBlocks);
+    --- how many named edges enter each block, and from which
+    --- (flow.namedPredecessors).
+    emitted: {integer},
+    reached: {[integer]: boolean},
+    named: {integer},
+    sources: {{integer}},
+
+    --- The headers of loops that call nothing, with their entries from
+    --- outside (flow.callFreeLoops), and the blocks that are such entries.
+    loops: {[integer]: {integer}},
+    entersLoop: {[integer]: boolean},
+
+    --- The comparison whose flags are set, its condition (-1 when no flags
+    --- are), and the selects still to read them.
+    fusedValue: integer,
+    fusedCondition: integer,
+    fusedReaders: integer,
+
+    --- The word a conditional compare was selected at, until its block's
+    --- branch: nothing may come between them.
+    chained: integer,
+
+    --- The first word a pair may begin at: the current block's first.
+    pairFloor: integer,
+
+    --- Where each block is selected, and the conditional branches whose
+    --- edge moves are selected after every block: the word, the edge
+    --- and the condition it is taken on.
+    rank: {[integer]: integer},
+    laterWord: {integer},
+    laterEdge: {integer},
+    laterCondition: {integer},
+    blocksEnd: integer,
+
+    --- Whether this path has stored LR in the frame's first word, whether
+    --- a call left LR stale, and both as each selected block leaves them.
+    lrSaved: boolean,
+    lrStale: boolean,
+    lrSavedExits: {[integer]: boolean},
+    lrStaleExits: {[integer]: boolean},
+
+    --- The registers vector values are in. One is never borrowed as a
+    --- temporary: what is put aside and brought back is its low half.
+    vectors: {[integer]: boolean}
+}
+
+--- One instruction as its family's selection function takes it.
+export type Instruction = {
+    at: integer,
+    op: integer,
+    result: integer,
+    kind: integer,
+    width: integer,
+
+    --- Its block, and that block's place in the order selected.
+    block: integer,
+    order: integer,
+
+    --- The block selected next, or 0.
+    nextBlock: integer,
+
+    --- Its operands: `nargs` of `args` from `firstArg`, a recipe's when it
+    --- fused with its producer (plan.prepare).
+    args: {integer},
+    firstArg: integer,
+    nargs: integer,
+    recipe: {integer}?,
+
+    --- The literal it encodes and which operand that is, 0 for none.
+    immediate: integer?,
+    immediateArg: integer,
+
+    --- Whether it selects as nothing.
+    omitted: boolean,
+
+    --- For a comparison: whether the next instruction branches on it,
+    --- whether nothing else reads it, and whether only selects read it.
+    branched: boolean,
+    fused: boolean,
+    selected: boolean,
+
+    --- The registers of its result and its first three operands.
+    rd: integer,
+    x: integer,
+    y: integer,
+    z: integer
+}
+
+-- The registers the internal convention preserves that hold a value of `f`.
+local function preservedRegisters(f: ir.Function, a: allocate.Allocation): {integer}
+    local saves: {[integer]: boolean} = {}
+    for _, reg in ipairs(target.internalIntegerPreserved) do
+        saves[reg] = true
+    end
+    local held: {[integer]: boolean} = {}
+    for v = 1, #f.valueKinds do
+        local location = a.location[v] or 0
+        if location > 0 and saves[location] then
+            held[location] = true
+        end
+    end
+    -- A parallel move may pass through any register its moves name.
+    for _, location in pairs(a.moveTarget) do
+        if location > 0 and saves[location] then
+            held[location] = true
+        end
+    end
+    local out: {integer} = {}
+    for at, reg in ipairs(target.internalIntegerPreserved) do
+        if held[reg] and not f.chained then
+            out[#out + 1] = at
+        end
+    end
+
+    return out
+end
+
+-- The registers the vector values of `f` are in.
+local function vectorRegisters(f: ir.Function, a: allocate.Allocation): {[integer]: boolean}
+    local held: {[integer]: boolean} = {}
+    if ir.hasVectors(f) then
+        ir.checkVectors(f)
+        for value, kind in ipairs(f.valueKinds) do
+            if kind == ir.V128 then
+                assert(
+                    a.location[value] > 0 and a.saveSlot[value] == 0,
+                    "S0 select: a vector value has no register of its own"
+                )
+                held[a.location[value]] = true
+            end
+        end
+    end
+
+    return held
+end
+
+-- A list of `count` zeros.
+local function zeros(count: integer): {integer}
+    local out: {integer} = {}
+    for i = 1, count do
+        out[i] = 0
+    end
+
+    return out
+end
+
+local function newCode(f: ir.Function, a: allocate.Allocation): Code
+    return {
+        words = {},
+        fixupWord = {},
+        fixupKind = {},
+        fixupName = {},
+        fixupAddend = {},
+        blockWord = {},
+        frameBytes = 0,
+        stackOffsets = {},
+        opWords = zeros(#ir.opNames),
+        opCounts = zeros(#ir.opNames)
+    }
+end
+
+--- The state selection of `f` under `a` starts from: its arena frame laid
+--- out, its plan made and nothing emitted. `eagerCallSaves` stores each saved
+--- value where it is defined.
+export function new(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean): State
+    local code = newCode(f, a)
+    local cursor: integer = HEADER_BYTES + a.spillSlots * WORD
+    for slot, bytes in ipairs(f.stackBytes) do
+        cursor = shape.align(cursor, f.stackAlign[slot])
+        code.stackOffsets[slot], cursor = cursor, cursor + bytes
+    end
+    local scratchBase = shape.align(cursor, WORD)
+    local stageBase = scratchBase + SCRATCH_WORDS * WORD
+    -- After the staging words, a word for each register the internal
+    -- convention preserves.
+    local preservedBase = stageBase + STAGE_WORDS * WORD
+    code.frameBytes = shape.align(preservedBase + #target.internalIntegerPreserved * WORD, 16)
+    assert(code.frameBytes < 16777216, "S0 select: arena frame exceeds address increment range")
+    local lazy = false
+    if not eagerCallSaves then
+        for _, op in ipairs(f.op) do
+            lazy = lazy or op == RETURN_CALL or op == RETURN_CALL_INDIRECT
+        end
+    end
+    local saved: {integer} = {}
+    for value, slot in ipairs(a.saveSlot) do
+        if slot ~= 0 then
+            saved[#saved + 1] = value
+        end
+    end
+    local emitted, reached = flow.emittedBlocks(f, a)
+    local named, sources = flow.namedPredecessors(f, reached)
+    local s: State = {
+        f = f,
+        a = a,
+        code = code,
+        scratchBase = scratchBase,
+        stageBase = stageBase,
+        preservedBase = preservedBase,
+        preservedUsed = preservedRegisters(f, a),
+        localWord = {},
+        localBlock = {},
+        borrowed = {},
+        borrowedCount = 0,
+        occupied = zeros(target.PHYSICAL_REGISTERS),
+        occupiedStamp = 0,
+        used = zeros(target.PHYSICAL_REGISTERS),
+        usedStamp = 0,
+        moveTarget = target.allocator(),
+        moveWorkspace = allocate.workspace(),
+        transportSources = {},
+        transportDestinations = {},
+        transportKinds = {},
+        abiRegisters = {},
+        abiOffsets = {},
+        abiSizes = {},
+        stagedRegisters = {},
+        plan = plan.prepare(f, a, reached),
+        regs = {},
+        instruction = {
+            at = 0,
+            op = 0,
+            result = 0,
+            kind = 0,
+            width = 0,
+            block = 0,
+            order = 0,
+            nextBlock = 0,
+            args = f.args,
+            firstArg = 0,
+            nargs = 0,
+            recipe = nil,
+            immediate = nil,
+            immediateArg = 0,
+            omitted = false,
+            branched = false,
+            fused = false,
+            selected = false,
+            rd = 0,
+            x = 0,
+            y = 0,
+            z = 0
+        },
+        current = {},
+        saved = saved,
+        exits = {},
+        extended = false,
+        late = {},
+        lazy = lazy,
+        stored = {},
+        storedExits = {},
+        emitted = emitted,
+        reached = reached,
+        named = named,
+        sources = sources,
+        loops = {},
+        entersLoop = {},
+        fusedValue = 0,
+        fusedCondition = -1,
+        fusedReaders = 0,
+        chained = 0,
+        pairFloor = 1,
+        rank = {},
+        laterWord = {},
+        laterEdge = {},
+        laterCondition = {},
+        blocksEnd = 0,
+        lrSaved = false,
+        lrStale = false,
+        lrSavedExits = {},
+        lrStaleExits = {},
+        vectors = vectorRegisters(f, a)
+    }
+    if #saved > 0 and not lazy then
+        s.loops = flow.callFreeLoops(f, emitted, sources)
+        for _, entering in pairs(s.loops) do
+            for _, from in ipairs(entering) do
+                s.entersLoop[from] = true
+            end
+        end
+    end
+    for order, block in ipairs(emitted) do
+        s.rank[block] = order
+    end
+
+    return s
+end
+
+--- Two 64-bit loads or stores of neighbouring words from one base, the
+--- second just after the first in one block, are one pair (saves around a
+--- call, their reloads after it). A load pairs only when the first leaves
+--- the base and the second's register alone.
+export function emit(s: State, word: integer): nil
+    local code = s.code
+    assert(word >= 0 and word <= 0xffffffff, "S0 select: codeword range")
+    local last = #code.words
+    local before = last >= s.pairFloor and code.words[last] or 0
+    -- Lowering the frame after a call and raising it again for the next
+    -- leave it where it is.
+    local frame = 23 | (23 << 5)
+    if word & 0xff8003ff == 0x91000000 | frame and before == word | 0x40000000 then
+        code.words[last] = nil
+        return
+    end
+    local kind = word & 0xffc00000
+    if (kind == 0xf9400000 or kind == 0xf9000000) and before & 0xffc00000 == kind then
+        local rt, base, at = word & 31, (word >> 5) & 31, ((word >> 10) & 0xfff) * 8
+        local first, firstBase, firstAt = before & 31, (before >> 5) & 31, ((before >> 10) & 0xfff) * 8
+        local load = kind == 0xf9400000
+        local clear = not load or first ~= base and first ~= rt
+        if base == firstBase and clear and (rt ~= first or not load) then
+            if at == firstAt + 8 and firstAt <= 504 then
+                code.words[last] = load and arm.ldp(64, first, rt, base, firstAt, 0)
+                    or arm.stp(64, first, rt, base, firstAt, 0)
+                return
+            elseif at == firstAt - 8 and at <= 504 and rt ~= first then
+                code.words[last] = load and arm.ldp(64, rt, first, base, at, 0) or arm.stp(64, rt, first, base, at, 0)
+                return
+            end
+        end
+    end
+    code.words[#code.words + 1] = word
+end
+
+export function constant(s: State, rd: integer, value: integer, width: integer): nil
+    local halves = width // 16
+    local nonzero, nonones = 0, 0
+    for half = 0, halves - 1 do
+        local part = (value >> (half * 16)) & 65535
+        if part ~= 0 then
+            nonzero = nonzero + 1
+        end
+        if part ~= 65535 then
+            nonones = nonones + 1
+        end
+    end
+    if math.min(nonzero, nonones) > 1 then
+        local n, r, last = shape.logical(value, width)
+        if n >= 0 then
+            emit(s, arm.orr_imm(width, rd, 31, n, r, last))
+            return
+        end
+    end
+    local invert = nonones < nonzero
+    local first = true
+    for half = 0, halves - 1 do
+        local part = (value >> (half * 16)) & 65535
+        if (invert and part ~= 65535) or (not invert and part ~= 0) then
+            if first then
+                emit(s, invert and arm.movn(width, rd, (~part) & 65535, half) or arm.movz(width, rd, part, half))
+                first = false
+            else
+                emit(s, arm.movk(width, rd, part, half))
+            end
+        end
+    end
+    if first then
+        emit(s, invert and arm.movn(width, rd, 0, 0) or arm.movz(width, rd, 0, 0))
+    end
+end
+
+export function addOffset(s: State, rd: integer, rn: integer, amount: integer): nil
+    assert(amount >= 0 and amount < 16777216, "S0 select: address increment range")
+    local high, low = amount >> 12, amount & 4095
+    if high ~= 0 then
+        emit(s, arm.add_imm(64, rd, rn, high, 1));
+        rn = rd
+    end
+    if low ~= 0 or high == 0 then
+        emit(s, arm.add_imm(64, rd, rn, low, 0))
+    end
+end
+
+export function spillOffset(s: State, location: integer): integer
+    local a = s.a
+    assert(location < 0 and -location <= a.spillSlots, "S0 select: invalid spill")
+    return 16 + (-location - 1) * 8
+end
+
+--- The selector's arena header holds LR at +0 and a temporary GPR at +8.
+--- These words are independent of logical guest Frame storage.
+export function memory(s: State, reg: integer, offset: integer, store: boolean): nil
+    local code = s.code
+    assert(offset >= 0 and offset % 8 == 0 and offset <= code.frameBytes - 8, "S0 select: arena access range")
+    local base: integer = 23
+    if offset > 32760 then
+        base = reg == 17 and 17 or 16
+        emit(s, arm.str(8, base, 23, 8))
+        addOffset(s, base, 23, offset & -4096)
+        offset = offset & 4095
+    end
+    if reg >= 65 then
+        emit(s, store and arm.str_fp(64, reg - 65, base, offset) or arm.ldr_fp(64, reg - 65, base, offset))
+    else
+        emit(s, store and arm.str(8, reg - 1, base, offset) or arm.ldr(8, reg - 1, base, offset))
+    end
+    if base ~= 23 then
+        emit(s, arm.ldr(8, base, 23, 8))
+    end
+end
+
+export function save(s: State, reg: integer, offset: integer): nil
+    memory(s, reg, offset, true)
+end
+
+export function restore(s: State, reg: integer, offset: integer): nil
+    memory(s, reg, offset, false)
+end
+
+--- Writes a saved value to its slot where it is `defining` it, and
+--- otherwise reloads it if a call left its register stale.
+export function hold(s: State, value: integer, defining: boolean): nil
+    local a = s.a
+    if a.saveSlot[value] ~= 0 and (defining or not s.current[value]) then
+        if not (defining and s.lazy) then
+            memory(s, a.location[value], spillOffset(s, -a.saveSlot[value]), defining)
+        end
+        s.current[value] = true
+    end
+end
+
+export function temporary(s: State, floating: boolean): integer
+    local first, last = floating and 96 or 18, floating and 65 or 1
+    for p = first, last, -1 do
+        local allowed = (floating or p == 17 or p == 18 or p <= 16) and s.vectors[p] ~= true
+        if allowed and s.used[p] ~= s.usedStamp and s.occupied[p] ~= s.occupiedStamp then
+            s.used[p] = s.usedStamp
+            if p ~= 17 and p ~= 18 and p ~= 96 then
+                assert(s.borrowedCount < 8, "S0 select: scratch capacity")
+                save(s, p, s.scratchBase + s.borrowedCount * 8)
+                s.borrowedCount = s.borrowedCount + 1
+                s.borrowed[s.borrowedCount] = p
+            end
+            return target.register(p)
+        end
+    end
+    error("S0 select: no scratch register")
+end
+
+export function source(s: State, value: integer): integer
+    local f = s.f
+    local a = s.a
+    local code = s.code
+    local location, kind = a.location[value], f.valueKinds[value]
+    assert(location ~= 0, "S0 select: unallocated source")
+    if location > 0 then
+        hold(s, value, false)
+        return target.register(location)
+    end
+    local reg = temporary(s, ir.isFloat(kind))
+    local remat = a.rematerialize[value]
+    if remat ~= 0 and f.op[remat] == ICONST then
+        constant(s, reg, f.imm[remat], shape.machine(kind))
+    elseif remat ~= 0 and f.op[remat] == STACK_ADDR then
+        addOffset(s, reg, 23, code.stackOffsets[f.aux[remat]] + f.imm[remat])
+    else
+        restore(s, ir.isFloat(kind) and reg + 65 or reg + 1, spillOffset(s, location))
+    end
+
+    return reg
+end
+
+export function destination(s: State, value: integer): integer
+    local f = s.f
+    local a = s.a
+    local location = a.location[value]
+    assert(location ~= 0, "S0 select: unallocated result")
+
+    return location > 0 and target.register(location) or temporary(s, ir.isFloat(f.valueKinds[value]))
+end
+
+--- `extended`: the instruction already left a narrow result zero-extended.
+export function finish(s: State, value: integer, reg: integer, extended: boolean?): nil
+    local f = s.f
+    local a = s.a
+    if value ~= 0 then
+        local kind = f.valueKinds[value]
+        if (kind == ir.I8 or kind == ir.I16) and not extended then
+            emit(s, arm.ubfm(32, reg, reg, 0, shape.bits(kind) - 1))
+        end
+        if a.location[value] < 0 then
+            save(s, ir.isFloat(kind) and reg + 65 or reg + 1, spillOffset(s, a.location[value]))
+        else
+            hold(s, value, true)
+        end
+    end
+    for p = s.borrowedCount, 1, -1 do
+        restore(s, s.borrowed[p], s.scratchBase + (p - 1) * 8)
+    end
+    s.borrowedCount, s.usedStamp = 0, s.usedStamp + 1
+end
+
+export function move(s: State, sourceLoc: integer, destinationLoc: integer, kind: integer): nil
+    local a = s.a
+    if sourceLoc == destinationLoc then
+        return
+    end
+    if kind == ir.V128 then
+        -- All 128 bits: fmov would clear the upper half.
+        assert(sourceLoc >= 65 and destinationLoc >= 65, "S0 select: a vector move through a slot")
+        emit(s, arm.mov_16b(target.register(destinationLoc), target.register(sourceLoc)))
+    elseif sourceLoc < 0 and destinationLoc < 0 then
+        restore(s, 18, spillOffset(s, sourceLoc))
+        save(s, 18, spillOffset(s, destinationLoc))
+    elseif sourceLoc < 0 then
+        restore(s, destinationLoc, spillOffset(s, sourceLoc))
+    elseif destinationLoc < 0 then
+        save(s, sourceLoc, spillOffset(s, destinationLoc))
+    elseif ir.isFloat(kind) then
+        emit(s, arm.fmov(shape.bits(kind), target.register(destinationLoc), target.register(sourceLoc)))
+    else
+        emit(s, arm.mov_reg(shape.machine(kind), target.register(destinationLoc), target.register(sourceLoc)))
+    end
+end
+
+export function transport(s: State, count: integer): nil
+    local a = s.a
+    local sources, destinations, kinds = s.transportSources, s.transportDestinations, s.transportKinds
+    for p = #sources, count + 1, -1 do
+        sources[p], destinations[p], kinds[p] = nil, nil, nil
+    end
+    local first = #a.moveSource + 1
+    allocate.parallel(sources, destinations, kinds, s.moveTarget, a, s.moveWorkspace)
+    for p = first, #a.moveSource do
+        move(s, a.moveSource[p], a.moveTarget[p], a.moveKind[p])
+    end
+    -- Preserve the allocator's edge-move arrays after temporary scheduling.
+    for p = #a.moveSource, first, -1 do
+        a.moveSource[p], a.moveTarget[p], a.moveKind[p] = nil, nil, nil
+    end
+end
+
+export function edge(s: State, e: integer, nextBlock: integer): nil
+    local f = s.f
+    local a = s.a
+    local code = s.code
+    local first, last = a.firstMove[e], a.firstMove[e] + a.nmoves[e] - 1
+    local scratchFree = true
+    for p = first, last do
+        scratchFree = scratchFree and a.moveSource[p] ~= 17 and a.moveTarget[p] ~= 17
+    end
+    local p = first
+    while p <= last do
+        local from, to = a.moveSource[p], a.moveTarget[p]
+        -- Spill copies retain all 64 bits. Exclude a write feeding the next
+        -- read, and protect x16 when the parallel schedule uses its scratch.
+        if scratchFree
+            and p < last
+            and from < 0
+            and to < 0
+            and a.moveSource[p + 1] == from - 1
+            and a.moveTarget[p + 1] == to - 1
+            and to ~= from - 1
+            and from >= -62
+            and to >= -62
+        then
+            emit(s, arm.ldp(64, 16, 17, 23, spillOffset(s, from), 0))
+            emit(s, arm.stp(64, 16, 17, 23, spillOffset(s, to), 0))
+            p = p + 2
+        elseif from == 0 then
+            -- A literal the edge passes, made where its parameter is: in
+            -- its register, or through the scratch the moves are done with.
+            local reg = to > 0 and target.register(to) or 16
+            constant(s, reg, f.imm[a.moveLiteral[p]], shape.machine(a.moveKind[p]))
+            if to < 0 then
+                save(s, 17, spillOffset(s, to))
+            end
+            p = p + 1
+        else
+            move(s, from, to, a.moveKind[p])
+            p = p + 1
+        end
+    end
+    if f.edgeTarget[e] ~= nextBlock then
+        s.localWord[#s.localWord + 1], s.localBlock[#s.localBlock + 1] = #code.words + 1, f.edgeTarget[e]
+        emit(s, arm.b(0))
+    end
+end
+
+export function symbolic(s: State, kind: integer, name: string): nil
+    local code = s.code
+    code.fixupWord[#code.fixupWord + 1], code.fixupKind[#code.fixupKind + 1] = #code.words + 1, kind
+    code.fixupName[#code.fixupName + 1], code.fixupAddend[#code.fixupAddend + 1] = name, 0
+    emit(s, kind == B26 and arm.b(0) or kind == BL26 and arm.bl(0) or arm.ldr(8, 16, 22, 0))
+end
+
+--- Gives back `bytes` of the C stack below sp.
+export function popStack(s: State, bytes: integer): nil
+    if bytes > 0 then
+        emit(s, arm.add_imm(64, 31, 31, bytes, 0))
+    end
+end
+
+--- Where each argument goes: abiRegisters holds its register, or 0 for
+--- one on the C stack at abiOffsets (abiSizes bytes); the answer is the
+--- stack's extent. Past the registers, and for each variadic argument,
+--- this is Apple's arm64 convention: a named argument at its own
+--- alignment, a variadic one in an 8-byte slot.
+export function abi(s: State, kinds: {integer}, fixed: integer?): integer
+    local ints: integer = 0
+    local floats: integer = 0
+    local registers = s.abiRegisters
+    local offset: integer = 0
+    for p, kind in ipairs(kinds) do
+        local named = fixed == nil or p <= fixed
+        local floating = ir.isFloat(kind)
+        if named and floating and floats < 8 then
+            registers[p], floats = 65 + floats, floats + 1
+        elseif named and not floating and ints < 8 then
+            registers[p], ints = 1 + ints, ints + 1
+        else
+            local size = named and shape.bits(kind) // 8 or 8
+            offset = shape.align(offset, size)
+            registers[p], s.abiOffsets[p], s.abiSizes[p] = 0, offset, size
+            offset = offset + size
+        end
+    end
+    for p = #registers, #kinds + 1, -1 do
+        registers[p] = nil
+    end
+
+    return shape.align(offset, 16)
+end
+
+export function preserved(s: State, store: boolean): nil
+    for _, at in ipairs(s.preservedUsed) do
+        -- Their words lie past the spill slots and the stack slots, so
+        -- beyond what a load or store reaches in a large frame.
+        memory(s, target.internalIntegerPreserved[at], s.preservedBase + (at - 1) * 8, store)
+    end
+end
+
+export function restorePreserved(s: State): nil
+    preserved(s, false)
+end
+
+--- Reloads what edge `e` moves into a parameter that is read.
+export function holdEdge(s: State, e: integer): nil
+    local f = s.f
+    local a = s.a
+    local first = f.firstParam[f.edgeTarget[e]]
+    for p = 0, f.edgeNargs[e] - 1 do
+        local value = f.edgeArgs[f.edgeFirstArg[e] + p]
+        if a.used[f.params[first + p]] ~= false and not allocate.passesLiteral(f, a, f.params[first + p], value) then
+            hold(s, value, false)
+        end
+    end
+end
+
+--- Reloads what is live out of `block` that a call left stale, where the
+--- block must leave it current: saving lazily, or entering a loop that calls
+--- nothing.
+export function holdLive(s: State, block: integer): nil
+    if s.lazy or s.entersLoop[block] then
+        for _, value in ipairs(s.a.liveOut[block]) do
+            hold(s, value, false)
+        end
+    end
+end
+
+--- Loads LR again where a call left it stale.
+export function restoreLink(s: State): nil
+    if s.lrStale then
+        emit(s, arm.ldr(8, 30, 23, 0))
+        s.lrStale = false
+    end
+end

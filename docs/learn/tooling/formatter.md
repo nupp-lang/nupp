@@ -308,11 +308,11 @@ single-value annotation loses its redundant `member =` where the annotation's
 declaration shows the two forms equivalent:
 
 ::: code-group
-```nupp:fragment [Written]
+```lua:fragment [Written]
 @documentation(text = "A user")
 ```
 
-```nupp:fragment [Formatted]
+```lua:fragment [Formatted]
 @documentation("A user")
 ```
 :::

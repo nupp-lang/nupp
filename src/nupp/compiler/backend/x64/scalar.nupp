@@ -1,0 +1,166 @@
+-- Scalar instruction forms used by the x86-64 selector.
+module nupp.compiler.backend.x64.scalar
+
+local ir = require("nupp.compiler.backend.ir")
+local x64 = require("nupp.compiler.backend.x64.encode")
+local code = require("nupp.compiler.backend.x64.code")
+local target = require("nupp.compiler.backend.x64.target")
+
+const WORD_BYTES = 8
+const DISPLACEMENT_LIMIT = 1 << 31
+const RAX = target.RAX
+const RDX = target.RDX
+const ADDRESS = target.ARENA
+
+local widths = {8, 16, 32, 64, 32, 64}
+local loadOpcodes: {[integer]: string} = {[8] = "\x0f\xb6", [16] = "\x0f\xb7", [32] = "\x8b", [64] = "\x8b"}
+local signedOpcodes: {[integer]: string} = {[8] = "\x0f\xbe", [16] = "\x0f\xbf", [32] = "\x63", [64] = "\x8b"}
+
+export function width(kind: integer): integer
+    return (assert(widths[kind], "x64: expected a scalar kind"))
+end
+
+export function prefix(bits: integer): string
+    return bits == 32 and "\xf3" or "\xf2"
+end
+
+export function moveInteger(b: code.Buffer, dst: integer, src: integer, bits: integer): nil
+    if src ~= dst or bits == 32 then
+        code.write(b, x64.registers(bits, bits == 8 and "\x8a" or "\x8b", dst, src))
+    end
+end
+
+export function narrow(b: code.Buffer, reg: integer, bits: integer): nil
+    if bits < 32 then
+        -- The width here selects the encoding of the byte register operand.
+        code.write(b, x64.registers(bits == 8 and 8 or 32, (assert(loadOpcodes[bits])), reg, reg))
+    elseif bits == 32 then
+        moveInteger(b, reg, reg, 32)
+    end
+end
+
+export function extendSigned(b: code.Buffer, dst: integer, src: integer, bits: integer): nil
+    if bits == 8 then
+        -- MOVSX to r64 always has REX.W, which also selects SIL, DIL, etc.
+        code.write(b, x64.registers(64, "\x0f\xbe", dst, src))
+    elseif bits < 64 then
+        code.write(b, x64.registers(64, (assert(signedOpcodes[bits])), dst, src))
+    else
+        moveInteger(b, dst, src, 64)
+    end
+end
+
+export function fromBits(b: code.Buffer, float: integer, integerReg: integer, bits: integer): nil
+    code.write(b, x64.registers(bits, "\x0f\x6e", float, integerReg, "\x66"))
+end
+
+export function toBits(b: code.Buffer, integerReg: integer, float: integer, bits: integer): nil
+    code.write(b, x64.registers(bits, "\x0f\x7e", float, integerReg, "\x66"))
+end
+
+-- Large fixed offsets use an additional register, rather than truncating
+-- an offset the graph carries to the narrower x86 displacement field.
+local function access(
+    b: code.Buffer,
+    bits: integer,
+    opcode: string,
+    reg: integer,
+    base: integer,
+    offset: integer,
+    legacy: string?
+): nil
+    if offset < -DISPLACEMENT_LIMIT or offset >= DISPLACEMENT_LIMIT then
+        assert((legacy ~= nil or reg ~= RDX) and base ~= RDX, "x64: large address uses its displacement register")
+        code.write(b, x64.moveImmediate(RDX, offset))
+        code.write(b, x64.indexed(bits, opcode, reg, base, RDX, 0, 0, legacy))
+    else
+        code.write(b, x64.memory(bits, opcode, reg, base, offset, legacy))
+    end
+end
+
+export function load(
+    b: code.Buffer,
+    dst: integer,
+    base: integer,
+    offset: integer,
+    kind: integer,
+    accessBits: integer,
+    signed: boolean
+): nil
+    local bits = accessBits == 0 and width(kind) or accessBits
+    if ir.isFloat(kind) then
+        assert(not signed and bits == width(kind), "x64: mismatched floating load")
+        access(b, 32, "\x0f\x10", dst, base, offset, prefix(bits))
+    else
+        local opcode = assert((signed and signedOpcodes or loadOpcodes)[bits], "x64: invalid load width")
+        access(b, (signed or bits == 64) and 64 or 32, opcode, dst, base, offset)
+        local resultBits = width(kind)
+        if resultBits < bits or signed and resultBits < 64 then
+            narrow(b, dst, resultBits)
+        end
+    end
+end
+
+export function store(
+    b: code.Buffer,
+    src: integer,
+    base: integer,
+    offset: integer,
+    kind: integer,
+    accessBits: integer
+): nil
+    local bits = accessBits == 0 and width(kind) or accessBits
+    if ir.isFloat(kind) then
+        assert(bits == width(kind), "x64: mismatched floating store")
+        access(b, 32, "\x0f\x11", src, base, offset, prefix(bits))
+    else
+        access(b, bits, bits == 8 and "\x88" or "\x89", src, base, offset)
+    end
+end
+
+local function offsetOf(location: integer, baseOffset: integer): integer
+    return baseOffset + (-location - 1) * WORD_BYTES
+end
+
+export function read(b: code.Buffer, location: integer, kind: integer, temp: integer, baseOffset: integer): integer
+    assert(location ~= 0, "x64: no location for input")
+    if location < 0 then
+        load(b, temp, ADDRESS, offsetOf(location, baseOffset), kind, 0, false)
+        return temp
+    end
+
+    return target.register(location)
+end
+
+export function write(b: code.Buffer, src: integer, location: integer, kind: integer, baseOffset: integer): nil
+    if location < 0 then
+        store(b, src, ADDRESS, offsetOf(location, baseOffset), kind, 0)
+    elseif location > 0 then
+        local dst = target.register(location)
+        if src ~= dst then
+            if ir.floatBank(kind) then
+                code.write(b, x64.registers(32, "\x0f\x28", dst, src))
+            else
+                moveInteger(b, dst, src, 64)
+            end
+        end
+    end
+end
+
+export function copy(b: code.Buffer, src: integer, dst: integer, kind: integer, baseOffset: integer): nil
+    local temp = ir.floatBank(kind) and target.FLOAT_COPY or target.COPY
+    write(b, read(b, src, kind, temp, baseOffset), dst, kind, baseOffset)
+end
+
+export function constant(b: code.Buffer, dst: integer, kind: integer, value: integer): nil
+    local bits = width(kind)
+    local float = ir.isFloat(kind)
+    local reg = float and RAX or dst
+    if bits < 64 then
+        value = value & ((1 << bits) - 1)
+    end
+    code.write(b, x64.moveImmediate(reg, value))
+    if float then
+        fromBits(b, dst, reg, bits)
+    end
+end

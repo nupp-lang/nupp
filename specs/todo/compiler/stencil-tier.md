@@ -86,7 +86,7 @@ places, all fed by the untyped 16-byte bytecode
   lines, derives each opcode's handler by evaluating
   [`runtime/core/gueststep.nupp`](../../../src/nupp/runtime/core/gueststep.nupp)'s
   `step`, 2,913 lines, with the opcode byte known. Generated C
-  (`cemit/handlergraph.nupp`) or the owned backend (`compiler/s0`) lowers
+  (`cemit/handlergraph.nupp`) or the owned backend (`compiler/backend/`) lowers
   each result to a handler that tail-calls the next through a 256-entry
   table.
 - [`pe/tierup.nupp`](../../../src/nupp/compiler/pe/tierup.nupp), 584 lines,
@@ -107,9 +107,9 @@ All three publish through
 Code records live in an arena as a root range, held and adopted on tier-up.
 Nothing writes a perf map or jitdump, and nothing deoptimizes.
 
-The owned backend, `src/nupp/compiler/s0/`, is 11,636 lines: x86-64 encoders
-and relocations (`x64code.nupp`'s `Relocation`), arm64 encoders
-(`arm64.nupp`, `arm64target.nupp`), and `nativegraph.nupp`, which lowers a
+The owned backend, `src/nupp/compiler/backend/`, is 13,085 lines: x86-64 encoders
+and relocations (`x64/code.nupp`'s `Relocation`), arm64 encoders
+(`arm64/encode.nupp`, `arm64/target.nupp`), and `nativegraph.nupp`, which lowers a
 graph. It reads no object file. The clang comparison renders a handler graph
 to C with [`tests/compiler/pe/graphc.lua`](../../../tests/compiler/pe/graphc.lua),
 309 lines, against the ABI in `native/corec/nuppcore.h`, which already uses
