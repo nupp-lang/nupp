@@ -21,8 +21,8 @@ const unitentry = require("nupp.compiler.backend.arm64.unitentry")
 
 const NAME = "aarch64"
 
--- The three platforms agree on these. They differ in where a variadic
--- argument goes, which selection decides (state.abi).
+-- The three platforms agree on these. They differ in what goes on the stack and
+-- in a variadic function's arguments (target.StackRules).
 local convention: Convention = {
     integerArguments = target.cIntegerArguments,
     floatArguments = target.cFloatArguments,
@@ -38,8 +38,16 @@ local function allocateRegisters(f: ir.Function, options: Options): allocate.All
     return allocate.run(f, allocatorTarget(options))
 end
 
+local function stackRules(options: Options): target.StackRules
+    if options.windows == true then
+        return target.windowsRules
+    end
+
+    return options.darwin == true and target.appleRules or target.standardRules
+end
+
 local function encode(f: ir.Function, allocation: allocate.Allocation, options: Options): Code
-    local code = select.run(f, allocation, options.eagerCallSaves == true)
+    local code = select.run(f, allocation, options.eagerCallSaves == true, stackRules(options))
     local calls: {Call} = {}
     for i, kind in ipairs(code.fixupKind) do
         assert(kind == select.BL26, "arm64: a relocation other than a call")
@@ -49,6 +57,8 @@ local function encode(f: ir.Function, allocation: allocate.Allocation, options: 
     return {machine = NAME, words = code.words, calls = calls, frameBytes = code.frameBytes}
 end
 
+-- One bundle of the runtime's functions runs on every platform, so its calls to C
+-- have to be ones the conventions place alike. One they don't goes by Apple's.
 local function selectRuntime(f: ir.Function, allocation: allocate.Allocation?, options: Options): select.Code
     return select.run(f, allocation or allocateRegisters(f, options), options.eagerCallSaves == true)
 end

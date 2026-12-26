@@ -13,6 +13,10 @@ export type Options = {
     --- The code runs on Windows, whose C convention may be its own.
     windows: boolean?,
 
+    --- The code runs on macOS, whose arm64 C convention is its own. With neither
+    --- named, a call follows the processor's standard convention.
+    darwin: boolean?,
+
     --- Store a value a call would clobber where it is defined, so that its
     --- slot is current on every path to the call.
     eagerCallSaves: boolean?
