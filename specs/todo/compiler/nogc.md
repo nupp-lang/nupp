@@ -74,9 +74,15 @@ and `@nogc` would refuse most code that calls one.
 
 ### Frame storage
 
-Frame storage is a chain of pages per task. A frame that needs more takes
-another page, and its return gives back what it took. Objects never move.
-Storage a program exhausts panics, as any failed allocation does.
+Each task reserves 64 MiB of addresses for frame storage and commits the pages
+its frames reach. A return gives back the pages past the caller's, except
+for the first 1 MiB or so, which the next call is likely to use.
+Objects never move. Storage a program exhausts panics, as any failed
+allocation does.
+
+An array's backing store grows by a copy to a longer store above it, and the
+store it outgrew stays until the frame returns, with nothing left in it for the
+collector to find.
 
 ### The report
 
@@ -120,6 +126,9 @@ behind the whole collector, and needs only placement.
   the only annotated block.
 - **Judging `@nogc` by the best tier.** The same source would compile in one
   build and fail in another.
+- **A chain of separate pages.** It has no limit, but every reader of the stack
+  (the collector, a snapshot, an array over raw storage) would have to walk the
+  chain, and a frame's mark would name a page as well as a depth.
 - **A report of record constructions alone.** It would read as clean while
   arrays, strings and closures still fell back.
 
@@ -156,7 +165,7 @@ graph TD
     - In-process tests give an array, a map, a set, a built string, a closure and an `any` box that stays in its function a `NEW.FRAME` or a scalar replacement, and one of each that escapes a `NEW.GC` with its reason.
     - The lowering fails on an allocating operation with no decision, shown by an in-process test that removes one kind's rule.
     - A string in frame storage equals, hashes and sorts as an interned string with the same bytes, by an in-process test.
-  - [ ] `nogc-frame-growth` Grow frame storage by pages (R3)
+  - [x] `nogc-frame-growth` Grow frame storage by pages (R3)
     - A function that builds more than one page of frame objects keeps every object at its address and gives the pages back when it returns, by an in-process test that counts mapped pages across 1,000 calls.
     - An array in frame storage that grows past a page keeps its elements, and collecting at every allocation finds the references in every page, each by an in-process test.
   - [ ] `nogc-destinations` Build a fresh result in the caller's storage (R2)
