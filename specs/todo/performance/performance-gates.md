@@ -326,9 +326,9 @@ graph TD
   - [x] `gates-c1-reference` Hold the checkpoint to HotSpot C1
     - The `throughput-checkpoint` gate compares Nupp with HotSpot run with `-XX:TieredStopAtLevel=1`, the AWFY fixture times that configuration, and `rulestest` holds the gate to it.
     - `bench/awfy/` vendors only the Java versions, and no gate or fixture runs LuaJIT.
-  - [ ] `gates-instruction-counts` Record instruction counts beside the times
+  - [x] `gates-instruction-counts` Record instruction counts beside the times
     - The four program fixtures record each process's instructions and cycles, the report lists them, and `rulestest` holds that they change no verdict and that a missing count reads "unavailable".
-  - [ ] `gates-baseline-runs` Run every gate on today's compiler
+  - [x] `gates-baseline-runs` Run every gate on today's compiler
     - `bench/gates/results/m1-mac-mini.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
   - [ ] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
     - Door: one-way: every later phase of the rewrite lands or stops on these bars.
