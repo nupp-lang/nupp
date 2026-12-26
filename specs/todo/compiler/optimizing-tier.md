@@ -451,7 +451,7 @@ graph TD
   opt_hot_reload --> opt_result_destinations
   opt_result_destinations --> opt_background_compile
   opt_background_compile --> opt_osr
-  opt_osr --> opt_perf
+  opt_osr --> opt_perf_lines
   opt_perf_lines --> opt_perf
   opt_perf --> opt_pass_check
   opt_perf --> opt_gvn
@@ -465,10 +465,10 @@ graph TD
   opt_check_cost --> opt_slp
   opt_check_cost --> opt_loop_vectorize
   opt_check_cost --> opt_retarget_specs
-  opt_escape --> opt_native_section
-  opt_slp --> opt_native_section
-  opt_loop_vectorize --> opt_native_section
-  opt_retarget_specs --> opt_native_section
+  opt_escape --> opt_native_format
+  opt_slp --> opt_native_format
+  opt_loop_vectorize --> opt_native_format
+  opt_retarget_specs --> opt_native_format
   opt_native_format --> opt_native_section
   opt_native_section --> opt_profile_guided
   opt_profile_guided --> opt_jit_free
