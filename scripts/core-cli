@@ -654,9 +654,16 @@ rebuild() {
     # A builder carries the list of sources it bundles into a compiler, so
     # one built before a bundled source was deleted cannot build these
     # sources, whatever they say. The seed's list is older still, and these
-    # sources must build from it, so it builds the next builder.
-    grep -q 'guest build: missing source' "$CLI/build.log" 2> /dev/null || return 1
-    note "the builder bundles a source these sources no longer have; building with the pinned core seed"
+    # sources must build from it, so it builds the next builder. The same goes
+    # for a builder whose generator writes a constant for each typed opcode,
+    # which fits fewer opcodes in the step module than these sources have.
+    if grep -q 'guest build: missing source' "$CLI/build.log" 2> /dev/null; then
+        note "the builder bundles a source these sources no longer have; building with the pinned core seed"
+    elif grep -q 'top level declares more than 200 locals' "$CLI/build.log" 2> /dev/null; then
+        note "the builder has no room for these sources' opcodes; building with the pinned core seed"
+    else
+        return 1
+    fi
     seed_build "$anchor_pin"
 }
 

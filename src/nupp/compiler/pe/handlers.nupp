@@ -40,7 +40,7 @@ export const STEP_MODULE = "nupp.runtime.core.gueststep"
 --- The module the typed step function is in, generated from the opcode
 --- family files (nupp.build.declarations). Its arms take the dispatch
 --- table's ids the step function leaves free, and each is derived the
---- same way under the name of its opcode's exported constant.
+--- same way under its opcode's name in the module's `OPCODES`.
 export const TYPED_STEP_MODULE = "nupp.runtime.typed.step"
 
 -- The pc is the first of the handler ABI's six arguments, graph parameter 1.
@@ -271,12 +271,21 @@ end
 -- each dispatched handler name derives from.
 local derivations: any = metatable.weak("k")
 
--- The typed step module's opcodes by the name of their exported constant.
+-- The typed step module's opcodes by name, from its `OPCODES`: a string of
+-- `NAME=NUMBER`, a space between.
 local function typedOpcodes(tree: any): {[string]: integer}
     local out: {[string]: integer} = {}
-    for name, constant in pairs(coreform.exportedConstants(tree.root)) do
-        out[name] = constant.value
+    for _, block in ipairs(tree.root.blocks) do
+        for _, item in ipairs(block.stats) do
+            local stat = item.kind == "exportStmt" and item.stat or nil
+            if stat ~= nil and stat.kind == "localStmt" and stat.names[1].text == "OPCODES" then
+                for name, number in (stat.exprs[1].token.text as string):gmatch("([%w_]+)=(%d+)") do
+                    out[name] = math.tointeger(tonumber(number)) as integer
+                end
+            end
+        end
     end
+    need(next(out) ~= nil, "the typed step module lists no opcodes")
 
     return out
 end
@@ -331,8 +340,8 @@ local function derivation(runtime: Runtime): any
     return held
 end
 
---- The typed opcodes `runtime` derives handlers for, by name: the exported
---- constants of the typed step module, none when it is not in the runtime.
+--- The typed opcodes `runtime` derives handlers for, by name: those the typed
+--- step module lists, none when it is not in the runtime.
 export function typedDispatch(runtime: Runtime): {[string]: integer}
     return derivation(runtime).typed
 end

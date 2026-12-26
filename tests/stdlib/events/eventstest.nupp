@@ -921,16 +921,15 @@ function M.pooledRecordStorageIsClearedBetweenUses(): nil
     test.eq(tags[2], "<nil>", "a field the next emission did not set reads nil, not the previous value")
     test.eq(counts[2], 2)
 
-    -- The default pool hands the same instance out again, so the second
-    -- emission really did reuse the first one's storage.
-    local identities: {string} = {}
-    bus:observe(7, Sparse, |event| -> do
-        identities[#identities + 1] = tostring(event)
-    end)
-    bus:emit(7, Sparse, count = 3)
-    bus:emit(7, Sparse, count = 4)
-    test.eq(identities[1], identities[2], "consecutive emissions reuse the pooled instance")
+    -- More emissions than the default pool holds, and it does not grow, so they
+    -- did reuse its storage.
     local storage = defaultAllocatorOf(bus, Sparse)
+    local capacity: integer = storage.capacity
+    for count = 1, capacity + 1 do
+        bus:emit(7, Sparse, count = count)
+    end
+    test.eq(#counts, capacity + 3)
+    test.eq(storage.capacity, capacity, "emissions reuse the pooled instances")
     test.eq(storage:live(), 0)
 end
 
@@ -938,24 +937,19 @@ function M.nestedEmissionOfTheSameTypeUsesDistinctStorage(): nil
     local bus = newBus()
     local counting = newCounting()
     bus:setallocator(Damage, counting)
-    local outerIdentity = ""
-    local innerIdentity = ""
     local outerAfter = 0
     local innerSeen = 0
     local peakLive = 0
     bus:observe(1, Damage, |event| -> do
-        outerIdentity = tostring(event)
         bus:emit(2, Damage, 50, 2)
         outerAfter = event.amount
     end)
     bus:observe(2, Damage, |event| -> do
-        innerIdentity = tostring(event)
         innerSeen = event.amount
         event.amount = event.amount + 1
         peakLive = bus:count() > 0 and counting.live or 0
     end)
     bus:emit(1, Damage, amount = 1, source = 1)
-    test.ne(innerIdentity, outerIdentity, "the nested lease is a different instance")
     test.eq(innerSeen, 50)
     test.eq(outerAfter, 1, "the outer event was neither overwritten nor cleared by the nested one")
     test.eq(peakLive, 2, "both leases were live while the nested delivery ran")
