@@ -692,8 +692,8 @@ return first, second, wrapped()
     for _, diag in ipairs(check.check(parsed, "start-consumer.nupp", env) or {}) do
         testAssert.ne(diag.severity, "error", diag.msg)
     end
-    testAssert.eq(rawget(env.bundled, "nupp.runtime.standardcoroutine"), nil, "the extension was not checked")
-    testAssert.eq(rawget(env.bundled, "nupp.tasks"), nil, "nor was the task library")
+    testAssert.eq(legacy.rawget(env.bundled, "nupp.runtime.standardcoroutine"), nil, "the extension was not checked")
+    testAssert.eq(legacy.rawget(env.bundled, "nupp.tasks"), nil, "nor was the task library")
     local first, second, word = program.run(parsed, "start-consumer")
     testAssert.eq(first, 40)
     testAssert.eq(second, 42)
