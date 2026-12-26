@@ -31,7 +31,7 @@ src/main.nupp:4:5: warning: NUPP2107 exhaustiveness: every branch returns, so th
 help: add branches for "red" or add an else clause
 ```
 
-That name is what an `@allow` suppression or a `nupp.lua` entry writes. See
+That name is what an `@allow` suppression or a manifest entry writes. See
 [lints.md](lints.md) for the built-in lints, their categories, and their default
 levels.
 
@@ -178,7 +178,7 @@ what was being reached for.
 
 `NUPP2103` identifies a module owned by a project reached through an indirect
 dependency. Declare the owning project under `dependencies` in the importing
-project's `nupp.lua`. When that table is written directly in the manifest, the
+project's manifest. When that table is written directly in the manifest, the
 diagnostic includes an edit to the manifest.
 
 A fix is a title and a set of byte-ranged edits into one file, and applying it
@@ -274,7 +274,7 @@ without reading the message, and none has a `range`:
 | `NUPP0007` | a project dependency's directory has no usable manifest |
 | `NUPP0008` | the project dependency graph contains a cycle |
 
-A directory with no `nupp.lua` is a supported configuration for the commands
+A directory with no manifest is a supported configuration for the commands
 that can work without one, and reports nothing. One that has a manifest which
 does not load is `NUPP0002`, since answering without it would answer for a
 different project.

@@ -2,6 +2,7 @@ module nupp.compiler.vm.nativeunit
 
 const assert2 = require("assert")
 
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local physical = require("nupp.compiler.vm.nativephysical")
 local cst = require("nupp.compiler.syntax.cst")
 local construction = require("nupp.compiler.vm.construction")
@@ -408,7 +409,7 @@ export function session(projectRoot: string, requested: any, target: string, inc
     for _, path in ipairs(project.projectFiles()) do
         snapshot(path)
     end
-    local config = projectRoot .. "/nupp.lua"
+    local config = packagemanifest.located(projectRoot) or projectRoot .. "/" .. packagemanifest.FILE
     remember(config, read(config) or false)
     for name, path in pairs(requestedNames) do
         local checked = state.checked[path]

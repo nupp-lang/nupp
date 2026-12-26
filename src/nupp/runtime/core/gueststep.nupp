@@ -55,6 +55,7 @@ const numbers = require("nupp.runtime.core.guestnumbers")
 const loader = require("nupp.runtime.core.guestloader")
 const texts = require("nupp.runtime.core.guesttexts")
 const librarycalls = require("nupp.runtime.core.librarycalls")
+const wordlibrary = require("nupp.runtime.core.wordlibrary")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const storagelibrary = require("nupp.runtime.core.storagelibrary")
@@ -176,7 +177,7 @@ local function floorBits(bits: uint64): uint64
         return values.TAG_INTEGER | (native.word(native.toInt(floored)) & values.PAYLOAD)
     end
 
-    return native.bits(floored)
+    return native.chooseWord(floored ~= floored, values.QNAN, native.bits(floored))
 end
 
 -- A handler for every opcode below, dispatching on the instruction's opcode
@@ -1506,7 +1507,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             slots.writeValue(frame, regs, dst, guestio.arguments(ctx))
         elseif libraryId >= librarycalls.WIDTHS_FIRST and libraryId <= librarycalls.WIDTHS_LAST then
             slots.writeValue(frame, regs, dst, numbers.widthcall(ctx, libraryId, a))
-        elseif libraryId >= librarycalls.SCALAR_FIRST and libraryId <= librarycalls.SCALAR_LAST then
+        elseif libraryId >= librarycalls.SCALAR_FIRST and libraryId <= librarycalls.SCALAR_LAST
+            or libraryId >= wordlibrary.WORDS_FIRST and libraryId <= wordlibrary.WORDS_LAST
+        then
             slots.writeValue(frame, regs, dst, numbers.scalarcall(ctx, libraryId, a, b))
         elseif libraryId == librarycalls.SAR
             or libraryId >= bitlibrary.BITS_FIRST and libraryId <= bitlibrary.BITS_LAST

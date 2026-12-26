@@ -16,6 +16,27 @@ function tests.uploadBodiesUseTheSharedReaderContract(): nil
     body:close()
 end
 
+-- A NaN's payload can spell the tag of any value in the runtime's own values,
+-- so the bytes of one that anyone wrote must still read as a number.
+function tests.aNanOfAnyPayloadReadsAsANumber(): nil
+    local buffer = byteapi.Buffer.create()
+    buffer:resize(8)
+    for _, sign in ipairs({127, 255}) do
+        for payload = 240, 255 do
+            buffer:writestring(0, "\1\0\0\0\0\0" .. string.char(payload, sign))
+            local wide: any = buffer:readf64(0)
+            assert2(type(wide) == "number" and wide ~= wide)
+            assert2(type(math.floor(wide)) == "number")
+        end
+        for payload = 129, 255 do
+            buffer:writestring(0, "\0\0" .. string.char(payload, sign))
+            local narrow: any = buffer:readf32(0)
+            assert2(type(narrow) == "number" and narrow ~= narrow)
+            assert2(type(math.floor(narrow)) == "number")
+        end
+    end
+end
+
 function tests.byteReadersBorrowBuffersAndSpans(): nil
     local buffer = byteapi.Buffer.create("before")
     do

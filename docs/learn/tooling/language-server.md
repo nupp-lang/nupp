@@ -159,7 +159,7 @@ rather than showing them against text it no longer has.
 
 ## Workspace folders
 
-A project is a `nupp.lua`. Each one is read under its own manifest, with its own
+A project is a manifest, `package.nupp` or `nupp.lua`. Each one is read under its own manifest, with its own
 dependencies, lint levels, language mode and target, so a file is checked the
 same way whichever window opened it and whichever folder the server was
 launched against. A project still searches its neighbors for modules, so a
@@ -168,7 +168,7 @@ launched against. A project still searches its neighbors for modules, so a
 
 A folder the client opened is usually one project, and does not have to be. One
 checkout can hold several. A workspace of packages does, and so does a template
-beside the compiler that builds it. A file is read under the nearest `nupp.lua`
+beside the compiler that builds it. A file is read under the nearest manifest
 at or above it, stopping at the folder that owns it, so each of those projects
 is read under its own manifest. A directory with no manifest of its own belongs
 to the project above it.

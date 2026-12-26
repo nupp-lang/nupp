@@ -4,9 +4,8 @@
 -- (specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes):
 -- a case for each declaration of the field, element and allocation families
 -- (src/nupp/runtime/typed/handlers), each a program the lowering writes that
--- opcode for and the answer it gives. They are pending until the lowering
--- writes typed objects (`interp-conformance-run`); the cases that read the
--- handler and frame-root sources hold now.
+-- opcode for and the answer it gives. Those marked pending wait
+-- for the lowering to write their opcode (`interp-conformance-run`).
 local conformance = require("tests.helpers.conformance")
 
 local INTERPRETER = {pending = "core-interpreter"}
@@ -38,7 +37,7 @@ local function double(scale: Scale): nil
     scale.factor = scale.factor * 2.0
 end
 local function run(): float64
-    local scale = Scale(factor = 1.0)
+    local scale = Scale(factor = -0.375)
     double(scale)
     double(scale)
     return scale.factor
@@ -128,14 +127,9 @@ conformance.case("typed-bytecode#typed-opcodes", "LOADF and STOREF.FRAME each wo
     end
 end)
 
-conformance.case(
-    "placement-and-collector#storage-classes",
-    "NEW.FRAME a borrowed record lives in its frame",
-    function(): nil
-        conformance.lowersTo("NEW.FRAME", BORROWED, 2)
-    end,
-    INTERPRETER
-)
+conformance.case("placement-and-collector#storage-classes", "NEW.FRAME a borrowed record lives in its frame", function(): nil
+    conformance.lowersTo("NEW.FRAME", BORROWED, 2)
+end)
 
 conformance.case(
     "typed-bytecode#typed-opcodes",
@@ -143,18 +137,16 @@ conformance.case(
     function(): nil
         conformance.lowersTo("LOADF.I64", BORROWED, 2)
         conformance.lowersTo("STOREF.I64.FRAME", BORROWED, 2)
-    end,
-    INTERPRETER
+    end
 )
 
 conformance.case(
     "typed-bytecode#typed-opcodes",
     "LOADF.F64 and STOREF.F64.FRAME a float field of a frame record",
     function(): nil
-        conformance.lowersTo("LOADF.F64", SCALED, 4.0)
-        conformance.lowersTo("STOREF.F64.FRAME", SCALED, 4.0)
-    end,
-    INTERPRETER
+        conformance.lowersTo("LOADF.F64", SCALED, -1.5)
+        conformance.lowersTo("STOREF.F64.FRAME", SCALED, -1.5)
+    end
 )
 
 conformance.case(
