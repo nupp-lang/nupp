@@ -17,8 +17,8 @@ local numbertext = require("nupp.compiler.numbertext")
 local frozen = require("nupp.core.bytecode.frozen")
 const {MAX_RESULT_BYTES, fail} = execute
 
--- The most values, keys included, a result may reach.
-const MAX_RESULT_ITEMS = 10000
+--- The most values, keys included, a result may reach.
+export const MAX_RESULT_ITEMS: integer = 10000
 
 -- The most values the text of a result shows.
 const MAX_SHOWN_ITEMS = 100

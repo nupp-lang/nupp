@@ -345,7 +345,8 @@ local function buildEnvironment(state)
         if type(t) ~= "table" then
             error("pairs expects a table", 0)
         end
-        local keys, index = results.sortedKeys(t), 0
+        local keys = results.sortedKeys(t)
+        local index: integer = 0
 
         return function()
             index = index + 1
@@ -374,7 +375,7 @@ local function buildEnvironment(state)
         byte = function(subject, first, last)
             first = first or 1
             last = last or first
-            if last - first + 1 > MAX_RESULT_ITEMS then
+            if last - first + 1 > results.MAX_RESULT_ITEMS then
                 error("string.byte exceeds the 10000-value comptime result limit", 0)
             end
 
