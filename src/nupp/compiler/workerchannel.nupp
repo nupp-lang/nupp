@@ -221,28 +221,20 @@ end
 ---
 --- `handle` receives a request body and returns the response body. A body longer
 --- than `maxFrame` is read and discarded, and answered by `oversize()`. A header
---- line that is not a length goes to `unframed`, when given, whose answer is
---- written back as one line; without it the stream cannot be followed further and
+--- line that is not a length leaves the stream with nothing to follow, and
 --- serving stops.
-export function serve(
-    handle: function(string): string,
-    maxFrame: integer,
-    oversize: function(): string,
-    unframed: (function(string): string)?
-): nil
+export function serve(handle: function(string): string, maxFrame: integer, oversize: function(): string): nil
     while true do
         local header = io.read("*l")
         if header == nil then
             return
         end
         local length = header:match("^%d+$") and tonumber(header) or nil
-        local response: string? = nil
         if length == nil then
-            if unframed == nil then
-                return
-            end
-            io.write(unframed(header), "\n")
-        elseif length > maxFrame then
+            return
+        end
+        local response: string
+        if length > maxFrame then
             local remaining = length as integer
             while remaining > 0 do
                 local skipped = io.read(math.min(remaining, 65536))
@@ -259,9 +251,7 @@ export function serve(
             end
             response = handle(body as string)
         end
-        if response ~= nil then
-            io.write(frame(response as string))
-        end
+        io.write(frame(response))
         io.stdout:flush()
     end
 end

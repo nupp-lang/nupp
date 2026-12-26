@@ -903,8 +903,16 @@ export function cleanupProfile(base: any): any
                 #cleanups + 1
             ] = need(taggedvalues.cleanupMethod(declaration, item.name), "only a record's own method cleans it up")
         end
+        -- The checked function each method is, where the record's body gives it.
+        local owners = {}
+        for _, entry in ipairs(declaration.entries or {}) do
+            local definition = entry.kind == "inlineMethod" and entry.name and entry.name.definition
+            if definition then
+                owners[entry.name.text] = catalog(ctx).functionsByDefinition[definition]
+            end
+        end
 
-        return {token = token, methods = cleanups}
+        return {token = token, methods = cleanups, owners = owners}
     end
     profile.cleanupAllowed = always
     -- Lowers what `run` does as in a function that holds nothing.
@@ -1067,6 +1075,10 @@ export function cleanupProfile(base: any): any
                 or ctx.expression({kind = "name", token = plan.token, plan.token}, "tagged")
             local key = ctx.emit(node, "K", {pool(ctx, "str", plan.methods[index])}, "tagged")
             local callee = ctx.emit(node, "GetIdx", {class, key}, "tagged")
+            local owner = not plan.token.foreign and plan.owners and plan.owners[plan.methods[index]]
+            if owner and ctx.cleaner then
+                ctx.cleaner(callee, owner)
+            end
             ctx.emit(node, "Destroy", {callee, ctx.readHeld(held)}, nil)
         end
         ctx.release(held)

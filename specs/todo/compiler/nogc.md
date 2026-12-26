@@ -383,7 +383,7 @@ graph TD
   - [x] `nogc-frame-growth` Grow frame storage by pages (R3)
     - A function that builds more than one page of frame objects keeps every object at its address and gives the pages back when it returns, by an in-process test that counts mapped pages across 1,000 calls.
     - An array in frame storage that grows past a page keeps its elements, and collecting at every allocation finds the references in every page, each by an in-process test.
-  - [ ] `nogc-destinations` Build a fresh result in the caller's storage (R2)
+  - [x] `nogc-destinations` Build a fresh result in the caller's storage (R2)
     - Door: one-way: the calling convention and the image format gain a result destination.
     - One compiled function returns its value into the caller's frame and onto the collected heap, by an in-process test that reads the class of each result.
     - 100,000 calls with code 2 in a loop leave both stacks at the depth they had before it, and a frame object the loop's function built while a region was open is still intact.

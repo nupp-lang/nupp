@@ -370,10 +370,9 @@ discards the rest, so the extra text is a request that never happens.
 
 ## Limits and isolation
 
-Type functions run in the isolated comptime worker under deterministic
-iteration, step, call-depth, wall-clock, memory, protocol, graph-size, and
-member limits. Results cross the worker boundary as validated structural
-blueprints, so they cannot forge nominal identity or escape into the compiled
+Type functions run in the compiler under deterministic step, call-depth,
+value-size, graph-size, and member limits, which count work and never time.
+Results return to the checker as validated structural blueprints, so they cannot forge nominal identity or escape into the compiled
 program.
 Recursive algorithms use ordinary comptime calls or loops and are governed by
 the same limits.

@@ -73,10 +73,6 @@ local annotationMod = require("nupp.compiler.annotations")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
 local metatables = require("nupp.internal.metatable")
-local hostOs: any = rawget(_G, "os")
-local getenv = hostOs and hostOs.getenv or function(): nil
-    return nil
-end
 
 local generics = require("nupp.compiler.types.generics")
 local methodslots = require("nupp.compiler.check.methodslots")
@@ -1302,7 +1298,7 @@ export function check(
             memo = {}
             c.typeFunctionMemo[program.identity] = memo
         end
-        local keyParts, memoIdentityParts, transported, permitted = {program.identity}, {}, {}, {}
+        local keyParts, memoIdentityParts, permitted = {program.identity}, {}, {}
         local nominalOrdinals, nextNominalOrdinal = {}, 0
         for position, argument in ipairs(S.items(view, arguments)) do
             local value = S.field(view, argument, "value")
@@ -1343,16 +1339,13 @@ export function check(
                     end
                 end
                 descriptor.sources = nil
-                transported[position] = {kind = S.kind(view, argument), descriptor = descriptor}
             elseif S.kind(view, argument) == "const" and value.tag == "constLiteral" and value.domain == "function" then
                 local cleanup = c.functionConstCleanup and c.functionConstCleanup(value) or nil
                 if cleanup and S.field(view, cleanup, "key") then
                     permitted["function:" .. S.field(view, cleanup, "key")] = {cleanup = cleanup}
                 end
-                transported[position] = {kind = "function", key = S.field(view, value, "value")}
                 keyParts[#keyParts + 1] = "function:" .. tostring(S.field(view, value, "value"))
             else
-                transported[position] = {kind = S.kind(view, argument), value = value}
                 keyParts[#keyParts + 1] = S.kind(view, argument) .. ":" .. stable(value)
             end
         end
@@ -1371,24 +1364,7 @@ export function check(
                 return persistedType, nil
             end
         end
-        local root = getenv("NUPP_COMPILER_ROOT")
-        local cliArguments: any = rawget(_G, "arg")
-        local executable = root and root .. "/bin/nupp"
-            or type(cliArguments) == "table" and type(cliArguments[0]) == "string" and cliArguments[0]
-            or nil
-        local envelope, evaluationFailure
-        local worker = c.env and c.env.compilerServices and c.env.compilerServices.comptimeworker or nil
-        if worker and executable and not getenv("NUPP_COMPTIME_WORKER_CHILD") then
-            worker = worker as {evaluateTypeFunction: function(any, {any}, string, any?): (any, any)}
-            envelope, evaluationFailure = worker.evaluateTypeFunction(
-                program,
-                transported,
-                executable,
-                c.env and c.env.host or nil
-            )
-        else
-            envelope, evaluationFailure = comptime.evaluateTypeFunctionDirect(program, arguments, helpers)
-        end
+        local envelope, evaluationFailure = comptime.evaluateTypeFunction(program, arguments, helpers)
         if not envelope then
             memo[memoKey] = {failure = evaluationFailure}
             return nil, evaluationFailure

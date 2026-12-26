@@ -965,7 +965,7 @@ end
 -- A program reads its arguments from `arg` as well as from its varargs, the way a
 -- Lua script run by `luajit` does: `arg[0]` is the program and `arg[1]` its first
 -- argument, not the compiler's own command line. A module the program requires is
--- still compiled while it runs, and that compile, comptime worker included, keeps
+-- still compiled while it runs, and that compile keeps
 -- seeing the compiler's.
 function M.runGivesTheProgramItsOwnArgTable(): nil
     local dir = os.tmpname()

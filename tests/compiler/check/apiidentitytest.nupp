@@ -418,7 +418,7 @@ return #names
             test.eq(persisted.identity, program.identity)
             local envelope, failure = loader(
                 "nupp.compiler.comptime"
-            ).evaluateTypeFunctionDirect(persisted, {{kind = "type", value = T.string}}, {})
+            ).evaluateTypeFunction(persisted, {{kind = "type", value = T.string}}, {})
             assert(envelope, failure and failure.message)
             test.eq(envelope.payload.nodes[envelope.payload.root].kind, "array")
         end
@@ -546,7 +546,7 @@ return #names
     test.eq(errors, "", errors)
 end
 
-function M.workerRequestsCarryTheSameClosedLocalHelperSource(): nil
+function M.aBlockCallsAHelperClosedOverItsNamespaces(): nil
     withProject("module types\nexport const answer: integer = 17", function(env)
         local _, errors, parsed = compile(
             [[
@@ -576,40 +576,11 @@ return names
 
         find(parsed.root)
         assert(helper)
-        -- Named in pieces: its isolated capture is replaced below and starts
-        -- nothing, and the process start lint reads a spelled-out name as a start.
-        local process = loader("nupp.compiler." .. "process")
-        local worker = loader("nupp.compiler.comptime." .. "worker")
-        local json = loader("testjson")
-        local original = process.captureIsolated
-        process.captureIsolated = function(argv)
-            local file = assert(io.open(argv[3], "rb"))
-            local request = json.decode(file:read("*a"))
-            file:close()
-            assert(request.helpers.List.source:find("types.array", 1, true))
-            assert(not request.helpers.List.source:find("builders.array", 1, true))
-            local pieces, write = {}, io.write
-            io.write = function(...)
-                for _, text in ipairs({...}) do
-                    pieces[#pieces + 1] = text
-                end
-            end
-            local ok, status = pcall(worker.main, {argv[3]})
-            io.write = write
-            assert(ok, status)
-
-            return status, table.concat(pieces)
-        end
-        local ok, quoted, failure = pcall(
-            worker.evaluate,
-            "comptime do return types.kind(List(types.string)) end",
-            "fixture-worker",
-            {},
-            {},
-            {List = helper}
-        )
-        process.captureIsolated = original
-        assert(ok, quoted)
+        local block = parser.parse("return comptime do return types.kind(List(types.string)) end", "closed-helper.nupp")
+        local evaluated = block.root.blocks[1].stats[1].exprs[1]
+        local quoted, _, failure = loader("nupp.compiler.comptime").evaluate(evaluated, evaluated.body, {}, {}, {
+            List = helper
+        })
         test.eq(failure, nil, failure and failure.message)
         test.eq(assert(loadstring("return " .. quoted))(), "array")
     end)
@@ -681,11 +652,11 @@ function M.reusesSealedProgramsUntilTheirHelperDependenciesChange(): nil
     end
     local ok, failure = pcall(function()
         local arguments = {{kind = "type", value = T.string}}
-        local firstResult, firstFailure = comptime.evaluateTypeFunctionDirect(first, arguments, {})
+        local firstResult, firstFailure = comptime.evaluateTypeFunction(first, arguments, {})
         assert(firstResult, firstFailure and firstFailure.message)
         local afterFirst = parses
         assert(afterFirst > 0)
-        local secondResult, secondFailure = comptime.evaluateTypeFunctionDirect(first, arguments, {})
+        local secondResult, secondFailure = comptime.evaluateTypeFunction(first, arguments, {})
         assert(secondResult, secondFailure and secondFailure.message)
         test.eq(parses, afterFirst, "an immutable sealed program must be parsed once")
         test.eq(secondResult.fingerprint, firstResult.fingerprint)
