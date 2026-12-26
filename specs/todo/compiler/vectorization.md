@@ -85,7 +85,7 @@ graph TD
   - It rewrites integer reductions by wrapping sum over 8, 16 and 32-bit elements and by `and`, `or`, `xor`, minimum and maximum.
   - It rewrites a float64 sum only where a named relaxation contract permits reassociation. Without one the loop stays scalar, and a test shows its result is bit-identical with the pass on and off.
   - The scalar corpus and generated programs agree with the interpreter with the pass on and off, with empty arrays, lengths that leave a remainder, NaN and signed zero among the cases.
-  - `pegraphstagetest` has one workload for each shape, and each is no slower than the pinned `clang -O2` on the same graph through `clang-comparison`'s rendering.
+  - `pegraphstagetest` has one workload for each shape, which `clang-comparison`'s rendering can time against the pinned `clang -O2`. Its speed is recorded and stops nothing.
 - [ ] `simd-native-route` Compile explicit `nupp.simd` values to the vector operations (**PHASE**)
   - Operations on explicit `nupp.simd` values reach the graph stage as its vector operations, for the integer and float lanes the standard surface declares, and the owned backend selects them on ARM64 and x86-64.
   - Compiled code calls the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) only for an operation or width the target does not select. A test lists those and shows that compiled code for every other operation makes no such call.

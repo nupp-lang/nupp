@@ -63,10 +63,9 @@ collection
 - R11. Snapshot deltas keep what [snapshot cards](snapshot-cards.md#requirements)
   give them: this collector's sweep reports freed identities while history is
   on, and it starts fresh after a restore.
-- R12. Every tier runs the same barrier and safepoints, and the budgets in
+- R12. Every tier runs the same barrier and safepoints. The
   [budgets](../../design/planning/rewrite-core/placement-and-collector.md#budgets)
-  hold, including zero collected-heap fallbacks on the hot paths of the
-  idiomatic fixtures.
+  are eventual targets, and no task here waits on one.
 - R13. The collector paths for tables, metatables and `__gc` finalizers, the
   remembered list and the table card bits are deleted, and runtime contracts
   section 4 says what this collector does.
@@ -280,15 +279,16 @@ collection latency and promotion, slice overrun, and resident memory, on the
 parser and checker workloads, the 60 Hz game fixture and the snapshot
 baseline fixture, on both machines. Card size and slice length keep their
 defaults unless a measured value makes no workload worse on pause, throughput
-or resident memory. The tail-latency and collector-fallbacks gates are
-[performance gates](../performance/performance-gates.md#gate-harness), and
-rewrite-core's `core-latency-gate` phase holds the program to them.
+or resident memory. [Performance tuning](../performance/performance-tuning.md#tasks)
+takes these measurements, with the tail-latency and collector-fallbacks
+[gates](../performance/performance-gates.md#gate-harness), and nothing here waits
+on them.
 
 This spec takes over the collector tasks the core rewrite's triage removed
 from the native runtime plan: `memory-stress` as
 `collector-verification-modes`, `generational-gc` and `gc-tuning` as
-`collector-budgets-measured`, and `allocation-fast-path` as
-`collector-allocation-fast-path`. The budgets are measured last, once
+performance tuning's `collector-budgets-measured`, and `allocation-fast-path` as
+`collector-allocation-fast-path`. The budgets are measured once
 [regions](regions.md) land, so the collector is sized for what is left on its
 heap.
 
@@ -359,16 +359,14 @@ graph TD
   subgraph phase_collector_snapshot_support["collector-snapshot-support Keep snapshots working on the new collector"]
     collector_restore_fresh["collector-restore-fresh Start the collector fresh after a restore (R11)"]
   end
-  subgraph phase_collector_tiers["collector-tiers Hold every tier to the barrier and the budgets"]
+  subgraph phase_collector_tiers["collector-tiers Hold every tier to the barrier"]
     collector_barrier_every_tier["collector-barrier-every-tier Run the same barrier and polls on every tier (R12)"]
     collector_allocation_fast_path["collector-allocation-fast-path Inline the collected-heap allocation fast path (R12)"]
-    collector_budgets_measured["collector-budgets-measured Measure the collector against its budgets (R12)"]
   end
   subgraph phase_collector_deletions["collector-deletions Delete the table, metatable and finalizer collector paths"]
     collector_delete_legacy["collector-delete-legacy Delete finalizers, __mode and the remembered list (R13)"]
   end
   spec_snapshot_cards[["spec snapshot-cards"]]
-  spec_regions[["spec regions"]]
   collector_untraced_space --> collector_card_tables
   collector_card_tables --> collector_card_minor
   collector_card_minor --> collector_insertion_grey
@@ -390,10 +388,8 @@ graph TD
   collector_address_free_order --> collector_restore_fresh
   collector_restore_fresh --> collector_barrier_every_tier
   collector_barrier_every_tier --> collector_allocation_fast_path
-  collector_allocation_fast_path --> collector_budgets_measured
-  collector_budgets_measured --> collector_delete_legacy
+  collector_allocation_fast_path --> collector_delete_legacy
   spec_snapshot_cards --> collector_untraced_space
-  spec_regions --> collector_budgets_measured
 ```
 <!-- /task-graph -->
 
@@ -458,17 +454,12 @@ graph TD
   - [ ] `collector-restore-fresh` Start the collector fresh after a restore (R11)
     - While history is on, the new collector's minor and full sweeps report each identity they free, by an in-process test.
     - After a restore every object is old, no cycle runs and both card tables are clear, and a minor collection right after it frees no restored object, by an in-process test.
-- [ ] `collector-tiers` Hold every tier to the barrier and the budgets (**PHASE**)
+- [ ] `collector-tiers` Hold every tier to the barrier (**PHASE**)
   - [ ] `collector-barrier-every-tier` Run the same barrier and polls on every tier (R12)
     - A randomized in-process test shows typed, vector, native-borrow and reference writes reaching the snapshot cards and page ranges on the interpreter, stencil code and optimized code alike.
     - Stencil and optimized code poll at the same sites the lowering placed, shown by the same safepoint tests run on each tier.
   - [ ] `collector-allocation-fast-path` Inline the collected-heap allocation fast path (R12)
     - Stencil and optimized code allocate from the size class's free list inline, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
-  - [ ] `collector-budgets-measured` Measure the collector against its budgets (R12)
-    - Depends on spec: `regions`
-    - `bench/collector/run` on both machines records barrier cost with history off and on, minor collection latency and promotion, slice overrun and resident memory, and the phase PR records them.
-    - Card size, slice length and the discard page keep their defaults unless a measured value makes no workload worse on pause, throughput or resident memory, and the record says why for each.
-    - `bench/gates/run --gate collector-fallbacks` passes on both machines.
 - [ ] `collector-deletions` Delete the table, metatable and finalizer collector paths (**PHASE**)
   - [ ] `collector-delete-legacy` Delete finalizers, `__mode` and the remembered list (R13)
     - Every path in [Deleted](#deleted) is gone, and the corpus passes under the stress and interleaved modes.

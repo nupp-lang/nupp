@@ -331,9 +331,18 @@ Status: **unavailable** (no compiler emitted a fallback report)
 
 Compile fixtures within the owner's budgets.
 
-Status: **unavailable** (no rebuild budgets are fixed yet)
+Status: **failed** (cold-self-build (s) is above its bar)
 
-Measured without a verdict, beside the x86-64 host:
+| Measure | Point | 95% interval | Bar | Passed |
+| --- | ---: | --- | ---: | --- |
+| cold-self-build (s) | 213.829 | 213.829 to 213.829 | 120 | no |
+| body-self-build (s) | 77.5916 | 77.5916 to 77.5916 | 20 | no |
+| layout-self-build (s) | 95.3107 | 95.3107 to 95.3107 | 45 | no |
+| first-diagnostic (s) | 9.22906 | 9.22906 to 9.22906 | 0.1 | no |
+| dev-binary (s) | 82.2645 | 82.2645 to 82.2645 | 0.5 | no |
+| peak-rss (GiB) | 2.29926 | 2.29926 to 2.29926 | 2.5 | yes |
+
+The same measures beside the x86-64 host:
 
 | Measure | M1 Mac mini | x86-64 Linux |
 | --- | ---: | ---: |

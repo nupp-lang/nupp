@@ -232,8 +232,9 @@ write through a tracked span reaches both.
 ### Order
 
 `__indexmut` is a language feature, which
-[rewrite-core](../planning/rewrite-core.md#gates) holds until its
-throughput gate passes, so the first task waits on that gate. The
+[rewrite-core](../planning/rewrite-core.md#correct-first) holds until the
+conformance suite passes on the new interpreter, so the first task waits on
+[core-interpreter](../compiler/core-interpreter.md#tasks). The
 `tracking` module is library code under the stage-zero rule, so it waits
 for a seed that knows `__indexmut`. Coalescing waits for the optimizing
 tier's inlining and loop passes.
@@ -242,7 +243,6 @@ tier's inlining and loop passes.
 ```mermaid
 graph TD
   subgraph phase_write_tracking_protocol["write-tracking-protocol Call __indexmut for indexed writes"]
-    write_tracking_gate["write-tracking-gate Wait for the throughput gate"]
     write_tracking_indexmut["write-tracking-indexmut Route indexed writes through __indexmut (R1, R2)"]
   end
   subgraph phase_write_tracking_seed["write-tracking-seed Make a seed that knows __indexmut"]
@@ -257,14 +257,15 @@ graph TD
     write_tracking_hoist["write-tracking-hoist Hoist loop marks into one range (R6)"]
     write_tracking_bench["write-tracking-bench Measure marking cost (R7)"]
   end
+  spec_core_interpreter[["spec core-interpreter"]]
   spec_optimizing_tier[["spec optimizing-tier"]]
-  write_tracking_gate --> write_tracking_indexmut
   write_tracking_indexmut --> write_tracking_seed_release
   write_tracking_seed_release --> write_tracking_pin_move
   write_tracking_pin_move --> write_tracking_dirty
   write_tracking_dirty --> write_tracking_tracked
   write_tracking_tracked --> write_tracking_hoist
   write_tracking_hoist --> write_tracking_bench
+  spec_core_interpreter --> write_tracking_indexmut
   spec_optimizing_tier --> write_tracking_hoist
 ```
 <!-- /task-graph -->
@@ -272,11 +273,8 @@ graph TD
 ## Tasks
 
 - [ ] `write-tracking-protocol` Call `__indexmut` for indexed writes (**PHASE**)
-  - [ ] `write-tracking-gate` Wait for the throughput gate (**MANUAL**)
-    - `core-throughput-measured` is ticked in
-      `specs/todo/planning/rewrite-core.md` on `main`, or that spec is
-      under `specs/done/`.
   - [ ] `write-tracking-indexmut` Route indexed writes through `__indexmut` (R1, R2)
+    - Depends on spec: `core-interpreter`
     - Door: one-way: `__indexmut` and `IndexMut<K, V>` become protocol names that programs outside this repository declare.
     - Each row of the design's table calls the protocol it names, on a
       type that declares `__indexmut` with a body that records its calls,

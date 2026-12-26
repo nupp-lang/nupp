@@ -159,14 +159,14 @@ over the repository in one pull request, as the
 works, and `src/` moves to it only after a seed that parses it is
 published and pinned. `require` is deleted after the repository has moved.
 These are language features, which
-[rewrite-core](../planning/rewrite-core.md#gates) holds until its
-throughput gate passes, so the first task waits on that gate.
+[rewrite-core](../planning/rewrite-core.md#correct-first) holds until the
+conformance suite passes on the new interpreter, so the first task waits on
+[core-interpreter](../compiler/core-interpreter.md#tasks).
 
 <!-- task-graph -->
 ```mermaid
 graph TD
   subgraph phase_imports_checker["imports-checker Teach the checker imports"]
-    imports_gate["imports-gate Wait for the throughput gate"]
     imports_syntax["imports-syntax Parse and bind imports (R1, R2, R3)"]
     imports_collisions["imports-collisions Refuse colliding imports (R4)"]
     imports_cycles["imports-cycles Refuse cross-cycle reads at top level (R6)"]
@@ -184,7 +184,7 @@ graph TD
   subgraph phase_imports_retire["imports-retire Delete require"]
     imports_require_removed["imports-require-removed Delete require and the loader (R5)"]
   end
-  imports_gate --> imports_syntax
+  spec_core_interpreter[["spec core-interpreter"]]
   imports_syntax --> imports_collisions
   imports_collisions --> imports_cycles
   imports_cycles --> imports_migrate_tool
@@ -192,17 +192,15 @@ graph TD
   imports_seed_release --> imports_pin_move
   imports_pin_move --> imports_flip_repo
   imports_flip_repo --> imports_require_removed
+  spec_core_interpreter --> imports_syntax
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `imports-checker` Teach the checker imports (**PHASE**)
-  - [ ] `imports-gate` Wait for the throughput gate (**MANUAL**)
-    - `core-throughput-measured` is ticked in
-      `specs/todo/planning/rewrite-core.md` on `main`, or that spec is
-      under `specs/done/`.
   - [ ] `imports-syntax` Parse and bind imports (R1, R2, R3)
+    - Depends on spec: `core-interpreter`
     - Door: one-way: `import` becomes a statement and a reserved word in packages outside this repository.
     - `import a.b` and `import X, y from a.b` bind what the design says,
       an import after another statement is refused, and a dotted path

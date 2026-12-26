@@ -36,8 +36,8 @@ graph
 - R4. Moving the x86-64 backend changes none of its output.
 - R5. Arm64 code calls C by the platform's convention on Linux, macOS and
   Windows on Arm.
-- R6. On the same graph arm64 code is no slower than the pinned `clang -O2`,
-  on the loops the x86-64 backend's `clang-comparison` holds it to.
+- R6. The loops the x86-64 backend's `clang-comparison` times also run on arm64,
+  so its code can be compared with the pinned `clang -O2` on the same graph.
 - R7. Everything this spec adds to `src/` uses only what the pinned seed
   understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
   requires.
@@ -135,11 +135,11 @@ All three preserve only the low 64 bits of `v8` to `v15`.
 `NUPP_PE_MEASURE=1 ./bin/nupp test --fresh --case=pegraphstagetest/test_measure`
 times `toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum` through
 the owned backend and the pinned clang on the same graph, as the x86-64
-backend's `clang-comparison` does. A loop slower than clang's is a defect to
-fix in the graph or the backend, whichever can see the difference. Compile
-latency per function and per machine instruction is reported by pass beside
-it. The optimizing tier's `opt-backend-quality` extends the comparison to the
-gate fixtures' hot functions once tier 2 builds them.
+backend's `clang-comparison` does. Matching clang on each loop, and at most 6 µs
+of compile time per machine instruction, are eventual targets.
+[Performance tuning](../performance/performance-tuning.md#tasks) records both,
+and extends the comparison to the gate fixtures' hot functions. No task here
+waits on them.
 
 ### Rejected alternatives
 
@@ -165,17 +165,11 @@ graph TD
   subgraph phase_arm64_conventions["arm64-conventions Call C by each arm64 platform's convention"]
     arm64_c_boundary["arm64-c-boundary Follow the Linux, Apple and Windows on Arm C conventions (R5)"]
   end
-  subgraph phase_arm64_parity["arm64-parity Hold arm64 output to clang -O2"]
-    arm64_clang_comparison["arm64-clang-comparison Measure arm64 against clang -O2 on the same graph (R6)"]
-    arm64_compile_latency["arm64-compile-latency Report compile latency by pass on both backends"]
-  end
   arm64_stencils_landed --> arm64_backend_record
   arm64_backend_record --> arm64_directory
   arm64_directory --> arm64_x64_moved
   arm64_x64_moved --> arm64_completeness
   arm64_completeness --> arm64_c_boundary
-  arm64_c_boundary --> arm64_clang_comparison
-  arm64_clang_comparison --> arm64_compile_latency
 ```
 <!-- /task-graph -->
 
@@ -195,8 +189,3 @@ graph TD
 - [ ] `arm64-conventions` Call C by each arm64 platform's convention (**PHASE**)
   - [ ] `arm64-c-boundary` Follow the Linux, Apple and Windows on Arm C conventions (R5)
     - An in-process ABI test calls a C function of each signature class, with narrow, variadic and float arguments, from compiled code on Linux arm64, macOS arm64 and Windows on Arm, and every argument and result arrives as C sent it.
-- [ ] `arm64-parity` Hold arm64 output to `clang -O2` (**PHASE**)
-  - [ ] `arm64-clang-comparison` Measure arm64 against `clang -O2` on the same graph (R6)
-    - `pegraphstagetest`'s `toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum` on arm64 are each no slower than the pinned `clang -O2` on the same graph through `clang-comparison`'s rendering on the M1 Mac mini and on Linux arm64, and `docs/evidence/backend-quality/` records both runs.
-  - [ ] `arm64-compile-latency` Report compile latency by pass on both backends
-    - The measurement reports compile latency per function and per machine instruction, split by pass, for both backends, and each backend's total stays at or below 6 µs per machine instruction on the machine it was measured on.
