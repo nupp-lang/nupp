@@ -2593,13 +2593,13 @@ local function main()
                 end
                 if name == "callarguments" or name == "threadsclose" then
                     local wordBytes, diagnosticBytes = 8, 24
-                    local v3Bytes, formatWord, rowsWord, countWord = 152, 16, 17, 18
+                    local v4Bytes, formatWord, rowsWord, countWord = 160, 16, 17, 18
                     local diagnosticFormat, legacyFormat, methodFlag, tailFlag = 4, 3, 1, 2
                     -- Every flag a row's method word may carry (guestcatalog's
                     -- CALL_FLAGS): the call's kind and the name kind beside it.
                     local callFlags = 127
                     local rows, count = get64(data, rowsWord * wordBytes), get64(data, countWord * wordBytes)
-                    check(get64(data, 4 * wordBytes) == v3Bytes, label .. " V3 record offset")
+                    check(get64(data, 4 * wordBytes) == v4Bytes, label .. " V4 record offset")
                     check(
                         get64(data, formatWord * wordBytes) == diagnosticFormat and count > 0,
                         label .. " diagnostic format"
@@ -2617,7 +2617,7 @@ local function main()
                     invalid("count", countWord * wordBytes, u64(count - 1))
                     invalid("method", rows, u64(callFlags + 1))
                     invalid("forward", rows + 2 * wordBytes, u64(3))
-                    invalid("name-metadata", rows + wordBytes, u64(v3Bytes))
+                    invalid("name-metadata", rows + wordBytes, u64(v4Bytes))
                     local named
                     for i = 0, count - 1 do
                         local nameOffset = get64(data, rows + i * diagnosticBytes + wordBytes)
