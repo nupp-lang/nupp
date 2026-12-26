@@ -178,12 +178,13 @@ export function main(argv: {string}): integer
         local emitter = require("nupp.tools.vm.corec") as {main: function({string}): integer}
 
         return emitter.main(rest)
-    elseif name == "__core-arm" then
+    elseif name == "__core-owned" then
+        -- The native core's runtime from the owned backends (scripts/core-owned).
         local rest: {string} = {}
         for index = 2, #argv do
             rest[#rest + 1] = argv[index]
         end
-        local emitter = require("nupp.tools.vm.corearm") as {main: function({string}): integer}
+        local emitter = require("nupp.tools.vm.coreowned") as {main: function({string}): integer}
 
         return emitter.main(rest)
     end

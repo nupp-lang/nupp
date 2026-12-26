@@ -6,6 +6,7 @@ module nupp.core.unitrunner
 -- own code is tested, not proven (runtime plan, "Direction"), so nothing here
 -- authenticates graphs, code or links.
 local allocate = require("nupp.compiler.backend.allocate")
+local records = require("nupp.compiler.backend.backend")
 local backends = require("nupp.compiler.backend.list")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -78,14 +79,89 @@ local guest = assert(backend.guest)
 -- The scratch a unit runs in (nupp.compiler.backend.arm64.unitentry lays it out).
 local SCRATCH: integer = 1048576
 
-local function selectCode(result: any, mode: string): any
-    local target = backend.allocate.target({})
+--- Where selected code runs.
+export type Place = {
+    backend: records.Backend,
+
+    --- What the backend is told of the platform.
+    options: records.Options,
+
+    --- The platform, or nil for a unit's own code, which runs on this machine.
+    triple: string?,
+
+    --- The target the units are checked and lowered for. Those of arm64 are the
+    --- same on every platform, which nil stands for.
+    checked: string?
+}
+
+local unitPlace: Place = {backend = backend, options = {}, triple = nil, checked = nil}
+
+--- Where code for `triple` runs.
+export function placeOf(triple: string): Place
+    for _, candidate in ipairs(backends.backends) do
+        for _, served in ipairs(candidate.target.triples) do
+            if served == triple then
+                return {
+                    backend = candidate,
+                    options = {
+                        windows = triple:find("windows", 1, true) ~= nil,
+                        darwin = triple:find("darwin", 1, true) ~= nil
+                    },
+                    triple = triple,
+                    checked = candidate ~= backend and triple or nil
+                }
+            end
+        end
+    end
+    error("no backend serves " .. triple, 0)
+end
+
+-- How long selected code is, in the backend's own units.
+local function extentOf(code: any): integer
+    return code.words and #code.words or #code.bytes
+end
+
+-- Code as the cache keeps it. JSON holds text, so machine code goes as hex.
+local function encodeCode(code: any): string
+    if code.bytes == nil then
+        return json.encodevalue(code)
+    end
+    local kept: any = {}
+    for key, value in pairs(code) do
+        kept[key] = value
+    end
+    kept.bytes = nil
+    kept.hex = (code.bytes:gsub(".", function(byte: string): string
+        return ("%02x"):format(byte:byte())
+    end))
+
+    return json.encodevalue(kept)
+end
+
+-- The code of a cache entry, or nil for one that holds none.
+local function decodeCode(text: string): any
+    local ok, code = pcall(json.decodevalue, text)
+    if not ok or type(code) ~= "table" or type(code.allocation) ~= "table" then
+        return nil
+    end
+    if code.hex ~= nil then
+        code.bytes = (code.hex:gsub("%x%x", function(byte: string): string
+            return string.char(tonumber(byte, 16) as integer)
+        end))
+        code.hex = nil
+    end
+
+    return code
+end
+
+local function selectCode(result: any, mode: string, place: Place): any
+    local target = place.backend.allocate.target(place.options)
     if mode == "spill" then
         target.integerRegisters, target.floatRegisters = {}, {}
     end
     local allocation = allocate.run(result.machine, target)
 
-    local code: any = guest.select(result.machine, allocation)
+    local code: any = place.backend.runtime.select(result.machine, allocation, place.options)
     -- What the register file held, for checks that spill mode spills everything.
     code.allocation = {
         spillSlots = allocation.spillSlots,
@@ -103,6 +179,7 @@ local function selectHandler(
     context: any,
     mode: string,
     decisions: any,
+    place: Place,
     frameDispatchOffset: integer?
 ): any
     local inlined = sink.compilerGraph(
@@ -111,20 +188,21 @@ local function selectHandler(
         item.owner,
         resolved,
         context,
-        nil,
+        place.checked,
         function(g, resolve)
             graphstage.inlineUnit(g, resolve, decisions)
         end,
         frameDispatchOffset
     )
-    local direct = selectCode(inlined, mode)
+    local direct = selectCode(inlined, mode, place)
     graphstage.foldUnit(item.graph)
     local folded = selectCode(
-        sink.compilerGraph(item.graph, name, item.owner, resolved, context, nil, nil, frameDispatchOffset),
-        mode
+        sink.compilerGraph(item.graph, name, item.owner, resolved, context, place.checked, nil, frameDispatchOffset),
+        mode,
+        place
     )
 
-    return #folded.words < #direct.words and folded or direct
+    return extentOf(folded) < extentOf(direct) and folded or direct
 end
 
 -- The literal raises (`error("...")`) in an owner's body, by the site its
@@ -166,7 +244,8 @@ end
 -- handler ABI; every other owner is a leaf. `dispatched` names the handlers
 -- derived from the build's step function (nupp.compiler.pe.handlers), each
 -- selected under its qualified name with the step function as its owner.
--- Answers each function's code and owner by qualified name.
+-- Answers each function's code and owner by qualified name. The code is a
+-- unit's own arm64 code unless `where` says another place.
 export function select(
     build: any,
     mode: string,
@@ -175,8 +254,10 @@ export function select(
     phase: function(string): nil,
     context: any?,
     dispatched: {string}?,
-    frameDispatchOffset: integer?
+    frameDispatchOffset: integer?,
+    where: Place?
 ): any
+    local place = where or unitPlace
     local root = assert(os.getenv("NUPP_COMPILER_ROOT"))
     local scoped = cleanup.profile(base)
     local resolved, owners = {}, service.owners(build.catalog)
@@ -201,6 +282,9 @@ export function select(
     if context then
         compiler = digestOf(compiler .. "\0" .. build.session.checkedSource(context.name))
     end
+    if place.triple ~= nil then
+        compiler = digestOf(compiler .. "\0" .. place.triple)
+    end
     local modules = moduleDigests(sources)
     local codes, keys = {}, {}
     if cacheDirectory then
@@ -218,41 +302,38 @@ export function select(
         )
         -- An entry that does not decode to code is a miss, as a missing one is.
         local cached = cacheDirectory and sharedcache.get(cacheDirectory, keys[name] .. ".json")
-        if cached then
-            local ok, code = pcall(json.decodevalue, cached)
-            if ok and type(code) == "table" and type(code.allocation) == "table" then
-                codes[name] = code
-                used[#used + 1] = keys[name] .. ".json"
-            end
+        local code = cached and decodeCode(cached) or nil
+        if code then
+            codes[name] = code
+            used[#used + 1] = keys[name] .. ".json"
         end
     end
-    -- A dispatched handler is a graph of the step function, so its key is
-    -- the step module's, which reaches every module the step function does.
+    -- A dispatched handler is a graph of the step function of its module, so
+    -- its key is the module's, which reaches every module that function does.
     local derived: {[string]: string} = {}
-    local stepName = stepHandlers.STEP_MODULE .. ".step"
-    local stepOwner: any = nil
+    local stepOwners: {[string]: any} = {}
     if dispatched and #dispatched > 0 then
-        stepOwner = assert(byName[stepName], "dispatched handlers without the step function")
         for _, handler in ipairs(dispatched) do
             local name = stepHandlers.qualified(handler)
+            local stepModule = stepHandlers.moduleOf(handler)
+            local stepName = stepModule .. ".step"
+            stepOwners[name] = assert(byName[stepName], "dispatched handlers without the step function")
             assert(not byName[name], "dispatched handler shadows an owner: " .. name)
             derived[name] = handler
             keys[
                 name
             ] = digestOf(
                 "derived\0" .. mode .. "\0" .. compiler .. "\0" .. (
-                    modules[stepHandlers.STEP_MODULE] or ""
+                    modules[stepModule] or ""
                 ) .. "\0" .. name .. (
                     ids[stepName] and "\0owner " .. tostring(ids[stepName]) or ""
                 ) .. (frameDispatchOffset and "\0frame dispatch " .. tostring(frameDispatchOffset) or "")
             )
             local cached = cacheDirectory and sharedcache.get(cacheDirectory, keys[name] .. ".json")
-            if cached then
-                local ok, code = pcall(json.decodevalue, cached)
-                if ok and type(code) == "table" and type(code.allocation) == "table" then
-                    codes[name] = code
-                    used[#used + 1] = keys[name] .. ".json"
-                end
+            local code = cached and decodeCode(cached) or nil
+            if code then
+                codes[name] = code
+                used[#used + 1] = keys[name] .. ".json"
             end
         end
     end
@@ -268,7 +349,7 @@ export function select(
         local handler = derived[name]
         if handler ~= nil then
             local g = stepHandlers.dispatched({catalog = build.catalog, session = build.session}, handler)
-            resolved[name] = {graph = g, owner = stepOwner}
+            resolved[name] = {graph = g, owner = stepOwners[name]}
 
             return resolved[name]
         end
@@ -326,7 +407,7 @@ export function select(
         local handler = derived[name]
         local canFold = service.isTestGraph(item.graph) and not service.recordsLayout(item.graph)
         if handler ~= nil and canFold then
-            codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions, frameDispatchOffset)
+            codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions, place, frameDispatchOffset)
         else
             local specialize = canFold and function(g: any, resolve: any): nil
                 graphstage.inlineUnit(g, resolve, decisions)
@@ -338,21 +419,21 @@ export function select(
                 item.owner,
                 resolved,
                 bound,
-                nil,
+                place.checked,
                 specialize,
                 handler and frameDispatchOffset or nil
             )
-            codes[name] = selectCode(result, mode)
+            codes[name] = selectCode(result, mode, place)
         end
         if cacheDirectory then
             -- Written aside and renamed into place: processes sharing the
             -- cache, in any checkout, never read a part-written entry.
-            sharedcache.put(cacheDirectory, keys[name] .. ".json", json.encodevalue(codes[name]))
+            sharedcache.put(cacheDirectory, keys[name] .. ".json", encodeCode(codes[name]))
         end
     end
     phase("selection")
     for name in pairs(derived) do
-        byName[name] = stepOwner
+        byName[name] = stepOwners[name]
     end
 
     return {codes = codes, owners = byName, ownerCount = #owners, selected = #missing, raises = raises}

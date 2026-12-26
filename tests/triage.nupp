@@ -428,6 +428,7 @@ resultliststest               | keep        | -                     | integratio
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
 runtimereflectiontest         | keep        | -                     | lowering: construction keeps stored callbacks and omits methods; records expose type witnesses and lazy descriptors
 runtimetest                   | keep        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order
+runtimelinktest               | keep        | -                     | The x86-64 runtime as assembler text: calls bound by label, the arena its deepest chain takes, imports and foreign symbols (nupp.compiler.backend.x64.runtimelink)
 s0allocationtest              | keep        | -                     | The owned backend's register allocator and the checker that proves its allocations (nupp.compiler.backend.allocate, allocationcheck)
 s0arm64test                   | keep        | -                     | The owned backend's ARM64 assembler: golden encodings, refused operands and the register sets (nupp.compiler.backend.arm64.encode, target)
 s0framepairtest               | keep        | -                     | The owned backend's sequencing of independent frame copies on block edges

@@ -124,7 +124,7 @@ export function call(s: state.State, i: state.Instruction): nil
             state.emit(s, encoding.indexed(64, "\x0f\xb1", replacement, base, offset, 0, 0, "\xf0"))
         end
     else
-        code.link(b, internal and JUMP or "\xe8", name)
+        code.link(b, internal and JUMP or "\xe8", name, internal and not tail)
     end
     if after ~= nil then
         code.label(b, after)

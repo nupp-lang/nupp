@@ -333,7 +333,7 @@ scopes.nativecodecabittest = "integration"
 -- The owned native backend's own cases (nupp.compiler.backend).
 for name in (
     "backendtest foreigncallstest s0allocationtest s0arm64test s0framepairtest s0oracletest s0readertest "
-    .. "s0selectiontest"
+    .. "s0selectiontest runtimelinktest"
 ):gmatch("%S+") do
     scopes[name] = "component"
 end

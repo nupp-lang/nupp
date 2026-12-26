@@ -2,12 +2,12 @@
 module nupp.compiler.backend.arm64.backend
 
 const {
-    type Assembled,
     type Backend,
     type Call,
     type Code,
     type Convention,
-    type Options
+    type Options,
+    type RuntimeCode
 } = require("nupp.compiler.backend.backend")
 const allocate = require("nupp.compiler.backend.allocate")
 const auditentry = require("nupp.compiler.backend.arm64.auditentry")
@@ -20,6 +20,10 @@ const target = require("nupp.compiler.backend.arm64.target")
 const unitentry = require("nupp.compiler.backend.arm64.unitentry")
 
 const NAME = "aarch64"
+const WORD_BYTES = 4
+
+-- The most arena a chain of the runtime's calls may spill in.
+const RUNTIME_SPILL = 1048576
 
 -- The three platforms agree on these. They differ in what goes on the stack and
 -- in a variadic function's arguments (target.StackRules).
@@ -67,24 +71,55 @@ local function selectGuest(f: ir.Function, allocation: allocate.Allocation): sel
     return select.run(f, allocation)
 end
 
--- The linked words of one function, its calls by label: the assembler places each
+-- One function's linked words, its calls by label: the assembler places each
 -- function where it likes.
-local function assembly(item: Assembled, _: Options): string
-    local code, words = item.code as select.Code, assert(item.words)
-    local lines: {string} = {item.symbol .. ":"}
+local function body(
+    symbol: string,
+    code: select.Code,
+    words: {integer},
+    start: integer,
+    labels: {[string]: string}
+): string
+    local lines: {string} = {symbol .. ":"}
     local branches: {[integer]: string} = {}
     for index, kind in ipairs(code.fixupKind) do
         if kind == select.B26 or kind == select.BL26 then
-            local callee = assert(item.labels[code.fixupName[index]], "ARM64 assembler callee")
+            local callee = assert(labels[code.fixupName[index]], "ARM64 assembler callee")
             branches[code.fixupWord[index]] = (kind == select.B26 and "  b " or "  bl ") .. callee
         end
     end
-    local start = assert(item.start)
     for index = 1, #code.words do
         lines[#lines + 1] = branches[index] or ("  .long 0x%08x"):format(words[start + index])
     end
 
     return table.concat(lines, "\n") .. "\n"
+end
+
+local function assembly(runtime: RuntimeCode, _: Options, write: function(text: string): nil): integer
+    local linked = runtimelink.assembleTrusted({}, {}, runtime.functions, RUNTIME_SPILL)
+    local names: {string} = {}
+    for name in pairs(runtime.functions) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    write(".text\n.p2align 2\n")
+    for _, name in ipairs(names) do
+        local symbol = assert(runtime.symbols[name])
+        if runtime.exported[name] then
+            write(".globl " .. symbol .. "\n")
+        end
+        write(
+            body(
+                symbol,
+                runtime.functions[name] as select.Code,
+                linked.words,
+                (linked.named[name] as integer) // WORD_BYTES,
+                runtime.symbols
+            )
+        )
+    end
+
+    return linked.callBytes
 end
 
 export const backend: Backend = {

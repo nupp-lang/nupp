@@ -10,7 +10,10 @@ const VENEER_BYTES = 13
 
 export type Relocation = {
     offset: integer,
-    name: string
+    name: string,
+
+    --- Whether the caller's arena frame stays in use while the callee runs.
+    held: boolean?
 }
 
 export type Code = {
@@ -48,9 +51,9 @@ export function branch(b: Buffer, opcode: string, target: integer): nil
     b.localBranches[at], b.branchTargets[at], b.branchEnds[at] = #b.parts, target, b.size
 end
 
-export function link(b: Buffer, opcode: string, name: string): nil
+export function link(b: Buffer, opcode: string, name: string, held: boolean?): nil
     write(b, x64.relative32(opcode, 0))
-    b.calls[#b.calls + 1] = {offset = b.size - RELATIVE_BYTES, name = name}
+    b.calls[#b.calls + 1] = {offset = b.size - RELATIVE_BYTES, name = name, held = held}
 end
 
 export function finish(b: Buffer): Code

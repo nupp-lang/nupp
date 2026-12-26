@@ -38,7 +38,7 @@ LOCK="$CLI/build.lock"
 # What a core compiler is built from, beside the compiler that builds it.
 SOURCES='src templates nupp.lua vm native/corebridge native/corec native/httpcurl native/crc native/markdown
 scripts/core-cli scripts/core-self-build scripts/order-core-facts.lua scripts/available-memory
-scripts/core-arm
+scripts/core-owned
 scripts/core-bridge scripts/core-bridge-builtins scripts/core-bridge-windows.sh
 scripts/core-http-windows-sdk.sh scripts/core-http-linux-sdk.sh scripts/native-libraries
 scripts/c-libraries scripts/toolchain scripts/toolchain.pins scripts/host-machine notices'
@@ -373,7 +373,7 @@ prune() {
 build_core_stage() (
     # The opt-in executor is tested with core-self-build or installed as an
     # explicit pair. The checkout's automatic generation cache builds C.
-    unset NUPP_CORE_OWNED_ARM64
+    unset NUPP_CORE_OWNED
     if [ "${4:-}" != seed ]; then
         export NUPP_CORE_DISCOVERY_PROBE=${NUPP_CORE_DISCOVERY_PROBE-retain}
     fi

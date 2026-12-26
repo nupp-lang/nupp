@@ -92,9 +92,9 @@ publish_runtime() {
 build_runtime() {
     runtime_source="$output/.runtime-source"
     mkdir "$runtime_source"
-    if [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ]; then
-        target=$(sh "$ROOT/scripts/core-arm" --target)
-        "$@" __core-arm "$target" "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
+    if [ "${NUPP_CORE_OWNED:-0}" = 1 ]; then
+        target=$(sh "$ROOT/scripts/core-owned" --target)
+        "$@" __core-owned "$target" "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
         bridge_option="--owned-runtime=$runtime_source"
     else
         "$@" __core-c "$runtime_source" ${bootstrap_bundle:+"$bootstrap_bundle"}
@@ -216,7 +216,7 @@ build_catalog() {
         legacy=1
     fi
     if [ "$legacy" = 1 ] ||
-        { [ "${NUPP_CORE_OWNED_ARM64:-0}" = 1 ] && ! "$@" __core-arm --ready >/dev/null 2>&1; }; then
+        { [ "${NUPP_CORE_OWNED:-0}" = 1 ] && ! "$@" __core-owned --ready >/dev/null 2>&1; }; then
         # The pinned seed supplies the process and interpreter for the new
         # compiler. The current compiler supplies every module of the emitter.
         : > "$runtime_log"

@@ -41,12 +41,9 @@ if [ -n "$owned_runtime" ]; then
     [ -z "$c_runtime" ] || die '--c-runtime and --owned-runtime are mutually exclusive'
     [ -r "$owned_runtime/runtime.s" ] && [ -r "$owned_runtime/runtime-layout.h" ] ||
         die 'the owned runtime directory lacks runtime.s or runtime-layout.h'
-    case "$platform" in
-        Darwin:arm64 | Linux:aarch64 | Linux:arm64 | MINGW*:aarch64 | MSYS*:aarch64) ;;
-        *) die 'the linked owned runtime requires ARM64' ;;
-    esac
-    [ "${NUPP_NATIVE_TARGET:-}" != x86_64-pc-windows-msvc ] ||
-        die 'the linked owned runtime requires an ARM64 target'
+    # entry.c and its neighbours, and the runtime's assembler text.
+    owned_defines="-DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME"
+    owned_sources="entry.c edges.c ownedruntime.c ownedcall.S stencilcalls.c stitchhandlers.c"
 fi
 if [ "$sanitize" = thread ]; then
     case "$platform" in
@@ -61,6 +58,20 @@ wait_for_runtime_compiles() {
         wait "$runtime_pid" || runtime_failed=1
     done
     [ "$runtime_failed" -eq 0 ] || die "the C runtime did not compile"
+}
+
+# Compile what links the runtime Nupp's own backends built, with what follows
+# the objects' directory ahead of each source.
+compile_owned() {
+    objects=$1
+    shift
+    mkdir "$objects"
+    for name in $owned_sources; do
+        # shellcheck disable=SC2086 # the defines are a list of words
+        "$CC" "$@" -std=c11 -O2 -g0 -Wall -Wextra -Werror $owned_defines -I"$owned_runtime" \
+            -I"$ROOT/native/corec" -c "$ROOT/native/corec/$name" -o "$objects/$name.o"
+    done
+    "$CC" "$@" -g0 -c "$owned_runtime/runtime.s" -o "$objects/runtime.s.o"
 }
 
 # Compile the generated runtime's C with the active platform's compiler.
@@ -170,6 +181,11 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
             compile_runtime "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
             # Clang still asks LINK for a PDB with -g0. Suppress it so the
             # executable does not record the temporary staging directory.
+            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE -DNUPP_CORE_CATALOG_RUNTIME \
+                "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
+        elif [ -n "$owned_runtime" ]; then
+            CC=clang
+            compile_owned "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
             link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE -DNUPP_CORE_CATALOG_RUNTIME \
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
         else
@@ -323,9 +339,14 @@ else
     compile ${NUPP_CORE_C_FLAGS:-} -I"$icu_include" -c "$http/uriidna.c" -o "$stage/uriidna.o"
 fi
 if [ -n "$owned_runtime" ]; then
-    corec="$ROOT/native/corec"
-    link_bridge -g0 -DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME -I"$owned_runtime" \
-        "$common/main.c" "$common/uv.c" "$corec/entry.c" "$corec/ownedcall.S" "$owned_runtime/runtime.s" \
+    if [ "$platform" = Darwin:arm64 ]; then
+        compile_owned "$stage/runtime" -target arm64-apple-macos11.0 -isysroot "$SDKROOT"
+        set --
+    else
+        compile_owned "$stage/runtime"
+        set -- -lm
+    fi
+    link_bridge -g0 -DNUPP_CORE_CATALOG_RUNTIME "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
         -o "$stage/nupp-core"
 elif [ -n "$c_runtime" ]; then
     if [ "$platform" = Darwin:arm64 ]; then

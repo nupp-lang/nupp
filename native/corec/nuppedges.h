@@ -6,7 +6,11 @@
 #ifndef NUPPEDGES_H
 #define NUPPEDGES_H
 
+#ifdef NUPP_CORE_OWNED_RUNTIME
+#include "ownedruntime.h"
+#else
 #include "servicescope.h"
+#endif
 
 /* The bridge's OS import table, borrowed for this thread's core entry. */
 extern _Thread_local const uint64_t *nupp_os_imports;

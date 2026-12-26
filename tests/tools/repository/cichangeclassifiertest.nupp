@@ -1197,7 +1197,7 @@ function M.everyTierUpInputReachesTheTierUpSurface(): nil
         "native/corebridge/main.c",
         "src/nupp/compiler/backend/arm64/guestentry.nupp",
         "src/nupp/compiler/backend/arm64/runtimelink.nupp",
-        "src/nupp/core/x64runtime.nupp",
+        "src/nupp/core/ownedruntime.nupp",
         "src/nupp/runtime/core/guestscope.nupp",
     }) do
         local surfaces = surfacesOf(path)
