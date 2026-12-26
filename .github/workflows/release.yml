@@ -188,7 +188,6 @@ jobs:
             mkdir -p smoke/src
             cd smoke
             cat > src/main.nupp <<'PROGRAM'
-          module main
           local snapshot = require("nupp.snapshot")
           print(snapshot.loadData(snapshot.saveData({answer = 42})).answer)
           PROGRAM
