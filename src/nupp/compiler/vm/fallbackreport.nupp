@@ -1,5 +1,3 @@
-module nupp.compiler.vm.fallbackreport
-
 --[[
 Every allocation a file's typed bytecode puts on the collected heap: the fallback
 report (specs/todo/performance/performance-gates.md#collector-fallbacks,

@@ -12,7 +12,6 @@ function M.moduleChecksAgainstPartialCycleInterfacesAreCheckedAgain(): nil
         [
             "m.nupp"
         ] = [[
-module m
 const d = require("d")
 export const K: integer = 7
 export function f(): integer
@@ -22,7 +21,6 @@ end
         [
             "d.nupp"
         ] = [[
-module d
 export function one(): integer
     return 1
 end
@@ -32,7 +30,6 @@ export function late(): integer
 end
 ]],
         ["u.nupp"] = [[
-module u
 const m = require("m")
 export function g(): integer
     return m.K + m.f()
@@ -77,7 +74,7 @@ function M.recheckingACarriedModuleKeepsItsTypes(): nil
         ["nupp.lua"] = "return {include = {\".\"}}\n",
         [
             "latebus.nupp"
-        ] = "module latebus\n\nconst events = require(\"events\")\n\n"
+        ] = "const events = require(\"events\")\n\n"
         .. "export function make(bus: events.MessageBus<integer>): string\n"
         .. "    return bus:count() == 0 and \"empty\" or \"full\"\nend\n",
         [
@@ -117,7 +114,7 @@ function M.moduleSourceChecksReuseOnlyMatchingSourceAndContext(): nil
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local path = dir .. "/sample.nupp"
-    local source = "module sample\nexport const value: integer = 1\n"
+    local source = "export const value: integer = 1\n"
     local first, diagnostics, firstType, firstExports = compilerEnv.checkModuleSource(env, path, source)
     testAssert.eq(#diagnostics, 0)
     local again, _, againType, againExports = compilerEnv.checkModuleSource(env, path, source)
@@ -179,7 +176,7 @@ end
 function M.warmingBundledMetadataPreservesProjectModulePrecedence(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\".\"}}\n",
-        ["ffi.nupp"] = "module ffi\nexport const projectOnly = \"project\"\n",
+        ["ffi.nupp"] = "export const projectOnly = \"project\"\n",
     })
     local env = compilerEnv.new(dir, {cache = false})
     local bundled = assert(env.bundled.ffi)
@@ -226,7 +223,7 @@ function M.moduleSourceCheckFailuresReleaseTheirPendingEntry(): nil
     local dir = tempProject({["nupp.lua"] = "return {include = {\".\"}}\n"})
     local env = compilerEnv.new(dir, {cache = false})
     local path = dir .. "/sample.nupp"
-    local source = "module sample\nexport const value: integer = 1\n"
+    local source = "export const value: integer = 1\n"
     local checker = loader("nupp.compiler.check")
     local original = checker.check
     checker.check = function()
@@ -252,7 +249,7 @@ function M.moduleSourceCheckFailuresReleaseTheirPendingEntry(): nil
     local _, broken = compilerEnv.checkModuleSource(
         env,
         path,
-        "module sample\nexport const value: integer = \"bad\"\n",
+        "export const value: integer = \"bad\"\n",
         {moduleName = "sample"}
     )
     assert(#broken > 0 and not env.loaded.sample.inProgress, "diagnostic failures complete their module record")

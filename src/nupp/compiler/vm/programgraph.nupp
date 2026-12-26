@@ -1,5 +1,3 @@
-module nupp.compiler.vm.programgraph
-
 local preludeContracts = require("nupp.compiler.preludecontracts")
 
 local cst = require("nupp.compiler.syntax.cst")

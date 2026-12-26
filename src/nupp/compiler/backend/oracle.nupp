@@ -1,5 +1,3 @@
-module nupp.compiler.backend.oracle
-
 local ir = require("nupp.compiler.backend.ir")
 local floatparts = require("nupp.compiler.floatparts")
 export const OK = 0

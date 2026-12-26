@@ -1,5 +1,4 @@
 @!internal
-module nupp.tests.providers.path
 
 local suite = {}
 

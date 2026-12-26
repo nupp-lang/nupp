@@ -1,5 +1,3 @@
-module nupp.core.catalogcompressioncodec
-
 const codec = require("nupp.runtime.core.compressioncodec")
 cdef struct Byte
     value: uint8

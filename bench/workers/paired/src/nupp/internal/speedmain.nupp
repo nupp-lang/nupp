@@ -1,5 +1,3 @@
-module nupp.internal.speedmain
-
 const jobs = require("nupp.internal.speedjobs")
 const ffi = require("ffi")
 ffi.cdef("uint64_t nuppNativeMonotonicNs(void);")

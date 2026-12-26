@@ -1,5 +1,3 @@
-module nupp.core.catalogderive
-
 -- A record whose derive recipe gives it members: each forwards to a helper
 -- with its field, its argument, its registry entry and fresh constants. Its
 -- export sits inside the annotation, as the compiler CLI's commands do.

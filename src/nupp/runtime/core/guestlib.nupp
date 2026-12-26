@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestlib
-
 -- Lua library functions the final core implements, reached through the
 -- core-only LibCall opcode: the handler passes up to four argument values and
 -- `call` answers the result value, from the subject modules (gueststrings,

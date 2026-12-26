@@ -19,7 +19,6 @@ a lint added without a line here still appears. Every `example` is compiled by
 `tests/tools/docs/referencetest.lua`, and every code cited is required to resolve, so a
 construct cannot quietly stop working the way this says it does.
 ]]
-module nupp.tools.reference
 
 local bundled = require("nupp.compiler.bundled")
 local lints = require("nupp.compiler.lints")
@@ -1143,8 +1142,6 @@ of the runtime's own `nupp` package may require them, which is what the example
 is. The example uses the runtime's own checked arena module.
 ]=],
         example = [=[
-module nupp.runtime.vm.items
-
 const arena = require("nupp.runtime.vm.arena")
 
 export struct Item
@@ -1247,8 +1244,6 @@ that accompanies this example.
 ]=],
         context = {["nupp/runtime/vm/atomic.nupp"] = assert(bundled.source("/nupp/runtime/vm/atomic.nupp"))},
         example = [=[
-module nupp.runtime.vm.counter
-
 const atomic = require("nupp.runtime.vm.atomic")
 
 export function increment(counter: voidptr): uint64
@@ -2389,8 +2384,6 @@ dependency needs a checked adapter at its boundary.
             [
                 "models.nupp"
             ] = [=[
-module models
-
 export record User
     id: uint32
     name: string
@@ -2669,8 +2662,6 @@ the callable last: `scope:work(arguments..., callable)`. See
             [
                 "jobs.nupp"
             ] = [=[
-module jobs
-
 export function hash(value: string): string
     return value
 end
@@ -2681,8 +2672,6 @@ end
 ]=]
         },
         example = [=[
-module example
-
 const jobs = require("jobs")
 
 const handlers: {[string]: @sendable function(string): string} = {

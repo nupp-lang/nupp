@@ -18,7 +18,6 @@ fifteen times the log of the series length. Neighbouring segments whose
 means are within a small relative distance of each other are merged first,
 so noise that PELT splits off does not read as a change.
 ]]
-module gates.steady
 
 --- The penalty per changepoint is this times the log of the series length.
 local PENALTY_FACTOR = 15.0

@@ -1,5 +1,3 @@
-module nupp.compiler.check.borrowresults
-
 local cst = require("nupp.compiler.syntax.cst")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")

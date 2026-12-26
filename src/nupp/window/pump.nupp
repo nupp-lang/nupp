@@ -14,7 +14,6 @@ events wait until the body completes its frame, so the body sees one snapshot,
 and the frame that follows is handed a zero delta, not the time the body spent
 parked.
 ]]
-module nupp.window.pump
 
 --- Window events held for the next frame, the frame state, and the wait.
 export record Pump

@@ -1,5 +1,3 @@
-module nupp.core.catalogstringmetatable
-
 local function use(value: any, key: any): any
     return value[key]
 end

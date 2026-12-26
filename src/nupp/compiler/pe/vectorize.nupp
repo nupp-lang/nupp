@@ -25,7 +25,6 @@ loop is unchanged: it runs the rest, at least its last iteration where it
 tests after its body, and makes whatever leaves the loop. Every other loop
 is left as it was.
 ]]
-module nupp.compiler.pe.vectorize
 
 local graph = require("nupp.compiler.vm.graph")
 

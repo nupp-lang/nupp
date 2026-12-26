@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordscallable
-
 -- Callable construction: calling a record's declaration builds the instance
 -- `new` builds -- its named fields over the declaration's defaults, or its
 -- declared constructor run on it -- and so does a typed reference to the

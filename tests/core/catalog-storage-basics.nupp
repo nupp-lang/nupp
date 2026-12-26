@@ -1,5 +1,3 @@
-module nupp.core.catalogstoragebasics
-
 local calls = require("nupp.runtime.storagecalls")
 
 local score = 0

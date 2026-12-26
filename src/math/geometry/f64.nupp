@@ -1,5 +1,4 @@
 -- Binary64 fixed-layout geometry.
-module math.geometry.f64
 
 const vectors = require("math.geometry.internal.vector64")
 const matrices = require("math.geometry.internal.matrix64")

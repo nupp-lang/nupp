@@ -1,5 +1,3 @@
-module nupp.runtime.core.arena
-
 const native = require("nupp.runtime.vm.intrinsics")
 
 -- The caller lends mapped, writable descriptor and mark storage and a stable

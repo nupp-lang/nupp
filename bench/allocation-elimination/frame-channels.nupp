@@ -1,5 +1,3 @@
-module probe.framechannels
-
 local FRAMES = 4096
 local MOD = 1000000007
 local byte, char = string.byte, string.char

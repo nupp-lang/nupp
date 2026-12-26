@@ -1,5 +1,4 @@
 -- The x86-64 backend's record.
-module nupp.compiler.backend.x64.backend
 
 const {type Backend, type Call, type Code, type Convention, type Options} = require("nupp.compiler.backend.backend")
 const abi = require("nupp.compiler.backend.x64.abi")

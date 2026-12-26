@@ -10,7 +10,6 @@ host API durations, and neither is substituted for the other.
 A failed write never fails the GPU work it describes. It is kept and reported by
 [](check), which the next operation that can still fail cleanly calls.
 ]]
-module nupp.runtime.provider.gpucosts
 
 cdef function getpid(): int32
 -- The C bridge's monotonic clock in nanoseconds, and the calling thread's

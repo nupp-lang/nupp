@@ -6,7 +6,6 @@ changing at a cooperative poll, and commits a new generation. This is the half
 of that which does not depend on how a patch reaches the running program:
 `nupp.tools.cli.watchcore` supplies the staging step for the native core.
 ]]
-module nupp.tools.cli.watch
 
 --- Watching a session's inputs, staging what changed, and publishing it.
 ---

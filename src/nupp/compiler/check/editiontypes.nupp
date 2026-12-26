@@ -8,7 +8,6 @@ names edition 1 writes, `integer` and `float` among them, report a fix that
 writes the short one. Edition 1 keeps
 every name it had, and the short names mean nothing in it.
 ]]
-module nupp.compiler.check.editiontypes
 
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")

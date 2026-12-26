@@ -84,8 +84,6 @@ function M.inheritedDefaultsUseTheCatalogsCheckedInterface()
         name = name,
         path = "=pecatalogdefaults.nupp",
         text = [[
-module pecatalogdefaults
-
 local interface Base
     function value(self): integer
         return 42
@@ -129,8 +127,6 @@ function M.recordTestsUseTheCatalogsCheckedRecord()
         name = name,
         path = "=pecatalogrecordtest.nupp",
         text = [[
-module pecatalogrecordtest
-
 local record Token
     value: integer
 end
@@ -297,15 +293,15 @@ end
 -- level and an export handed to a call are the worker lanes' to make, as
 -- the profile makes them: each owner that holds one calls the lanes.
 function M.sendableClosuresAreMadeAsTheProfileMakesThem()
-    local LANES = "module nupp.runtime.workerlanes\n\nlocal outlines: {[string]: any} = {}\n\n"
+    local LANES = "local outlines: {[string]: any} = {}\n\n"
         .. "export function define(moduleName: string, member: string, count: integer, fn: any, source: boolean?): nil\n"
         .. "    outlines[moduleName .. member] = fn\nend\n\n"
         .. "export function outlined(moduleName: string, member: string, ...: any): any\n"
         .. "    return outlines[moduleName .. member]\nend\n\n"
         .. "export function named(fn: any, moduleName: string, member: string): any\n    return fn\nend\n"
-    local JOBS = "module pesendablejobs\n\nexport function upper(value: string): string\n"
+    local JOBS = "export function upper(value: string): string\n"
         .. "    return value:upper()\nend\n"
-    local ENTRY = "module pesendable\n\nconst jobs = require(\"pesendablejobs\")\n\n"
+    local ENTRY = "const jobs = require(\"pesendablejobs\")\n\n"
         .. "local function run(f: @sendable function(string): string, value: string): string\n"
         .. "    return f(value)\nend\n\n"
         .. "export function prefixed(prefix: string): @sendable function(string): string\n"
@@ -341,7 +337,7 @@ end
 -- An or-exit among other operands whose operand is known branches as it is
 -- written, so the operands after it are built on a path that runs.
 function M.aKnownOrExitAmongOperandsStillBranches()
-    local source = "module peknownexit\n\nlocal function area(x: integer, y: integer): integer\n"
+    local source = "local function area(x: integer, y: integer): integer\n"
         .. "    return x * y\nend\n\nlocal function stays(): integer?\n    local some: integer? = 5\n\n"
         .. "    return area(2, some or return)\nend\n\nexport const result = stays()\n"
     local known = program.compile(
@@ -412,7 +408,7 @@ end
 -- A foreign struct's construction, which the catalog records no call site
 -- for, is the profile's to lower.
 function M.foreignStructsAreConstructedAsTheProfileDoes()
-    local source = "module pestructs\n\ncdef struct Pair\n    a: uint64\n    b: uint64\nend\n\n"
+    local source = "cdef struct Pair\n    a: uint64\n    b: uint64\nend\n\n"
         .. "local function made(x: uint64): uint64\n    local p = Pair(x, 2ULL)\n    return p.a + p.b\nend\n\n"
         .. "export const result = made(1ULL)\n"
     local parsed = parser.parse(source, "=pestructs.nupp")

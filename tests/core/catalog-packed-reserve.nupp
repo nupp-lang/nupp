@@ -1,5 +1,3 @@
-module nupp.core.catalogpackedreserve
-
 -- table.reserve and table.capacity on a typed array, which the core packs:
 -- reserving makes room for its elements and keeps it packed.
 local items: {integer} = {}

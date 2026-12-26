@@ -1,5 +1,3 @@
-module nupp.core.cataloggcraise
-
 -- An error no protected call takes is reported, and then every marked
 -- table is finalized, newest first, as lua.c's lua_close finalizes them
 -- after its report.

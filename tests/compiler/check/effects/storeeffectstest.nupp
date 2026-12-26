@@ -366,7 +366,6 @@ function M.factsCrossAnImport(): nil
     local producer = checked(
         "producer",
         [[
-module producer
 export record Cell
     n: integer
     inside: Cell?
@@ -390,7 +389,6 @@ end
     worker.openDocument(
         path,
         [[
-module storeconsumer
 local producer = require("producer")
 export function attach(child: producer.Cell, owner: producer.Cell): nil
     producer.link(owner, child)

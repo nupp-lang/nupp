@@ -14,7 +14,6 @@ rendered here as text. Every part crosses as a copy, in the wire form of
 The instance a worker starts runs `nupp.runtime.workerentry` in place of the
 program's entry module (`nupp.core.guestshim`), which `serve`s its request.
 ]]
-module nupp.runtime.workerlanes
 
 -- A program that starts workers carries the entry its workers run.
 @allow("unused-binding")

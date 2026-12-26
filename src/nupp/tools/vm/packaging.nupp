@@ -1,5 +1,4 @@
 -- Packages a core compiler and its C bridge as a release-ready seed.
-module nupp.tools.vm.packaging
 
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")

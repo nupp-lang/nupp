@@ -1,5 +1,3 @@
-module nupp.core.catalogthreadsmethods
-
 -- Threads have methods (Decision 18): `co:status()` is `coroutine.status(co)`.
 -- `coroutine.create(f, ...)` binds the start arguments, so every resume
 -- passes resume values and the first one's are dropped. A wrapped

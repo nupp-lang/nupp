@@ -1,5 +1,3 @@
-module app.config
-
 local yaml = require("serde.yaml")
 
 --- The port a YAML configuration names, through the yaml builtin.

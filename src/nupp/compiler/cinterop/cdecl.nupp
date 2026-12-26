@@ -1,5 +1,3 @@
-module nupp.compiler.cinterop.cdecl
-
 local cdecl = require("nupp.compiler.cinterop.model")
 local json = require("nupp.serde.internal.json.values")
 local native = require("nupp.compiler.nativecdecl")

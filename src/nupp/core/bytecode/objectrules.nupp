@@ -1,5 +1,3 @@
-module nupp.core.bytecode.objectrules
-
 --[[
 What each opcode may do with a typed object, a record `NEW.<CLASS>` places
 (specs/todo/compiler/core-interpreter.md#checking-objects). The runtime follows

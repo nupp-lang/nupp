@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coregraphbudget
-
 local schema = require("nupp.compiler.vm.coregraphschema")
 local shape = require("nupp.compiler.vm.coregraphshape")
 local metatable = require("nupp.internal.metatable")

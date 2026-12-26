@@ -3,7 +3,6 @@ The graph stage's loop passes (nupp.compiler.pe.graphstage): each reshapes
 the first loop of a graph, so that what an iteration finds again and again
 is found once, before the loop or at the end of the iteration before.
 ]]
-module nupp.compiler.pe.graphloops
 
 local graph = require("nupp.compiler.vm.graph")
 local graphcommon = require("nupp.compiler.pe.graphcommon")

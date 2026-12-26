@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coresharedbytes
 
 local span = require("bytes.span")
 local byteTypes = require("bytes.internal.bytestypes")

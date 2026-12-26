@@ -9,7 +9,6 @@ and `.nan` are floats, and anything else, YAML 1.1's `yes`, `no`, `on` and
 `off` and dates included, is a string. Plain Nupp, so the rules are tested
 without the C library.
 ]]
-module serde.yaml.internal.resolve
 
 --- The core schema's tags, as libyaml reports them once it has expanded `!!`.
 export const STRING = "tag:yaml.org,2002:str"

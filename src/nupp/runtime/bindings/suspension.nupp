@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.bindings.suspension
 
 local contracts = require("nupp.suspension.contracts")
 local target = require("nupp.runtime.target")

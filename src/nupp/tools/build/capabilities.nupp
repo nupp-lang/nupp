@@ -1,5 +1,3 @@
-module nupp.tools.build.capabilities
-
 -- Static package metadata for build-time generators.
 -- Discovery never loads provider code. The capability entry point is required
 -- only after the build has selected and validated one descriptor entry.

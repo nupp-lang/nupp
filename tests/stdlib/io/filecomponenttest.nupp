@@ -41,7 +41,6 @@ return {include = {"src"}, build = {outDir = "build", entries = {"fixture"}}}
     write(
         directory .. "/src/fixture.nupp",
         [[
-module fixture
 export function read(path: string): string
     local file = assert(io.open(path, "rb"))
     local reader = file:reader()

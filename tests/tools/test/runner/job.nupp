@@ -1,5 +1,3 @@
-module job
-
 -- Runs one dynamically-fed lane in an isolated worker Lua state. Environment
 -- lookups are state-local Lua calls even though the underlying process
 -- environment is shared, so each lane can retain its own compiler cache without

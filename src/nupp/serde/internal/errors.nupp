@@ -1,5 +1,3 @@
-module nupp.serde.internal.errors
-
 --- What kind of failure an `Error` is.
 ---
 --- `syntax` is malformed input, `limit` an exceeded limit, `unsupported` a

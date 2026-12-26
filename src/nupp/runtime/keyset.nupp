@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.keyset
 
 local function keyStep(view: any, previous: any): ((any, true) | (nil))
     local key = next(view.source, previous)

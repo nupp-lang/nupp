@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestloader
-
 -- Lua's binary chunks on the core. A chunk is a program of its own
 -- (`guestartifact.chunk` writes one), installed into the running program:
 -- its functions, signatures and call sites join the catalog after those

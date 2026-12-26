@@ -16,7 +16,6 @@ this module knows reads or allocates; anything else is unknown and refused. So i
 module.
 See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#preparation).
 ]]
-module nupp.compiler.check.snapshotprepare
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local cst = require("nupp.compiler.syntax.cst")

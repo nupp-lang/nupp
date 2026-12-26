@@ -1,5 +1,3 @@
-module nupp.compiler.vm.corebytecode
-
 local opcodes = require("nupp.compiler.vm.opcodes")
 local typedtable = require("nupp.core.bytecode.opcodes")
 local schema = require("nupp.compiler.vm.coregraphschema")

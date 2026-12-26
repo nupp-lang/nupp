@@ -11,7 +11,6 @@ lowering has to plan; the counting is here. The counts are kept where the
 test runner flushes them from, `_G.__nuppCoverage.hits[path][key]`, looked up
 at each hit so a harness that swaps the global counts into its own.
 ]]
-module nupp.runtime.coveragecounter
 
 local metatable = require("nupp.internal.metatable")
 

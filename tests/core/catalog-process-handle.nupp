@@ -1,5 +1,3 @@
-module nupp.core.catalogprocesshandle
-
 -- io.popen's process handle on the core, as io.Process is: an argument
 -- vector without a shell, the options table, the handle's file methods and
 -- process controls together, communicate, wait's exit record, a kill of the

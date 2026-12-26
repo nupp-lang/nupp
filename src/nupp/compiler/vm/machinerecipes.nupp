@@ -1,5 +1,3 @@
-module nupp.compiler.vm.machinerecipes
-
 export const integerOps = {
     IAdd = "iadd",
     ISub = "isub",

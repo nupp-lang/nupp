@@ -1,5 +1,3 @@
-module nupp.compiler.vm.taggedvalues
-
 -- What the tagged profile's lowering reads of checked values: the catalog
 -- of checked declarations, constants pooled, record slots, and which
 -- checked types are numbers, integers or arrays that pack.

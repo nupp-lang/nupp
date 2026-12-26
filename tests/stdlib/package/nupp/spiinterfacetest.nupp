@@ -127,7 +127,6 @@ function M.bundledAliasesShareStagedNominalTypes(): nil
         fs.writeFile(
             main,
             [[
-module nupp.test.aliases
 local {type Buffer} = require("bytes")
 local contracts = require("serde.json.internal.contracts")
 local function writer(exclusive out: bytes.Buffer, nullValue: any?): any
@@ -219,7 +218,6 @@ function M.providerIdentityAndGenericsSurviveModuleCaches(): nil
         [
             "contract.nupp"
         ] = [[
-module contract
 export record Token
     text: string
 end
@@ -232,7 +230,6 @@ end
         [
             "provider.nupp"
         ] = [[
-module provider
 const contract = require("contract")
 local function make(): contract.Token
     return contract.Token(text = "token")
@@ -246,7 +243,6 @@ export = value
         [
             "assembled.nupp"
         ] = [[
-module assembled
 local provider = {ready = true, label = "fixture", call = function(): string return "yes" end}
 function provider.extra(): number return 1 end
 export = provider
@@ -388,7 +384,7 @@ function M.applicationImportsCannotReachBuiltinImplementationContracts(): nil
             "io.internal." .. "process.contracts",
         } as any
     ) do
-        local found = errors(("module application\nlocal contract = require(%q)\nreturn contract"):format(name))
+        local found = errors(("local contract = require(%q)\nreturn contract"):format(name))
         assert(found:find("NUPP2144", 1, true), name .. ": " .. found)
     end
 end
@@ -396,7 +392,6 @@ end
 function M.runtimeImplementationContractsRemainTyped(): nil
     local found = errors(
         [[
-module nupp.test.contracts
 local contracts = require("nupp.runtime.contracts")
 local function implementations(entropy: contracts.EntropyProvider,
     system: contracts.SystemProvider, clock: contracts.ClockProvider,

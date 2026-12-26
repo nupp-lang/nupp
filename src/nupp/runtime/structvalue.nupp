@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.structvalue
 
 local representation = require("bytes._representation")
 export = assert(

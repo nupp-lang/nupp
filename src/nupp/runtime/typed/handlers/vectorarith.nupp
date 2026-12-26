@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.vectorarith
-
 --[==[
 Vector sums and differences over the vector types
 nupp.runtime.typed.handlers.vector describes: the scalar families over each

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.bindings.system
 
 local contracts = require("nupp.runtime.contracts")
 local target = require("nupp.runtime.target")

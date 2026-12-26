@@ -30,7 +30,6 @@ suspension implementation and must not discover implementations during settlemen
 Each lane uses the same immutable artifact and loads independent module
 instances. Provider objects and Lua closures are never transferred between lanes.
 ]]
-module nupp.workers.contracts
 
 const types = require("types")
 const {type Status as TaskStatus, type TaskSnapshot, type ScopeSnapshot} = require("nupp.workers.inspection")

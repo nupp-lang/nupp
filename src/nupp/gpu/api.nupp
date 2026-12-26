@@ -20,7 +20,6 @@ Providers must honor the supplied layout, buffer-slot counts, uniform byte size,
 and workgroup requirements before dispatch. The service facade retains open at
 module initialization; resource methods operate on the resulting context.
 ]]
-module nupp.gpu.api
 
 local {type Span, type WriteSpan} = require("bytes.span")
 local {type Layout as TensorLayout} = require("nupp.gpu.layout")

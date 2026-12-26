@@ -1,5 +1,3 @@
-module nupp.core.cataloggcweak
-
 -- Weak tables (`__mode`) as Lua 5.5 clears them. Each case builds its
 -- objects in a function of its own, so no register of the function that
 -- collects holds one, and drops what it holds through a table's field, and

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.recordcallables
-
 local cst = require("nupp.compiler.syntax.cst")
 local constructors = require("nupp.compiler.constructors")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")

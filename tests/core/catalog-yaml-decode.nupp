@@ -1,5 +1,3 @@
-module nupp.core.catalogyamldecode
-
 -- serde.yaml's decoding: the core schema, the refusals that keep
 -- it to its subset, its limits, and errors that say where they happened.
 local serde = require("serde")

@@ -7,7 +7,6 @@ independent affine contexts; updates keep bounded state and do not retain spans.
 The public facade selects and validates this catalog during module initialization.
 Calls through retained descriptors perform no service resolution.
 ]]
-module nupp.runtime.provider.digest
 
 local contract = require("nupp.digest.internal.digestprovider")
 local builtin = require("nupp.digest.internal.builtin")

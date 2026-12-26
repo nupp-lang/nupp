@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.provider.lunajson
-
 local writerprotocol = require("nupp.codec.json.internal.writerprotocol")
 local recipes = require("nupp.codec.json.internal.recipe")
 

@@ -1,5 +1,4 @@
 @!internal
-module nupp.gpu.internal
 
 local api = require("nupp.gpu.api")
 local storage = require("nupp.runtime.storage")

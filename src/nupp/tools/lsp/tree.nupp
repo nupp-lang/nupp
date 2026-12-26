@@ -12,7 +12,6 @@ records, because the checker leaves what it found on them, and a node the
 checker or its analyses handed over is still a record, which `nodeBounds`
 measures.
 ]]
-module nupp.tools.lsp.tree
 
 local cst = require("nupp.compiler.syntax.cst")
 local cstflat = require("nupp.compiler.syntax.cstflat")

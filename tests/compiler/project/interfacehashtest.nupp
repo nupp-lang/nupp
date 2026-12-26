@@ -21,7 +21,7 @@ const RETURNS = "export function f(x: string): nil\n    if x == \"\" then\n     
 
 local function checked(source: string): any
     local session = incremental.new(ROOT, {memoryOnly = true, cache = false})
-    session.openDocument("m.nupp", "module m\n\n" .. source)
+    session.openDocument("m.nupp", "" .. source)
     local result = session.checkFile("m.nupp")
     testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].msg or nil)
 
@@ -92,12 +92,12 @@ local function rechecked(before: string, edited: string): string
     local texts: {
         [string]: string
     } = {
-        m = "module m\n\n" .. before,
-        callsf = "module callsf\n\nlocal m = require(\"m\")\n\nexport function a(): nil\n    m.f(\"x\")\nend\n",
-        readsp = "module readsp\n\nlocal m = require(\"m\")\n\n"
+        m = "" .. before,
+        callsf = "local m = require(\"m\")\n\nexport function a(): nil\n    m.f(\"x\")\nend\n",
+        readsp = "local m = require(\"m\")\n\n"
         .. "export function b(p: m.P): integer\n    return m.g(p)\nend\n",
-        beyond = "module beyond\n\nlocal r = require(\"readsp\")\n\nexport const c = r.b\n",
-        whole = "module whole\n\nlocal m = require(\"m\")\n\nexport const all = m\n",
+        beyond = "local r = require(\"readsp\")\n\nexport const c = r.b\n",
+        whole = "local m = require(\"m\")\n\nexport const all = m\n",
     }
     local names = {"m", "callsf", "readsp", "beyond", "whole"}
     local first: {[string]: any} = {}
@@ -108,7 +108,7 @@ local function rechecked(before: string, edited: string): string
         first[name] = session.checkFile(ROOT .. "/" .. name .. ".nupp")
         testAssert.eq(#first[name].diags, 0, name)
     end
-    session.changeDocument(ROOT .. "/m.nupp", "module m\n\n" .. edited)
+    session.changeDocument(ROOT .. "/m.nupp", "" .. edited)
     local again: {string} = {}
     for _, name in ipairs(names) do
         if session.checkFile(ROOT .. "/" .. name .. ".nupp") ~= first[name] then

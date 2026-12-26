@@ -27,7 +27,6 @@ for, which `text` returns.
 `tests/nupp/compiler/intern/interntest.nupp` holds the cache and image writers to
 that rule: what they write must not change when every ID does.
 ]]
-module nupp.compiler.intern
 
 local byte = string.byte
 

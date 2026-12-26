@@ -7,7 +7,6 @@ A window is an interface, not a record: its fields are read-only to a program
 and a provider writes them between frames. Each provider's own mutable record
 satisfies it. `nupp.window.contracts` names the provider side.
 ]]
-module nupp.window.types
 
 --- How a window is opened.
 export record OpenOptions

@@ -1,5 +1,3 @@
-module example.smithy
-
 local __serdeJson = require("serde.json")
 
 const util = require("types")

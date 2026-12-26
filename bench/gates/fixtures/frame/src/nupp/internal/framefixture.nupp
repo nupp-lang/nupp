@@ -17,7 +17,6 @@ histogram rows `frame.latency` writes. The environment sets the sizes:
 `FRAME_WARMUP` (600) and `FRAME_PACE` (1; 0 runs frames back to back), and
 for `snapshot`, `FRAME_SNAPSHOT_FRAMES` (600) and `FRAME_SNAPSHOT_WARMUP` (30).
 ]]
-module nupp.internal.framefixture
 
 local latency = require("frame.latency")
 local world = require("frame.world")

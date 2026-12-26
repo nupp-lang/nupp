@@ -9,8 +9,6 @@ Write new modules in `.nupp` files. Define the public types and the code
 that uses them in the same file.
 
 ```nupp
-module models
-
 export record Point
     x: number
     y: number
@@ -35,8 +33,6 @@ on public declarations. Here `double` needs a parameter type and a result
 type, and the name `factr` has no definition.
 
 ```nupp:fragment
-module models
-
 export function double(n)
     return n * factr
 end
@@ -95,8 +91,6 @@ For a source module, write the public signature on the implementation.
 A caller of `require("widget")` now gets the type of this function directly.
 
 ```nupp [widget.nupp]
-module widget
-
 export function label(id: integer): string
     return "widget " .. tostring(id)
 end
@@ -107,8 +101,6 @@ the operations callers need. See [C interop](../runtime/c-interop/index.md)
 for library selection and header imports.
 
 ```nupp [distance.nupp]
-module distance
-
 cdef function abs(value: int32): int32
 
 export function magnitude(value: int32): int32
@@ -121,8 +113,6 @@ typed boundary. For example, an adapter can reject a missing or malformed
 label when reading a dynamically supplied table.
 
 ```nupp [labels.nupp]
-module labels
-
 local function checkedlabel(value: any): string
     if type(value) ~= "string" then
         error("expected a string label")

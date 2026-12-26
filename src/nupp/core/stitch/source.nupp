@@ -3,7 +3,6 @@ A function of a typed image (nupp.core.bytecode.verify) as the stitcher takes
 it (nupp.core.stitch): its words decoded, each jump's target by the index of
 its instruction, and the slots a register may never hold alone.
 ]]
-module nupp.core.stitch.source
 
 const cache = require("nupp.core.stitch.cache")
 const words = require("nupp.core.bytecode.words")

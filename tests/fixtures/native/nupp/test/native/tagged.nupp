@@ -1,5 +1,3 @@
-module nupp.test.native.tagged
-
 -- A tagged union of struct pointers: each member's leading field is an integer
 -- literal, the tag, stored as the `int32` a C enumerator occupies. Comparing
 -- it narrows the union to the member declaring that value, and a field of the

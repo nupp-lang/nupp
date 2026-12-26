@@ -1,5 +1,3 @@
-module nupp.tools.migrate
-
 -- Shared source migration planner. The CLI and editor adapter consume these exact
 -- edits so they cannot grow separate interpretations of annotated Lua.
 

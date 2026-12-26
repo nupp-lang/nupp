@@ -2,7 +2,6 @@
 -- type has a 32-bit ID indexing its tag and operands, two tables for one
 -- interned type share it, two types that only share an `id` do not, and the
 -- subtyping relation caches by the pair of IDs.
-module nupp.compiler.types.flattypestest
 
 local test = require("assert")
 local types = require("nupp.compiler.types")

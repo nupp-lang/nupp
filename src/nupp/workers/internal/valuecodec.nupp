@@ -1,5 +1,4 @@
 @!internal
-module nupp.workers.internal.valuecodec
 
 local metatables = require("nupp.internal.metatable")
 

@@ -1,5 +1,3 @@
-module nupp.compiler.types.settypes
-
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local generics = require("nupp.compiler.types.generics")

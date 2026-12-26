@@ -1,5 +1,3 @@
-module nupp.runtime.core.gcstats
-
 -- `GC_STATS` writes the heap's collection counters at guest close, and
 -- tier-up's where it ran (`tiering`).
 -- `NUPP_ALLOCATION_STATS=1` enables per-kind and collector counters.

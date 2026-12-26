@@ -11,7 +11,6 @@ because the useful thing to say is rarely "unknown type": it is that the name
 belongs to a module this file has not required, or that a declaration of it
 exists but is not visible here.
 ]]
-module nupp.compiler.check.resolve
 
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 

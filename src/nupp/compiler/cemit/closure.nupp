@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.closure
-
 -- What the C runtime is emitted from: the guest runtime's checked modules and
 -- the service closure the bundle's runtime is lowered from
 -- (nupp.compiler.vm.nativeservice), so the two agree on which functions take

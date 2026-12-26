@@ -1,5 +1,3 @@
-module nupp.compiler.vm.stubmodules
-
 -- Modules a program catalog (nupp.compiler.vm.programgraph) holds without
 -- their checked trees: a build that keeps their pieces describes only the
 -- modules it compiles, and the modules those read. A stub has a name, a path,

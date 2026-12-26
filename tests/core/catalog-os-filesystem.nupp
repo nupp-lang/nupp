@@ -1,5 +1,3 @@
-module nupp.core.catalogosfilesystem
-
 -- Main's os filesystem and system functions on the core, as main answers
 -- them: mkdir, exists, stat, list, copy, symlink, readlink, glob,
 -- writeatomic, mktemp, mktempdir, uuid, randombytes, the clocks, io.Path

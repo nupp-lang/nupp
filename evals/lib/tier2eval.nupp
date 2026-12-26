@@ -1,5 +1,3 @@
-module tier2eval
-
 const assert2 = require("assert")
 
 const digest2 = require("bytes").digest

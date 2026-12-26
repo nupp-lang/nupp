@@ -1,5 +1,3 @@
-module fixtures.clib
-
 cdef function strlen(text: cstring): uint64
 
 export function length(text: string): uint64

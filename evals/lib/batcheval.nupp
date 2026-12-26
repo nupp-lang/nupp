@@ -1,5 +1,3 @@
-module batcheval
-
 -- Tier-1 corpus scheduling and scoreboard construction.
 
 local harness = require("harness")

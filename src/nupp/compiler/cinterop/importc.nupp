@@ -16,7 +16,6 @@ LuaJIT's model carries with the type, and a second `-dM` pass over the object-li
 macros the header defines itself, of which the numerically evaluable ones are
 emitted. A name declared twice keeps its first meaning.
 ]]
-module nupp.compiler.cinterop.importc
 
 local cdecl = require("nupp.compiler.cinterop.cdecl")
 local ccompiler = require("nupp.compiler.cinterop.ccompiler")

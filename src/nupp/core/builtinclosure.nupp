@@ -8,7 +8,6 @@ program's requires, qualified paths and literal dynamic requires reach. A
 builtin it does not reach costs the program nothing, so stripping one only
 has to refuse the builds that do reach it, and say how.
 ]]
-module nupp.core.builtinclosure
 
 local builtins = require("nupp.compiler.project.builtins")
 

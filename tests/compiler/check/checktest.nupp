@@ -296,7 +296,6 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
         diagsOf(
             table.concat(
                 {
-                    "module shadowed",
                     "local fired: integer = 0",
                     "export function bump(): nil",
                     "    fired = fired + 1",
@@ -314,7 +313,6 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
         diagsOf(
             table.concat(
                 {
-                    "module shadowed",
                     "local record fired",
                     "    n: integer",
                     "end",
@@ -329,7 +327,6 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
         diagsOf(
             table.concat(
                 {
-                    "module shadowed",
                     "export function fired(): integer return 1 end",
                     "export function fired(): integer return 2 end",
                 },
@@ -342,7 +339,6 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
     assertClean(
         table.concat(
             {
-                "module shadowed",
                 "local count: integer = 0",
                 "export function fired(): integer",
                 "    count = count + 1",
@@ -2869,7 +2865,7 @@ end
 -- Exports of a declared module must be typed, so a `.nupp` file leaving a
 -- parameter and a result unannotated reports both.
 function M.untypedExportsAreReported(): nil
-    local source = table.concat({"module models", "", "export function double(n)", "    return n * 2", "end",}, "\n")
+    local source = table.concat({"export function double(n)", "    return n * 2", "end",}, "\n")
     local result = parser.parse(source, "models.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
     local codes = {}

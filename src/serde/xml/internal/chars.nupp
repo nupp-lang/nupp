@@ -4,7 +4,6 @@ XML 1.0 (fifth edition) character classes, for the strict mode.
 ASCII names are matched with one pattern; only a name holding bytes at or
 above 0x80 is decoded to code points.
 ]]
-module serde.xml.internal.chars
 
 local find = string.find
 local byte = string.byte

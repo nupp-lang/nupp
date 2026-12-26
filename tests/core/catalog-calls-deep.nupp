@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsdeep
-
 -- Recursion far past the 128 frames a recursive program once had, then a
 -- stack overflow where the core defines it: a stack holds 200,000 frames,
 -- and a call that would make one more raises. Main's chunk is the first

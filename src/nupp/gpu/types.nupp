@@ -1,5 +1,4 @@
 @!internal
-module nupp.gpu.types
 
 local {type Layout as TensorLayout} = require("nupp.gpu.layout")
 local api = require("nupp.gpu.api")

@@ -6,7 +6,6 @@ has the name and signature of its `os` counterpart, except that `list` answers a
 directory it cannot open rather than raising, so code the pinned stage zero
 compiles can call these directly until that release knows the `os` members.
 ]]
-module io.internal.files
 
 const {type Span} = require("bytes.span")
 

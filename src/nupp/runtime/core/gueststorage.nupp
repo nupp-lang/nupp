@@ -1,5 +1,3 @@
-module nupp.runtime.core.gueststorage
-
 -- The storage calls on the core (storagecalls): allocate and allocbytes,
 -- views, casts, copies, fills and texts of storage, and a storage value's
 -- elements read, written and stepped through.

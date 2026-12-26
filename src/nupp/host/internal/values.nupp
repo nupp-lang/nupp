@@ -7,7 +7,6 @@ values. Each provider encodes them its own way; this module is what decides
 which values may cross and how large they may be, so the browser and an
 embedding host refuse exactly the same things with exactly the same message.
 ]]
-module nupp.host.internal.values
 
 local ffi = require("ffi")
 local span = require("bytes.span")

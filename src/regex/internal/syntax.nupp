@@ -8,7 +8,6 @@ consumes input is a `SET` of scalars, already case folded, negated and
 combined, so nothing after the parser sees a flag. Sets are interned: equal
 sets share one index into `Ast.sets`.
 ]]
-module regex.internal.syntax
 
 const {type Ranges} = require("regex.internal.sets")
 

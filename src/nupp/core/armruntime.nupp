@@ -1,5 +1,3 @@
-module nupp.core.armruntime
-
 local guestbuild = require("nupp.core.guestbuild")
 local guestlayout = require("nupp.core.guestlayout")
 local linker = require("nupp.core.link")

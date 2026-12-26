@@ -8,7 +8,6 @@ makes each by one checked call of a `nupp.runtime.provider.corederive`
 factory, issued here against the factory's declaration and never written into
 the checked tree, with the recipe's data as main renders it.
 ]]
-module nupp.compiler.vm.derivedrecipes
 
 local cst = require("nupp.compiler.syntax.cst")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")

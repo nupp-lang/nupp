@@ -15,7 +15,6 @@ waits: an interrupt from the terminal reaches this program, not the child.
 `os.exit(code, true)` runs every finalizer first, as Lua's `lua_close`
 does; every write has reached its file already.
 ]]
-module nupp.runtime.luaos
 
 const libraryvalues = require("nupp.runtime.libraryvalues")
 

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.corerecord
 
 local function copy(value: any): any
     if type(value) ~= "table" then

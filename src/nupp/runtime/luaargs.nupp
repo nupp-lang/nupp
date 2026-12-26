@@ -6,7 +6,6 @@ auxiliary library makes them (luaL_checkinteger, luaL_optstring and the
 errors they raise), for the libraries written in Nupp: `io`
 (`nupp.runtime.luaio`) and `os` (`nupp.runtime.luaos`).
 ]]
-module nupp.runtime.luaargs
 
 const hostcalls = require("nupp.runtime.hostcalls")
 local metatable = require("nupp.internal.metatable")

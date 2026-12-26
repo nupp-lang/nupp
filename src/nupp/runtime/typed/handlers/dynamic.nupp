@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.dynamic
-
 --[[
 The dynamic edge: narrowing an `any` to a type
 (specs/design/planning/rewrite-core/language-core.md#dynamic-values). An

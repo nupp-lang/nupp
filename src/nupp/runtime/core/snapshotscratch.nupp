@@ -1,5 +1,3 @@
-module nupp.runtime.core.snapshotscratch
-
 -- What a guest instance keeps for its snapshots between calls, outside its
 -- heap and in mappings of its own: the checkpoint encoder's state
 -- (`guestsnapshotencode`) and the code identity last computed for the

@@ -1,5 +1,3 @@
-module nupp.compiler.syntax.productions.declarations
-
 local declare = require("nupp.compiler.syntax.productions.declare")
 
 local production, node, nodes, token, tokens = declare.production, declare.node, declare.nodes, declare.token, declare.tokens

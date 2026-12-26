@@ -18,7 +18,6 @@ See
 [simd-programming.md](docs/learn/performance/ahead-of-time/simd-programming.md#native-only-entries)
 for native entry boundaries.
 ]]
-module nupp.compiler.check.nativeonly
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")

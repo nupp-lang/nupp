@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.cli.internal.terminalhost
-
 -- The LuaJIT terminal provider. Other runtimes supply this small host surface.
 
 export function isTerminal(fd: integer): boolean

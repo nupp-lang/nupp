@@ -1,5 +1,3 @@
-module nupp.runtime.vm.slots
-
 -- Logical slots belong to a frame and a typed window in that frame. Indices
 -- count slots, never bytes. A helper that can move the stack invalidates both
 -- pointers; callers must derive them again from the published context.

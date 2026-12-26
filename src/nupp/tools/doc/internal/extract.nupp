@@ -5,7 +5,6 @@ Every question this asks is answered by the parse alone: what a declaration is
 called, what it is spelled like, which `---` run belongs to it. That is why
 documentation never invokes the checker.
 ]]
-module nupp.tools.doc.internal.extract
 
 local preludeContracts = require("nupp.compiler.preludecontracts")
 

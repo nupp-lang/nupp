@@ -1,5 +1,4 @@
 @!internal
-module io.files
 
 -- The pinned compiler still carries this module path in its filesystem bindings.
 -- Resolve it to current source during bootstrap; applications use os and io.

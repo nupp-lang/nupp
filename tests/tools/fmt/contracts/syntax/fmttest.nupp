@@ -61,11 +61,11 @@ function M.spacingBasics(): nil
 end
 
 function M.declaredModulesAndExports(): nil
-    local source = "module sample.api\nexport record Thing\nvalue:integer\nend\n"
+    local source = "export record Thing\nvalue:integer\nend\n"
         .. "export function make(value:integer):Thing\nreturn Thing(value=value)\nend\n"
         .. "const {type External as LocalExternal,value as result}=require(\"other\")\n"
         .. "export=setmetatable(result,{__call=make})"
-    local expected = "module sample.api\n\nexport record Thing\n    value: integer\nend\n"
+    local expected = "export record Thing\n    value: integer\nend\n"
         .. "export function make(value: integer): Thing\n    return Thing(value = value)\nend\n"
         .. "\nconst {type External as LocalExternal, value as result} = require(\"other\")\n"
         .. "export = setmetatable(result, {__call = make})\n"
@@ -75,10 +75,10 @@ function M.declaredModulesAndExports(): nil
 end
 
 function M.moduleHeaderSeparation(): nil
-    testAssert.eq(fmt1("module sample\nlocal value=1"), "module sample\n\nlocal value = 1\n")
+    testAssert.eq(fmt1("local value=1"), "local value = 1\n")
     testAssert.eq(
-        fmt1("--[[Module documentation.]]\nmodule sample\nexport const value:integer=1"),
-        "--[[Module documentation.]]\nmodule sample\n\nexport const value: integer = 1\n"
+        fmt1("--[[Module documentation.]]\nexport const value:integer=1"),
+        "--[[Module documentation.]]\nexport const value: integer = 1\n"
     )
     testAssert.eq(
         fmt1("module sample -- header\nconst dependency=require(\"dependency\")"),

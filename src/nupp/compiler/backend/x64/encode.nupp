@@ -1,5 +1,4 @@
 -- Encodes x86-64 instructions. Register operands are hardware numbers.
-module nupp.compiler.backend.x64.encode
 
 const REGISTER_MODE = 0xc0
 const DISP8_MODE = 0x40

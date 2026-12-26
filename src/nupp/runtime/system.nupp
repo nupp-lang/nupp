@@ -1,6 +1,5 @@
 @!internal
 --[[Retains the current system provider and its executing ABI facts.]]
-module nupp.runtime.system
 
 local contract = require("nupp.runtime.contracts")
 local provider: contract.SystemProvider = require("nupp.runtime.bindings.system")

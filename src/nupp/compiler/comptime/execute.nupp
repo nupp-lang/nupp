@@ -1,6 +1,5 @@
 -- Closed checked code lowered to the all-known interpreter. Only the compiler
 -- supplies host operations. The source never reaches the host's globals.
-module nupp.compiler.comptime.execute
 
 local cst = require("nupp.compiler.syntax.cst")
 local bit = require("nupp.compiler.bitops")

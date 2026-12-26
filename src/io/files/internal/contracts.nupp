@@ -1,5 +1,4 @@
 @!internal
-module io.files.internal.contracts
 
 -- The bootstrap compiler's old path must resolve to the same current identities.
 local current = require("io.internal.files.contracts")

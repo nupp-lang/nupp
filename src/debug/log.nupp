@@ -215,7 +215,6 @@ evaluated, which is the cost of a name chosen at run time.
 Logging loads on the first warning or explicit use of this module. A module
 that uses the severity calls also binds its own logging view.
 ]]
-module debug.log
 
 --- The threshold, from silent to most verbose. Each level admits itself and
 --- everything above it, so "warn" emits warnings and errors.

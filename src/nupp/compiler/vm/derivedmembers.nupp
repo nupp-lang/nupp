@@ -6,7 +6,6 @@ asked for, the recipe's registration, then each forwarding member, stored on
 the table under its name. Each is made by the call its plan issued, with the
 recipe's data built as the table literal main renders.
 ]]
-module nupp.compiler.vm.derivedmembers
 
 local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
 local imagebytes = require("nupp.compiler.vm.imagebytes")

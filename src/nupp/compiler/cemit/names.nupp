@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.names
-
 -- C names for what the native core's Nupp declares: a module's exports are
 -- `prefix_name`, its prefix the module's last segment (its parent's
 -- prepended where two modules share one); its constants `PREFIX_NAME`; a

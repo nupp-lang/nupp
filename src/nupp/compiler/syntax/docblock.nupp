@@ -11,7 +11,6 @@ its tags are, is answered by the parse alone: a `@raises` type is recorded as th
 word it was spelled with, and whether that word names anything is the checker's
 question, asked once the file's declarations are all in.
 ]]
-module nupp.compiler.syntax.docblock
 
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")

@@ -16,7 +16,6 @@ stopped in, which looks again once it is stepped. A restored worker starts
 from a continuation in place of the request, its channels under the
 identities its parent's restore gave them.
 ]]
-module nupp.runtime.provider.coreworkerdriver
 
 local lanes = require("nupp.runtime.workerlanes")
 local channels = require("nupp.runtime.provider.corechannels")

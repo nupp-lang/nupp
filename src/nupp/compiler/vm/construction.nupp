@@ -8,7 +8,6 @@ compiler's own synthesized constructors also build, so a checked construction
 is handed to them through one stable wrapper per call, built here and never
 written into the checked tree.
 ]]
-module nupp.compiler.vm.construction
 
 local metatable = require("nupp.internal.metatable")
 

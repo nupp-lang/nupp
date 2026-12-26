@@ -17,7 +17,6 @@ continues, leaving no cache register but the one it defines. `code`, `hole`
 and `data` after a `cold` line are that failure path's, whose code goes out of
 line; a hole names it by NAME.
 ]]
-module nupp.core.stencils.format
 
 const {type Hole} = require("nupp.core.stencils.elf")
 

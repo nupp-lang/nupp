@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphprune
-
 --- Passes over a verified graph: pruning transport values, dropping
 --- unreachable blocks, and finding the regions its annotations describe.
 local finalframe = require("nupp.compiler.vm.nativeframecontract")

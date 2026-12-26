@@ -36,7 +36,6 @@ A composed graph has one entry, the instruction `options.entry` names, so
 a function entered at several has a graph for each. Every recoverable
 value is in the window at a safepoint.
 ]]
-module nupp.compiler.pe.graphstage
 
 const {type Backend} = require("nupp.compiler.backend.backend")
 local backends = require("nupp.compiler.backend.list")

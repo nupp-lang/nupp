@@ -1,5 +1,4 @@
 -- Binary32 fixed-layout geometry.
-module math.geometry.f32
 
 const vectors = require("math.geometry.internal.vector32")
 const matrices = require("math.geometry.internal.matrix32")

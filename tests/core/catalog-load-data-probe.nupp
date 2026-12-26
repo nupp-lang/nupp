@@ -1,5 +1,3 @@
-module nupp.core.catalogloaddataprobe
-
 -- A loaded chunk's call of the data stack probe (hostcalls.snapshotdatastack,
 -- LibCall 255), a test hook for compiler-built programs. The chunk the
 -- runner compiled beside this program (catalog-load-data-arrays-chunk) has

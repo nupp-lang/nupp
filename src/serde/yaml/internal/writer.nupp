@@ -13,7 +13,6 @@ fields keep their binding order, so the same value always writes the same
 text. What has no YAML form here -- a function, a cyclic table, a float or NaN
 key, binary data -- is a [](serde.Error) naming its path.
 ]]
-module serde.yaml.internal.writer
 
 const codec = require("nupp.runtime.core.yamlcodec")
 const style = require("serde.yaml.internal.style")

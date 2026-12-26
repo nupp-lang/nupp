@@ -11,7 +11,6 @@ Members are the harder half. `m.f` is a field of a module rather than a binding,
 so it has no declaration site of its own until the module that defines it is
 found and asked.
 ]]
-module nupp.tools.lsp.navigate
 
 local lexer = require("nupp.compiler.syntax.lexer")
 local T = require("nupp.compiler.types")

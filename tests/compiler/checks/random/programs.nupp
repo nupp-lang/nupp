@@ -21,7 +21,6 @@ There are three families:
 - `fields`: structs of 8 to 64 bit signed and unsigned fields, each written
   from more than one width, or through `and` and `or`.
 ]]
-module tests.compiler.checks.random.programs
 
 const words = require("tests.compiler.checks.random.words")
 

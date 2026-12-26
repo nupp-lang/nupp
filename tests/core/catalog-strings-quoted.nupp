@@ -1,5 +1,3 @@
-module nupp.core.catalogstringsquoted
-
 -- string.format with more than three values, and %q: strings quoted with
 -- their escapes, integers in decimal (the least in hexadecimal), floats in
 -- hexadecimal, and nil and Booleans by name; and `..` of numbers.

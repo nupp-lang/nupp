@@ -8,7 +8,6 @@ count, except that the largest value is a row of its own so the gates see the
 exact maximum. A percentile is the highest value of its bucket, capped at the
 largest, as `gates.histogram` reports it.
 ]]
-module frame.latency
 
 local EXACT_LIMIT: integer = 2048
 

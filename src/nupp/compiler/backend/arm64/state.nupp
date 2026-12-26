@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.state
-
 --[[
 What selecting one function on arm64 keeps as it goes, and the operations
 every family of instructions selects through: emitting a word, reading and

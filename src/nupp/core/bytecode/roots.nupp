@@ -1,5 +1,3 @@
-module nupp.core.bytecode.roots
-
 --[[
 The roots a typed frame holds at a safepoint, read from its frame layout table
 (nupp.core.bytecode.layout), as

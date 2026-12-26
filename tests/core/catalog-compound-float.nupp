@@ -1,5 +1,3 @@
-module nupp.core.catalogcompoundfloat
-
 -- A local an integer literal initializes takes the floats a compound
 -- assignment adds to it; one only ever adding integers stays exact.
 local stored = 0

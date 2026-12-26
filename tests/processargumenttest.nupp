@@ -27,7 +27,6 @@ local function processForwarding(moduleName: any, recordName: any, swapped: any)
     local fileName, filePath = "io.internal.fileformat", "=argument_fileformat.nupp"
     local file = parser.parse(
         [[
-module io.internal.fileformat
 const host = require("nupp.runtime.hostcalls")
 export function seek(self: any, direction: any, offset: any): (any, any)
     host.argerror(2, "?", "invalid option", 2)

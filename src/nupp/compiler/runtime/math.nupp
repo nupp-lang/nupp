@@ -20,7 +20,6 @@ Programs reach all of it as `math`, whose declaration stays in the prelude
 because the compiler answers most of it directly. What the bootstrap installs is
 `install`, below.
 ]]
-module nupp.compiler.runtime.math
 
 local bitops: any = require("nupp.runtime.bitops")
 

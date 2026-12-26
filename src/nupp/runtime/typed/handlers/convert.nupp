@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.convert
-
 -- Moves between a value slot and a typed one, and between integers and
 -- floats. A value boxed from an integer outside the immediates' range is
 -- the interned integer object, so boxing may allocate.

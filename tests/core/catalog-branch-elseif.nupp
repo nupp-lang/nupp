@@ -1,5 +1,3 @@
-module nupp.core.catalogbranchelseif
-
 local function choose(first: boolean, second: boolean): boolean
     local function identity(value: boolean): boolean
         return value

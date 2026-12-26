@@ -130,7 +130,7 @@ end
 -- no checked owner.
 function M.aBindingTheTargetNeverAnswersIsNotBuilt()
     local chunk = require("nupp.compiler.vm.corechunk")
-    local source = [[module scalarcapability
+    local source = [[
 local array = table.Array
 local simd = require("simd")
 local calls: integer = 0

@@ -1,5 +1,4 @@
 --- The fourteen benchmarks by name.
-module awfy.suite
 
 local {type Runnable} = require("awfy.benchmark")
 local {Bounce} = require("awfy.bounce")

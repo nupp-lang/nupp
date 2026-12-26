@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsresults
-
 -- Multiple results and varargs. Each block computes what its own program once
 -- answered, and a block whose answer holds is a bit of the result.
 local score: integer = 0

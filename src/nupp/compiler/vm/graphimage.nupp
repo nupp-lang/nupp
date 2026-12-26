@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphimage
-
 const assert2 = require("assert")
 
 --- The graph image: every function's graph with its constants, source positions,

@@ -256,7 +256,6 @@ end
 
 local SNAPSHOT_PATH = "src/nupp/internal/snapshotapp.nupp"
 local SNAPSHOT_PROGRAM = [[
-module nupp.internal.snapshotapp
 local snapshot = require("nupp.snapshot")
 
 local input = io.open("closure.bin", "rb")
@@ -332,7 +331,6 @@ function M.packagedSnapshotsRestoreClosureIdentityInAnotherProcess(): nil
 end
 
 local DURABLE_SNAPSHOT_PROGRAM = [[
-module nupp.internal.snapshotapp
 local snapshot = require("nupp.snapshot")
 
 local entered = "__durable_snapshot_application_entered"
@@ -413,7 +411,6 @@ end
 function M.packagedCheckpointResumesACoroutineInAnotherProcess(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 local snapshot = require("nupp.vm.snapshot")
 
 local function exchange(start: integer): integer
@@ -536,7 +533,6 @@ end
 function M.aFileCheckpointReopensWithoutTruncatingAndRefusesChangedContents(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 local snapshot = require("nupp.snapshot")
 local files = require("nupp.vm.files")
 
@@ -610,7 +606,6 @@ end
 function M.supervisedCoreReplacesAndForksAProgressingGame(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
 local clock = require("nupp.vm.clock")
@@ -697,7 +692,6 @@ end
 function M.supervisedCoreReopensAFileWhenReplacingItsGame(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
 local clock = require("nupp.vm.clock")
@@ -788,7 +782,6 @@ end
 function M.packagedCheckpointDistinguishesSameNamedRecords(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 const snapshots = require("nupp.vm.snapshot")
 const first = require("nupp.internal.recordsone")
 const second = require("nupp.internal.recordstwo")
@@ -820,7 +813,6 @@ end
     local first = assert(io.open(dir .. "/src/nupp/internal/recordsone.nupp", "wb"))
     first:write(
         [[
-module nupp.internal.recordsone
 export record Source
     name: string
 
@@ -834,7 +826,6 @@ end
     local second = assert(io.open(dir .. "/src/nupp/internal/recordstwo.nupp", "wb"))
     second:write(
         [[
-module nupp.internal.recordstwo
 export record Source
     count: integer
 
@@ -857,7 +848,6 @@ end
 function M.supervisedCoreRestoresABufferedLuaFile(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 local vm = require("nupp.vm")
 local snapshot = require("nupp.snapshot")
 local clock = require("nupp.vm.clock")
@@ -940,7 +930,6 @@ end
 function M.supervisedCoreRestoresTheClockAndPendingTimer(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 const vm = require("nupp.vm")
 const data = require("nupp.snapshot")
 const clock = require("nupp.vm.clock")
@@ -1019,7 +1008,6 @@ end
 function M.supervisedCoreRefusesAnOpenSocket(): nil
     local dir = snapshotProject(
         [[
-module nupp.internal.snapshotapp
 const vm = require("nupp.vm")
 const data = require("nupp.snapshot")
 const net = require("nupp.vm.net")

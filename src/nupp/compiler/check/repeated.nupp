@@ -7,7 +7,6 @@ is checked, and some check a container again after a key or a value that may
 have consumed it. These undo what the earlier check of the same expression
 moved, and nothing that ran in between.
 ]]
-module nupp.compiler.check.repeated
 
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")

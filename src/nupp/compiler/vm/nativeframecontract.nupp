@@ -1,5 +1,3 @@
-module nupp.compiler.vm.nativeframecontract
-
 -- Private build-time provenance. There is no owner/effect registration API.
 -- Only build() can enter issuance, using the fixed producer's frozen source
 -- snapshot. The host build source/filesystem is trusted. Borrowed checked CST

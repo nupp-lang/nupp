@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.control
-
 -- The frame's counts, moves, constants and jumps.
 
 const declare = require("nupp.runtime.typed.declare")

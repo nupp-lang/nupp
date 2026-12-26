@@ -24,8 +24,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/jobs.nupp"
         ] = [[
-module jobs
-
 const heap = table.Array
 
 export function square(value: integer): integer

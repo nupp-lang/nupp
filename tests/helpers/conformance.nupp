@@ -18,7 +18,6 @@ case and every case to a heading that exists.
 Programs are compiled and run by the compiler the running core carries,
 reached by name so that checking a suite does not check the compiler.
 ]]
-module tests.helpers.conformance
 
 --- What a case may say beside its body.
 export type Options = {

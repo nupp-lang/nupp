@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsaffineerrors
-
 -- Affine values on error paths: an error from a call unwinds into each
 -- function that owns affine values and waits on that call, which destroys
 -- its owners (latest first) and lets the error go on, so a protected call

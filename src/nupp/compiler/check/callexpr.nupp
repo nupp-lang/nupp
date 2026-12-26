@@ -10,7 +10,6 @@ says. The FFI intrinsics are next door; everything else is here.
 A method call is the same thing with the receiver threaded in as the first
 argument, which is all `:` means.
 ]]
-module nupp.compiler.check.callexpr
 
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 

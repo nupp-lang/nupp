@@ -103,7 +103,7 @@ local function diagnosticsFor(section: any): any
 end
 
 function M.documentedModuleExamplesUseTheirCanonicalPaths(): nil
-    testAssert.eq(examplePath("--[[Shapes.]]\nmodule geom.shapes\n"), "geom/shapes.nupp")
+    testAssert.eq(examplePath("--[[Shapes.]]\n"), "geom/shapes.nupp")
 end
 
 local exampleCount = 0

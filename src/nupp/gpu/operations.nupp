@@ -1,5 +1,4 @@
 @!internal
-module nupp.gpu.operations
 
 local api = require("nupp.gpu.api")
 local types = require("nupp.gpu.types")

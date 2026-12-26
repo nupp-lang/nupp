@@ -1,5 +1,3 @@
-module nupp.core.peenter
-
 -- A handler that enters handler-ABI code at an address (native.enter), built
 -- into the runtime's unit session beside the step function. peentertest.lua
 -- derives its handler as the evaluator derives the step function's and

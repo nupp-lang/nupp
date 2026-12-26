@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestscope
-
 -- A guest entry's services: a page ledger and the service scope handlers make
 -- scoped calls with, in caller-provided scratch, and the guest heap. The heap
 -- lives for the whole entry rather than a lexical scope, so its arena is built

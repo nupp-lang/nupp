@@ -11,7 +11,6 @@ function M.consumingAndExclusiveParametersKeepTheCAbi()
     local file = assert(io.open(path, "wb"))
     file:write(
         [[
-module nupp.test.foreignmodes
 cdef function nuppRelease(takes value: voidptr): int32
 cdef function nuppMutate(exclusive value: voidptr): int32
 export function release(takes value: voidptr): int32

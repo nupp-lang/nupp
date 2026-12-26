@@ -20,7 +20,6 @@ the interprocedural half. Whether a local escapes its own body is a different
 question needed by table promotion, and nothing here computes it. See
 docs/learn/performance/index.md.
 ]]
-module nupp.compiler.analysis
 
 local cst = require("nupp.compiler.syntax.cst")
 local callfacts = require("nupp.compiler.callfacts")

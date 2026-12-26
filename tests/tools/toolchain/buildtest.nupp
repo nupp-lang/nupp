@@ -192,7 +192,6 @@ function M.runDropsThroughATerminalAnotherModuleExports(): nil
         [
             "handles.nupp"
         ] = [[
-module handles
 export record Handle
     id: integer
 end
@@ -208,7 +207,6 @@ end
         [
             "tables.nupp"
         ] = [[
-module tables
 local resource = {closed = 0}
 record resource.Value
     id: integer

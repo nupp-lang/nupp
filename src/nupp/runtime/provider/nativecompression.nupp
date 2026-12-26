@@ -6,7 +6,6 @@ pinned zlib through the checked binding the native core uses
 stream, and every step reads and writes the spans it is given in place, in
 bounded slices. Failed steps carry the stream's error in their reason.
 ]]
-module nupp.runtime.provider.nativecompression
 
 const contract = require("nupp.compression.contracts")
 const codec = require("nupp.runtime.core.compressioncodec")

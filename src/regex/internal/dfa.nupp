@@ -31,7 +31,6 @@ starts a thread. The DFA starts threads at every byte and lets a caller
 check that last case, because only an empty match can begin where a
 thread could not.
 ]]
-module regex.internal.dfa
 
 const looks = require("regex.internal.looks")
 const prefilter = require("regex.internal.prefilter")

@@ -4381,7 +4381,7 @@ local function codeActionSession(
 end
 
 function M.codeActionConvertsAPlainModuleTable(): nil
-    local source = "module sample\nlocal api = {}\nfunction api.answer(): integer return 42 end\nexport = api\n"
+    local source = "local api = {}\nfunction api.answer(): integer return 42 end\nexport = api\n"
     local actions = codeActionSession(scratchRoot(), "sample.nupp", source, {line = 0, character = 0})
     local action = actionNamed(actions, "Convert module table to direct exports")
     assert(action and action.kind == "refactor.rewrite")
@@ -4438,7 +4438,7 @@ function M.codeActionImportsInlineModulePaths(): nil
     assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/app"))
     writeFile(
         projectDir .. "/app/files.nupp",
-        "module app.files\n\nexport function read(path: string): string\n    return path\nend\n"
+        "export function read(path: string): string\n    return path\nend\n"
     )
     local source = "local first = app.files.read(\"a\")\n\nreturn first .. app.files.read(\"b\")\n"
     local actions, _, rewritten, diagnostics = codeActionSession(

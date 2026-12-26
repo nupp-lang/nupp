@@ -1,5 +1,3 @@
-module nupp.compiler.vm.constructionsites
-
 --[[
 The record constructions of a graph's values, for the typed interpreter's
 lowering of them (nupp.compiler.vm.typedrecords): which value each

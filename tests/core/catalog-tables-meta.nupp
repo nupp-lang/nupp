@@ -1,5 +1,3 @@
-module nupp.core.catalogtablesmeta
-
 -- Metatables: a read the table misses follows __index tables, a chain of
 -- them included; a write of a key the table lacks goes to the __newindex
 -- table, and one it holds stays; rawget and rawset pass by both, and

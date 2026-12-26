@@ -1,5 +1,3 @@
-module nupp.runtime.provider.nativeprocess
-
 local host = require("nupp.vm.process")
 local shared = require("io.internal.process.types")
 const byteio = require("nupp.io.internal.bytes")

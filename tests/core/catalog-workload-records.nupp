@@ -1,5 +1,3 @@
-module nupp.core.catalogworkloadrecords
-
 -- The `records` workload of bench/vm/workloads.bench.nupp, whose checksum
 -- at scale 1 is 800000. The scale is read from BENCH_SCALE at run time, as the
 -- original reads it, so no compiler can fold it away.

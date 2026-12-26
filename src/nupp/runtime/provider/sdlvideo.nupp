@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.sdlvideo
 
 --[[
 The SDL3 video calls the minimal window uses, through Nupp's checked native

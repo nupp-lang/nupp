@@ -18,7 +18,6 @@ adds only what evaluation knows and the lowering does not: the opcode byte,
 other modules' number constants and field offsets, a word choice on a known
 condition, and the handler's transfers.
 ]]
-module nupp.compiler.pe.handlers
 
 const {type Module} = require("nupp.compiler.pe.coreform")
 local builder = require("nupp.compiler.pe.builder")

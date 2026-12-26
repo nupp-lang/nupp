@@ -10,7 +10,6 @@ according to what the declaration said about visibility.
 Struct declarations carry the extra requirement that every field be laid out in
 C memory, which is what makes them reifiable.
 ]]
-module nupp.compiler.check.declare
 
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nogc = require("nupp.compiler.check.nogc")

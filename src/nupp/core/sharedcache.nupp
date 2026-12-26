@@ -1,5 +1,3 @@
-module nupp.core.sharedcache
-
 const {sha256} = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
 

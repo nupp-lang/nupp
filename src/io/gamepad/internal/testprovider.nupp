@@ -8,7 +8,6 @@ then adds and removes pads and moves their buttons and axes through the
 [](Controller), which runs the same slot table and events the SDL3 provider
 does. A level query answers the last value the test gave it.
 ]]
-module io.gamepad.internal.testprovider
 
 local table2 = require("nupp.gamepad.table")
 local types = require("nupp.gamepad.types")

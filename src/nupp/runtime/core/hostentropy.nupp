@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostentropy
-
 -- Secure random bytes, as the C library gives them: getentropy, which fills
 -- at most CHUNK bytes a call. A failure answers the negated error number,
 -- and the bytes already written are never the caller's to publish.

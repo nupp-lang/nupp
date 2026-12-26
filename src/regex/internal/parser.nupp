@@ -17,7 +17,6 @@ meaning. Limits on pattern size, nesting, repetition, compiled size and the
 number of distinct sets are checked as the arena grows, so an oversized
 pattern is refused before anything is compiled from it.
 ]]
-module regex.internal.parser
 
 const sets = require("regex.internal.sets")
 const text = require("regex.internal.text")

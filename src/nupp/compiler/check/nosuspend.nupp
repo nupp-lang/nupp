@@ -25,7 +25,6 @@ a foreign one has no summary here.
 
 See `docs/learn/runtime/concurrency/suspension.md`.
 ]]
-module nupp.compiler.check.nosuspend
 
 local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")

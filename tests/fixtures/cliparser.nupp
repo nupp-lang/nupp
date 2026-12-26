@@ -1,5 +1,3 @@
-module tests.fixtures.cliparser
-
 const terminal = require("io.cli")
 
 local cliModule = require("io.cli")

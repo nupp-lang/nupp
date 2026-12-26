@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.suspension.internal.provider
-
 --[[
 Coroutine suspension and readiness-source implementation.
 

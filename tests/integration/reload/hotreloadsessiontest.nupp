@@ -32,7 +32,6 @@ end
 function M.nativeManifestKeepsLexicalCaptureSlotsAcrossBodyEdits(): nil
     local function compile(expression: any, before: any)
         local text = [[
-module watched
 local left: integer = 3
 local right: integer = 7
 export function outer(): integer

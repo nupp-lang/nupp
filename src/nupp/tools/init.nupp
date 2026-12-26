@@ -12,6 +12,5 @@ The dependency runs one way. A tool may use anything in `nupp.compiler`; no
 `nupp.compiler` module may reach back into here, which `tests/tools/repository/toollayeringtest.lua`
 holds it to.
 ]]
-module nupp.tools
 
 export = {}

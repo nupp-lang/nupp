@@ -1,5 +1,4 @@
 @!internal
-module nupp.serde.internal.json.diagnostic
 
 local syntax = require("nupp.serde.internal.json.syntax")
 local errors = require("nupp.serde.internal.errors")

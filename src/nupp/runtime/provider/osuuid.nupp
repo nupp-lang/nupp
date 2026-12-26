@@ -12,7 +12,6 @@ The [](nupp.runtime.uuidprovider) facade retains the selected functions once.
 UUID randomness is supplied by the operating system rather than Lua's random
 seed, so a restored checkpoint repeats none.
 ]]
-module nupp.runtime.provider.osuuid
 
 const entropy = require("nupp.runtime.provider.osentropy")
 const spelling = require("nupp.runtime.uuidspelling")

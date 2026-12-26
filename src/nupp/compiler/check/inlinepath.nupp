@@ -13,7 +13,6 @@ compiler carries, shadowed package roots, compile-time code, a path with a comme
 inside it, and a file that is plain Lua, a declaration file, or generated. See
 [lints.md](docs/reference/lints.md#inline-module-path).
 ]]
-module nupp.compiler.check.inlinepath
 
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")

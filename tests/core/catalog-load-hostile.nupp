@@ -1,5 +1,3 @@
-module nupp.core.catalogloadhostile
-
 -- Lua's `load` over binary chunks a program made itself, from the chunk the
 -- runner compiled beside this program (catalog-load-chunk). Truncated,
 -- corrupted, or with its operands, branches, call sites, closures,

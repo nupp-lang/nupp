@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.suspend
-
 --[[
 Suspension: the opcodes that may leave a task waiting, which only a function
 whose may-suspend flag is set holds (nupp.core.bytecode.verify). A typed

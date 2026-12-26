@@ -1,5 +1,3 @@
-module nupp.tools.cli.exportc
-
 -- `nupp export-c`: canonical C declarations for ordinary Nupp structs.
 
 local usageError = require("nupp.tools.cli.error").forCommand("export-c")

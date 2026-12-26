@@ -52,7 +52,7 @@ local function catalog(module)
     -- its checked source below remain authoritative.
     coroutineProjection = coroutineProjection
         or checked(
-            "module nupp.runtime.luacoroutine\nexport const value: table = {}",
+            "export const value: table = {}",
             "=scalar-coroutine-projection.nupp",
             "nupp.runtime.luacoroutine"
         )

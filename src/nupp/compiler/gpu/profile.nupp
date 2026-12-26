@@ -1,5 +1,4 @@
 -- Checked elements and bindings shared by kernel verification and WGSL emission.
-module nupp.compiler.gpu.profile
 
 local T = require("nupp.compiler.types")
 local indexed = require("nupp.compiler.types.indexedviews")

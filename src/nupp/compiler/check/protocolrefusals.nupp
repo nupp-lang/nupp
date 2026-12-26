@@ -9,7 +9,6 @@ that this never reads.
 
 This runs once a module is typed, when each name says which global it means.
 ]]
-module nupp.compiler.check.protocolrefusals
 
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")

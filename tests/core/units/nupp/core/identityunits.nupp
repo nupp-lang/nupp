@@ -1,5 +1,3 @@
-module nupp.core.identityunits
-
 -- Snapshot identity fixtures on the owned backend: a slot reused after a
 -- collection, a large object mapped again where a collected one was, two
 -- worker heaps, and a reuse count at its limit. Each builds fresh heaps in

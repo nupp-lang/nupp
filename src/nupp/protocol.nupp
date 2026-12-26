@@ -5,7 +5,6 @@ The method protocol's interfaces, such as `Hash` and `Ord`, are root types. A
 number, a string and a boolean satisfy them without methods, so generic code
 asks these functions rather than calling `__hash` or `__cmp` itself.
 ]]
-module nupp.protocol
 
 local protocol = require("nupp.runtime.protocol")
 local metatable = require("nupp.internal.metatable")

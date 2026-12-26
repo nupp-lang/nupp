@@ -1,5 +1,3 @@
-module nupp.compiler.constructors
-
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 

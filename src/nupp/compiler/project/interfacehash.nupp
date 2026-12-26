@@ -6,7 +6,6 @@ The build's module records, the hot session's snapshots and the incremental
 query graph an editor session keeps all ask this, so they agree about what an
 interface change is.
 ]]
-module nupp.compiler.project.interfacehash
 
 const {type ConstTerm} = require("nupp.compiler.types")
 const {type Type} = require("nupp.compiler.types")

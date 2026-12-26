@@ -7,7 +7,6 @@ from the methods a record declares, and holds the operations the checker writes
 for a loop, a literal or a comparison. The checked rules are
 `nupp.compiler.check.protocolmethods`'s.
 ]] @!internal
-module nupp.runtime.protocol
 
 local hostcalls = require("nupp.runtime.hostcalls")
 local metatable = require("nupp.internal.metatable")

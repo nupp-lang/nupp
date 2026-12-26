@@ -1,5 +1,3 @@
-module nupp.core.x64publication
-
 -- Queue a checked guest's back edge through the bridge. Enter the sealed
 -- code from the same packet harness the interpreter uses, then resume a
 -- parked run with the register window the compiled code left.

@@ -1,5 +1,3 @@
-module nupp.tools.benchrunner
-
 const assert2 = require("assert")
 
 --- Runs the benchmark set and merges what each case reported.

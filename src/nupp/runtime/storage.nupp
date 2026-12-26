@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.storage
 
 local representation = require("bytes._representation")
 local provider = assert(representation.storage, "nupp.runtime.storage: no implementation is available for the target")

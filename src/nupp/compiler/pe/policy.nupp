@@ -33,7 +33,6 @@ and the scalar corpus bounds the size of build-time graphs, which inlining
 instructions. The JIT, which specializes what a profile says is hot, does both
 within its budgets.
 ]]
-module nupp.compiler.pe.policy
 
 --- What a profile allows. `unroll` is the iterations of one loop that may be
 --- unrolled and `unrollCode` the instructions they may emit; `inlineSize` is

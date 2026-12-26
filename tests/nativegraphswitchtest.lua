@@ -14,7 +14,7 @@ local M = {}
 local function checked(text)
     trivia.installDefault(require("nupp.compiler.syntax.triviaarena.table"))
     local path = ROOT .. "/src/nupp/test/nativegraphswitch.nupp"
-    local parsed = parser.parse("module nupp.test.nativegraphswitch\n" .. text, path)
+    local parsed = parser.parse("" .. text, path)
     assert(#parsed.errors == 0, "switch fixture parse")
     local env = environment.new(ROOT, {cache = false, config = {include = {"src"}}})
     local diagnostics = checker.check(parsed, path, env, {})

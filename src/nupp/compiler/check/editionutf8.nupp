@@ -22,7 +22,6 @@ reads an ordinary call:
 - a call of a C function whose result is a `cstring` becomes
   `require("utf8").checkedc(call)`, which passes a NULL one, nil.
 ]]
-module nupp.compiler.check.editionutf8
 
 local T = require("nupp.compiler.types")
 local state = require("nupp.compiler.check.state")

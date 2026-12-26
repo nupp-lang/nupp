@@ -1,5 +1,3 @@
-module nupp.runtime.vm.intrinsics
-
 -- The intrinsics the native runtime sources are written against. These
 -- have no guest implementation: the native compiler must consume every call.
 local record Native

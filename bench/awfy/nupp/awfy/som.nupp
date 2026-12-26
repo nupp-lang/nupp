@@ -8,7 +8,6 @@ A record compares by identity under `==`, so one `Set` serves both of the
 suite's `Set` and `IdentitySet`, and `IdentityDictionary` is its only
 dictionary.
 ]]
-module awfy.som
 
 --- The capacity a collection starts with when none is given.
 export const INITIAL_SIZE: integer = 10

@@ -1,5 +1,3 @@
-module nupp.core.catalogplaincodec
-
 const codec = require("nupp.compiler.project.plaincodec")
 const stores = require("nupp.compiler.project.store")
 const scratch = assert(os.mktemp("plaincodec-", ".buf", os.getenv("NUPP_GUEST_TEMP") or "/tmp"))

@@ -1,5 +1,3 @@
-module nupp.core.catalogpeglobals
-
 -- A raising function that first tests a global the caller set, as the test
 -- library's `notexecuted` tests the runner's case context. Interpreting the
 -- test at build time would answer what the compiler's own global table

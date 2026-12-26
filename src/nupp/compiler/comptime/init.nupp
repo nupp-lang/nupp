@@ -14,7 +14,6 @@ Nothing here reads the file system, the clock, the environment, or a random
 source, and the library surface is an explicit allowlist rather than a
 description of one.
 ]]
-module nupp.compiler.comptime
 
 local cst = require("nupp.compiler.syntax.cst")
 local apiidentity = require("nupp.compiler.apiidentity")

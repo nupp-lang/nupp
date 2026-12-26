@@ -1,5 +1,3 @@
-module nupp.core.optimize.scope
-
 --[[
 A graph's blocks are closed: each reads only what it holds, and what another
 defines is carried to it by its parameters. A pass that shares a value between

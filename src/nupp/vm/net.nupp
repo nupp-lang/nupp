@@ -1,4 +1,3 @@
 @!internal
-module nupp.vm.net
 
 export = require("nupp.runtime.provider.corenethost")

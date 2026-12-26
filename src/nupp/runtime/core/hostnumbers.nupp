@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostnumbers
-
 -- Number text through the C library: a float written as Nupp writes one (Decision 13)
 -- or by one of string.format's float conversions, with the bridge's fixed-arity
 -- snprintf adapters, and a numeral read with strtod. Scratch comes from malloc, so

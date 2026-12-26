@@ -9,7 +9,6 @@ operator and the assignment together.
 A write is also the thing that invalidates a narrowing, and, when the target is
 the module's own table, what publishes a member of it.
 ]]
-module nupp.compiler.check.bindings
 
 local preludeContracts = require("nupp.compiler.preludecontracts")
 

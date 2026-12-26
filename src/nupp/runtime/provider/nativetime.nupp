@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.nativetime
 
 -- The VM's clocks behind the shared timer implementation. `nupp.time` reaches it
 -- through `nupp.runtime.bindings.clock`, which binds it on native targets.

@@ -6,7 +6,6 @@ position crossing the wire is converted here rather than wherever it happened to
 be needed. Incremental edits arrive as replaced ranges, and a reply that says
 what changed needs the smallest run of lines that differ.
 ]]
-module nupp.tools.lsp.text
 
 -- A type and nothing else, so this module loads without the lexer and the
 -- command line can convert positions and URIs without paying for the compiler.

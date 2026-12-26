@@ -4,7 +4,6 @@
 `io.internal.files.messages` defines the scalar vocabulary and capability report
 shared by the filesystem providers and the `os` functions above them.
 ]]
-module io.internal.files.messages
 
 --- The kind of filesystem object a path names.
 export type FileKind = "file" | "directory" | "symlink" | "other"

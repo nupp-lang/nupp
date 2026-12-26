@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coregraphcontracts
-
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local program = require("nupp.compiler.vm.programgraph")

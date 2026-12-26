@@ -1,5 +1,3 @@
-module nupp.runtime.core.datasnapshot
-
 -- A stopped coroutine's data stacks (`frames.DataStacks`) in its checkpoint:
 -- an image table the checkpoint carries beside its frame images, which a
 -- fresh thread's stacks are rebuilt from, at whatever addresses they map.

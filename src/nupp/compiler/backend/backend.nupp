@@ -3,7 +3,6 @@ What the compiler knows of one processor. Code past the machine IR
 (nupp.compiler.backend.ir) reaches a processor through its record, and the
 records a build includes are in nupp.compiler.backend.list.
 ]]
-module nupp.compiler.backend.backend
 
 const allocate = require("nupp.compiler.backend.allocate")
 const ir = require("nupp.compiler.backend.ir")

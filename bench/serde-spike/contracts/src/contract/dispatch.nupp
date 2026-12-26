@@ -1,5 +1,3 @@
-module contract.dispatch
-
 export interface Member
     @readonly name: string
 end

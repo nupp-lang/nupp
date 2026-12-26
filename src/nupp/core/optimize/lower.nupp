@@ -1,5 +1,3 @@
-module nupp.core.optimize.lower
-
 --[[
 Tier 2's own operations as the ones the owned backends select, for a function
 whose code is placed.

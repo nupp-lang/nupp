@@ -1,5 +1,4 @@
 @!internal
-module bytes.internal.allocatorstorage
 
 local contract = require("bytes.internal.allocatorcontract")
 

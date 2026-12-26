@@ -4,7 +4,6 @@
 The pinned upstream C renderer, with tables and the separate colon definition
 extension. Raw HTML and unsafe URLs are retained; this is not a sanitizer.
 ]]
-module nupp.runtime.provider.coremarkdown
 
 const textcodec = require("nupp.runtime.provider.markdowntext")
 

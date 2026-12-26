@@ -1,5 +1,3 @@
-module example.binarynumbers
-
 local core = require("serde")
 local numbers = require("serde.codec")
 

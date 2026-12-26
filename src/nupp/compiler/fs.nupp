@@ -11,7 +11,6 @@ its native filesystem provider. Whole-file reads and writes stay on `io.open`
 because the provider's transfer lane would add a worker handoff to every small
 compiler file.
 ]]
-module nupp.compiler.fs
 
 const {type FileKind} = require("nupp.runtime.standardos")
 const path2 = require("io.internal.path")

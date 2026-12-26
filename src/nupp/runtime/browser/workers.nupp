@@ -17,7 +17,6 @@ Workers load the same immutable artifact in fresh Lua states. Each consumer
 binds its implementation during initialization; provider state remains in its
 lane.
 ]]
-module nupp.runtime.browser.workers
 
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = "@requires-dynamically nothing"

@@ -1,5 +1,3 @@
-module counted
-
 local span = require("bytes.span")
 
 @gpu

@@ -1,5 +1,3 @@
-module nupp.core.catalogpecleanupsfiles
-
 -- The owners the functions of catalog-pe-cleanups hold: files whose closing
 -- is logged, one digit per file, in the order they close, and one whose
 -- closing raises.

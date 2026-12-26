@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coretime
 
 local contracts = require("nupp.runtime.contracts")
 

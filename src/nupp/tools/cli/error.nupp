@@ -1,5 +1,3 @@
-module nupp.tools.cli.error
-
 const terminal = require("io.cli")
 
 --- Wraps prose without breaking long words such as option names and paths.

@@ -1,5 +1,3 @@
-module nupp.core.cataloggcwarn
-
 -- `warn` as Lua 5.5 and main's `debug.log` both have it: its arguments,
 -- strings or numbers, are joined into one warning; a single "@off" or "@on"
 -- turns warnings off or on, any other single control is ignored, and one

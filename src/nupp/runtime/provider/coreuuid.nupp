@@ -6,7 +6,6 @@ it answers `nupp.runtime.uuidprovider` with: version 4 from the host's
 random bytes, version 7 from the wall clock's milliseconds and random bytes,
 each spelled as [](nupp.runtime.uuidspelling) spells the VM's.
 ]]
-module nupp.runtime.provider.coreuuid
 
 const entropy = require("nupp.runtime.provider.coreentropy")
 const clock = require("nupp.runtime.clockcalls")

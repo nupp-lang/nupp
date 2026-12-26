@@ -1,5 +1,3 @@
-module nupp.core.catalognumericcontrol
-
 -- The module calls `count` with the loops' bounds: a call is made as the guest runs,
 -- so the compiler cannot run its loops and leave only their answer.
 local function count(five: integer, zero: number): number

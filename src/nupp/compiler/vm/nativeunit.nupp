@@ -1,5 +1,3 @@
-module nupp.compiler.vm.nativeunit
-
 const assert2 = require("assert")
 
 local packagemanifest = require("nupp.compiler.packagemanifest")

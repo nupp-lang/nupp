@@ -1,5 +1,3 @@
-module nupp.core.catalognested
-
 local function outer(value: boolean): boolean
     local function middle(input: boolean): boolean
         local function inner(last: boolean): boolean

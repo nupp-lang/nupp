@@ -1,5 +1,4 @@
 @!internal
-module io.internal.argumenterror
 
 -- Positions include the file receiver. A host without namewhat keeps the
 -- historical receiver-excluded diagnostic; an unknown namewhat is different

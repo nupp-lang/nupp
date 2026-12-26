@@ -1,5 +1,3 @@
-module nupp.core.unitrunner
-
 -- Builds a test unit: fixture functions written in Nupp against the runtime
 -- (heap, collector, arena), lowered through the service catalog and the owned
 -- backend, behind a small entry that dispatches on input word 0. The core's

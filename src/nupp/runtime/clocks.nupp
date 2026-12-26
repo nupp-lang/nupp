@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.clocks
 
 local contracts = require("nupp.runtime.contracts")
 

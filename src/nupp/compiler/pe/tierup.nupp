@@ -46,7 +46,6 @@ handed no kit does not tier up. It holds:
   `extent`, the arena bytes a handler's chain may spill;
 - `options`, `compose`'s.
 ]]
-module nupp.compiler.pe.tierup
 
 local background = require("nupp.compiler.pe.background")
 local graphstage = require("nupp.compiler.pe.graphstage")

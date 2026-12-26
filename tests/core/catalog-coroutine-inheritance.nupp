@@ -1,5 +1,3 @@
-module nupp.core.catalogcoroutineinheritance
-
 local host = require("coroutine.host")
 local score = 0
 local pending: any = nil

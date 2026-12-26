@@ -1,5 +1,3 @@
-module nupp.compiler.coverage
-
 --[[
 The coverage sites of a checked module, independent of any backend.
 

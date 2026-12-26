@@ -1,5 +1,3 @@
-module nupp.runtime.core.chunkadmission
-
 -- Admission of a binary chunk's code (guestloader), once its rows have
 -- validated (guestcatalog.validate) and before its functions renumber into
 -- the running program. A chunk is a string any program can make, so it

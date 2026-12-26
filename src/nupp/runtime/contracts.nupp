@@ -7,7 +7,6 @@ The build binds native or browser implementations. Consumers retain their
 operations during module initialization.
 Importing these declarations initializes no host service.
 ]]
-module nupp.runtime.contracts
 
 --- Cryptographically secure randomness for the executing host.
 ---

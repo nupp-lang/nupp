@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coregames
 
 const snapshots = require("nupp.vm.snapshot")
 const data = require("nupp.snapshot")

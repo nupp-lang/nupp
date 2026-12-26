@@ -1,5 +1,3 @@
-module nupp.core.catalognet
-
 const net = require("nupp.vm.net")
 const public = require("io.net")
 const bytes = require("bytes")

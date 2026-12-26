@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsprotected
-
 -- pcall and error: a protected call answers true and its results, or false
 -- and the error, whether the error is raised directly, deep in a call chain,
 -- as a table or a number, by the runtime (arithmetic on nil), or again from a

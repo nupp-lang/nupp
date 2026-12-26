@@ -1,5 +1,4 @@
 -- Evaluates one checked map lane with WGSL's types and storage operations.
-module nupp.compiler.gpu.lower
 
 local T = require("nupp.compiler.types")
 local evaluate = require("nupp.compiler.pe.evaluate")

@@ -9,8 +9,6 @@ A native binary target with `aot = "require"` compiles
 typed kernel specification that dispatches through `io.gpu`.
 
 ```nupp
-module kernels
-
 local span = bytes.span
 
 @gpu

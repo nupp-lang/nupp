@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coregraphexecutable
-
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local extents = require("nupp.compiler.vm.coregraphextent")

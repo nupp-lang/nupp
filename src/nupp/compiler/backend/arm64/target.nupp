@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.target
-
 local allocate = require("nupp.compiler.backend.allocate")
 
 --- How many allocator IDs there are.

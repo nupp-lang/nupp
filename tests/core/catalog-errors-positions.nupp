@@ -1,5 +1,3 @@
-module nupp.core.catalogerrorspositions
-
 -- Error positions: a string error carries "chunk:line: " for the level it
 -- names, 1 where error was called and 2 at its caller's call; level 0, a
 -- protected call's own caller and a non-string value carry none, and a

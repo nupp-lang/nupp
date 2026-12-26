@@ -1,5 +1,3 @@
-module quantgemv
-
 local span = require("bytes.span")
 
 -- GPU kernels need 32-bit storage, so the GPU forms read the same bytes as

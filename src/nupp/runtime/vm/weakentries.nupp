@@ -1,5 +1,3 @@
-module nupp.runtime.vm.weakentries
-
 -- The owner lends array words and canonical two-word hash buckets. Referenced
 -- headers stay owned until the operation returns. No collection, guest callback,
 -- or suspension runs across these borrows; gray worklist growth maps backing only.

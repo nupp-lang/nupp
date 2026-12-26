@@ -7,7 +7,6 @@ the usual C toolchain on Windows, installs `gcc` and no `cc`, so on Windows
 `gcc` stands in when `PATH` has no `cc` and does have `gcc`. A compiler a caller
 names through an importer option or a dependency's `cc` takes precedence.
 ]]
-module nupp.compiler.cinterop.ccompiler
 
 const POSIX_COMPILER = "cc"
 const MINGW_COMPILER = "gcc"

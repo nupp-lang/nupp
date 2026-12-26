@@ -57,7 +57,6 @@ branch even where its test is known. A `call`,
 `prim` or `vararg` that ends an expression list supplies all its results, as
 in Lua, unless it is `single`, as a parenthesized one is.
 ]]
-module nupp.compiler.pe.coreform
 
 const {
     type Var as CoreVar,

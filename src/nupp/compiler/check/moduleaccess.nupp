@@ -1,5 +1,4 @@
 -- Shared reporting for checked imports, qualified names and type helpers.
-module nupp.compiler.check.moduleaccess
 
 export function refuse(c: any, name: string, at: any): boolean
     if c.env == nil or c.env.moduleAccess == nil or c.opts.generatedSource then

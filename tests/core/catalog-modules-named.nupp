@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesnamed
-
 -- A module's named exports are its table's fields, and a second require is
 -- the same table; a binding pattern selects them by name, `as` renaming one,
 -- each read once, when the pattern runs; and a require by a name computed at

@@ -1,5 +1,3 @@
-module nupp.runtime.core.guesthash
-
 -- The digests a program reaches through the file calls' LibCall (HOST_FILES),
 -- from HASH_FIRST to HASH_LAST (librarylayouts): hashcalls.nupp's. The
 -- compiler's content digest (two XXH64s, nupp.compiler.hash) and SHA-256

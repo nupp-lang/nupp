@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.encode
-
 local function reg(value: integer): integer
     assert(value >= 0 and value <= 31, "ARM64: register outside 0..31")
     return value

@@ -1,5 +1,3 @@
-module nupp.core.catalogcallspacks
-
 -- A named vararg collects a call's extra arguments with their count as
 -- `n`; interpolated strings and numeral forms.
 

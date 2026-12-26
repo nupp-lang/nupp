@@ -1,5 +1,3 @@
-module nupp.core.catalogyamlcodec
-
 -- libyaml's events and emitter through the checked binding
 -- (nupp.runtime.core.yamlcodec): each event's kind, marks, anchor, tag, value
 -- and style read through the overlays, a syntax error's problem, context and

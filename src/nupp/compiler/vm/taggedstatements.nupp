@@ -1,5 +1,3 @@
-module nupp.compiler.vm.taggedstatements
-
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 
 -- Statements in the tagged profile: binary operators, checked conditions,

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coreforeignvalue
 
 const storage = require("nupp.runtime.storagecalls")
 

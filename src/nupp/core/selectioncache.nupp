@@ -1,5 +1,3 @@
-module nupp.core.selectioncache
-
 -- Guest program selections kept in the shared store (`nupp.core.sharedcache`),
 -- so a case whose inputs are unchanged is not compiled again, in this checkout
 -- or any other.

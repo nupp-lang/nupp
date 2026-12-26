@@ -7,7 +7,6 @@ the ownership runtime's method. The core lowers the same call: the method is
 `_downcast`, and its one argument is the policy as a string literal of its
 own, replacing the call's arguments once, before the call is described.
 ]]
-module nupp.compiler.vm.aliasdowncast
 
 local cst = require("nupp.compiler.syntax.cst")
 local T = require("nupp.compiler.types")

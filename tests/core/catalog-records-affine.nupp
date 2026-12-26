@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsaffine
-
 -- Affine records: a value whose type is affine(T, T.destroy) is destroyed
 -- once when its scope ends, on a normal exit and when an error unwinds
 -- through it; a value moved out is destroyed by its new owner instead.

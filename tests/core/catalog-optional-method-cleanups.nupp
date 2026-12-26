@@ -1,5 +1,3 @@
-module nupp.core.catalogoptionalmethodcleanups
-
 local own = require("own")
 local closed = 0
 local interface Closer is own.Affine<self.close>

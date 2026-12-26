@@ -12,7 +12,6 @@ the world spans many step slices, so measuring waits until it is built.
 
 Run: bench/snapshot-baseline/run.sh
 ]]
-module nupp.internal.snapshotbaseline
 
 const vm = require("nupp.vm")
 const data = require("nupp.snapshot")

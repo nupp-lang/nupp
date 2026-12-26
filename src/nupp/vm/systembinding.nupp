@@ -1,5 +1,4 @@
 @!internal
-module nupp.vm.systembinding
 
 const {type SystemProvider as Provider} = require("nupp.runtime.contracts")
 local binding: any = package.loaded["nupp.runtime.provider.nativesystem"]

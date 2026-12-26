@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coregraphcodec
-
 local schema = require("nupp.compiler.vm.coregraphschema")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local shape = require("nupp.compiler.vm.coregraphshape")

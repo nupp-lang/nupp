@@ -1,4 +1,3 @@
 @!internal
-module nupp.workers.native
 
 export = require("nupp.runtime.provider.coreworkersnative")

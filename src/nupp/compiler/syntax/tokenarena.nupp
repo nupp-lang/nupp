@@ -1,5 +1,4 @@
 @!internal
-module nupp.compiler.syntax.tokenarena
 
 local metatable = require("nupp.internal.metatable")
 

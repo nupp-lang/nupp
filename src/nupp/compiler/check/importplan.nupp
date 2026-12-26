@@ -12,7 +12,6 @@ A fresh binding must not capture a name the file already uses anywhere, `require
 must still be the builtin where the import lands, and an existing top-level module
 binding is reused only where it already holds the module at every use.
 ]]
-module nupp.compiler.check.importplan
 
 local lexer = require("nupp.compiler.syntax.lexer")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")

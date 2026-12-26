@@ -1,5 +1,3 @@
-module nupp.compiler.hostpid
-
 cdef function getpid(): int32
 cdef function _getpid(): int32
 

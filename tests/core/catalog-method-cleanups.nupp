@@ -1,5 +1,3 @@
-module nupp.core.catalogmethodcleanups
-
 local own = require("own")
 
 local closed = 0

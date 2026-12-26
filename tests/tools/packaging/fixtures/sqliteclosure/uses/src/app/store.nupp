@@ -1,5 +1,3 @@
-module app.store
-
 local sqlite = require("sqlite")
 
 --- The titles an in-memory database holds, through the SQLite builtin.

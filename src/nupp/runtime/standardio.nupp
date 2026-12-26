@@ -47,7 +47,6 @@ errors.
 ]]
 
 --- @namespace io
-module nupp.runtime.standardio
 
 local source1 = require("nupp.io")
 const {type Path as PathType} = require("io.internal.pathtypes")

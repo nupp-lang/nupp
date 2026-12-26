@@ -1,5 +1,3 @@
-module nupp.runtime.core.context
-
 export const REMAINING: int64 = 0
 export const CANCELLED: int64 = 8
 export const STATUS: int64 = 16

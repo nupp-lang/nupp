@@ -1,5 +1,4 @@
 @!internal
-module nupp.workers.internal.channeltypes
 
 local contracts = require("nupp.workers.contracts")
 

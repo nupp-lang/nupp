@@ -16,7 +16,6 @@ The entropy and UUID services retain this module during initialization. Its
 values satisfy the private runtime contracts; no JavaScript function or
 provider instance is copied into a child Lua state.
 ]]
-module nupp.runtime.browser.crypto
 
 local byteapi = require("bytes")
 local contracts = require("nupp.runtime.contracts")

@@ -1,5 +1,3 @@
-module nupp.core.catalognumericfor
-
 -- The module calls `count` with the loops' bounds: a call is made as the guest runs,
 -- so the compiler cannot run its loops and leave only their answer. The sums are
 -- plain numbers, since the profile has no call for a chain of exact integers.

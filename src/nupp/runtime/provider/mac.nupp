@@ -8,7 +8,6 @@ and consuming cleanup. No keyed state, provider instance, or closure crosses a
 worker boundary; each Lua state loads this module independently. Operations use
 retained implementation functions without discovery.
 ]]
-module nupp.runtime.provider.mac
 
 local contract = require("nupp.digest.internal.macprovider")
 local {type State} = require("nupp.digest.internal.digestprovider")

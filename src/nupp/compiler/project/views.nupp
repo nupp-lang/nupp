@@ -11,7 +11,6 @@ A name counts wherever it is spelled, in code or in a string, whatever it means
 there. That is wider than what is read and never narrower. A module used as a
 value, handed on or walked, is read whole.
 ]]
-module nupp.compiler.project.views
 
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local query = require("nupp.compiler.project.query")

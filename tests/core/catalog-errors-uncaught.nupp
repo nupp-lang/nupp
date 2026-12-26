@@ -1,5 +1,3 @@
-module nupp.core.catalogerrorsuncaught
-
 -- An error no protected call takes ends the program as the command line
 -- ends one: what was written before it reaches the output, the error's
 -- text follows `nupp: ` on standard error, the program ends with status 1

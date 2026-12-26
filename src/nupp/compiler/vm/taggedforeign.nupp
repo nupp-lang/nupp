@@ -1,5 +1,3 @@
-module nupp.compiler.vm.taggedforeign
-
 -- A guest program's call of a `cdef function` in the tagged profile: one
 -- library call (FOREIGN_CALL) with the function's descriptor and a pack of
 -- its arguments, which the core answers by calling it through the generic

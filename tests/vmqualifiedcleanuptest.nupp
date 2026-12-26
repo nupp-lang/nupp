@@ -79,8 +79,6 @@ function M.loadedCheckedModuleDoesNotNeedItsSource(): nil
     local name = "checkedfixture"
     local result = checked(
         [[
-module checkedfixture
-
 local calls: integer = 0
 export function next(): integer
     calls += 1

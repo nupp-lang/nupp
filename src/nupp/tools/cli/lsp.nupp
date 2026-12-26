@@ -11,7 +11,6 @@ The root and every operation are derived command records in one tree. An option
 is therefore unknown to operations that do not take it, rather than known
 everywhere and rejected afterwards.
 ]]
-module nupp.tools.cli.lsp
 
 local packagemanifest = require("nupp.compiler.packagemanifest")
 local json = require("serde.json")

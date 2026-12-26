@@ -2,7 +2,6 @@
 Every permutation of seven elements. Ported from Are We Fast Yet's Permute
 (MIT, see bench/awfy/notices/).
 ]]
-module awfy.permute
 
 local benchmark = require("awfy.benchmark")
 

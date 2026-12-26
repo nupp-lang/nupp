@@ -1,5 +1,3 @@
-module nupp.core.catalogintegerswide
-
 -- A factor the compiler does not know, so the first multiplication runs. Its
 -- line is the one the allocation profile's check names.
 local factor = tonumber("100000000") as integer

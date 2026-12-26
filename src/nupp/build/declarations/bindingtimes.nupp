@@ -1,5 +1,3 @@
-module nupp.build.declarations.bindingtimes
-
 --[[
 The binding-time check the generator holds every handler to, as the core
 interpreter spec's Declarations and handlers section says: a dynamic value

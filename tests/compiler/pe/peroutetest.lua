@@ -18,8 +18,6 @@ local NAME = "peroute"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module peroute
-
 local record Pair
     left: integer
     right: integer
@@ -338,16 +336,12 @@ end
 -- A program of two modules whose entry requires the other three times: twice
 -- as it starts and once in a function.
 local LIBRARY = [[
-module peroutelib
-
 export function one(): integer
     return 1
 end
 ]]
 
 local USER = [[
-module perouteuser
-
 local lib = require("peroutelib")
 local other = require("peroutelib")
 
@@ -619,8 +613,6 @@ end
 function M.aLoopOverTheIntegersIsNotRunAtBuildTime()
     local input = checkedSource(
         [[
-module perouteloops
-
 export function brief(): integer
     local n: integer = 0
     for i = 1, 3 do

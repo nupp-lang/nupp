@@ -1,5 +1,3 @@
-module nupp.compiler.preludecontracts
-
 -- Check primitive values first, then type operations, then the libraries
 -- whose return types depend on format strings and patterns.
 export const files = {"/prelude/globals.nupp", "/prelude/namespaces.nupp", "/prelude/libraries.nupp"}

@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.returns
-
 --[[
 Typed returns (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns).
 Each returns to the typed call that entered its function (`CALLT`), with the

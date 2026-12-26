@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsinline
-
 -- Methods written inside a record body: an instance method takes `self`
 -- first and is called with `:`, a static one has no receiver and is called
 -- through the record's table, and both are stored on that table.

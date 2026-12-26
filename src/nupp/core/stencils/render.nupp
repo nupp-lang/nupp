@@ -11,7 +11,6 @@ failure path a function of its own. Both read the same operations.
 Nothing here is generated C (nupp.compiler.cemit), which the optimizing tier
 deletes and the stencils outlive.
 ]]
-module nupp.core.stencils.render
 
 const TYPES: {
     [string]: string

@@ -1,5 +1,3 @@
-module nupp.core.cataloglibraryspread
-
 -- A library call with several results gives them all where a call last in
 -- a list would: print's values, a table constructor, a call's arguments,
 -- select and a return.

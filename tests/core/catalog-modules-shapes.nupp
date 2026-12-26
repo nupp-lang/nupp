@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesshapes
-
 -- A module exporting a function and a name; it says when it loads, which
 -- must be once.
 print("shapes loading")

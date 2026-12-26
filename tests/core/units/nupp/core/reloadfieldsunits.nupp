@@ -1,5 +1,3 @@
-module nupp.core.reloadfieldsunits
-
 -- What a reload compares of two functions that give or take objects: the fields and
 -- size each pair of entries at the start of their typed pools gives, over a program's
 -- typed block written by hand (nupp.runtime.core.guestcatalog). A signature says only

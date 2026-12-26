@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.objects
-
 --[[
 Where a typed object's and a span's words are, and what a value's bits say of
 it. This file declares no instructions: the generator writes each of these

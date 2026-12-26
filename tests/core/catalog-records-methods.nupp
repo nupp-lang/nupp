@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsmethods
-
 -- Record methods: `function R:m(...)` stores the method in the table the
 -- record's name holds, and `c:m(...)` calls it with the receiver first,
 -- across instances, from other methods, with several results, and with

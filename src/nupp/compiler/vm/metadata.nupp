@@ -1,5 +1,3 @@
-module nupp.compiler.vm.metadata
-
 const assert2 = require("assert")
 
 -- Expand checked metadata into ordinary syntax understood by the VM emitter.

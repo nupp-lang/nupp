@@ -1,5 +1,3 @@
-module nupp.core.catalogtablesmetaops
-
 -- type(), and the metamethods of .., /, //, unary minus, tostring and calls,
 -- each answering for a table that has one.
 local P = {

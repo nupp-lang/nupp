@@ -1,5 +1,4 @@
 @!internal
-module io.internal.files.contracts
 
 const {type Span} = require("bytes.span")
 

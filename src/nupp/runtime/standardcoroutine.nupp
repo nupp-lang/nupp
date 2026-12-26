@@ -83,7 +83,6 @@ to the turn.
 ]]
 
 --- @namespace coroutine
-module nupp.runtime.standardcoroutine
 
 local source1 = require("nupp.tasks")
 local suspension = require("nupp.suspension")

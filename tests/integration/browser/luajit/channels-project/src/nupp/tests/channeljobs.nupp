@@ -1,5 +1,3 @@
-module nupp.tests.channeljobs
-
 local {type Sender, type Receiver} = require("coroutine")
 
 export function producer(

@@ -5,7 +5,6 @@
 A region's block is an immutable storage allocation the VM shares by
 reference: `copy` copies a string into one, and a region crossing into a worker carries
 the same block, whatever its size.]]
-module bytes.internal.sharedbytes
 
 const assert2 = require("assert")
 

@@ -9,7 +9,6 @@ to one MiB, and zero returns an empty string without calling the system. A
 system failure raises. This module is carried only by native targets and is
 selected by the private entropy service for `os.randombytes`.
 ]]
-module nupp.runtime.provider.osentropy
 
 const system = require("nupp.runtime.system")
 

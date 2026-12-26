@@ -341,7 +341,6 @@ local function refusedClock(source: any): ...any
         env,
         "src/nupp/clockconsumer.nupp",
         [[
-module nupp.clockconsumer
 const clock = require("nupp.runtime.clockcalls")
 const now = clock.walltime
 export function read(): number
@@ -361,7 +360,6 @@ end
 function M.registeredOperationsRejectReplacementSources(): nil
     refusedClock([[
 @!internal
-module nupp.runtime.clockcalls
 export function walltime(): number
     return 17
 end
@@ -392,7 +390,6 @@ function M.registeredOperationsCarryCheckedModules(): nil
         env,
         "src/nupp/clockreader.nupp",
         [[
-module nupp.clockreader
 const clock = require("nupp.runtime.clockcalls")
 const now = clock.walltime
 export function read(): (number, number)
@@ -712,7 +709,6 @@ end
 function M.providerContractImportErasesWithoutLoadingAnImplementation(): nil
     local parsed = parser.parse(
         [[
-module nupp.test.providercontract
 local {type ClockProvider} = require("nupp.runtime.contracts")
 export function now(clock: ClockProvider): number return clock.now() end
 ]],
@@ -1285,10 +1281,10 @@ function M.movedPrivateBundledSourcesKeepFileAndTreePrivacyDistinct(): nil
     local overrides = {
         ["/nupp/init.nupp"] = "const nupp = {}\nreturn nupp\n",
         ["/nupp/io/init.nupp"] = false,
-        ["/nupp/io.nupp"] = "@!internal\nmodule nupp.io\nexport record Token value: integer end\n",
-        ["/nupp/io/child/init.nupp"] = "module nupp.io.child\nexport const answer: integer = 29\n",
+        ["/nupp/io.nupp"] = "@!internal\nexport record Token value: integer end\n",
+        ["/nupp/io/child/init.nupp"] = "export const answer: integer = 29\n",
         ["/nupp/tasks.nupp"] = false,
-        ["/nupp/tasks/init.nupp"] = "@!internal\nmodule nupp.tasks\nexport record Token value: integer end\n",
+        ["/nupp/tasks/init.nupp"] = "@!internal\nexport record Token value: integer end\n",
     }
     bundled.source = function(path)
         if overrides[path] ~= nil then

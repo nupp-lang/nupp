@@ -90,7 +90,6 @@ owners, so each closes at its lexical boundary unless it is transferred. A file
 body is an immutable path value with no cleanup obligation. Closing a request
 also closes a reader body transferred into it.
 ]]
-module nupp.io.http
 
 local contracts = require("nupp.io.http.contracts")
 local messages = require("nupp.io.http.messages")

@@ -1,5 +1,3 @@
-module example.xmlsyntax
-
 local core = require("serde")
 local utf8 = require("utf8")
 

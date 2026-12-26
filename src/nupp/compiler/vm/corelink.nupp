@@ -1,5 +1,3 @@
-module nupp.compiler.vm.corelink
-
 -- Joins module pieces (nupp.compiler.vm.corepiece) into a program executable.
 -- Program ids are those a whole-program build gives: module initializers
 -- first, in module order, then each module's functions in discovery order;

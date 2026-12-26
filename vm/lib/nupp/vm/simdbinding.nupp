@@ -1,5 +1,3 @@
-module nupp.vm.simdbinding
-
 local loaded: any = package.loaded
 local binding: any = loaded["nupp.simd"]
 

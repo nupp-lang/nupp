@@ -1,5 +1,3 @@
-module contract.render
-
 const core = require("contract.dispatch")
 
 local record Output<M is core.Member> is core.Writer<M>

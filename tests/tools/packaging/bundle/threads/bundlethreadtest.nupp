@@ -91,8 +91,6 @@ end
 -- with copied arguments, in a fresh instance whose module state is its own,
 -- and the parent reads back copied results or the failure the call raised.
 local JOBS = [==[
-module nupp.internal.workerjobs
-
 local calls: integer = 0
 
 export function square(n: integer): integer
@@ -138,8 +136,6 @@ end
 ]==]
 
 local APP = [==[
-module nupp.internal.workerapp
-
 local lanes = require("nupp.runtime.workerlanes")
 local jobs = require("nupp.internal.workerjobs")
 
@@ -250,8 +246,6 @@ end
 -- captures: scalars, strings and tables. One capturing a value that cannot
 -- be copied is refused as its request is built, in the parent.
 local CLOSURES = [==[
-module closures
-
 const tasks = require("coroutine")
 
 export function run(

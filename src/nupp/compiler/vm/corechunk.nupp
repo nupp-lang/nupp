@@ -1,5 +1,3 @@
-module nupp.compiler.vm.corechunk
-
 --[[
 Lua source to a binary chunk the native core installs into its running
 program: what Lua's `load` compiles text with there (nupp.runtime.luaload).

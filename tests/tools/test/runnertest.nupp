@@ -1243,10 +1243,10 @@ function M.aNuppSuiteLoadsCarriedAndCheckedProjectModules(): nil
         [[
 return function()
     local source = assert(io.open("src/typedvalue.nupp", "wb"))
-    source:write("module typedvalue\nexport const value: integer = missingRuntimeProjectValue\n")
+    source:write("export const value: integer = missingRuntimeProjectValue\n")
     source:close()
     local valid = assert(io.open("src/goodvalue.nupp", "wb"))
-    valid:write("module goodvalue\nexport const value: integer = 42\n")
+    valid:write("export const value: integer = 42\n")
     valid:close()
 end
 ]]
@@ -1656,7 +1656,7 @@ function M.internalNuppSuitesKeepTheirPackageNamespace(): nil
     assert(fs.mkdir(dir .. "/src/nupp"))
     assert(fs.mkdir(dir .. "/tests/nupp/test"))
     write(dir .. "/nupp.lua", "return {include = {\"src\"}}\n")
-    write(dir .. "/src/nupp/fixture.nupp", "@!internal\nmodule nupp.fixture\nexport const answer: integer = 42\n")
+    write(dir .. "/src/nupp/fixture.nupp", "@!internal\nexport const answer: integer = 42\n")
     write(
         dir .. "/tests/nupp/test/ownedtest.nupp",
         [[

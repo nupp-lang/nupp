@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestnumbers
-
 -- Numbers in the core library: tonumber, with a base too, a numeric for's
 -- limit, the math library and the arithmetic operators that may meet a
 -- metamethod, Lua's bitwise operators on 64-bit integers, and the

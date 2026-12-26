@@ -26,7 +26,6 @@ Every call runs on the calling thread and blocks it while SQLite works. The
 library is provided on the native core; a target without one cannot build a
 program that reaches it.
 ]]
-module sqlite
 
 const contracts = require("sqlite.internal.contracts")
 const serde = require("serde")

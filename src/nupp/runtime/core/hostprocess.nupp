@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostprocess
-
 -- Nupp parses process options and borrows the resulting C strings only for
 -- spawn. The owned libuv loop collects the child's exit independently.
 const native = require("nupp.runtime.vm.intrinsics")

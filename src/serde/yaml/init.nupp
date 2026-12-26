@@ -68,7 +68,6 @@ keeps its fields' order, so a value always writes the same text, and decoding
 what was written gives the value back. A table is a sequence by serde.json's
 rule: its array mark ([](asarray)), or keys 1 through n.
 ]==]
-module serde.yaml
 
 const core = require("nupp.serde.internal.value")
 const errors = require("nupp.serde.internal.errors")

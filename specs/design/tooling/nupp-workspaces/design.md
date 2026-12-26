@@ -176,8 +176,6 @@ accident. smithy-nupp lists transitive roots only because the compiler
 needs their sources, not because every package imports from all of them.
 
 ```nupp
-module smithy.client
-
 local schema = require("smithy.schema")         -- direct dependency: allowed
 local request = require("smithy.http.request")  -- direct dependency: allowed
 local shape = require("smithy.model.shape")     -- model comes only through schema

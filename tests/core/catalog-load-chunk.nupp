@@ -1,5 +1,3 @@
-module nupp.core.catalogloadchunk
-
 -- The binary chunk catalog-load-binary loads, compiled as a program of its
 -- own: its entry answers what a text chunk's function would be, called with
 -- the program's values. It holds string and wide integer constants, calls

@@ -1,5 +1,3 @@
-module nupp.core.guestbuild
-
 -- Builds a guest program and the core that runs it. The program goes through
 -- the checked front end, the program graph and the executable; the guest
 -- runtime (handlers, entry, frames and what they call) goes through the

@@ -17,14 +17,12 @@ local served: any = loader("helpers.sharedserver")
 local scratchdir: any = loader("helpers.scratchdir")
 
 local SHAPES = table.concat(
-    {"module shapes", "", "export record Point", "    x: integer", "    y: integer", "end", "",},
+    {"export record Point", "    x: integer", "    y: integer", "end", "",},
     "\n"
 )
 
 local LIB = table.concat(
     {
-        "module lib",
-        "",
         "local shapes = require(\"shapes\")",
         "",
         "export function double(value: integer): integer",

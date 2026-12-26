@@ -1,5 +1,4 @@
 -- Scalar register and stack locations shared by the x64 emitters.
-module nupp.compiler.backend.x64.abi
 
 local ir = require("nupp.compiler.backend.ir")
 

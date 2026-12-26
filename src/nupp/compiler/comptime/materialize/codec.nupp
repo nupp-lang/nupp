@@ -1,5 +1,3 @@
-module nupp.compiler.comptime.materialize.codec
-
 -- Deterministic, bounded serialization for materialized semantic recipes.
 
 local numbertext = require("nupp.compiler.numbertext")

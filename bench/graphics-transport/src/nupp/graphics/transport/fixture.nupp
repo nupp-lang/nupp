@@ -1,5 +1,4 @@
 @!internal
-module nupp.graphics.transport.fixture
 
 local json = require("nupp.codec.json.provider")
 local packet = require("nupp.graphics.transport.packet")

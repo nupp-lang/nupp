@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.vectorcompare
-
 --[==[
 Vector comparisons and masks over the vector types
 nupp.runtime.typed.handlers.vector describes. A comparison answers a mask,

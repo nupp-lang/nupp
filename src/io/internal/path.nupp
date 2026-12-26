@@ -1,5 +1,4 @@
 @!internal
-module io.internal.path
 
 local pathTypes = require("io.internal.pathtypes")
 local bounded = require("io.internal.boundedcache")

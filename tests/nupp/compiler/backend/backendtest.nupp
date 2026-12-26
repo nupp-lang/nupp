@@ -1,6 +1,5 @@
 -- The backend records (nupp.compiler.backend.backend): each listed one lowers a
 -- graph through its fields alone, and selects every operation family.
-module nupp.compiler.backend.backendtest
 
 const {type Backend} = require("nupp.compiler.backend.backend")
 const backends = require("nupp.compiler.backend.list")

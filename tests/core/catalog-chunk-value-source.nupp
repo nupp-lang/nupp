@@ -1,5 +1,3 @@
-module nupp.core.catalogchunkvaluesource
-
 const hostcalls = require("nupp.runtime.hostcalls")
 
 local function number(value: integer): integer

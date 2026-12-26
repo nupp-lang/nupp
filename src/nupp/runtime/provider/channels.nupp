@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.channels
 
 const provider = require("nupp.runtime.provider.corechannels")
 

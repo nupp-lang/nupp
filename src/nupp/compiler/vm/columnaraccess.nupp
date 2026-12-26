@@ -1,5 +1,3 @@
-module nupp.compiler.vm.columnaraccess
-
 --[[
 Columnar storage on the native core. A struct instance there is its bytes,
 so `ffi.typeof<T>()` of a struct is the descriptor the core's struct provider

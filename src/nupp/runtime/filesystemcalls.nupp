@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.filesystemcalls
 
 local record FilesystemCalls
     -- A metadata payload or the negated OS error. The five little-endian

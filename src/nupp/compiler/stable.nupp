@@ -1,5 +1,3 @@
-module nupp.compiler.stable
-
 -- Canonical compiler memoization text, independent of persistent build storage.
 
 local function stable(value: unknown, seen: {[unknown]: boolean}?): string

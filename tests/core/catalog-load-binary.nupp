@@ -1,5 +1,3 @@
-module nupp.core.catalogloadbinary
-
 -- Lua's loaders over a binary chunk (catalog-load-chunk) the runner compiled
 -- beside this program and wrote where NUPP_GUEST_TEMP names: its functions
 -- join the program's, call back into it, keep their own constants and

@@ -5,7 +5,6 @@ the core's: sixteen bytes with the version and variant set, of which version 7
 takes the first six from the Unix time in milliseconds, big-endian, in the
 canonical lowercase, hyphenated spelling.
 ]]
-module nupp.runtime.uuidspelling
 
 -- A UUID's sixteen bytes, of which version 7 takes the first six from time.
 const UUID_BYTES = 16

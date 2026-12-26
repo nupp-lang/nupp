@@ -1,5 +1,3 @@
-module nupp.compiler.vm.imagebytes
-
 local floatparts = require("nupp.compiler.floatparts")
 local two32 = 4294967296
 

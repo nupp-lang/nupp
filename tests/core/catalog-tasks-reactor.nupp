@@ -1,5 +1,3 @@
-module nupp.core.catalogtasksreactor
-
 -- Parked I/O and timers share the scheduler's loop: under coroutine.scope, a
 -- task's pipe read parks it in the reactor until a task a timer woke
 -- writes, a task sleeping past the read wakes after it, and a task reading

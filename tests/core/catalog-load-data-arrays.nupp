@@ -1,5 +1,3 @@
-module nupp.core.catalogloaddataarrays
-
 -- A loaded chunk's data stack instructions cannot reach the task's data
 -- stack. The chunk the runner compiled beside this program
 -- (catalog-load-data-arrays-chunk) runs as written; then its entry's code

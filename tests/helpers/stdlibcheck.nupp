@@ -3,7 +3,6 @@ The standard library suites' fragment checker. Every suite that loads it
 shares one environment rooted at the tests directory, so the prelude loads
 once and module fixtures resolve.
 ]]
-module tests.helpers.stdlibcheck
 
 local loader: any = require
 local testAssert: any = loader("assert")

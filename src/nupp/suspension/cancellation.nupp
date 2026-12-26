@@ -15,7 +15,6 @@ without loading the facade, exactly as it loads [](nupp.suspension.contracts).
 Worker states reconstruct cancellation values locally; no object
 identity is transferred between states.
 ]]
-module nupp.suspension.cancellation
 
 --- A cancellation, told apart by its type.
 local record TaskCancellation

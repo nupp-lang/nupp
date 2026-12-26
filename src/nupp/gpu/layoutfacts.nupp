@@ -1,5 +1,4 @@
 @!internal
-module nupp.gpu.layoutfacts
 
 export function layoutFacts(shape: {integer}, strides: {integer}, level: integer): (integer, integer, boolean, boolean)
     if #shape < 1 or #shape > 4 or #strides ~= #shape then

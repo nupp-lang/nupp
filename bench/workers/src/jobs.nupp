@@ -1,5 +1,3 @@
-module jobs
-
 local byteapi = require("bytes")
 
 export record Payload

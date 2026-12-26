@@ -13,7 +13,6 @@ implies, read once the whole file has been typed:
 A local whose uses say none of these is given `{any}`, which states that the
 table holds anything rather than leaving it to be guessed.
 ]]
-module nupp.compiler.check.editiontables
 
 local T = require("nupp.compiler.types")
 local editiontypes = require("nupp.compiler.check.editiontypes")

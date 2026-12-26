@@ -58,7 +58,6 @@ then, in FIFO order, up to a bounded number of activations per host turn.
 Nesting divides that bound rather than multiplying it, because the token belongs
 to the turn.
 ]]
-module nupp.tasks
 
 const {type Task as Task2} = require("nupp.workers.contracts")
 const {type Status as Status2} = require("nupp.workers.contracts")

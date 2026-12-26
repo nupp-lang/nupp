@@ -1,5 +1,3 @@
-module nupp.compiler.storeeffects
-
 -- Where a function puts what it is given. The escape facts say that a parameter
 -- is kept; these say where: in another parameter, in a result or anywhere else.
 -- A caller that knows two arguments share a region can then accept a store that

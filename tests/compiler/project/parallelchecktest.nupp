@@ -98,8 +98,6 @@ end
 return {answer = answer}
 ]],
         ["src/qualified.nupp"] = [[
-module qualified
-
 export function value(): number
     return 42
 end
@@ -682,7 +680,6 @@ function M.builtinReadsOrderTheirImplementations(): nil
     local path = "builtins.nupp"
     local parsed = parser.parse(
         [[
-module builtins
 local checked = assert(true)
 local values: table.Array<integer>?
 local os = require("os")
@@ -709,7 +706,6 @@ function M.deprecationDiagnosticsKeepTheDeclarationLocation(): nil
     write(
         directory .. "/src/library.nupp",
         [[
-module library
 @deprecated(replacement = "library.current")
 export function legacy(): integer return 1 end
 ]]
@@ -717,7 +713,6 @@ export function legacy(): integer return 1 end
     write(
         directory .. "/src/reader.nupp",
         [[
-module reader
 const library = require("library")
 export function read(): integer return library.legacy() end
 ]]
@@ -782,10 +777,10 @@ function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking(): nil
     local temporary = loader("helpers.tempproject")
     local incremental = loader("nupp.compiler.project.incremental")
     local digest = fingerprint.contentDigest(true)
-    local source = "module edited\nexport const value = 42\n"
+    local source = "export const value = 42\n"
     local root = temporary.create({
         ["src/edited.nupp"] = source,
-        ["src/other.nupp"] = "module other\nexport const old = 1\n",
+        ["src/other.nupp"] = "export const old = 1\n",
     })
     local ok, err = pcall(function()
         local function session(readOnly: any): any
@@ -813,7 +808,7 @@ function M.retainedWorkersSeeUnqueuedHeadersBeforeChecking(): nil
         local worker = session(true)
         testAssert.eq(worker.modulePath("other"), other)
         testAssert.eq(worker.q.stats.parse or 0, 0, "resolving a saved interface needs no fresh parses")
-        temporary.write(other, "module other\nexport const changed = 2\n")
+        temporary.write(other, "export const changed = 2\n")
         local later = session(true)
         testAssert.eq(later.cachedHeader(other), nil, "an edit invalidates the saved header")
         testAssert.eq(later.modulePath("other"), other)
@@ -903,7 +898,7 @@ export function read(): string return "" end]], false},
         #samples + 1
     ] = {"--- @raises documented.errors.Problem when invalid\nlocal read: function(): string, other: string", false,}
     for at, sample in ipairs(samples) do
-        local parsed = parser.parse("module documented.api\n" .. tostring(sample[1]) .. "\n", "api.nupp")
+        local parsed = parser.parse("" .. tostring(sample[1]) .. "\n", "api.nupp")
         assert(#parsed.errors == 0, "parse " .. at)
         local index = {declaredModules = {["documented.errors"] = true, ["documented.api"] = true}}
         local emitted = moduleobject.emit("api.nupp", parsed, header.of("api.nupp", "documented.api", parsed), index)
@@ -921,7 +916,6 @@ function M.documentedRaiseTypesOrderTheirDeclaringModules(): nil
     write(
         directory .. "/src/documented/errors.nupp",
         [[
-module documented.errors
 export record Problem
     message: string
 end
@@ -930,7 +924,6 @@ end
     write(
         directory .. "/src/documented/api.nupp",
         [[
-module documented.api
 export interface Reader
     --- Reads the next value.
     --- @raises documented.errors.Problem when the input is invalid
@@ -1087,8 +1080,6 @@ function M.projectAnnotationsReachEveryWorker(): nil
     write(
         directory .. "/src/lib/ann.nupp",
         [[
-module lib.ann
-
 @annotation(targets = {"record", "struct"})
 export record tag
     name: string?
@@ -1130,7 +1121,6 @@ return {make = make}
     write(
         directory .. "/src/lib/view.nupp",
         [[
-module lib.view
 @tag(name = "via module")
 local record View
     value: number
@@ -1143,7 +1133,6 @@ end
     write(
         directory .. "/src/useview.nupp",
         [[
-module useview
 const View = require("lib.view")
 export function read(): number
     return View.value()

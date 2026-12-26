@@ -21,7 +21,6 @@ assert(titles[1] == "News")
 
 See [xml.md](docs/learn/runtime/data/xml.md) for the guide.
 ]]
-module serde.xml
 
 local cursors = require("serde.xml.internal.cursor")
 local text = require("serde.xml.internal.text")

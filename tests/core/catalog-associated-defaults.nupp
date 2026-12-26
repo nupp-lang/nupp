@@ -1,5 +1,3 @@
-module nupp.core.catalogassociateddefaults
-
 -- An interface's default method reaching an associated type through `self`:
 -- the call's argument and result are a projection (`self.Result`), which
 -- erases to a value as a type parameter does.

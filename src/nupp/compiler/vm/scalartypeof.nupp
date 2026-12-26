@@ -1,5 +1,3 @@
-module nupp.compiler.vm.scalartypeof
-
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 export const MODULE = "nupp.runtime.provider.heapstorage"

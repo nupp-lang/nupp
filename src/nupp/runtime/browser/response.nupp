@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.browser.response
 
 local effects = require("nupp.runtime.browser.effects")
 local suspension = require("nupp.suspension")

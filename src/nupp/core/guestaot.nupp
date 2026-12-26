@@ -1,6 +1,5 @@
 -- Compiles optional native entries for checked guest bodies. Bytecode still
 -- executes every instruction the graph stage leaves to the interpreter.
-module nupp.core.guestaot
 
 local graphstage = require("nupp.compiler.pe.graphstage")
 local hash = require("nupp.compiler.hash")

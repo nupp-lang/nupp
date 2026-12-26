@@ -1,5 +1,3 @@
-module nupp.core.catalognumberstext
-
 -- tonumber on text: decimal and hexadecimal integers with surrounding space,
 -- text that is not a numeral, the int64 edges, and hexadecimal wrapping.
 local total: number = 0

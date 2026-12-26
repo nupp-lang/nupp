@@ -1,5 +1,3 @@
-module nupp.core.loadinstance
-
 const clock = require("nupp.runtime.clockcalls")
 
 local count: integer = 0

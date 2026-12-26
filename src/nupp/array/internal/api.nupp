@@ -16,7 +16,6 @@ See [bytes.md](docs/learn/runtime/data/bytes.md) for ownership, spans, and copie
 ]]
 
 --- @namespace table.Array
-module nupp.array.internal.api
 
 local current = require("nupp.array")
 local layouts = require("nupp.array.internal.layout")

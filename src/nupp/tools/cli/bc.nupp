@@ -9,7 +9,6 @@ convincingly than a benchmark does, on any machine, with no warm-up.
 The file is lowered alone (nupp.compiler.vm.coreinspect), so a listing costs
 one module's work whatever it requires.
 ]]
-module nupp.tools.cli.bc
 
 const terminal2 = require("io.cli")
 

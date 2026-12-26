@@ -1,5 +1,3 @@
-module nupp.core.cataloggotocontinue
-
 -- `goto continue` to a label ending its loop's body goes on to the next
 -- iteration, in each kind of loop.
 local odd: integer = 0

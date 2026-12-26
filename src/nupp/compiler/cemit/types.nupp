@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.types
-
 -- Nupp's checked types as C's: the scalars as <stdint.h> spells them, a
 -- pointer to a struct as a pointer to its C struct, a Boolean union as
 -- `bool`. Every struct a type names is recorded, so its module's header

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.browser.memory
 
 -- Browser transfers borrow storage from the current VM: the LuaJIT guest keeps
 -- native cdata and lends it through its memory transport.

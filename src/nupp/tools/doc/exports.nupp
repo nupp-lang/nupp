@@ -1,6 +1,5 @@
 -- Public names on a returned table, a declared module's export table, or a
 -- constant exported directly.
-module nupp.tools.doc.exports
 
 export type Bindings = {
     names: {[string]: boolean},

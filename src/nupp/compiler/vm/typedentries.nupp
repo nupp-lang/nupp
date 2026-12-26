@@ -1,5 +1,3 @@
-module nupp.compiler.vm.typedentries
-
 --[[
 What typed calls enter a function with and get from it
 (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns): which functions of a

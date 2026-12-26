@@ -1,5 +1,3 @@
-module nupp.tools.doc.annotationapi
-
 -- Annotation declarations use the compiler registry and the ordinary API item model.
 local registryMod = require("nupp.compiler.annotations")
 local fileDirectives = require("nupp.compiler.syntax.filedirectives")

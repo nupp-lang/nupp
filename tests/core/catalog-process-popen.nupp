@@ -1,5 +1,3 @@
-module nupp.core.catalogprocesspopen
-
 -- Lua's io.popen on the core, as main's io.popen answers it: reading a
 -- child's output in Lua's formats, writing its input, close answering as
 -- os.execute does, the wrong direction and seek failing without an errno,

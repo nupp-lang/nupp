@@ -1,5 +1,3 @@
-module nupp.core.catalogstorageprovider
-
 local storage = require("nupp.runtime.storage")
 
 local score = 0

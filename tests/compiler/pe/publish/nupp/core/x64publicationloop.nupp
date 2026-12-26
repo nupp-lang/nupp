@@ -1,5 +1,3 @@
-module nupp.core.x64publicationloop
-
 local function checkedLoop(value: boolean): boolean
     repeat
         value = not value

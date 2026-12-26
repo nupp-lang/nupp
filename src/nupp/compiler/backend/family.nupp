@@ -2,7 +2,6 @@
 The operation families of the machine IR (nupp.compiler.backend.ir): what a
 backend has one selection function for each of.
 ]]
-module nupp.compiler.backend.family
 
 const ir = require("nupp.compiler.backend.ir")
 

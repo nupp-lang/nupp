@@ -13,7 +13,6 @@ local recordfactory = require("helpers.recordfactory")
 local M = {}
 
 local SHAPES = [[
-module inlining.shapes
 const SCALE = 3
 @inline
 export function scaled(value: integer): integer
@@ -36,7 +35,6 @@ end
 ]]
 
 local MAIN = [[
-module inlining.main
 local shapes = require("inlining.shapes")
 const {clamp} = require("inlining.shapes")
 export function through(value: integer): integer
@@ -160,7 +158,7 @@ end
 
 function M.anExportedBodyReadsNothingPrivate()
     local function body(text)
-        return refused({"inlining.private", "module inlining.private\n" .. text})
+        return refused({"inlining.private", "" .. text})
     end
 
     matches(
@@ -172,7 +170,7 @@ function M.anExportedBodyReadsNothingPrivate()
 end
 
 function M.anImportedInlineFunctionIsOnlyCalled()
-    local head = 'module inlining.uses\nlocal shapes = require("inlining.shapes")\n'
+    local head = 'local shapes = require("inlining.shapes")\n'
 
     local function uses(text)
         return refused({"inlining.shapes", SHAPES}, {"inlining.uses", head .. text})

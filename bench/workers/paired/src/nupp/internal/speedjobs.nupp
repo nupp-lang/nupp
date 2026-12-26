@@ -1,5 +1,3 @@
-module nupp.internal.speedjobs
-
 const heap = table.Array
 local provider = require("nupp.runtime.provider.workers") as any
 local ffi = require("ffi")

@@ -1,5 +1,4 @@
 -- These fields supply the initial global bindings.
-module nupp.globals
 
 ----------------------------------------------------------------------------
 -- The globals a chunk starts with

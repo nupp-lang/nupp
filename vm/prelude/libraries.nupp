@@ -1,5 +1,4 @@
 -- Check format-dependent results once type operations are available.
-module nupp.libraries
 
 -- Formatting APIs derive their trailing parameter pack from a literal first
 -- argument. A broad string deliberately retains the ordinary variadic fallback.

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.sdl
 
 --[[
 The pinned SDL3 ABI through Nupp's checked native calls: the functions, events

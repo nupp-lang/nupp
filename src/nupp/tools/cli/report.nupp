@@ -9,7 +9,6 @@ is read once and walked to turn offsets into positions.
 
 See `docs/reference/diagnostics.md` for what the fields mean.
 ]]
-module nupp.tools.cli.report
 
 const json = require("serde.json")
 

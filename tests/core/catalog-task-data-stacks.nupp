@@ -1,5 +1,3 @@
-module nupp.core.catalogtaskdatastacks
-
 -- A coroutine whose frames hold data on its data stacks, put there through
 -- the runtime's probe (hostcalls.snapshotdatastack) until placement does:
 -- a heap table and an integer's raw bits in each of two frames, and frame

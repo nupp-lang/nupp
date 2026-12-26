@@ -1,5 +1,3 @@
-module nupp.core.catalogchannelcapture
-
 -- A coroutine holding three channels of one scope is checkpointed
 -- (coresnapshot.saveThread, loadThread) while their queues hold messages:
 -- one at its message bound, one with too little byte room left for another

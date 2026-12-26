@@ -1,5 +1,3 @@
-module nupp.compiler.vm.graphsignatures
-
 --- The closed-block graph's operations: one signature per opcode, parsed
 --- once, the classes of native operations, and the result and operand
 --- classes every pass reads.

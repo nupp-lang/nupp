@@ -2,7 +2,6 @@
 The idiomatic fixtures' programs as functions a profile can run: each does its
 setup first and returns the work to measure, so setup takes no samples.
 ]]
-module fallbacks.workloads
 
 local awfy = require("awfy.suite")
 local programs = require("bgame.programs")

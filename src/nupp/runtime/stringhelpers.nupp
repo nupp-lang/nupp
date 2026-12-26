@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.stringhelpers
-
 --[[
 The plain-text string helpers, `string.index` to `string.fromcodes`, which
 `nupp.runtime.libraryvalues` puts in the `string` table and so on every string.

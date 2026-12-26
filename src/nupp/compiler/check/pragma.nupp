@@ -10,7 +10,6 @@ rest are validated and recorded for whatever reads them later.
 Nesting is allowed, so a statement may carry several, and the walk recurs
 through the chain to reach the declaration underneath.
 ]]
-module nupp.compiler.check.pragma
 
 local cst = require("nupp.compiler.syntax.cst")
 local F = require("nupp.compiler.syntax.syntaxfields")

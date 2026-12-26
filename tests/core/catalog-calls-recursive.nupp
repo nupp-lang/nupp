@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsrecursive
-
 -- Recursive local functions called by name inside their own bodies: with a
 -- declared signature, with results left to inference, with no annotations
 -- at all, with a `...` and several results, nested in another function,

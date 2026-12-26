@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.timeprovider
 
 local contracts = require("nupp.runtime.contracts")
 local implementation = require("nupp.runtime.bindings.clock")

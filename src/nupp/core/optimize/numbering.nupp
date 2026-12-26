@@ -1,5 +1,3 @@
-module nupp.core.optimize.numbering
-
 --[[
 Global value numbering and code motion (Click, "Global Code Motion, Global
 Value Numbering", 1995).

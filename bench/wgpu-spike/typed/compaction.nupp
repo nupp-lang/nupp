@@ -1,5 +1,3 @@
-module compaction
-
 local gpu = io.gpu
 local span = require("bytes.span")
 

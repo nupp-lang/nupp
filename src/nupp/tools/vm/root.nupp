@@ -1,5 +1,3 @@
-module nupp.tools.vm.root
-
 export function main(argv: {string}): integer
     require("nupp.compiler.syntax.triviaarena").install(require("nupp.compiler.syntax.triviaarena.table"))
     -- The VM's carried resources; a host without them, as the native core is,

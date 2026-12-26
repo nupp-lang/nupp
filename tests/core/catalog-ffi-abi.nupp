@@ -1,5 +1,3 @@
-module nupp.core.catalogffiabi
-
 -- Scalar `cdef function` calls on the core, through libffi, into ffiabi.c,
 -- which the guest runner builds optimized: narrow integer arguments and
 -- results extended as their C types; integer, narrow and float arguments

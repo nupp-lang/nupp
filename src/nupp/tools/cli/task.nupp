@@ -13,7 +13,6 @@ Like `test`, arguments past the task's name are not this command's to read:
 they are appended to the task's own argv and belong to whatever ends up
 running.
 ]]
-module nupp.tools.cli.task
 
 const terminal = require("io.cli")
 

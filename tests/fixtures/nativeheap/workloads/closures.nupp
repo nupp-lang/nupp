@@ -1,5 +1,3 @@
-module wl.closures
-
 -- `bench/vm/workloads.bench.nupp`'s closures at `BENCH_SCALE` 1.
 local function map(xs: {number}, f: function(number): number): {number}
     local out: {number} = {}

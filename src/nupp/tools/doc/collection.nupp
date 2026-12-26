@@ -13,7 +13,6 @@ Each document opens with a frontmatter block of `key: value` lines. `title` and
 is generated from those fields, so a status changed in the document it describes is
 changed everywhere it is shown.
 ]]
-module nupp.tools.doc.collection
 
 local filesMod = require("nupp.tools.doc.files")
 local frontmatterMod = require("nupp.tools.doc.frontmatter")

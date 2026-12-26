@@ -3,7 +3,6 @@ The server fixture's requests, from bytes to replies: what `server` does
 between a read and a write. It touches no socket, so the collector fallback
 profile (`bench/gates/fixtures/fallbacks`) runs the same code without one.
 ]]
-module serverrequests
 
 local json = require("serde.json")
 

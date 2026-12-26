@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.element
-
 --[[
 Span element access (specs/todo/compiler/core-interpreter.md#lowering-and-placement).
 A span is an object of any storage class (nupp.runtime.core.typedstorage)

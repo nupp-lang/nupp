@@ -20,8 +20,6 @@ local NAME = "pepartition"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module pepartition
-
 local record Buffer
     count: integer
 end
@@ -114,8 +112,6 @@ end
 function M.theCheckerRefusesAnAssignmentOfTheParts()
     local _, found = check(
         [[
-module pepartition
-
 local record Part
     count: integer
 end

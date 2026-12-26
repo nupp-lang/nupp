@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.filesystem
 
 const calls = require("nupp.runtime.filesystemcalls")
 const filecalls = require("nupp.runtime.filecalls")

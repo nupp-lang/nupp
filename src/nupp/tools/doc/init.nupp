@@ -8,7 +8,6 @@ checker would add work without improving the rendered API.
 A long comment at the very top of a file, this one included, is that file's module
 documentation, and is rendered as markdown.
 ]]
-module nupp.tools.doc
 
 const {type LexError} = require("nupp.compiler.syntax.lexer")
 const {type Module} = require("nupp.tools.doc.internal.extract")

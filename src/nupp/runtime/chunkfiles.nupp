@@ -9,7 +9,6 @@ NUPP_CORE_CHUNKS names, called after the source's path (or, for text, its
 digest), holding a header line (MAGIC, the source's digest and its length)
 and then the chunk's bytes.
 ]]
-module nupp.runtime.chunkfiles
 
 -- The directory kept chunks are in.
 export const VARIABLE = "NUPP_CORE_CHUNKS"

@@ -1,5 +1,4 @@
 @!internal
-module nupp.serde.internal.carrier
 
 --[[The exact carriers of 64-bit integers and native structs, as the VM holds them.
 

@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.io.internal.scalars
-
 local storage = require("nupp.io.internal.bytes")
 local type Reader = storage.Reader
 local type Writer = storage.Writer

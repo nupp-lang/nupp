@@ -1,5 +1,3 @@
-module nupp.core.petieruphot
-
 -- A program that tiers its own hot loops up (petieruptest.lua): it carries
 -- tier-up's compiler (nupp.compiler.pe.tierup) and the kit the test made for
 -- the runtime it runs on, named by NUPP_TIERUP_KIT. Each loop below runs

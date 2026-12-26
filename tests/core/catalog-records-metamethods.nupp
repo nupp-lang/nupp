@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsmetamethods
-
 -- A record's table is its instances' metatable, with __index naming itself:
 -- metamethods written on it apply to every instance beside its methods.
 local record Vec

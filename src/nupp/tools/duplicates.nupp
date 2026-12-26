@@ -1,5 +1,4 @@
 --[[ Finds repeated statement sequences without checking or executing a project. ]]
-module nupp.tools.duplicates
 
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")

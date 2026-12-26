@@ -1,5 +1,3 @@
-module nupp.core.catalogfresh
-
 local function make(value: boolean): boolean
     local function identity(input: boolean): boolean
         return input

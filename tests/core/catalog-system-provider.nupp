@@ -1,5 +1,3 @@
-module nupp.core.catalogsystemprovider
-
 local system = require("nupp.runtime.system")
 local score = 0
 if #system.platform > 0 and system.platform == string.lower(system.platform) and #system.architecture > 0 then

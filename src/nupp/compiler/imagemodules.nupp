@@ -1,5 +1,3 @@
-module nupp.compiler.imagemodules
-
 export function carriedModules(): {[string]: boolean}
     local describe: any = rawget(_G, "__nupp_image_modules")
     local modules: {[string]: boolean} = {}

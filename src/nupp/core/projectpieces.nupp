@@ -1,5 +1,3 @@
-module nupp.core.projectpieces
-
 local corepiece = require("nupp.compiler.vm.corepiece")
 local plain = require("nupp.compiler.project.plaincodec")
 local fingerprint = require("nupp.compiler.project.fingerprint")

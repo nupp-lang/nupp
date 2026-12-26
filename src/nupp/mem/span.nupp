@@ -163,7 +163,6 @@ A declarative C binding can use
 instead. Its checked call surface accepts spans, verifies shared counts, and
 projects the physical pointer and count arguments automatically.
 ]]
-module nupp.mem.span
 
 local physical = require("nupp.runtime.storage")
 local span = {}

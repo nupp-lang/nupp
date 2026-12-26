@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestmeta
-
 -- Metatables on the core: metamethod keys interned once per entry, the
 -- __index and __newindex chains a table read or write follows, a record
 -- instance's fields by name, and setmetatable, getmetatable, rawget and

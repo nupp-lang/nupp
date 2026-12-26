@@ -8,7 +8,6 @@ A provider starts one platform's gamepad subsystem and fills the slot table of
 and the deterministic provider in `io.gamepad.internal.testprovider` is what
 tests use.
 ]]
-module nupp.gamepad.contracts
 
 local table2 = require("nupp.gamepad.table")
 

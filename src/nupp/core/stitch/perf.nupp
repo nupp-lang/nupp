@@ -5,7 +5,6 @@ Stitched code as Linux's `perf` names it (specs/todo/compiler/stencil-tier.md,
 writes /tmp/jit-PID.dump, which holds the code too, for `perf inject --jit`.
 Neither is written by default, nor anywhere but on Linux.
 ]]
-module nupp.core.stitch.perf
 
 const patch = require("nupp.core.stitch.patch")
 const hostpid = require("nupp.compiler.hostpid")

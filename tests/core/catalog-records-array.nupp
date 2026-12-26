@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsarray
-
 -- Array parts beside named fields, as the compiler's syntax nodes and
 -- construction wrappers are built. A record with an array part keeps its
 -- fields and its integer-keyed elements apart, iteration sees the array

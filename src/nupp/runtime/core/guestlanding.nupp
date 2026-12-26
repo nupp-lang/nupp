@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestlanding
-
 -- Where an error lands: a function owning affine values resumes at its
 -- landing check, a protected call at its frame; an entry that failed is
 -- recovered, the modules it was starting forgotten.

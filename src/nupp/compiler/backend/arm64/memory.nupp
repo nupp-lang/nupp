@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.memory
-
 -- Loads and stores, and the vector operations.
 
 const ir = require("nupp.compiler.backend.ir")

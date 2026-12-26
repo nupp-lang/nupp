@@ -1,5 +1,3 @@
-module nupp.core.catalogtls
-
 const net = require("nupp.vm.net")
 
 local function fixture(name: string): string

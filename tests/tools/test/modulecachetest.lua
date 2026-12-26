@@ -10,7 +10,7 @@ local withVariables = require("helpers.variables").with
 
 local M = {}
 
-local TEXT = "module nupp.example\nexport function one(): integer return 1 end\n"
+local TEXT = "export function one(): integer return 1 end\n"
 
 local function entry(text, relative)
     return chunkfiles.moduleEntry(
@@ -253,8 +253,6 @@ function M.aModuleChunkTracksFactsReplacedAtTheSamePath()
     end
     local codec = require("nupp.compiler.project.nativeplaincodec")
     local fixture = [[
-module nupp.cachefixture
-
 export function choose(key: any, left: any, right: any): any
     local values: {any} = {left, right}
     return values[key]

@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsdynamic
-
 -- A record read and written by field name through `any` reaches the same
 -- fields its typed accesses do, and a plain table's fields stay its own.
 local record Point

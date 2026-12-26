@@ -5,7 +5,6 @@ A profile records a platform's loader, FFI callback, and static linking
 capabilities. The checker consults it for constructs that require a dynamic
 loader or an FFI callback trampoline.
 ]]
-module nupp.compiler.targetprofile
 
 local layouts = require("nupp.compiler.targetlayout")
 

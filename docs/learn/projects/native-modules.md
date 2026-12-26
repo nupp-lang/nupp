@@ -17,8 +17,6 @@ For example, a library called `counter` can export a C function named
 in the ordinary module.
 
 ```nupp:fragment [src/demo/counter.nupp]
-module demo.counter
-
 cdef function counter_add(a: int32, b: int32): int32 from "counter"
 
 export function add(a: int32, b: int32): int32

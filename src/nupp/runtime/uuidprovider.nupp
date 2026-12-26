@@ -3,7 +3,6 @@
 --[[UUID operations use the implementation bound for the selected target.
 
 Public utilities use the same retained functions.]]
-module nupp.runtime.uuidprovider
 
 local target = require("nupp.runtime.target")
 local contracts = require("nupp.runtime.contracts")

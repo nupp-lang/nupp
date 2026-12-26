@@ -9,8 +9,6 @@ local scratchdir: any = loader("helpers.scratchdir")
 local test = loader("assert")
 
 const SOURCE = [[
-module sample
-
 export record Point
     x: number
     y: number

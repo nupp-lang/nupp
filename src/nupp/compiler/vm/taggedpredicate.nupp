@@ -1,5 +1,3 @@
-module nupp.compiler.vm.taggedpredicate
-
 -- `x is T` in the tagged profile when T's test is a refinement: a `where`
 -- or `satisfies` clause, or the literal fields a tagged interface declares.
 -- The checker hands over the test as a predicate tree

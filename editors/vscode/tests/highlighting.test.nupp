@@ -6,7 +6,6 @@
 @!nofmt
 --  ^^^^^ entity.name.tag.nupp
 
-module nupp.io
 -- <- keyword.control.nupp
 --     ^^^^^^^ entity.name.namespace.nupp
 

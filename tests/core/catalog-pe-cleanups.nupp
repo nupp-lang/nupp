@@ -1,5 +1,3 @@
-module nupp.core.catalogpecleanups
-
 -- Owners released by the partial evaluator (pecleanupstest): every function
 -- here binds a file another module opens to a local, or makes one a
 -- statement uses, and the evaluator releases each as the function returns,

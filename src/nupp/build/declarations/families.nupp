@@ -1,5 +1,3 @@
-module nupp.build.declarations.families
-
 --[[
 Reads the family files under `nupp/runtime/typed/handlers/`: each
 `export const NAME = declare.family({...})` declaration, as the literal table

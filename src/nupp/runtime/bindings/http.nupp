@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.bindings.http
 
 local contracts = require("nupp.io.http.contracts")
 local target = require("nupp.runtime.target")

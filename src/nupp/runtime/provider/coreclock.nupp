@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coreclock
 
 local tasks = require("nupp.runtime.taskcalls")
 local clock = require("nupp.runtime.clockcalls")

@@ -466,7 +466,7 @@ function M.theOutputPathNamesAFormattedModule(): nil
     local output, ok = runCli(dir, ("-l mini --output src/../src/mini.nupp %q"):format(HERE .. "/fixtures/mini.h"))
     assert(ok, "import-c --output writes the module: " .. output)
     local text = readFile(dir .. "/src/mini.nupp")
-    assertContains(text, "\nmodule mini\n")
+    assertContains(text, "\n")
     assert(not text:find("\n   [^ ]"), "the module is indented as fmt indents it:\n" .. text)
     for line in text:gmatch("[^\n]+") do
         assert(#line <= 120, "a line runs past fmt's width: " .. line:sub(1, 80))

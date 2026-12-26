@@ -1,5 +1,3 @@
-module seededbuiltin
-
 local reader = require("seededbuiltin.reader")
 
 cdef function seeded_version(): int32 from"nuppseeded"

@@ -1,5 +1,3 @@
-module layouts
-
 -- The layouts the Design proposes, read back with `types.layoutof`: fields in
 -- declaration order, no padding, no hidden fourth component on a three-float
 -- vector, and quaternion components in (x, y, z, w) order.

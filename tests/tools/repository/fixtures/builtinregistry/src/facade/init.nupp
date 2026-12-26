@@ -1,5 +1,3 @@
-module facade
-
 local seeded = require("seededbuiltin")
 local reader = require("seededbuiltin.reader")
 

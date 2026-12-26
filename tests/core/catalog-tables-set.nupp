@@ -1,5 +1,3 @@
-module nupp.core.catalogtablesset
-
 local function make(): table.Set<string>
     return table.createset("b", "a", "b")
 end

@@ -1,6 +1,5 @@
 @!internal
 --[[The bytes a native entropy call filled, copied out of their array.]]
-module nupp.runtime.provider.entropybytes
 
 local array = require("nupp.array")
 

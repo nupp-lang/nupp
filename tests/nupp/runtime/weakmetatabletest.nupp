@@ -1,6 +1,5 @@
 -- nupp.internal.metatable.weak: the standard library's weak tables, whose
 -- mode is fixed when they are made.
-module nupp.runtime.weakmetatabletest
 
 local test = require("assert")
 local metatable = require("nupp.internal.metatable")

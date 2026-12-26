@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.scheduler
-
 --[[
 The native core's scheduler (Decision 18), written in Nupp over the core's
 thread primitives (`nupp.runtime.taskcalls`). A task is a thread like any

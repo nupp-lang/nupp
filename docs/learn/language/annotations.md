@@ -300,8 +300,6 @@ An exported function can be `@inline` too, and is inlined in every file that cal
 it:
 
 ```nupp
-module geometry
-
 const HALF = 0.5
 
 @inline
@@ -324,7 +322,6 @@ directives rather than user-defined annotation definitions:
 
 ```nupp
 @!internal
-module app.internals
 ```
 
 `@!nofmt` disables formatting for one file. `@!internal` hides one file from

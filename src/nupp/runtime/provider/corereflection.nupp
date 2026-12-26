@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.corereflection
 
 local metatable = require("nupp.internal.metatable")
 

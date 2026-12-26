@@ -1,5 +1,3 @@
-module nupp.core.catalogpetaggedhooks
-
 -- The tagged profile's guarded operations and library loops, built by the
 -- partial evaluator (petaggedhookstest): table.sort's comparator calls and
 -- string.gsub's replacement calls, each a loop the profile builds, a

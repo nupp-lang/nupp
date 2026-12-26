@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.core.compressioncodec
 
 const span = require("bytes.span")
 

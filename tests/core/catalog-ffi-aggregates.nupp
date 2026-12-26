@@ -1,5 +1,3 @@
-module nupp.core.catalogffiaggregates
-
 -- Structs on the core, and passed to and answered by C by value: built,
 -- read and written in their C layout; homogeneous aggregates of floats in
 -- float registers and, past them, on the stack; small composites in integer

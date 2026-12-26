@@ -1,5 +1,3 @@
-module nupp.core.catalogreactorpipes
-
 -- The reactor's readiness side: reads and writes on nonblocking pipes park
 -- their task until the poller reports the descriptor ready, timers wake
 -- tasks at their deadlines, a parked read is cancelled without taking what

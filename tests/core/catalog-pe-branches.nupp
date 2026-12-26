@@ -1,5 +1,3 @@
-module nupp.core.catalogpebranches
-
 -- Branches on booleans the caller passes, built by the partial evaluator, as
 -- `simd`'s lane extrema test them. A nested `if` that leaves inside the arm
 -- of an `and` test tells that arm only what the flag is: past the outer `if`

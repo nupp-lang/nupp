@@ -25,7 +25,6 @@ A listener and a connection are owners. See
 [ownership.md](docs/learn/runtime/ownership/borrowing.md) for the contract they are handed
 out under.
 ]]
-module nupp.io.net
 
 local valueType: function(borrows value: any): string = type as any
 

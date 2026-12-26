@@ -1,5 +1,4 @@
 -- Emits the evaluator's checked compute graph using the shared region walk.
-module nupp.compiler.gpu.wgsl
 
 local graph = require("nupp.compiler.vm.graph")
 local regions = require("nupp.compiler.vm.regions")

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.processcalls
 
 --- The system calls under the native core's process layer, as its host
 --- answers them: libuv spawn, pipes and exit on the owned reactor loop, and a

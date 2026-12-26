@@ -1,5 +1,3 @@
-module nupp.compiler.vm.taggedcalls
-
 -- Calls in the tagged profile: invokes of checked functions and methods,
 -- record construction, protected calls, ownership intrinsics, and the core's
 -- library calls (corelibrary), the ones that step through a function value

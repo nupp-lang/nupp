@@ -1,5 +1,3 @@
-module contract.nuppallocator
-
 local contract = require("contract.allocator")
 local span = require("bytes.span")
 -- The fixture uses the native core's synchronous array storage provider.

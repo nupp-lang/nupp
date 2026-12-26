@@ -17,7 +17,6 @@ asked and worked out again on the next read: kept, it would tell a reader outsid
 the cycle that a module checked long since has nothing to say, or not, by which
 module the cycle was entered at.
 ]]
-module nupp.compiler.project.query
 
 --- A query a computation depended on, recorded while it ran.
 export record Dep

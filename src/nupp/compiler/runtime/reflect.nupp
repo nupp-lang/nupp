@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.compiler.runtime.reflect
-
 -- Runtime witnesses resolve application declarations. These are dependencies
 -- of the compiled application, not of the compiler implementation.
 @allow("unused-binding")

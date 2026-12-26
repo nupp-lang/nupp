@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.link
-
 local ir = require("nupp.compiler.backend.ir")
 local reader = require("nupp.compiler.backend.reader")
 local allocate = require("nupp.compiler.backend.allocate")

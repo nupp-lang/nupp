@@ -22,7 +22,6 @@ file and the process, as `io.Process` is.
   `stderr` are its piped streams as files, the readable ones with `poll`, a
   read that does not wait.
 ]]
-module nupp.runtime.luaprocess
 
 const processes = require("nupp.runtime.processes")
 const streams = require("nupp.runtime.luastreams")

@@ -1,5 +1,3 @@
-module nupp.compiler.vm.recordflow
-
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local recordfacts = require("nupp.compiler.vm.recordfacts")
 local {type Suspensions} = require("nupp.compiler.vm.recordfacts")

@@ -1,5 +1,3 @@
-module nupp.core.catalogrecordsuspension
-
 const hostcalls = require("nupp.runtime.hostcalls")
 
 local record Sample

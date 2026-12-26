@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.netcalls
 
 local record NetCalls
     number: function(operation: integer, key: integer, option: integer): integer

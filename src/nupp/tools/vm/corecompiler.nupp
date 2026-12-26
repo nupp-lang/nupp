@@ -1,5 +1,3 @@
-module nupp.tools.vm.corecompiler
-
 --[[
 `nupp __core-compiler OUTPUT [ENTRY]`: the compiler built from the checkout
 `NUPP_COMPILER_ROOT` names, emitted as a core bundle -- the program the C

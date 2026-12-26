@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.convert
-
 -- Conversions between widths, banks and number kinds.
 
 const ir = require("nupp.compiler.backend.ir")

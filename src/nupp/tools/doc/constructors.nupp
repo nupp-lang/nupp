@@ -1,7 +1,6 @@
 --[[
 Caller-facing construction contracts and examples for records.
 ]]
-module nupp.tools.doc.constructors
 
 local extract = require("nupp.tools.doc.internal.extract")
 local api = require("nupp.tools.doc.api")

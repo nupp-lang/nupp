@@ -1,6 +1,5 @@
 -- The owned backend's instruction selection, and the forms it refuses
 -- (nupp.compiler.backend.arm64.select).
-module nupp.compiler.s0.s0selectiontest
 
 local reader = require("nupp.compiler.backend.reader")
 local ir = require("nupp.compiler.backend.ir")

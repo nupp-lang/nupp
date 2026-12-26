@@ -1,5 +1,3 @@
-module nupp.runtime.core.reportprefix
-
 -- Whether an error's text names the command line already, as
 -- nupp.tools.cli.error's `message` decides it: the text starts with
 -- `nupp:`, or its first line starts with a position, `chunk:line: nupp:`.

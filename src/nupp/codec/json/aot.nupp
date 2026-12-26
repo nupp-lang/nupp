@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.codec.json.aot
-
 local writerprotocol = require("nupp.codec.json.internal.writerprotocol")
 
 local numberSyntax = require("nupp.codec.json.number")

@@ -17,7 +17,6 @@ no file, no clock and no environment, and why reading one costs a parse.
 `nupp.lua`, a Lua program that returns the same table, is read where there is
 no `package.nupp`. `nupp.tools.build.manifest` checks what either one says.
 ]]
-module nupp.compiler.packagemanifest
 
 local edition = require("nupp.compiler.edition")
 local fs = require("nupp.compiler.fs")

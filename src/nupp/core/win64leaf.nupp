@@ -1,5 +1,3 @@
-module nupp.core.win64leaf
-
 local unit = require("nupp.compiler.vm.nativeunit")
 local sink = require("nupp.compiler.backend.nativegraph")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")

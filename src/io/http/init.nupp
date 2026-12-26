@@ -84,7 +84,6 @@ owners, so each closes at its lexical boundary unless it is transferred. A file
 body is an immutable path value with no cleanup obligation. Closing a request
 also closes a reader body transferred into it.
 ]]
-module io.http
 
 local implementation = require("nupp.io.http")
 export type Capabilities = implementation.Capabilities

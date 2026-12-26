@@ -3,7 +3,6 @@ The graph stage's simplifications (nupp.compiler.pe.graphstage): the passes
 that feed each other to a fixed point. Each makes a graph that computes
 what it did with fewer blocks, parameters, instructions or branches.
 ]]
-module nupp.compiler.pe.graphsimplify
 
 local graph = require("nupp.compiler.vm.graph")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")

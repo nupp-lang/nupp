@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.setoperations
 
 export const UNION: uint64 = 1ULL
 export const INTERSECTION: uint64 = 2ULL

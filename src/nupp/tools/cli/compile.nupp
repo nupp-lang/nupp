@@ -1,7 +1,6 @@
 --[[
 Parse and check: the sequence the commands that inspect a checked tree share.
 ]]
-module nupp.tools.cli.compile
 
 local diagnosticMod = require("nupp.compiler.diagnostics")
 local fs = require("nupp.compiler.fs")

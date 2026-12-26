@@ -1,5 +1,4 @@
 @!internal
-module nupp.tests.providers.uuid
 
 local suite = {}
 function suite.test(provider: any): (boolean, string?)

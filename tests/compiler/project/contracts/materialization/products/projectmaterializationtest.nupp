@@ -67,7 +67,7 @@ end
 
 function M.carriedRuntimeArtifactsRequireCurrentSourceAndEmittedBytes(): nil
     local modules = loader("nupp.tools.build.modules")
-    local source = "module carried\nexport function value(): integer return 7 end\n"
+    local source = "export function value(): integer return 7 end\n"
     local artifact = "return {value=function() return 7 end}"
     local record = {sourceHash = hash.digest(source), artifactHash = hash.digest(artifact)}
     testAssert.eq(modules.currentCarriedArtifact(record, source, artifact, hash.digest), artifact)

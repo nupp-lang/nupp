@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.provider.wallclock
-
 -- Wall time includes waits on other processes and the disk. LuaJIT's fallback
 -- is CPU time when its FFI cannot provide a wall clock.
 local function makeClock(): function(): number

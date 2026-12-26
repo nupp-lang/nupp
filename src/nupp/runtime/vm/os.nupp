@@ -1,5 +1,3 @@
-module nupp.runtime.vm.os
-
 -- The operating-system edges native code reaches by C ABI, implemented by
 -- the native glue. A member `name` here is the
 -- exported symbol `nupp_os_<name in snake case>`; the lowering reads each

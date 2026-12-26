@@ -1,5 +1,3 @@
-module nupp.test.refusal
-
 -- Handlers for tests/nativerefusaltest.lua, which lowers them with their
 -- callees' annotations removed and with their own and their callee's checked
 -- facts changed. They are in the interpreter's handler shape, and `later` is a

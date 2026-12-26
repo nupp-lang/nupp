@@ -1,5 +1,3 @@
-module nupp.core.loaderunits
-
 -- These are kernel cdefs: selection resolves them before their native calls,
 -- without going through the guest FOREIGN_CALL handler.
 cdef function nuppbridgefixture(left: uint64, right: uint64): uint64 from"@lib/libnuppbridgefixture.dylib"

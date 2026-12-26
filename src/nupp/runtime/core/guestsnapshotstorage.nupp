@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestsnapshotstorage
-
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const scope = require("nupp.runtime.core.guestscope")

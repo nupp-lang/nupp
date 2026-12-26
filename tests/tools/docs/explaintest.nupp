@@ -83,7 +83,7 @@ local function reportedFor(aot: any, edition: any): any
     -- An inline module path is one only when it names a declared module.
     local declared = assert(io.open(dir .. "/textutil.nupp", "wb"))
     declared:write(
-        "module textutil\n\n" .. "export function shout(text: string): string\n    return text .. \"!\"\nend\n"
+        "" .. "export function shout(text: string): string\n    return text .. \"!\"\nend\n"
     )
     declared:close()
 
@@ -143,8 +143,8 @@ local function workspaceCodes(entry: any, which: any): any
         assert(fs.writeFile(fs.join(base, "src/" .. path), source))
     end
 
-    writeProject("model", "", "model/shape.nupp", "module model.shape\nexport const value = 1\n")
-    writeProject("schema", model, "schema.nupp", "module schema\nexport const value = 2\n")
+    writeProject("model", "", "model/shape.nupp", "export const value = 1\n")
+    writeProject("schema", model, "schema.nupp", "export const value = 2\n")
     writeProject("client", which == "right" and schema .. ", " .. model or schema, "client.nupp", entry[which])
     local diagnostics = {}
     local result = loader("nupp.tools.build.project").check(fs.join(root, "client"), {diagnostics = diagnostics})

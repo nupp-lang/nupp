@@ -14,7 +14,6 @@ Finalizing consumes the context. Dropping an unfinished context closes its
 provider state. Algorithm descriptors are initialized on the first catalog or
 factory call and retained for later operations.
 ]]
-module nupp.digest.digest
 
 local {type Span} = require("bytes.span")
 

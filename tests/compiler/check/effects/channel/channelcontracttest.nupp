@@ -8,7 +8,6 @@ local root: any = loader("helpers.paths").absoluteTests .. "/.."
 local env = envmod.new(root)
 
 local PREFIX = [[
-module nupp.tests.channelcontract
 local {type Sender, type Receiver} = require("coroutine")
 ]]
 

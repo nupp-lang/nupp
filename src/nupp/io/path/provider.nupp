@@ -1,5 +1,4 @@
 @!internal
-module nupp.io.path.provider
 
 local target = require("nupp.runtime.target")
 local contracts = require("io.internal.contracts")

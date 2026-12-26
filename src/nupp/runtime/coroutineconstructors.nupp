@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.coroutineconstructors
 
 local suspension = require("nupp.suspension")
 local calls = require("nupp.runtime.taskcalls")

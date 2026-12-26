@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestgc
-
 -- collectgarbage on the core, as Lua 5.5 defines it: "collect" (the
 -- default) runs a whole collection and "step" a step of one, "count"
 -- answers the kilobytes in use, "stop" and "restart" turn automatic

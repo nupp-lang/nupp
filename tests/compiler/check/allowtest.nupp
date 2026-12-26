@@ -160,12 +160,10 @@ local lintFixtures = {
 
     NUPP2516 = {
         reports = source(
-            "module fixture",
             "local record Coordinate x: number end",
             "export record Point coordinate: Coordinate end"
         ),
         quiet = source(
-            "module fixture",
             "export record Coordinate x: number end",
             "export record Point coordinate: Coordinate end"
         ),

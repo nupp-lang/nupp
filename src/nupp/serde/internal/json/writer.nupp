@@ -1,5 +1,3 @@
-module nupp.serde.internal.json.writer
-
 local core = require("nupp.serde.internal.value")
 local errors = require("nupp.serde.internal.errors")
 local plans = require("nupp.serde.internal.json.plan")

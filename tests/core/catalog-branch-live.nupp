@@ -1,5 +1,3 @@
-module nupp.core.catalogbranchlive
-
 local function choose(flag: boolean): boolean
     local function identity(value: boolean): boolean
         return value

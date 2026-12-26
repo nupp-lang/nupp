@@ -1,5 +1,3 @@
-module nupp.runtime.core.threads
-
 const reload = require("nupp.runtime.core.guestreload")
 
 -- Coroutines on the core. A thread is a KIND_THREAD heap object whose body

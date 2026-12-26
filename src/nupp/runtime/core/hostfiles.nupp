@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostfiles
-
 -- The file and directory system calls under the program's file layer
 -- (filecalls), made through the C library: each answers a descriptor,
 -- count or position, or the negated error number. A path is a string's

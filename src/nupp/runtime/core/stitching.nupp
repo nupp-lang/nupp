@@ -1,5 +1,3 @@
-module nupp.runtime.core.stitching
-
 --[[
 The first compiled tier at run time (specs/todo/compiler/stencil-tier.md,
 "Stitching and publication"). A program that carries the stitcher

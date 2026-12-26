@@ -1,5 +1,3 @@
-module nupp.core.catalogentropy
-
 local entropy = require("nupp.runtime.entropy")
 local score = 0
 local random: any = entropy.randombytes

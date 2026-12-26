@@ -1,5 +1,3 @@
-module example.xmlcodec
-
 const assert2 = require("assert")
 
 local __serdeJson = require("serde.json")

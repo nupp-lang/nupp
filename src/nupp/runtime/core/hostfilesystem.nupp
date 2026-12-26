@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostfilesystem
-
 -- The file system's metadata, link, directory, permission, sync and path
 -- calls under the program's filesystem layer (filesystemcalls), made
 -- through the C library. Each answers 0, a length, or the negated error

@@ -686,7 +686,7 @@ M.BLOCKS = {
 -- What is around the code in question, at `$C`.
 M.SURROUNDINGS = {
     {"top", "$C"},
-    {"module", "module main\n$D$C"},
+    {"module", "$D$C"},
     {"function", "local function run(...: any): any\n$C\nend\nrun(held)", varargs = true},
     {"topLoop", "for i = 1, 2 do\n$C\nend"},
     {

@@ -1,5 +1,3 @@
-module nupp.serde.internal.native.writer
-
 local core = require("nupp.serde.internal.value")
 local aggregates = require("nupp.serde.internal.aggregate")
 local documents = require("nupp.serde.internal.document")

@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.alloc
-
 --[[
 Allocation, one opcode for each storage class that allocates
 (specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes),

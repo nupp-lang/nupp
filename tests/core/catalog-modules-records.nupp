@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesrecords
-
 -- A record another module exports is constructed through its table, and
 -- its instances' methods are the record's.
 const shapes = require("nupp.core.catalogmodulesboxes")

@@ -1,5 +1,3 @@
-module nupp.core.catalogpevarargs
-
 -- Variadic functions and multiple results, built by the partial evaluator
 -- (pevarargstest): `...` read as one value, spread into calls, returns,
 -- tables and bindings and counted by `select('#', ...)`, trailing nils

@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.call
-
 --[[
 Calls. Every call but `CALLT` keeps today's calling convention while typed
 functions run in today's frames

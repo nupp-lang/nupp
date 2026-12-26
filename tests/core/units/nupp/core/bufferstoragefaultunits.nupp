@@ -1,5 +1,3 @@
-module nupp.core.bufferstoragefaultunits
-
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const storage = require("nupp.runtime.core.storage")

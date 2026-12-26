@@ -1,5 +1,3 @@
-module nupp.core.catalogownedcallables
-
 local own = require("own")
 local closed: {integer} = {}
 local record Resource is own.Closeable

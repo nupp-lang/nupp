@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.gccalls
 
 --- The collector's calls under the native core's finalizers and `warn`. A
 --- call of one is the core's own library call, and requiring this module

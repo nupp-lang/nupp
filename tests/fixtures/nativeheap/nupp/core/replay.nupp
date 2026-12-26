@@ -1,5 +1,3 @@
-module nupp.core.replay
-
 -- A recorded heap trace, replayed into
 -- the Nupp allocator and collector from standard input. Every allocation is
 -- made again at its kind and size; at each of the Rust collector's

@@ -142,7 +142,6 @@ reports `"stopped"`, anything else `"continue"`. A failure is raised from the
 a [cancellation](docs/learn/runtime/concurrency/suspension.md) inside it, so its
 cleanup runs before the application shuts down.
 ]]
-module os.host
 
 local events = require("events")
 local contracts = require("nupp.runtime.contracts")

@@ -12,7 +12,6 @@ same-named siblings. What it prepares is the changed chunks with their
 manifests, which the host installs and routes the running functions to, so
 every closure, method and direct call takes the new body on its next call.
 ]]
-module nupp.tools.hotsession
 
 local incremental = require("nupp.compiler.project.incremental")
 local diagnostics = require("nupp.compiler.diagnostics")

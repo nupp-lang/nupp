@@ -1,5 +1,3 @@
-module nupp.core.catalogspanwrites
-
 const {type Buffer} = require("bytes")
 const bytes = require("bytes")
 

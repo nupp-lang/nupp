@@ -1,5 +1,3 @@
-module nupp.runtime.core.resourcejournal
-
 -- Entry-owned records live in a mapped ledger allocation, outside guest
 -- frames and the collector. Only the raw service boundary mutates them.
 const native = require("nupp.runtime.vm.intrinsics")

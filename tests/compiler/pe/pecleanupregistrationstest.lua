@@ -26,8 +26,6 @@ local NAME = "pecleanupregistrations"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module pecleanupregistrations
-
 local closed: integer = 0
 
 local record Token

@@ -833,7 +833,7 @@ function M.directStringIteratorReadsCurrentFunction()
 for char in string.gmatch("ab", ".") do n=n+#char end
 return n]], nil, true)
     local base = checked(
-        [[module nupp.runtime.libraryvalues
+        [[
 export const functions: {[string]: any} = {string={}}]],
         "nupp.runtime.libraryvalues",
         true

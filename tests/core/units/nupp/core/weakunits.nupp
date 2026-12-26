@@ -1,5 +1,3 @@
-module nupp.core.weakunits
-
 -- Weak tables and finalizers on the owned backend, as the collector keeps
 -- them (gcweak, gcfinal): ephemeron chains whatever order their entries
 -- sit in; tables marked for finalization made pending newest first and

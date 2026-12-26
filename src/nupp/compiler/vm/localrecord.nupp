@@ -1,5 +1,3 @@
-module nupp.compiler.vm.localrecord
-
 local facts = require("nupp.compiler.vm.recordfacts")
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local library = require("nupp.compiler.vm.corelibrary")

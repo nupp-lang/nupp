@@ -1,5 +1,3 @@
-module nupp.build.declarations.main
-
 -- Writes the typed core's generated modules: `nupp run` this file from the
 -- repository root, optionally naming the root.
 --

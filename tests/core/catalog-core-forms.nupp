@@ -1,5 +1,3 @@
-module nupp.core.catalogcoreforms
-
 local own = require("own")
 
 local released = 0

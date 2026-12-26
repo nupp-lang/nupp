@@ -59,7 +59,6 @@ what finds the matches, and later ones extend it, so compiling a pattern that
 is never searched with costs little, and compiling once and reusing it saves
 the rest.
 ]]
-module regex
 
 const parser = require("regex.internal.parser")
 const scanner = require("regex.internal.scanner")

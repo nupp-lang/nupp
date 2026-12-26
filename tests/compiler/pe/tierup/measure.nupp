@@ -1,5 +1,3 @@
-module nupp.core.petierupmeasure
-
 -- The loops petieruptest.lua times under NUPP_PE_MEASURE=1: each runs
 -- interpreted, then the program's own compiler (nupp.compiler.pe.tierup)
 -- answers the request its hot header queued, and it runs again with its

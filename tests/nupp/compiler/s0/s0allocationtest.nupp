@@ -1,6 +1,5 @@
 -- The owned backend's register allocator and the checker that proves its
 -- allocations (nupp.compiler.backend.allocate, allocationcheck).
-module nupp.compiler.s0.s0allocationtest
 
 local ir = require("nupp.compiler.backend.ir")
 local reader = require("nupp.compiler.backend.reader")

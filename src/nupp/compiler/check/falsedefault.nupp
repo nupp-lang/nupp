@@ -23,7 +23,6 @@ Candidates are registered as the walk infers each operator, while the statement'
 `@allow` is still in scope, and judged at the end of the file, once the walk over
 the whole tree has said which expressions are conditions.
 ]]
-module nupp.compiler.check.falsedefault
 
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")

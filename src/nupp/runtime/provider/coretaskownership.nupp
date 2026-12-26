@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coretaskownership
 
 -- Consuming closures use corecallable's active/drop state. Main's callable
 -- table hook remains the shared release boundary.

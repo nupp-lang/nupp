@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.browser.crc
 
 local ffi = require("ffi")
 ffi.cdef(

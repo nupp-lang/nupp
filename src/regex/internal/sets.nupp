@@ -11,7 +11,6 @@ them out, because no valid UTF-8 encodes them.
 
 Every function returns a new array and leaves its inputs alone.
 ]]
-module regex.internal.sets
 
 export type Ranges = {integer}
 

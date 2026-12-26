@@ -15,7 +15,6 @@ A code with no entry of its own still resolves, through its family: the rule and
 the reference are the family's, and what is missing is the pair of examples. The
 result states what is known instead of inventing a program to fit a code.
 ]]
-module nupp.tools.explain
 
 --- What is known about one diagnostic code.
 export record Entry
@@ -1502,13 +1501,13 @@ return use
         .. "its package exports, so `nupp.snapshot.policy<T, D>(...)` is the initializer "
         .. "of an exported module constant, calls `policy` by that name and writes both its "
         .. "type and its descriptor.",
-        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "local function make()\n    return snapshot.policy<Channel, string>({\n"
         .. "        capture = function(value: Channel): string\n            return value.name\n        end,\n"
         .. "        prepare = function(state: string, _: snapshot.RestoreContext): Channel\n"
         .. "            return Channel(name = state)\n        end,\n    })\nend\n\nexport const made = make\n",
-        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1522,11 +1521,11 @@ return use
         rule = "A policy is found by the identity of the type it covers, so it covers a "
         .. "record, struct, interface or cdef type rather than a primitive, a union or a "
         .. "structural table type.",
-        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export const policy = snapshot.policy<integer, string>({\n"
         .. "    capture = function(value: integer): string\n        return tostring(value)\n    end,\n"
         .. "    prepare = function(state: string, _: snapshot.RestoreContext): integer\n        return 0\n    end,\n})\n",
-        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1540,11 +1539,11 @@ return use
         rule = "Only the package that declares a type, or binds a cdef handle, says how it "
         .. "is restored. Another package cannot supply or replace the policy, so two "
         .. "libraries never disagree about one type.",
-        wrong = "module demo.random\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export const policy = snapshot.policy<math.Random, integer>({\n"
         .. "    capture = function(value: math.Random): integer\n        return value:integer(1, 10)\n    end,\n"
         .. "    prepare = function(state: integer, _: snapshot.RestoreContext): math.Random\n        return math.Random(state)\n    end,\n})\n",
-        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1557,7 +1556,7 @@ return use
         summary = "A type has a second restore policy",
         rule = "A type has one restore policy, so a capture and a restore always agree "
         .. "about it. Remove one of the two declarations.",
-        wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1566,7 +1565,7 @@ return use
         .. "export const again = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
         .. "    prepare = function(state: string, _: snapshot.RestoreContext): Channel\n        return Channel(name = state)\n    end,\n})\n",
-        right = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "export const policy = snapshot.policy<Channel, string>({\n"
         .. "    capture = function(value: Channel): string\n        return value.name\n    end,\n"
@@ -1580,7 +1579,7 @@ return use
         rule = "A resource is prepared after every resource its descriptor holds. Two "
         .. "descriptors that hold each other's types have no such order; keep the "
         .. "reference on one side only.",
-        wrong = "module demo.pair\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        wrong = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Left\n    id: integer\nend\n\nexport record Right\n    id: integer\nend\n\n"
         .. "export const left = snapshot.policy<Left, Right>({\n"
         .. "    capture = function(value: Left): Right\n        return Right(id = value.id)\n    end,\n"
@@ -1589,7 +1588,7 @@ return use
         .. "export const right = snapshot.policy<Right, Left>({\n"
         .. "    capture = function(value: Right): Left\n        return Left(id = value.id)\n    end,\n"
         .. "    prepare = function(state: Left, _: snapshot.RestoreContext): Right\n        return Right(id = state.id)\n    end,\n})\n",
-        right = "module demo.pair\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
+        right = "local snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Left\n    id: integer\nend\n\nexport record Right\n    id: integer\nend\n\n"
         .. "export const left = snapshot.policy<Left, Right>({\n"
         .. "    capture = function(value: Left): Right\n        return Right(id = value.id)\n    end,\n"
@@ -1610,8 +1609,8 @@ return use
         .. "that would own its restore policy. Give that type a policy, or keep the value "
         .. "out of the capture. A value reached only through `any` is checked when it is "
         .. "saved, and the save names the same path.",
-        wrong = "module demo.net\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
-        right = "module demo.net\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nlocal record SocketState\n    open: boolean\nend\n\nexport const socket = snapshot.policy<Socket, SocketState>({\n    capture = function(_: Socket): SocketState\n        return SocketState(open = false)\n    end,\n    prepare = function(_: SocketState, _: snapshot.RestoreContext): Socket\n        error(\"a socket is not restored\")\n    end,\n})\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
+        wrong = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
+        right = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Socket\n    handle: voidptr\nend\n\nexport record Player\n    conn: Socket\nend\n\nlocal record SocketState\n    open: boolean\nend\n\nexport const socket = snapshot.policy<Socket, SocketState>({\n    capture = function(_: Socket): SocketState\n        return SocketState(open = false)\n    end,\n    prepare = function(_: SocketState, _: snapshot.RestoreContext): Socket\n        error(\"a socket is not restored\")\n    end,\n})\n\nexport function save(player: Player): string\n    return snapshot.save(player)\nend\n",
         related = {"NUPP2830", "NUPP2832"},
         docs = "docs/learn/runtime/data/snapshot-policies.md#capturability",
     },
@@ -1623,8 +1622,8 @@ return use
         .. "mode, read and allocate. A file write, a request, a spawned process, an open in "
         .. "any other mode, a call whose external effects nothing proves and a `prepare` the "
         .. "checker cannot see are refused; do them once the restore is published.",
-        wrong = "module demo.log\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"w\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
-        right = "module demo.log\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"r\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
+        wrong = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"w\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
+        right = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Log\n    path: string\nend\n\nexport const log = snapshot.policy<Log, string>({\n    capture = function(value: Log): string\n        return value.path\n    end,\n    prepare = function(path: string, _: snapshot.RestoreContext): Log\n        local file = assert(io.open(path, \"r\"))\n        file:close()\n        return Log(path = path)\n    end,\n})\n",
         related = {"NUPP2830"},
         docs = "docs/learn/runtime/data/snapshot-policies.md#preparation",
     },
@@ -1712,9 +1711,9 @@ return use
         .. "alias when callers should have a public name, or suppress the lint at the "
         .. "export when that opacity is intentional. Transparent aliases and private "
         .. "record fields do not expose a nominal identity.",
-        wrong = "module geom.shapes\n\nlocal record Coordinate\n    x: number\nend\n\n"
+        wrong = "local record Coordinate\n    x: number\nend\n\n"
         .. "export record Point\n    coordinate: Coordinate\nend\n",
-        right = "module geom.shapes\n\nexport record Coordinate\n    x: number\nend\n\n"
+        right = "export record Coordinate\n    x: number\nend\n\n"
         .. "export record Point\n    coordinate: Coordinate\nend\n",
         related = {"NUPP2004"},
         docs = "docs/reference/lints.md#private-export-type",
@@ -2608,8 +2607,8 @@ ENTRIES[
     code = "NUPP2522",
     summary = "A save policy overrides what fields of a record save",
     rule = "What a field saves follows from its type: plain data saves as it is, and a resource saves through its type's restore policy. The `snapshot-field-override` lint reports a `transient` list in a per-shape save policy, which overrides that for named fields of one shape. Give the resource type a restore policy instead, or suppress the lint where the override is deliberate. Default level is `warning`.",
-    wrong = "module demo.cache\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache, {policies = {{shape = \"Cache\", transient = {\"scratch\"}}}})\nend\n",
-    right = "module demo.cache\n\nlocal snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache)\nend\n",
+    wrong = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache, {policies = {{shape = \"Cache\", transient = {\"scratch\"}}}})\nend\n",
+    right = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache)\nend\n",
     related = {"NUPP2835"},
     docs = "docs/reference/lints.md#snapshot-field-override",
 }

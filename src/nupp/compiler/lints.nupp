@@ -10,7 +10,6 @@ can apply.
 A lint's level lives here and nowhere else, so changing a default is one edit and
 `nupp lints` cannot drift from what the checker does. See `docs/reference/lints.md`.
 ]]
-module nupp.compiler.lints
 
 --- A lint: what to call it, what it is about, and how loud it is by default.
 export record Lint

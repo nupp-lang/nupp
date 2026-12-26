@@ -1,5 +1,3 @@
-module reader
-
 local provider = require("provider")
 
 export function value(): integer

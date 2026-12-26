@@ -21,7 +21,6 @@ reads after it. Reading the record keeps a read from allocating, and a run that
 asks for no node index never builds the arrays: `at` and `arrays` build them,
 once a parse, the first time one is asked for.
 ]]
-module nupp.compiler.syntax.syntaxview
 
 local cstflat = require("nupp.compiler.syntax.cstflat")
 local lexer = require("nupp.compiler.syntax.lexer")

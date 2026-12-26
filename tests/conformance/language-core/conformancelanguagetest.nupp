@@ -357,8 +357,8 @@ end)
 
 conformance.case("language-core#inference-stops-at-exports", "an export states its type", function(): nil
     conformance.refuses(
-        "module m\nexport function twice(x: string): string\n    return x .. x\nend\n",
-        "module m\nexport function twice(x)\n    return x .. x\nend\n"
+        "export function twice(x: string): string\n    return x .. x\nend\n",
+        "export function twice(x)\n    return x .. x\nend\n"
     )
 end)
 

@@ -1,5 +1,3 @@
-module nupp.core.catalogiostandard
-
 -- The standard files on the core beside print: io.write, io.stdout and
 -- io.stderr keep their order with print's, io.write answers the file it
 -- wrote, and print and a call take all of a protected call's results.

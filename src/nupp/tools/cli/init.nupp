@@ -12,7 +12,6 @@ malformed argument list, and never has to remember to check for `--help`.
 Command files require heavier compiler code inside `run`, so building the tree
 loads only their small declarations.
 ]]
-module nupp.tools.cli
 
 const terminal = require("io.cli")
 

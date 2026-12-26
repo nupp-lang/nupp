@@ -1,5 +1,3 @@
-module nupp.core.cataloglibrarybasics
-
 local bits = math.i32
 
 local score = 0

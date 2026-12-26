@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.functions
-
 -- One Nupp function as one C function: its doc comment, its signature (a
 -- function that may fail takes the service scope last; a handler takes the
 -- dispatch convention and reads the scope from its context), its owners

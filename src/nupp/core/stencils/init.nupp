@@ -10,7 +10,6 @@ build nor a run of the compiler needs clang. Each names the digest of the C
 its code is of, so a test tells a stale one from a current one on a host
 without clang.
 ]]
-module nupp.core.stencils
 
 const convention = require("nupp.core.stencils.convention")
 const elf = require("nupp.core.stencils.elf")

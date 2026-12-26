@@ -1,5 +1,3 @@
-module reduction
-
 local gpu = io.gpu
 local span = require("bytes.span")
 

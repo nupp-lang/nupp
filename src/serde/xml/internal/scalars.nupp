@@ -2,7 +2,6 @@
 Scalar text for `serde.xml`: XML Schema lexical forms for integers,
 floats, Booleans and date-times, read with one pattern call each.
 ]]
-module serde.xml.internal.scalars
 
 local find = string.find
 local format = string.format

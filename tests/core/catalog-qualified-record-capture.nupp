@@ -1,5 +1,3 @@
-module nupp.core.catalogqualifiedrecordcapture
-
 local namespace = {}
 record namespace.Counter
     value: integer

@@ -1,5 +1,3 @@
-module nupp.core.cataloggcoptions
-
 -- collectgarbage's options as Lua 5.5 answers them, starting, as lua.c
 -- starts, in generational mode: a step there answers false, and in
 -- incremental mode one at last answers that it ended a cycle; a parameter

@@ -1,5 +1,3 @@
-module nupp.compiler.backend.allocationcheck
-
 local ir = require("nupp.compiler.backend.ir")
 local allocate = require("nupp.compiler.backend.allocate")
 

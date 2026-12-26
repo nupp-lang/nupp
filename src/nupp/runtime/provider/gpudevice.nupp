@@ -13,7 +13,6 @@ Every exported operation answers its result, or nil and a message beginning
 `gpu: `; a context is only ever used from the Lua state that opened it, so no
 handle can cross threads.
 ]]
-module nupp.runtime.provider.gpudevice
 
 -- A wgpu-native call may run a callback before it returns. The callback is C
 -- that records the call (nupp.runtime.provider.wgpu), so no Nupp runs inside it.

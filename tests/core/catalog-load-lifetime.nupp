@@ -1,5 +1,3 @@
-module nupp.core.catalogloadlifetime
-
 -- Whom a binary chunk's functions answer to, from the chunk the runner
 -- compiled beside this program (catalog-load-lifetime-chunk). A chunk
 -- whose rows validate but whose code admission refuses installs nothing:

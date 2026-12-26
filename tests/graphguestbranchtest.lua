@@ -921,7 +921,7 @@ end
 
 local function numericProgram(source, path, version)
     version = version or 8
-    local complete = compile(path and source or "module guestnumericfixture\n" .. source, path, route.profile())
+    local complete = compile(path and source or "" .. source, path, route.profile())
     for _, g in ipairs(complete.graphs) do
         graph.verify(g)
         graph.prune(g)
@@ -1133,7 +1133,7 @@ local function capabilityChunk(source, replaceable)
     return catalog, complete
 end
 
-local CAPABILITY_OPENING = [[module scalarcapability
+local CAPABILITY_OPENING = [[
 local array = table.Array
 local simd = require("simd")
 ]]
@@ -1304,7 +1304,7 @@ end
 
 function M.scalarVectorCapabilityDoesNotPruneShadowedCallsOrRequiredVectors()
     local catalog, complete = capabilityChunk(
-        [[module scalarcapability
+        [[
 local calls: integer = 0
 local simd = {vectors = function(): {answer: integer}
     calls = calls + 1

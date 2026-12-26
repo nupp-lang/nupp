@@ -1,5 +1,3 @@
-module nupp.serde.internal.accessors
-
 const assert2 = require("assert")
 
 const reflect = require("types.reflect")

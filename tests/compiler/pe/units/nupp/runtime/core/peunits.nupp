@@ -1,5 +1,3 @@
-module nupp.runtime.core.peunits
-
 -- Units peunitstest.lua builds beside the runtime's and runs on the owned
 -- backend's reference interpreter: a native pointer compared with nil, which
 -- is a test of the word and never a constant; scoped units whose returns are

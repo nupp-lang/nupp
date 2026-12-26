@@ -6,7 +6,6 @@ UTF-8 before the reader sees it.
 Each conversion is a `gsub` over the input with a table, so a document costs
 a pass in the runtime's pattern code rather than a loop per byte.
 ]]
-module serde.xml.internal.encoding
 
 local text = require("serde.xml.internal.text")
 local metatable = require("nupp.internal.metatable")

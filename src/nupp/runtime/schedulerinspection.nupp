@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.schedulerinspection
 
 -- Read owner-side task snapshots without retaining the scheduler's records.
 local {type Waiting} = require("nupp.suspension.host")

@@ -1,5 +1,3 @@
-module nupp.runtime.vm.objecthash
-
 -- Canonical slot hashing for table keys and shape names. The leaf consumes
 -- value bits only; it neither reads managed state nor calls the VM.
 const native = require("nupp.runtime.vm.intrinsics")

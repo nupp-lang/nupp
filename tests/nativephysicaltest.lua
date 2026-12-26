@@ -140,7 +140,6 @@ function M.rawAbiDependentLocalsRetainExactFieldOwner()
     local file = assert(io.open(path, "wb"))
     file:write(
         [[
-module nupp.test.fieldowner
 const native = require("nupp.runtime.vm.intrinsics")
 local struct Box
     value: uint64
@@ -395,7 +394,6 @@ end
 local function headerFixture()
     return checked(
         [[
-module nupp.test.nativephysicalfixture
 local heap = require("nupp.runtime.vm.heap")
 local native = require("nupp.runtime.vm.intrinsics")
 local function read(address: uint64): uint64

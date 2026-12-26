@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coreartifact
-
 -- The core's executable artifact and binary chunk writer. It needs nothing
 -- but the issued executable, so a compiler running on the core writes the
 -- chunks `load` installs (nupp.runtime.luaload). The core's catalog layouts

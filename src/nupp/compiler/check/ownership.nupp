@@ -8,7 +8,6 @@ what has already happened to it, not what type an expression has.
 
 See `docs/learn/runtime/ownership/borrowing.md`.
 ]]
-module nupp.compiler.check.ownership
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")

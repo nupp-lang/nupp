@@ -1,5 +1,3 @@
-module nupp.core.catalogcompilerderive
-
 -- `nupp build` on the core of a command record derived by `io.cli`: the
 -- derive provider runs in the comptime worker and its recipe is materialized
 -- into the program, which then runs. Each check is a bit.

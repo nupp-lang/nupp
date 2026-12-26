@@ -7,7 +7,6 @@ name is appended to `test.argv` from the manifest and belongs to the program tha
 ends up running. Colour is the exception: it governs both the build this command
 performs and the configured runner, so it is read here and still passed along.
 ]]
-module nupp.tools.cli.test
 
 const terminal2 = require("io.cli")
 

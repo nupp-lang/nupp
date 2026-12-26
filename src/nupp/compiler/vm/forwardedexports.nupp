@@ -8,7 +8,6 @@ module some module it loads loads back (itself included) publishes them. Each
 is made by one checked call of the core's factory, issued here against the
 factory's declaration and never written into the checked tree.
 ]]
-module nupp.compiler.vm.forwardedexports
 
 local componentsOf = require("nupp.compiler.components")
 local cst = require("nupp.compiler.syntax.cst")

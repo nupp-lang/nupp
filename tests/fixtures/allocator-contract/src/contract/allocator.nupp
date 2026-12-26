@@ -1,5 +1,3 @@
-module contract.allocator
-
 local span = require("bytes.span")
 
 export interface Block is own.Closeable

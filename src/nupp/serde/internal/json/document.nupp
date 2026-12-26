@@ -1,5 +1,3 @@
-module nupp.serde.internal.json.document
-
 local core = require("nupp.serde.internal.value")
 local publication = require("nupp.serde.internal.publication")
 local syntax = require("nupp.serde.internal.json.syntax")

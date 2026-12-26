@@ -10,7 +10,6 @@ productions, `init.nupp` names the families in order, and
 from them: a kind code per production, a field code per child, and an accessor
 per child, so a pass reads `syntaxtree.IfStmt.cond(tree, node)` by name.
 ]]
-module nupp.compiler.syntax.productions.declare
 
 --- What a named child holds.
 export type ChildKind = "node" | "token"

@@ -1,5 +1,4 @@
 -- Registers shared by the x86-64 interpreter entry and compiled code.
-module nupp.compiler.backend.x64.target
 
 local allocate = require("nupp.compiler.backend.allocate")
 

@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestreplay
-
 -- Replay: a library call over a table with a metatable runs from the start
 -- again once a metamethod it waited on answers, its log of earlier answers
 -- read back in order; and the table reads, writes and lengths that go

@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestbasics
-
 -- The basic library's calls the handlers answer beside guestlib's: assert,
 -- rawequal and next; the cleanups registered by key; and a protected call's
 -- count of results.

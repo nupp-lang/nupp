@@ -413,8 +413,6 @@ unnameable part of the API in case the missing export was accidental.
 
 ::: code-group
 ```nupp [src/private-export-type.nupp]
-module geom.shapes
-
 local record Coordinate
     x: number
     y: number

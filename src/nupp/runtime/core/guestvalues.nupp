@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestvalues
-
 -- The values the core library's calls take and answer: their arguments
 -- checked as Lua checks them, numbers and strings made, and the state
 -- tables a call kept between steps read and written.

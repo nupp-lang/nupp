@@ -1,5 +1,3 @@
-module nupp.compiler.floatparts
-
 -- A float's significand and exponent, which Lua 5.5's library no longer
 -- answers (`math.frexp`), and which the native core does not carry.
 

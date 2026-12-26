@@ -1,5 +1,3 @@
-module nupp.digest.internal.catalog
-
 export function populate<P, D>(
     implementations: {[string]: P},
     available: {[string]: D},

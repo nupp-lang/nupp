@@ -1,5 +1,4 @@
 -- The owned backend's sequencing of independent frame copies on block edges.
-module nupp.compiler.s0.s0framepairtest
 
 local reader = require("nupp.compiler.backend.reader")
 local allocate = require("nupp.compiler.backend.allocate")

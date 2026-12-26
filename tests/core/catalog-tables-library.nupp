@@ -1,5 +1,3 @@
-module nupp.core.catalogtableslibrary
-
 -- table.insert appends or shifts up, and table.remove takes the last or
 -- shifts down, answering what it removed (nil from an empty table).
 local t: {integer} = {1, 2, 3}

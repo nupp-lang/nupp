@@ -7,7 +7,6 @@ shell, JSON, C and a few more -- are colored by the small tables in
 [](nupp.tools.doc.lexers), and a fence in anything else renders as plain escaped
 text.
 ]]
-module nupp.tools.doc.internal.highlight
 
 local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")

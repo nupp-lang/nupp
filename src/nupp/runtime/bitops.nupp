@@ -15,7 +15,6 @@ prioritize portability over native instruction throughput.
 The compiler and standard library share this private implementation.
 The contract vectors live in tests/integration/providers/contracts/bitops.nupp.
 ]]
-module nupp.runtime.bitops
 
 local MODULUS = 4294967296
 local SIGN = 2147483648

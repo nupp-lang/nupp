@@ -1,5 +1,3 @@
-module nupp.core.cataloglive
-
 local function identity(value: boolean): boolean
     return value
 end

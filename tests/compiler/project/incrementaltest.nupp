@@ -12,7 +12,7 @@ function M.scannedSyntaxIsReusableOnlyForTheSameSource(): nil
     local digest = loader("nupp.compiler.project.fingerprint").contentDigest(true)
     local inc = incremental.new(".", {memoryOnly = true, cache = false})
     local path = "scanned.nupp"
-    local source = "module scanned\nexport const answer = 42\n"
+    local source = "export const answer = 42\n"
     local edited = source:gsub("42", "43")
     local parsed = parser.parse(source, path)
     local header = headers.of(path, "scanned", parsed)
@@ -49,7 +49,6 @@ function M.cachedStandardMembersRetainEachModulesEffectsAndDependencies(): nil
         directory .. "/src/terminal.nupp",
         [[
 @!internal
-module nupp.runtime.standardio
 export function columns(): integer return 73 end
 export const value: table = rawget(_G, "io") as table
 ]]
@@ -58,7 +57,6 @@ export const value: table = rawget(_G, "io") as table
         directory .. "/src/system.nupp",
         [[
 @!internal
-module nupp.runtime.standardos
 export type Info = {platform: string}
 export function monotonic(): number return 42 end
 export const value: table = rawget(_G, "os") as table
@@ -245,7 +243,7 @@ end
 -- nothing is checked again.
 function M.theSameTextAgainChecksNothing(): nil
     local inc = incremental.new(".", {memoryOnly = true, cache = false})
-    local source = "module same\n\nexport function one(): integer\n    return 1\nend\n"
+    local source = "export function one(): integer\n    return 1\nend\n"
     inc.openDocument("same.nupp", source)
     local first = inc.checkFile("same.nupp")
     local checks = inc.q.stats.checkModule
@@ -258,11 +256,9 @@ end
 
 local function pointProject(): (any, any, any)
     local inc = incremental.new(".", {memoryOnly = true, cache = false})
-    local shapes = "module shapes\n\nexport record Point\n    x: integer\n    y: integer\nend\n"
+    local shapes = "export record Point\n    x: integer\n    y: integer\nend\n"
     local lib = table.concat(
         {
-            "module lib",
-            "",
             "local shapes = require(\"shapes\")",
             "",
             "export function point(): shapes.Point",
@@ -379,8 +375,6 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules(): nil
 
     local model = table.concat(
         {
-            "module model",
-            "",
             "export record Node",
             "   name: string",
             "   children: {Node}",
@@ -394,7 +388,6 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules(): nil
         bridgePath,
         table.concat(
             {
-                "module bridge",
                 "local model = require(\"model\")",
                 "export function binding(): serde.Binding<model.Node>",
                 "   return serde.binding(model.Node)",
@@ -461,7 +454,7 @@ function M.changingADeriveProviderReplansItsClaim(): nil
     end
 
     local model = table.concat(
-        {"module model", "@derive(types.debug)", "export record Config", "   value: string", "end",},
+        {"@derive(types.debug)", "export record Config", "   value: string", "end",},
         "\n"
     )
     write(modelPath, model)
@@ -897,8 +890,6 @@ function M.aReaderFollowsAnAliasToAnotherModulesRecord(): nil
     local function alias(target: any): any
         return table.concat(
             {
-                "module lib",
-                "",
                 "local first = require(\"first\")",
                 "local second = require(\"second\")",
                 "",
@@ -1196,14 +1187,14 @@ function M.stagingAGeneratedModuleRechecksNothingElse(): nil
     write(
         depPath,
         table.concat(
-            {"module dep", "", "export function scale(n: number): number", "    return n * 2", "end", "",},
+            {"export function scale(n: number): number", "    return n * 2", "end", "",},
             "\n"
         )
     )
     write(
         mainPath,
         table.concat(
-            {"module main", "", "local dep = require(\"dep\")", "", "export const doubled = dep.scale(21)", "",},
+            {"local dep = require(\"dep\")", "", "export const doubled = dep.scale(21)", "",},
             "\n"
         )
     )
@@ -1231,7 +1222,7 @@ function M.stagingAGeneratedModuleRechecksNothingElse(): nil
     -- The narrowed answers still say what they always said. A second file
     -- declaring `dep` is a registration conflict, and both files have to report it.
     local rivalPath = dir .. "/rival.nupp"
-    inc.openDocument(rivalPath, "module dep\n\nexport const other = 1\n")
+    inc.openDocument(rivalPath, "export const other = 1\n")
     local rival = inc.checkFile(rivalPath)
     testAssert.eq(
         rival.diags[1] and rival.diags[1].code,
@@ -1315,17 +1306,17 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain(): nil
 
     write(
         "calls.nupp",
-        "module calls\nconst native = require(\"native\")\nexport const MAX: integer = 16\n"
+        "const native = require(\"native\")\nexport const MAX: integer = 16\n"
         .. "export function omits(given: integer): boolean\n    return given > MAX and native.ready()\nend\n"
     )
     write(
         "native.nupp",
-        "module native\nconst graph = require(\"graph\")\nexport function ready(): boolean\n"
+        "const graph = require(\"graph\")\nexport function ready(): boolean\n"
         .. "    return graph.limit() > 0\nend\n"
     )
     write(
         "graph.nupp",
-        "module graph\nconst calls = require(\"calls\")\nexport const MAX = calls.MAX\n"
+        "const calls = require(\"calls\")\nexport const MAX = calls.MAX\n"
         .. "export function limit(): integer\n    return MAX\nend\n"
     )
     write("user.nupp", "const graph = require(\"graph\")\nconst wrong: string = graph.MAX\nreturn wrong\n")
@@ -1466,9 +1457,8 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
         file:close()
     end
 
-    write("pkg/dep.nupp", {"module pkg.dep", "export interface Named", "    name: function(self): string", "end"})
+    write("pkg/dep.nupp", {"export interface Named", "    name: function(self): string", "end"})
     write("pkg/b.nupp", {
-        "module pkg.b",
         "local alias = require(\"pkg.dep\")",
         "export record Options",
         "    n: integer = 0",
@@ -1481,7 +1471,6 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
         "end",
     })
     write("pkg/alias.nupp", {
-        "module pkg.alias",
         "local b = require(\"pkg.b\")",
         "export const options: b.Options? = nil"
     })
@@ -1510,10 +1499,9 @@ function M.anAliasASignatureNamesReadsWhatItsLocalsRequire(): nil
         file:close()
     end
 
-    write("pkg/dep.nupp", {"module pkg.dep", "export type Item = integer"})
-    write("alias.nupp", {"module alias", "export type Item = string"})
+    write("pkg/dep.nupp", {"export type Item = integer"})
+    write("alias.nupp", {"export type Item = string"})
     write("pkg/b.nupp", {
-        "module pkg.b",
         "local alias = require(\"pkg.dep\")",
         "export type Box = {value: alias.Item}",
         "export function new(): Box",
@@ -1644,7 +1632,6 @@ function M.aReaderOutsideACycleSeesItsFactsInAnyOrder(): nil
         [
             "service.nupp"
         ] = [[
-module service
 local physical = require("physical")
 export function keep(into: {any}, value: {any}): {any}
     into[1] = value
@@ -1657,7 +1644,6 @@ end
         [
             "physical.nupp"
         ] = [[
-module physical
 export function count(value: {any}): integer
     local service = require("service")
     return #service.keep({}, value)
@@ -1666,7 +1652,6 @@ end
         [
             "consumer.nupp"
         ] = [[
-module consumer
 local service = require("service")
 export function store(into: {any}, value: {any}): {any}
     return service.keep(into, value)

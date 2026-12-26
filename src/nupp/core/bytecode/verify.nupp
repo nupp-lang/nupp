@@ -1,5 +1,3 @@
-module nupp.core.bytecode.verify
-
 --[[
 The loader's check of a typed function, by one linear pass over its words
 (specs/design/planning/rewrite-core/typed-bytecode.md#verification-and-trust).

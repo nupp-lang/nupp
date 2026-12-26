@@ -15,7 +15,6 @@ Which names a block declares is read from the tree as it was parsed, before the
 walk puts any declaration of its own in it. The answer is kept on the tree,
 which an editor checks again after that walk.
 ]]
-module nupp.compiler.check.redeclare
 
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")

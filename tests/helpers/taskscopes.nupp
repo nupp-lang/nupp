@@ -3,7 +3,6 @@ Task scopes driven from a suite: `scoped` does what leaving a block's
 `local scope = coroutine.scope(...)` does, and `raises` answers a body's
 failure.
 ]]
-module tests.helpers.taskscopes
 
 local loader: any = require
 loader("nupp.runtime.standardcoroutine")

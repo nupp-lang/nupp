@@ -1,5 +1,3 @@
-module nupp.runtime.vm.backing
-
 -- Shared word backing for canonical arrays and hash tables. The owner and its
 -- arena outlive every allocation. Growth never collects or calls guest code.
 const native = require("nupp.runtime.vm.intrinsics")

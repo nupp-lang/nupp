@@ -1,5 +1,3 @@
-module wl.strings
-
 -- `bench/vm/workloads.bench.nupp`'s strings at `BENCH_SCALE` 1.
 export function main(): number
     local parts: {string} = {}

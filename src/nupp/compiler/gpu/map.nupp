@@ -1,5 +1,4 @@
 -- A compute invocation executes the element body of a checked map loop.
-module nupp.compiler.gpu.map
 
 local cst = require("nupp.compiler.syntax.cst")
 local profile = require("nupp.compiler.gpu.profile")

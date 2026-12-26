@@ -1,5 +1,3 @@
-module nupp.core.catalogsetoperators
-
 local function plain(left: {[string]: true}, right: {[string]: true}, operation: string): {[string]: true}
     local result: {[string]: true} = {}
     for key in pairs(left) do

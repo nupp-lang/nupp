@@ -5,7 +5,6 @@ Every renderer here writes into one of three grammars, markdown tables, HTML and
 a JavaScript string literal, and each of them has a character it cannot take
 literally.
 ]]
-module nupp.tools.doc.strings
 
 export function trim(text: string): string
     return (text:gsub("^%s+", ""):gsub("%s+$", ""))

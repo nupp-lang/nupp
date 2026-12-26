@@ -1,5 +1,3 @@
-module nupp.core.catalogclosuretransport
-
 -- Closures carried across collection, failure and suspension: shared and
 -- nested captures, captures moved into the invocation frame of a single-shot
 -- closure, and closures and their captures rooted only by a suspended

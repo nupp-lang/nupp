@@ -5,7 +5,6 @@ An empty Lua table defaults to an object, while the protocol cares which
 containers are lists. Everything the server sends back as a list is marked
 here.
 ]]
-module nupp.tools.lsp.wire
 
 --- The codec the server encodes and decodes with, configured so an empty object
 --- stays an object and a NaN never crosses the wire.

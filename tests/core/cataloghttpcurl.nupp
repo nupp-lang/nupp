@@ -1,5 +1,3 @@
-module nupp.core.cataloghttpcurl
-
 -- Runs against tests/fixtures/http_server.mjs with its port in NUPP_HTTP_PORT.
 -- The core HTTP bundle must carry the native adapter and URI provider.
 local http = require("io.http")

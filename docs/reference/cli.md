@@ -1859,7 +1859,6 @@ src/mini.nupp
 -- committed and hand-editable: fix or extend freely, re-import
 -- only when the header changes.
 
-module mini
 
 cdef struct mini_point
     x: float

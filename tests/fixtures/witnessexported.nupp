@@ -1,5 +1,3 @@
-module tests.fixtures.witnessexported
-
 --- An exported record's module value is its witness.
 export record Spawned
     entity: integer

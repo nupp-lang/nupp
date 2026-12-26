@@ -1,5 +1,3 @@
-module nupp.core.catalogthreadsstacks
-
 -- Coroutine stacks start small and grow as calls nest: many coroutines
 -- made between collections, finished or left suspended, recursion deep
 -- inside one, a yield from deep inside, and a stack overflow in one.

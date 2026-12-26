@@ -12,7 +12,6 @@ yet put every one there, and today's interpreter puts none there, so a program t
 relied on `@nogc` now would be told something untrue. Until both do, only the
 compiler's own tests can write it (`allow`).
 ]]
-module nupp.compiler.check.nogc
 
 local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")

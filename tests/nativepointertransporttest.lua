@@ -9,7 +9,6 @@ local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"
 local TARGET = "aarch64-apple-darwin"
 local M = {}
 local SOURCE = [[
-module model
 local struct Chunk
     previous: Chunk*?
     bytes: uint64

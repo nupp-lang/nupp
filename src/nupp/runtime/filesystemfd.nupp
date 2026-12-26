@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.filesystemfd
 
 const calls = require("nupp.runtime.filecalls")
 const errors = require("nupp.runtime.filesystemerror")

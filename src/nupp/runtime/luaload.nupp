@@ -11,7 +11,6 @@ without, as the compiler's own `loadstring("return " .. token)` reads a
 literal's value. A compiled chunk's globals are fields of the environment
 `load` was given, as Lua's _ENV, else of the running program's `_G`.
 ]]
-module nupp.runtime.luaload
 
 const hostcalls = require("nupp.runtime.hostcalls")
 const admittedCode = require("nupp.runtime.coderecipe")

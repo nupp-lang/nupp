@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.luacoroutine
 
 local constructors = require("nupp.runtime.coroutineconstructors")
 local suspension = require("nupp.suspension")

@@ -1,5 +1,3 @@
-module nupp.core.petieruploaded
-
 -- The binary chunk tests/compiler/pe/tierup/hot.nupp loads, which
 -- petieruptest.lua compiles beside the program: a loop like `integers`'
 -- in a function a loaded chunk made, which tier-up leaves interpreted

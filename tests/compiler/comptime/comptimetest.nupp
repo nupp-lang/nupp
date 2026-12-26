@@ -1097,7 +1097,6 @@ end
 
 function M.exportedComptimeFunctionsStayErasedWithoutChangingGlobals(): nil
     local source = [[
-module phaseexports
 @comptime
 export function debug(value: integer): integer
     return value + 1

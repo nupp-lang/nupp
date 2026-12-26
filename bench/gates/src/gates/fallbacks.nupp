@@ -7,7 +7,6 @@ fixture's profile gives `samples` per function. A function is hot when it
 holds more than `HOT_SHARE` of the profile's samples, as the performance gates
 spec's Collector fallbacks section says.
 ]]
-module gates.fallbacks
 
 --- The share of a profile's samples above which a function is hot.
 export const HOT_SHARE: number = 0.01

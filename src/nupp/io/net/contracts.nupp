@@ -17,7 +17,6 @@ failures through the declared error result rather than disguising them as
 pending work. A TLS provider wrapping these streams must understand their handle
 representation; selection cannot make unrelated transport handles interoperable.
 ]]
-module nupp.io.net.contracts
 
 local span = require("bytes.span")
 

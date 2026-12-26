@@ -1,5 +1,3 @@
-module nupp.core.optimize.hoisting
-
 --[[
 Loop-invariant hoisting: an operation whose operands a loop does not change
 moves ahead of the loop.

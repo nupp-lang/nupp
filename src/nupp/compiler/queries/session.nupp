@@ -12,7 +12,6 @@ sixteen-worker one.
 The workers run here one after another. Running them on lanes changes when
 each one works, not what it writes.
 ]]
-module nupp.compiler.queries.session
 
 const engine = require("nupp.compiler.queries.engine")
 const {type Engine, type Request} = require("nupp.compiler.queries.engine")

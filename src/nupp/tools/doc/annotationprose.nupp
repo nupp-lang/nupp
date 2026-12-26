@@ -1,5 +1,3 @@
-module nupp.tools.doc.annotationprose
-
 -- Long contracts stay with documentation, apart from registry hover text.
 local prose = {
     [
@@ -146,8 +144,6 @@ what the extension provides.
 Use `@gpu` to define a GPU map kernel on a top-level local function.
 
 ```nupp
-module kernels
-
 local span = bytes.span
 
 @gpu
@@ -286,7 +282,6 @@ same package namespace.
 
 ```nupp
 @!internal
-module app.internals
 ```
 
 See [internal modules](docs/learn/language/modules.md#internal-modules) and
@@ -300,7 +295,6 @@ declaration or first statement.
 
 ```nupp
 @!nofmt
-module app.generated
 ```
 ]====],
 }

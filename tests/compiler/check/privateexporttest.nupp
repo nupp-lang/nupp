@@ -36,8 +36,6 @@ local M = {}
 function M.warnsWhenAnExportedRecordReachesAPrivateRecord(): nil
     local found = reports(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
    y: number
@@ -61,8 +59,6 @@ end
 function M.walksFunctionSignaturesAndContainers(): nil
     local found = reports(
         [[
-module geom.shapes
-
 local struct Coordinate
    x: float
 end
@@ -79,8 +75,6 @@ end
 function M.anExportedAliasGivesTheNominalAPublicName(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
 end
@@ -98,8 +92,6 @@ end
 function M.anExportedGenericAliasNamesThePrivateNominalFamily(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local record Coordinate<T>
    value: T
 end
@@ -117,8 +109,6 @@ end
 function M.warnsWhenAGenericDefaultNamesAPrivateNominal(): nil
     local found = reports(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
 end
@@ -135,8 +125,6 @@ end
 function M.transparentPrivateAliasesDoNotWarn(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local type Coordinate = number
 
 export record Point
@@ -151,8 +139,6 @@ end
 function M.privateRecordFieldsStayOutsideThePublicSurface(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
 end
@@ -169,8 +155,6 @@ end
 function M.canBeAllowedAtTheExport(): nil
     assertQuiet(
         [[
-module geom.shapes
-
 local record Coordinate
    x: number
 end
@@ -186,7 +170,6 @@ end
 
 function M.respectsTheProjectLintLevel(): nil
     local source = [[
-module geom.shapes
 local record Coordinate x: number end
 export record Point coordinate: Coordinate end
 ]]

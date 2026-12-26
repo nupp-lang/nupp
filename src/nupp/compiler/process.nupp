@@ -1,5 +1,3 @@
-module nupp.compiler.process
-
 const {type Options as ChildOptions} = require("io.internal.process.types")
 
 --[[

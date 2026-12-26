@@ -9,7 +9,6 @@ binary codec, or on the native core the plain codec written in Nupp, which
 speaks the VM's format, as the compiler's store chooses. Framing belongs to the
 worker channel.
 ]]
-module nupp.tools.build.parallelcheckprotocol
 
 local codec: any = rawget(_G, "__nupp_plain_codec")
 local hasCodec = codec ~= nil

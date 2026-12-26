@@ -3,7 +3,6 @@ The graph stage's shaping passes (nupp.compiler.pe.graphstage): the ones
 that lay a simplified graph out as the backend wants it, and `bits`, which
 settles what the reshaped graph then decides.
 ]]
-module nupp.compiler.pe.graphshape
 
 local graph = require("nupp.compiler.vm.graph")
 local graphcommon = require("nupp.compiler.pe.graphcommon")

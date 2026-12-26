@@ -1,5 +1,4 @@
 -- Checked interfaces published by projects for the members that depend on them.
-module nupp.tools.build.workspaceinterfaces
 
 const {type Header, type Inc} = require("nupp.compiler.project.incremental")
 const {type Value, openValue} = require("nupp.compiler.project.store")

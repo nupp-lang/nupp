@@ -1,5 +1,3 @@
-module nupp.core.guestshim
-
 local arm = require("nupp.compiler.backend.arm64.encode")
 local selector = require("nupp.compiler.backend.arm64.select")
 local linker = require("nupp.core.link")

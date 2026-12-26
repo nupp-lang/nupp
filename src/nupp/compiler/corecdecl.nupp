@@ -15,7 +15,6 @@ it. A walk over a cursor's children hands each child to the core's
 collector (nupp.runtime.hostcalls), a libffi closure with a fixed core
 handler, which keeps them in memory this module allocates.
 ]]
-module nupp.compiler.corecdecl
 
 const json = require("nupp.serde.internal.json.values")
 const paths = require("io.internal.path")

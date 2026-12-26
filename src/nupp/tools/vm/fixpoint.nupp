@@ -1,5 +1,3 @@
-module nupp.tools.vm.fixpoint
-
 local fs = require("nupp.compiler.fs")
 local hash = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")

@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestio
-
 -- The host's services a program reaches through the core's library calls:
 -- the file system calls under the program's file layer (filecalls) and its
 -- reactor (pollcalls, poolcalls) and process layer (processcalls), the

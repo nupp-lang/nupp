@@ -27,7 +27,6 @@ owner it makes) still does. Its fields as a block:
 - `body`, the copied block;
 - `inlineWidth`, how many values the place it stands in takes, where that is not one.
 ]]
-module nupp.compiler.vm.inlineexpansion
 
 local cst = require("nupp.compiler.syntax.cst")
 local tokenarena = require("nupp.compiler.syntax.tokenarena")

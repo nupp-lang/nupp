@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.compare
-
 -- Comparisons of two typed slots: as a branch, or as a Boolean value.
 
 const declare = require("nupp.runtime.typed.declare")

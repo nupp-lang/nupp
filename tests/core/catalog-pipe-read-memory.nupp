@@ -1,5 +1,3 @@
-module nupp.core.catalogpipereadmemory
-
 const provider = require("nupp.runtime.provider.coreprocesshost")
 
 -- Repeated small process reads exercise short reads, readiness retries and

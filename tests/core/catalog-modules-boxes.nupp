@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesboxes
-
 -- A module exporting a record: its constructor and methods reach across
 -- the module table.
 export record Box

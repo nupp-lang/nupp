@@ -1643,7 +1643,7 @@ end
 -- calling the one before it and adding its own number, so the program has
 -- six hundred functions and the sum of 1 to 600 (180300) for its result.
 local function functionsmany()
-    local lines = {"module nupp.core.catalogfunctionsmany", "", "local total = 0"}
+    local lines = {"local total = 0"}
     for block = 0, 5 do
         lines[#lines + 1] = "do"
         for k = 1, 100 do
@@ -1677,7 +1677,7 @@ local MANY_DEPTH = 18
 local function modulesmany()
     local staged = ROOT .. "/build/core-guest-programs/source/nupp/core"
     os.execute("mkdir -p " .. quote(OUT .. "/generated") .. " " .. quote(staged))
-    local main = {"module nupp.core.catalogmodulesmany", "", "-- Every generated module, required as main starts."}
+    local main = {"-- Every generated module, required as main starts."}
     local names = guestbuild.modules("modulesmany")
     for index, name in ipairs(names) do
         local lines = {
@@ -1778,7 +1778,7 @@ local function prepareSourceLoads()
     write(modules .. "/catalogloadhelper.nupp", assert(read(TESTS .. "/catalog-load-helper.nupp")))
     write(
         modules .. "/loadsourcecheck.nupp",
-        [[module nupp.core.loadsourcecheck
+        [[
 const fixture = require("nupp.core.catalogloadsource")
 assert(fixture.result == 0xFFFFFF, tostring(fixture.result))
 ]]

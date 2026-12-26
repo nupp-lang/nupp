@@ -1,5 +1,3 @@
-module nupp.core.catalogcallarguments
-
 local score, bit = 0, 1
 
 local function check(ok: boolean): nil

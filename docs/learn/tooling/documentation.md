@@ -57,7 +57,6 @@ attached to the module declaration:
 --[[
 Shapes provide points in two dimensions.
 ]]
-module geom.shapes
 ```
 
 A file without a `module` declaration uses a long comment at the top of the

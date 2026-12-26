@@ -1,5 +1,3 @@
-module nupp.core.catalogloadlifetimechunk
-
 -- The binary chunk catalog-load-lifetime loads, compiled as a program of
 -- its own: its entry makes a counting closure each call, beside the
 -- runtime modules its tostring carries, whose initializers only the

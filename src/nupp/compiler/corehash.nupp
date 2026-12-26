@@ -7,7 +7,6 @@ core over the string's bytes (hashcalls, guesthash). Guest code runs the
 portable XXH64, which emulates 64-bit arithmetic over 32-bit halves, at a few
 kilobytes a second.
 ]]
-module nupp.compiler.corehash
 
 const hashcalls = require("nupp.runtime.hashcalls")
 

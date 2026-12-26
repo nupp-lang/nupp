@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulemain
-
 local prefix = require("nupp.core.catalogmoduleprefix")
 
 -- Graph profiles before version 8 have no tables to export from, so the

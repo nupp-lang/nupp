@@ -61,8 +61,6 @@ Module segments use luacase: lowercase words run together, such as
 Declarations are private unless marked `export`:
 
 ```nupp
-module data.counter
-
 local function clamp(value: integer): integer
     return math.max(0, value)
 end
@@ -119,8 +117,6 @@ in a single named file until it acquires children.
 Use `require` to import a module by name.
 
 ```nupp:fragment
-module app.main
-
 const shapes = require("geom.shapes")
 
 export function makepoint(): shapes.Point
@@ -199,8 +195,6 @@ A registered package root lets an unshadowed dotted path name a declared module
 directly:
 
 ```nupp
-module app.read
-
 export function view(borrows text: string): bytes.span.Span<uint8> borrows (text)
     return bytes.span.fromstring(text)
 end
@@ -240,7 +234,6 @@ real types instead of degrading to `any`:
 ::: code-group
 
 ```nupp:fragment [a.nupp]
-module a
 const b = require("b")
 
 export function froma(value: integer): integer
@@ -249,7 +242,6 @@ end
 ```
 
 ```nupp:fragment [b.nupp]
-module b
 const a = require("a")
 
 export function fromb(value: integer): integer
@@ -314,8 +306,6 @@ do, so an arbitrary table is never read as a package tree.
 `export = value` says the same thing as a final `return value`:
 
 ```nupp
-module geom.shapes
-
 local shapes = {}
 
 record shapes.Point

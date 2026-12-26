@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestreport
-
 -- The text an error no protected call takes ends the program with, written
 -- as the command line writes one (nupp.tools.cli.run): on standard error,
 -- `nupp: ` and the error's text, unless the text names the command line

@@ -7,7 +7,6 @@ so until its seed carries the protocol the library and runtime reach the
 primitive through this module, and through nothing else. Weak tables stay
 behind it afterwards.
 ]]
-module nupp.internal.metatable
 
 --- Attaches `mt` to `t`, or removes its metatable when `mt` is nil, and
 --- returns `t`.

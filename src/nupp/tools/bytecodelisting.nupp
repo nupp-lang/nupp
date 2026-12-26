@@ -7,7 +7,6 @@ its correspondence written down, and this module is the one place that writes it
 
 `bc` renders to stdout, and asks here for the bytes.
 ]]
-module nupp.tools.bytecodelisting
 
 --- What a listing line stands for, which is what a client synchronizing a cursor
 --- across the two views has to know.

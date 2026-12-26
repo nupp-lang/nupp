@@ -1,5 +1,3 @@
-module nupp.serde.internal.timestamps
-
 local core = require("nupp.serde.internal.value")
 
 local function leap(year: integer): boolean

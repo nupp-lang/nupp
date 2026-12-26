@@ -20,7 +20,6 @@ the reference runner it decides which over-budget suites fail
 (`tests/budgets.lua`).
 `suitetriagetest` holds it to the suites on disk.
 ]]
-module tests.triage
 
 --- One suite's disposition.
 export record Entry

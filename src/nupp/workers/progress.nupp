@@ -1,5 +1,4 @@
 @!internal
-module nupp.workers.progress
 
 --- The latest application report. A percentage is present for a known
 --- positive total, in the same units as the report's completed work.

@@ -1,5 +1,3 @@
-module nupp.core.bytecode.pool
-
 --[[
 A function's constant pool in the image format
 (specs/design/planning/rewrite-core/typed-bytecode.md#constants-and-source-positions):

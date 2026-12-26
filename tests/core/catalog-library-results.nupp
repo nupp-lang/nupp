@@ -1,5 +1,3 @@
-module nupp.core.cataloglibraryresults
-
 -- Library calls given a call with several results last, or `...` as comptime's
 -- bounded adapters spread it: Lua passes every value, so each call goes through
 -- the library function's value. Each check is a bit of the score.

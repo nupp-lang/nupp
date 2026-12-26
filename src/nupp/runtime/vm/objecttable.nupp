@@ -1,5 +1,3 @@
-module nupp.runtime.vm.objecttable
-
 const native = require("nupp.runtime.vm.intrinsics")
 const objecthash = require("nupp.runtime.vm.objecthash")
 const values = require("nupp.runtime.vm.values")

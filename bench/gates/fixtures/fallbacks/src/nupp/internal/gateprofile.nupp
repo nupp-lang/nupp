@@ -13,7 +13,6 @@ It counts instructions rather than time, so every machine takes the same
 samples of a program that does the same work. The time a library call takes
 counts for nothing.
 ]]
-module nupp.internal.gateprofile
 
 local hostcalls = require("nupp.runtime.hostcalls")
 local json = require("serde.json")

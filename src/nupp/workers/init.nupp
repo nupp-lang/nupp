@@ -7,8 +7,6 @@ A lane is reached through `work` on a [](coroutine) scope: the scope hands the
 work to a pool of lanes and settles every child when the block ends.
 
 ```nupp:fragment
-module main
-
 const jobs = require("jobs")
 
 export function hashes(left: string, right: string): (string, string)
@@ -40,7 +38,6 @@ reaches; it has no scope of its own. `nupp reference --section
 sendable-callables` is the whole rule, and
 [workers.md](docs/learn/runtime/concurrency/workers.md) is the guide.
 ]]
-module nupp.workers
 
 local contracts = require("nupp.workers.contracts")
 local target = require("nupp.runtime.target")

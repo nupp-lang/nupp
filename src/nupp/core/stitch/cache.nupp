@@ -4,7 +4,6 @@ The slots held in cache registers while one function is stitched
 register holds a slot's value, and it is `dirty` while the frame does not have
 that value yet. Integers and references share four registers, floats have two.
 ]]
-module nupp.core.stitch.cache
 
 --- What a register holds: a slot, by its class and number, and whether the
 --- frame lacks its value.

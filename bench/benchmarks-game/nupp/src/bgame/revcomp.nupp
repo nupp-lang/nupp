@@ -2,7 +2,6 @@
 reverse-complement: write each sequence of a fasta file reversed, with every
 base replaced by its complement.
 ]]
-module bgame.revcomp
 
 local LINE: integer = 60
 

@@ -89,7 +89,6 @@ return {include = {"src"}, build = {outDir = "out", entries = {"m"}}}
         [
             "src/m.nupp"
         ] = [[
-module m
 const C = cheader("probe.h")
 
 export function run(): integer

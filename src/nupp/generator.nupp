@@ -1,5 +1,3 @@
-module nupp.generator
-
 export record Generator<T> is own.Closeable
     thread: thread
 

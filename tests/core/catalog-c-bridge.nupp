@@ -1,5 +1,3 @@
-module nupp.core.catalogcbridge
-
 -- Both spellings resolve against the artifact, independent of the process cwd.
 cdef function nuppbridgefixture(left: uint64, right: uint64): uint64 from"@lib/libnuppbridgefixture.dylib"
 cdef function nuppbridgemissing(): int32 from"@lib/libnuppbridgeabsent.dylib"

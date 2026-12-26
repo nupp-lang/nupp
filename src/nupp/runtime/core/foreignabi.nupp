@@ -1,5 +1,3 @@
-module nupp.runtime.core.foreignabi
-
 -- Direct upstream libffi C API. This module owns no Nupp values. The caller
 -- roots its arguments and owns the stable signature storage through the call.
 -- The artifact carries the verified upstream library, never a system fallback.

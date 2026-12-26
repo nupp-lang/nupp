@@ -16,7 +16,6 @@ every function's header, constants, line table and instructions. Both carry
 their correspondence to the source as entries, read from the line table the
 lowering records for every instruction (nupp.compiler.vm.coreinspect).
 ]]
-module nupp.tools.lsp.artifacts
 
 local text = require("nupp.tools.lsp.text")
 local tree = require("nupp.tools.lsp.tree")

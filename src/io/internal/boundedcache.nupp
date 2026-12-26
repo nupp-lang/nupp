@@ -1,5 +1,4 @@
 @!internal
-module io.internal.boundedcache
 
 local record Entry<T is own.Copyable>
     @readonly key: string

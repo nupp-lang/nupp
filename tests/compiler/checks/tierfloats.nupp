@@ -5,7 +5,6 @@ the same answers: one that converted a float on its way to memory would agree
 with itself, and with a tier 2 built from the same mistake. `tiercodes.nupp` has
 the storage no program lowers to yet.
 ]]
-module tests.compiler.checks.tierfloats
 
 --- A program, the opcodes its lowering holds and what it answers.
 export type Program = {

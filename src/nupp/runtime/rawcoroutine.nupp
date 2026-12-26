@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.rawcoroutine
 
 -- Capture before the public extension replaces create. Providers keep this
 -- constructor even when another provider is instantiated later in the state.

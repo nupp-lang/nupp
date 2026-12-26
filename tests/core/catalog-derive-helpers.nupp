@@ -1,5 +1,3 @@
-module nupp.core.catalogderivehelpers
-
 -- The runtime helpers catalog-derive.nupp's derived members forward to.
 
 export function greetWith(name: string, other: string): string

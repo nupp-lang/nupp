@@ -1,5 +1,3 @@
-module main
-
 local byteapi = require("bytes")
 
 -- The stamped host supplies nupp.workers; the ordinary Lua runner remains the

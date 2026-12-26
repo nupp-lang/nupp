@@ -1,5 +1,3 @@
-module nupp.compiler.syntax.completion
-
 local cst = require("nupp.compiler.syntax.cst")
 
 -- Source completion is shared by checking and target specialization.

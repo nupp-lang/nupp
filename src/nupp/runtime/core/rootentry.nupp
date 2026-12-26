@@ -1,5 +1,3 @@
-module nupp.runtime.core.rootentry
-
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.core.arena")
 const frames = require("nupp.runtime.core.frames")

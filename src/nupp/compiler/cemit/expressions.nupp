@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.expressions
-
 -- Checked Nupp expressions as C expressions. Each answers its text and the
 -- precedence of its outermost operator, so parentheses appear only where C
 -- needs them or where C's precedence is the one everyone misremembers. A

@@ -1,5 +1,3 @@
-module wl.records
-
 -- `bench/vm/workloads.bench.nupp`'s records at `BENCH_SCALE` 1.
 local record Point
     x: number

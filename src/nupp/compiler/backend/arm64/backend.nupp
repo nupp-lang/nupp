@@ -1,5 +1,4 @@
 -- The arm64 backend's record.
-module nupp.compiler.backend.arm64.backend
 
 const {type Backend, type Call, type Code, type Convention, type Options} = require("nupp.compiler.backend.backend")
 const allocate = require("nupp.compiler.backend.allocate")

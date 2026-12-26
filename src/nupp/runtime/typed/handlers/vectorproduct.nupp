@@ -1,5 +1,3 @@
-module nupp.runtime.typed.handlers.vectorproduct
-
 --[==[
 Vector products, quotients and lane sums over the vector types
 nupp.runtime.typed.handlers.vector describes. Integer `MUL` traps when any

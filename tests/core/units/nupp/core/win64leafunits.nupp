@@ -1,5 +1,3 @@
-module nupp.core.win64leafunits
-
 export function addWord(input: uint64): uint64
     return input + 0x100000000ULL
 end

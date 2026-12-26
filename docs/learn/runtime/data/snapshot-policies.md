@@ -10,8 +10,6 @@ saved and rebuilt through a restore policy. The policy is declared once, apart
 from the type: the type carries no snapshot methods, interfaces or fields.
 
 ```nupp
-module game.channel
-
 local snapshot = require("nupp.snapshot")
 
 export record Channel
@@ -94,8 +92,6 @@ in any mode that does not start with `r` or one nothing proves, and a call whose
 external effects nothing proves are `NUPP2836`:
 
 ```nupp
-module game.journal
-
 local snapshot = require("nupp.snapshot")
 
 export record Journal

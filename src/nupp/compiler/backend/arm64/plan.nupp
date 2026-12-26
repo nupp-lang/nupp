@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.plan
-
 -- What selection decides before it emits anything: the operations it drops, the
 -- literals it folds and the instruction pairs it fuses.
 

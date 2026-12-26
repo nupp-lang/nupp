@@ -1,4 +1,3 @@
 @!internal
-module nupp.vm.uri
 
 export = require("nupp.runtime.provider.coreuri")

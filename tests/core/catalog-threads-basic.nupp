@@ -1,5 +1,3 @@
-module nupp.core.catalogthreadsbasic
-
 -- Coroutines: values cross resume and yield both ways, statuses follow the
 -- resume chain, errors come back as resume's false, wrapped threads raise
 -- them again, and suspended threads keep what their frames hold while the

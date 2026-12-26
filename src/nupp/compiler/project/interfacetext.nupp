@@ -5,7 +5,6 @@ A module's interface image (`nupp.compiler.project.interfaceimage`) as text two
 checks agree on whenever a dependent's check could not tell their modules apart,
 which a digest of it names: what a guest's module pieces are keyed by.
 ]]
-module nupp.compiler.project.interfacetext
 
 -- Tables that are copies of a source token: their positions say where, not what.
 const POSITION_KEYS: {[string]: boolean} = {line = true, col = true, offset = true}

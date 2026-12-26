@@ -2,7 +2,6 @@
 A builtin the closure harness registers over the pinned ISA-L CRC library
 (`nuppcrc`), so the mechanism is proven before a real C-backed builtin lands.
 ]]
-module crcfixture
 
 const span = require("bytes.span")
 

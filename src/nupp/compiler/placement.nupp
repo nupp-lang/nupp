@@ -35,7 +35,6 @@ summary that widened to `top`. Storing the value into an object is such a
 use, which is how placement keeps the pointer direction: a frame value stored
 into a collected object is collected itself.
 ]]
-module nupp.compiler.placement
 
 const allocationsites = require("nupp.compiler.allocationsites")
 const cst = require("nupp.compiler.syntax.cst")

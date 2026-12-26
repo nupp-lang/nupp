@@ -1,7 +1,6 @@
 @!internal
 
 -- Incremental zlib (RFC 1950) and gzip (RFC 1952) framing around RFC 1951.
-module nupp.compression.deflate.wrapper
 
 const MOD_ADLER = 65521
 const CRC_MASK = 0xffffffff

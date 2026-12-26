@@ -1,5 +1,3 @@
-module nupp.core.catalognonreturningbodies
-
 -- Checked functions whose bodies end in a call that never returns: nothing
 -- follows that call, so none of them answers a made-up nil, and the result
 -- each declares holds of the returns it does have. Each check adds a bit.

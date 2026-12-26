@@ -6,7 +6,6 @@ whether checked execution established that claim. An erased `as` can therefore
 change the static type without granting the fact consumed by assignments,
 returns, records, calls, and later AOT work.
 ]]
-module nupp.compiler.check.fixedwidth
 
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")

@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.tableprotocol
 
 local hostcalls = require("nupp.runtime.hostcalls")
 

@@ -1,5 +1,4 @@
 --[[Runs the first-party test harness carried by the compiler.]]
-module nupp.tools.cli.testrunner
 
 local metatable = require("nupp.internal.metatable")
 

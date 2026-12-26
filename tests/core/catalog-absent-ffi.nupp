@@ -1,5 +1,3 @@
-module nupp.core.catalogabsentffi
-
 -- The compiler's FFI probes on a host without an `ffi` module, as the frozen
 -- VM answers them: a static and a value-form require of it fail under pcall,
 -- so the probe takes its fallback and never reaches the foreign calls behind

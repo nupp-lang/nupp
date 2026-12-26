@@ -1,5 +1,3 @@
-module nupp.core.catalogmethodspread
-
 -- A library call in method form spreads a call's results last as Lua does:
 -- `s:sub(f())` passes every value f answers, not only its first, and so do
 -- the other call forms: a record method's, a thread's, a constructor's.

@@ -9,8 +9,6 @@ local tempproject = require("helpers.tempproject")
 local scratchdir = require("helpers.scratchdir")
 
 local WORLD = [[
-module game.world
-
 export record Handle
     id: integer
 end
@@ -22,8 +20,6 @@ end
 ]]
 
 local RESTORE = [[
-module game.restore
-
 local snapshot = require("nupp.snapshot")
 local world = require("game.world")
 
@@ -134,8 +130,6 @@ end
 
 function M.findsThePolicyAnotherModuleOfThePackageDeclares()
     local scene = [[
-module game.scene
-
 local snapshot = require("nupp.snapshot")
 local world = require("game.world")
 
@@ -165,8 +159,6 @@ end
 
 function M.refusesASecondPolicyForOneType()
     local again = [[
-module game.again
-
 local snapshot = require("nupp.snapshot")
 local world = require("game.world")
 
@@ -202,8 +194,6 @@ end
 
 function M.refusesAPolicyOutsideTheTypesPackage()
     local foreign = [[
-module mods.fix
-
 local snapshot = require("nupp.snapshot")
 local world = require("game.world")
 
@@ -226,8 +216,6 @@ end
 
 function M.refusesAPolicyThatIsNotAnExportedConstant()
     local inner = [[
-module game.inner
-
 local snapshot = require("nupp.snapshot")
 
 export record Thing
@@ -255,8 +243,6 @@ end
 
 function M.refusesDescriptorsThatReachEachOther()
     local cycle = [[
-module game.cycle
-
 local snapshot = require("nupp.snapshot")
 
 export record Left
@@ -302,8 +288,6 @@ end
 function M.resolvesAStandardTypesPolicyInsideTheStandardLibrary()
     local env = envMod.new(".", {config = {include = {"."}}})
     local source = [[
-module math.randomrestore
-
 local snapshot = require("nupp.snapshot")
 
 export const random = snapshot.policy<math.Random, integer>({
@@ -328,8 +312,6 @@ export const random = snapshot.policy<math.Random, integer>({
 end
 
 local GAME = [[
-module game.net
-
 local snapshot = require("nupp.snapshot")
 
 export record Socket
@@ -399,8 +381,6 @@ end
 -- base-passes: it holds the capture check to no false refusals of what needs no policy.
 function M.capturesPlainRecordsClosuresCoroutinesAndKnownLayoutsWithNoCode()
     local plain = [[
-module game.net
-
 local snapshot = require("nupp.snapshot")
 
 local struct Vec2
@@ -425,8 +405,6 @@ end
 
 function M.reportsAFieldOverrideInASavePolicy()
     local override = [[
-module game.net
-
 local snapshot = require("nupp.snapshot")
 
 export record Cache
@@ -449,8 +427,6 @@ end
 local function prepareWith(body, helpers)
     return (
         [[
-module game.log
-
 local snapshot = require("nupp.snapshot")
 
 export record Log
@@ -698,7 +674,7 @@ local helpers = require("game.helpers")
             ["game/log.nupp"] = source,
             [
                 "game/helpers.nupp"
-            ] = "module game.helpers\n\nexport function rebuild(state: any, _: any): any\n    return state\nend\n",
+            ] = "export function rebuild(state: any, _: any): any\n    return state\nend\n",
         },
         function(dir)
             local _, diags = checked(dir, "game/log.nupp", "NUPP2836")

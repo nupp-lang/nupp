@@ -10,7 +10,6 @@ local value, gap, count = assert("ready", nil, 2)
 assert(value == "ready" and gap == nil and count == 2)
 ```
 ]]
-module assert
 
 local metatable = require("nupp.internal.metatable")
 

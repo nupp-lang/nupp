@@ -1,5 +1,3 @@
-module nupp.core.catalogscalarmutation
-
 local widths = math.i32
 local original = widths.wrap
 local replacement: @nosuspend function(integer): int32 = function(value: integer): int32

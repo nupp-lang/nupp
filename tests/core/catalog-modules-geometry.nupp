@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulesgeometry
-
 -- A module of named exports: a constant, functions, and state only its
 -- functions reach.
 export const unit: integer = 10

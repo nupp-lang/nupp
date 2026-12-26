@@ -5,7 +5,6 @@ positions.
 Everything here works on whole strings through the runtime's pattern
 functions, so a run of text costs a call rather than a call per byte.
 ]]
-module serde.xml.internal.text
 
 local errors = require("nupp.serde.internal.errors")
 

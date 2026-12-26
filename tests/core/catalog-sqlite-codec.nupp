@@ -1,5 +1,3 @@
-module nupp.core.catalogsqlitecodec
-
 -- The checked SQLite binding on the core (nupp.runtime.core.sqlitecodec),
 -- over the pinned library: the version and compile-option check, an
 -- in-memory database, statements prepared one at a time across a text's

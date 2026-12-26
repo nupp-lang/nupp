@@ -1,5 +1,4 @@
 -- Compiles authored GPU declarations as checked WGSL artifacts.
-module nupp.compiler.gpu.kernels
 
 local cst = require("nupp.compiler.syntax.cst")
 local coreform = require("nupp.compiler.pe.coreform")

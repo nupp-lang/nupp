@@ -103,7 +103,6 @@ local function withUserModules(run: any): any
         [
             "files.nupp"
         ] = [[
-module app.files
 export function read(path: string): (string?, string?) return path, nil end
 export function exists(path: string): boolean return true end
 export interface Reader
@@ -111,7 +110,6 @@ export interface Reader
 end
 ]],
         ["span.nupp"] = [[
-module app.span
 export type Span<T> = bytes.span.Span<T>
 ]],
     }
@@ -255,9 +253,9 @@ end
 
 function M.keepsModuleDocumentationAheadOfImports(): nil
     local output = userOrganized(
-        "--[[A documented module.]]\nmodule format\n\nexport function read(): (string?, string?)\nreturn app.files.read(\"a\")\nend\n"
+        "--[[A documented module.]]\nexport function read(): (string?, string?)\nreturn app.files.read(\"a\")\nend\n"
     )
-    assert(output:find("--[[A documented module.]]\nmodule format\n\nconst files", 1, true), output)
+    assert(output:find("--[[A documented module.]]\nconst files", 1, true), output)
     local documented = loader("nupp.tools.doc.internal.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
@@ -267,9 +265,9 @@ end
 function M.theFixWritesFormattedSource(): nil
     withUserModules(function(env)
         for _, source in ipairs({
-            "module app.reader\n\nexport function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
-            "module app.reader\nexport function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
-            "module app.reader\n\nconst other = require(\"app.span\")\n\nexport function read(): (string?, string?)\n"
+            "export function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
+            "export function read(): (string?, string?)\n    return app.files.read(\"a\")\nend\n",
+            "const other = require(\"app.span\")\n\nexport function read(): (string?, string?)\n"
             .. "    return app.files.read(\"a\")\nend\n",
             "return app.files.read(\"a\")\n",
             "@!internal\nreturn app.files.read(\"a\")\n",
@@ -426,7 +424,6 @@ end
 
 function M.keepsBuiltinScopeBorrowingAndCallableLastSubmission(): nil
     local source = [[
-module format
 export function start(borrows scope: coroutine.Scope): integer
     local child = scope:work(function(): integer return 1 end)
     return child:await()

@@ -11,7 +11,6 @@ time refuse the same owner for the same reason. An owner the evaluator does not
 build is a compile error that names the owner and says why, and where in the
 source (`failure`).
 ]]
-module nupp.compiler.pe.route
 
 local coreform = require("nupp.compiler.pe.coreform")
 local coverage = require("nupp.compiler.coverage")

@@ -12,7 +12,6 @@ returns only environmental operations checked against the canonical path Provide
 it introduces no alternate Path type and performs no browser request or native
 filesystem access when loaded.
 ]]
-module nupp.runtime.browser.path
 
 local contracts = require("io.internal.contracts")
 local provider = {}

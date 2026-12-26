@@ -1,5 +1,3 @@
-module nupp.core.catalogclockprovider
-
 local clock = assert(require("nupp.runtime.timeprovider").provider)
 local suspension = require("nupp.suspension")
 local primitives: any = coroutine

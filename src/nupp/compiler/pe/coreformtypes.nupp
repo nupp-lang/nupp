@@ -1,5 +1,4 @@
 -- Data shared by core-form lowering and the interpreter.
-module nupp.compiler.pe.coreformtypes
 
 --- A numbered variable. `owner` is the function whose frame holds it, or nil
 --- for a module binding: a function, a record or a record method. `state`

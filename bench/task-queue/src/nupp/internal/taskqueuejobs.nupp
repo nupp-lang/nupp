@@ -1,5 +1,3 @@
-module nupp.internal.taskqueuejobs
-
 export record Timing
     id: integer
     entered: number

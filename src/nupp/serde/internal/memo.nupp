@@ -9,7 +9,6 @@ used entry, never one whose build is running.
 Building is split into `start` and `finish` around the caller's own protected
 call, so a lookup that hits allocates nothing and a miss allocates no closure.
 ]]
-module nupp.serde.internal.memo
 
 local core = require("nupp.serde.internal.value")
 

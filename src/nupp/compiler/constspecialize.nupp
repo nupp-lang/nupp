@@ -7,7 +7,6 @@ they never rediscover a tuple from source text. Collection is deliberately
 side-effect free. A consumer decides which bodies fit its budget and annotates
 the calls it will rewrite.
 ]]
-module nupp.compiler.constspecialize
 
 local cst = require("nupp.compiler.syntax.cst")
 local hash = require("nupp.compiler.hash")

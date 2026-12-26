@@ -23,14 +23,14 @@ end
 
 function M.checkedInputsIgnoreUnreadBodiesAndTrackSemanticReads(): nil
     fixture(function(root: any, write: any)
-        local lexer = "module nupp.compiler.syntax.lexer\nexport function scan(): integer return 1 end\n"
-        local dependency = "module dep\nlocal shared = require(\"shared\")\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
+        local lexer = "export function scan(): integer return 1 end\n"
+        local dependency = "local shared = require(\"shared\")\nexport type Scalar = integer\nexport type Indexed = shared.Shared\n"
         local generator = [[
 local gen = {}
 @comptime function gen.Shape(T: type): type return types.optional(T) end
 return gen
 ]]
-        local declaration = "module shared\nexport record Shared\n    value: integer\nend\n"
+        local declaration = "export record Shared\n    value: integer\nend\n"
         write("src/nupp/compiler/syntax/lexer.nupp", lexer)
         write("src/dep.nupp", dependency)
         write("src/gen.nupp", generator)
@@ -144,7 +144,7 @@ end
 
 function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
     fixture(function(root: any, write: any)
-        write("src/model.nupp", "module model\nexport function value(): uint64 return 1ULL end\n")
+        write("src/model.nupp", "export function value(): uint64 return 1ULL end\n")
         local unit = instances.instance({["nupp.compiler.vm.nativeunit"] = true})("nupp.compiler.vm.nativeunit")
 
         local function checked()
@@ -166,7 +166,7 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
         end
 
         local first = key()
-        write("src/model.nupp", "module model\nexport function value(): uint64 return 2ULL end\n")
+        write("src/model.nupp", "export function value(): uint64 return 2ULL end\n")
         assert(key() ~= first, "the lowered body is part of the detached fingerprint")
 
         local selectedKey
@@ -228,7 +228,7 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
         local sealedKernel = checked()
         assert(sealedKernel.cacheFingerprint())
         local beforeEdit = allocationKey(sealedKernel)
-        write("src/model.nupp", "module model\nexport function value(): uint64 return 3ULL end\n")
+        write("src/model.nupp", "export function value(): uint64 return 3ULL end\n")
         assert(sealedKernel.cacheFingerprint() == nil, "a changed sealed snapshot cannot publish a reusable key")
         assert(allocationKey(sealedKernel) == beforeEdit, "selection uses the source checked by the existing session")
         assert(allocationKey(checked()) ~= beforeEdit, "a newly checked edit has its own allocation key")
@@ -322,7 +322,7 @@ function M.unverifiablePrivateInputsDisableKernelReuse(): nil
             end) ~= narrow,
             "checked observations remain key inputs"
         )
-        write("src/nupp/runtime/vm/slots.nupp", "module nupp.runtime.vm.slots\n")
+        write("src/nupp/runtime/vm/slots.nupp", "")
         assert(
             kernel.keyed(root, function()
                 return "checked-data"

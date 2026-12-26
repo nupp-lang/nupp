@@ -1,5 +1,3 @@
-module nupp.tests.vmstorageconsumers
-
 local bytes = require("bytes")
 
 local probe = {}

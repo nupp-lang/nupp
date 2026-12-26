@@ -1,5 +1,3 @@
-module nupp.compiler.vm.setownership
-
 local library = require("nupp.compiler.vm.corelibrary")
 local signatures = require("nupp.compiler.vm.graphsignatures")
 local operations = require("nupp.runtime.setoperations")

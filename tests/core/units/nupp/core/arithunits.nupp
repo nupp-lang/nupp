@@ -1,5 +1,3 @@
-module nupp.core.arithunits
-
 -- Native integer floor division and modulo, which Lua defines for every sign
 -- combination.
 export function floorDiv(a: int64, b: int64): int64

@@ -1,5 +1,4 @@
 @!internal
-module nupp.suspension.internal.coroutines
 
 local rawCoroutine = require("nupp.runtime.rawcoroutine")
 local metatable = require("nupp.internal.metatable")

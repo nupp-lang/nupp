@@ -1,5 +1,3 @@
-module nupp.core.storageunits
-
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")

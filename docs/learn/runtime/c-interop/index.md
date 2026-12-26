@@ -437,8 +437,6 @@ The Nupp module binds deterministic private symbols such as
 `IMAGE_CLAMP`, so application code uses only the logical names:
 
 ```nupp [build/generated/image.nupp]
-module image
-
 cdef function __nupp_bridge_fingerprint(value: int32): int32 from "@lib/libimage.so"
 local image_triple = __nupp_bridge_fingerprint
 
@@ -857,8 +855,6 @@ An ordinary struct may appear behind a pointer or an array in a
 `cdef function`:
 
 ```nupp
-module game
-
 export struct Position
     x: float
     y: float

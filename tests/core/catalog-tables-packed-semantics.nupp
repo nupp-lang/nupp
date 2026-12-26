@@ -1,5 +1,3 @@
-module nupp.core.catalogtablespackedsemantics
-
 -- What Lua sees of tables the core packs (runtime Decision 15): checked
 -- `{integer}`, `{float}` and `{boolean}` tables, written by typed code and
 -- through `any`, read by indexing, `#`, `next`, `ipairs` and the table

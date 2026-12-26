@@ -1,6 +1,5 @@
 -- Handler graphs and the effects of their runtime calls, derived from the
 -- same checked native service used to build the interpreter.
-module nupp.compiler.pe.runtimegraphs
 
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local coreform = require("nupp.compiler.pe.coreform")

@@ -1,5 +1,3 @@
-module nupp.core.catalogreactorfiles
-
 -- The reactor's blocking-work pool: a task's regular-file opens, reads and
 -- writes go to the pool's threads and park the task while others run; a
 -- task's own operations keep their order, as do Lua's io calls over them;

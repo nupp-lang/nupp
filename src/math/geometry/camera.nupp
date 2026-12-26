@@ -3,7 +3,6 @@ Perspective camera matrices for the right-handed, negative-Z convention.
 The camera orientation maps local axes to world axes, and projected depth
 ranges from zero at the near plane to one at the far plane.
 ]]
-module math.geometry.camera
 
 const f64 = require("math.geometry.f64")
 

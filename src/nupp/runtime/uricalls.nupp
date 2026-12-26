@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.uricalls
 
 local record UriCalls
     --- Canonical ASCII domain, or a negative status on failure.

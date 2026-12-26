@@ -1,5 +1,3 @@
-module nupp.core.catalogpecasts
-
 -- Casts, conditional and coalescing expressions, parameter modes, generic
 -- functions and records declared in another module, built by the partial
 -- evaluator (pecaststest): every function here is evaluated into its guest

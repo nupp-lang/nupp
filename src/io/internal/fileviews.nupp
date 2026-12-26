@@ -1,7 +1,5 @@
 @!internal
 
-module io.internal.fileviews
-
 local byteapi = require("nupp.io.internal.bytes")
 
 local bytes = require("nupp.io.internal.bytes")

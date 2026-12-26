@@ -1,5 +1,3 @@
-module nupp.core.catalogderiveprovider
-
 -- A derive provider: the members it gives forward to catalog-derive-helpers.nupp.
 const derive2 = require("types.derive")
 const helpers = require("nupp.core.catalogderivehelpers")

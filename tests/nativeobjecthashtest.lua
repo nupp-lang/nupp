@@ -149,7 +149,6 @@ function M.nativeLayoutConstantsComeFromCheckedNuppTypes()
     local moduleName = "nupp.test.nativelayout"
     local path = ROOT .. "/src/nupp/test/nativelayout.nupp"
     local source = [[
-module nupp.test.nativelayout
 const native = require("nupp.runtime.vm.intrinsics")
 local struct Payload
     head: uint8

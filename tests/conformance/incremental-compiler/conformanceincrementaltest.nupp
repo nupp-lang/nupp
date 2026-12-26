@@ -36,8 +36,8 @@ conformance.case(
     "an export without a written type is refused",
     function(): nil
         conformance.refuses(
-            "module m\nexport function size(text: string): i64\n    return #text\nend\n",
-            "module m\nexport function size(text: string)\n    return #text\nend\n"
+            "export function size(text: string): i64\n    return #text\nend\n",
+            "export function size(text: string)\n    return #text\nend\n"
         )
     end,
     {pending = "editions-and-migration"}

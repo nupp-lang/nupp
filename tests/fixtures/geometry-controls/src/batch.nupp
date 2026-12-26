@@ -1,5 +1,3 @@
-module batch
-
 -- Control: batch point and bounds transforms over flat, zero-indexed tables of
 -- numbers, with a column-major 4x4 matrix and column-vector mathematics (`M * p`).
 -- Points are three numbers each; bounds are (minX, minY, minZ, maxX, maxY, maxZ).

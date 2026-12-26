@@ -1,5 +1,3 @@
-module nupp.core.catalogpesuspension
-
 -- Coroutines built by the partial evaluator (pesuspensiontest): every
 -- function here is evaluated into its guest graph, and this module's
 -- initializer checks what they did. Each park leaves its logical frames as

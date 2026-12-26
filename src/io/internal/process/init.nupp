@@ -18,7 +18,6 @@ The child owns its pipes. `asreader` and `aswriter` return borrowed views whose
 lifetimes are bounded by their stream. See
 [ownership.md](docs/learn/runtime/ownership/borrowing.md) for the contract.
 ]]
-module io.internal.process
 
 local valueType: function(borrows value: any): string = type as any
 

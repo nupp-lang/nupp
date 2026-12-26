@@ -12,8 +12,6 @@ other in a cycle, and top-level code that would read a module in its own
 cycle before that module has initialized is a check error.
 
 ```nupp
-module app.render
-
 import io.files
 import geom.shapes
 import Point, origin from geom.shapes
@@ -119,7 +117,6 @@ level may see it before it is initialized. The
 leaves that to fail at run time today. It becomes a check error:
 
 ```nupp:refused
-module a
 import b
 
 export const scale = b.base * 2      -- refused: b is in a's cycle

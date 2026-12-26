@@ -1,5 +1,3 @@
-module nupp.core.guestartifact
-
 -- The guest builder's artifact writer: nupp.compiler.vm.coreartifact, held
 -- to the runtime's checked scopes. The catalog layouts, value words, bounds,
 -- library call ids and element kinds the writer emits by must be the

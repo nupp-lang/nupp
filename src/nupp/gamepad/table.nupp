@@ -9,7 +9,6 @@ slot for a pad added later. A provider calls [](Table.add), [](Table.remove),
 [](Table.press) and [](Table.move) as the platform reports; each changes the
 table and emits the typed event at the slot's address on [](Table.events).
 ]]
-module nupp.gamepad.table
 
 local events = require("events")
 local types = require("nupp.gamepad.types")

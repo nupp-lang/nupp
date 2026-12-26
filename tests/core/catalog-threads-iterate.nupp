@@ -1,5 +1,3 @@
-module nupp.core.catalogthreadsiterate
-
 -- Generic `for` over wrapped coroutines, and typed coroutine protocols: a
 -- body that declares what it yields and what it is resumed with.
 local score = 0

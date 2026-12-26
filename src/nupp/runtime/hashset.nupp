@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.hashset
 
 local setoperators = require("nupp.runtime.setoperators")
 

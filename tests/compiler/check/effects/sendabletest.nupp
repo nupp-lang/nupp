@@ -31,7 +31,7 @@ end
 
 local function diagnoseDeclared(body: any): any
     local env = sharedEnv
-    local result = parser.parse("module test\n\n" .. body, "test.nupp")
+    local result = parser.parse("" .. body, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in declared module")
     local errors = {}
     for _, diag in ipairs(check.check(result, "test.nupp", env)) do

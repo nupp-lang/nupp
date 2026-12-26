@@ -15,7 +15,6 @@ writes them back where it stands, and the target's side does so out of line.
 The code is the stencils in instruction order, then the target sides, the
 failure paths, a jump to each function outside, and the stencils' constants.
 ]]
-module nupp.core.stitch
 
 const cache = require("nupp.core.stitch.cache")
 const patch = require("nupp.core.stitch.patch")

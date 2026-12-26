@@ -1,5 +1,4 @@
 @!internal
-module nupp.io.internal.bufferstate
 
 local portable = require("nupp.io.internal.portablebuffer")
 local fast = require("nupp.io.internal.nativebuffer")

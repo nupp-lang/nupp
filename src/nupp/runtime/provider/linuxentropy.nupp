@@ -1,7 +1,6 @@
 @!internal
 --[[Linux secure random bytes: `getrandom` from the urandom source, which fills a
 request of up to 256 bytes whole and a longer one possibly in part.]]
-module nupp.runtime.provider.linuxentropy
 
 const entropybytes = require("nupp.runtime.provider.entropybytes")
 

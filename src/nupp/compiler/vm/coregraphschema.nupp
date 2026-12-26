@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coregraphschema
-
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local opcodes = require("nupp.compiler.vm.opcodes")
 

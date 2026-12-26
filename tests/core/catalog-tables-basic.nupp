@@ -1,5 +1,3 @@
-module nupp.core.catalogtablesbasic
-
 local xs: {number} = {}
 for i = 1, 1000 do
     xs[i] = i * 2

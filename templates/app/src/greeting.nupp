@@ -1,5 +1,3 @@
-module greeting
-
 --- Greets someone by name.
 ---
 --- @param name who to greet

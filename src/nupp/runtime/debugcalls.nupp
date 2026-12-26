@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.debugcalls
 
 --- What the native core's Lua `debug.getinfo` reads, a field a call
 --- (`nupp.runtime.libraryvalues`). A call of one is the core's own library

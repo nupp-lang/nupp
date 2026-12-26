@@ -1,5 +1,3 @@
-module nupp.core.produceridentity
-
 local json = require("serde.json")
 local fs = require("nupp.compiler.fs")
 local hash = require("nupp.compiler.hash")

@@ -23,7 +23,6 @@ terminal, because a build's output has been quiet on success for as long as
 there have been build scripts reading it, and `--quiet` and `NUPP_PROGRESS` are
 there to overrule the guess in either direction.
 ]]
-module nupp.tools.build.progress
 
 const terminal = require("io.cli")
 

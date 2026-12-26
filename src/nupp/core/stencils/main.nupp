@@ -1,5 +1,3 @@
-module nupp.core.stencils.main
-
 -- Writes the stencil tables with the pinned clang: `nupp task stencils`, or
 -- `nupp run` this file from the repository root.
 

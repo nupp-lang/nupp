@@ -1,5 +1,3 @@
-module nupp.compiler.inlinefacts
-
 -- Private, closed expression artifacts. They contain no captured bindings or type
 -- identities, and are reconstructed only for an optimizer which asks for the body.
 local cst = require("nupp.compiler.syntax.cst")

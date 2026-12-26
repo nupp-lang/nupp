@@ -1,7 +1,6 @@
 @!internal
 
 --[[Behavioral vectors for table-backed fixed-width struct values.]]
-module nupp.tests.providers.structvalue
 
 local suite = {}
 

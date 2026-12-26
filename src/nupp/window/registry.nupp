@@ -8,7 +8,6 @@ can present, and then the native provider the build binds. Registering is how
 a test makes a window with no display: it installs the deterministic provider
 for the extent of one scope.
 ]]
-module nupp.window.registry
 
 local contracts = require("nupp.window.contracts")
 local bindings = require("nupp.runtime.bindings.window")

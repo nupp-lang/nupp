@@ -1,6 +1,5 @@
 -- Resolves project dependencies without adding their files to the caller's
 -- source set. A manifest is read once for each canonical project directory.
-module nupp.tools.build.projectgraph
 
 const fs = require("nupp.compiler.fs")
 const packagemanifest = require("nupp.compiler.packagemanifest")

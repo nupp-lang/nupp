@@ -11,8 +11,6 @@ flat token index, and a list field's a list of them in source order. Every
 accessor refuses a node of another kind.
 ]]
 
-module nupp.compiler.syntax.syntaxtree
-
 local postorder = require("nupp.compiler.syntax.postorder")
 
 local close, child, nodeList, token, tokenList = postorder.close, postorder.child, postorder.nodeList, postorder.token, postorder.tokenList

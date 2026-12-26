@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.provider.heapstorage
-
 --[[
 The native core's storage provider: typed storage on the guest heap, through
 the core's own calls ([](nupp.runtime.storagecalls)), where the VM's provider

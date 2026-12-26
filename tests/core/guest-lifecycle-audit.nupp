@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestaudit
-
 const native = require("nupp.runtime.vm.intrinsics")
 const frames = require("nupp.runtime.core.frames")
 const arena = require("nupp.runtime.core.arena")

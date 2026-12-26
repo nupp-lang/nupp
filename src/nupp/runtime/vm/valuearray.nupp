@@ -1,5 +1,3 @@
-module nupp.runtime.vm.valuearray
-
 -- Descriptors and their element words are exclusively borrowed during mutation.
 -- Their explicit owner outlives them. Backing growth cannot collect, reenter guest
 -- code, or suspend. Small allocations reuse the owner's existing arena pools;

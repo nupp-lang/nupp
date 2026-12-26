@@ -1,5 +1,4 @@
 @!internal
-module nupp.serde.internal.native.wire
 
 local bytes = require("nupp.io.internal.bytes")
 local storage = require("nupp.runtime.storage")

@@ -430,7 +430,6 @@ end
 function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local sized = table.concat(
         {
-            "module structsized",
             "export interface Sized",
             "   w: float64",
             "   h: float64",

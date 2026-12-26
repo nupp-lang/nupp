@@ -9,7 +9,6 @@ const time = coroutine
 time.sleep(50)
 ```
 ]]
-module nupp.time
 
 local provider = require("nupp.runtime.clocks").selected
 

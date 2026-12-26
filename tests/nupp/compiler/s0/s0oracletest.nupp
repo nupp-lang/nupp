@@ -1,5 +1,4 @@
 -- The owned backend's reference interpreter (nupp.compiler.backend.oracle).
-module nupp.compiler.s0.s0oracletest
 
 local ir = require("nupp.compiler.backend.ir")
 local reader = require("nupp.compiler.backend.reader")

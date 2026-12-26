@@ -1,5 +1,3 @@
-module nupp.compiler.components
-
 -- The strongly connected components of a closed directed graph, returned
 -- before the components that depend on them. Members follow traversal
 -- order inside each component.

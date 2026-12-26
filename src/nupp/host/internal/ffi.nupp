@@ -1,5 +1,3 @@
-module nupp.host.internal.ffi
-
 -- The optional host's foreign API. Only a host can supply the operations.
 -- Checking this record must never make an absent host library loadable.
 local record ffi

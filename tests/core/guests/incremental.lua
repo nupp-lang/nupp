@@ -48,16 +48,12 @@ local function say(line)
 end
 
 local SHAPES = [[
-module incrementalcase.shapes
-
 export function area(width: integer, height: integer): integer
     return width * height
 end
 ]]
 
 local SHAPES_WIDER = [[
-module incrementalcase.shapes
-
 export function area(width: integer, height: integer): integer
     return width * height
 end
@@ -68,8 +64,6 @@ end
 ]]
 
 local COUNTS = [[
-module incrementalcase.counts
-
 export function total(limit: integer): integer
     local sum: integer = 0
     for index = 1, limit do
@@ -83,8 +77,6 @@ end
 -- The same function, summing in the other order: what it answers and every
 -- fact a caller's check reads of it stand.
 local COUNTS_EDITED = [[
-module incrementalcase.counts
-
 export function total(limit: integer): integer
     local sum: integer = 0
     for index = 1, limit do
@@ -98,8 +90,6 @@ end
 -- The same function, now able to raise: its answer stands, and a caller's
 -- check observes a different callable fact of it.
 local COUNTS_RAISING = [[
-module incrementalcase.counts
-
 export function total(limit: integer): integer
     local sum: integer = 0
     for index = 1, limit do
@@ -114,8 +104,6 @@ end
 ]]
 
 local PLAN = [[
-module incrementalcase.plan
-
 local shapes = require("incrementalcase.shapes")
 const {type Count} = require("incrementalcase.units")
 
@@ -126,8 +114,6 @@ end
 
 -- The same plan, now reading the counts module as well.
 local PLAN_COUNTING = [[
-module incrementalcase.plan
-
 local shapes = require("incrementalcase.shapes")
 const {type Count} = require("incrementalcase.units")
 local counts = require("incrementalcase.counts")
@@ -139,22 +125,16 @@ end
 
 -- Read for its type alone, so the program does not carry it.
 local UNITS = [[
-module incrementalcase.units
-
 export type Count = integer
 ]]
 
 -- The same declaration a line further down.
 local UNITS_MOVED = [[
-module incrementalcase.units
-
 -- A comment that moves the declaration.
 export type Count = integer
 ]]
 
 local UNITS_WIDER = [[
-module incrementalcase.units
-
 -- A comment that moves the declaration.
 export type Count = integer
 
@@ -162,8 +142,6 @@ export type Length = integer
 ]]
 
 local SHAPES_WIDEST = [[
-module incrementalcase.shapes
-
 export function area(width: integer, height: integer): integer
     return width * height
 end
@@ -178,8 +156,6 @@ end
 ]]
 
 local MAIN = [[
-module incrementalcase.main
-
 local counts = require("incrementalcase.counts")
 local plan = require("incrementalcase.plan")
 

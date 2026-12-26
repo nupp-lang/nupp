@@ -6,7 +6,6 @@ annotations: this module validates the declaration, registers its body with the
 compile-time evaluator, checks it in a compile-time context, and publishes a sealed
 program when it is a direct module member. The generator erases the declaration.
 ]]
-module nupp.compiler.check.comptimefunction
 
 local cst = require("nupp.compiler.syntax.cst")
 local hash = require("nupp.compiler.hash")

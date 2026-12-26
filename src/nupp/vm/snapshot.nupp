@@ -1,5 +1,4 @@
 @!internal
-module nupp.vm.snapshot
 
 const provider = require("nupp.runtime.provider.coresnapshot")
 

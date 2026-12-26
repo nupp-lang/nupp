@@ -1,5 +1,3 @@
-module nupp.test.native.managed
-
 -- The managed-fields decision, measured: a runtime struct holding heap
 -- references either lives in the collected heap, where the collector finds it
 -- by walking objects and every store of a managed field pays the insertion

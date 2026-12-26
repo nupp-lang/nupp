@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.runtime.provider.coreuri
-
 const contracts = require("io.internal.contracts")
 const host = require("nupp.runtime.uricalls")
 const whatwg = require("nupp.io.uri.whatwg")

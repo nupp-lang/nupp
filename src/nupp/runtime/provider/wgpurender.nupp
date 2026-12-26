@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.wgpurender
 
 --[[
 The render-side ABI for the pinned wgpu-native library. The compute provider

@@ -1,5 +1,3 @@
-module nupp.core.piecestore
-
 -- Module pieces (nupp.compiler.vm.corepiece) kept in the shared store
 -- (`nupp.core.sharedcache`), so a guest build compiles only the modules whose
 -- pieces it cannot reuse.

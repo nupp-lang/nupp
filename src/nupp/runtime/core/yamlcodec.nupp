@@ -23,7 +23,6 @@ flushed. Events for the emitter come from libyaml's own initializers, which
 copy their strings, so no Nupp memory outlives a call. Every C allocation
 belongs to an owner that frees it on every path out, errors included.
 ]]
-module nupp.runtime.core.yamlcodec
 
 const storage = require("nupp.vm.storagebinding")
 

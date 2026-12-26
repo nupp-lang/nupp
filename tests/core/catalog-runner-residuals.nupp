@@ -1,5 +1,3 @@
-module nupp.core.catalogrunnerresiduals
-
 -- Forms the packaged runner's compiler closure uses that core lowering refused:
 -- a loop-local taken from a parameter and reassigned in the loop, and a switch
 -- expression in a function that owns a value. Each check is a bit of the score.

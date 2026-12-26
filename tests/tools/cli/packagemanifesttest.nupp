@@ -127,7 +127,7 @@ function suite.theManifestMarksItsPackageRootAndIsNoModuleOfIt(): nil
         ["package.nupp"] = "return Manifest(name = \"outer\", edition = 1, include = {\".\"})\n",
         ["nupp.lua"] = "return {name = \"stale\"}\n",
         ["main.nupp"] = "local one = 1\n",
-        ["tools/package.nupp"] = "module tools.package\n",
+        ["tools/package.nupp"] = "",
         ["nested/package.nupp"] = "return Manifest(name = \"nested\")\n",
         ["nested/inner.nupp"] = "local two = 2\n",
     }

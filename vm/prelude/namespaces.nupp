@@ -1,7 +1,6 @@
 -- The compiler installs the three namespaces of this record into each
 -- checked environment. The VM and the compiler provide the operations.
 @!internal
-module nupp.prelude
 
 ----------------------------------------------------------------------------
 -- Resources and aliases

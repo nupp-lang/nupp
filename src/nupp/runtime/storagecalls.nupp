@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.storagecalls
 
 --- The native core's storage operations. A call of one is the core's own
 --- library call, and requiring this module loads nothing: it exists only on

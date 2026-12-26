@@ -13,7 +13,6 @@ A `Transform3` scales, rotates, and then translates. Composition and inversion
 produce a `Mat4` to preserve any shear. Point transformation and perspective
 division are separate operations. Bounds include their endpoints.
 ]]
-module math.geometry
 
 export = {
     f32 = require("math.geometry.f32"),

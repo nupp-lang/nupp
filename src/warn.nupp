@@ -7,7 +7,6 @@ Warnings start enabled; `warn("@off")` disables them and `warn("@on")` enables t
 warn("cannot read ", "settings.json")
 ```
 ]]
-module warn
 
 local log = require("debug.log")
 

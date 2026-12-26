@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostarguments
-
 -- The program's arguments, as the process was started with them: the
 -- bridge's command line is `nupp-core BUNDLE INPUT OUTPUT [ARGUMENT...]`,
 -- and the guest's `arg` is the bundle as its program, then what follows

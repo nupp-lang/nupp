@@ -1,5 +1,3 @@
-module nupp.core.catalogloadentry
-
 -- What a binary chunk publishes, from the chunk the runner compiled beside
 -- this program (catalog-load-entry-chunk): only bytes of exactly the size
 -- its header gives install, the entry install answers runs the chunk's

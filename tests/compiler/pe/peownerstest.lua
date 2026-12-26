@@ -15,8 +15,6 @@ local NAME = "peowners"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module peowners
-
 local function twice(a: integer): integer
     return a * 2
 end

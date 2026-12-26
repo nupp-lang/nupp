@@ -7,7 +7,6 @@ would both read it back as the same string; anything else is double-quoted,
 which every YAML reader takes as a string. Plain Nupp, so the rules are tested
 without the C library.
 ]]
-module serde.yaml.internal.style
 
 const resolve = require("serde.yaml.internal.resolve")
 

@@ -1,5 +1,3 @@
-module harness
-
 const assert2 = require("assert")
 
 -- Shared process, transcript, filesystem, and accounting support for agent

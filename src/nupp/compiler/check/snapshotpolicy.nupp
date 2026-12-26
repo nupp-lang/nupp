@@ -15,7 +15,6 @@ comes after every policy its descriptor reaches; descriptors that reach each oth
 have no such order and are refused.
 See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md).
 ]]
-module nupp.compiler.check.snapshotpolicy
 
 local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")

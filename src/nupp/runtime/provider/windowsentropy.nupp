@@ -1,7 +1,6 @@
 @!internal
 --[[Windows secure random bytes: `BCryptGenRandom` with the system-preferred
 generator, which needs no algorithm handle.]]
-module nupp.runtime.provider.windowsentropy
 
 const entropybytes = require("nupp.runtime.provider.entropybytes")
 

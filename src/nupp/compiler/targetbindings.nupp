@@ -1,5 +1,3 @@
-module nupp.compiler.targetbindings
-
 local IMPLEMENTATIONS: {
     [string]: {[string]: string}
 } = {

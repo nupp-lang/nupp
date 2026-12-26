@@ -1,5 +1,3 @@
-module nupp.compiler.vm.objectsignatures
-
 --[[
 Which functions of a program give typed calls objects, and take them from them
 (specs/todo/compiler/nogc.md#caller-chosen-storage).

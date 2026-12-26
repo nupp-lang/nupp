@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.reflectionshape
 
 -- Public metadata names are adapted separately from private blueprint keys.
 -- Only descriptor records are copied; annotation values and defaults stay intact.

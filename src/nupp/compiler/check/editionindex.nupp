@@ -29,7 +29,6 @@ reads one shape and agrees on the offset by construction:
 `#a` keeps its meaning, the count of elements, and a map's keys are keys, not
 positions, so indexing one is left alone.
 ]]
-module nupp.compiler.check.editionindex
 
 local T = require("nupp.compiler.types")
 local indexedViews = require("nupp.compiler.types.indexedviews")

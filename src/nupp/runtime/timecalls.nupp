@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.timecalls
 
 --- The clocks and calendar under the native core's `os` library, as its
 --- host answers them. A call of one is the core's own library call, and

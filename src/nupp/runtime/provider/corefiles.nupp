@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.corefiles
 
 const filesystem = require("nupp.runtime.filesystem")
 const transfers = require("nupp.runtime.filetransfers")

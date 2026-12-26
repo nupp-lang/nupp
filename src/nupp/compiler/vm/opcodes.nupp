@@ -1,5 +1,3 @@
-module nupp.compiler.vm.opcodes
-
 --[[
 The opcodes a guest graph and the native graphs share with the core's
 bytecode, defined once: the class of each operand, which register operands an

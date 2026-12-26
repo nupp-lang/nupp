@@ -1,5 +1,3 @@
-module nupp.compiler.vm.typedrecords
-
 --[[
 Which record constructions of a graph the typed interpreter builds as typed
 objects (nupp.runtime.core.typedstorage), and how each of their field reads

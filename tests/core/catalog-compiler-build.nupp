@@ -1,5 +1,3 @@
-module nupp.core.catalogcompilerbuild
-
 -- The compiler CLI's `nupp build` run on the core through its real root
 -- (`nupp.tools.vm.root`, what bin/nupp starts), in a fresh project the
 -- case's run starts in: the build reads the project it is run from. First

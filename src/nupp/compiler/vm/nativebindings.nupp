@@ -1,5 +1,3 @@
-module nupp.compiler.vm.nativebindings
-
 -- The native backend supplies these operations. Their modules contribute
 -- checked signatures to a unit, never executable function bodies.
 export const MODULES: {

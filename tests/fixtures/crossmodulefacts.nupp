@@ -1,5 +1,3 @@
-module tests.fixtures.crossmodulefacts
-
 local span = require("bytes.span")
 
 export function scale(value: number): number

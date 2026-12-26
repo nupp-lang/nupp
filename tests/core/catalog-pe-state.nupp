@@ -1,5 +1,3 @@
-module nupp.core.catalogpestate
-
 -- Module state built by the partial evaluator (pemodulestatetest): every
 -- function here reads or writes a top-level local of this module, and this
 -- module's initializer, lowered as any other, checks what they did.

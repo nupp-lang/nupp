@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.modules
-
 -- Each runtime module as a C header and source file. The header holds what
 -- the module declares (its structs, held to the compiler's layout; its
 -- constants; the C functions it declares with `cdef`; its exported

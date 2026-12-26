@@ -33,7 +33,6 @@ its host a turn.
 See [suspension.md](docs/learn/runtime/concurrency/suspension.md) for the handler
 contract and a worked frame handler.
 ]]
-module nupp.suspension.host
 
 local contract = require("nupp.suspension.contracts")
 local selected = require("nupp.suspension.selected")

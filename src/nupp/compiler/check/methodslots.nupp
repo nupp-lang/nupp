@@ -7,7 +7,6 @@ parameter pack does. The runtime name minted here is shared by declarations and
 calls, including calls through an interface, and deliberately excludes the
 return pack because a return type cannot select an overload.
 ]]
-module nupp.compiler.check.methodslots
 
 local hash = require("nupp.compiler.hash")
 

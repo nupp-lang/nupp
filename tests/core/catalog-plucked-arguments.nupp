@@ -1,5 +1,3 @@
-module nupp.core.catalogpluckedarguments
-
 -- `{x, y} = value` fills those parameters from the fields of value that they
 -- name, as main emits `value.x, value.y`; it mixes with named arguments.
 local record Vec

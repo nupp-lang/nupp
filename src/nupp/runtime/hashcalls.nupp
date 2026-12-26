@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.hashcalls
 
 -- The core's digests over a string's bytes (guesthash): the compiler's
 -- content digest as 32 hex digits, and SHA-256 as 64. Requiring the

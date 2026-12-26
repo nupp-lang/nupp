@@ -16,7 +16,6 @@ engine's, until per-declaration queries replace the module as the unit.
 The previous session is restored from the check cache's own records, each
 require cycle among them as one recursive group.
 ]]
-module nupp.compiler.queries.modules
 
 const engine = require("nupp.compiler.queries.engine")
 const {type Engine, type KindCount, type Request} = require("nupp.compiler.queries.engine")

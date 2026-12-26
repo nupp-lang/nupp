@@ -1,5 +1,3 @@
-module nupp.core.catalogscalarmath
-
 local plain = tonumber("2147483647") as integer
 local a = math.i32.wrap(plain)
 local one = math.i32.wrap(tonumber("1") as integer)

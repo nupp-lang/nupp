@@ -1,5 +1,3 @@
-module nupp.core.catalogstringsnul
-
 -- NUL bytes inside strings, as the compiler's fact keys carry them: Lua's
 -- deprecated %z class still matches one. Each check is a bit.
 

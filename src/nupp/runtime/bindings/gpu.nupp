@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.bindings.gpu
 
 local contracts = require("nupp.gpu.contracts")
 local target = require("nupp.runtime.target")

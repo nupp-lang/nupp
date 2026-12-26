@@ -1,5 +1,3 @@
-module nupp.serde.internal.json.syntax
-
 local json = require("nupp.serde.internal.json.values")
 local errors = require("nupp.serde.internal.errors")
 local recipes = require("nupp.codec.json.internal.recipe")

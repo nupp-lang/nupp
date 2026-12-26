@@ -1,5 +1,3 @@
-module nupp.core.catalogserdejson
-
 local json = require("serde.json")
 
 local score = 0

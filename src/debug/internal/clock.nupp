@@ -1,7 +1,5 @@
 @!internal
 
-module debug.internal.clock
-
 -- `os.time` is NYI in LuaJIT and stitches the trace it stands on, so the second
 -- is read through the FFI there. The drift check is what keeps a resolved-but-wrong-
 -- width `time` from answering nonsense: some Windows CRTs inline it to `_time64`

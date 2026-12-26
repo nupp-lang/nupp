@@ -1,5 +1,3 @@
-module nupp.core.catalogerrorsmethods
-
 -- A library error in a method call counts arguments from the one after self,
 -- as Lua does; string arguments take numbers as their text.
 local function says(ok: boolean, message: string, line: integer, text: string): boolean

@@ -12,7 +12,6 @@ from `__cmp`.
 The rules are the language core's method protocol
 (specs/design/planning/rewrite-core/language-core.md#method-protocol).
 ]]
-module nupp.compiler.check.protocolmethods
 
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")

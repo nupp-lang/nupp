@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.markdowntext
 
 -- Rust-compatible maximal valid prefixes of malformed UTF-8 sequences.
 -- The ordinary utf8 decoder instead replaces each malformed byte.

@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsopen
-
 -- Generic packs pass a callback's arguments and results through whole: a
 -- function with open results returns every result of the call last in its
 -- return, after any fixed ones.

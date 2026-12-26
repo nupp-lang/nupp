@@ -1,5 +1,4 @@
 @!internal
-module nupp.compiler.aot.reducers
 
 --- The closed exact and extremum reducer contracts. The older floating order
 --- contracts keep their existing IR identities; these append the input element

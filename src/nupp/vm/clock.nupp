@@ -1,4 +1,3 @@
 @!internal
-module nupp.vm.clock
 
 export = require("nupp.runtime.provider.coreclock")

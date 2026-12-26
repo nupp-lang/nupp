@@ -2,7 +2,6 @@
 The towers of Hanoi with thirteen disks. Ported from Are We Fast Yet's Towers
 (MIT, see bench/awfy/notices/).
 ]]
-module awfy.towers
 
 local benchmark = require("awfy.benchmark")
 

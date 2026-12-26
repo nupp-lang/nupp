@@ -39,7 +39,6 @@ Use `style` for terminal colors and `table` for aligned columns.
 See
 [command-line-applications.md](docs/learn/projects/command-line-applications.md).
 ]]
-module io.cli
 
 local cliModule = {}
 const {type Entry} = require("nupp.derive")

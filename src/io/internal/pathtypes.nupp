@@ -1,5 +1,4 @@
 @!internal
-module io.internal.pathtypes
 
 const _IMPLEMENTATION_REQUIRES = "@requires-dynamically io.internal.path"
 local paths: any = nil

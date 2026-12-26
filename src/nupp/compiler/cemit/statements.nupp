@@ -1,5 +1,3 @@
-module nupp.compiler.cemit.statements
-
 -- Checked Nupp statements as C statements, with the comments the source
 -- puts between them. Control flow keeps its shape: `if`/`elseif`/`else`,
 -- `while`, `repeat`. An affine local (an owner: a string builder, an arena)

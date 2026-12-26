@@ -1,5 +1,4 @@
 @!internal
-module nupp.io.internal.bounds
 
 export const MAX_EXACT_INTEGER = 9007199254740991
 

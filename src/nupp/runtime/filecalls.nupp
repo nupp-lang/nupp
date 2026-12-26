@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.filecalls
 
 --- The system calls under the native core's file layer, as its host answers
 --- them. A call of one is the core's own library call, and requiring this

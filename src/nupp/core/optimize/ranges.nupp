@@ -1,5 +1,3 @@
-module nupp.core.optimize.ranges
-
 --[[
 Range-check elimination: a branch whose way a compare ahead of it decides goes
 that way.

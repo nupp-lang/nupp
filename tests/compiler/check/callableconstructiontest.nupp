@@ -353,7 +353,6 @@ end
 function suite.exportedInterfacesExposeTheirStaticNamespace(): nil
     local parsed, errors = compile(
         [[
-module callable
 export sealed interface Factory
     function of(value: string): string return value end
 end

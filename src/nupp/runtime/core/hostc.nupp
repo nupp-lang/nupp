@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostc
-
 -- What every call the core makes into the C library shares: the error number
 -- a failed call left, and C strings made from the program's strings. The
 -- calls themselves are `cdef function` declarations in the modules that

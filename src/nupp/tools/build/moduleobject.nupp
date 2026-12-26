@@ -1,5 +1,3 @@
-module nupp.tools.build.moduleobject
-
 -- A relocatable, plain-data view of one parsed module: its path, its name, and the
 -- project modules it depends on. Workers emit these without checker identities, and
 -- the coordinator links them into the components it schedules.

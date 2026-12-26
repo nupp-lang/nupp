@@ -1,5 +1,4 @@
 @!internal
-module nupp.digest.mac
 
 local {type Span} = require("bytes.span")
 

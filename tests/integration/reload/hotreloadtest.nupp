@@ -169,7 +169,7 @@ function M.cliWatchReplaysPublishedBodiesForSnapshots(): nil
     end
 
     local function generation(value: any)
-        return ("module watched\nexport function value(): integer return %d end\n"):format(value)
+        return ("export function value(): integer return %d end\n"):format(value)
     end
 
     local program = [[
@@ -221,7 +221,6 @@ function M.cliWorkersUseTheLoadedSourceGeneration(): nil
     local function generation(offset: any)
         return (
             [[
-module watched
 const dependency = require("dependency")
 export function value(base: integer): integer
     return base + dependency.value() + %s
@@ -247,7 +246,7 @@ print(watched.withLiteral(2))
     local files: any = {
         ["nupp.lua"] = "return {include = {\"src\"}}\n",
         ["writer.lua"] = WRITER,
-        ["src/dependency.nupp"] = "module dependency\nexport function value(): integer return 5 end\n",
+        ["src/dependency.nupp"] = "export function value(): integer return 5 end\n",
         ["src/watched.nupp"] = generation(1),
         ["main.nupp"] = work,
     }
@@ -289,7 +288,6 @@ function M.cliSourceEntryCopiesAWorkerOutline(): nil
             [
                 "main.nupp"
             ] = [[
-module main
 local offset: integer = 6
 print("entry")
 local function work(inset: integer): integer

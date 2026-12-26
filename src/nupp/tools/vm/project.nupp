@@ -1,5 +1,3 @@
-module nupp.tools.vm.project
-
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local tableProvider = require("nupp.compiler.syntax.triviaarena.table")
 

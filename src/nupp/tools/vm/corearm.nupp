@@ -1,5 +1,3 @@
-module nupp.tools.vm.corearm
-
 local fs = require("nupp.compiler.fs")
 local armruntime = require("nupp.core.armruntime")
 local codec = require("nupp.compiler.project.nativeplaincodec")

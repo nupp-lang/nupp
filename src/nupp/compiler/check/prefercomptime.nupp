@@ -8,7 +8,6 @@ explicit `comptime do` uses instead of maintaining a weaker syntactic imitation 
 environment. It is opt-in and first applies cheap shape filters: only no-input
 functions containing real work reach evaluation.
 ]]
-module nupp.compiler.check.prefercomptime
 
 local lints = require("nupp.compiler.lints")
 local state = require("nupp.compiler.check.state")

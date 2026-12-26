@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.pollcalls
 
 --- The shared libuv readiness service under the native core's reactor. A call
 --- of one is the core's own library call, and requiring this module loads

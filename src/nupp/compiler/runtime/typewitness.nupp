@@ -1,5 +1,4 @@
 @!internal
-module nupp.compiler.runtime.typewitness
 
 local metatable = require("nupp.internal.metatable")
 

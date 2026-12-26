@@ -44,7 +44,6 @@ assert(stream:get(3) == "raw")
 assert(native.decodevaluefrom(stream) == 7 and #stream == 0)
 ```
 ]]
-module serde.native
 
 local core = require("nupp.serde.internal.value")
 local target = require("nupp.runtime.target")

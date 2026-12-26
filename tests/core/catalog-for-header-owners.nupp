@@ -1,5 +1,3 @@
-module nupp.core.catalogforheaderowners
-
 -- A generic `for` whose header makes a fresh owner: the loop holds the
 -- iterator state it was given and closes it once, when the loop runs out, when
 -- it is left by break, and when a raise leaves it. Each check is a bit of the

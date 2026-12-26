@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.compiler.nativehash
-
 -- The native spelling of the compiler's portable content digest. This lives in host
 -- services rather than `nupp.compiler.hash` because the portable lua51 compiler has no
 -- FFI and must remain able to compute every cache key itself.

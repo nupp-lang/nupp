@@ -1,5 +1,3 @@
-module nupp.compiler.vm.structdefaults
-
 local lexer = require("nupp.compiler.syntax.lexer")
 
 -- A struct's instance on the core is its bytes, with no name a field is

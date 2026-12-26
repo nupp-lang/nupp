@@ -9,7 +9,6 @@ out of SQLite's memory before answering it, and counts the connections and
 statements it holds open. Columns and parameters are numbered as SQLite
 numbers them here: columns from zero, parameters from one.
 ]]
-module sqlite.internal.contracts
 
 --- A storage class, as SQLite names the five.
 export type StorageClass = "integer" | "float" | "text" | "blob" | "null"

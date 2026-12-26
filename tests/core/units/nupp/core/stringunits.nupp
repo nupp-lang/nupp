@@ -1,5 +1,3 @@
-module nupp.core.stringunits
-
 -- Core strings (nupp.runtime.core.corestrings), Lua patterns
 -- (nupp.runtime.core.corepattern) and the error report's prefix rule
 -- (nupp.runtime.core.reportprefix) on the owned backend. Strings come in as

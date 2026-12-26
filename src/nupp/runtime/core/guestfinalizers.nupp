@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestfinalizers
-
 -- Finalizers on the core: Lua 5.5's `__gc` (runtime Decision 12).
 -- setmetatable marks a table whose new metatable has a __gc (guestmeta), and
 -- a collection that finds it dead makes it pending, resurrected with what it

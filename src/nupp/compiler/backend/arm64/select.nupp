@@ -1,5 +1,3 @@
-module nupp.compiler.backend.arm64.select
-
 --[[
 Instruction selection for arm64: machine IR under an allocation to the words
 of one function. Each family of operations has a selection function of its own

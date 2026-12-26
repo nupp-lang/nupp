@@ -1,5 +1,3 @@
-module nupp.compiler.numbertext
-
 -- Exact numeric text for compiler constants and generated source.
 
 export function literal(value: number): string

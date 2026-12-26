@@ -1,5 +1,3 @@
-module nupp.core.catalogreactorstale
-
 -- Opaque poller ownership, readiness retirement and completion-before-park.
 const poll = require("nupp.runtime.pollcalls")
 const rawfiles = require("nupp.runtime.filecalls")

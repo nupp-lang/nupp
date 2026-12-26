@@ -32,7 +32,6 @@ passing a number literal.
 Build one root per stream. Finish each child container before closing its
 parent, then call `finish` to retrieve the root value.
 ]]
-module serde.valuebuilder
 
 local implementation = require("nupp.serde.internal.valuebuilder")
 

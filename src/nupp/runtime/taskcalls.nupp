@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.taskcalls
 
 --- The native core's scheduler primitives, under the scheduler written in
 --- Nupp (`nupp.runtime.scheduler`). A call of one is the core's own library

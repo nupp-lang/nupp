@@ -1,5 +1,3 @@
-module nupp.compiler.backend.x64.win64stack
-
 local ir = require("nupp.compiler.backend.ir")
 local reader = require("nupp.compiler.backend.reader")
 local abi = require("nupp.compiler.backend.x64.abi")

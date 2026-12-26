@@ -1,5 +1,3 @@
-module nupp.core.catalogweakwrappers
-
 -- A weak-keyed cache whose values hold their keys, as the compiler's
 -- construction wrappers are kept: an entry lives while its key does, and
 -- once both are garbage the entry goes with them, so a later key never finds

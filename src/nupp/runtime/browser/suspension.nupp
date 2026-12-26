@@ -18,7 +18,6 @@ The browser host must install its effect transport before consumers load
 [](coroutine). Handler, source, and waiting state stays local to each Lua
 state, and scheduling operations never resolve the service again.
 ]]
-module nupp.runtime.browser.suspension
 
 const assert2 = require("assert")
 

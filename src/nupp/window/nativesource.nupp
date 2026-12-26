@@ -8,7 +8,6 @@
 window test holds [](layoutinfo) to what it prints. No operation takes the
 struct yet: the first one that accepts it must also reject an unknown version.
 ]]
-module nupp.window.nativesource
 
 --- The version this declaration is.
 export const VERSION: integer = 1

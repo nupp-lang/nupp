@@ -1,5 +1,3 @@
-module nupp.core.catalogmarkdown
-
 const markdown = require("nupp.runtime.provider.markdownlibrary")
 const codec = require("nupp.runtime.provider.markdowntext")
 

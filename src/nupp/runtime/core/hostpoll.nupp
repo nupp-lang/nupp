@@ -1,5 +1,3 @@
-module nupp.runtime.core.hostpoll
-
 -- The guest scheduler and file completions share the native owner loop.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")

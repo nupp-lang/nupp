@@ -1,5 +1,3 @@
-module nupp.core.catalogsharedbytes
-
 const {SharedBytes as SharedBytes2} = require("bytes")
 const {type SharedBytes as SharedBytes2} = require("bytes")
 const bytes = require("bytes")

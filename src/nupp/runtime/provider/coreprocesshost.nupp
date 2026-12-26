@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.coreprocesshost
 
 const processes = require("nupp.runtime.processes")
 const files = require("nupp.runtime.files")

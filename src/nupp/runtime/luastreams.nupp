@@ -15,7 +15,6 @@ exit yet, so bytes held past a call would be lost by a program that ends
 without closing its file, where Lua's state closing (or C's `exit`) writes
 them. `setvbuf("no")` writes each value as it comes.
 ]]
-module nupp.runtime.luastreams
 
 const files = require("nupp.runtime.files")
 const luaargs = require("nupp.runtime.luaargs")

@@ -79,7 +79,6 @@ local function fixture()
     local name = "nupp.runtime.ownedcallablefixture"
     return checked(
         [[
-module nupp.runtime.ownedcallablefixture
 local record Resource
     value: integer
 end

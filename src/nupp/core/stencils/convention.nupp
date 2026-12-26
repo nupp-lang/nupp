@@ -4,7 +4,6 @@ the order of the arguments (native/corec/nuppstencil.h) and clang picks the
 registers, so each is read from what clang compiles: a probe for each argument
 answers it, and the move into the result register names where it was.
 ]]
-module nupp.core.stencils.convention
 
 --- The arguments, in order.
 export const ARGUMENTS: {string} = {"frame", "regs", "ctx", "i0", "i1", "i2", "i3", "f0", "f1"}

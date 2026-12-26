@@ -2,7 +2,6 @@
 What every benchmark is: a body the harness times and a check of its answer.
 Ported from Are We Fast Yet's `Benchmark` (MIT, see bench/awfy/notices/).
 ]]
-module awfy.benchmark
 
 --- What the harness runs.
 export interface Runnable

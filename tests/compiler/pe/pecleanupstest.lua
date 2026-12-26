@@ -29,8 +29,6 @@ local NAME = "pecleanups"
 local PATH = "=" .. NAME .. ".nupp"
 
 local SOURCE = [[
-module pecleanups
-
 local closed: integer = 0
 
 local record File is own.Closeable
@@ -1001,8 +999,6 @@ end
 -- peCleanups runs `bundling` to that release.
 function M.theInitializerRegistersTheCleanupFunctionsTypesName()
     local source = [[
-module pecleanups
-
 local record Token
     n: integer
 end

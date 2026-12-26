@@ -5,7 +5,6 @@ Pages are written as `route/index.html`, so every link out of one is relative to
 its own depth. The symbol index resolves Markdown references to declarations.
 A name that two modules both export is dropped rather than guessed at.
 ]]
-module nupp.tools.doc.urls
 
 const {type Module} = require("nupp.tools.doc.internal.extract")
 

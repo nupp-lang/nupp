@@ -1,5 +1,3 @@
-module nupp.core.catalograwadmission
-
 -- The calls, windows and closures the runner alters to hold raw admission
 -- to its contract (tests/core/guests/run.lua): a static call staging three
 -- arguments, a function answering two results, and a closure of a nested

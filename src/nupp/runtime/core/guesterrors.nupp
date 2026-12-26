@@ -1,5 +1,3 @@
-module nupp.runtime.core.guesterrors
-
 -- Runtime errors on the core: the faults an operation reports, phrased as
 -- Lua 5.5 phrases them, with the position of the line that raised them.
 const native = require("nupp.runtime.vm.intrinsics")

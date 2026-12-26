@@ -14,7 +14,6 @@ its reply carry arrays and regions back (`nupp.runtime.provider.corechannels`).
 The endpoints the worker still holds close as it ends, before its parent
 learns it has.
 ]]
-module nupp.runtime.workerentry
 
 local lanes = require("nupp.runtime.workerlanes")
 local channels = require("nupp.runtime.provider.corechannels")

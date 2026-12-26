@@ -1,5 +1,3 @@
-module nupp.core.pemerge
-
 export function adjust(value: int64, floor: int64): int64
     if value < floor then
         return floor + (floor - value)

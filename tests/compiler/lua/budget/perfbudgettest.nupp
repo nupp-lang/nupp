@@ -98,10 +98,10 @@ function M.theProjectWalkNeverListsTheOutputDirectory(): nil
     local envMod = loader("nupp.compiler.project.env")
     local files = loader("io.internal.files")
     local dir = temporary()
-    writeFile(dir .. "/src/main.nupp", "module main\nexport = true\n")
-    writeFile(dir .. "/top.nupp", "module top\nexport = true\n")
-    writeFile(dir .. "/build/rust/target/debug/deps/stray.nupp", "module stray\nexport = true\n")
-    writeFile(dir .. "/build/generated/tool/made.nupp", "module made\nexport = true\n")
+    writeFile(dir .. "/src/main.nupp", "export = true\n")
+    writeFile(dir .. "/top.nupp", "export = true\n")
+    writeFile(dir .. "/build/rust/target/debug/deps/stray.nupp", "export = true\n")
+    writeFile(dir .. "/build/generated/tool/made.nupp", "export = true\n")
 
     local listed = {}
     local list = files.list

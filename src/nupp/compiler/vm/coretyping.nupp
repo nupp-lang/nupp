@@ -1,5 +1,3 @@
-module nupp.compiler.vm.coretyping
-
 --[[
 Which values of a function's graph the typed interpreter
 (specs/todo/compiler/core-interpreter.md) holds unboxed: an integer (`i`) or

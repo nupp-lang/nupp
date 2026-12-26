@@ -1,5 +1,3 @@
-module nupp.core.collectorunits
-
 -- Collector edge cases on the owned backend, beside gcunits and weakunits:
 -- roots retired while idle and while marking, objects allocated while a
 -- cycle sweeps, finalizer marks made while marking and again after a

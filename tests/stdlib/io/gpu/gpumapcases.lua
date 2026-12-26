@@ -29,7 +29,6 @@ end
 
 local function maxDepth(depth)
     local lines = {
-        "module gputestdepth",
         'local span = require("bytes.span")',
         '@gpu',
         "local function runKernel(exclusive output: span.WriteSpan<uint32>, borrows input: span.Span<uint32>, last: int32): nil",
@@ -79,7 +78,7 @@ local M = {}
 
 function M.refusals()
     local kernels = require("nupp.compiler.gpu.kernels")
-    local template = [[module gputestrefusal
+    local template = [[
 local span = require("bytes.span")
 @gpu
 local function runKernel(exclusive output: span.WriteSpan<uint32>%s): nil
@@ -186,7 +185,7 @@ end
 
 function M.elements(open, check, upload, readdownload, dispatch)
     local storage = require("nupp.runtime.storage")
-    local template = [[module gputestelements
+    local template = [[
 local simd = require("simd")
 local span = require("bytes.span")
 local type Element = %s
@@ -256,7 +255,7 @@ function M.geometryProjection(open, check, upload, readdownload, dispatch)
     -- One affine transform row over signed coordinates in separate, packed spans.
     -- The GPU profile supports i32 arithmetic. These values fit in i32 and are
     -- also exact in the scalar binary32 reference.
-    local source = [[module gpugeometry
+    local source = [[
 local span = require("bytes.span")
 @gpu
 local function projectKernel(exclusive output: span.WriteSpan<int32>, borrows x: span.Span<int32>,
@@ -333,7 +332,7 @@ export const project = projectKernel
     check(readdownload(ctx, result, 0, bytes, values))
 
     local reference = cpuModule(
-        [[module gpugeometryreference
+        [[
 const Vec3 = require("math.geometry.f32").Vec3
 export function project(x: number, y: number, z: number): number
     return Vec3.dot(Vec3(x, y, z), Vec3(2, -3, 5)) + 7
@@ -358,7 +357,7 @@ end
 
 local function publicSpec(element, extra, value, uniforms)
     local internal = require("nupp.gpu.internal")
-    local template = [[module gputestspec
+    local template = [[
 local span = require("bytes.span")
 @gpu
 local function runKernel(exclusive output: span.WriteSpan<%s>, borrows input: span.Span<%s>%s): nil
@@ -388,7 +387,7 @@ end
 local function packedBooleans(context, count)
     local storage = require("nupp.runtime.storage")
     local witness = cpuModule(
-        [[module gpubooleanwitness
+        [[
 export const element = ffi.typeof<boolean>()
 ]],
         "gpubooleanwitness.nupp",

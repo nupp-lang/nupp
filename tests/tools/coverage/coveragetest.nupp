@@ -142,8 +142,6 @@ end
 -- exactly what it was.
 local FIXTURE = table.concat(
     {
-        "module sample",
-        "",
         "local record Counter",
         "    count: integer",
         "",
@@ -439,8 +437,6 @@ function M.aSwitchOfOnlyAnElseArmGivesItsValueCounted(): nil
     local path = "coverage-fixture/onlyelse.nupp"
     local source = table.concat(
         {
-            "module onlyelse",
-            "",
             "export function run(n: integer): string",
             "    local label = switch n do",
             "        else -> \"only\"",

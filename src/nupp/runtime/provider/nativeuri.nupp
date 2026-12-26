@@ -5,7 +5,6 @@ provider, over the VM's `nupp.vm.uri` primitive rather than the native
 library's C ABI. Absent components stay distinct from present empty strings,
 and parsing errors return `nil, message`.
 ]]
-module nupp.runtime.provider.nativeuri
 
 local contracts = require("io.internal.contracts")
 const host = require("nupp.vm.uri")

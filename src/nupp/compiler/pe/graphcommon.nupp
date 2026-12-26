@@ -4,7 +4,6 @@ handler ABI's parameters, which operations are pure, how an instruction is
 appended and its operands renamed, and the analyses of a closed-block graph
 a pass may ask for.
 ]]
-module nupp.compiler.pe.graphcommon
 
 local graph = require("nupp.compiler.vm.graph")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")

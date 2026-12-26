@@ -1,5 +1,3 @@
-module nupp.runtime.core.stacks
-
 -- Frame stacks that grow in chunks (`frames.Chunk`). Frames never move, as
 -- frames, marks and the handlers' registers hold their addresses, so a
 -- stack grows by mapping a chunk above the one holding its top frame, each

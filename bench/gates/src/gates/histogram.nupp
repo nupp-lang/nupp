@@ -14,7 +14,6 @@ operation did not issue the operations it should have issued meanwhile, and
 those missing samples, each one expected interval shorter than the last, are
 recorded in their place.
 ]]
-module gates.histogram
 
 --- Values below this are exact; above it, buckets are 1/1024 of their octave.
 local EXACT_LIMIT: integer = 2048

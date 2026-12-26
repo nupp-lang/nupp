@@ -25,7 +25,6 @@ byte bound is not retained at all: the caller keeps the result it computed and
 the next request computes it again. A cache is an object its owner passes in.
 Nothing is retained merely because the process stays alive.
 ]]
-module nupp.compiler.pe.cache
 
 local hash = require("nupp.compiler.hash")
 local numeric = require("nupp.compiler.pe.numeric")

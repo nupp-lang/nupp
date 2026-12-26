@@ -1,5 +1,3 @@
-module nupp.compiler.builtinextensions
-
 -- Existing host tables retain their identity. Checked private modules supply
 -- additional members and publish that same table as their internal value.
 local T = require("nupp.compiler.types")

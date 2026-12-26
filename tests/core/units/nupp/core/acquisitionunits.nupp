@@ -1,5 +1,3 @@
-module nupp.core.acquisitionunits
-
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const service = require("nupp.runtime.core.servicescope")

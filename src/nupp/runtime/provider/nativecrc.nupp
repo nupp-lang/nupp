@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.provider.nativecrc
 
 local native = require("nupp.runtime.native")
 

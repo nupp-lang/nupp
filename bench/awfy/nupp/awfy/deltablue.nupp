@@ -7,7 +7,6 @@ The suite's class tree becomes interfaces with default methods:
 `AbstractConstraint` above `UnaryConstraint` and `BinaryConstraint`, each of
 which the concrete constraints take.
 ]]
-module awfy.deltablue
 
 local {type Runnable} = require("awfy.benchmark")
 local som = require("awfy.som")

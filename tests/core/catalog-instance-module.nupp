@@ -1,5 +1,3 @@
-module nupp.core.cataloginstancemodule
-
 -- A Nupp module that catalog-module-instances starts as instances of its
 -- own, compiled as a chunk (corechunk.compileModule): each instance holds
 -- its own state, and its requires, a core call module's included, answer

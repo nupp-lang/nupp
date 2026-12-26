@@ -1,5 +1,3 @@
-module nupp.core.catalognumberbranch
-
 -- The operands are arguments, so each comparison is made as the guest runs.
 local function choose(a: number, b: number, below: number, zero: number): boolean
     if a < b then

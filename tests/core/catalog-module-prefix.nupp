@@ -1,5 +1,3 @@
-module nupp.core.catalogmoduleprefix
-
 local function identity(value: boolean): boolean
     return value
 end

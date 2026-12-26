@@ -14,7 +14,6 @@ saves, a `transient` list in a per-shape save policy, is an exception the
 `snapshot-field-override` lint reports.
 See [snapshot policies](docs/learn/runtime/data/snapshot-policies.md#capturability).
 ]]
-module nupp.compiler.check.snapshotcapture
 
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")

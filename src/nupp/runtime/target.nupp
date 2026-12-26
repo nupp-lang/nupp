@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.target
 
 --- The VM running this code: `luajit`, which every artifact targets.
 export const dialect: string = "luajit"

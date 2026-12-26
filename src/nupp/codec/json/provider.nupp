@@ -1,5 +1,4 @@
 @!internal
-module nupp.codec.json.provider
 
 local contracts = require("serde.json.internal.contracts")
 

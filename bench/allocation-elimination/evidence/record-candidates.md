@@ -51,8 +51,6 @@ bundle used for the reported row has SHA-256
 To reproduce the positive driver, stage the original module once with `require("nupp.core.guestbuild").declareProgram("tests/core/catalog-instance-module")` in `nupp run`. Save this entry as `build/allocation-candidates/pair-driver.nupp`.
 
 ```nupp
-module nupp.core.catalogrecordprobe
-
 const fixture = require("nupp.core.cataloginstancemodule")
 
 export const result = fixture.pair(2, 3)

@@ -1,5 +1,3 @@
-module nupp.core.catalogcallsgeneric
-
 -- Generic functions on the core: plain type parameters erase to dynamic
 -- values, across higher-order calls and several results.
 local function identity<T>(x: T): T

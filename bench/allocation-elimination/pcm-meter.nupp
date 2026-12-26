@@ -1,5 +1,3 @@
-module nupp.bench.pcmmeter
-
 -- A block of 4096 interleaved stereo PCM16 frames. The meter decodes each
 -- frame, then computes channel energy and counts samples at the rails.
 local FRAMES = 4096

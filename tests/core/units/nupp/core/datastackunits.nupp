@@ -1,5 +1,3 @@
-module nupp.core.datastackunits
-
 -- Task data stack fixtures on the owned backend (stacks.reserveData,
 -- frames.dataMark and frames.restoreData): reservations and pops, the guard
 -- gap, the marks frames save at a call and restore at a return, a raise and

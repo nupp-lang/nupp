@@ -22,7 +22,6 @@ The functions are registered as the walk declares them and judged at the end of
 the file, once every use has been seen. The expansion itself is the program graph's
 (`nupp.compiler.vm.inlineexpansion`), which copies the body to each call.
 ]]
-module nupp.compiler.check.inlining
 
 local hash = require("nupp.compiler.hash")
 local cst = require("nupp.compiler.syntax.cst")

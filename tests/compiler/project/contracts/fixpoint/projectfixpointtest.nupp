@@ -243,7 +243,6 @@ printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
         write(
             dir .. "/vm/prelude/namespaces.nupp",
             [[@!internal
-module nupp.prelude
 local record Namespaces
     nupp: {}
     types: {}
@@ -255,11 +254,11 @@ export = Namespaces
         )
         write(
             dir .. "/vm/prelude/libraries.nupp",
-            "module nupp.libraries\nlocal record Libraries\n    os: {}\nend\nexport = Libraries\n"
+            "local record Libraries\n    os: {}\nend\nexport = Libraries\n"
         )
         write(
             dir .. "/vm/prelude/globals.nupp",
-            [[module nupp.globals
+            [[
 local record FileCleanup
     close: function(): nil
 end

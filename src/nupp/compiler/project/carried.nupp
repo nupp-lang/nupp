@@ -7,7 +7,6 @@ of one of these names to its file, and the declaration fingerprint stamps
 stored checks with the content of every file a check can read. Kept here, the
 two cannot drift: a module added to the map is resolved and stamped at once.
 ]]
-module nupp.compiler.project.carried
 
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 

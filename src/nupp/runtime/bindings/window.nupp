@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.bindings.window
 
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativewindow"
 

@@ -1,5 +1,3 @@
-module nupp.core.x64runtime
-
 -- Selects the checked guest runtime. The link supplies the C bridge imports
 -- and the entry wrapper.
 local guestbuild = require("nupp.core.guestbuild")

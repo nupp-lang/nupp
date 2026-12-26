@@ -1,5 +1,4 @@
 @!internal
-module nupp.workers.internal.support
 
 local {type Scope} = require("nupp.workers.contracts")
 

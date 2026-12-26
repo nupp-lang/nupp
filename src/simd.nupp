@@ -37,7 +37,6 @@ See
 [simd-programming.md](docs/learn/performance/ahead-of-time/simd-programming.md)
 for the complete SIMD contract.
 ]]
-module simd
 
 const {type Span, type WriteSpan} = require("nupp.mem.span")
 

@@ -9,7 +9,6 @@ check and nothing else. `./bin/nupp task syntax-tree` writes it, formatted,
 and `tests/nupp/compiler/syntax/syntaxtreetest.nupp` holds the checked-in
 module to it.
 ]]
-module nupp.compiler.syntax.productions.generate
 
 local declare = require("nupp.compiler.syntax.productions.declare")
 local productions = require("nupp.compiler.syntax.productions")
@@ -68,7 +67,6 @@ accessor refuses a node of another kind.
     .. [[
 
 
-module nupp.compiler.syntax.syntaxtree
 
 local postorder = require("nupp.compiler.syntax.postorder")
 
@@ -187,7 +185,6 @@ record is of the table's kind.
     .. [[
 
 
-module nupp.compiler.syntax.syntaxfields
 
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 

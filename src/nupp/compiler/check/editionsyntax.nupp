@@ -8,7 +8,6 @@ Both make the same pieces: tokens placed where the written code stands, names,
 argument lists, and a call wrapped in a library function that adjusts what it
 answers.
 ]]
-module nupp.compiler.check.editionsyntax
 
 local metatable = require("nupp.internal.metatable")
 local lexer = require("nupp.compiler.syntax.lexer")

@@ -243,7 +243,6 @@ end
 function M.anInterfaceCarriesTheFact(): nil
     local interfaceimage = loader("nupp.compiler.project.interfaceimage")
     local library = checked("heaplibrary", [[
-module heaplibrary
 export record Item
     n: integer
 end
@@ -267,7 +266,6 @@ end
     worker.openDocument(
         path,
         [[
-module heapconsumer
 local heaplibrary = require("heaplibrary")
 export function adds(n: integer): integer
     return heaplibrary.add(n, 1)

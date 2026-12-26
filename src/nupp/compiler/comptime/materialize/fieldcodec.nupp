@@ -1,5 +1,3 @@
-module nupp.compiler.comptime.materialize.fieldcodec
-
 -- Materializes keyed record-field projection from `types.reflect.Info`.
 
 local apiidentity = require("nupp.compiler.apiidentity")

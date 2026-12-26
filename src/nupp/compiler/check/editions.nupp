@@ -6,7 +6,6 @@ it, because each fix names a type only the rest of the file settles: the type
 an initializer has, the use that says what an empty `{}` holds, or the type a
 constant meets.
 ]]
-module nupp.compiler.check.editions
 
 local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")

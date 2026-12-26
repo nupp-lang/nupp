@@ -1,5 +1,3 @@
-module nupp.runtime.core.framestores
-
 --[[
 Backing stores in frame storage: the words a collection placed in the frame
 class keeps its elements in, which grow with it

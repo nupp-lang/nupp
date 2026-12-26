@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.buffercalls
 
 local record BufferCalls
     create: function(bytes: string, capacity: integer): any

@@ -11,7 +11,6 @@ local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]"
 local TARGET = "aarch64-apple-darwin"
 
 local MODEL = [[
-module model
 export struct Box
     base: uint64
 end
@@ -31,7 +30,6 @@ export function view(value: Box*): uint64
 end
 ]]
 local CLIENT = [[
-module client
 const api = require("model")
 const other = api
 export function use(value: uint64): uint64
@@ -464,12 +462,10 @@ function M.syntheticValueExportAliasIsExplicitlyUnsupported()
             )
         end,
         [[
-module model
 local function implementation(value: uint64): uint64 return value end
 export const alias = implementation
 ]],
         [[
-module client
 const api = require("model")
 export function use(value: uint64): uint64 return api.alias(value) end
 ]]
@@ -563,7 +559,6 @@ function M.checkedIntrinsicsOutsideTheBodyBatchRetainTheirContracts()
         end,
         nil,
         [[
-module nupp.test.client
 const native = require("nupp.runtime.vm.intrinsics")
 export function use(value: uint64): uint64 return native.word(native.index(value)) end
 ]],
@@ -835,7 +830,6 @@ local function externalBatchFixture(callback)
         end,
         nil,
         [[
-module nupp.test.client
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 export function use(value: uint64): int64 return native.index(value) end

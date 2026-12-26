@@ -1,5 +1,4 @@
 @!internal
-module nupp.array
 
 local {type Span, type Writable, type WriteSpan} = require("nupp.mem.span")
 local {type Layout as ColumnLayout} = require("nupp.array.internal.layout")

@@ -24,7 +24,6 @@ Add it with interface restore (the plan's `edge-cache-interfaces` task).
 Records are plain data in `nupp.compiler.project.store` files, so a damaged or
 foreign one is a miss. Never load-bearing: deleting them costs a compile.
 ]]
-module nupp.compiler.project.edges
 
 local storeMod = require("nupp.compiler.project.store")
 local fs = require("nupp.compiler.fs")

@@ -4,7 +4,6 @@ What the graph stage knows of a handler graph before it copies it
 evaluated with its instruction known, what a call can do to memory, and
 the edges a specialized handler leaves by.
 ]]
-module nupp.compiler.pe.graphrules
 
 local graphcommon = require("nupp.compiler.pe.graphcommon")
 

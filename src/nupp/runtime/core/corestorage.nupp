@@ -1,5 +1,3 @@
-module nupp.runtime.core.corestorage
-
 -- Typed storage owns an external common.Storage descriptor in word backing;
 -- Header.auxPtr names that descriptor even when its data is empty. Descriptor
 -- lengths and capacity are bytes, while the public accessors count elements.

@@ -121,7 +121,6 @@ function M.workspaceChecksReuseDependencyInterfaces(): nil
             writeWorkspaceFile(
                 fs.join(a, "src/a.nupp"),
                 [[
-module a
 local b = require("b")
 export function value(): integer
     return b.value()
@@ -131,7 +130,6 @@ end
             writeWorkspaceFile(
                 fs.join(b, "src/b.nupp"),
                 [[
-module b
 local c = require("c")
 export function value(): integer
     return c.value()
@@ -145,7 +143,6 @@ end
                     source,
                     (
                         [[
-module c
 local function private(): integer
     return %d
 end
@@ -194,7 +191,6 @@ function M.workspaceImportsRequireADirectProjectDependency(): nil
             writeWorkspaceFile(
                 fs.join(a, "src/a.nupp"),
                 [[
-module a
 local model = require("c")
 export const value = model.value
 ]]
@@ -202,12 +198,11 @@ export const value = model.value
             writeWorkspaceFile(
                 fs.join(b, "src/b.nupp"),
                 [[
-module b
 local model = require("c")
 export const value = model.value
 ]]
             )
-            writeWorkspaceFile(fs.join(c, "src/c.nupp"), "module c\nexport const value = 1\n")
+            writeWorkspaceFile(fs.join(c, "src/c.nupp"), "export const value = 1\n")
 
             local diagnostics = {}
             testAssert.eq(project.check(a, {diagnostics = diagnostics}), 1)
@@ -226,7 +221,7 @@ export const value = model.value
             testAssert.eq(project.check(a, {diagnostics = {}}), 0)
 
             writeWorkspaceFile(manifest, before)
-            writeWorkspaceFile(fs.join(a, "src/c.nupp"), "module c\nexport const value = 2\n")
+            writeWorkspaceFile(fs.join(a, "src/c.nupp"), "export const value = 2\n")
             local duplicate = {}
             testAssert.eq(project.check(a, {diagnostics = duplicate}), 1)
             testAssert.eq(duplicate[1].code, "NUPP1002")

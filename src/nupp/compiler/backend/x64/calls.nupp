@@ -1,5 +1,3 @@
-module nupp.compiler.backend.x64.calls
-
 -- Calls and tail calls: the arguments moved to where the callee takes them and
 -- the results to where the caller wants them.
 

@@ -7,7 +7,6 @@ the `__call` built here: positional fields in declaration order with their
 defaults when omitted, or the declared constructor the arguments select, by
 arity and by the runtime domain of each argument.
 ]]
-module nupp.compiler.vm.callable
 
 const constructors = require("nupp.compiler.constructors")
 

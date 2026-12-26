@@ -1,5 +1,4 @@
 @!internal
-module nupp.runtime.stitchcalls
 
 --- The first compiled tier's calls (nupp.core.stitch.service). A call of one
 --- is the core's own library call, and requiring this module loads nothing.

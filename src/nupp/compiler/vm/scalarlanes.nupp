@@ -1,5 +1,3 @@
-module nupp.compiler.vm.scalarlanes
-
 --[[
 Explicit SIMD on the scalar core. The core has no vector registers, so a
 vector is what the `simd` library's ordinary Lua body makes of one: a

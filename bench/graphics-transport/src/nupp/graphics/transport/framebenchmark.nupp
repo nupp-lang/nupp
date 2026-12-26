@@ -1,5 +1,3 @@
-module nupp.graphics.transport.framebenchmark
-
 const fixture = require("nupp.graphics.transport.fixture")
 const json = require("nupp.codec.json.provider")
 const packet = require("nupp.graphics.transport.packet")

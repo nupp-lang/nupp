@@ -1,7 +1,5 @@
 @!internal
 
-module nupp.compiler.syntax.triviaarena.ffi
-
 const {type Arena} = require("nupp.compiler.syntax.triviaarena")
 
 local ffi = require("ffi")

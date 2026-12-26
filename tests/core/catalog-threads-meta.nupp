@@ -1,5 +1,3 @@
-module nupp.core.catalogthreadsmeta
-
 -- A wrapped coroutine's function serves as a metamethod: each use resumes
 -- its thread with the metamethod's arguments, and what it yields answers
 -- the operation, a comparison's as a boolean.

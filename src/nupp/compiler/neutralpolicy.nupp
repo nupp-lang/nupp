@@ -7,8 +7,6 @@ test keeps the inventory complete and prevents a neutral term from silently acqu
 runtime meaning.
 ]]
 
-module nupp.compiler.neutralpolicy
-
 export const relations = "reduce at entry; relate identical blocked terms only"
 export const substitution = "preserve under rebind; reduce after closed substitution"
 export const rendering = "preserve as bounded source-like text"

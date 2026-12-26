@@ -1,5 +1,3 @@
-module nupp.runtime.core.gueststrings
-
 -- Lua's string library on the core: format, sub, byte, char, rep, reverse,
 -- upper and lower, find and match, gsub (a function replacement stepped
 -- through its state), gmatch's step, and `..` of strings and numbers.

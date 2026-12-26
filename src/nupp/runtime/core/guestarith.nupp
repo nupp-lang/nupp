@@ -1,5 +1,3 @@
-module nupp.runtime.core.guestarith
-
 -- The handlers' arithmetic and comparisons of numbers: binary64 floats and
 -- signed 48-bit integer immediates, wider integers wrapping, C's fmod and
 -- Lua's floor modulo, orderings of numbers and strings, and equality of

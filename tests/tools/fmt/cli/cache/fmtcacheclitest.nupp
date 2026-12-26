@@ -77,12 +77,12 @@ end
 -- Formatting lays a file out and checks nothing, so it leaves a module path as
 -- written: spelling one as an import is the `inline-module-path` lint's fix.
 function M.leavesModulePathsToTheChecker(): nil
-    local source = "module app\n\nexport function count(): lib.tools.Count\n    return lib.tools.count()\nend\n"
+    local source = "export function count(): lib.tools.Count\n    return lib.tools.count()\nend\n"
     local dir = tempProject({
         ["nupp.lua"] = "return { include = {\"src\"} }\n",
         [
             "src/lib/tools.nupp"
-        ] = "module lib.tools\n\nexport type Count = integer\n\nexport function count(): integer\n    return 1\nend\n",
+        ] = "export type Count = integer\n\nexport function count(): integer\n    return 1\nend\n",
         ["src/app.nupp"] = source,
     })
     local out, ok = run(dir, "fmt --write src/app.nupp")
@@ -105,7 +105,7 @@ function M.verdictsSurviveAProjectAddingAModule(): nil
     assert(initiallyFormatted, first)
     assert(loader("nupp.compiler.fs").mkdir(dir .. "/src/library"))
     local module = assert(io.open(dir .. "/src/library/tools.nupp", "wb"))
-    module:write("module library.tools\n\nexport function count(): integer\n    return 1\nend\n")
+    module:write("export function count(): integer\n    return 1\nend\n")
     module:close()
     local after, stillFormatted = run(dir, "fmt --check src/app.nupp")
     assert(stillFormatted and after == "", after)

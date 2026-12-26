@@ -1,5 +1,3 @@
-module nupp.core.catalognumbersrandom
-
 -- math.random draws as Lua 5.5's xoshiro256** does once seeded: integers in
 -- a range, floats in [0, 1) and any integer for 0.
 math.randomseed(42)

@@ -1,5 +1,4 @@
 @!internal
-module nupp.compiler.types.equalities
 
 local {type Projection, type Type, type TypeEquality} = require("nupp.compiler.types")
 

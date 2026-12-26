@@ -206,10 +206,9 @@ function M.twoRootsProvidingOneModuleAreRefused(): nil
         ["nupp.lua"] = [[
 return {include = {"lib", "src"}, build = {outDir = "out"}}
 ]],
-        ["lib/util.nupp"] = "module util\n\nexport function v(): integer\n    return 42\nend\n",
-        ["src/util.nupp"] = "module util\n\nexport function v(): string\n    return \"from-src\"\nend\n",
+        ["lib/util.nupp"] = "export function v(): integer\n    return 42\nend\n",
+        ["src/util.nupp"] = "export function v(): string\n    return \"from-src\"\nend\n",
         ["src/b.nupp"] = [[
-module b
 const util = require("util")
 
 export function run(): string
@@ -410,17 +409,17 @@ function M.checkOfACycleAnswersAlikeInEveryOrderAndFromTheCache(): nil
             ["nupp.lua"] = "return {include = {\"src\"}}\n",
             [
                 "src/calls.nupp"
-            ] = "module calls\nconst native = require(\"native\")\nexport const MAX: integer = "
+            ] = "const native = require(\"native\")\nexport const MAX: integer = "
             .. limit
             .. "\nexport function omits(given: integer): boolean\n"
             .. "    return given > MAX and native.ready()\nend\n",
             [
                 "src/native.nupp"
-            ] = "module native\nconst graph = require(\"graph\")\n"
+            ] = "const graph = require(\"graph\")\n"
             .. "export function ready(): boolean\n    return graph.limit() > 0\nend\n",
             [
                 "src/graph.nupp"
-            ] = "module graph\nconst calls = require(\"calls\")\nexport const MAX = calls.MAX\n"
+            ] = "const calls = require(\"calls\")\nexport const MAX = calls.MAX\n"
             .. "export function limit(): integer\n    return MAX\nend\n",
         }
     end
@@ -513,8 +512,6 @@ end
 function M.aFieldRenameRechecksTheModuleThatReadsIt(): nil
     local provider = table.concat(
         {
-            "module provider",
-            "",
             "export record Point",
             "    x: integer",
             "    y: integer",
@@ -539,8 +536,6 @@ return {
             "src/reader.nupp"
         ] = table.concat(
             {
-                "module reader",
-                "",
                 "local provider = require(\"provider\")",
                 "",
                 "export function value(): integer",
@@ -582,8 +577,6 @@ return {
         "src/reader.nupp"
     ] = table.concat(
         {
-            "module reader",
-            "",
             "local provider = require(\"provider\")",
             "",
             "export function value(): integer",
@@ -634,8 +627,6 @@ function M.aFieldRenameTwoRecordsDownRechecksTheModuleThatReadsIt(): nil
             "src/shapes.nupp"
         ] = table.concat(
             {
-                "module shapes",
-                "",
                 "export record Point",
                 "    x: integer",
                 "    y: integer",
@@ -652,8 +643,6 @@ function M.aFieldRenameTwoRecordsDownRechecksTheModuleThatReadsIt(): nil
             "src/provider.nupp"
         ] = table.concat(
             {
-                "module provider",
-                "",
                 "local shapes = require(\"shapes\")",
                 "",
                 "export record Holder",
@@ -676,8 +665,6 @@ function M.aFieldRenameOfARecordTheProviderKeepsRechecksTheModuleThatReadsIt(): 
             "src/provider.nupp"
         ] = table.concat(
             {
-                "module provider",
-                "",
                 "local record Point",
                 "    x: integer",
                 "    y: integer",
@@ -703,10 +690,10 @@ end
 local function twoPoints(files: any): any
     files[
         "src/shapes.nupp"
-    ] = table.concat({"module shapes", "", "export record Point", "    x: integer", "    y: integer", "end", ""}, "\n")
+    ] = table.concat({"export record Point", "    x: integer", "    y: integer", "end", ""}, "\n")
     files[
         "src/other.nupp"
-    ] = table.concat({"module other", "", "export record Point", "    z: integer", "    y: integer", "end", ""}, "\n")
+    ] = table.concat({"export record Point", "    z: integer", "    y: integer", "end", ""}, "\n")
 
     return files
 end
@@ -715,8 +702,6 @@ function M.aReturnOfAnotherModulesSameNamedRecordRechecksTheReader(): nil
     local function provider(from: any, fields: any): any
         return table.concat(
             {
-                "module provider",
-                "",
                 "local " .. from .. " = require(\"" .. from .. "\")",
                 "",
                 "export function point(): " .. from .. ".Point",
@@ -743,8 +728,6 @@ function M.aHeldRecordOfAnotherModulesSameNamedRecordRechecksTheReader(): nil
     local function provider(from: any, fields: any): any
         return table.concat(
             {
-                "module provider",
-                "",
                 "local " .. from .. " = require(\"" .. from .. "\")",
                 "",
                 "export record Holder",

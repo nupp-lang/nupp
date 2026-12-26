@@ -1,5 +1,3 @@
-module wl.fib
-
 -- `bench/vm/workloads.bench.nupp`'s fib at `BENCH_SCALE` 1, bracketed by
 -- whole collections so its trace has snapshots: fib allocates nothing itself.
 local function fib(n: number): number

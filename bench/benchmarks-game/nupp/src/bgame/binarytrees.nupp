@@ -2,7 +2,6 @@
 binary-trees: allocate and walk perfect binary trees of many depths, keeping
 one long-lived tree alive throughout.
 ]]
-module bgame.binarytrees
 
 local MIN_DEPTH: integer = 4
 

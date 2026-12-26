@@ -1,5 +1,3 @@
-module nupp.compiler.bitops
-
 -- Typed compiler-private access to the target-selected BitOp-compatible module.
 
 local raw: any = require("nupp.runtime.bitops")

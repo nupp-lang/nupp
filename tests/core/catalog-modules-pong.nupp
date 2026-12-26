@@ -1,5 +1,3 @@
-module nupp.core.catalogmodulespong
-
 -- The other side of the cycle.
 const ping = require("nupp.core.catalogmodulesping")
 

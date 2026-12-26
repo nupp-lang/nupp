@@ -1,5 +1,3 @@
-module nupp.serde.internal.numbers
-
 local core = require("nupp.serde.internal.value")
 local signedMax: {[integer]: string} = {[8] = "127", [16] = "32767", [32] = "2147483647", [64] = "9223372036854775807"}
 local signedMin: {[integer]: string} = {[8] = "128", [16] = "32768", [32] = "2147483648", [64] = "9223372036854775808"}

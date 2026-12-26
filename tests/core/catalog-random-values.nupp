@@ -1,5 +1,3 @@
-module nupp.core.catalograndomvalues
-
 -- The public seed API follows main: one seed, ignored extras, no results.
 -- The Lua55 sequence oracle remains in catalog-numbers-random.
 local namespace: any = math

@@ -67,7 +67,6 @@ recursive `os.remove` never reaches another.
 ]]
 
 --- @namespace os
-module nupp.runtime.standardos
 
 const {type Span} = require("bytes.span")
 

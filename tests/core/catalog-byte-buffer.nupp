@@ -1,5 +1,3 @@
-module nupp.core.catalogbytebuffer
-
 const bytes = require("bytes")
 
 const Buffer = bytes.Buffer

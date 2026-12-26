@@ -3,7 +3,6 @@
 --[[
 The private declaration registry and runtime helpers used by derive recipes.
 ]]
-module nupp.derive
 
 local metatable = require("nupp.internal.metatable")
 

@@ -22,7 +22,6 @@ the main thread.
 This module adds no exported lease or lending operation. Where those live is an
 open question of the GPU design.
 ]]
-module nupp.window.surfaces
 
 --- Metal: `handle0` is the `CAMetalLayer`, `handle1` the view.
 export const METAL: integer = 1

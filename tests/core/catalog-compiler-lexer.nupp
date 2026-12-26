@@ -1,5 +1,3 @@
-module nupp.core.catalogcompilerlexer
-
 -- The compiler's lexer alone on the core, over text as the checker hands it:
 -- a small chunk, a name at the very end of its input, and whole source files
 -- of the checkout, the prelude declarations and the lexer itself. Each check

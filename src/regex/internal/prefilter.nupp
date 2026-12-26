@@ -25,7 +25,6 @@ A prefilter is a plan a compiled pattern keeps; what searches of one subject
 learn, such as where each string occurs next, lives in a cursor that one
 pass over the subject carries from search to search.
 ]]
-module regex.internal.prefilter
 
 const literals = require("regex.internal.literals")
 const {type Program} = require("regex.internal.program")

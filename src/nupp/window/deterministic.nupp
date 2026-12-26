@@ -14,7 +14,6 @@ does under a real driver.
 It runs the same [](nupp.window.pump) protocol the SDL3 provider runs, so the
 frame loop's rules are tested here and not only on a machine with a display.
 ]]
-module nupp.window.deterministic
 
 local contracts = require("nupp.window.contracts")
 local pump = require("nupp.window.pump")

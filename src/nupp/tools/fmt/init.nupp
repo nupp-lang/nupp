@@ -64,7 +64,6 @@ generated accessors, with indent inputs, bracket groups and statement spans;
 flatten tokens and trivia into items; group items into lines; iterate computing
 indents and breaking one over-long line until that reaches a fixpoint; render.
 ]]
-module nupp.tools.fmt
 
 local parser = require("nupp.compiler.syntax.parser")
 local lexer = require("nupp.compiler.syntax.lexer")

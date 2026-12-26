@@ -27,7 +27,6 @@ keep their logical charge, poll and finalizer service where the original
 would have had them. The charges evaluation spends instead of the residual
 code are recorded on the safepoint where it spent them, each with its state.
 ]]
-module nupp.compiler.pe.evaluate
 
 local builder = require("nupp.compiler.pe.builder")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")

@@ -5,7 +5,6 @@ A kind's code is its position across the families in this order, so adding a
 production moves the codes after it. Nothing written to a cache or an image
 holds a code, so a code is good for one build.
 ]]
-module nupp.compiler.syntax.productions
 
 local declare = require("nupp.compiler.syntax.productions.declare")
 local statements = require("nupp.compiler.syntax.productions.statements")

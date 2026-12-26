@@ -21,7 +21,7 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
 ]],
         [
             "src/counter/provider.nupp"
-        ] = [[module counter.provider
+        ] = [[
 local count: integer = 0
 export function next(): integer
     count = count + 1
@@ -29,13 +29,12 @@ export function next(): integer
 end]],
         [
             "src/counter/init.nupp"
-        ] = [[module counter
+        ] = [[
 const implementation = require("counter.provider")
 export const next = implementation.next]],
         [
             "src/jobs.nupp"
         ] = [[
-module jobs
 local counter = require("counter")
 export function nextCounter(): integer
     return counter.next()
@@ -172,8 +171,6 @@ end
         [
             "src/nupp/internal/progressjobs.nupp"
         ] = [[
-module nupp.internal.progressjobs
-
 const {type Sender, type Receiver} = require("nupp.workers.internal.channeltypes")
 
 export function collect(takes incoming: Receiver<boolean>, takes outgoing: Sender<boolean>): integer
@@ -198,8 +195,6 @@ end
         [
             "src/nupp/internal/workerapp.nupp"
         ] = [[
-module nupp.internal.workerapp
-
 const capture = require("capture")
 const jobs = require("jobs")
 const progressJobs = require("nupp.internal.progressjobs")
@@ -468,8 +463,6 @@ print(builder:freeze():tostring())
         [
             "src/capture.nupp"
         ] = [[
-module capture
-
 const jobs = require("jobs")
 const tasks = require("coroutine")
 
@@ -513,7 +506,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/taskcheckpoints.nupp"
         ] = [[
-module nupp.internal.taskcheckpoints
 local snapshot = require("nupp.vm.snapshot")
 
 local progress = {count = 0}
@@ -700,7 +692,6 @@ return {include = {"src"}, build = {default = "app", targets = {app = {
         [
             "src/nupp/internal/datastackcheckpoints.nupp"
         ] = [[
-module nupp.internal.datastackcheckpoints
 local snapshot = require("nupp.vm.snapshot")
 const hostcalls = require("nupp.runtime.hostcalls")
 

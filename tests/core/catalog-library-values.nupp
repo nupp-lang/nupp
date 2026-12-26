@@ -1,5 +1,3 @@
-module nupp.core.cataloglibraryvalues
-
 -- A library function is a value as any function is: passed, stored, called
 -- through a table, and handed to pcall, it makes the call its name does.
 local function apply(f: function(any): any, value: any): any
