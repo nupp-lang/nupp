@@ -425,7 +425,7 @@ end
 function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
-        ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
+        ["src/dep.nupp"] = "export function value(): integer return 1 end\n",
     })
     local checkMod = loader("nupp.compiler.check")
 
@@ -453,7 +453,7 @@ function M.environmentsThatKeepNoStoresShareCheckedModules(): nil
     assert(second == first, "and shares the first one's answer")
 
     local file = assert(io.open(dir .. "/src/dep.nupp", "wb"))
-    file:write("module dep\n\nexport function value(): string return \"one\" end\n")
+    file:write("export function value(): string return \"one\" end\n")
     file:close()
     local thirdChecks, third = resolve()
     assert(thirdChecks == 1 and third ~= first, "an edited module is checked again")
@@ -530,7 +530,6 @@ function M.aSharedModuleHoldsTheReceivingEnvironmentsPreludeTypes(): nil
         [
             "src/handles.nupp"
         ] = [[
-module handles
 local handles = {}
 export type Handle = io.File
 function handles.identity(value: io.File): io.File
@@ -560,7 +559,7 @@ end
 function M.aSharedCheckLendsItsInterfaceButNotItsTree(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
-        ["src/dep.nupp"] = "module dep\n\nexport function value(): integer return 1 end\n",
+        ["src/dep.nupp"] = "export function value(): integer return 1 end\n",
     })
     local first = envMod.new(dir, {cache = false})
     assert(envMod.resolveModule(first, "dep"))
@@ -597,14 +596,12 @@ function M.aCheckThatReadAnIncompleteCycleIsNotShared(): nil
         [
             "src/cyclea.nupp"
         ] = [[
-module cyclea
 local b = require("cycleb")
 export function value(): number return b.value() end
 ]],
         [
             "src/cycleb.nupp"
         ] = [[
-module cycleb
 local a = require("cyclea")
 export function value(): number return 1 end
 export function again(): number return a.value() end
@@ -630,7 +627,6 @@ function M.aSharedInterfaceReachesNothingOfTheEnvironmentThatMadeIt(): nil
         [
             "src/twice.nupp"
         ] = [[
-module twice
 local twice = {}
 @comptime function twice.of(n: integer): integer
     return n * 2
@@ -640,7 +636,6 @@ return twice
         [
             "src/user.nupp"
         ] = [[
-module user
 local twice = require("twice")
 const FOUR = twice.of(2)
 export function value(): integer return FOUR end
