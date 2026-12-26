@@ -4,7 +4,8 @@
 -- must parse and, where the suite gives an output, match it in the first
 -- canonical form; a rejected case must raise; an out-of-scope case carries
 -- its reason. A case the manifest does not classify fails. The suite is
--- data fetched by `scripts/toolchain xmlts`, pinned by digest.
+-- data fetched by `scripts/toolchain xmlts`, pinned by digest, and found
+-- through NUPP_XMLTS.
 
 local canonical = require("tests.stdlib.serde.xml.canonical")
 local json = require("serde.json")
@@ -13,17 +14,17 @@ local M = {}
 
 local HERE = "tests/stdlib/serde/xml/"
 
+--- Where the suite is, from NUPP_XMLTS: CI and scripts/validate-local set it
+--- from `scripts/toolchain xmlts`, which fetches and verifies it, so the suite
+--- itself starts no process to find it.
 local function suiteRoot(): string
     local configured = os.getenv("NUPP_XMLTS")
-    if configured ~= nil and configured ~= "" then
-        return configured as string
-    end
-    local pipe = assert(io.popen("sh scripts/toolchain xmlts 2>/dev/null"))
-    local path = (pipe:read("a") as string):gsub("%s+$", "")
-    pipe:close()
-    test(path ~= "", "scripts/toolchain xmlts could not provide the suite; set NUPP_XMLTS")
+    test(
+        configured ~= nil and configured ~= "",
+        "set NUPP_XMLTS to the suite's directory: NUPP_XMLTS=$(sh scripts/toolchain xmlts)"
+    )
 
-    return path
+    return configured as string
 end
 
 local function manifest(): any

@@ -1,0 +1,237 @@
+--[[
+Syntax as postorder arrays (specs/todo/compiler/incremental-core.md, "Flat data").
+
+A tree is parallel arrays indexed by node: its kind code, the flat tokens its
+text spans, and its subtree size. Nodes are numbered in postorder, so a node's
+subtree is the contiguous range that ends at it, `node - size + 1` through
+`node`, and the root is the last node. A node's direct children are found from
+the sizes alone: the last child is `node - 1`, and each earlier one ends just
+before the subtree of the one after it.
+
+A node spans flat tokens `firsts[node]` up to but not including `ends[node]`,
+trivia included, so the bytes they cover are the node's text exactly as the
+record tree prints it. A node with no tokens spans none, at the token that
+follows it.
+
+Named children are kept as codes rather than pointers. A child node's `roles`
+entry is the code of the field of its parent it fills, and a flat token's
+`tokenRoles` entry is the code of the field of the node that owns it. A field
+whose value is not a direct child or an owned token, such as a token one node
+names and another holds, or a second field naming the same child, is kept in
+`links` instead, keyed by node and field. Most fields are read by their role,
+and `links` stays small.
+
+The accessors in `nupp.compiler.syntax.syntaxtree` are generated from the
+production files and read a field through `child`, `nodeList`, `token` and
+`tokenList` here, which check the node's kind first, so a field belonging to
+another kind is still not readable.
+]]
+module nupp.compiler.syntax.postorder
+
+local lexer = require("nupp.compiler.syntax.lexer")
+
+local sub = string.sub
+
+--- How many field codes one node has room for in a `links` key.
+export const FIELD_LIMIT: integer = 64
+
+--- A file's syntax as postorder arrays over its flat tokens.
+export type Tree = {
+    flat: lexer.Flat,
+
+    --- The production name of each kind code, for messages.
+    kindNames: {string},
+
+    kinds: {integer},
+    firsts: {integer},
+    ends: {integer},
+    sizes: {integer},
+
+    --- The field of its parent each node fills, or 0.
+    roles: {integer},
+
+    --- The field of its owning node each flat token fills, or 0.
+    tokenRoles: {integer},
+
+    --- Fields kept by value, keyed by `node * FIELD_LIMIT + field`: node indices for
+    --- a node field, flat token indices for a token field.
+    links: {[integer]: {integer}},
+
+    count: integer
+}
+
+--- An empty tree over `flat`, for a builder to fill.
+export function new(flat: lexer.Flat, kindNames: {string}): Tree
+    local tokenRoles: {integer} = {}
+    for index = 1, flat.count do
+        tokenRoles[index] = 0
+    end
+
+    return {
+        flat = flat,
+        kindNames = kindNames,
+        kinds = {},
+        firsts = {},
+        ends = {},
+        sizes = {},
+        roles = {},
+        tokenRoles = tokenRoles,
+        links = {},
+        count = 0
+    }
+end
+
+--- Where the next node's subtree starts: pass it to `close` once its children are in.
+export function open(tree: Tree): integer
+    return tree.count + 1
+end
+
+--- Appends the node whose subtree started at `mark`, spanning flat tokens `first` up
+--- to but not including `stop`, and returns its index.
+export function close(tree: Tree, mark: integer, kind: integer, first: integer, stop: integer): integer
+    local node = tree.count + 1
+    tree.count = node
+    tree.kinds[node] = kind
+    tree.firsts[node] = first
+    tree.ends[node] = stop
+    tree.sizes[node] = node - mark + 1
+    tree.roles[node] = 0
+
+    return node
+end
+
+--- The root: the last node.
+export function root(tree: Tree): integer
+    return tree.count
+end
+
+--- The direct children of `node`, in source order.
+export function children(tree: Tree, node: integer): {integer}
+    local sizes = tree.sizes
+    local reversed: {integer} = {}
+    local low = node - sizes[node]
+    local at = node - 1
+    while at > low do
+        reversed[#reversed + 1] = at
+        at = at - sizes[at]
+    end
+    local out: {integer} = {}
+    for index = #reversed, 1, -1 do
+        out[#out + 1] = reversed[index]
+    end
+
+    return out
+end
+
+--- The flat tokens `node` owns: those it spans that no child spans, in order.
+export function ownTokens(tree: Tree, node: integer): {integer}
+    local out: {integer} = {}
+    local at = tree.firsts[node]
+    for _, kid in ipairs(children(tree, node)) do
+        for index = at, tree.firsts[kid] - 1 do
+            out[#out + 1] = index
+        end
+        if tree.ends[kid] > at then
+            at = tree.ends[kid]
+        end
+    end
+    for index = at, tree.ends[node] - 1 do
+        out[#out + 1] = index
+    end
+
+    return out
+end
+
+--- The bytes `node` spans, trivia included.
+export function text(tree: Tree, node: integer): string
+    local flat = tree.flat
+    local first, stop = tree.firsts[node], tree.ends[node]
+    if stop <= first then
+        return ""
+    end
+    local from = flat.starts[first]
+    local to = stop <= flat.count and flat.starts[stop] - 1 or #flat.source
+
+    return sub(flat.source, from, to)
+end
+
+local function checkKind(tree: Tree, node: integer, kind: integer, accessor: string)
+    local actual = tree.kinds[node]
+    if actual ~= kind then
+        error(("%s read on a %s node"):format(accessor, tree.kindNames[actual] or tostring(actual)), 3)
+    end
+end
+
+--- The node in `node`'s field `field`, or nil, once `node` is shown to be of kind
+--- `kind`.
+export function child(tree: Tree, node: integer, kind: integer, field: integer, accessor: string): integer?
+    checkKind(tree, node, kind, accessor)
+    local linked = tree.links[node * FIELD_LIMIT + field]
+    if linked then
+        return linked[1]
+    end
+    local sizes, roles = tree.sizes, tree.roles
+    local low = node - sizes[node]
+    local at = node - 1
+    local found: integer? = nil
+    while at > low do
+        if roles[at] == field then
+            found = at
+        end
+        at = at - sizes[at]
+    end
+
+    return found
+end
+
+--- The nodes in `node`'s list field `field`, in order.
+export function nodeList(tree: Tree, node: integer, kind: integer, field: integer, accessor: string): {integer}
+    checkKind(tree, node, kind, accessor)
+    local linked = tree.links[node * FIELD_LIMIT + field]
+    if linked then
+        return {table.unpack(linked)}
+    end
+    local out: {integer} = {}
+    for _, kid in ipairs(children(tree, node)) do
+        if tree.roles[kid] == field then
+            out[#out + 1] = kid
+        end
+    end
+
+    return out
+end
+
+--- The flat token in `node`'s field `field`, or nil.
+export function token(tree: Tree, node: integer, kind: integer, field: integer, accessor: string): integer?
+    checkKind(tree, node, kind, accessor)
+    local linked = tree.links[node * FIELD_LIMIT + field]
+    if linked then
+        return linked[1]
+    end
+    local roles = tree.tokenRoles
+    for _, index in ipairs(ownTokens(tree, node)) do
+        if roles[index] == field then
+            return index
+        end
+    end
+
+    return nil
+end
+
+--- The flat tokens in `node`'s list field `field`, in order.
+export function tokenList(tree: Tree, node: integer, kind: integer, field: integer, accessor: string): {integer}
+    checkKind(tree, node, kind, accessor)
+    local linked = tree.links[node * FIELD_LIMIT + field]
+    if linked then
+        return {table.unpack(linked)}
+    end
+    local roles = tree.tokenRoles
+    local out: {integer} = {}
+    for _, index in ipairs(ownTokens(tree, node)) do
+        if roles[index] == field then
+            out[#out + 1] = index
+        end
+    end
+
+    return out
+end

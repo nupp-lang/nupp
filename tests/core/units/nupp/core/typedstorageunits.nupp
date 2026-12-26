@@ -1,0 +1,121 @@
+module nupp.core.typedstorageunits
+
+-- Typed frame and region storage on the values data stack
+-- (nupp.runtime.core.typedstorage) on the owned backend: a frame object
+-- allocated while a region is open outlives the region's close, which frees
+-- only the region objects above it and clears the references of those below
+-- it, and the frame's return frees both. Each answers 0, or the bits of the
+-- checks that failed.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const frames = require("nupp.runtime.core.frames")
+const stacks = require("nupp.runtime.core.stacks")
+const typedstorage = require("nupp.runtime.core.typedstorage")
+
+-- `bytes` of zeroed scratch in the arena, 64-byte aligned.
+local function scratch(borrows a: arena.Arena*, bytes: uint64): uint64
+    @unsafe do
+        local raw = arena.alloc(a, bytes, 64ULL)
+        if raw == nil then
+            error("typed storage units: no scratch")
+        end
+        local base = native.address(raw)
+        local at: uint64 = 0ULL
+        while at < bytes do
+            native.store64(native.pointer(base + at), 0, 0ULL)
+            at = at + 8ULL
+        end
+
+        return base
+    end
+end
+
+-- A state whose data stacks are zeroed descriptors in the arena.
+local function stateWithStacks(borrows a: arena.Arena*): uint64
+    local state = scratch(a, native.sizeOf<frames.State>())
+    native.store64(
+        native.pointer(state),
+        native.fieldOffset<frames.State>("data"),
+        scratch(a, native.sizeOf<frames.DataStacks>())
+    )
+
+    return state
+end
+
+local function cursor(state: voidptr): uint64
+    return native.load64(
+        native.pointer(native.load64(state, native.fieldOffset<frames.State>("data"))),
+        native.fieldOffset<frames.DataStack>("cursor")
+    )
+end
+
+local function bit(failed: boolean, value: uint64): uint64
+    return native.chooseWord(failed, value, 0ULL)
+end
+
+-- Word `word` of the object `object` past its header.
+local function fieldAt(object: uint64, word: uint64): uint64
+    return native.load64(native.pointer(object & values.PAYLOAD), native.index(heap.HEADER_BYTES + word * 8ULL))
+end
+
+local function setField(object: uint64, word: uint64, value: uint64): nil
+    native.store64(native.pointer(object & values.PAYLOAD), native.index(heap.HEADER_BYTES + word * 8ULL), value)
+end
+
+-- A frame opens a region, allocates a region object, then a frame object,
+-- then (`after` 1) another region object, and closes the region. The frame
+-- object's fields read back what was written, the stack stands just past it,
+-- the region object below it holds no references, and space reserved next
+-- lies above it; the frame's return pops back to where it entered. With
+-- `framed` 0 no frame object is allocated and the close pops the stack back
+-- to the region's start. The region opens before the stack is mapped, so
+-- its start is the base the first reservation maps.
+export function regions(framed: uint64, after: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        local state = native.pointer(stateWithStacks(a))
+        local entered = frames.dataMark(state)
+        local start = typedstorage.openRegionIn(state)
+        local below = typedstorage.regionObjectIn(state, 1ULL, 1ULL)
+        answer = answer | bit(below == 0ULL or below & values.TAG_MASK ~= values.TAG_OBJ, 1ULL)
+        -- The stack was mapped by that first reservation, so the region
+        -- starts where it lies.
+        local first = below & values.PAYLOAD
+        setField(below, 0ULL, values.TRUE)
+        local kept: uint64 = 0ULL
+        if framed == 1ULL then
+            kept = typedstorage.frameObjectIn(state, 1ULL, 1ULL)
+            answer = answer | bit(kept == 0ULL, 2ULL)
+            setField(kept, 0ULL, values.FALSE)
+            setField(kept, 1ULL, 0x123456789abcdefULL)
+        end
+        local past = cursor(state)
+        if after == 1ULL then
+            local above = typedstorage.regionObjectIn(state, 2ULL, 0ULL)
+            answer = answer | bit(above == 0ULL, 4ULL)
+            setField(above, 0ULL, values.TRUE)
+        end
+        answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 8ULL)
+        if framed == 1ULL then
+            answer = answer | bit(fieldAt(kept, 0ULL) ~= values.FALSE, 16ULL)
+            answer = answer | bit(fieldAt(kept, 1ULL) ~= 0x123456789abcdefULL, 32ULL)
+            answer = answer | bit(cursor(state) ~= past, 64ULL)
+            answer = answer | bit(fieldAt(below, 0ULL) ~= values.NIL, 128ULL)
+            local next = stacks.reserveData(state, stacks.VALUES, 16ULL)
+            answer = answer | bit(next < past, 256ULL)
+            answer = answer | bit(fieldAt(kept, 0ULL) ~= values.FALSE, 512ULL)
+        else
+            answer = answer | bit(cursor(state) ~= first, 1024ULL)
+        end
+        -- A start the stack does not hold is refused, and the frame's return
+        -- frees what is left.
+        answer = answer | bit(typedstorage.closeRegionIn(state, cursor(state) + 16ULL) ~= 0ULL, 2048ULL)
+        answer = answer | bit(frames.restoreData(state, entered) ~= 1ULL or cursor(state) ~= first, 4096ULL)
+        heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+    end
+
+    return answer
+end

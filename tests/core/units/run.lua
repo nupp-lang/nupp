@@ -476,6 +476,17 @@ UNITS[#UNITS + 1] = {
 }
 
 UNITS[#UNITS + 1] = {
+    name = "typedstorageunits",
+    modules = {"typedstorageunits", "unitentry"},
+    entries = {{"typedstorageunits", "regions", 2}},
+    cases = function()
+        -- A frame object allocated inside an open region, with and without
+        -- a region object above it, and a region holding none.
+        return {{"regions", {1, 0}, 0}, {"regions", {1, 1}, 0}, {"regions", {0, 0}, 0}, {"regions", {0, 1}, 0}}
+    end
+}
+
+UNITS[#UNITS + 1] = {
     name = "rootretirementunits",
     modules = {"rootretirementunits", "unitentry"},
     entries = {
@@ -602,7 +613,7 @@ UNITS[#UNITS + 1] = {
 }
 UNITS[#UNITS + 1] = {
     name = "ticketcloseunits",
-    modules = {"ticketcloseunits", "unitentry"},
+    modules = {"ticketcloseunits", "guestscopeunits", "unitentry"},
     entries = {{"ticketcloseunits", "scopeclose", 2}},
     cases = function()
         local cases = {}
@@ -638,7 +649,7 @@ UNITS[#UNITS + 1] = {
 
 UNITS[#UNITS + 1] = {
     name = "longstringunits",
-    modules = {"longstringunits", "unitentry"},
+    modules = {"longstringunits", "guestscopeunits", "unitentry"},
     entries = {
         {"longstringunits", "representation", 1},
         {"longstringunits", "sharing", 1},
@@ -671,7 +682,7 @@ UNITS[#UNITS + 1] = {
 
 UNITS[#UNITS + 1] = {
     name = "longstringweakunits",
-    modules = {"longstringunits", "unitentry"},
+    modules = {"longstringunits", "guestscopeunits", "unitentry"},
     entries = {{"longstringunits", "weakstrings", 2}},
     cases = function()
         return {
@@ -687,7 +698,7 @@ UNITS[#UNITS + 1] = {
 
 UNITS[#UNITS + 1] = {
     name = "longstringscopeunits",
-    modules = {"longstringunits", "unitentry"},
+    modules = {"longstringunits", "guestscopeunits", "unitentry"},
     entries = {{"longstringunits", "scopeclose", 1}},
     cases = function()
         return {{"scopeclose", {0}, 0}, {"scopeclose", {1}, 0}, {"scopeclose", {2}, 0}}
@@ -1348,7 +1359,7 @@ UNITS[#UNITS + 1] = {
 
 UNITS[#UNITS + 1] = {
     name = "systemunits",
-    modules = {"systemunits", "unitentry", "nupp.runtime.core.coretables"},
+    modules = {"systemunits", "stringroundtrip", "unitentry", "nupp.runtime.core.coretables"},
     paths = {["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp"},
     entries = {{"systemunits", "facts", 2}, {"systemunits", "integers", 0}},
     cases = function()
@@ -1365,7 +1376,7 @@ UNITS[#UNITS + 1] = {
 
 UNITS[#UNITS + 1] = {
     name = "entropyunits",
-    modules = {"entropyunits", "unitentry", "nupp.runtime.core.coretables"},
+    modules = {"entropyunits", "stringroundtrip", "unitentry", "nupp.runtime.core.coretables"},
     paths = {["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp"},
     entries = {{"entropyunits", "roundtrip", 2}},
     cases = function()

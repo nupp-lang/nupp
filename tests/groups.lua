@@ -24,7 +24,7 @@ local groups = {
 
     -- Fixtures whose inputs come from outside the repository. Kept nameable
     -- because a configured corpus used to be absent and silently skipped.
-    ["external-corpus"] = {"corpustest", "importctest", "xmlconformancetest"},
+    ["external-corpus"] = {"importctest", "xmlconformancetest"},
 
     -- The Rust-native platform boundary: resource owners, the aggregate C ABI,
     -- and C consumers of the executable and embedding SDKs.
@@ -60,7 +60,7 @@ local groups = {
     conformance = {"conformance*test"},
 
     ["fmt"] = {"fmt*test"},
-    ["tree-format"] = {"fmttreetest", "fmttree2test", "fmttree3test", "fmttree4test"},
+    ["tree-format"] = {"fmttreetest"},
 
     -- Browser delivery: the worker seam and generated browser templates.
     [
@@ -81,7 +81,7 @@ local groups = {
         "templatevariabletest",
     },
 
-    ["gpu"] = {"gputest", "gpudevicetest"},
+    ["gpu"] = {"gputest", "gpudevicetest", "gpuspirvtest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
     ["device"] = {"gamepadtest", "sdlbindingstest", "sdlgamepadtest", "sdlpumptest", "sdlruntimetest", "sdlwindowtest"},
@@ -91,7 +91,7 @@ local groups = {
     -- platform runs the leg, the VM's and the core's.
     ["awaits-core"] = {"bundlechanneltest", "bundlededicatedtest"},
     -- Dependency ABI/provisioning only; HTTP/TLS behavior stays in its own suites.
-    ["c-library-pins"] = {"opensslpintest", "libcurlpintest"},
+    ["c-library-pins"] = {"libcurlpintest"},
 
     -- Packaging and release delivery.
     [
@@ -120,19 +120,7 @@ local groups = {
     -- account, the statistics, the fork merge rules -- stays in `benchtest` and runs on
     -- every change, so what this gates is the cost of starting processes rather than
     -- the cover for anything a compiler change can reach.
-    [
-        "measurement"
-    ] = {
-        "benchgpuprocesstest",
-        "benchrecordsprocesstest",
-        "benchschemaprocesstest",
-        "benchprotocolprocesstest",
-        "benchsuiteprocesstest",
-        "benchhistoryprocesstest",
-        "benchpilotprocesstest",
-        "benchrunnertest",
-        "benchselectionprocesstest"
-    },
+    ["measurement"] = {"benchrunnertest"},
     ["tier-up"] = {"petieruptest"},
 
     -- The Nupp-authored interpreter core: the lowering, the glue and the object
@@ -165,9 +153,11 @@ for name in (
     [[
 asserttest base64test bitsettest bufferapitest compressiondifferentialtest compressionprovidertest
 digestprovidertest digesttest sustest taskfailuretest taskstest
+tasksfamilytest taskslifecycletest
 workerstartuptest workersupporttest boundedcachetest portablefiletest
 processfiletest processprovidertest processtest scalaradapterstest jsonfuseddifferentialtest
-jsonpolicytest valuebuildertest standardtabletest typefactoriestest
+processlifecycletest processdrivingtest processteardowntest
+jsonpolicytest valuebuildertest standardtabletest typefactoriestest interntest flattypestest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "unit"
@@ -197,9 +187,10 @@ substitutiontest typeleveltest susinstallationtest benchtest
 logtest cliargtest fileviewstest nettest mathnamespacetest
 quaterniontest geometrycontrolstest geometryapitest soatest standardostest spiinterfacetest serdetest
 stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelistingtest
-docheadingstest doclinkstest overloaddoctest duplicatestest fmtfuzztest
+docheadingstest doclinkstest overloaddoctest duplicatestest compilercheckstest
 fmttest fmtwidthtest moduleexportstest spinavigationtest cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest
+toollayeringtest testrunnertest declarationstest typedruntest bytecodeformattest bytecodeverifytest
+framerootstest placementtest typedrecordstest unwindtest instantiationstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
     scopes[name] = "component"
@@ -212,16 +203,19 @@ aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest
 effectregiontest effecttransporttest eventschecktest ownershiptest comptimetest
 deriveprovidertest materializeirtest cdeftest cheadertest importctest
 perfbudgettest cachestamptest declaredmoduletest incrementaltest edgestest parallelchecktest
-preludecachetest projectlinktest projecttest targetprofiletest annotatedluatest
+preludecachetest projectlinktest projecttest targetprofiletest
 fixedwidthtest browserhosttest browserprovidertest browserworkerstest lua51compattest
-corpustest evalstest selfhosttest timerstest fleettest
+evalstest selfhosttest timerstest fleettest
+selfhostnarrowingtest selfhostdeclarationstest
 lpegtest ffitest nativefoundationstest profiletest
+hotreloadwatchtest hotreloadsessiontest hotreloadnativetest
 providerconformancetest spirepresentationtest hotreloadguaranteetest hotreloadtest generatedloadtest
 runtimetest simdapiidentitytest simdequivalencedrivertest simdequivalencetest simdfixedlanestest
 simdfleetequivalencetest simdlanetest simdmapinventorytest simdmatrixreporttest simdnativealgorithmdifferentialtest
 simdobligationtest simdpackbudgettest simdprimitivedifferentialtest simdreducerdifferentialtest simdreducertest
 simdruntimeboundarytest simdruntimeidentitytest simdwasmalgorithmdifferentialtest simdwasmbrowsersmoketest simdwasmtimeconformancetest
 hostfacadestest stdlibtest templatetest publicclitest filecomponenttest
+stdlibbrowsertest stdlibbrowsereffectstest stdlibiotest stdlibsurfacestest
 httpnativetest netnativetest tlstest pathtest processnativetest
 uritest filestest hostchanneltest jsonfacadedefaulttest jsonschematest
 serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
@@ -245,14 +239,13 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
 for name in ("pooltest structpooltest randomtest nuppsuitetest windowtest gamepadtest"):gmatch("%S+") do
     scopes[name] = "component"
 end
-scopes.serdecheckcontracttest = "component"
 for name in (
     "xmlreadertest xmlcodecdecodetest xmlcodecencodetest xmlstreamingtest xmlnamespacestest xmlencodingtest"
     .. " xmltreetest xmlwritertest xmldifferentialtest xmlfeedstest"
@@ -274,7 +267,6 @@ scopes.suitebudgetstest = "component"
 scopes.testprocesslinttest = "component"
 scopes.resultliststest = "integration"
 scopes.handlerordertest = "integration"
-scopes.luaparitytest = "integration"
 scopes.snapshotresourcetest = "integration"
 scopes.snapshotrecordtest = "integration"
 scopes.snapshotstoragetest = "integration"
@@ -283,11 +275,6 @@ scopes.bigbackingstest = "integration"
 scopes.testcachetest = "integration"
 scopes.modulecachetest = "unit"
 scopes.sharedcachetest = "integration"
-for name in (
-    "serdecapabilitycontracttest serdedocumentcontracttest serdeprotocolcontracttest serdebindingcontracttest"
-):gmatch("%S+") do
-    scopes[name] = "integration"
-end
 
 -- The surviving core runner uses the same policy after integration.
 for name in (
@@ -296,7 +283,8 @@ callargumenttest compilerbackendtest coregraphbudgettest
 corebuildoutputtest coregraphcatalogtest coregraphcodectest coregraphcontractstest coregraphexecutabletest coreopcodeidstest corepiecetest coreinspecttest
 coretaskownershiptest ownedcallablestest corewarnlogtest declaredborrowtest densecstwalktest corelibrarycallstest
 functioncleanuptest graphcallfronttest graphclosuretest graphguestbranchtest graphinvoketest
-guestartifactcallstest guestshardtest imagebytestest iofileargumenttest iofilepositionstest iopathargumenttest
+guestartifactcallstest guestshardtest imagebytestest iofilepositionstest
+guestrunnerfilestest guestrunnerproviderstest
 librarytextstest
 nativecatalogbudgettest nativefloatingcontracttest nativegraphcontracttest
 nativegraphswitchtest
@@ -317,7 +305,6 @@ end
 for name in ("targetmanifesttest"):gmatch("%S+") do
     scopes[name] = "delivery"
 end
-scopes.opensslpintest = "delivery"
 scopes.libcurlpintest = "delivery"
 -- The builtin registry, what a core package stages of it and the strip switch.
 scopes.builtinregistrytest = "component"
@@ -389,16 +376,6 @@ scopes.projectsyntaxtest = "component"
 scopes.deriveprovidertest = "component"
 
 -- Independent packages retain the original suite obligations.
-scopes.benchgpuprocesstest = "integration"
-scopes.benchrecordsprocesstest = "integration"
-scopes.benchschemaprocesstest = "integration"
-scopes.benchprotocolprocesstest = "integration"
-scopes.benchsuiteprocesstest = "integration"
-scopes.benchhistoryprocesstest = "integration"
-scopes.benchpilotprocesstest = "integration"
-scopes.benchselectionprocesstest = "integration"
-
--- Independent packages retain the original suite obligations.
 scopes.bundlefactorytest = "delivery"
 scopes.bundlethreadtest = "delivery"
 scopes.bundlecomponenttest = "delivery"
@@ -442,9 +419,6 @@ scopes.fmtoptionclitest = "integration"
 scopes.fmtcacheclitest = "integration"
 
 -- Independent packages retain the original suite obligations.
-scopes.fmttree2test = "integration"
-scopes.fmttree3test = "integration"
-scopes.fmttree4test = "integration"
 
 -- Independent packages retain the original suite obligations.
 scopes.buildprogressspecializationtest = "integration"
@@ -495,8 +469,6 @@ scopes.projectcrosstest = "integration"
 scopes.projectcrosscontracttest = "integration"
 
 scopes.projectcrossaggregatetest = "integration"
-
-scopes.serdedebugcontracttest = "integration"
 
 -- A suite no name above claims takes the scope of the glob it matches, so a new
 -- suite in one of these areas needs no entry here. A glob matching no suite is
@@ -604,6 +576,9 @@ local profiles = {
     runner = contract({"tests"}),
     benchmark = contract({"bench"}),
     evaluations = contract({"evals"}),
+    -- The flat token suite reprints every .nupp file in the repository, so
+    -- every tree that holds one is an input.
+    everysource = contract({"tests", "bench", "evals", "vm", "editors"}),
     -- The conformance suite reads the rewrite contracts, the rewrite plan's
     -- member specs and the tree whose files the pending cases look for.
     conformance = contract({
@@ -623,7 +598,7 @@ local function enable(profile, paths)
 end
 
 enable("pure", [[
-stdlib/io/cache
+nupp/io/cache
 ]])
 enable(
     "repository",
@@ -634,6 +609,7 @@ compiler/check/associated
 compiler/check/effects
 compiler/check/effects/channel
 compiler/check/ownership
+compiler/checks
 compiler/comptime
 compiler/comptime/derive/acceptance/configuration
 compiler/comptime/derive/acceptance/manifest
@@ -669,6 +645,7 @@ compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
 compiler/types
+core/guests
 core/typed
 integration/providers
 integration/stdlib
@@ -676,12 +653,9 @@ integration/templates/contracts/app
 integration/templates/contracts/lib
 integration/templates/contracts/manifest
 integration/templates/contracts/paths
-integration/templates/contracts/resolution
 integration/templates/contracts/resources
 integration/templates/contracts/sandbox
-integration/templates/contracts/substitution
 integration/templates/contracts/tree
-integration/templates/contracts/variables
 nupp/runtime
 stdlib
 stdlib/assert
@@ -698,12 +672,6 @@ stdlib/nupp
 stdlib/os
 stdlib/package/nupp
 stdlib/serde
-stdlib/serde/contract/bindings
-stdlib/serde/contract/capabilities
-stdlib/serde/contract/checker
-stdlib/serde/contract/debug
-stdlib/serde/contract/documents
-stdlib/serde/contract/protocol
 stdlib/serde/json
 stdlib/serde/xml
 stdlib/serde/yaml
@@ -716,7 +684,6 @@ stdlib/warn
 tools
 tools/coverage
 tools/lsp
-tools/packaging/bundle/signature
 tools/toolchain/progress/cli
 tools/toolchain/progress/reporter
 ]]
@@ -732,13 +699,11 @@ tools/fmt/cli/project
 tools/fmt/contracts/layout
 tools/fmt/contracts/syntax
 tools/fmt/contracts/types
-tools/fmt/tree/1
-tools/fmt/tree/2
-tools/fmt/tree/3
-tools/fmt/tree/4
+tools/fmt/tree
 ]]
 )
 enable("documentation", [[
+nupp/tools/doc
 tools/docs
 ]])
 enable("runner", [[
@@ -755,21 +720,10 @@ conformance/placement-and-collector
 conformance/typed-bytecode
 ]]
 )
-enable(
-    "benchmark",
-    [[
+enable("benchmark", [[
 stdlib/debug
-tools/bench/process/gpu
-tools/bench/process/history
-tools/bench/process/pilot
-tools/bench/process/protocol
-tools/bench/process/records
-tools/bench/process/replication
-tools/bench/process/schema
-tools/bench/process/selection
-tools/bench/process/suite
-]]
-)
+tools/bench/process
+]])
 enable(
     "evaluations",
     [[
@@ -869,11 +823,25 @@ packages[
     "compiler/project/contracts/generators"
 ] = {cache = false, reason = "Local generator rocks also read external LuaRocks configuration."}
 
-enable("repository", [[
+enable("everysource", [[
+nupp/compiler/syntax
+]])
+enable(
+    "repository",
+    [[
+nupp/compiler
+nupp/digest
+nupp/serde/yaml
+nupp/tools/bundle
+nupp/tools/cli
+nupp/tools/template
+nupp/compiler/intern
 nupp/compiler/queries
 nupp/compiler/s0
+nupp/compiler/types
 nupp/test
-]])
+]]
+)
 packages["."] = {cache = false, reason = "Native compiler, core ABI and external C oracle inputs share this package."}
 
 -- Suites and cases that run on one runtime only, keyed by suite name or by
@@ -899,6 +867,7 @@ projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 )
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
+gpuspirvtest
 ]])
 requires(
     "core",
@@ -913,13 +882,9 @@ sdlwindowtest
 )
 requires(
     "core",
-    "table.pack, warn, load's environment, the failing frame under a handler and unsigned text, which only the core has",
+    "warn, the failing frame under a handler and unsigned text, which only the core has",
     [[
 handlerordertest/theHandlerSeesTheFailingFrame
-luaparitytest/aChunkGivenAnEnvironmentReadsAndWritesOnlyIt
-luaparitytest/aLibraryFunctionAnsweringNothingGivesNoValues
-luaparitytest/tablePackCountsItsValuesNilsIncluded
-luaparitytest/tableUnpackGivesItsRange
 unsignedtexttest
 ]]
 )
@@ -938,29 +903,92 @@ yamlbindingtest
 -- `ceiling`, which the reset's port phase brings to zero.
 local processes = {
     boundaries = {
-        absoluteentrytest = "argument parsing",
         clitest = "argument parsing",
         fmtclitest = "argument parsing",
-        fmtoptionclitest = "argument parsing",
         publicclitest = "argument parsing",
         benchrunnertest = "exit codes",
         bootstraptest = "exit codes",
-        fmtcacheclitest = "exit codes",
-        processtest = "exit codes",
         projecttestcommandtest = "exit codes",
         runnertest = "exit codes",
         serdecontracttest = "exit codes",
         worktreetest = "exit codes",
-        buildprogressclitest = "stdout and stderr",
         clidoctest = "stdout and stderr",
         duplicateclitest = "stdout and stderr",
         jsonschematest = "stdout and stderr",
-        lspclitest = "stdout and stderr",
         lsptest = "stdout and stderr",
         workerreporttest = "stdout and stderr",
         processnativetest = "signals",
+        -- A built binary or bundle runs as a process, and its exit and output are the
+        -- subject: bundles, a project's binary, the bridge and the benchmark harness.
+        buildtest = "exit codes",
+        builtinpackagetest = "exit codes",
+        bundlebuffertest = "exit codes",
+        bundlechanneltest = "exit codes",
+        bundlededicatedtest = "exit codes",
+        bundleforktest = "exit codes",
+        bundlelifetimetest = "exit codes",
+        bundleprovidertest = "exit codes",
+        bundleschedulertest = "exit codes",
+        bundlescopetest = "exit codes",
+        bundletest = "exit codes",
+        bundlethreadtest = "exit codes",
+        hotreloadtest = "exit codes",
+        pepublishtest = "exit codes",
+        petieruptest = "exit codes",
+        projectclinktest = "exit codes",
+        projectctest = "exit codes",
+        projectfixpointtest = "exit codes",
+        projectmaterializationtest = "exit codes",
+        projectnativetest = "exit codes",
+        -- A fresh process is the subject: a cold cache, capability lookup or module
+        -- load, the platform trust store read at start-up, a fresh host's stack, or
+        -- a child the process library starts in a directory.
+        filecomponenttest = "exit codes",
+        jsonfacadedefaulttest = "exit codes",
+        netnativetest = "exit codes",
+        parsertest = "exit codes",
+        perfbudgettest = "exit codes",
+        projectgeneratortest = "exit codes",
+        projectmanifesttest = "exit codes",
+        runtimetest = "exit codes",
+        tlstest = "exit codes",
+        -- The runner, which starts its workers: a scaffold's own `nupp test`, coverage
+        -- and timings.
+        coveragetest = "exit codes",
+        templategametest = "exit codes",
+        templatelibtest = "exit codes",
+        templatemanifesttest = "exit codes",
+        templateremotetest = "exit codes",
+        templateresourcetest = "exit codes",
+        templatesandboxtest = "exit codes",
+        templatetest = "exit codes",
+        templatetreetest = "exit codes",
+        testtimingstest = "exit codes",
+        -- An external tool's answer is the subject: a C compiler, node, git, nm,
+        -- pkg-config, a reference Lua or a toolchain script.
+        benchprojectstest = "stdout and stderr",
+        builtinclosuretest = "stdout and stderr",
+        builtinwithouttest = "stdout and stderr",
+        builtinyamltest = "stdout and stderr",
+        cdeftest = "stdout and stderr",
+        cheadertest = "stdout and stderr",
+        cichangeclassifiertest = "stdout and stderr",
+        clibrarypathstest = "stdout and stderr",
+        fixedwidthtest = "stdout and stderr",
+        importctest = "stdout and stderr",
+        libcurlpintest = "stdout and stderr",
+        pedifferentialtest = "stdout and stderr",
+        pehandlertest = "stdout and stderr",
+        sqliteclosuretest = "stdout and stderr",
+        testcachetest = "stdout and stderr",
+        uritest = "stdout and stderr",
+        windowtest = "stdout and stderr",
+        -- A child is killed or times out.
+        comptimetest = "signals",
+        parallelchecktest = "signals",
+        projectprocesstest = "signals",
     },
-    ceiling = 171,
+    ceiling = 0,
 }
 
 return groups, {

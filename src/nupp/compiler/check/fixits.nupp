@@ -12,7 +12,8 @@ so it is built once per file and asked, rather than threaded through the walk.
 ]]
 module nupp.compiler.check.fixits
 
-local cst = require("nupp.compiler.syntax.cst")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
 
 --- The edits a file's diagnostics can offer. Built once per file and asked, since
@@ -94,7 +95,7 @@ end
 --- @param result the parse the diagnostics are about
 --- @param env the project environment, when there is one
 --- @return the edits those diagnostics can carry
-export function new(result: state.Parse, env: state.Env?): Edits
+export function new(result: state.Parse, env: state.Env?, view: syntaxview.View): Edits
     local self = {}
 
     function self.fix(title: string, ...): any
@@ -188,8 +189,8 @@ export function new(result: state.Parse, env: state.Env?): Edits
     --- spelling to a plain or qualified type name: unusual trivia and compound
     --- spellings are better left to the author than rearranged.
     function self.castFix(expr: any, target: any): {any}?
-        local first, last = cst.firstToken(expr), cst.lastToken(expr)
-        local rendered = target and cst.textOf(target) or ""
+        local first, last = syntaxview.firstToken(view, expr), syntaxview.lastToken(view, expr)
+        local rendered = target and syntaxview.textOf(view, target) or ""
         local name = rendered:match("^%s*([%a_][%w_%.]*)%s*$")
         if not first or not last or not name then
             return nil
@@ -206,7 +207,7 @@ export function new(result: state.Parse, env: state.Env?): Edits
 
     function self.refinementFix(expr: any, target: any): {any}?
         local fixedWidth = require("nupp.compiler.types.fixedwidth")
-        local first, last = cst.firstToken(expr), cst.lastToken(expr)
+        local first, last = syntaxview.firstToken(view, expr), syntaxview.lastToken(view, expr)
         local path = target and fixedWidth.conversionPath(target) or nil
         if not first or not last or not path then
             return nil
@@ -222,7 +223,7 @@ export function new(result: state.Parse, env: state.Env?): Edits
     end
 
     function self.typeFix(target: any, replacement: string): any?
-        local first, last = cst.firstToken(target), cst.lastToken(target)
+        local first, last = syntaxview.firstToken(view, target), syntaxview.lastToken(view, target)
         if not first or not last then
             return nil
         end
@@ -239,26 +240,25 @@ export function new(result: state.Parse, env: state.Env?): Edits
     --- has already written, which is true whether or not the module resolves.
     local function topLevelRequires(): {any}
         local found = {}
-        for _, block in ipairs(result.root.blocks or {}) do
-            for _, stat in ipairs(block.stats or {}) do
-                local expr = stat.kind == "localStmt"
-                    and #(stat.names or {}) == 1
-                    and stat.exprs
-                    and #stat.exprs == 1
-                    and stat.exprs[1]
-                    or nil
-                local callee = expr and expr.kind == "call" and expr.obj or nil
-                if callee and callee.kind == "name" and callee.token and callee.token.text == "require" then
-                    local arg = expr.args and expr.args.exprs and expr.args.exprs[1]
-                    local strTok = arg and arg.kind == "string" and arg.token or expr.args and expr.args.str or nil
+        for _, block in ipairs(F.Chunk.blocks(view, result.root) or {}) do
+            for _, stat in ipairs(F.Block.stats(view, block) or {}) do
+                local local_ = F.LocalStmt.is(view, stat)
+                local names = local_ and F.LocalStmt.names(view, stat) or nil
+                local exprs = local_ and F.LocalStmt.exprs(view, stat) or nil
+                local expr = local_ and #(names or {}) == 1 and exprs and #exprs == 1 and exprs[1] or nil
+                local callee = expr and F.Call.is(view, expr) and F.Call.obj(view, expr) or nil
+                local token = callee and F.NameExpr.is(view, callee) and F.NameExpr.token(view, callee) or nil
+                if token and token.text == "require" then
+                    local args = F.Call.args(view, expr)
+                    local argExprs = args and syntaxview.field(view, args, "exprs") or nil
+                    local arg = argExprs and argExprs[1]
+                    local strTok = arg and F.StringLit.is(view, arg) and F.StringLit.token(view, arg)
+                        or args and syntaxview.field(view, args, "str")
+                        or nil
                     local text = strTok and strTok.text or ""
                     found[
                         #found + 1
-                    ] = {
-                        stat = stat,
-                        name = stat.names[1].text,
-                        module = text:match("^\"(.*)\"$") or text:match("^'(.*)'$")
-                    }
+                    ] = {stat = stat, name = names[1].text, module = text:match("^\"(.*)\"$") or text:match("^'(.*)'$")}
                 end
             end
         end
@@ -274,15 +274,15 @@ export function new(result: state.Parse, env: state.Env?): Edits
         local requires = topLevelRequires()
         local after = requires[#requires]
         if after then
-            local tok = cst.lastToken(after.stat)
+            local tok = syntaxview.lastToken(view, after.stat)
             if not tok then
                 return nil
             end
             return {offset = tok.offset + #tok.text, length = 0, newText = "\n" .. line}
         end
-        local firstBlock = (result.root.blocks or {})[1]
-        local firstStat = firstBlock and (firstBlock.stats or {})[1]
-        local tok = firstStat and cst.firstToken(firstStat)
+        local firstBlock = (F.Chunk.blocks(view, result.root) or {})[1]
+        local firstStat = firstBlock and (F.Block.stats(view, firstBlock) or {})[1]
+        local tok = firstStat and syntaxview.firstToken(view, firstStat)
         if not tok then
             return nil
         end

@@ -2,7 +2,7 @@
  * @file
  * @brief Prints the C layout of NativeSurfaceSourceV1.
  *
- * A test-only program. tests/stdlib/io/window/windowtest.lua, given the output
+ * A test-only program. tests/stdlib/io/window/windowtest.nupp, given the output
  * through NUPP_SURFACESOURCE_ABI, holds the runtime's declaration of the struct
  * (nupp.window.surfaces) to what this header says. The output is one object:
  *

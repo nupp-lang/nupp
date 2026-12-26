@@ -1,0 +1,82 @@
+--[[
+A compiler check's cases against the time its command has left.
+
+`.github/scripts/run-compiler-check.lua` starts a check's command, kills it 60 s
+after it started and holds it to the floor in its file under
+`tests/compiler/checks/`. This is the side inside the command. It stops starting
+cases 50 s in, leaving the case in flight and the exit the rest, so a check that
+slowed down ends on its own and names what it did not reach. It writes a journal
+line for each case, from which the runner counts the cases completed and names
+the ones a kill left unreached.
+]]
+module tests.compiler.checks.budget
+
+--- How long after its command started a check stops starting cases, in
+--- milliseconds.
+export const STOP = 50000
+
+--- Writes one journal line: `planned`, `started`, `passed`, `failed` or
+--- `unreached`, and the case's name.
+export type Journal = function(string, string): nil
+
+--- One check's cases and the time they have.
+export record Budget
+    --- Milliseconds, on the clock `deadline` is on.
+    clock: function(): number
+
+    --- When the check stops starting cases.
+    deadline: number
+
+    journal: Journal
+
+    --- The cases that ran to the end.
+    completed: integer
+
+    --- The cases that were not started because the deadline had passed.
+    notReached: {string}
+end
+
+--- A budget whose command started at `started` on `clock`.
+export function new(clock: function(): number, started: number, journal: Journal): Budget
+    return Budget(clock = clock, deadline = started + STOP, journal = journal, completed = 0, notReached = {})
+end
+
+--- A budget for this process: the start time and journal the runner passes in
+--- `NUPP_CHECK_STARTED` and `NUPP_CHECK_JOURNAL`, or, run by hand, this
+--- process's own start and no journal.
+export function open(): Budget
+    local started = tonumber(os.getenv("NUPP_CHECK_STARTED") or "") or os.monotonic()
+    local path = os.getenv("NUPP_CHECK_JOURNAL")
+    local opener: any = io.open
+    local file: any = path ~= nil and assert(opener(path, "ab")) or nil
+
+    return new(os.monotonic, started, function(event: string, name: string): nil
+        if file ~= nil then
+            file:write(event, "\t", name, "\n")
+            file:flush()
+        end
+    end)
+end
+
+--- Names a case the check means to run, so a kill can say it was not reached.
+export function plan(budget: Budget, name: string): nil
+    budget.journal("planned", name)
+end
+
+--- Runs case `name` unless the deadline has passed, when it is listed as not
+--- reached instead. A failure is raised again after its journal line.
+export function run(budget: Budget, name: string, body: function(): nil): nil
+    if budget.clock() >= budget.deadline then
+        budget.notReached[#budget.notReached + 1] = name
+        budget.journal("unreached", name)
+        return
+    end
+    budget.journal("started", name)
+    local ok, failure = pcall(body)
+    if not ok then
+        budget.journal("failed", name)
+        error(failure, 0)
+    end
+    budget.completed = budget.completed + 1
+    budget.journal("passed", name)
+end

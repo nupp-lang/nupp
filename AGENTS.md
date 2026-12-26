@@ -277,7 +277,7 @@ on `PATH` or uses the executable named by `CBMC`. See
   `gh workflow run compiler.yml --ref BRANCH`, as for a compiler release.
 - `.github/scripts/classify-changes.lua` names the surfaces a path reaches,
   which is how `scripts/test-changed` and `scripts/validate-local` pick what to
-  run. `tests/tools/repository/cichangeclassifiertest.lua` and
+  run. `tests/tools/repository/cichangeclassifiertest.nupp` and
   `.github/ci-coverage.json` hold the classifier, the nightly workflow and the
   test groups to one account of what is covered.
 - Land finished work through a pull request into `main`. A ruleset holds

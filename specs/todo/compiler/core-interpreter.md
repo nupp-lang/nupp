@@ -479,7 +479,7 @@ graph TD
     - Each allocation site's opcode names its storage class, an in-process test checks one site per class against the proof that admitted it, except the region class, whose sites arrive with [`Region<T>`](../runtime/regions.md#tasks), and the verifier refuses a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
   - [ ] `interp-lower-generics` Lower generic instantiations once per build
     - An instantiation is lowered once per build and shared across same-layout type arguments, and a cold one takes the dictionary variant, each shown by an in-process test.
-  - [ ] `interp-verifier` Verify images by one linear pass (R5)
+  - [x] `interp-verifier` Verify images by one linear pass (R5)
     - The verifier checks every rule in [verification and trust](../../design/planning/rewrite-core/typed-bytecode.md#verification-and-trust), and an in-process test feeds it one image breaking each rule.
 - [ ] `interp-handlers` Write the handlers and generate the interpreter (**PHASE**) (**PARALLEL**)
   - [ ] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)
@@ -490,11 +490,11 @@ graph TD
     - `CALLC` calls C through its signature id, `PANIC` unwinds to the task or worker boundary running cleanup records in order, and `ANYCAST` is the only handler that reads a type id.
   - [ ] `interp-handlers-suspend` Write the suspension handlers
     - A suspended frame is written in the canonical form, resumed by the scheduler, and walked by a snapshot, each in an in-process test.
-  - [ ] `interp-handlers-vector` Write the vector handlers
+  - [x] `interp-handlers-vector` Write the vector handlers
     - Every vector declaration has a handler and a conformance case at each width, with masked tails.
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
-  - [ ] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
+  - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
     - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
   - [ ] `interp-conformance-run` Run every case on the new core (R6)

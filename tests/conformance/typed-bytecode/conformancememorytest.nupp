@@ -1,0 +1,316 @@
+-- The typed bytecode contract's field, element and allocation opcodes
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes) and the
+-- storage they place objects in
+-- (specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes):
+-- a case for each declaration of the field, element and allocation families
+-- (src/nupp/runtime/typed/handlers), each a program the lowering writes that
+-- opcode for and the answer it gives. They are pending until the lowering
+-- writes typed objects (`interp-conformance-run`); the cases that read the
+-- handler and frame-root sources hold now.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local INTERPRETER = {pending = "core-interpreter"}
+
+-- Raises unless the lowering of `source` holds `op` and it answers
+-- `expected`. The opcode is read first, so a program today's route cannot
+-- run is never run before its lowering is the typed one.
+local function lowersTo(op: string, source: string, expected: any): nil
+    test((conformance.opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
+    test.eq(conformance.run(source), expected)
+end
+
+-- Raises unless the lowering of `source` holds `op` and it traps with
+-- `needle`.
+local function trapsIn(op: string, source: string, needle: string): nil
+    test((conformance.opcodes(source, true)[op] or 0) > 0, source .. " lowers to " .. op)
+    conformance.traps(source, needle)
+end
+
+-- A record a callee borrows and never keeps: its identity is needed, its
+-- lifetime the frame's.
+local BORROWED = [[
+local record Counter
+    count: int64
+end
+local function bump(counter: Counter): nil
+    counter.count = counter.count + 1
+end
+local function run(): int64
+    local counter = Counter(count = 0)
+    bump(counter)
+    bump(counter)
+    return counter.count
+end
+return run()
+]]
+
+-- The same with a float field.
+local SCALED = [[
+local record Scale
+    factor: float64
+end
+local function double(scale: Scale): nil
+    scale.factor = scale.factor * 2.0
+end
+local function run(): float64
+    local scale = Scale(factor = 1.0)
+    double(scale)
+    double(scale)
+    return scale.factor
+end
+return run()
+]]
+
+-- A record kept past its function: collected, with a reference field.
+local KEPT = [[
+local record Node
+    value: int64
+    next: Node?
+end
+local kept: {Node} = {}
+local function push(value: int64): int64
+    local node = Node(value = value, next = nil)
+    if #kept > 0 then
+        node.next = kept[#kept]
+    end
+    kept[#kept + 1] = node
+    return #kept
+end
+push(1)
+return push(2)
+]]
+
+-- A sum over an array whose loop proves every index inside it.
+local SUM = [[
+local function total(values: {int64}): int64
+    local sum: int64 = 0
+    for i = 1, #values do
+        sum = sum + values[i]
+    end
+    return sum
+end
+return total({1, 2, 3, 4})
+]]
+
+-- A record a loop updates, which only its fields are read and written
+-- through: built in its frame, today's lowering keeps it a table.
+local COUNTED = [[
+local record Counter
+    count: int64
+end
+local function total(n: int64): int64
+    local counter = Counter(count = 0)
+    for i = 1, n do
+        counter.count = counter.count + i
+    end
+    return counter.count
+end
+return total(10)
+]]
+
+-- A record with an integer, a float and a string field one branch updates.
+local BRANCHED = [[
+local record Entry
+    count: int64
+    weight: float64
+    label: string
+end
+local function pick(n: int64): string
+    local entry = Entry(count = n, weight = 1.5, label = "e")
+    if n > 2 then
+        entry.count = entry.count * 2
+        entry.weight = entry.weight + 1.0
+        entry.label = entry.label .. "!"
+    end
+    return entry.label .. tostring(entry.count) .. tostring(entry.weight)
+end
+return pick(3)
+]]
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "NEW.FRAME a record only its fields see lives in its frame",
+    function(): nil
+        lowersTo("NEW.FRAME", COUNTED, 55)
+        lowersTo("STOREF.I64.FRAME", COUNTED, 55)
+        lowersTo("LOADF.I64", COUNTED, 55)
+    end
+)
+
+conformance.case("typed-bytecode#typed-opcodes", "LOADF and STOREF.FRAME each word of a frame record", function(): nil
+    for _, op in ipairs({"STOREF.F64.FRAME", "LOADF.F64", "STOREF.V.FRAME", "LOADF.V"}) do
+        lowersTo(op, BRANCHED, "e!62.5")
+    end
+end)
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "NEW.FRAME a borrowed record lives in its frame",
+    function(): nil
+        lowersTo("NEW.FRAME", BORROWED, 2)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "LOADF.I64 and STOREF.I64.FRAME an integer field of a frame record",
+    function(): nil
+        lowersTo("LOADF.I64", BORROWED, 2)
+        lowersTo("STOREF.I64.FRAME", BORROWED, 2)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "LOADF.F64 and STOREF.F64.FRAME a float field of a frame record",
+    function(): nil
+        lowersTo("LOADF.F64", SCALED, 4.0)
+        lowersTo("STOREF.F64.FRAME", SCALED, 4.0)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "NEW.GC a record kept past its function is collected",
+    function(): nil
+        lowersTo("NEW.GC", KEPT, 2)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#pointer-direction",
+    "STOREF.V.GC a reference field of a collected record",
+    function(): nil
+        lowersTo("STOREF.V.GC", KEPT, 2)
+        lowersTo("LOADF.V", KEPT, 2)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "STOREF.I64.GC an integer field of a collected record",
+    function(): nil
+        lowersTo("STOREF.I64.GC", KEPT, 2)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "NEW.OWNED and DROP an affine value is freed at its cleanup",
+    function(): nil
+        local source = [[
+local record Handle
+    id: int64
+
+    function __close(self): nil
+    end
+end
+local function use(): int64
+    local handle = Handle(id = 7)
+    return handle.id
+end
+return use()
+]]
+        lowersTo("NEW.OWNED", source, 7)
+        lowersTo("DROP", source, 7)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "SPANLEN and SPANGET.I64.CITED a loop the count bounds reads unchecked",
+    function(): nil
+        lowersTo("SPANLEN", SUM, 10)
+        lowersTo("SPANGET.I64.CITED", SUM, 10)
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "SPANGET.I64.BOUNDS an index no loop proves is checked",
+    function(): nil
+        trapsIn(
+            "SPANGET.I64.BOUNDS",
+            [[
+local function at(values: {int64}, index: int64): int64
+    return values[index]
+end
+return at({1, 2, 3}, 4)
+]],
+            "out of bounds"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "SPANSET.F64.BOUNDS a float element is stored checked",
+    function(): nil
+        lowersTo(
+            "SPANSET.F64.BOUNDS",
+            [[
+local function put(values: {float64}, index: int64, value: float64): float64
+    values[index] = value
+    return values[index]
+end
+return put({1.0, 2.0}, 2, 3.5)
+]],
+            3.5
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
+    "SPANSET.V.CITED a reference element is stored through the barrier",
+    function(): nil
+        lowersTo(
+            "SPANSET.V.CITED",
+            [[
+local function fill(names: {string}): string
+    for i = 1, #names do
+        names[i] = "x"
+    end
+    return names[#names]
+end
+return fill({"a", "b"})
+]],
+            "x"
+        )
+    end,
+    INTERPRETER
+)
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "each storage class that allocates has its own opcode and storage",
+    function(): nil
+        for _, opcode in ipairs({"NEW.FRAME", "NEW.REGION", "NEW.OWNED", "NEW.GC", "REGION.OPEN", "REGION.CLOSE"}) do
+            conformance.holds("src/nupp/runtime/typed/handlers/opcodes.list", opcode)
+        end
+        conformance.holds("src/nupp/runtime/core/typedstorage.nupp", "export function frameObject")
+        conformance.holds("src/nupp/runtime/core/typedstorage.nupp", "export function closeRegion")
+        conformance.holds("src/nupp/runtime/core/typedstorage.nupp", "export function releaseOwned")
+    end
+)
+
+conformance.case(
+    "placement-and-collector#safepoints",
+    "a frame's roots at a safepoint come from its layout table",
+    function(): nil
+        conformance.holds("src/nupp/core/bytecode/roots.nupp", "export function at")
+    end
+)
+
+return conformance.suite()

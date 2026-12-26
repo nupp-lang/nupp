@@ -1,0 +1,31 @@
+--[[
+The syntax productions, by family.
+
+A kind's code is its position across the families in this order, so adding a
+production moves the codes after it. Nothing written to a cache or an image
+holds a code, so a code is good for one build.
+]]
+module nupp.compiler.syntax.productions
+
+local declare = require("nupp.compiler.syntax.productions.declare")
+local statements = require("nupp.compiler.syntax.productions.statements")
+local declarations = require("nupp.compiler.syntax.productions.declarations")
+local expressions = require("nupp.compiler.syntax.productions.expressions")
+local types = require("nupp.compiler.syntax.productions.types")
+
+--- The families, in kind code order.
+const FAMILIES: {
+    {declare.Production}
+} = {statements.productions, declarations.productions, expressions.productions, types.productions}
+
+--- Every production, in kind code order.
+export function all(): {declare.Production}
+    local out: {declare.Production} = {}
+    for _, family in ipairs(FAMILIES) do
+        for _, item in ipairs(family) do
+            out[#out + 1] = item
+        end
+    end
+
+    return out
+end

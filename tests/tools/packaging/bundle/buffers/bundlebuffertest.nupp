@@ -1,0 +1,46 @@
+-- A built binary freezes a buffer into engine storage and feeds readers from
+-- it. Building and running the binary is the subject, so both are processes.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.bundlefixture")
+local M = {}
+
+function M.bufferFreezeSelectsTheEngineAndFeedsReaders(): nil
+    local dir = fixture.tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {include = {"src"}, build = {default = "app", targets = {app = {
+   kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
+   payloadOutput = "build/app.payload.lua",
+}}}}
+]],
+        [
+            "src/main.nupp"
+        ] = [[
+local function freeze(takes buffer: bytes.Buffer): bytes.SharedBytes
+    return buffer:freeze()
+end
+local function reader(): io.Reader
+    local buffer = bytes.Buffer.create("skipabc\0def")
+    buffer:skip(4)
+    return io.Reader.of(freeze(buffer))
+end
+local input = reader()
+local output = bytes.Buffer.create()
+assert(input:readinto(output, 0, 7) == 7)
+assert(output:tostring() == "abc\0def")
+input:close()
+local region = output:freeze()
+print(region:tostring() == "abc\0def")
+]],
+    })
+    local built, builtOk = fixture.run(dir, "'" .. tostring(fixture.NUPP) .. "' build")
+    test(builtOk, "the byte I/O binary builds: " .. tostring(built))
+    local output, ranOk = fixture.run(dir, "./build/app")
+    test(ranOk, "the byte I/O binary runs: " .. tostring(output))
+    test.eq(output, "true\n", "buffer freezing selects and uses engine storage")
+    loader("helpers.scratchdir").remove(dir)
+end
+
+return M

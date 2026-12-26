@@ -1028,6 +1028,151 @@ function lexer.lex(source: string, filename: string?): {lexer.Token}, {lexer.Lex
 end
 
 ----------------------------------------------------------------------------
+-- Flat tokens
+----------------------------------------------------------------------------
+
+--- Every kind a flat token can have, by its code. The trivia kinds come first, at the
+--- codes the trivia arena stores, then the kinds of today's tokens with the keywords,
+--- reserved words and operators in byte order, so a code means the same in every file.
+local FLAT_KIND_NAMES: {string} = {}
+
+for _, name in ipairs(TRIVIA_KIND_NAMES) do
+    FLAT_KIND_NAMES[#FLAT_KIND_NAMES + 1] = name
+end
+for _, name in ipairs({"eof", "name", "number", "string", "error", "istringOpen", "istringMid", "istringClose"}) do
+    FLAT_KIND_NAMES[#FLAT_KIND_NAMES + 1] = name
+end
+for _, words in ipairs({KEYWORDS, RESERVED, OPS1, OPS2, OPS3, OPS4}) do
+    local sorted: {string} = {}
+    for word in pairs(words) do
+        if CUSTOMARY[word] == nil then
+            sorted[#sorted + 1] = word
+        end
+    end
+    table.sort(sorted)
+    for _, word in ipairs(sorted) do
+        FLAT_KIND_NAMES[#FLAT_KIND_NAMES + 1] = word
+    end
+end
+local FLAT_KIND_CODES: {[string]: integer} = {}
+for code, name in ipairs(FLAT_KIND_NAMES) do
+    FLAT_KIND_CODES[name] = code
+end
+
+--- The name of each flat token kind, by code.
+lexer.FLAT_KIND_NAMES = FLAT_KIND_NAMES
+
+--- The code of each flat token kind, by name.
+lexer.FLAT_KIND_CODES = FLAT_KIND_CODES
+
+--- The highest code of a trivia kind: a flat token whose code is at most this one
+--- carries no meaning to the grammar.
+lexer.FLAT_TRIVIA_MAX = #TRIVIA_KIND_NAMES
+
+--- A file's tokens as parallel arrays, trivia included.
+---
+--- Token `i` has kind `string.byte(kinds, i)`, a code into `FLAT_KIND_NAMES`, so the
+--- kinds are one byte to a token; it starts at byte `starts[i]` of `source` and ends
+--- where token `i + 1` starts. Every byte belongs to exactly one token, and the last
+--- is an empty `eof` at one past the end, so concatenating the tokens gives `source`
+--- back. Line and column are not stored: `flatPosition` works them out from
+--- `lineStarts`, the offset of the first byte of each line. Offsets fit 32 bits,
+--- since `flat` refuses a larger source.
+type lexer.Flat = {
+    source: string,
+    kinds: string,
+    starts: {integer},
+    lineStarts: {integer},
+    count: integer
+}
+
+--- `source` as flat tokens, with the same errors `lex` reports.
+---
+--- A new output beside `lex`'s token tables, which the parser still reads.
+---
+--- @raises string when `source` is 4 GiB or longer, whose offsets would not fit 32 bits
+function lexer.flat(source: string, filename: string?): lexer.Flat, {lexer.LexError}
+    if #source >= 4294967295 then
+        error("lexer.flat: a source past 4 GiB does not fit 32-bit offsets", 2)
+    end
+    local tokens, errors = lexer.lex(source, filename)
+
+    return lexer.flatOf(source, tokens), errors
+end
+
+--- The flat tokens of `source`, from the tokens `lex` read from it.
+---
+--- When `indexOf` is given, it is filled with the flat index of each token, which
+--- is how a tree built over `tokens` finds its tokens in the flat arrays.
+function lexer.flatOf(source: string, tokens: {lexer.Token}, indexOf: {[lexer.Token]: integer}?): lexer.Flat
+    local char = string.char
+    local kinds: {string} = {}
+    local starts: {integer} = {}
+    local n: integer = 0
+    for _, tok in ipairs(tokens) do
+        local arena = tok.trivia
+        for index = tok.triviaFirst, tok.triviaFirst + tok.triviaCount - 1 do
+            local kind, offset = arena:record(index)
+            n = n + 1
+            kinds[n] = char(kind)
+            starts[n] = offset
+        end
+        n = n + 1
+        kinds[n] = char(FLAT_KIND_CODES[tok.kind] as integer)
+        starts[n] = tok.offset
+        if indexOf then
+            indexOf[tok] = n
+        end
+    end
+    local lineStarts: {integer} = {1}
+    local at = find(source, "\n", 1, true)
+    while at do
+        lineStarts[#lineStarts + 1] = at + 1
+        at = find(source, "\n", at + 1, true)
+    end
+
+    return {source = source, kinds = table.concat(kinds), starts = starts, lineStarts = lineStarts, count = n}
+end
+
+--- The kind code of flat token `index`.
+function lexer.flatKind(flat: lexer.Flat, index: integer): integer
+    return byte(flat.kinds, index) as integer
+end
+
+--- The bytes of flat token `index`.
+function lexer.flatText(flat: lexer.Flat, index: integer): string
+    local stop = index < flat.count and flat.starts[index + 1] or #flat.source + 1
+
+    return sub(flat.source, flat.starts[index], stop - 1)
+end
+
+--- The source again, from the flat tokens alone.
+function lexer.flatReprint(flat: lexer.Flat): string
+    local parts: {string} = {}
+    for index = 1, flat.count do
+        parts[index] = lexer.flatText(flat, index)
+    end
+
+    return table.concat(parts)
+end
+
+--- The 1-based line and column of byte `offset`, by a search of the line starts.
+function lexer.flatPosition(flat: lexer.Flat, offset: integer): integer, integer
+    local starts = flat.lineStarts
+    local low: integer, high: integer = 1, #starts
+    while low < high do
+        local middle = (low + high + 1) // 2
+        if starts[middle] <= offset then
+            low = middle
+        else
+            high = middle - 1
+        end
+    end
+
+    return low, offset - starts[low] + 1
+end
+
+----------------------------------------------------------------------------
 -- Reading a token's trivia
 ----------------------------------------------------------------------------
 

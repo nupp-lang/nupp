@@ -1,0 +1,110 @@
+-- The CLI library keeps the raw argv separate from its helpers, keeps
+-- terminal helpers off the `io` facade, shares the application colour policy,
+-- and leaves no bare `arg` global.
+local test = require("assert")
+local loader: any = require
+local globals: any = _G
+local M = {}
+
+-- Every key and every sequence entry of `value`.
+local function contents(value: any): (any, any)
+    local keys: any, sequence: any = {}, {}
+    for key, entry in pairs(value) do
+        keys[key] = entry
+    end
+    for key, entry in ipairs(value) do
+        sequence[key] = entry
+    end
+
+    return keys, sequence
+end
+
+function M.theCliLibraryKeepsTheRawArgvSeparate(): nil
+    local original: any = rawget(globals, "arg")
+    local metatable = getmetatable(original)
+    local before, sequential = contents(original)
+    local cli: any = loader("io.cli")
+    local argv: any = cli.args
+    test.eq(argv, original)
+    test.ne(cli, argv)
+    test.eq(loader("io.cli"), cli)
+    test.eq(#argv, #original)
+    test.eq(getmetatable(argv), metatable, "loading CLI helpers must not change argv's metatable")
+    local after, traversed = contents(argv)
+    test.deepeq(after, before)
+    test.deepeq(traversed, sequential)
+    for _, name in ipairs({"parse", "schema", "optparser", "getopt", "application", "descriptor", "style", "table"}) do
+        test.eq(rawget(argv, name), nil, name)
+        test.eq(argv[name], nil, "argv has no library helper " .. name)
+        test.eq(type(cli[name]), "function", name)
+    end
+    test.eq(cli.arguments, nil, "derive providers remain erased")
+    test.eq(cli.command, nil, "derive providers remain erased")
+end
+
+const TERMINAL_HELPERS: {
+    string
+} = {"style", "table", "severity", "setcolormode", "withcolormode", "colorenabled", "isterminal", "columns",}
+
+const TABLE_METHODS: {
+    string
+} = {"column", "row", "cell", "style", "headings", "gap", "indent", "width", "clear", "tostring", "write",}
+
+-- base-passes: moved from `cliargtest.lua`, with this suite's helpers.
+function M.theCliModuleKeepsTerminalHelpersOffTheIoFacade(): nil
+    local original: any = rawget(globals, "io")
+    local loaded: any = loader("io")
+    local write, stdout = original.write, original.stdout
+    local terminal: any = loader("io.cli")
+    test.eq(loader("io"), loaded)
+    test.eq(loaded, original)
+    test.eq(original.write, write)
+    test.eq(original.stdout, stdout)
+    for _, name in ipairs(TERMINAL_HELPERS) do
+        test.eq(type(terminal[name]), "function", name)
+        test.eq(original[name], nil, name)
+    end
+    for _, name in ipairs({"writetable", "cell", "paintedcell", "annotatedcell"}) do
+        test.eq(terminal[name], nil, "retired root helper " .. name)
+    end
+    local output: any = terminal.table(original.stdout)
+    for _, name in ipairs(TABLE_METHODS) do
+        test.eq(type(output[name]), "function", "table method " .. name)
+    end
+end
+
+-- base-passes: moved from `cliargtest.lua`, with this suite's helpers.
+function M.theFacadeSharesTheApplicationColorPolicy(): nil
+    local terminal: any = loader("io.cli")
+    local implementation: any = loader("nupp.cli.internal.terminal")
+    local stderr: any = (rawget(globals, "io") as any).stderr
+    terminal.withcolormode("always", function(): nil
+        test.eq(implementation.colorEnabled(stderr), true)
+        test.eq(terminal.colorenabled(stderr), true)
+        test.eq(terminal.style(stderr).strong("value"), implementation.style(stderr).strong("value"))
+        terminal.withcolormode("never", function(): nil
+            test.eq(implementation.colorEnabled(stderr), false)
+            test.eq(terminal.style(stderr).strong("value"), "value")
+        end)
+        test.eq(implementation.colorEnabled(stderr), true)
+    end)
+end
+
+-- base-passes: moved from `cliargtest.lua`, with this suite's helpers.
+function M.bareArgIsNotACheckedGlobal(): nil
+    local parser: any = loader("nupp.compiler.syntax.parser")
+    local checker: any = loader("helpers.fragment")
+    local env: any = loader("nupp.compiler.project.env").new(".")
+    test.eq(env.globals.arg, nil, "arg must not remain an ambient library")
+    test.eq(env.bundledImplementation("arg"), nil, "the old argument module must not remain carried")
+    test.eq(env.bundledImplementation("io.terminal"), nil, "the old terminal facade must not remain carried")
+    local source: any = parser.parse("return arg\n", "bare-arg.nupp")
+    local refused = false
+    for _, diagnostic in ipairs(checker.check(source, "bare-arg.nupp", env)) do
+        refused = refused
+            or diagnostic.code == "NUPP2105" and diagnostic.msg:find("unknown variable \"arg\"", 1, true) ~= nil
+    end
+    test.truthy(refused, "bare arg must not expose the CLI library or raw argv")
+end
+
+return M

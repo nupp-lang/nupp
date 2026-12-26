@@ -1,0 +1,426 @@
+-- The postorder syntax arrays (specs/todo/compiler/incremental-core.md, task
+-- incr-syntax): the accessors generated from the production files read back every
+-- named child the record tree holds, a subtree is the contiguous range that ends
+-- at its node, and an accessor refuses a node of another kind.
+module nupp.compiler.syntax.syntaxtreetest
+
+local test = require("assert")
+local fs = require("nupp.compiler.fs")
+local fmt = require("nupp.tools.fmt")
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local parser = require("nupp.compiler.syntax.parser")
+local postorder = require("nupp.compiler.syntax.postorder")
+local cstflat = require("nupp.compiler.syntax.cstflat")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
+local productions = require("nupp.compiler.syntax.productions")
+local generate = require("nupp.compiler.syntax.productions.generate")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local syntaxfields = require("nupp.compiler.syntax.syntaxfields")
+
+-- Constructs the compiler's own files rarely spell, so every production is read
+-- back at least once.
+local FIXTURE = [==[
+@!nofmt
+module fixture.everything
+
+local function f<T: integer = 1>(@borrow x: T, ...): (y: integer) borrows x
+    return x
+end
+
+export type Pair<K, V> = {first: K, second: V?, [string]: any, ...}
+type Mapped = {[K in keyof Pair as `x${K}`]: integer}
+type Fn = function<A>(a: A, ...: string): (...integer)
+type Many = (integer | string) & {n: integer}
+type Packs = (integer, string...) | ()
+type Literal = "a" | 1 | true
+type Ptr = ptr<int32>
+type Arr = carray<uint8, 4>
+type Member = Pair["first"]
+type Call = typeof(f)
+type Pred = function(v: any): v is integer
+type Keep = function(v: {integer}): {integer} preserves v
+type Const = const {integer}
+type Write = writeof Pair
+
+record Point is Shape
+    x: number = 0
+    private y: number
+    flags: uint8 : 3
+    {integer}
+    [string]: any
+    function length(self): number
+        return self.x
+    end
+    __eq: function(Point, Point): boolean
+    associated type Unit = number
+    satisfies Shape
+end
+
+interface Shape
+end
+
+enum Color
+    red
+    green
+end
+
+cdef
+    struct Vec { int x; int y; };
+    int abs(int n) from "c";
+end
+
+goto done
+::done::
+for i = 1, 10, 2 do
+    if i == 1 then
+        continue
+    elseif i == 2 then
+        break
+    else
+        i += 1
+    end
+end
+for k, v in pairs({}) do
+end
+while false do
+end
+repeat
+until true
+do
+end
+local a <const>, b = 1, 2
+local {x, y = z: integer} = {x = 1}
+a, b = b, a
+local s = `n ${a} m`
+local d = [[
+    long
+]]
+local t = {1, x = 2, [3] = 4, f = |v| v + 1, g = function() end}
+local c = a and b or not a
+local u = -a .. #s ^ 2
+local w = t?.x ?? t?["x"] ?? t?:g()
+local o = t:g() or return
+local m = switch a do
+    case 1, 2 -> "small"
+    case integer as n where n > 3 -> "big"
+    else -> "other"
+end
+local e = do
+    yield 1
+end
+local q = a if b else c
+local cast = a as integer
+local is = a is integer
+local comp = comptime(1 + 1)
+local named = f(x = 1, ...)
+local pluck = f({a, b} = t)
+local dot = t.x.y
+local br = t[1]
+local call = f "s"
+local tbl = f {1}
+local paren = (a)
+local nilv, tv, fv, vv = nil, true, false, ...
+@inline
+function t.m:n(x) end
+@comptime
+local function k() end
+const K = 1
+@cli(value = "DIR")
+local annotated = 1
+record Counter
+    n: integer
+    constructor(self, n: integer)
+        self.n = n
+    end
+    metamethod __tostring: function(self): string
+end
+cdef function strlen(text: cstring): uint64
+local function same<A, B>(a: A, b: B): A where A == B
+    return a
+end
+local function captured(): integer takes(a) borrows(b)
+    return a
+end
+type Pointer = int32*
+type Tuple = {integer, string}
+type Either = function(): ((integer) | (string))
+type Field = Pair.["first"]
+type Borrowed = function(v: {integer}): {integer} borrows(v)
+local text = dedent [[
+    x
+]]
+local early = comptime do
+    return 1
+end
+local sb = t?.[1]
+local sc = f?.(1)
+local sw = switch a do
+    case is Point {x as px} -> px
+    else -> 0
+end
+$bad
+]==]
+
+-- The files the suite reads, beside the fixture: the syntax layer's own sources.
+local function corpus(): {{
+    name: string,
+    source: string
+}}
+    local out: {{
+        name: string,
+        source: string
+    }} = {{name = "fixture.nupp", source = FIXTURE}}
+    for _, dir in ipairs({"src/nupp/compiler/syntax", "src/nupp/compiler/syntax/productions"}) do
+        local names: {string} = {}
+        for name, kind in fs.children(dir) do
+            if kind == "file" and name:match("%.nupp$") then
+                names[#names + 1] = name
+            end
+        end
+        table.sort(names)
+        for _, name in ipairs(names) do
+            local path = dir .. "/" .. name
+            out[#out + 1] = {name = path, source = assert(fs.readFile(path))}
+        end
+    end
+
+    return out
+end
+
+local function isToken(x: cst.Child): x is lexer.Token
+    return (x as lexer.Token).trivia ~= nil
+end
+
+local PRODUCTIONS = productions.all()
+
+-- Reads every node of `source` back through the generated accessors, against its
+-- record, and adds each kind it saw to `seen`.
+local function readBack(name: string, source: string, seen: {[string]: boolean})
+    local parsed = parser.parse(source, name)
+    local tree = cstflat.fromParse(parsed)
+    local indexOf: {[lexer.Token]: integer} = {}
+    lexer.flatOf(source, parsed.tokens, indexOf)
+    test.eq(postorder.text(tree, postorder.root(tree)), source, name .. " reprints from its root")
+
+    -- The record tree numbered the way the arrays are: each node after its children.
+    local numbered: {[cst.Node]: integer} = {}
+    local records: {cst.Node} = {}
+
+    local function place(record: cst.Node): integer
+        local size: integer = 1
+        for _, item in ipairs(record) do
+            if not isToken(item) then
+                local kid = place(item)
+                size = size + (tree.sizes[kid] as integer)
+            end
+        end
+        local at = #records + 1
+        records[at] = record
+        numbered[record] = at
+        test.eq(tree.sizes[at], size, name .. ": a subtree is its node and its children's subtrees")
+
+        return at
+    end
+
+    place(parsed.root)
+    test.eq(#records, tree.count, name .. " has a node per record")
+
+    local readers = syntaxtree as any
+    for node, record in ipairs(records) do
+        local kind = tree.kinds[node]
+        test.eq(syntaxtree.KIND_NAMES[kind], record.kind, name .. " keeps each node's kind")
+        seen[record.kind] = true
+        if node ~= tree.count then
+            test.eq(postorder.text(tree, node), cst.textOf(record), name .. ": a " .. record.kind .. " spans its text")
+        end
+        local production = PRODUCTIONS[kind]
+        for _, field in ipairs(production.fields) do
+            local value = (record as any)[field.name]
+            local wanted: {integer} = {}
+            local values = value == nil and {} or (field.list and value or {value}) as {any}
+            for _, item in ipairs(values) do
+                local at = field.child == "token" and indexOf[item as lexer.Token] or numbered[item as cst.Node]
+                if at then
+                    wanted[#wanted + 1] = at
+                end
+            end
+            local got = readers[production.name][field.name](tree, node)
+            local label = name .. ": " .. production.name .. "." .. field.name
+            if field.list then
+                test.eq(table.concat(got as {integer}, ","), table.concat(wanted, ","), label)
+            else
+                test.eq(got, wanted[1], label)
+            end
+        end
+    end
+end
+
+export function theGeneratedModuleIsCurrent(): nil
+    local wanted = fmt.format(generate.text(), generate.PATH)
+    test.eq(
+        fs.readFile(generate.PATH),
+        wanted,
+        "src/nupp/compiler/syntax/syntaxtree.nupp is stale: run ./bin/nupp task syntax-tree"
+    )
+end
+
+export function theFieldsModuleIsCurrent(): nil
+    local wanted = fmt.format(generate.fieldsText(), generate.FIELDS_PATH)
+    test.eq(
+        fs.readFile(generate.FIELDS_PATH),
+        wanted,
+        "src/nupp/compiler/syntax/syntaxfields.nupp is stale: run ./bin/nupp task syntax-tree"
+    )
+end
+
+export function everyKindHasOneProduction(): nil
+    local codes: {[string]: integer} = {}
+    for code, item in ipairs(PRODUCTIONS) do
+        test.eq(codes[item.kind], nil, item.kind .. " is declared once")
+        codes[item.kind] = code
+        test.eq(syntaxtree.KIND_CODES[item.kind], code)
+        test.eq((syntaxtree as any)[item.name].KIND, code)
+    end
+    test.eq(#syntaxtree.KIND_NAMES, #PRODUCTIONS)
+end
+
+export function theAccessorsReadBackEveryNamedChild(): nil
+    local seen: {[string]: boolean} = {}
+    for _, file in ipairs(corpus()) do
+        readBack(file.name, file.source, seen)
+    end
+    local missing: {string} = {}
+    for _, item in ipairs(PRODUCTIONS) do
+        if not seen[item.kind] then
+            missing[#missing + 1] = item.kind
+        end
+    end
+    test.eq(table.concat(missing, " "), "", "every production is read back at least once")
+end
+
+export function aSubtreeIsTheRangeEndingAtItsNode(): nil
+    local tree = cstflat.parse("if a then f(b, c) end\n")
+    local root = postorder.root(tree)
+    test.eq(tree.sizes[root], tree.count)
+    local block = syntaxtree.Chunk.blocks(tree, root)[1]
+    local stmt = syntaxtree.Block.stats(tree, block)[1]
+    local clause = syntaxtree.IfStmt.clauses(tree, stmt)[1]
+    local cond = assert(syntaxtree.IfClause.cond(tree, clause))
+    test.eq(postorder.text(tree, cond), " a")
+    local body = assert(syntaxtree.IfClause.body(tree, clause))
+    local call = syntaxtree.CallStmt.expr(tree, syntaxtree.Block.stats(tree, body)[1])
+    local args = assert(syntaxtree.Call.args(tree, assert(call)))
+    local from = args - tree.sizes[args] + 1
+    for node = from, args do
+        test.truthy(node >= assert(call) - tree.sizes[assert(call)] + 1, "an argument lies inside the call's subtree")
+    end
+    test.eq(postorder.text(tree, args), "(b, c)")
+    test.eq(lexer.flatText(tree.flat, assert(syntaxtree.NameExpr.token(tree, cond))), "a")
+end
+
+export function anAccessorRefusesAnotherKind(): nil
+    local tree = cstflat.parse("while a do end\n")
+    local block = syntaxtree.Chunk.blocks(tree, postorder.root(tree))[1]
+    local loop = syntaxtree.Block.stats(tree, block)[1]
+    test.eq(syntaxtree.WhileStmt.cond(tree, loop) ~= nil, true)
+    local ok, message = pcall(syntaxtree.IfClause.cond, tree, loop)
+    test.eq(ok, false)
+    test.truthy(tostring(message):find("IfClause.cond read on a whileStmt node", 1, true), tostring(message))
+end
+
+export function theBuildersWriteAReadableTree(): nil
+    local source = "x"
+    local flat = lexer.flat(source)
+    local tree = postorder.new(flat, syntaxtree.KIND_NAMES)
+    local chunk = postorder.open(tree)
+    local block = postorder.open(tree)
+    local stmtMark = postorder.open(tree)
+    local nameMark = postorder.open(tree)
+    tree.tokenRoles[1] = syntaxtree.NameExpr.TOKEN
+    local name = syntaxtree.NameExpr.close(tree, nameMark, 1, 2)
+    tree.roles[name] = syntaxtree.CallStmt.EXPR
+    local stmt = syntaxtree.CallStmt.close(tree, stmtMark, 1, 2)
+    tree.roles[stmt] = syntaxtree.Block.STATS
+    local inner = syntaxtree.Block.close(tree, block, 1, 2)
+    tree.roles[inner] = syntaxtree.Chunk.BLOCKS
+    tree.tokenRoles[2] = syntaxtree.Chunk.EOF
+    local root = syntaxtree.Chunk.close(tree, chunk, 1, 3)
+    test.eq(syntaxtree.Chunk.blocks(tree, root)[1], inner)
+    test.eq(syntaxtree.Chunk.eof(tree, root), 2)
+    test.eq(syntaxtree.CallStmt.expr(tree, stmt), name)
+    test.eq(syntaxtree.NameExpr.token(tree, name), 1)
+    test.eq(postorder.text(tree, root), source)
+end
+
+-- Reads every node of `source` back through a view, against its record: each field
+-- answers what the record holds, a list field the same items, or nil where the
+-- record held none, and each node's items are the ones `ipairs` walks.
+local function viewBack(name: string, source: string)
+    local parsed = parser.parse(source, name)
+    local view = syntaxview.begin(parsed)
+    local readers = syntaxfields as any
+    for _, record in ipairs(syntaxview.arrays(view).records) do
+        local production = PRODUCTIONS[assert(syntaxtree.KIND_CODES[record.kind])]
+        for _, field in ipairs(production.fields) do
+            local value = (record as any)[field.name]
+            local got = readers[production.name][field.name](view, record)
+            local label = name .. ": " .. production.name .. "." .. field.name
+            if field.list and value ~= nil then
+                test.eq(type(got), "table", label)
+                for key, item in pairs(value as {[any]: any}) do
+                    test.truthy(rawequal(got[key], item), label .. " keeps item " .. tostring(key))
+                end
+                for key in pairs(got as {[any]: any}) do
+                    test.truthy((value as {[any]: any})[key] ~= nil, label .. " adds no item " .. tostring(key))
+                end
+            else
+                test.truthy(rawequal(got, value), label)
+            end
+        end
+        local items = syntaxview.items(view, record)
+        test.eq(#items, #record, name .. ": a " .. record.kind .. " keeps its items")
+        for position, item in ipairs(record) do
+            test.truthy(rawequal(items[position], item), name .. ": a " .. record.kind .. " keeps its item order")
+        end
+    end
+    test.eq(syntaxview.textOf(view, parsed.root), cst.textOf(parsed.root), name .. " reprints through its view")
+end
+
+export function aViewReadsEveryFieldAsItsRecordHoldsIt(): nil
+    for _, file in ipairs(corpus()) do
+        viewBack(file.name, file.source)
+    end
+end
+
+export function aViewReadsARewrittenOrMadeRecordFromItsFields(): nil
+    local parsed = parser.parse("f(a, b)\n", "view.nupp")
+    local view = syntaxview.begin(parsed)
+    local F = syntaxfields
+    local block = assert(F.Chunk.blocks(view, parsed.root))[1]
+    local stmt = assert(F.Block.stats(view, block))[1]
+    local call = F.CallStmt.expr(view, stmt)
+    local args = F.Call.args(view, call)
+    local exprs = assert(F.Args.exprs(view, args))
+    test.eq(#exprs, 2)
+
+    local ok, message = pcall(F.IfClause.cond, view, stmt)
+    test.eq(ok, false)
+    test.truthy(tostring(message):find("IfClause.cond read on a callStmt node", 1, true), tostring(message))
+
+    -- A record the checker rewrites is detached first, and then answers its own fields.
+    local rotated = {exprs[2], exprs[1]}
+    syntaxview.detach(view, args)
+    local written = args as any
+    written.exprs = rotated
+    test.truthy(rawequal(F.Args.exprs(view, args), rotated))
+    ok, message = pcall(F.IfClause.cond, view, args)
+    test.eq(ok, false)
+    test.truthy(tostring(message):find("IfClause.cond read on a args node", 1, true), tostring(message))
+
+    -- So does one the checker makes, which the arrays never held.
+    local token = F.NameExpr.token(view, exprs[1])
+    local made = {kind = "name", token = token}
+    test.truthy(rawequal(F.NameExpr.token(view, made), token))
+    test.eq(syntaxview.kind(view, made), "name")
+end

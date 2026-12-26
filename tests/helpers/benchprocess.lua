@@ -16,16 +16,14 @@ local testAssert = require("assert")
 --
 -- The classifier rules that select this suite are in
 -- `.github/scripts/classify-changes.lua`, and
--- `tests/tools/repository/cichangeclassifiertest.lua` asserts that each of its inputs
+-- `tests/tools/repository/cichangeclassifiertest.nupp` asserts that each of its inputs
 -- reaches the `measurement` surface. Adding a case here that covers something outside
 -- those paths silently loses that cover.
 local json = require("testjson")
 
 local HERE = require("helpers.paths").absoluteTests
 if HERE:sub(1, 1) ~= "/" and not HERE:match("^%a:[/\\]") then
-    local pipe = assert(io.popen("pwd"))
-    HERE = assert(pipe:read("*l")) .. "/" .. HERE
-    pipe:close()
+    HERE = assert((assert(require("io.internal.path").cwd()):tostring():gsub("\\", "/"))) .. "/" .. HERE
 end
 local NUPP = HERE .. "/../bin/nupp"
 -- How long each child a case starts may take. The runner's two-minute default is
@@ -57,7 +55,7 @@ end
 local function workspace(precompiled)
     local directory = os.tmpname()
     os.remove(directory)
-    testAssert.eq(os.execute(("mkdir -p %q"):format(directory)), 0, "create isolated benchmark workspace")
+    assert(require("nupp.compiler.fs").mkdir(directory), "create isolated benchmark workspace")
     local manifest = assert(io.open(directory .. "/nupp.lua", "wb"))
     manifest:write(("return {include = {%q}}\n"):format(precompiled and "." or NUPP_SRC))
     manifest:close()

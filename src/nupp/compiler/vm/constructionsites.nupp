@@ -1,0 +1,98 @@
+module nupp.compiler.vm.constructionsites
+
+--[[
+The record constructions of a graph's values, for the typed interpreter's
+lowering of them (nupp.compiler.vm.typedrecords): which value each
+construction made, the storage class placement gave its site
+(nupp.compiler.placement), and the words its fields take. Kept beside the
+graph rather than in it, as checked kinds are (nupp.compiler.vm.checkedkinds),
+so the default route's graphs, their codec and their verifier never see it.
+
+The evaluator records a graph's constructions as it finishes building it, as
+a function that works them out when first asked: only a typed derivation
+asks. A graph copied for a contract keeps its value ids, so its copy carries
+the same constructions.
+
+A field is a raw word (`I64`, `F64`) when its type is a number of one kind
+that cannot be nil, and a reference word (`V`) otherwise: a tagged value, which
+the collector traces.
+]]
+
+const analysis = require("nupp.compiler.analysis")
+const placement = require("nupp.compiler.placement")
+
+--- One field of a constructed record: its name and the word it takes.
+export record Field
+    name: string
+    kind: "I64" | "F64" | "V"
+end
+
+--- A construction a graph value made: its record's name, its fields in
+--- declaration order, and the class placement proved for its site.
+export record Construction
+    name: string
+    fields: {Field}
+    proof: placement.Proof
+end
+
+-- By graph, the function that answers its constructions. Weak in the graph,
+-- so they live exactly as long as the graph they describe.
+const recorded: {[any]: function(): {[integer]: Construction}} = setmetatable({}, {__mode = "k"})
+
+-- By graph, the constructions once worked out.
+const answered: {[any]: {[integer]: Construction}} = setmetatable({}, {__mode = "k"})
+
+-- By checked program, the proof of each construction its modules hold, by
+-- the construction's checked node.
+const decided: {[any]: {[any]: placement.Proof}} = setmetatable({}, {__mode = "k"})
+
+--- Records that graph `g`'s constructions are what `made` answers.
+export function record(g: any, made: function(): {[integer]: Construction}): nil
+    recorded[g] = made
+end
+
+--- Graph `g`'s constructions, by the value each made: empty when none were
+--- recorded.
+export function of(g: any): {[integer]: Construction}
+    local known = answered[g]
+    if known ~= nil then
+        return known
+    end
+    local made = recorded[g]
+    local result: {[integer]: Construction} = made ~= nil and made() or {}
+    answered[g] = result
+
+    return result
+end
+
+--- Gives graph `copy`, a copy of `g` with the same value ids, `g`'s
+--- constructions.
+export function carry(g: any, copy: any): nil
+    local made = recorded[g]
+    if made ~= nil then
+        recorded[copy] = made
+    end
+end
+
+--- The proof placement gives each construction of checked program `p`, by
+--- the construction's checked node. A module the analysis did not run over
+--- has none, so its constructions keep today's storage.
+export function proofs(p: any): {[any]: placement.Proof}
+    local known = decided[p]
+    if known ~= nil then
+        return known
+    end
+    local out: {[any]: placement.Proof} = {}
+    for _, module in ipairs(p.modules or {}) do
+        local parsed = module.parsed
+        local queries = parsed ~= nil and analysis.queries(parsed.analysis) or nil
+        if queries ~= nil then
+            for _, site in ipairs(placement.sites(parsed.root)) do
+                out[site.call] = placement.decide(queries, site)
+            end
+        end
+    end
+    decided[p] = out
+
+    return out
+end

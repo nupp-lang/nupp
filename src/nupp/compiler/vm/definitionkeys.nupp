@@ -1,0 +1,46 @@
+module nupp.compiler.vm.definitionkeys
+
+-- The definition key of each owner of a checked catalog: the name a module
+-- piece gives a function across builds (nupp.compiler.vm.corepiece), and the
+-- symbol a canonical suspended frame names it by
+-- (specs/design/planning/rewrite-core/typed-bytecode.md#canonical-suspended-frame).
+
+-- What an anonymous function's key is spelled from: its owner's name holds a
+-- program id, which a key must not.
+const ANONYMOUS = "<function>"
+-- The prefix programgraph names an anonymous function by.
+const ANONYMOUS_PREFIX = "<function "
+
+-- Each owner's definition key: its name, its record's for a method, under its
+-- lexical parent's key, and an ordinal when names repeat within the module.
+-- A key names a function across builds without the ids discovery gives it.
+export function of(p: any): {[any]: string}
+    local result: {[any]: string} = {}
+    -- How many owners of a module had each key so far, by module and key.
+    local seen: {[string]: integer} = {}
+    for _, owner in ipairs(p.owners) do
+        if owner.kind == "module" then
+            result[owner] = ""
+        else
+            local name = owner.name as string
+            if name:sub(1, #ANONYMOUS_PREFIX) == ANONYMOUS_PREFIX then
+                name = ANONYMOUS
+            end
+            local record = p.recordMembers[owner.node]
+            if record ~= nil then
+                name = tostring(record.name) .. ":" .. name
+            end
+            local parent = p.owners[owner.parent + 1]
+            local key = parent.kind == "module" and name or (result[parent] as string) .. "/" .. name
+            local scoped = (owner.scope.name as string) .. "\0" .. key
+            local count = (seen[scoped] or 0) + 1
+            seen[scoped] = count
+            if count > 1 then
+                key = key .. "#" .. tostring(count)
+            end
+            result[owner] = key
+        end
+    end
+
+    return result
+end

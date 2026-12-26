@@ -1,0 +1,6 @@
+{
+  "about": "The formatter on random programs: lexing and parsing round-trip, formatting is a fixed point that changes only whitespace and keeps the syntax tree",
+  "command": ["sh", "bin/nupp", "run", "tests/compiler/checks/fmtfuzz.nupp"],
+  "floor": 150,
+  "paths": ["src/nupp/tools/fmt/", "src/nupp/compiler/syntax/", "tests/compiler/checks/fmtfuzz.nupp"]
+}

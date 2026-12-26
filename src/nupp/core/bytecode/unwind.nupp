@@ -1,0 +1,136 @@
+module nupp.core.bytecode.unwind
+
+--[[
+What a panic runs on its way out, read from the frame layout tables
+(nupp.core.bytecode.layout) of the frames it leaves, as
+specs/design/planning/rewrite-core/typed-bytecode.md#typed-opcodes and
+specs/design/planning/rewrite-core/language-core.md#errors say: it unwinds to
+the nearest task or worker boundary, running the cleanups of the scopes it
+leaves, and is reported there.
+
+The frames are given innermost first, the panicking one first. Each frame it
+leaves runs its cleanup records in the table's order, which is release order.
+A record whose slot holds nothing is skipped: its value was never made, or
+was moved or released before the panic. The boundary frame catches the panic
+and is not left, so its own records do not run. With no boundary the panic
+leaves every frame and ends the program.
+
+A cleanup that fails does not stop the others. The panic keeps its first
+failure, and each cleanup failure is kept under it as today's landings keep
+one, the failure, `"\ncleanup: "`, then the cleanup's; a failure that is no
+string keeps its identity and drops what would follow it.
+]]
+
+const layout = require("nupp.core.bytecode.layout")
+
+--- One frame the panic meets: its frame layout table, what each slot holds
+--- by slot number (nil for nothing), and whether it is the task or worker
+--- boundary that catches the panic.
+export type Frame = {
+    layout: layout.Layout,
+    slots: {[integer]: any},
+    boundary: boolean?
+}
+
+--- One cleanup the panic runs: the frame by its index among the frames
+--- given, the slot it releases, the record's kind and the slot's value.
+export type Step = {
+    frame: integer,
+    slot: integer,
+    kind: string,
+    value: any
+}
+
+--- The cleanups a panic runs, in order, and the frame that catches it, by
+--- its index, or nil when none does.
+export type Plan = {
+    steps: {Step},
+    boundary: integer?
+}
+
+--- What a panic comes to: its plan, and the error the boundary is given,
+--- the panic's with any cleanup failures kept under it.
+export type Outcome = {
+    plan: Plan,
+    error: any
+}
+
+const CLEANUP_SEPARATOR = "\ncleanup: "
+
+-- The slot kinds each record kind may release, as the verifier holds them.
+const RELEASES: {
+    [string]: {[string]: boolean}
+} = {affine = {["ref.owned"] = true}, defer = {box = true, ["ref.gc"] = true}}
+
+local function fail(message: string): never
+    error("unwind: " .. message, 0)
+end
+
+-- Raises unless each record of `table` releases a slot it can release.
+local function checkRecords(index: integer, table: layout.Layout): nil
+    for at, cleanup in ipairs(table.cleanups) do
+        local kind = table.kinds[cleanup.slot + 1]
+        local allowed = RELEASES[cleanup.kind]
+        if allowed == nil then
+            fail(("frame %d's cleanup %d has no kind %s"):format(index, at, cleanup.kind))
+        end
+        if kind == nil or not (allowed as {[string]: boolean})[kind as string] then
+            fail(
+                (
+                    "frame %d's cleanup %d releases slot %d, a %s slot, as %s"
+                ):format(index, at, cleanup.slot, tostring(kind), cleanup.kind)
+            )
+        end
+    end
+end
+
+--- The cleanups a panic raised in `frames[1]` runs, and the frame that
+--- catches it.
+---
+--- @raises string when a frame's cleanup record releases a slot it cannot
+export function plan(frames: {Frame}): Plan
+    local steps: {Step} = {}
+    for index, frame in ipairs(frames) do
+        checkRecords(index, frame.layout)
+        if frame.boundary == true then
+            return {steps = steps, boundary = index}
+        end
+        for _, cleanup in ipairs(frame.layout.cleanups) do
+            local value = frame.slots[cleanup.slot]
+            if value ~= nil then
+                steps[#steps + 1] = {frame = index, slot = cleanup.slot, kind = cleanup.kind, value = value}
+            end
+        end
+    end
+
+    return {steps = steps, boundary = nil}
+end
+
+--- `primary` with the cleanup failure `more` kept under it.
+export function keep(primary: any, more: any): any
+    if type(primary) ~= "string" then
+        return primary
+    end
+    if type(more) ~= "string" then
+        return primary .. CLEANUP_SEPARATOR .. tostring(more)
+    end
+
+    return primary .. CLEANUP_SEPARATOR .. (more as string)
+end
+
+--- Unwinds the panic `raised` from `frames[1]`, calling `release` for each
+--- cleanup in order, and answers what the boundary is given.
+---
+--- @raises string when a frame's cleanup record releases a slot it cannot
+export function run(frames: {Frame}, raised: any, release: function(Step): nil): Outcome
+    local steps = plan(frames)
+    local failure = raised
+    for _, step in ipairs(steps.steps) do
+        local ok, problem = pcall(release, step)
+        if not ok then
+            failure = keep(failure, problem)
+        end
+    end
+
+    return {plan = steps, error = failure}
+end

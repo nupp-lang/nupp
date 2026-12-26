@@ -22,7 +22,6 @@ local EXCLUDED: {
     node_modules = true,
     [".git"] = true,
     [".rocks"] = true,
-    build = true,
 }
 
 local function read(path: string): string

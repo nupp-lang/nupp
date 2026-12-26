@@ -25,7 +25,7 @@ conformance.case(
     "placement-and-collector#storage-classes",
     "a value that does not escape is never collected",
     function(): nil
-        local counts = conformance.opcodes(NO_ESCAPE)
+        local counts = conformance.opcodes(NO_ESCAPE, true)
         test(counts["ADD.I64"] ~= nil, "the sum is typed")
         test(counts["NEW.GC"] == nil, "the pair takes a class above the collected heap")
     end,
@@ -46,7 +46,8 @@ local function keep(n: i64): nil
     kept:push(Pair(left = n))
 end
 return keep
-]]
+]],
+            true
         )
         test(counts["NEW.GC"] == 1, "the escaping pair is on the collected heap")
     end,
@@ -92,7 +93,8 @@ local function link(): nil
     root.next = child
 end
 return link
-]]
+]],
+            true
         )
         test(counts["NEW.GC"] ~= nil, "the stored child is collected")
         test(counts["NEW.FRAME"] == nil, "the stored child never lives in the frame")
@@ -113,7 +115,7 @@ conformance.case(
     "placement-and-collector#barrier-elision",
     "a scalar store into a new object runs no barrier",
     function(): nil
-        local counts = conformance.opcodes(NO_ESCAPE)
+        local counts = conformance.opcodes(NO_ESCAPE, true)
         test(counts["ADD.I64"] ~= nil, "the sum is typed")
         test(counts["BARRIER"] == nil, "no store here can need a barrier")
     end,
@@ -175,7 +177,8 @@ local function total(n: i64): i64
     return sum
 end
 return total
-]]
+]],
+            true
         )
         test(counts["ADD.I64"] ~= nil, "the sum is typed")
         test(counts["POLL"] == nil, "the loop never needs a safepoint")

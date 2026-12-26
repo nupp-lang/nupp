@@ -1089,7 +1089,15 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 end
             end
         end
-        local module = {name = input.name, path = input.path, chunk = owner.id, parsed = parsed}
+        -- Its interface digest, where the build records one: what a
+        -- canonical suspended frame names its functions' module by.
+        local module = {
+            name = input.name,
+            path = input.path,
+            chunk = owner.id,
+            parsed = parsed,
+            ["interface"] = input.stub ~= true and input["interface"] or nil
+        }
         p.modules[#p.modules + 1], moduleNames[input.name] = module, module
         for _, alias in ipairs(graph.coremodulenames(input.name)) do
             need(moduleNames[alias] == nil or moduleNames[alias] == module, "duplicate core module " .. alias)

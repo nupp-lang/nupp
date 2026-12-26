@@ -118,6 +118,7 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
+local F = require("nupp.compiler.syntax.syntaxfields")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local capabilities = require("nupp.compiler.capabilities")
@@ -346,8 +347,8 @@ export function install(c: state.Checker): state.ExprHandlers
                 return value.value as integer
             end
         end
-        if node.kind == "number" and node.token then
-            local text = node.token.text:gsub("_", ""):gsub("[uUlL]+$", "")
+        if F.NumberLit.is(c.view, node) and F.NumberLit.token(c.view, node) then
+            local text = F.NumberLit.token(c.view, node).text:gsub("_", ""):gsub("[uUlL]+$", "")
             local wide = node.inferredType and (node.inferredType.tag == "int64" or node.inferredType.tag == "uint64")
             if wide and text:match("^%d+$") then
                 local word: integer = 0
@@ -357,30 +358,32 @@ export function install(c: state.Checker): state.ExprHandlers
                 return word
             end
             return tonumber(text)
-        elseif node.kind == "paren" then
-            return constantNumber(node.expr)
-        elseif node.kind == "unop" and node.op then
-            local value = constantNumber(node.operand)
+        elseif F.Paren.is(c.view, node) then
+            return constantNumber(F.Paren.expr(c.view, node))
+        elseif F.Unop.is(c.view, node) and F.Unop.op(c.view, node) then
+            local value = constantNumber(F.Unop.operand(c.view, node))
             if value == nil then
                 return nil
             end
-            if node.op.kind == "-" then
+            if F.Unop.op(c.view, node).kind == "-" then
                 return math.type(value) == "integer" and -(value as integer) or -value
-            elseif node.op.kind == "+" then
+            elseif F.Unop.op(c.view, node).kind == "+" then
                 return value
-            elseif node.op.kind == "~" then
+            elseif F.Unop.op(c.view, node).kind == "~" then
                 local ok, result = pcall(function(): integer
                     return ~(value as integer)
                 end)
                 return ok and result or nil
             end
-        elseif node.kind == "binop" and node.op then
-            local left, right = constantNumber(node.lhs), constantNumber(node.rhs)
+        elseif F.Binop.is(c.view, node) and F.Binop.op(c.view, node) then
+            local left, right = constantNumber(F.Binop.lhs(c.view, node)), constantNumber(F.Binop.rhs(c.view, node))
             if left == nil or right == nil then
                 return nil
             end
-            local op = node.op.kind
-            local leftType, rightType = (node.lhs as any).inferredType, (node.rhs as any).inferredType
+            local op = F.Binop.op(c.view, node).kind
+            local leftType, rightType = (
+                F.Binop.lhs(c.view, node) as any
+            ).inferredType, (F.Binop.rhs(c.view, node) as any).inferredType
             local ok, value = pcall(function(): number?
                 local integers = math.type(left) == "integer" and math.type(right) == "integer"
                 local floatLeft, floatRight = left, right
@@ -437,12 +440,12 @@ export function install(c: state.Checker): state.ExprHandlers
     --- A constant shift must fit the explicit operand width. Literal range
     --- evidence alone never chooses a width: `1 << 64` is integer arithmetic.
     local function checkShiftCount(node: cst.Binop, left: Type, right: Type): nil
-        local op = node.op and node.op.kind
+        local op = F.Binop.op(c.view, node) and F.Binop.op(c.view, node).kind
         if op ~= "<<" and op ~= ">>" and op ~= "~>>" then
             return
         end
         local width = 0
-        for _, pair in ipairs({{left, node.lhs}, {right, node.rhs}}) do
+        for _, pair in ipairs({{left, F.Binop.lhs(c.view, node)}, {right, F.Binop.rhs(c.view, node)}}) do
             local t = T.unwrapOwnership(pair[1] as Type)
             if (t.tag == "int32" or t.tag == "uint32") and c.fixedWidth.established(pair[2], t) then
                 width = 32
@@ -454,7 +457,7 @@ export function install(c: state.Checker): state.ExprHandlers
         if width == 0 then
             return
         end
-        local value = constantNumber(node.rhs)
+        local value = constantNumber(F.Binop.rhs(c.view, node))
         if value == nil then
             return
         end
@@ -462,7 +465,7 @@ export function install(c: state.Checker): state.ExprHandlers
         if value >= width or value <= -width or (unsigned and value < 0) then
             c.diag(
                 "NUPP2003",
-                node.rhs,
+                F.Binop.rhs(c.view, node),
                 (
                     "constant shift count must be between %d and %d for a %d-bit operand"
                 ):format(1 - width, width - 1, width)
@@ -471,8 +474,8 @@ export function install(c: state.Checker): state.ExprHandlers
     end
 
     handlers.unop = function(node: cst.Unop): Type
-        local operand = node.operand
-        local opTok = node.op
+        local operand = F.Unop.operand(c.view, node)
+        local opTok = F.Unop.op(c.view, node)
         if not operand or not opTok then
             return T.any
         end
@@ -538,7 +541,10 @@ export function install(c: state.Checker): state.ExprHandlers
                 return T.integer
             end
             if view then
-                local receiverDefinition = operand.kind == "name" and operand.token and operand.token.definition or nil
+                local receiverDefinition = F.NameExpr.is(c.view, operand)
+                    and F.NameExpr.token(c.view, operand)
+                    and F.NameExpr.token(c.view, operand).definition
+                    or nil
                 node.indexedLength = {
                     adapter = view.adapter,
                     descriptor = view,
@@ -569,8 +575,8 @@ export function install(c: state.Checker): state.ExprHandlers
     --- width proof. A false intermediate in `flag and u32 or 0` never reaches
     --- the result, whereas an erased cast on either selected arm still does.
     local function selectedWidth(node: any, target: Type, truthyOnly: boolean?): boolean
-        if node.kind == "paren" then
-            return selectedWidth(node.expr, target, truthyOnly)
+        if F.Paren.is(c.view, node) then
+            return selectedWidth(F.Paren.expr(c.view, node), target, truthyOnly)
         end
         local inferred = node.inferredType
         if inferred == nil then
@@ -582,9 +588,12 @@ export function install(c: state.Checker): state.ExprHandlers
         then
             return true
         end
-        if node.kind == "binop" and node.op and (node.op.kind == "and" or node.op.kind == "or") then
-            local leftTruthy, leftFalsy = narrowing.truthiness(node.lhs.inferredType)
-            local isAnd = node.op.kind == "and"
+        if F.Binop.is(c.view, node)
+            and F.Binop.op(c.view, node)
+            and (F.Binop.op(c.view, node).kind == "and" or F.Binop.op(c.view, node).kind == "or")
+        then
+            local leftTruthy, leftFalsy = narrowing.truthiness(F.Binop.lhs(c.view, node).inferredType)
+            local isAnd = F.Binop.op(c.view, node).kind == "and"
             local selectedLeft, reachesRight = leftTruthy, leftFalsy
             if isAnd then
                 selectedLeft, reachesRight = leftFalsy, leftTruthy
@@ -592,15 +601,19 @@ export function install(c: state.Checker): state.ExprHandlers
             local leftNeeded = selectedLeft ~= nil
                 and selectedLeft ~= T.never
                 and (truthyOnly == nil or truthyOnly ~= isAnd)
-            return (not leftNeeded or selectedWidth(node.lhs, target, not isAnd))
-                and (reachesRight == nil or reachesRight == T.never or selectedWidth(node.rhs, target, truthyOnly))
+            return (not leftNeeded or selectedWidth(F.Binop.lhs(c.view, node), target, not isAnd))
+                and (
+                    reachesRight == nil
+                    or reachesRight == T.never
+                    or selectedWidth(F.Binop.rhs(c.view, node), target, truthyOnly)
+                )
         end
 
         return c.fixedWidth.established(node, target)
     end
 
     handlers.binop = function(node: cst.Binop): Type
-        local opTok, lhs, rhs = node.op, node.lhs, node.rhs
+        local opTok, lhs, rhs = F.Binop.op(c.view, node), F.Binop.lhs(c.view, node), F.Binop.rhs(c.view, node)
         if not opTok or not lhs or not rhs then
             return T.any
         end

@@ -35,14 +35,13 @@ local SURFACES = {["measurement"] = "SELECTED_MEASUREMENT", ["tier-up"] = "SELEC
 -- reason as guestartifactcallstest below: in a Linux shell leg its compiles ran
 -- four at once until the Linux arm64 runner shut down.
 local SHELL_CASES = "benchprojectstest,referencetest,buildtest,bundlethreadtest,builtinyamltest,sqliteclosuretest,lsptest,"
-    .. "pesafepointtest"
+    .. "pesafepointtest,serdecontracttest"
 local WINDOWS_SHELL_CASES = SHELL_CASES .. ",parallelchecktest,hotreloadtest,builtinpackagetest"
 -- guestartifactcallstest is the heaviest shared suite, so the deal always
 -- gives it to the first shard, where four workers ran its guest builds
 -- at once: on Linux arm64 that shard's runner shut down six minutes into
 -- the set holding it, in about half the runs of 8 December.
-local SHARED_CASES = "serdedocumentcontracttest,serdebindingcontracttest,serdeprotocolcontracttest,builtinclosuretest,"
-    .. "guestartifactcallstest"
+local SHARED_CASES = "builtinclosuretest,guestartifactcallstest"
 
 -- These suites check the same typed import. One worker pays for serde.xml
 -- once. The external conformance corpus stays in its own group.
@@ -146,7 +145,7 @@ composer.platforms = {
                 deadline(60, {
                     kind = "lane",
                     title = "benchmark runner",
-                    select = "--group=measurement",
+                    select = "--case-shards=benchrunnertest",
                     shards = 2,
                     jobs = 1
                 })

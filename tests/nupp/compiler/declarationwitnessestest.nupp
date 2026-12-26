@@ -1,0 +1,58 @@
+-- Declaration witnesses: a `Type<Interface>` holds only the declarations that
+-- claim the interface, never an instance, and annotation sources compare as
+-- normalized paths.
+local test = require("assert")
+local annotations = require("nupp.compiler.annotations")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local fragment: any = loader("helpers.fragment")
+local M = {}
+
+-- The codes checking `source` reports, in order.
+local function diagnostics(source: string): string
+    local parsed = parser.parse(source, "test.nupp")
+    test.eq(#parsed.errors, 0, "invalid test source")
+    local codes: {string} = {}
+    for _, diagnostic in ipairs(fragment.check(parsed, "test.nupp")) do
+        codes[#codes + 1] = tostring(diagnostic.code)
+    end
+
+    return table.concat(codes, " ")
+end
+
+const WITNESSES = [[
+local sealed interface Value end
+local record Managed is Value end
+local struct Native is Value x: float64 end
+local record Other end
+local witnesses: {Type<Value>} = {Managed, Native}]]
+
+function M.interfaceWitnessesPreserveNominalCapabilities(): nil
+    test.eq(diagnostics(WITNESSES), "")
+    for expression, label in pairs({
+        ["local wrong: Type<Managed> = Native"] = "concrete witness mismatch",
+        ["local wrong: Type<Value> = Other"] = "unclaimed interface",
+        ["local wrong: Type<Value> = Managed()"] = "managed instance is not a witness",
+        ["local wrong: Type<Value> = Native(0)"] = "native instance is not a witness",
+    }) do
+        test(diagnostics(WITNESSES .. "\n" .. expression):find("NUPP2001", 1, true) ~= nil, label)
+    end
+end
+
+function M.annotationSourcesNormalizeEquivalentPaths(): nil
+    local registry: any = annotations.new()
+
+    local function define(source: string): (any, any)
+        return registry:define({name = "ecsname", arguments = "none", targets = {"record"}, source = source})
+    end
+
+    test(define("src/example.nupp"), "the first definition is accepted")
+    test(define("./src/example.nupp"), "an equivalent path is the same source")
+    local other, reason = define("other/example.nupp")
+    test.eq(other, nil)
+    test(tostring(reason):find("already defined", 1, true) ~= nil, tostring(reason))
+    registry:removeSource("src/./example.nupp")
+    test.eq(registry:get("ecsname"), nil)
+end
+
+return M

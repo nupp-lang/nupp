@@ -196,7 +196,7 @@ function M.install(directory)
         pid = tostring(hostpid.get())
     end
     processTag = pid .. "-" .. tostring(os.time())
-    os.execute("mkdir -p '" .. directory .. "'")
+    assert(require("nupp.compiler.fs").mkdir(directory))
     out = io.open(directory .. "/trace-" .. processTag .. "-" .. tostring({}):gsub("%W", "") .. ".jsonl", "ab")
     if not out then
         return

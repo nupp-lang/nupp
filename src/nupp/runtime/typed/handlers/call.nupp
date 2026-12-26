@@ -1,0 +1,252 @@
+module nupp.runtime.typed.handlers.call
+
+--[[
+Calls. Every call keeps today's calling convention while typed functions run
+in today's frames
+(specs/todo/compiler/core-interpreter.md#frames-and-dispatch): value slot `a`
+holds what is called, its `b` arguments follow it in value slots `a + 1` up,
+and its `c` results land from `a + 1`, the boxed boundary every call crosses
+until calls have typed forms. A call wanting no results still writes its
+first argument slot. Where the callee comes from is what tells the opcodes
+apart, and what the verifier (nupp.core.bytecode.verify) checks each by:
+
+| Opcode | Callee | Checked against |
+| --- | --- | --- |
+| `CALL` | A function of the image, constant `d` | That function's signature |
+| `CALLIMPORT` | A function the image imports, constant `d` | The import's signature |
+| `CALLF` | A function value | The function value's type, by the checker |
+| `CALLI` | An interface's method, method table slot `d` | The method's type, by the checker |
+| `CALLC` | A C function, C signature constant `d` | That C signature |
+
+Today's frames have no method tables, so `CALLI`'s callee arrives in slot `a`
+as today's instructions load a method, and `d` is the slot the method table
+will name. A C function is called through its descriptor in slot `a`, the C
+signature's run-time form, with its arguments packed as a foreign call packs
+them.
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestforeign = require("nupp.runtime.core.guestforeign")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- A call of function `d` of the image.
+export const CALL = declare.family({
+    name = "CALL",
+    operands = {a = "v", b = "n", c = "n", d = "k"},
+    allocates = true,
+    suspends = false,
+    role = "call"
+})
+
+--- A call of function `d`, one the image imports.
+export const CALLIMPORT = declare.family({
+    name = "CALLIMPORT",
+    operands = {a = "v", b = "n", c = "n", d = "k"},
+    allocates = true,
+    suspends = false,
+    role = "callimport"
+})
+
+--- A call of the function value in slot `a`.
+export const CALLF = declare.family({
+    name = "CALLF",
+    operands = {a = "v", b = "n", c = "n"},
+    allocates = true,
+    suspends = false,
+    role = "callf"
+})
+
+--- A call of the interface method in method table slot `d`.
+export const CALLI = declare.family({
+    name = "CALLI",
+    operands = {a = "v", b = "n", c = "n", d = "n"},
+    allocates = true,
+    suspends = false,
+    role = "callf"
+})
+
+--- A call of C through C signature `d`.
+export const CALLC = declare.family({
+    name = "CALLC",
+    operands = {a = "v", b = "n", c = "n", d = "k"},
+    allocates = true,
+    suspends = false,
+    role = "callc"
+})
+
+-- The results today's call asks for: `c`, and one when `c` wants none,
+-- whose slot the call writes anyway.
+-- A C call through its descriptor. It is a helper, not a member call in the
+-- handler, so the generator never reads it as a call of the `call` handler.
+local function foreignCall(ctx: voidptr, descriptor: uint64, pack: uint64): uint64
+    return guestforeign.call(ctx, descriptor, pack)
+end
+
+local function resultCount(wanted: int64): uint64
+    return native.chooseWord(wanted == 0, 1ULL, native.word(wanted))
+end
+
+export function call(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    if ops.callTable(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc)),
+        resultCount(fieldC(pc)),
+        0ULL
+    ) ~= ops.CALL_STARTED then
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function callimport(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    if ops.callTable(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc)),
+        resultCount(fieldC(pc)),
+        0ULL
+    ) ~= ops.CALL_STARTED then
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+--- A table with `__call` is called through it, as today's calls do.
+export function callf(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    if ops.callTable(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc)),
+        resultCount(fieldC(pc)),
+        0ULL
+    ) ~= ops.CALL_STARTED then
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function calli(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    if ops.callTable(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc)),
+        resultCount(fieldC(pc)),
+        0ULL
+    ) ~= ops.CALL_STARTED then
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+--- The arguments move into one pack, which slot `a + 1` roots while C runs,
+--- and the answer replaces it there.
+export function callc(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local descriptor = slots.readValue(frame, regs, fieldA(pc))
+    local pack = guestscope.packValues(
+        ctx,
+        native.offset(regs, native.index(native.word(fieldA(pc)) + 1ULL) * 8),
+        native.word(fieldB(pc)),
+        0ULL
+    )
+    slots.writeValue(frame, regs, fieldA(pc) + 1, pack)
+    slots.writeValue(frame, regs, fieldA(pc) + 1, foreignCall(ctx, descriptor, pack))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

@@ -242,6 +242,30 @@ end
 
 -- Canonical finite alternatives retain their own arity, modes and types.
 -- This lists the checked arms without combining their slots.
+-- Whether `t` is what a scoped parameter may hold: a function, or an optional one,
+-- as `table.sort`'s comparator is. Either passes as a value the call cannot keep.
+local function scopedCallback(t: any): boolean
+    if not t then
+        return false
+    end
+    if t.tag == "func" then
+        return true
+    end
+    if t.tag ~= "union" then
+        return false
+    end
+    local callable = false
+    for _, member in ipairs(t.members) do
+        if member.tag == "func" then
+            callable = true
+        elseif member.tag ~= "nil" then
+            return false
+        end
+    end
+
+    return callable
+end
+
 local function checkedresultpacks(signature: any): {any}
     local pack = signature.retPack
     assert(type(pack) == "table", "checked result pack required")
@@ -344,7 +368,7 @@ local function invokeSignature(signature: any, resultsIgnored: boolean?): nil
             -- its caller's; at run time each passes as a value.
             assert(
                 pack.modes[index] == "plain"
-                or pack.modes[index] == "scoped" and t and t.tag == "func"
+                or pack.modes[index] == "scoped" and scopedCallback(t)
                 or (pack.modes[index] == "borrows" or pack.modes[index] == "takes" or pack.modes[index] == "exclusive")
                 and pack == signature.paramPack,
                 "invoke ownership mode is unsupported: " .. tostring(pack.modes[index])

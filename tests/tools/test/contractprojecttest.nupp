@@ -1,0 +1,51 @@
+-- The contract project helper (tests/helpers/contractproject.lua): absolute
+-- and relative checks report the same ranges, and a captured run puts `print`
+-- back whether the program passes or fails.
+local test = require("assert")
+local loader: any = require
+local scratchdir: any = loader("helpers.scratchdir")
+local contractproject: any = loader("helpers.contractproject")
+local M = {}
+
+local function project(source: string, body: function(instance: any, root: string): nil): nil
+    local root = tostring(scratchdir.holding({["nupp.lua"] = "return {include = {\".\"}}\n", ["main.nupp"] = source}))
+    local ok, problem = pcall(body, contractproject.open(root), root)
+    scratchdir.remove(root)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+-- base-passes: moved from `contractprojecttest.lua`, with this suite's helpers.
+function M.absoluteAndRelativeChecksKeepDiagnosticRanges(): nil
+    project("local value: string = 42\nreturn value\n", function(instance: any, root: string): nil
+        local accepted, relative = instance.check({"main.nupp"})
+        local absoluteAccepted, absolute = instance.check({root .. "/main.nupp"})
+        test.eq(accepted, false)
+        test.eq(absoluteAccepted, false)
+        test.deepeq(absolute, relative)
+        test.eq(relative[1].code, "NUPP2001")
+        test(relative[1].range.start.offset > 0, "the range starts inside the file")
+        test(relative[1].range["end"].offset > relative[1].range.start.offset, "and ends after it starts")
+    end)
+end
+
+-- base-passes: moved from `contractprojecttest.lua`, with this suite's helpers.
+function M.capturedExecutionRestoresPrintAfterSuccessAndFailure(): nil
+    local original: any = print
+    project("print(\"one\", nil, 3)\n", function(instance: any, _: string): nil
+        test.eq(instance.run("main.nupp", true), "one\tnil\t3\n")
+        test(rawequal(print, original), "print is restored after a run")
+    end)
+    project("print(\"before failure\")\nerror(\"intentional fixture failure\")\n", function(
+        instance: any,
+        _: string
+    ): nil
+        local ok, problem = pcall(instance.run, "main.nupp", true)
+        test.eq(ok, false)
+        test.matches(tostring(problem), "intentional fixture failure")
+        test(rawequal(print, original), "print is restored after a failure")
+    end)
+end
+
+return M

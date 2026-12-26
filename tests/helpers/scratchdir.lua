@@ -24,6 +24,17 @@ function M.holding(files)
     return dir
 end
 
+-- Copies every file under `source` to the same place under `destination`, as
+-- `cp -R source/. destination` does, making the directories it needs.
+function M.copyTree(source, destination)
+    assert(fs.mkdir(destination), "no directory at " .. destination)
+    for _, path in ipairs(fs.listFiles(source)) do
+        local target = destination .. path:sub(#fs.normalize(source) + 1)
+        assert(fs.mkdir(fs.dirname(target)), "no directory at " .. fs.dirname(target))
+        assert(fs.copyFile(path, target))
+    end
+end
+
 -- Removes `dir` and everything in it, such as the cache a check leaves there.
 function M.remove(dir)
     local entries = {}
