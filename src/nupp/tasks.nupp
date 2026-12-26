@@ -1002,7 +1002,7 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                 if registered ~= nil then
                     removeWaker(owner, registered)
                 end
-                const waker = function(_: boolean): nil
+                const function waker(_: boolean): nil
                     wake()
                 end
                 registered = waker

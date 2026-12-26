@@ -341,7 +341,7 @@ local v = V() v.x = 2]],
         [[local record V @readonly x: integer
 constructor(self, other: V) self.x = 1 other.x = 2 end end]],
         [[local record V @readonly x: integer
-constructor(self) self.x = 1 local later = function(): nil self.x = 2 end later() end end]],
+constructor(self) self.x = 1 local function later(): nil self.x = 2 end later() end end]],
         [[local record V @readonly x: integer
 constructor(self) self.x = 1 local self = V() self.x = 2 end end]],
     }) do

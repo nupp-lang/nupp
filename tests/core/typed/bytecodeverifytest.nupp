@@ -247,7 +247,7 @@ end
 function M.jumpsLandOnInstructionsOfTheFunction(): nil
     -- JLT.I64 takes two words, so a jump to its second lands inside it.
     local branching = {{"ENTER", 1, 1, 0, 0, 0}, {"JLT.I64", 0, 0, 0}, {"BOX.I", 0, 0}, {"JMP", -4}}
-    local safe = function(made: any): nil
+    local function safe(made: any): nil
         made.layout.safepoints = {{position = 6, live = {}}}
     end
     test.eq(refusal(fn(branching, nil, safe)), "")
@@ -324,7 +324,7 @@ function M.allocationsAndSuspensionsHaveSafepoints(): nil
     )
     -- The first box is read after the second is made, so the second's
     -- safepoint must hold it; the box each defines is not yet live.
-    local boxing = function(live: {integer}): any
+    local function boxing(live: {integer}): any
         return fn(
             {
                 {"ENTER", 1, 1, 0, 0, 0},
@@ -347,7 +347,7 @@ end
 
 function M.onlyASuspendingFunctionSuspends(): nil
     local yielding = {{"ENTER", 1, 1, 0, 0, 0}, {"YIELD"}, {"BOX.I", 0, 0}, {"JMP", -3}}
-    local points = function(suspends: boolean): function(any): nil
+    local function points(suspends: boolean): function(any): nil
         return function(made: any): nil
             made.layout.suspends = suspends
             made.layout.safepoints = {{position = 4, live = {0}}, {position = 5, live = {}}}
@@ -500,7 +500,7 @@ function M.callsMatchTheSignaturesTheyCall(): nil
     )
     -- Ids past the image's functions are its imports, which CALLIMPORT calls
     -- and CALL does not.
-    local imported = function(image: any): nil
+    local function imported(image: any): nil
         image.imports = {{params = {"v"}, results = {"v"}, suspends = false}}
     end
     test.eq(refusalIn(calling("CALLIMPORT", {kind = "function", value = 2}, imported)), "")
@@ -585,7 +585,7 @@ function M.callsKeepTheirArgumentsAndResultsInTheValueWindow(): nil
 end
 
 function M.onlyASuspendingFunctionCallsOneThatMaySuspend(): nil
-    local suspending = function(image: any): nil
+    local function suspending(image: any): nil
         image.imports = {{params = {"v"}, results = {"v"}, suspends = true}}
     end
     local entry = {kind = "function", value = 2}
@@ -613,7 +613,7 @@ end
 
 function M.storesKeepThePointerDirection(): nil
     local kinds = {"ref.gc", "ref.frame", "box", "ref.region"}
-    local storing = function(instruction: {any}): any
+    local function storing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
     test.eq(refusalIn(storing({"STOREF.V.GC", 0, 2, 0})), "")
@@ -623,7 +623,7 @@ function M.storesKeepThePointerDirection(): nil
     refusedIn(storing({"STOREF.V.GC", 0, 3, 0}), 4, "stores value slot 3, a ref.region slot, into a collected object")
     refusedIn(storing({"STOREF.V.GC", 1, 2, 0}), 4, "stores into value slot 1, a ref.frame slot, as a gc object")
     refusedIn(storing({"STOREF.V.FRAME", 0, 2, 0}), 4, "stores into value slot 0, a ref.gc slot, as a frame object")
-    local owning = function(instruction: {any}): any
+    local function owning(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, {"ref.gc", "ref.owned"})}}
     end
     refusedIn(owning({"STOREF.V.GC", 0, 1, 0}), 4, "stores value slot 1, a ref.owned slot, into a collected object")
@@ -633,7 +633,7 @@ end
 -- function's caller learns which.
 function M.aResultLeavesOnlyByBeingReturned(): nil
     local kinds = {"ref.result", "ref.gc", "ref.frame", "ref.region", "box"}
-    local doing = function(instruction: {any}): any
+    local function doing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
     for _, fine in ipairs({
@@ -656,7 +656,7 @@ end
 -- What a caller lent is somewhere in its storage, and is still the caller's.
 function M.aLentObjectIsKeptNowhere(): nil
     local kinds = {"ref.param", "ref.gc", "ref.frame", "ref.result", "box"}
-    local doing = function(instruction: {any}): any
+    local function doing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
     for _, fine in ipairs({{"STOREF.V.GC", 0, 1, 0}, {"STOREF.V.GC", 0, 4, 0}, {"MOV.V", 0, 0}} as {any}) do
@@ -673,7 +673,7 @@ end
 
 function M.copiesKeepAReferenceInItsClass(): nil
     local kinds = {"ref.gc", "ref.frame", "ref.frame", "box", "ref.owned"}
-    local copying = function(instruction: {any}): any
+    local function copying(instruction: {any}): any
         return {functions = {framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds)}}
     end
     test.eq(refusalIn(copying({"MOV.V", 2, 1})), "")
@@ -684,7 +684,7 @@ end
 
 function M.spansHoldNoUncollectedReferenceUnlessUncollected(): nil
     local kinds = {"ref.gc", "ref.frame", "box", "ref.region", "raw"}
-    local storing = function(instruction: {any}): any
+    local function storing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 0}, instruction, {"JMP", "@4"}}, kinds)}}
     end
     test.eq(refusalIn(storing({"SPANSET.V.BOUNDS", 1, 0, 3})), "")
@@ -713,7 +713,7 @@ end
 
 function M.allocationsDefineASlotOfTheirClass(): nil
     local kinds = {"ref.frame", "ref.region", "ref.owned", "ref.gc", "ref.result"}
-    local allocating = function(instruction: {any}): any
+    local function allocating(instruction: {any}): any
         return {
             functions = {
                 framed({{"ENTER", 0, 0, 0, 0, 0}, instruction, {"JMP", "@3"}}, kinds, function(made: any): nil
@@ -736,7 +736,7 @@ end
 
 function M.rawStoresNameTheirClassToo(): nil
     local kinds = {"ref.gc", "ref.owned", "ref.region", "raw"}
-    local storing = function(instruction: {any}): any
+    local function storing(instruction: {any}): any
         return {functions = {framed({{"ENTER", 1, 0, 0, 0, 0}, {"KINT", 0, 7}, instruction, {"JMP", "@4"}}, kinds)}}
     end
     test.eq(refusalIn(storing({"STOREF.I64.GC", 0, 0, 1})), "")

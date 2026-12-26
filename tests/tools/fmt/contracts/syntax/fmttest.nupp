@@ -53,7 +53,7 @@ function M.spacingBasics(): nil
     testAssert.eq(fmt1("local x=1+2"), "local x = 1 + 2\n")
     testAssert.eq(fmt1("const x:number=1"), "const x: number = 1\n")
     testAssert.eq(fmt1("f( x , y )"), "f(x, y)\n")
-    testAssert.eq(fmt1("local f = function () return nil end"), "local f = function()\n    return nil\nend\n")
+    testAssert.eq(fmt1("local function f () return nil end"), "local function f()\n    return nil\nend\n")
     testAssert.eq(fmt1("local f: function (number): string"), "local f: function(number): string\n")
     testAssert.eq(fmt1("t . a [ 1 ] : m ( )"), "t.a[1]:m()\n")
     testAssert.eq(fmt1("f\"lit\"", "plain.lua"), "f\"lit\"\n")

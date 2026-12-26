@@ -106,7 +106,7 @@ function suite.nativeThroughputAllowsAFifthOverTheNativeReference(): nil
 end
 
 function suite.tailLatencyHoldsEachGatedPercentile(): nil
-    local fixtures = function(frame: integer): {[string]: any}
+    local function fixtures(frame: integer): {[string]: any}
         return {frame = latencyFixture(frame, 1000), server = latencyFixture(1000, 1000)}
     end
     expect(status("tail-latency", fixtures(1100), nil), "passed", "at")
@@ -176,7 +176,7 @@ function suite.noHotPathMayFallBackToTheCollector(): nil
 end
 
 function suite.rebuildsHoldToTheOwnersBudgets(): nil
-    local compile = function(seconds: number): {[string]: any}
+    local function compile(seconds: number): {[string]: any}
         return {compile = {measures = {{name = "edit-body", value = seconds, unit = "s"}}}}
     end
     local budgets = {["edit-body"] = 0.5}

@@ -504,7 +504,7 @@ export function emitat(module: string, severity: integer, line: integer, message
     return emit(severity, module, line, render(message, ...))
 end
 
-local NO_OP = function(): nil
+local function NO_OP(): nil
 end
 
 local function writer(severity: integer): any

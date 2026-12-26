@@ -19,7 +19,7 @@ function M.concatenationKeepsNilPositionsAndAvoidsCopyingUncapturedArguments(): 
 end
 
 function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases(): nil
-    local fn = function()
+    local function fn()
     end
     local descriptors, scanned, loaded = {}, legacy.set({}, {__mode = "k"}), {}
     check.eq(support.callableAddress(fn, descriptors, scanned, loaded), nil)

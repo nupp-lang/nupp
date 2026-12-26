@@ -4643,7 +4643,7 @@ function M.callbackPointersRequireUnsafe(): nil
     local permitted = table.concat(
         {
             "@unsafe do",
-            "   local callback = function() end",
+            "   local function callback() end",
             "   local cb = ffi.cast<voidptr>(callback)",
             "   local handle = own.pin(cb, callback)",
             "end",
@@ -5150,7 +5150,7 @@ function M.aTakingClosureMovesItsCaptureAndIsSingleShot(): nil
                 {
                     "",
                     "local resource = openClosureResource(7)",
-                    "local callback = function(): integer takes (resource)",
+                    "local function callback(): integer takes (resource)",
                     "   return resource.value",
                     "end",
                     "print(resource.value)",
@@ -5241,7 +5241,7 @@ function M.aBorrowingClosureKeepsItsSourceLive(): nil
                 {
                     "",
                     "local resource = openClosureResource(7)",
-                    "local callback = function() borrows (resource)",
+                    "local function callback() borrows (resource)",
                     "   print(resource.value)",
                     "end",
                     "own.drop(resource)",
@@ -5262,7 +5262,7 @@ function M.aBorrowingClosureEndsItsBorrowWithItsScope(): nil
                 "",
                 "local resource = openClosureResource(7)",
                 "do",
-                "   local callback = function() borrows (resource)",
+                "   local function callback() borrows (resource)",
                 "      print(resource.value)",
                 "   end",
                 "   callback()",
@@ -5296,7 +5296,7 @@ function M.aResultAnnotatedClosureInfersItsBorrowCapture(): nil
                 "",
                 "local resource = openClosureResource(7)",
                 "do",
-                "   local callback = function(): integer",
+                "   local function callback(): integer",
                 "      return resource.value",
                 "   end",
                 "   print(callback())",
@@ -5315,7 +5315,7 @@ function M.resultAnnotatedClosuresComposeTakingAndBorrowedCaptures(): nil
                 "",
                 "local taken = openClosureResource(7)",
                 "local borrowed = openClosureResource(5)",
-                "local callback = function(): integer takes (taken) borrows (borrowed)",
+                "local function callback(): integer takes (taken) borrows (borrowed)",
                 "   return taken.value + borrowed.value",
                 "end",
                 "print(callback())",
@@ -5478,7 +5478,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
             taking .. table.concat(
                 {
                     "",
-                    "   local wrapper = function(): nil",
+                    "   local function wrapper(): nil",
                     "      finish()",
                     "   end",
                     "   wrapper()",
@@ -5496,7 +5496,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
             taking .. table.concat(
                 {
                     "",
-                    "   local wrapper = function(): nil borrows (finish)",
+                    "   local function wrapper(): nil borrows (finish)",
                     "      finish()",
                     "   end",
                     "   wrapper()",
@@ -5523,7 +5523,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
         taking .. table.concat(
             {
                 "",
-                "   local wrapper = function(): nil takes (finish)",
+                "   local function wrapper(): nil takes (finish)",
                 "      finish()",
                 "   end",
                 "   wrapper()",
@@ -6265,7 +6265,7 @@ function M.returningTaskSpawnsRefuseBorrowedAffineCaptures(): nil
                     "end",
                     "local resource = Resource()",
                     "do local scope = coroutine.scope() ;",
-                    "   local callback = function(): nil borrows (resource)",
+                    "   local function callback(): nil borrows (resource)",
                     "      print(resource ~= nil)",
                     "   end",
                     "   scope:spawn(callback)",

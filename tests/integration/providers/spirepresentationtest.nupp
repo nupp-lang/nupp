@@ -17,7 +17,7 @@ end
 
 -- base-passes: moved from `spirepresentationtest.lua`, with this suite's helpers.
 function M.facadesRetainSelectedRepresentationMembers(): nil
-    local allocateBytes = function(): string
+    local function allocateBytes(): string
         return "allocated"
     end
     local structs = {}

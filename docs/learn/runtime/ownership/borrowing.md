@@ -264,7 +264,7 @@ A closure with `takes (capture)` is an affine, single-shot callable:
 
 ```nupp:fragment
 local file = File(nativeopen("notes.txt"))
-local finish = function(): nil takes (file)
+local function finish(): nil takes (file)
     print(file:read(16))
     own.drop(file)
 end
@@ -372,7 +372,7 @@ pointer under declared `retains` and `releases` contracts:
 
 ```nupp
 @unsafe do
-    local callback = function()
+    local function callback()
     end
     local pointer = ffi.cast<voidptr>(callback)
     local handle = own.pin(pointer, callback)

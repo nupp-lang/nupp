@@ -1826,8 +1826,8 @@ export function parse(source: string, filename: string?): ParseResult
     -- Expressions
     ---------------------------------------------------------------------
 
-    -- Every name the file reads as a value, and its imports.
-    local valueNames: {[string]: boolean} = {}
+    -- How often the file reads each name as a value, and its imports.
+    local valueNames: {[string]: integer} = {}
     local importStmts: {cst.LocalStmt} = {}
 
     --- A name or a parenthesized expression.
@@ -1836,7 +1836,8 @@ export function parse(source: string, filename: string?): ParseResult
         if kind == "name" then
             local n = cst.NameExpr(kind = "name")
             n.token = add(n, advance())
-            valueNames[(n.token as Token).text] = true
+            local named = (n.token as Token).text
+            valueNames[named] = (valueNames[named] or 0) + 1
             return n
         elseif kind == "(" then
             local n = cst.Paren(kind = "paren")
@@ -3278,6 +3279,43 @@ export function parse(source: string, filename: string?): ParseResult
     -- Statements
     ---------------------------------------------------------------------
 
+    --- Refuses a function bound to a name where the declaration of that name means
+    --- the same: one name, no written type, and a body that doesn't read an outer
+    --- value of the name, which the declaration would hide.
+    ---
+    --- @param opening the `local` or `const` the statement starts with
+    --- @param name the name it binds
+    --- @param fn the `function` of its value
+    --- @param exported whether an `export` stands before it
+    local function refuseBoundFunction(opening: Token, name: Token, fn: Token, exported: boolean): nil
+        local written = exported and "export function " or opening.text .. " function "
+        local after = name.offset + #name.text
+        local stop = fn.offset + #fn.text
+        local fixes: {any}? = nil
+        if not source:sub(opening.offset, stop - 1):find("--", 1, true) then
+            fixes = {
+                {
+                    title = "declare the function",
+                    edits = {
+                        {
+                            offset = opening.offset,
+                            length = name.offset - opening.offset,
+                            newText = exported and "function " or opening.text .. " function "
+                        },
+                        {offset = after, length = stop - after, newText = ""}
+                    }
+                }
+            }
+        end
+        errAt(
+            name,
+            ("a local function is written '%s%s('"):format(written, name.text),
+            "NUPP1005",
+            "write the declaration, so a search for the name finds it",
+            fixes
+        )
+    end
+
     --- A token an `import` stands for and does not write. It prints as nothing and
     --- is placed at `at`, which a report about it points to.
     local function implied(kind: string, text: string, at: Token): Token
@@ -3704,6 +3742,7 @@ export function parse(source: string, filename: string?): ParseResult
             -- lexed as a name so `local const`, `const = value`, and `const(...)`
             -- retain their ordinary identifier meanings.
             local isConst = kind == "name"
+            local opened = i
             local loctok = advance()
             if cur().kind == "function" then
                 local n = cst.LocalFuncStmt(kind = "localFuncStmt")
@@ -3787,7 +3826,22 @@ export function parse(source: string, filename: string?): ParseResult
             end
             if cur().kind == "=" then
                 add(n, advance())
+                local name = n.names[1]
+                local reads = valueNames[name.text] or 0
+                local fn = cur()
                 n.exprs = parseExplist(n)
+                if nuppRules
+                    and fn.kind == "function"
+                    and #n.names == 1
+                    and #n.exprs == 1
+                    and n.exprs[1].kind == "funcExpr"
+                    and n.types[1] == nil
+                    and not name.missing
+                    and (valueNames[name.text] or 0) == reads
+                then
+                    local before = tokens[opened - 1]
+                    refuseBoundFunction(loctok, name, fn, before ~= nil and isWord(before, "export"))
+                end
             end
             return n
 

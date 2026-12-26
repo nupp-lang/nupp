@@ -6,7 +6,7 @@ local function double(n: integer): integer
     return n * 2
 end
 
-export const result = function(n: integer): any
+export function result(n: integer): any
     local count: integer = 0
 
     return {

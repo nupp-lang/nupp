@@ -446,7 +446,7 @@ export record Codec<T is own.Copyable>
         -- The reader is closed here once the document is read, so its
         -- obligation is taken over rather than borrowed into the window.
         local stream: any = @unsafe own.release(source)
-        local pull = function(): string?
+        local function pull(): string?
             local data, why = stream:read(CHUNK_BYTES)
             if data == nil and why ~= nil then
                 error("serde.xml: reading the document failed: " .. tostring(why), 0)

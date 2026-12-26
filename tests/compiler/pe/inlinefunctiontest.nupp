@@ -122,7 +122,7 @@ function M.expandsInsideClosures(): nil
     local base: integer = tonumber("5") as integer
     local grow = |n: integer| -> square(n) + base
     test.eq(grow(2), 9)
-    local bump = function(): integer
+    local function bump(): integer
         return record(base)
     end
     writes = 1

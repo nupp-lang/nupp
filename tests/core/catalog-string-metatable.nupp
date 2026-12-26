@@ -19,7 +19,7 @@ local missing = pcall(function(): any
     return text:missingStringMethod()
 end)
 assert(not missing)
-local replacement = function(value: any, first: any): string
+local function replacement(value: any, first: any): string
     assert(value == text and first == 2)
     return "replaced"
 end

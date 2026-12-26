@@ -914,7 +914,7 @@ end
 function M.unsafePermissionStopsAtEveryFunctionBody(): nil
     for _, statement in ipairs({
         "local function later() return p[0] end",
-        "local later = function() return p[0] end",
+        "local function later() return p[0] end",
         "local later = || -> p[0]",
         "local value = (function() return p[0] end)()",
         "local value = (|| -> p[0])()",

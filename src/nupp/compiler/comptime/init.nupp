@@ -763,7 +763,7 @@ local function installComptimeFunctions(state, env, helpers)
         local node = supplied.node or supplied
         if type(name) == "string" and node and node.kind == "localFuncStmt" and node.name and node.body then
             node = closedEvaluatorHelper(node)
-            local token = function()
+            local function token()
                 return name
             end
             state.comptimeFunctions[

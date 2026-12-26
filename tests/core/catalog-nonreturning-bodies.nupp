@@ -53,7 +53,7 @@ end)
 check(not ok4 and (e4 as {code: integer}).code == 9)
 
 -- 5: a boolean closure.
-local raise = function(): boolean
+local function raise(): boolean
     error("closure", 0)
 end
 local ok5, e5 = pcall(raise)

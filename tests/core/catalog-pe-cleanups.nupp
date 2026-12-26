@@ -471,11 +471,11 @@ end
 -- never runs closes it as the closure is released.
 local function captured(id: integer): integer
     local f = files.open(id)
-    local run = function(): integer takes (f)
+    local function run(): integer takes (f)
         return files.consume(f)
     end
     local g = files.open(id + 1)
-    local skipped = function(): integer takes (g)
+    local function skipped(): integer takes (g)
         return files.consume(g)
     end
 

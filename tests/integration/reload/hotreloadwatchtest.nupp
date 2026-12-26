@@ -71,7 +71,7 @@ function M.aChangedBodyMayAddAClosure(): nil
         table.concat(
             {
                 "local function compute(): integer",
-                "   local twice = function(n: integer): integer return n * 2 end",
+                "   local function twice(n: integer): integer return n * 2 end",
                 "   return twice(21)",
                 "end",
                 "return compute",
@@ -86,7 +86,7 @@ function M.aChangedBodyMayAddAClosure(): nil
         table.concat(
             {
                 "local function compute(): integer",
-                "   local twice = function(n: integer): integer return n * 3 end",
+                "   local function twice(n: integer): integer return n * 3 end",
                 "   return twice(21)",
                 "end",
                 "return compute",

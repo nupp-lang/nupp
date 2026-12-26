@@ -256,7 +256,7 @@ return length("abc")
     test.eq(
         run(
             [[
-local assert = function(value: string?): string? return value end
+local function assert(value: string?): string? return value end
 local value: string? = nil
 return assert(value) == nil
 ]]

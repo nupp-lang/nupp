@@ -1432,7 +1432,7 @@ function M.arbitraryMetatablesDoNotPublishAnotherLocalNamespace(): nil
         {"{__index = methods})", "{__index = methods, __len = function(): integer return 2 end})"},
         {
             "local methods = {}",
-            "local setmetatable = function(value: {string}, _mt: table): {string} return value end\nlocal methods = {}"
+            "local function setmetatable(value: {string}, _mt: table): {string} return value end\nlocal methods = {}"
         },
     }) do
         local first: any, last: any = assert(ARRAY_PROVIDER:find(change[1], 1, true))
@@ -1525,7 +1525,7 @@ end
             local oldMain, preloadMain = package.loaded.main, package.preload.main
             -- On the native core each module is an instance compiled from its
             -- source, checked in the project's environment.
-            local removeLoader = function()
+            local function removeLoader()
             end
 
             local function preload(path: any): ...any

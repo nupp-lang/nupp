@@ -982,7 +982,7 @@ function M.callsInvalidateNarrowingThroughMutationAndCapture(): nil
             table.concat(
                 {
                     "local value: string? = \"ready\"",
-                    "local clear = function(): nil value = nil end",
+                    "local function clear(): nil value = nil end",
                     "if value then",
                     "   clear()",
                     "   local text: string = value",
@@ -1354,7 +1354,7 @@ function M.cleanPrograms(): nil
     assertClean("local b: boolean = 1 < 2")
     assertClean("local o: number? = nil")
     assertClean("local u: number | string = \"hi\"")
-    assertClean("local f = function(x: number): number return x * 2 end\nlocal y: number = f(3)")
+    assertClean("local function f(x: number): number return x * 2 end\nlocal y: number = f(3)")
     assertClean("local t: {number} = {1, 2, 3}")
     assertClean("local m: {[string]: number} = {}")
     assertClean("local p: {x: number, y: number} = {x = 1, y = 2}")
@@ -1911,14 +1911,14 @@ function M.returnChecking(): nil
 end
 
 function M.callChecking(): nil
-    local callSource = "local f = function(n: number) end\nf(\"x\")"
+    local callSource = "local function f(n: number) end\nf(\"x\")"
     local code, callDiags = diagsOf(callSource)
     testAssert.eq(code, "NUPP2006:2")
     testAssert.eq(#(callDiags[1].related or {}), 1, "bad argument points back to the callable declaration")
     assert(callDiags[1].help:find("parameter list", 1, true), "bad call says what to compare")
-    testAssert.eq((diagsOf("local f = function(n: number) end\nf(1, 2)")), "NUPP2007:2")
+    testAssert.eq((diagsOf("local function f(n: number) end\nf(1, 2)")), "NUPP2007:2")
     testAssert.eq((diagsOf("local n: number = 1\nn(2)")), "NUPP2005:2")
-    assertClean("local f = function(...: number): number return 0 end\nf(1, 2, 3)")
+    assertClean("local function f(...: number): number return 0 end\nf(1, 2, 3)")
 end
 
 function M.omittedArgumentMustAcceptNil(): nil

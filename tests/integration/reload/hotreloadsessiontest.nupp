@@ -56,7 +56,7 @@ end
     end
 
     local original = compile("(left - right) as integer", "")
-    local edited = compile("(right - left) as integer", "local added = function(): integer return 1 end")
+    local edited = compile("(right - left) as integer", "local function added(): integer return 1 end")
     for _, key in ipairs({"outer", "outer/inner"}) do
         local a, b = original[key], edited[key]
         testAssert.eq(#a.captures, 2, key)

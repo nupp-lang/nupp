@@ -9,7 +9,7 @@ local function twice(n: integer): integer
     return n * 2
 end
 
-export const result = function(callback: any, n: integer): any
+export function result(callback: any, n: integer): any
     local counter: integer = 0
 
     local function bump(): integer

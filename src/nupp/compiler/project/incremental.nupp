@@ -1038,7 +1038,7 @@ export function new(rootDir: string, opts: table?): Inc
         return walkParsedModule(self, path, self:get("parse", path), nil)
     end)
 
-    local checkModule = function(self: any, path: any): CheckResult
+    local function checkModule(self: any, path: any): CheckResult
         checkpoint()
         local result = self:get("parse", path)
         if not result then

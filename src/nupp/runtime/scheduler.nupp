@@ -1446,7 +1446,7 @@ local function run(...: any): ...any
     local scope = open(limit, timeoutms)
     -- The body's raw coroutines wait with it, and are cancelled when it leaves.
     local parkOutward = suspensionHost.delegatedPark()
-    local outward = function(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
+    local function outward(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
         parkOutward(waiting, cancel)
     end
     local handling = suspensionHost.installDriver(frameDriver(rawFrame(), outward, suspensionHost.delegatedCanPark()))

@@ -160,7 +160,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     assert(not shadowedIO["runtime.path"] and not shadowedIO["native.path"], "a local io is not the global facility")
 
     local shadowedRequire = effectsOf(
-        table.concat({"local require = function(_) return {} end", "require(\"serde.json\")",}, "\n")
+        table.concat({"local function require(_) return {} end", "require(\"serde.json\")",}, "\n")
     )
     assert(not shadowedRequire["native.json"], "a local require is not the native module loader")
 

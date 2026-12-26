@@ -388,7 +388,7 @@ function M.browserResponsesValidateHostEnvelopes(): nil
 
     local value: any = {}
     answer = {ok = true, value = value}
-    local discard = function()
+    local function discard()
     end
     assert(
         response.await("test", {operation = "read"}, discard) == value,

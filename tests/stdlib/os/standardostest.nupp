@@ -64,7 +64,7 @@ function M.preservesTheHostTableAndCachesImmutableSystemInfo(): nil
         calls7 += 1
         return valid7
     end
-    local randombytes = function(count: any)
+    local function randombytes(count: any)
         return ("r"):rep(count)
     end
     local load = providerstate.instance(

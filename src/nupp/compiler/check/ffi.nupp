@@ -171,7 +171,7 @@ export function install(c: state.Checker): Intrinsic
             end
             local resolved
             if spec then
-                local resolver = function(tag)
+                local function resolver(tag)
                     local found = c.lookupType(tag)
                     if found and found.tag == "nominal" then
                         return found

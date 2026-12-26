@@ -83,7 +83,7 @@ local function declare(current, name, value)
     current.names[name] = {value = value}
 end
 
-local unsupported = function(node, what)
+local function unsupported(node, what)
     fail(
         "NUPP2411",
         node,

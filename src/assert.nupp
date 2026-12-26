@@ -573,7 +573,7 @@ function suite.cases(rows: {any}, name: function(any, integer): string, run: fun
         end
         local row = item
         local rowIndex = index
-        local expandedCase = function(): any
+        local function expandedCase(): any
             return run(row, rowIndex)
         end
         expanded[caseName] = expandedCase

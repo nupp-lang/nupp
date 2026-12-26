@@ -87,7 +87,7 @@ local TYPES = {
 }
 
 local function build(next_: any): any
-    local pick = function(list)
+    local function pick(list)
         return list[next_(#list)]
     end
     local expression

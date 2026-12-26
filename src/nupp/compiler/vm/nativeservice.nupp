@@ -2318,7 +2318,7 @@ local function verifyManagedRecipe(g: any, recipe: any, value: integer): nil
         end
         rows[row.args] = row
     end
-    local formal = function(index: integer): any
+    local function formal(index: integer): any
         return {block = {dst = {index}}, at = 1}
     end
     local resultRow

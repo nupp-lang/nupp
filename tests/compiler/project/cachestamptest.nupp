@@ -258,7 +258,7 @@ end
 -- on saying it after the library was fixed: `json.decodevalue` was "no field in
 -- unknown" in a project until `checks.buf` was deleted by hand.
 function M.theModuleStampMovesWhenACarriedLibrarySourceChanges(): nil
-    local list = function(prefix)
+    local function list(prefix)
         if prefix == "/prelude" then
             return {"/prelude/globals.nupp"}
         end

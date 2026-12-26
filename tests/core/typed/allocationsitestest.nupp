@@ -105,7 +105,7 @@ end
     expect("string", [[local function run(a: string): integer return #(a .. "x" .. a) end]], "frame")
     expect(
         "closure",
-        "local function run(n: integer): integer local f = function(): integer return n end return f() end",
+        "local function run(n: integer): integer local function f(): integer return n end return f() end",
         "frame"
     )
     expect(

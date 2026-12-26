@@ -145,7 +145,7 @@ local function run(options: any): integer
         return nil, "loading a .nupp module needs the native core"
     end
 
-    local checkPlain = function(modulePath: string, env: any): boolean
+    local function checkPlain(modulePath: string, env: any): boolean
         return compile.check(modulePath, env, {}) ~= nil
     end
     -- The program's `arg` is its own, as it is for a script `luajit` runs: `arg[0]` the

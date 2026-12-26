@@ -3195,7 +3195,7 @@ local function leadingTest(ev: any, s: any): any
     if first == nil or first.kind ~= "if" then
         return nil
     end
-    local leaves = function(stats: {any}): boolean
+    local function leaves(stats: {any}): boolean
         return #stats == 1 and stats[1].kind == "break" and stats[1].out == nil
     end
     if #first.yes == 0 and leaves(first.no) then

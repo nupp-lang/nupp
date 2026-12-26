@@ -218,7 +218,7 @@ function M.loopExitsAreRefusedWhereTheyHaveNoTarget(): nil
     assertSyntaxError(HELPER .. "local value = ok(1) or break\n", "break outside a loop")
     assertSyntaxError(HELPER .. "local value = ok(1) or continue\n", "continue outside a loop")
     assertSyntaxError(
-        HELPER .. "for _ = 1, 2 do local f = function(): nil local v = ok(1) or break end end\n",
+        HELPER .. "for _ = 1, 2 do local function f(): nil local v = ok(1) or break end end\n",
         "break across a function literal"
     )
     assertSyntaxError(

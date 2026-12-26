@@ -49,7 +49,7 @@ local function boxed(x: integer): integer
 end
 
 -- A closure the initializer makes, which writes module state.
-local reset = function(): nil
+local function reset(): nil
     count = 0
 end
 

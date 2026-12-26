@@ -4905,7 +4905,7 @@ local function playRecording(recording: any, mode: any): (any, any)
         writeInto(projectDir, name, text)
     end
     local final = recording.states[#recording.states]
-    local uriFor = function(name)
+    local function uriFor(name)
         return fileUri(projectDir .. "/" .. name)
     end
 

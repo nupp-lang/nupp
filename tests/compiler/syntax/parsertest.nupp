@@ -84,7 +84,7 @@ function M.protocolClausesAfterResultsHaveMachineApplicableFixes(): nil
     for _, source in ipairs({
         "local type Producer = function(number): string yields(number, string) resumes(boolean)",
         "local function worker(start: number): string yields(number) resumes(boolean) return \"done\" end",
-        "local callback = function(): string yields(number) resumes(boolean) return \"done\" end",
+        "local function callback(): string yields(number) resumes(boolean) return \"done\" end",
         "local record Feed function next(self): boolean yields() resumes(number) return true end end",
         "local function worker(): string borrows(state) yields(number) resumes(boolean) return \"done\" end",
     }) do
@@ -107,7 +107,7 @@ end
 
 function M.protocolClausesBeforeResultsParseLiteralsAndMethods(): nil
     local source = [[
-local callback = function(start: number) yields(number) resumes(boolean): string return "done" end
+local function callback(start: number) yields(number) resumes(boolean): string return "done" end
 local record Feed
     next: function(self) yields() resumes(number): boolean
 end
@@ -175,7 +175,7 @@ end
 function M.switchAndYieldRemainContextual(): nil
     local src = table.concat(
         {
-            "local switch = function(value) return value end",
+            "local function switch(value) return value end",
             "local yield = switch",
             "local a = switch(1)",
             "local b = switch {1}",
@@ -339,7 +339,7 @@ end
 
 -- Construction uses ordinary calls; new is an ordinary identifier everywhere.
 function M.newIsAnOrdinaryIdentifier(): nil
-    local result = assertRoundtrip("local new = function(x) return x end\nlocal held = new\nreturn new(1), held(2)")
+    local result = assertRoundtrip("local function new(x) return x end\nlocal held = new\nreturn new(1), held(2)")
     testAssert.eq(#result.errors, 0)
     local stats = result.root.blocks[1].stats
     testAssert.eq(stats[2].exprs[1].kind, "name")
@@ -1073,7 +1073,7 @@ function M.withAcquisitionSyntaxIsRejected(): nil
         assert(#parser.parse(source).errors > 0, source)
     end
     local ordinary = assertRoundtrip(
-        "local with = function(value) return value end\nlocal handle, suspension = 1, 2\nwith = with(handle + suspension)\nreturn with"
+        "local function with(value) return value end\nlocal handle, suspension = 1, 2\nwith = with(handle + suspension)\nreturn with"
     )
     testAssert.eq(#ordinary.errors, 0)
 end
