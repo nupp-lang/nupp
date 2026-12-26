@@ -940,6 +940,40 @@ export function declarationFingerprint(
     return answer
 end
 
+--- The digest of what every check reads of the carried declarations, whatever it names:
+--- the prelude, and which files the library has. A check that reads a module of the
+--- library records that itself (`nupp.compiler.project.views`, carriedReads). In a
+--- checkout the library is the project's own source, and stamping every record with all
+--- of it checked the whole project again after any edit.
+---
+--- The parameters are `declarationFingerprint`'s.
+export function preludeFingerprint(
+    contentDigest: (function(string): string)?,
+    listDeclarations: (function(string): {string})?,
+    readDeclaration: (function(string): string?)?
+): string
+    local list = listDeclarations or require("nupp.compiler.bundledlist").list
+    local read = readDeclaration or require("nupp.compiler.bundled").source
+    local parts: {string} = {}
+    for _, relative in ipairs(list("/prelude")) do
+        if relative:match("^/prelude/.*%.nupp$") then
+            parts[#parts + 1] = relative .. "\0" .. (read(relative) or "missing")
+        end
+    end
+    local present: {[string]: boolean} = {}
+    for _, relative in ipairs(list("")) do
+        present[relative] = true
+    end
+    for _, file in ipairs(require("nupp.compiler.project.carried").files()) do
+        local other = file:match("/init%.nupp$") and file:gsub("/init%.nupp$", ".nupp")
+            or file:gsub("%.nupp$", "/init.nupp")
+        parts[#parts + 1] = file .. "\0" .. (present[file] and "here" or present[other] and "moved" or "missing")
+    end
+    table.sort(parts)
+
+    return (contentDigest or hash.digest)(table.concat(parts, "\0"))
+end
+
 --- The variable naming the interpreter a VM compiler runs on.
 const RUNTIME_IDENTITY_VARIABLE = "NUPP_VM_RUNTIME_ID"
 

@@ -15,6 +15,26 @@ module nupp.compiler.project.views
 
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local query = require("nupp.compiler.project.query")
+local carried = require("nupp.compiler.project.carried")
+
+--- The answers about the project a check's record keeps with a fingerprint of each.
+export const PROJECT_QUERY: {
+    [string]: boolean
+} = {
+    projectEntries = true,
+    projectPathEntries = true,
+    projectModulePath = true,
+    workspaceImport = true,
+    projectModuleBasenames = true,
+    projectAnnotations = true,
+    projectRestorePolicies = true,
+    moduleCallGuarantees = true,
+    moduleCallGuarantee = true,
+    moduleCallableFact = true,
+}
+
+--- The answers about the compiler's own library a record keeps the same way.
+export const CARRIED_QUERY: {[string]: boolean} = {carriedLibrary = true, bundledInternal = true}
 
 --- What a text names, and the modules it reads only by member.
 export record Names
@@ -263,6 +283,69 @@ export function checkDeps(q: query.Q, path: string): {query.Dep}
     end
 
     return deps
+end
+
+-- Where `carriedReads` stops: what a record tracks already, and the project's own
+-- modules, whose interfaces their readers compare.
+const TRACKED: {[string]: boolean} = {typedModule = true, checkModule = true, fileText = true, externalFile = true}
+
+--- What the check of the module at `path` read of the library the compiler carries, as
+--- the queries a later process asks again.
+---
+--- A module of the library is read from source, with whatever it requires, so a check
+--- that asked for one depends on the library as a whole, found or not. Most names asked
+--- for are no module's (`math.floor`, on the way to a member), and which names are is
+--- the compiler's. Whether a module is private is one answer of its own.
+export function carriedReads(q: query.Q, path: string): {{
+    name: string,
+    key: string
+}}
+    local found: {{
+        name: string,
+        key: string
+    }} = {}
+    local seen: {[string]: boolean} = {}
+    local library = false
+    local waiting: {query.Dep} = {}
+
+    local function add(name: string, key: any): nil
+        local identity = name .. "\0" .. tostring(key)
+        if not seen[identity] and not TRACKED[name] and not PROJECT_QUERY[name] then
+            seen[identity] = true
+            waiting[#waiting + 1] = {name = name, key = key} as query.Dep
+        end
+    end
+
+    for _, dep in ipairs(checkDeps(q, path)) do
+        add(dep.name, dep.key)
+    end
+    -- Read as a whole, and depended on by member.
+    local byPath = q.memo.checkModule
+    local checked: any = byPath and byPath[path] and (byPath[path] as any).value or nil
+    for kind, modules in pairs(checked and checked.reads or {}) do
+        for name in pairs(modules) do
+            add(kind as string, name)
+        end
+    end
+    while #waiting > 0 do
+        local dep = table.remove(waiting) as query.Dep
+        if dep.name == "bundledInternal" then
+            found[#found + 1] = {name = dep.name, key = dep.key as string}
+        elseif dep.name == "bundledModule" then
+            library = library or dep.key == "ffi" or carried.implementations[dep.key as string] ~= nil
+        else
+            local memos = q.memo[dep.name]
+            local memo: any = memos and memos[dep.key]
+            for _, below in ipairs(memo and memo.deps or {}) do
+                add(below.name, below.key)
+            end
+        end
+    end
+    if library then
+        found[#found + 1] = {name = "carriedLibrary", key = "root"}
+    end
+
+    return found
 end
 
 --- What one check reads of other modules.

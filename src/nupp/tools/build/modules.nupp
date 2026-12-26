@@ -1883,7 +1883,8 @@ local function buildModules(root: string, outDir: string, config: Config, target
         local store = workspaceinterfaces.open(
             root,
             outDir,
-            assert(newState.moduleCompilerHash),
+            -- The images hold library types and no record of having read them.
+            assert(newState.moduleCompilerHash) .. "\0" .. fingerprint.declarationFingerprint(contentDigest),
             assert(newState.configHash)
         )
         local problem: string? = nil
