@@ -2,6 +2,7 @@
 -- build options. These checks exercise the shipped Nupp provider directly.
 local loader: any = require
 
+local legacy: any = require("tests.helpers.legacymetatables")
 local json: any = loader("serde.json")
 local test = require("assert")
 
@@ -243,7 +244,7 @@ function M.providersPreserveWriterTransitionsAndArrayIdentity(): nil
                 end,
                 "consecutive positive indexes"
             )
-            assert(getmetatable(invalid) == nil, "rejected marking changed the table")
+            assert(legacy.get(invalid) == nil, "rejected marking changed the table")
         end
         rejected(
             function()

@@ -5,6 +5,7 @@ local aggregates = require("nupp.serde.internal.aggregate")
 local documents = require("nupp.serde.internal.document")
 local errors = require("nupp.serde.internal.errors")
 local numbers = require("nupp.serde.internal.numbers")
+local metatable = require("nupp.internal.metatable")
 
 local record Frame
     @readonly kind: core.Kind
@@ -181,7 +182,7 @@ export record Output<M is core.Member> is aggregates.Writer<M>
         adapter: core.DocumentAdapter<D>
     ): nil
         self:live()
-        if getmetatable(field) ~= documents.Name then
+        if metatable.get(field) ~= documents.Name then
             error("wire field needs an explicit logical identity mapping", 2)
         end
         local frame = assert(self.frames[#self.frames], "unknown field outside structure")

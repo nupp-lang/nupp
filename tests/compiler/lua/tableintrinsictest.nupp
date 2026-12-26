@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("helpers.fragment")
@@ -11,7 +12,7 @@ local env = envMod.new(HERE .. "/..")
 local function run(src: any): ...any
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors")
-    local diags = check.check(result, "test.nupp", env)
+    local diags = check.check(result, "test.nupp", env, check.library("tableintrinsictest"))
     testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].msg) or ""))
 
     return program.run(result, "table_intrinsic_test", "test.nupp")
@@ -67,8 +68,8 @@ return destination, result == destination, empty == destination and destination[
     testAssert.deepeq(destination, {1, 2, 3, 6, 7, 8})
     local copied = table.move({9}, 1, 3, 1, {1, 2, 3})
     testAssert.eq(copied[1], 9)
-    testAssert.eq(rawget(copied, 2), nil)
-    testAssert.eq(rawget(copied, 3), nil)
+    testAssert.eq(legacy.rawget(copied, 2), nil)
+    testAssert.eq(legacy.rawget(copied, 3), nil)
     local untypedMove: any = table.move
     local ok, problem = pcall(untypedMove, {}, "not a number", 1, 1)
     testAssert.eq(ok, false)
@@ -95,14 +96,14 @@ function M.loadingTheTableExtensionsPreservesCoreMove(): nil
     local standard = loader("nupp.runtime.standardtable")
     local move = standard.value.move
     local reads, writes = 0, 0
-    local source = setmetatable({}, {
+    local source = legacy.set({}, {
         __index = function()
             reads = reads + 1
             return "from meta"
         end
     })
     local captured = {}
-    local destination = setmetatable({}, {
+    local destination = legacy.set({}, {
         __newindex = function(_, index, value)
             writes = writes + 1
             captured[index] = value
@@ -418,7 +419,7 @@ function M.clonesOneLevelDeep(): nil
     testAssert.eq(other, 2, "every clone call runs")
     testAssert.eq(source.kind, "point", "the original keeps its own keys")
     testAssert.eq(copy.kind, "moved", "the copy takes its own keys")
-    assert(rawequal(source.inner, copy.inner), "a nested table stays shared")
+    assert(legacy.rawequal(source.inner, copy.inner), "a nested table stays shared")
 end
 
 function M.cloneCarriesTheMetatableAcross(): nil

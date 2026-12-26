@@ -216,7 +216,7 @@ local encoded = codec:encode(binding, User(id = 41, active = false))
 local restored = codec:decode(binding, encoded)
 return {same = binding == serde.binding(User), encoded = encoded,
     id = restored.id, active = restored.active, name = restored.name,
-    nominal = getmetatable(restored) == User}
+    nominal = restored is User}
 ]]
     )
     assert(result.same and result.nominal)
@@ -298,7 +298,7 @@ local binding = serde.binding(Node)
 local bytes = json.encode(binding, Node(name = "root", children = {Node(name = "leaf", children = {})}))
 local restored = json.decode(binding, bytes)
 return {bytes = bytes, leaf = restored.children[1].name,
-    nominal = getmetatable(restored.children[1]) == Node}
+    nominal = restored.children[1] is Node}
 ]]
     )
     assert(result.bytes == "{\"name\":\"root\",\"children\":[{\"name\":\"leaf\",\"children\":[]}]}", result.bytes)

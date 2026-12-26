@@ -14,12 +14,13 @@
 -- under test is written as an escape and never as itself.
 local loader: any = require
 
+local legacy: any = require("tests.helpers.legacymetatables")
 local fused: any = loader("nupp.codec.json.aot")
 local lunajson: any = loader("nupp.runtime.provider.lunajson")
 
 local M = {}
 
-local NULL: any = setmetatable({}, {
+local NULL: any = legacy.set({}, {
     __tostring = function()
         return "null"
     end

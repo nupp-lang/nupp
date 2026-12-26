@@ -12,6 +12,8 @@ assert(value == "ready" and gap == nil and count == 2)
 ]]
 module assert
 
+local metatable = require("nupp.internal.metatable")
+
 --- Callable assertions and test-suite operations.
 --- @internal
 export type Assertion = assert.Assertion
@@ -355,7 +357,7 @@ local function structuralDifference(actual: any, expected: any, path: string, se
 
         return path, expected, actual
     end
-    local actualMeta, expectedMeta = getmetatable(actual), getmetatable(expected)
+    local actualMeta, expectedMeta = metatable.get(actual), metatable.get(expected)
     if actualMeta ~= expectedMeta then
         return path .. ".<metatable>", expectedMeta, actualMeta
     elseif type(actualMeta) == "table" and rawget(actualMeta as table, "__eq") ~= nil then
@@ -747,7 +749,7 @@ callable.suite = suite
 
 rawset(_G, "assert", callable)
 
-export = setmetatable(callable, {
+export = metatable.set(callable, {
     __call = function<A...>(_self: Callable, ...: A...): A...
         return original(...)
     end

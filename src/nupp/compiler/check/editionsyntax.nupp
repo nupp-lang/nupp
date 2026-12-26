@@ -10,6 +10,7 @@ answers.
 ]]
 module nupp.compiler.check.editionsyntax
 
+local metatable = require("nupp.internal.metatable")
 local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
@@ -103,10 +104,14 @@ end
 
 --- The expression `require(module).name`, placed at `at`. `module` is the
 --- module's name as a quoted string literal.
+---
+--- `inserted` marks the import as the checker's own, which may name a module
+--- a program can't import itself.
 export function libraryMember(at: any, module: string, name: string): any
     local stringToken = tokenAt(at, "string", module)
     local loader: any = {
         kind = "call",
+        inserted = true,
         obj = nameNode(at, "require"),
         args = argsNode(at, {
             {stringToken, kind = "string", token = stringToken}
@@ -137,7 +142,7 @@ export function wrap(view: View?, node: any, module: string, name: string, marke
         rawset(node, key, nil)
     end
     -- The made call stays a record of the production it was.
-    setmetatable(made, getmetatable(node))
+    metatable.set(made, metatable.get(node))
     local callee = libraryMember(at, module, name)
     local args = argsNode(at, {made})
     rawset(node, "kind", "call")

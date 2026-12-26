@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local fixture: any = loader("helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local libraries: any = loader("nupp.compiler.project.libraries")
@@ -849,7 +850,7 @@ function M.guestLibrariesWaitForAnImport(): nil
     assert(bindings.nuppcrypto.error and bindings.nuppcurl.error)
     testAssert.eq(count, 1, "one lookup supplies the whole dependency group")
     options.packaged = true
-    assert(rawget(libraries.resolve(root, config, options).bindings, "nuppcrypto"))
+    assert(legacy.rawget(libraries.resolve(root, config, options).bindings, "nuppcrypto"))
     testAssert.eq(count, 2)
     options.packaged = false
     options.getenv = function(name)

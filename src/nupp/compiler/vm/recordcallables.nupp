@@ -6,6 +6,7 @@ local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local values = require("nupp.compiler.vm.taggedvalues")
 local data = require("nupp.compiler.vm.derivedmembers")
 local calls = require("nupp.compiler.vm.graphcalls")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
 
 export const MODULE = "nupp.runtime.provider.corerecord"
 local need = values.need
@@ -25,6 +26,25 @@ export function record(node: any): boolean
         and node.kind == "recordDecl"
         and node.declKind == "record"
         and not node.isAnnotationDefinition
+end
+
+--- Whether the table of the record `node` declares holds another function in
+--- the place of its method `name`: the two indexing methods, which a member's
+--- name must get past, and an operator a program's record takes a value of
+--- another type for. `nupp.runtime.protocol` installs both.
+export function standsIn(node: any, name: string): boolean
+    if not record(node) then
+        return false
+    elseif name == "__index" or name == "__newindex" then
+        return true
+    end
+    for _, mixed in ipairs(node.programRecord and protocolmethods.mixed(node.resolvedType) or {}) do
+        if mixed == name then
+            return true
+        end
+    end
+
+    return false
 end
 
 export function contains(root: any): boolean
@@ -507,6 +527,20 @@ local function spec(plan: any): any
     local nominal = node.resolvedType
     local made: any = {fields = {}, positions = {}, defaulted = {}, defaults = {}, constructors = {}}
     made.setProtocol = node.setProtocol
+    local members = nominal.byname or {}
+    if members.__cmp ~= nil or members.__index ~= nil or members.__newindex ~= nil then
+        made.protocolFields = {}
+        for index, field in ipairs(nominal.fieldOrder or {}) do
+            made.protocolFields[index] = field
+        end
+    end
+    local mixed = protocolmethods.mixed(nominal)
+    if #mixed > 0 and node.programRecord then
+        made.mixedOperators = mixed
+    end
+    if node.programRecord then
+        made.shownName = node.name.text
+    end
     if node.workerModule ~= nil then
         made.workerModule, made.workerPath = node.workerModule, node.workerPath
     end

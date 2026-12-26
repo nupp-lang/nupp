@@ -1,6 +1,8 @@
 @!internal
 module nupp.compiler.runtime.typewitness
 
+local metatable = require("nupp.internal.metatable")
+
 -- Type metadata must work before stores and extension keys have initialized.
 
 export function install(namespace: any): nil
@@ -13,11 +15,11 @@ export function install(namespace: any): nil
         return
     end
     reflect.witnessesReady = true
-    local blueprints: any = reflect.blueprints or setmetatable({}, {__mode = "k"})
-    local references: any = reflect.references or setmetatable({}, {__mode = "k"})
-    local declarations: any = reflect.declarations or setmetatable({}, {__mode = "v"})
+    local blueprints: any = reflect.blueprints or metatable.weak("k")
+    local references: any = reflect.references or metatable.weak("k")
+    local declarations: any = reflect.declarations or metatable.weak("v")
     local targetsKey: any = reflect.targetsKey or {}
-    local ctypeTargets: any = reflect.ctypeTargets or setmetatable({}, {__mode = "k"})
+    local ctypeTargets: any = reflect.ctypeTargets or metatable.weak("k")
     reflect.blueprints, reflect.references, reflect.declarations = blueprints, references, declarations
     reflect.targetsKey, reflect.ctypeTargets = targetsKey, ctypeTargets
 

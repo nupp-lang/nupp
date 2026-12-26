@@ -23,6 +23,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local envMod = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
 local cheader = require("nupp.compiler.cinterop.cheader")
+local metatable = require("nupp.internal.metatable")
 
 local SessionMethods = {}
 SessionMethods.__index = SessionMethods
@@ -627,7 +628,7 @@ end
 export function new(root: string?, opts: table?, lowerChunk: LowerChunk): Session
     -- `SessionMethods` is the metatable, so the claim that
     -- this is a session is made here, once, where the fields below fill it in.
-    local self = setmetatable({}, SessionMethods) as Session
+    local self = metatable.set({}, SessionMethods) as Session
     self.inc = incremental.new(root or ".", opts or {})
     self.lowerChunk = lowerChunk
     self.generation = 1

@@ -21,6 +21,7 @@ local coregraphschema = require("nupp.compiler.vm.coregraphschema")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local guest = require("nupp.compiler.pe.guest")
 local programgraph = require("nupp.compiler.vm.programgraph")
+local metatable = require("nupp.internal.metatable")
 
 -- Why module initializer graph `g` does not load each of its checked require
 -- `sites` where the site stands, or nil. An initializer also loads what the
@@ -172,7 +173,7 @@ export function profile(options: {
     -- (`coregraphcontracts.admit`), or none where the catalog is refused
     -- admission: compiling it raises that refusal itself.
     local admitted: any = {}
-    local out: any = setmetatable({}, {__index = base})
+    local out: any = metatable.set({}, {__index = base})
 
     local function sitesOf(p: any, owner: any): {any}?
         if admitted.catalog ~= p then

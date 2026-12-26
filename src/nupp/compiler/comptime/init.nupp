@@ -25,6 +25,7 @@ local hash = require("nupp.compiler.hash")
 local numbertext = require("nupp.compiler.numbertext")
 const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.execute")
 local execute = require("nupp.compiler.comptime.execute")
+local metatable = require("nupp.internal.metatable")
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -177,7 +178,7 @@ local function closedHelperSource(node: any, filename: string?): (string, string
     return table.concat(source), table.concat(canonical, "\0"), changed
 end
 
-local sealedPrograms: {[any]: any} = setmetatable({}, {__mode = "kv"})
+local sealedPrograms: {[any]: any} = metatable.weak("kv")
 
 export function sealTypeFunction(helper: any, helpers: any, signature: any, definition: any): any
     if helper and helper.sealedTypeFunction then
@@ -357,7 +358,7 @@ local function quote(value, node, seen, state)
         )
     end
     seen[value] = true
-    if getmetatable(value) ~= nil then
+    if metatable.get(value) ~= nil then
         fail("NUPP2413", node, "a table with a metatable is not a quotable result")
     end
     local parts = {}
@@ -618,9 +619,9 @@ local function buildEnvironment(state)
             for k, v in next, t do
                 out[k] = v
             end
-            local mt = getmetatable(t)
+            local mt = metatable.get(t)
             if type(mt) == "table" then
-                setmetatable(out, mt)
+                metatable.set(out, mt)
             end
 
             return out
@@ -647,7 +648,7 @@ local function buildEnvironment(state)
     return env, libraries
 end
 
-local unsealedPrograms: {[any]: any} = setmetatable({}, {__mode = "k"})
+local unsealedPrograms: {[any]: any} = metatable.weak("k")
 
 local function unsealProgram(helper, chunkPrefix, code, loadMessage, entryMessage)
     local cached = unsealedPrograms[helper]
@@ -694,7 +695,7 @@ local function unsealProgram(helper, chunkPrefix, code, loadMessage, entryMessag
     return main.node, parsedHelpers, nil
 end
 
-local evaluatorHelpers: {[any]: any} = setmetatable({}, {__mode = "k"})
+local evaluatorHelpers: {[any]: any} = metatable.weak("k")
 
 local function closedEvaluatorHelper(node: any): any
     local cached = evaluatorHelpers[node]

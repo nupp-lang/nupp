@@ -26,6 +26,8 @@ work on every backend; struct pools require C storage.
 ]]
 module nupp.util.internal.pool
 
+local metatable = require("nupp.internal.metatable")
+
 -- Struct pages are selected at their call site; record pools need no storage.
 const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.util.internal.structpool"
 
@@ -110,7 +112,7 @@ local function addpage<T>(exclusive self: Pool<T>): nil
     if self.backend == nil then
         created = {}
         for index = 1, count do
-            created[index] = setmetatable({}, self.witness) as T
+            created[index] = metatable.set({}, self.witness) as T
         end
     else
         created = self.backend.allocate(count) as {T}
@@ -171,7 +173,7 @@ function Pool.release<T>(exclusive self: Pool<T>, value: T): nil
     if self.livecount == 0 then
         error("nupp: pool release without a live lease", 2)
     end
-    if self.backend == nil and getmetatable(value) ~= self.witness then
+    if self.backend == nil and metatable.get(value) ~= self.witness then
         error("nupp: pool release of a value the pool's declaration did not stamp", 2)
     end
     if rawget(self.leases, value as any) ~= true then

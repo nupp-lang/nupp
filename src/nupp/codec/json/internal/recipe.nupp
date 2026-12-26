@@ -16,6 +16,8 @@ error to an unknown member or a model constructor that raises, gives up and
 reports `FALLBACK`, so the checked reader decodes that input again and reports
 it exactly as it would have without this decoder.
 ]]
+local metatable = require("nupp.internal.metatable")
+
 -- The string library's functions, called directly: a method call on a string
 -- costs several times what the function it reaches does.
 local sbyte, sfind, ssub = string.byte, string.find, string.sub
@@ -426,7 +428,7 @@ local function structureReader(recipe: any, compiled: {[any]: Read}): Read?
             result[names[index]] = value
         end
 
-        return setmetatable(result, typeObject)
+        return metatable.set(result, typeObject)
     end
 
     return reader

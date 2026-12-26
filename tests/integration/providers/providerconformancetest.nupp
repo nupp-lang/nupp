@@ -2,6 +2,7 @@
 -- bindings and direct aliases hand back the selected provider itself.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("helpers.fragment")
 local program: any = loader("program")
@@ -89,30 +90,32 @@ function M.targetBindingsReturnTheSelectedProviderByIdentity(): nil
             local selected: any = {}
             selected[name] = true
             local load: any = providerState.instance(selected, preloads)
-            test.truthy(rawequal(load(name), expected), name .. " " .. host)
+            test.truthy(legacy.rawequal(load(name), expected), name .. " " .. host)
         end
     end
 end
 
 -- base-passes: protects the retained provider and symbol namespace aliases.
 function M.directAliasesKeepTheProviderObject(): nil
-    test.truthy(rawequal(loader("nupp.codec.json.provider"), (loader("nupp.runtime.provider.lunajson"))))
-    test.truthy(rawequal(loader("nupp.runtime.provider.suspension"), (loader("nupp.suspension.internal.provider"))))
-    test.truthy(rawequal(loader("nupp.runtime.structvalue"), loader("bytes._representation").structs))
+    test.truthy(legacy.rawequal(loader("nupp.codec.json.provider"), (loader("nupp.runtime.provider.lunajson"))))
+    test.truthy(
+        legacy.rawequal(loader("nupp.runtime.provider.suspension"), (loader("nupp.suspension.internal.provider")))
+    )
+    test.truthy(legacy.rawequal(loader("nupp.runtime.structvalue"), loader("bytes._representation").structs))
 
     local name = "nupp.runtime.provider.nativecrc"
     local symbols = {}
     local selected: any = {}
     selected[name] = true
     local load: any = providerState.instance(selected, {["nupp.runtime.native"] = {C = symbols}})
-    test.truthy(rawequal(load(name), symbols))
+    test.truthy(legacy.rawequal(load(name), symbols))
 end
 
 -- base-passes: hot reload already publishes its exact module to generated code.
 function M.reloadPublishesItsOwnTable(): nil
     local reload = loader("nupp.runtime.hotreload")
     test.eq(type(reload), "table")
-    test.truthy(rawequal(reload, rawget(_G, "__nuppHotReload")))
+    test.truthy(legacy.rawequal(reload, legacy.rawget(_G, "__nuppHotReload")))
 end
 
 -- base-passes: the browser provider owns the installed handler slots.
@@ -131,11 +134,11 @@ function M.browserInstallationRestoresItsProviderSlot(): nil
     local original = current()
     local outer: any = provider.install({})
     local inner: any = load(name).install({})
-    test.truthy(rawequal(current(), inner))
+    test.truthy(legacy.rawequal(current(), inner))
     inner:close()
-    test.truthy(rawequal(current(), outer))
+    test.truthy(legacy.rawequal(current(), outer))
     outer:close()
-    test.truthy(rawequal(current(), original))
+    test.truthy(legacy.rawequal(current(), original))
 end
 
 return M

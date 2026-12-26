@@ -1,6 +1,8 @@
 @!internal
 module nupp.compiler.syntax.tokenarena
 
+local metatable = require("nupp.internal.metatable")
+
 const ROW = {}
 const OFFSET = 1
 const LENGTH = 2
@@ -66,7 +68,7 @@ export function new(source: string, trivia: any): any
         -- Names already passed through string interning for keyword lookup.
         -- Keep the hot fields used by the checker on the token itself.
 
-        return setmetatable({[ROW] = row, kind = kind, text = name}, meta)
+        return metatable.set({[ROW] = row, kind = kind, text = name}, meta)
     end
 
     return {append = append, starts = starts}

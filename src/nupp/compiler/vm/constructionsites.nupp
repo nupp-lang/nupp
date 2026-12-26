@@ -20,6 +20,7 @@ the collector traces.
 
 const analysis = require("nupp.compiler.analysis")
 const placement = require("nupp.compiler.placement")
+local metatable = require("nupp.internal.metatable")
 
 --- One field of a constructed record: its name and the word it takes.
 export record Field
@@ -37,14 +38,14 @@ end
 
 -- By graph, the function that answers its constructions. Weak in the graph,
 -- so they live exactly as long as the graph they describe.
-const recorded: {[any]: function(): {[integer]: Construction}} = setmetatable({}, {__mode = "k"})
+const recorded: {[any]: function(): {[integer]: Construction}} = metatable.weak("k")
 
 -- By graph, the constructions once worked out.
-const answered: {[any]: {[integer]: Construction}} = setmetatable({}, {__mode = "k"})
+const answered: {[any]: {[integer]: Construction}} = metatable.weak("k")
 
 -- By checked program, the proof of each construction its modules hold, by
 -- the construction's checked node.
-const decided: {[any]: {[any]: placement.Proof}} = setmetatable({}, {__mode = "k"})
+const decided: {[any]: {[any]: placement.Proof}} = metatable.weak("k")
 
 --- Records that graph `g`'s constructions are what `made` answers.
 export function record(g: any, made: function(): {[integer]: Construction}): nil

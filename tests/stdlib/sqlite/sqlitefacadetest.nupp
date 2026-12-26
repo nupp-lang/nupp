@@ -3,6 +3,7 @@
 -- statement that would outlive its connection. SQLite itself is exercised on the
 -- native core by the guest cases (tests/core/catalog-sqlite-*.nupp).
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
 
 local HERE: string = loader("helpers.paths").absoluteTests
@@ -32,7 +33,7 @@ function M.anErrorCarriesItsCodeAndNames(): nil
     local contracts: any = loader("sqlite.internal.contracts")
     local sqlite: any = loader("sqlite")
     local failure = contracts.failure(2067, "UNIQUE constraint failed: shows.title", "insert", nil)
-    assert(getmetatable(failure) == sqlite.Error)
+    assert(legacy.get(failure) == sqlite.Error)
     assert(failure.primary == sqlite.CONSTRAINT and failure.name == "SQLITE_CONSTRAINT_UNIQUE")
     assert(tostring(failure) == "SQLITE_CONSTRAINT_UNIQUE: UNIQUE constraint failed: shows.title", tostring(failure))
     local syntax = contracts.failure(1, "near \"frm\": syntax error", "select 1 frm t", 9)
