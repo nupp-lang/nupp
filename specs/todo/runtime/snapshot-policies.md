@@ -128,7 +128,7 @@ graph TD
 - [ ] `snapshot-deltas` Capture each frame as a delta (**PHASE**)
   - [x] `snapshot-full-baseline` Measure full captures at 60 Hz
     - The 10,000-entity fixture with globals and suspended scripts reports p50, p99 and max pause and bytes per capture for full interpreted captures. The report sets the targets the following tasks are measured against. No running game holds compiled code until guest compilation lands, and files move onto policies in `snapshot-host-resources`, so the compiled tier and resource policies join the fixture then.
-  - [ ] `snapshot-runtime-bindings` Keep the runtime's own state out of captures
+  - [x] `snapshot-runtime-bindings` Keep the runtime's own state out of captures
     - A game with dozens of suspended scripts, or with coroutines that call `os.getenv`, is refused a capture after some frames, because capture reaches the runtime's stdin. A supervised game with 200 suspended scripts that call `os.getenv` captures after each of 600 frames, and the baseline fixture runs with 200 scripts.
   - [ ] `snapshot-dirty-tracking` Track changed objects for deltas
     - Depends on spec: `snapshot-identity`

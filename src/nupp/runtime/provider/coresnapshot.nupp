@@ -14,6 +14,11 @@ local _constructors = require("nupp.runtime.coroutineconstructors")
 local libraries = require("nupp.runtime.libraryvalues")
 local filetransfers = require("nupp.runtime.filetransfers")
 local streams = require("nupp.runtime.luastreams")
+-- Loaded with this module. A game that reached one first would load it inside
+-- its own coroutine, and a checkpoint could then find it half made; and a
+-- process restoring a checkpoint has to bind what the one that saved it did.
+local files = require("nupp.runtime.luaio")
+local _os = require("nupp.runtime.luaos")
 local channels = require("nupp.runtime.provider.corechannels")
 local workers = require("nupp.runtime.provider.coreworkers")
 local metatable = require("nupp.internal.metatable")
@@ -92,7 +97,7 @@ local threadBindings: codec.ThreadBindings = {
         local installation = require("nupp.suspension.internal.provider").installedOn(value)
         local root = value == active.root
         local queue = root and scheduler.captureQueue() or nil
-        local defaults = root and require("nupp.runtime.luaio").captureDefaults() or nil
+        local defaults = root and files.captureDefaults() or nil
         if scopes ~= nil or installation ~= nil or queue ~= nil or defaults ~= nil then
             state[RUNTIME_STATE] = {scopes = scopes, installed = installation, queue = queue, defaults = defaults}
         end
@@ -616,10 +621,6 @@ end
 local function runtimeBindings(): ({[any]: string}, {[string]: any})
     local scheduler = require("nupp.runtime.scheduler")
     local provider = require("nupp.suspension.internal.provider")
-    local io = require("nupp.runtime.luaio")
-    -- Loaded here so a process restoring a checkpoint binds what the one that
-    -- saved it did, whichever libraries its program has reached.
-    local _ = require("nupp.runtime.luaos")
     local closures: {any} = {}
     local ids: {[any]: integer} = {}
     local idCount: {[integer]: integer} = {}
@@ -719,7 +720,7 @@ local function runtimeBindings(): ({[any]: string}, {[string]: any})
             bindings[cell], objects[name] = name, cell
         end
     end
-    for name, handle in pairs(io.standard) do
+    for name, handle in pairs(files.standard) do
         bindings[handle], objects[name] = name, handle
     end
 
@@ -1103,7 +1104,7 @@ export function loadThread(bytes: string, keys: {[integer]: integer}?): thread
     end
     scheduler.adopt(scopes, queue)
     if defaults ~= nil then
-        require("nupp.runtime.luaio").restoreDefaults(defaults)
+        files.restoreDefaults(defaults)
     end
     for _, entry in ipairs(active.restored) do
         local carried = (entry[2] as any)[RUNTIME_STATE]
