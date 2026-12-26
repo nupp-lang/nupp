@@ -68,7 +68,7 @@ end
 
 -- Moves `object`, which nothing has emitted yet, to storage class `class`.
 local function move(object: Object, class: string): nil
-    object.class, object.opcode = class, placement.OPCODES[class]
+    object.class, object.opcode = class, assert(placement.OPCODES[class])
 end
 
 --- Puts the region objects of `plan` on the collected heap, for a function with no
