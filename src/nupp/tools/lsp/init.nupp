@@ -42,6 +42,8 @@ end
 
 -- The parts of the server that need no session: positions and edits over a document's
 -- bytes, and what an editor asks of a parse.
+local searchIndex = require("nupp.tools.search.index")
+local searchResolve = require("nupp.tools.search.resolve")
 local text = require("nupp.tools.lsp.text")
 local lspDiagnostics = require("nupp.tools.lsp.diagnostics")
 local navigate = require("nupp.tools.lsp.navigate")
@@ -1053,6 +1055,36 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         respond(id, report)
     end
 
+    -- What `nupp grep --json` answers, for the project that holds the first folder or
+    -- the document the request names.
+    handlers["nupp/search"] = function(id, params)
+        local named = params and params.textDocument and params.textDocument.uri
+        s.useRoot(named and uriToPath(named) or nil)
+        local options = params and params.options or {}
+        local search = require("nupp.tools.search").new(s.inc, function()
+            if host then
+                host.pump()
+                if host.cancelled() then
+                    error(host.cancellation)
+                end
+            end
+        end)
+        local result, problem = search.find(tostring(params and params.name or ""), {
+            definitionsOnly = options.definitionsOnly,
+            show = options.show,
+            outline = options.outline,
+            callers = options.callers,
+            any = options.any,
+            dependencies = options.dependencies,
+        })
+        if not result then
+            send({jsonrpc = "2.0", id = id, error = {code = -32602, message = problem}})
+            return
+        end
+        search.save()
+        respond(id, require("nupp.tools.search.report").document(result))
+    end
+
     handlers["nupp/inspect"] = function(id, params)
         local _, doc, tok, offset = symbolAt(params)
         if not tok then
@@ -1213,6 +1245,28 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         respond(id, {signatures = signatures, activeSignature = activeSignature, activeParameter = activeParameter,})
     end
 
+    -- A call through an interface a method's type names may reach the method, though
+    -- the checker resolves it to the interface's. Those go after the calls known to
+    -- reach it, each with the interface's method in `interface`. A rename leaves them
+    -- out, since it can't change one side alone.
+    local function addInterfaceCalls(definition: any, found: any): nil
+        local declared = definition and definition.token
+        if not declared or not definition.filename then
+            return
+        end
+        local project = searchIndex.new(s.inc)
+        local thing = searchResolve.declaredAt(project, definition.filename, declared.offset)
+        for _, method in ipairs(thing and searchResolve.interfaceMethods(project, thing) or {}) do
+            for _, site in ipairs(method.sites) do
+                local place = {filename = method.path, token = {offset = site.offset, text = site.name}}
+                for _, location in ipairs(referencesFor(place, false)) do
+                    location["interface"] = method.name
+                    found[#found + 1] = location
+                end
+            end
+        end
+    end
+
     handlers["textDocument/references"] = function(id, params)
         local _, doc, tok, offset = symbolAt(params)
         if not tok then
@@ -1225,7 +1279,9 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             respond(id, memberReferences(member, includeDeclaration))
             return
         end
-        respond(id, referencesFor(tok.definition, includeDeclaration))
+        local found = referencesFor(tok.definition, includeDeclaration)
+        addInterfaceCalls(tok.definition, found)
+        respond(id, found)
     end
 
     -- A member is declared in the module that carries it, so it is renameable on
@@ -1773,13 +1829,52 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local query = params and params.query or ""
         local found = wire.array({})
         -- The index holds exported declarations. Functions are usually not among them
-        -- -- a `local function` returned in a table, a `function m.f` member -- so a
-        -- search that names something also reads the top-level functions of every
-        -- project file that spells it, the way references reads the files that spell
-        -- a name. An empty query would read the whole project, and asks the index
+        -- -- a `local function` returned in a table, a `function m.f` member -- and
+        -- neither are local types nor the methods written inside a type's block. So a
+        -- search that names something also reads the outline of every project file that
+        -- spells it. An empty query would read the whole project, and asks the index
         -- alone.
         local seen: {[string]: boolean} = {}
+        local indexed: {[string]: boolean} = {}
+        local types: {any} = {}
         local wanted = query:lower()
+
+        local function siteKey(uri: string, range: any): string
+            return uri .. ":" .. range.start.line .. ":" .. range.start.character
+        end
+
+        local function outlined(path: string, source: string, result: any): nil
+            local uri = pathToUri(path)
+            local container = result.moduleName or envMod.moduleNameForPath(s.inc.env, path)
+
+            local function entry(name: string, symbol: any): any
+                return {
+                    name = name,
+                    kind = symbol.kind,
+                    containerName = container,
+                    location = {uri = uri, range = symbol.selectionRange},
+                    data = {root = rootFor(path).root},
+                }
+            end
+
+            for _, symbol in ipairs(documentSymbols(result, source)) do
+                local isFunction = symbol.kind == SYMBOL_KINDS["function"] or symbol.kind == SYMBOL_KINDS.method
+                local spelled = symbol.name:lower():find(wanted, 1, true)
+                if isFunction and spelled then
+                    seen[siteKey(uri, symbol.selectionRange)] = true
+                    found[#found + 1] = entry(symbol.name, symbol)
+                elseif spelled then
+                    -- The index names an exported type its own way, so it goes first.
+                    types[#types + 1] = entry(symbol.name, symbol)
+                end
+                for _, member in ipairs(symbol.children) do
+                    if member.kind == SYMBOL_KINDS.method and member.name:lower():find(wanted, 1, true) then
+                        found[#found + 1] = entry(symbol.name .. "." .. member.name, member)
+                    end
+                end
+            end
+        end
+
         if wanted ~= "" then
             local open: {[string]: any} = {}
             for uri, doc in pairs(s.documents) do
@@ -1789,27 +1884,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 local doc = open[path]
                 local source = doc and doc.text or s.inc.fileText(path)
                 if source and source:lower():find(wanted, 1, true) then
-                    local result = doc and doc.result
-                    if not result then
-                        local checked = s.inc.checkFile(path)
-                        result = checked and checked.result
-                    end
-                    local uri = pathToUri(path)
-                    for _, symbol in ipairs(result and result.root and documentSymbols(result, source) or {}) do
-                        local isFunction = symbol.kind == SYMBOL_KINDS["function"] or symbol.kind == SYMBOL_KINDS.method
-                        if isFunction and symbol.name:lower():find(wanted, 1, true) then
-                            local start = symbol.selectionRange.start
-                            seen[uri .. ":" .. start.line .. ":" .. start.character] = true
-                            found[
-                                #found + 1
-                            ] = {
-                                name = symbol.name,
-                                kind = symbol.kind,
-                                containerName = result.moduleName,
-                                location = {uri = uri, range = symbol.selectionRange},
-                                data = {root = rootFor(path).root},
-                            }
-                        end
+                    -- An outline needs no check.
+                    local result = doc and doc.result or s.inc.q:get("parse", path)
+                    if result and result.root then
+                        outlined(path, source, result)
                     end
                 end
             end
@@ -1820,6 +1898,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                     local location = definitionLocation(entry.definition)
                     local start = location ~= json.NULL and location.range.start or nil
                     if start and not seen[location.uri .. ":" .. start.line .. ":" .. start.character] then
+                        indexed[siteKey(location.uri, location.range)] = true
                         found[#found + 1] = {
                             name = name,
                             kind = SYMBOL_KINDS[entry.kind] or SYMBOL_KINDS.variable,
@@ -1832,6 +1911,11 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                         }
                     end
                 end
+            end
+        end
+        for _, symbol in ipairs(types) do
+            if not indexed[siteKey(symbol.location.uri, symbol.location.range)] then
+                found[#found + 1] = symbol
             end
         end
         table.sort(found, function(a, b)

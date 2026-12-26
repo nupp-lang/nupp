@@ -120,6 +120,84 @@ function M.inspectDefinitionReferencesAndSymbols(): nil
     loader("helpers.scratchdir").remove(dir)
 end
 
+function M.aNameFindsWhatNuppGrepFinds(): nil
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        [
+            "pool.nupp"
+        ] = table.concat(
+            {
+                "module pool",
+                "export interface Closeable",
+                "    close: function(self)",
+                "end",
+                "export record File is Closeable",
+                "    name: string",
+                "    function close(self)",
+                "        print(self.name)",
+                "    end",
+                "end",
+                "local record Hidden",
+                "    size: integer",
+                "end",
+                "export function drain(item: Closeable, file: File): nil",
+                "    item:close()",
+                "    file:close()",
+                "end",
+                "",
+            },
+            "\n"
+        ),
+    })
+    local searched = json.decode(captureJson(dir, "grep --json File.close"))
+    local referred = json.decode(captureJson(dir, "lsp references --json --symbol File.close"))
+    test.deepeq(referred, searched)
+    test.eq(searched.ok, true)
+    test.eq(searched.definitions[1].name, "pool.File.close")
+    test.eq(searched.definitions[1].uses[1].relation, "interface")
+    test.eq(searched.definitions[1].uses[2].relation, "call")
+    contains(capture(dir, "grep --callers pool.File.close"), "pool.nupp:14", "the caller is listed")
+    contains(capture(dir, "grep --outline File"), "function close(self)", "the outline lists its method")
+    local lines = 0
+    for line in captureJson(dir, "grep --json-lines File.close"):gmatch("[^\n]+") do
+        lines = lines + 1
+        assert(json.decode(line).type, "each line says what it is")
+    end
+    test.eq(lines, 4)
+
+    -- A position reaches the call through the interface too.
+    local positioned = json.decode(captureJson(dir, "lsp references --json pool.nupp 7 14"))
+    test.eq(#positioned.references, 2)
+    test.eq(positioned.references[1].range.start.line, 16)
+    test.isnil(positioned.references[1]["interface"])
+    test.eq(positioned.references[2].range.start.line, 15)
+    test.eq(positioned.references[2]["interface"], "pool.Closeable.close")
+
+    local function symbolNames(pattern: string): {[string]: string}
+        local found: {[string]: string} = {}
+        for _, symbol in ipairs(json.decode(captureJson(dir, "lsp symbols --json " .. pattern)).symbols) do
+            found[symbol.name] = symbol.kind
+        end
+
+        return found
+    end
+
+    test.eq(symbolNames("close")["File.close"], "method")
+    assert(symbolNames("Hidden").Hidden, "a local record is listed")
+
+    contains(capture(dir, "grep nothing; echo __exit__:$?"), "__exit__:1", "no match fails")
+    contains(capture(dir, "grep Fil.close; echo __exit__:$?"), "pool.File.close", "and suggests a name")
+    contains(capture(dir, "grep --show --outline File; echo __exit__:$?"), "__exit__:2", "two listings are refused")
+    contains(
+        capture(dir, "lsp references --symbol File.close pool.nupp 1 1; echo __exit__:$?"),
+        "__exit__:2",
+        "a name and a position are refused"
+    )
+    local schema = json.decode(captureJson(dir, "grep --schema"))
+    assert(schema.properties.definitions.items.properties.uses, "the schema describes the uses")
+    loader("helpers.scratchdir").remove(dir)
+end
+
 function M.inspectCarriesTheAutomaticCleanupBoundary(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return {include = {\".\"}}\n",

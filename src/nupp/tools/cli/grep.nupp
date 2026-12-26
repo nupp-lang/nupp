@@ -1,0 +1,143 @@
+--[[ Finds what a name declares and every use of it. ]]
+module nupp.tools.cli.grep
+
+local cliModule = require("io.cli")
+local cliReport = require("nupp.tools.cli.report")
+local usageError = require("nupp.tools.cli.error").forCommand("grep")
+
+local function run(values: any): integer
+    local asJson = values.format == "json" or values.jsonLines
+
+    local function fail(code: string, message: string, file: string?): integer
+        if asJson then
+            return cliReport.failure(
+                require("nupp.tools.search.report").SCHEMA,
+                {cliReport.runDiagnostic(code, message, nil, file)},
+                {query = values.name}
+            )
+        end
+        io.stderr:write(require("nupp.tools.cli.error").message(message) .. "\n")
+
+        return 1
+    end
+
+    local listing = 0
+    for _, chosen in ipairs({values.show, values.outline, values.callers}) do
+        listing = listing + (chosen and 1 or 0)
+    end
+    if listing > 1 then
+        return usageError("--show, --outline and --callers cannot be combined")
+    end
+    local directory, rootProblem = require("nupp.tools.cli.projectroot").choose(values.root, asJson)
+    if directory == nil then
+        return usageError(tostring(rootProblem))
+    end
+    local packagemanifest = require("nupp.compiler.packagemanifest")
+    local config: any = nil
+    if packagemanifest.located(directory) ~= nil then
+        local loaded, problem = require("nupp.tools.build.manifest").load(directory)
+        if not loaded then
+            return fail(cliReport.MANIFEST, tostring(problem), packagemanifest.named(directory))
+        end
+        config = loaded
+    end
+    local inc = require("nupp.tools.search.index").graph(directory, config)
+    local search = require("nupp.tools.search").new(inc)
+    local report = require("nupp.tools.search.report")
+
+    local function write(text: string): nil
+        io.stdout:write(text)
+    end
+
+    local options = {
+        show = values.show,
+        outline = values.outline,
+        callers = values.callers,
+        any = values.any,
+        dependencies = values.deps,
+    }
+    local text = report.textWriter(write, options)
+    local listener: any = nil
+    if values.jsonLines then
+        listener = report.lineListener(write)
+    elseif not asJson then
+        listener = text.listener
+    end
+    local result, problem = search.find(values.name, options, listener)
+    if result == nil then
+        return usageError(problem)
+    end
+    search.save()
+    inc.persist()
+    if values.jsonLines then
+        report.finishLines(result, write)
+    elseif asJson then
+        cliReport.write(report.document(result))
+    elseif #result.definitions == 0 then
+        io.stderr:write("nupp: " .. report.missing(result) .. "\n")
+    else
+        text.finish(result)
+    end
+
+    return #result.definitions > 0 and 0 or 1
+end
+
+--- Finds what a name declares and every use of it.
+---
+--- A name can be bare or qualified by its type, its module or both. Uses come from
+--- the types the compiler knows, so another type's method of the same name is
+--- never listed. A * matches any part of a name and lists the definitions alone.
+---
+--- Examples:
+---
+---     nupp grep File.close
+---     nupp grep --callers app.file.File.close
+---     nupp grep --show close
+---     nupp grep '*lower*'
+@cli("grep")
+@derive(cliModule.command)
+local record Grep
+    --- Prints each whole definition with its doc comment, and no uses.
+    show: boolean = false
+
+    --- Prints a type's members or a module's exports, and no uses.
+    outline: boolean = false
+
+    --- Lists each function that calls the name, with its number of calls.
+    callers: boolean = false
+
+    --- Lists the calls on values of unknown type instead of counting them.
+    any: boolean = false
+
+    --- Searches the standard library and the packages the project uses, too.
+    deps: boolean = false
+
+    --- Project root.
+    @cli(value = "DIR")
+    root: string?
+
+    --- Output format.
+    @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
+    format: "text" | "json" = "text"
+
+    --- Writes each result as a line of JSON as soon as it is found.
+    jsonLines: boolean = false
+
+    --- Prints the JSON schema of the output.
+    schema: boolean = false
+
+    --- The name to find.
+    @cli(positional = "NAME")
+    name: string
+
+    function run(self): integer
+        return run(self)
+    end
+end
+
+function Grep.reportSchema(): any
+    return require("nupp.tools.search.report").SCHEMA
+end
+
+@allow("private-export-type")
+export const commandType = Grep
