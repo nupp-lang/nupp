@@ -4,6 +4,7 @@
 -- families (src/nupp/runtime/typed/handlers), each a program the lowering
 -- writes that opcode for and the answer it gives. A pending one waits
 -- for the lowering to write its opcode (`interp-conformance-run`).
+local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
 local INTERPRETER = {pending = "core-interpreter"}
@@ -712,14 +713,17 @@ conformance.case("typed-bytecode#typed-opcodes", "SADD.I64 is declared beside th
 end)
 
 conformance.case("typed-bytecode#typed-opcodes", "POPCNT.I32 a 32-bit population count counts the bits set", function(): nil
-    conformance.lowersTo(
-        "POPCNT.I32",
-        [[
-local function bits(x: uint32): integer
-    return math.u32.popcount(x)
-end
-return bits(math.u32.wrap(0xF0F0))
-]],
+    -- Library code makes it for the call `math.u32.popcount` ends in, which no
+    -- program can name, so the case holds the instruction itself. The word's bits
+    -- above the low 32 are not counted.
+    test.eq(
+        conformance.runCode({
+            {"ENTER", 2, 0, 0, 0, 0},
+            {"KI64", 0, 0x70000F0F0},
+            {"POPCNT.I32", 1, 0},
+            {"BOX.I", 1, 1},
+            {"Ret", 1}
+        }),
         8
     )
 end)
