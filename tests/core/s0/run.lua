@@ -362,9 +362,9 @@ function inspect.isVectorAdd(word)
     return word & 0xffe0fc00 == 0x4ee08400
 end
 
--- ldr qt, [xn, #offset].
-function inspect.isVectorLoad(word)
-    return word & 0xffc00000 == 0x3dc00000
+-- ldp qt, qt2, [xn, #imm]: two neighboring vector loads as one.
+function inspect.isVectorLoadPair(word)
+    return word & 0xffc00000 == 0xad400000
 end
 
 -- ldr qt, [xn, xm].

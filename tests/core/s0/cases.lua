@@ -1141,7 +1141,7 @@ block3():
         {
             -- Two vectors a loop passes back crossed over move whole, all
             -- 128 bits of each, through the float scratch: a scalar move
-            -- would clear the upper lane. Loaded at immediate offsets.
+            -- would clear the upper lane. One paired load reads both.
             name = "vswap",
             text = [[
 function %vswap(i64) -> i64 tail {
@@ -1176,7 +1176,7 @@ block2(v13: v128):
             },
             spill = false,
             check = function(codes)
-                assert(inspect.count(codes, "vswap", inspect.isVectorLoad) == 2, "no ldr q at an immediate offset")
+                assert(inspect.count(codes, "vswap", inspect.isVectorLoadPair) == 1, "the loads are not paired")
                 assert(inspect.count(codes, "vswap", inspect.isVectorMove) >= 3, "the swap is not three whole moves")
             end
         }
