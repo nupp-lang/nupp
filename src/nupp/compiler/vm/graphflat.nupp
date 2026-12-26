@@ -494,6 +494,28 @@ export function moveTo(g: Graph, id: integer, at: integer): nil
     link(g, id, 0)
 end
 
+--- Moves instruction `id` to the start of block `at`.
+export function moveFirst(g: Graph, id: integer, at: integer): nil
+    moveTo(g, id, at)
+    if g.heads[at] ~= id then
+        unlink(g, id)
+        link(g, id, g.heads[at])
+    end
+end
+
+--- Empties block `at`, which nothing reaches: it keeps no parameter,
+--- instruction or edge, and fails.
+export function empty(g: Graph, at: integer): nil
+    while g.heads[at] ~= 0 do
+        remove(g, g.heads[at])
+    end
+    for index = 1, g.parameterCounts[at] do
+        g.homes[parameterOf(g, at, index)] = -1
+    end
+    g.parameterCounts[at], g.terminatorCounts[at], g.edgeCounts[at] = 0, 0, 0
+    g.terminators[at] = "fail"
+end
+
 --- Ends block `at` with terminator `name`: its operands, and an edge to each
 --- of `reached`, carrying nothing yet.
 --- @raises string when the block is terminated or the terminator is unknown

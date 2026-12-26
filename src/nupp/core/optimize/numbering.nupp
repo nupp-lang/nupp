@@ -1,0 +1,303 @@
+module nupp.core.optimize.numbering
+
+--[[
+Global value numbering and code motion (Click, "Global Code Motion, Global
+Value Numbering", 1995).
+
+Two values are equal when one operation gives both from equal operands, and for
+a read when nothing between them may write memory. Numbers are found over the
+whole graph at once, from the guess that nothing is known (Simpson's reverse
+postorder iteration), so what a loop carries around unchanged is seen through.
+Then each value reads as the first equal one that dominates it, and a pure
+operation moves down to where all its readers are dominated, out of the loops
+it does not need to be in, so a path that never reads it does not run it.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const scope = require("nupp.core.optimize.scope")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+-- The integer operations whose operands may change places. A float's may not:
+-- which operand's NaN is given depends on the place.
+const COMMUTATIVE: {[string]: boolean} = {IAdd = true, NativeIMul = true, IAnd = true, IOr = true, IXor = true}
+
+--- What instruction `id` does to memory and its operands: `pure`, `trap`,
+--- `read`, `write` or `call`, as nupp.compiler.vm.graphflat says. A runtime
+--- call has the effect its declaration gives it, and is a `call` when that is
+--- to collect or anything more.
+export function effectOf(g: Graph, id: integer): string
+    local effect = flat.operationNamed(g.operations[id]).effect
+    if g.operations[id] == "RuntimeCall" then
+        effect = flat.argument(g, id, 1).effect as string
+        if effect ~= "pure" and effect ~= "read" then
+            return "call"
+        end
+    end
+
+    return effect
+end
+
+-- The number of each value: the first value found equal to it. Memory has
+-- numbers of its own, one for each block it may be entered different at and
+-- each instruction that may change it.
+local type Numbers = {
+    values: {[integer]: integer},
+    memory: {[integer]: integer},
+
+    --- The first value of each key: an operation and its operands' numbers.
+    first: {[string]: integer}
+}
+
+-- An operand of any type as text no other operand shares.
+local function textOf(operand: any): string
+    if type(operand) == "table" then
+        -- A runtime call's declaration.
+        return tostring(operand.module) .. "." .. tostring(operand.name)
+    elseif type(operand) == "number" and math.type(operand) == "float" then
+        return ("%a"):format(operand)
+    end
+
+    return type(operand):sub(1, 1) .. tostring(operand)
+end
+
+local function keyOf(g: Graph, numbers: Numbers, id: integer, memory: integer): string
+    local name = g.operations[id]
+    local operation = flat.operationNamed(name)
+    local parts: {string} = {name, g.kinds[g.results[id]]}
+    local commutes = COMMUTATIVE[name] and g.argumentCounts[id] == 2
+    for index = 1, g.argumentCounts[id] do
+        local operand = flat.argument(g, id, index)
+        if flat.isValueClass(flat.operandClass(operation, index)) then
+            parts[#parts + 1] = "%" .. tostring(numbers.values[operand as integer])
+        else
+            parts[#parts + 1] = textOf(operand)
+        end
+    end
+    if commutes and parts[4] < parts[3] then
+        parts[3], parts[4] = parts[4], parts[3]
+    end
+    if effectOf(g, id) == "read" then
+        parts[#parts + 1] = "@" .. tostring(memory)
+    end
+
+    return table.concat(parts, " ")
+end
+
+-- The number parameter `index` of block `at` takes from what its edges carry,
+-- nil while none of them has one.
+local function carriedNumber(g: Graph, flow: Flow, numbers: Numbers, at: integer, index: integer): integer?
+    local id = flat.parameterOf(g, at, index)
+    if flow.resumed[at] then
+        return id
+    end
+    local same: integer? = nil
+    local differs = false
+    local parts: {string} = {"parameter", tostring(at)}
+    for _, edge in ipairs(flow.edges[at]) do
+        local number = numbers.values[flat.carriedOf(g, edge, index)]
+        parts[#parts + 1] = tostring(number)
+        if number ~= nil and same == nil then
+            same = number
+        elseif number ~= nil and number ~= same then
+            differs = true
+        end
+    end
+    if not differs then
+        return same
+    end
+    -- Two parameters that carry the same on every edge are one.
+    local key = table.concat(parts, " ")
+    if numbers.first[key] == nil then
+        numbers.first[key] = id
+    end
+
+    return numbers.first[key]
+end
+
+-- The number of memory as block `at` is entered.
+local function memoryOnEntry(flow: Flow, numbers: Numbers, at: integer): integer
+    local own = -at
+    if flow.resumed[at] or flow.places[at] == 1 then
+        return own
+    end
+    local same: integer? = nil
+    for _, from in ipairs(flow.sources[at]) do
+        local number = numbers.memory[from]
+        if number ~= nil and same == nil then
+            same = number
+        elseif number ~= nil and number ~= same then
+            return own
+        end
+    end
+
+    return same or own
+end
+
+local function numbered(g: Graph, flow: Flow): Numbers
+    local numbers: Numbers = {values = {}, memory = {}, first = {}}
+    for id = 1, g.parameterCount do
+        numbers.values[id] = id
+    end
+    local settled = false
+    while not settled do
+        settled = true
+        numbers.first = {}
+        for _, at in ipairs(flow.order) do
+            for index = 1, g.parameterCounts[at] do
+                local id = flat.parameterOf(g, at, index)
+                local number = carriedNumber(g, flow, numbers, at, index)
+                if numbers.values[id] ~= number then
+                    numbers.values[id], settled = number as integer, false
+                end
+            end
+            local memory = memoryOnEntry(flow, numbers, at)
+            local id = g.heads[at]
+            while id ~= 0 do
+                local effect = effectOf(g, id)
+                local result = g.results[id]
+                local number = result
+                if effect == "write" or effect == "call" then
+                    memory = id
+                elseif result ~= 0 then
+                    local key = keyOf(g, numbers, id, memory)
+                    if numbers.first[key] == nil then
+                        numbers.first[key] = result
+                    end
+                    number = numbers.first[key]
+                end
+                if result ~= 0 and numbers.values[result] ~= number then
+                    numbers.values[result], settled = number, false
+                end
+                id = g.nexts[id]
+            end
+            if numbers.memory[at] ~= memory then
+                numbers.memory[at], settled = memory, false
+            end
+        end
+    end
+
+    return numbers
+end
+
+-- The blocks each block dominates and no other does closer, 0's being those
+-- nothing dominates.
+local function dominated(flow: Flow): {[integer]: {integer}}
+    local under: {[integer]: {integer}} = {[0] = {}}
+    for _, at in ipairs(flow.order) do
+        under[at] = {}
+        local above = under[flow.dominators[at]] as {integer}
+        above[#above + 1] = at
+    end
+
+    return under
+end
+
+-- By value, the equal one that dominates it, where there is one.
+local function leaders(g: Graph, flow: Flow, numbers: Numbers): {[integer]: integer}
+    local replaced: {[integer]: integer} = {}
+    -- The last value kept of each number. The walk leaves a block's dominated
+    -- blocks before it comes to the next, so one that does not dominate the
+    -- block being walked is of no more use.
+    local kept: {[integer]: integer} = {}
+    for id = 1, g.parameterCount do
+        kept[id] = id
+    end
+
+    local function keep(at: integer, id: integer): nil
+        local number = numbers.values[id] as integer
+        local held = kept[number]
+        if held ~= nil and (g.homes[held] == 0 or flows.dominates(flow, g.homes[held], at)) then
+            replaced[id] = held
+        else
+            kept[number] = id
+        end
+    end
+
+    local under = dominated(flow)
+    local work: {integer} = {0}
+    while #work > 0 do
+        local at = table.remove(work) as integer
+        if at ~= 0 then
+            for index = 1, g.parameterCounts[at] do
+                keep(at, flat.parameterOf(g, at, index))
+            end
+            local id = g.heads[at]
+            while id ~= 0 do
+                if g.results[id] ~= 0 then
+                    keep(at, g.results[id])
+                end
+                id = g.nexts[id]
+            end
+        end
+        for _, below in ipairs(under[at] as {integer}) do
+            work[#work + 1] = below
+        end
+    end
+
+    return replaced
+end
+
+-- Moves each pure operation down to the closest block that dominates all its
+-- readers, or a block on the way there in fewer loops. Blocks are walked from
+-- the last and each from its end, so what reads a value is in place before the
+-- value moves.
+local function sink(g: Graph, flow: Flow): nil
+    -- By value, the closest block that dominates what reads it.
+    local readers: {[integer]: integer} = {}
+    local reading: integer = 0
+
+    local function read(id: integer): integer
+        readers[id] = readers[id] == nil and reading or flows.common(flow, readers[id] as integer, reading)
+
+        return id
+    end
+
+    for place = #flow.order, 1, -1 do
+        local at = flow.order[place]
+        reading = at
+        scope.rewriteEnd(g, at, read)
+        local id = g.tails[at]
+        while id ~= 0 do
+            local before = g.previous[id]
+            local result = g.results[id]
+            local effect = effectOf(g, id)
+            local movable = (effect == "pure" or effect == "trap") and not scope.isConstant(g, result)
+            local lowest = movable and readers[result] or at
+            local best = at
+            while lowest ~= at do
+                if flows.noDeeper(flow, lowest, at)
+                    and (best == at or flows.depthOf(flow, lowest) < flows.depthOf(flow, best))
+                then
+                    best = lowest
+                end
+                lowest = flow.dominators[lowest]
+            end
+            if best ~= at then
+                flat.moveFirst(g, id, best)
+            end
+            reading = best
+            scope.rewriteOperands(g, id, read)
+            id = before
+        end
+    end
+end
+
+--- Merges equal values and moves pure operations to where they are read.
+--- Answers whether anything was merged.
+export function run(g: Graph): boolean
+    local flow = flows.of(g)
+    scope.dropUnreached(g, flow)
+    local replaced = leaders(g, flow, numbered(g, flow))
+    scope.replace(g, flow, replaced)
+    for id in pairs(replaced) do
+        if g.definitions[id] ~= 0 then
+            flat.remove(g, g.definitions[id])
+        end
+    end
+    sink(g, flow)
+    scope.close(g, flow)
+
+    return next(replaced) ~= nil
+end

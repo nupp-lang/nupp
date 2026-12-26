@@ -1,0 +1,225 @@
+-- Tier 2's scalar passes on graphs small enough to read: value numbering and
+-- code motion (nupp.core.optimize.numbering) and loop-invariant hoisting
+-- (nupp.core.optimize.hoisting). That a graph means the same after them is the
+-- random check's to say (tests/compiler/checks/passes.nupp).
+local test = require("assert")
+
+-- The compiler's own modules are internal to the `nupp` namespace, so the
+-- suite reaches them by name when it runs.
+local loader: any = require
+local flat: any = loader("nupp.compiler.vm.graphflat")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local hoisting: any = loader("nupp.core.optimize.hoisting")
+local numbering: any = loader("nupp.core.optimize.numbering")
+
+local M = {}
+
+-- Every graph here takes the memory it reads and two words.
+const MEMORY = 1
+const FIRST = 2
+const SECOND = 3
+
+local function new(): any
+    return flat.new({"voidptr", "int64", "int64"}, "int64")
+end
+
+-- The value operation `name` of block `at` gives.
+local function emit(g: any, at: integer, name: string, kind: string, first: any?, second: any?, third: any?): integer
+    return g.results[flat.append(g, at, name, kind, 0, first, second, third)]
+end
+
+local function constant(g: any, at: integer, value: integer): integer
+    return emit(g, at, "NativeConstant", "int64", value)
+end
+
+local function load(g: any, at: integer, offset: integer): integer
+    return emit(g, at, "NativeLoad", "int64", MEMORY, constant(g, at, offset), 8)
+end
+
+local function store(g: any, at: integer, offset: integer, value: integer): nil
+    flat.append(g, at, "NativeStore", nil, 0, MEMORY, constant(g, at, offset), value, 8)
+end
+
+local function answer(g: any, at: integer, value: integer): nil
+    flat.terminate(g, at, "return", {value}, {}, 0)
+end
+
+local function jump(g: any, from: integer, to: integer, carried: {integer}): nil
+    flat.terminate(g, from, "jump", {}, {to}, 0)
+    for _, value in ipairs(carried) do
+        flat.carry(g, flat.edgeOf(g, from, 1), value)
+    end
+end
+
+-- How many of operation `name` block `at` holds, or the graph with no `at`.
+local function count(g: any, name: string, at: integer?): integer
+    local found: integer = 0
+    for block = 1, #g.heads do
+        local id = (at == nil or at == block) and g.heads[block] or 0
+        while id ~= 0 do
+            if g.operations[id] == name then
+                found += 1
+            end
+            id = g.nexts[id]
+        end
+    end
+
+    return found
+end
+
+local function run(pass: any, g: any): boolean
+    flatverify.verify(g)
+    local changed = pass.run(g)
+    flatverify.verify(g)
+
+    return changed
+end
+
+function M.twoEqualLoadsAndSumsAreOneEach(): nil
+    local g = new()
+    local at = flat.block(g)
+    local first = emit(g, at, "IAdd", "int64", load(g, at, 8), FIRST)
+    local second = emit(g, at, "IAdd", "int64", FIRST, load(g, at, 8))
+    answer(g, at, emit(g, at, "ISub", "int64", first, second))
+    test(run(numbering, g), "something is merged")
+    test.eq(count(g, "NativeLoad"), 1)
+    test.eq(count(g, "IAdd"), 1)
+end
+
+function M.aDifferenceIsNotMergedWithItsReverse(): nil
+    local g = new()
+    local at = flat.block(g)
+    local first = emit(g, at, "ISub", "int64", FIRST, SECOND)
+    local second = emit(g, at, "ISub", "int64", SECOND, FIRST)
+    answer(g, at, emit(g, at, "IXor", "int64", first, second))
+    test(not run(numbering, g), "nothing is merged")
+    test.eq(count(g, "ISub"), 2)
+end
+
+function M.aStoreBetweenKeepsBothLoads(): nil
+    local g = new()
+    local at = flat.block(g)
+    local first = load(g, at, 8)
+    store(g, at, 16, FIRST)
+    local second = load(g, at, 8)
+    answer(g, at, emit(g, at, "ISub", "int64", first, second))
+    run(numbering, g)
+    test.eq(count(g, "NativeLoad"), 2)
+end
+
+-- A test of the first word, whose sides join in a block that loads what the
+-- first block did. `stores` is whether one side stores.
+local function joined(stores: boolean): any
+    local g = new()
+    local top, one, other, join = flat.block(g), flat.block(g), flat.block(g), flat.block(g)
+    local before = load(g, top, 8)
+    local parameter = flat.parameter(g, join, "int64")
+    local passed: {integer} = {flat.parameter(g, one, "int64"), flat.parameter(g, other, "int64")}
+    local positive = emit(g, top, "NativeICmp", "boolean", FIRST, constant(g, top, 0), ">")
+    flat.terminate(g, top, "branch", {positive}, {one, other}, 0)
+    flat.carry(g, flat.edgeOf(g, top, 1), before)
+    flat.carry(g, flat.edgeOf(g, top, 2), before)
+    if stores then
+        store(g, one, 8, SECOND)
+    end
+    jump(g, one, join, {passed[1]})
+    jump(g, other, join, {passed[2]})
+    answer(g, join, emit(g, join, "ISub", "int64", parameter, load(g, join, 8)))
+
+    return g
+end
+
+function M.aLoadIsMergedAcrossBlocksNothingStoresIn(): nil
+    local quiet = joined(false)
+    run(numbering, quiet)
+    test.eq(count(quiet, "NativeLoad"), 1)
+    local stored = joined(true)
+    run(numbering, stored)
+    test.eq(count(stored, "NativeLoad"), 2)
+end
+
+function M.aValueOneSideReadsMovesToIt(): nil
+    local g = new()
+    local top, one, other = flat.block(g), flat.block(g), flat.block(g)
+    local product = emit(g, top, "NativeIMul", "int64", FIRST, SECOND)
+    local positive = emit(g, top, "NativeICmp", "boolean", FIRST, constant(g, top, 0), ">")
+    local passed = flat.parameter(g, one, "int64")
+    flat.terminate(g, top, "branch", {positive}, {one, other}, 0)
+    flat.carry(g, flat.edgeOf(g, top, 1), product)
+    answer(g, one, passed)
+    answer(g, other, SECOND)
+    run(numbering, g)
+    test.eq(count(g, "NativeIMul", top), 0)
+    test.eq(count(g, "NativeIMul", one), 1)
+end
+
+-- Counts the first word down, adding a product and a loaded word each turn.
+-- `stores` is whether a turn also stores. Answers the graph and the loop's
+-- block.
+local function counting(stores: boolean): (any, integer)
+    local g = new()
+    local top, turn, done = flat.block(g), flat.block(g), flat.block(g)
+    local left, sum = flat.parameter(g, turn, "int64"), flat.parameter(g, turn, "int64")
+    jump(g, top, turn, {FIRST, constant(g, top, 0)})
+    local product = emit(g, turn, "NativeIMul", "int64", SECOND, SECOND)
+    local more = emit(g, turn, "IAdd", "int64", sum, product)
+    local total = emit(g, turn, "IAdd", "int64", more, load(g, turn, 8))
+    if stores then
+        store(g, turn, 8, total)
+    end
+    local less = emit(g, turn, "ISub", "int64", left, constant(g, turn, 1))
+    local again = emit(g, turn, "NativeICmp", "boolean", less, constant(g, turn, 0), ">")
+    local result = flat.parameter(g, done, "int64")
+    flat.terminate(g, turn, "branch", {again}, {turn, done}, 0)
+    flat.carry(g, flat.edgeOf(g, turn, 1), less)
+    flat.carry(g, flat.edgeOf(g, turn, 1), total)
+    flat.carry(g, flat.edgeOf(g, turn, 2), total)
+    answer(g, done, result)
+
+    return g, turn
+end
+
+function M.whatALoopDoesNotChangeIsComputedAheadOfIt(): nil
+    local g, turn = counting(false)
+    test(run(hoisting, g), "something moves")
+    test.eq(count(g, "NativeIMul", turn), 0)
+    test.eq(count(g, "NativeLoad", turn), 0)
+    test.eq(count(g, "NativeIMul"), 1)
+    test.eq(count(g, "NativeLoad"), 1)
+    -- What a turn changes stays.
+    test.eq(count(g, "IAdd", turn), 2)
+    test.eq(count(g, "ISub", turn), 1)
+end
+
+function M.aLoopThatStoresKeepsItsLoads(): nil
+    local g, turn = counting(true)
+    run(hoisting, g)
+    test.eq(count(g, "NativeIMul", turn), 0)
+    test.eq(count(g, "NativeLoad", turn), 1)
+end
+
+function M.aTrapOnlySomeTurnsReachStaysInTheLoop(): nil
+    local g = new()
+    local top, turn, divides, next_, done = flat.block(g), flat.block(g), flat.block(g), flat.block(g), flat.block(g)
+    local left = flat.parameter(g, turn, "int64")
+    jump(g, top, turn, {FIRST})
+    local nonzero = emit(g, turn, "NativeICmp", "boolean", SECOND, constant(g, turn, 0), "~=")
+    local held, skipped = flat.parameter(g, divides, "int64"), flat.parameter(g, next_, "int64")
+    local quotient = flat.parameter(g, next_, "int64")
+    flat.terminate(g, turn, "branch", {nonzero}, {divides, next_}, 0)
+    flat.carry(g, flat.edgeOf(g, turn, 1), left)
+    flat.carry(g, flat.edgeOf(g, turn, 2), left)
+    flat.carry(g, flat.edgeOf(g, turn, 2), SECOND)
+    jump(g, divides, next_, {held, emit(g, divides, "NativeSDiv", "int64", FIRST, SECOND)})
+    local less = emit(g, next_, "ISub", "int64", skipped, constant(g, next_, 1))
+    local again = emit(g, next_, "NativeICmp", "boolean", less, constant(g, next_, 0), ">")
+    local result = flat.parameter(g, done, "int64")
+    flat.terminate(g, next_, "branch", {again}, {turn, done}, 0)
+    flat.carry(g, flat.edgeOf(g, next_, 1), less)
+    flat.carry(g, flat.edgeOf(g, next_, 2), quotient)
+    answer(g, done, result)
+    run(hoisting, g)
+    test.eq(count(g, "NativeSDiv", divides), 1)
+end
+
+return M
