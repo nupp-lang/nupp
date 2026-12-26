@@ -40,8 +40,8 @@ checked module
 - R7. Comptime runs on the new interpreter in-process, and its results enter
   the program as frozen heap data in the image, with sharing, cycles and
   non-finite floats kept.
-- R8. The new interpreter runs Are We Fast Yet at or below today's guest
-  interpreter's time by geometric mean.
+- R8. The Are We Fast Yet fixture runs on the new interpreter, so its speed can
+  be measured against today's guest interpreter's.
 - R9. `src/nupp/compiler/pe/interpret.nupp`, the comptime evaluator built on
   it and the quoting of comptime results through source literals are deleted.
 - R10. The handlers and everything this spec adds to `src/` use only what the
@@ -544,10 +544,10 @@ says.
 ### Measurement
 
 `bench/gates/fixtures/awfy/run` takes `AWFY_NUPP_CORE=typed`, which builds the
-Nupp side with `--core typed`. The phase PR that lands the interpreter
-reports the ratio of the new interpreter to today's guest interpreter, with
-`NUPP_CORE_JIT` unset on both, from `bench/gates/run --report` on both
-machines.
+Nupp side with `--core typed`. The ratio of the new interpreter to today's guest
+interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
+[performance tuning](../performance/performance-tuning.md#tasks)'s
+`interp-measured`. No task here waits on it.
 
 ### Deleted
 
@@ -611,7 +611,6 @@ graph TD
     interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
     interp_random_programs["interp-random-programs Check the interpreter on generated programs (R6)"]
     interp_hostile_images["interp-hostile-images Check the verifier on altered images (R5)"]
-    interp_measured["interp-measured Measure the interpreter against today's (R8)"]
   end
   subgraph phase_interp_comptime["interp-comptime Run comptime on the new interpreter"]
     interp_frozen_encoding["interp-frozen-encoding Write comptime results into the frozen region (R7)"]
@@ -647,8 +646,7 @@ graph TD
   interp_conformance_run --> interp_specialized
   interp_specialized --> interp_random_programs
   interp_random_programs --> interp_hostile_images
-  interp_hostile_images --> interp_measured
-  interp_measured --> interp_frozen_encoding
+  interp_hostile_images --> interp_frozen_encoding
   interp_frozen_encoding --> interp_comptime_entry
   interp_comptime_entry --> interp_queries
   interp_queries --> interp_delete_interpret
@@ -707,8 +705,6 @@ graph TD
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
-  - [ ] `interp-measured` Measure the interpreter against today's (R8)
-    - `bench/gates/run --report throughput-checkpoint` with `AWFY_NUPP_CORE=typed` on both machines shows the new interpreter at or below today's guest interpreter by geometric mean, and the phase PR records both reports.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
   - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.

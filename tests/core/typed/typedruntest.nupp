@@ -224,8 +224,8 @@ end
 -- reads it: the partial evaluator takes any other apart.
 const PASSES = "3000000"
 
--- The record and the function `body` completes, called with PASSES.
-local function passes(body: any): any
+-- The record and the function `body` completes, called with `count` or PASSES.
+local function passes(body: any, count: any): any
     return [[
 local record Pair
     left: integer
@@ -242,8 +242,9 @@ local function run(count: integer): integer
 end
 
 return run(]]
-        .. PASSES
-        .. ")\n"
+        .. (
+            count or PASSES
+        ) .. ")\n"
 end
 
 function M.aRecordBuiltInALoopNeedsOnePassOfStorage(): nil
@@ -255,9 +256,10 @@ function M.aRecordBuiltInALoopNeedsOnePassOfStorage(): nil
         for _ = 1, 2 do
             total = total + pair.left - pair.right
         end
-    end]]
+    end]],
+            "10000000"
         ),
-        8999997000000
+        99999990000000
     )
 end
 
