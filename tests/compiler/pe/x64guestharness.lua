@@ -8,9 +8,9 @@ local context = require("nupp.runtime.core.context")
 local handlers = require("nupp.compiler.pe.handlers")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local transport = require("nupp.core.transportbundle")
-local x64 = require("nupp.compiler.s0.x64")
-local code = require("nupp.compiler.s0.x64code")
-local entry = require("nupp.compiler.s0.x64entry")
+local x64 = require("nupp.compiler.backend.x64.encode")
+local code = require("nupp.compiler.backend.x64.code")
+local entry = require("nupp.compiler.backend.x64.entry")
 
 local RAX, RCX, RDX, RSP, RSI, RDI, R8, R9 = 0, 1, 2, 4, 6, 7, 8, 9
 local R10, R11, R12, R13, R14, R15 = 10, 11, 12, 13, 14, 15

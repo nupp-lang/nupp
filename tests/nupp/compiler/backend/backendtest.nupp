@@ -1,0 +1,90 @@
+-- The backend records (nupp.compiler.backend.backend): each listed one lowers a
+-- graph through its fields alone, and selects every operation family.
+module nupp.compiler.backend.backendtest
+
+const {type Backend} = require("nupp.compiler.backend.backend")
+const backends = require("nupp.compiler.backend.list")
+const family = require("nupp.compiler.backend.family")
+const graph = require("nupp.compiler.vm.graph")
+const ir = require("nupp.compiler.backend.ir")
+const sink = require("nupp.compiler.backend.nativegraph")
+
+const CALLEE = "nupp.runtime.core.guestops.charge"
+const DISPATCH_OFFSET = 64
+-- Where the code is placed, a callee a call reaches, and one it does not.
+const CODE_AT = 0x10000
+const NEAR = 0x24000
+const FAR = 0x7ffe12345678
+
+-- A handler that calls the runtime twice and dispatches to the next
+-- instruction.
+local function handler(): any
+    local pointer = "voidptr"
+    local g = graph.newNative({pointer, pointer, pointer, pointer, pointer, pointer}, "uint64", "handler")
+    local declaration = {
+        moduleName = "nupp.runtime.core.guestops",
+        name = "charge",
+        params = {pointer, pointer},
+        result = "uint64",
+        abi = "leaf",
+        source = {path = "src/nupp/runtime/core/guestops.nupp", module = "nupp.runtime.core.guestops", name = "charge"}
+    }
+    local b = graph.block(g)
+    graph.emitNative(g, b, "NativeLeafCall", {declaration, 5, 6}, "uint64")
+    graph.emitNative(g, b, "NativeLeafCall", {declaration, 5, 6}, "uint64")
+    local address = graph.emitNative(g, b, "NativeAddress", {1}, "uint64")
+    local step = graph.emitNative(g, b, "NativeConstant", {"16"}, "uint64")
+    local sum = graph.emitNative(g, b, "IAdd", {address, step}, "uint64")
+    local following = graph.emitNative(g, b, "NativePointer", {sum}, pointer)
+    b.term = {kind = "dispatch", args = {following, 2, 3, 4, 5, 6}, edges = {}, pos = 0}
+    graph.verify(g)
+
+    return g
+end
+
+local function lowers(backend: Backend, triple: string): nil
+    local name = backend.target.name
+    local options = {windows = triple:find("windows", 1, true) ~= nil}
+    local f = sink.derivedHandler(handler(), "probe", DISPATCH_OFFSET, triple).machine
+    local code = backend.encode.run(f, backend.allocate.run(f, options), options)
+    assert(code.machine == name, "the code names its machine")
+    assert(code.frameBytes >= 0 and code.frameBytes % 16 == 0, name .. ": an aligned arena frame")
+    assert(#code.calls == 2, name .. ": one relocation for each call")
+    for _, call in ipairs(code.calls) do
+        assert(call.name == CALLEE)
+    end
+    local near = backend.write.place(code, CODE_AT, {[CALLEE] = NEAR})
+    local far = backend.write.place(code, CODE_AT, {[CALLEE] = FAR})
+    assert(#near < #far, name .. ": a far callee takes a veneer")
+    assert(#far * 4 <= backend.write.extent(code, 1), name .. ": the code fits its extent")
+    for _, word in ipairs(far) do
+        assert(word >= 0 and word <= 0xffffffff, name .. ": placed code is words")
+    end
+    assert(not pcall(backend.write.place, code, CODE_AT, {}), name .. ": an unbound callee is refused")
+end
+
+export function eachBackendLowersAGraph(): string
+    for _, backend in ipairs(backends.backends) do
+        assert(backends.find(backend.target.name) == backend)
+        for _, triple in ipairs(backend.target.triples) do
+            assert(backend.registers.conventions[triple] ~= nil, triple .. " has no C convention")
+            lowers(backend, triple)
+        end
+    end
+    assert(backends.find("riscv64") == nil)
+
+    return "one graph lowered through every listed backend"
+end
+
+export function eachBackendSelectsEveryFamily(): string
+    for op, name in ipairs(ir.opNames) do
+        assert(family.names[family.of[op]] ~= nil, name .. " is in no family")
+    end
+    for _, backend in ipairs(backends.backends) do
+        for id, name in ipairs(family.names) do
+            assert(backend.select[id] ~= nil, backend.target.name .. " does not select " .. name)
+        end
+    end
+
+    return "every family has a selection function in every backend"
+end

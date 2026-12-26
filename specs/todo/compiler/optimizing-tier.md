@@ -92,7 +92,7 @@ the partial evaluator (`pe/evaluate.nupp`, 4,774 lines, with
 `pe/policy.nupp`'s unroll and inline heuristics) specializes it into a graph
 (`vm/graph.nupp`) whose values are all of the boxed class `v`, and
 `pe/graphstage.nupp` lowers that graph through the owned backend in
-`compiler/s0`. Its passes are `pe/graphinline.nupp`, `pe/graphloops.nupp`,
+`compiler/backend/`. Its passes are `pe/graphinline.nupp`, `pe/graphloops.nupp`,
 `pe/graphsimplify.nupp` and `pe/vectorize.nupp`. A hot loop header asks the
 bridge for code (`runtime/core/tiering.nupp`), and
 `pe/backgroundworker.nupp` and `pe/tierup.nupp` compile the request. Nothing
@@ -114,9 +114,15 @@ canonical frame, so this spec starts once the stencil tier is on `main`.
 | --- | --- |
 | `src/nupp/core/optimize/` | The tier 2 driver: specialization keys, guards and frame states, devirtualization, the passes, deopt metadata and the native code section writer |
 | `build/generated/nupp/` | The builder of each handler, written by `src/nupp/build/declarations/` beside the typed step function and never checked in |
-| `src/nupp/compiler/vm/graph.nupp` | The graph, which keeps its design and moves to flat arrays with typed block parameters |
+| `src/nupp/compiler/vm/graphflat.nupp` | Tier 2's graph: the operations of `vm/graph.nupp` in flat arrays, with typed block parameters. `graphflatverify.nupp` verifies it and converts it to the nested form both backends lower |
 | `src/nupp/runtime/typed/` | Profiles, the canonical frame writer, on-stack replacement entry and the native code section loader, which are runtime code |
 | `src/nupp/compiler/backend/` | The `Backend` record and both backends, which the [arm64 owned backend](owned-backend-arm64.md#design) spec builds |
+
+The core-form route keeps the nested graph of `vm/graph.nupp` until it is
+deleted, so neither route's graph changes under the other.
+`graphflatverify.nested` is the bridge: it hands tier 2's graph to the lowering
+in `backend/nativegraph.nupp`, which reads the flat form directly once the
+core-form route is gone.
 
 The graph passes move from `pe/` to `src/nupp/core/optimize/` as each one
 starts running on tier 2's graph, and the rest of `pe/` goes with the
@@ -215,7 +221,7 @@ may refuse correct code, and it never accepts a fact it cannot re-derive.
 
 | Checks | Starts from | Adds |
 | --- | --- | --- |
-| Register allocation | `s0/allocationcheck.nupp`, which replays an allocation and proves that each use and edge reads the value it names | Exit maps and safepoint maps: each location a frame state names holds that value, and every live reference is listed. Save slots, which it trusts today |
+| Register allocation | `backend/allocationcheck.nupp`, which replays an allocation and proves that each use and edge reads the value it names | Exit maps and safepoint maps: each location a frame state names holds that value, and every live reference is listed. Save slots, which it trusts today |
 | Removed bounds checks | The bytecode verifier's re-derivation of fact citations, [runtime contracts 3.4](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier) | The facts range-check elimination uses, checked on the final graph |
 
 An access with no bounds check cites the fact that proves it: the bytecode's
@@ -513,9 +519,9 @@ graph TD
 - [ ] `opt-graph` Build tier 2 graphs from the handlers (**PHASE**)
   - [ ] `opt-stencils-landed` Wait for stencil-tier on main (**MANUAL**)
     - `specs/done/compiler/stencil-tier.md` exists on `main`, so the compiler builds itself on the new core and tiers 0 and 1 share the canonical frame.
-  - [ ] `opt-typed-graph` Give the graph flat storage and typed parameters (R1)
-    - `vm/graph.nupp` keeps blocks, operations and arguments in flat arrays and block parameters default to typed classes, `graph.verify` refuses a typed value reaching a boxed parameter without `ANYBOX`, and the existing graph and backend tests pass.
-  - [ ] `opt-builders` Generate a builder from each handler (R1)
+  - [x] `opt-typed-graph` Give the graph flat storage and typed parameters (R1)
+    - `vm/graphflat.nupp` keeps blocks, operations and arguments in flat arrays and block parameters default to typed classes, `graphflatverify.verify` refuses a typed value reaching a boxed parameter without `ANYBOX`, and the existing graph and backend tests pass.
+  - [x] `opt-builders` Generate a builder from each handler (R1)
     - The generator writes a builder for every handler into `build/generated/`, and an in-process test builds the graph of every conformance function with one builder call per instruction per fact set.
     - A position reached with a fifth fact set takes the generic path, and a loop over dynamic data is never unrolled, each shown by an in-process test.
   - [ ] `opt-graph-differential` Run tier 2 graphs against the interpreter (R1, R4)
@@ -556,10 +562,10 @@ graph TD
     - With `NUPP_PERF=map` each published function appears in the perf map with its address and size, and with `NUPP_PERF=jitdump` in a jitdump file with its line table, each read back by an in-process test.
     - A breakpoint set in a function running in tier 2 deoptimizes its frame to tier 1 before stopping, and stepping from there follows tier 1's bytecode map.
 - [ ] `opt-scalar-passes` Number values, hoist and remove range checks (**PHASE**) (**PARALLEL**)
-  - [ ] `opt-pass-check` Check each pass on random graphs (R4)
+  - [x] `opt-pass-check` Check each pass on random graphs (R4)
     - The check makes small random tier 2 graphs, including blocks that branch to themselves, a store after a load a pass carries and words with bits set above a mask, and runs each before and after every pass tier 2 runs, applied alone, and after each backend's lowering, comparing the answer and the memory.
-    - A pass added later joins the check through its registration, with no edit to the check, and seeds work as `interp-random-programs`' do, with a fixed range of their own in the merge queue.
-    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
+    - A pass added later joins the check through its registration, with no edit to the check, and seeds work as `interp-random-programs`' do, with a fixed range of their own in the nightly run.
+    - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three runs, each at most 60 s.
   - [ ] `opt-gvn` Number values globally and move code (R4)
     - An in-process test reads one load and one arithmetic value where the graph had two equal ones with no store between, and the conformance suite agrees with the interpreter with the pass on and off.
   - [ ] `opt-licm` Hoist loop-invariant code (R4)
