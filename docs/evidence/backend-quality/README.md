@@ -23,7 +23,8 @@ with a different Clang version fails before writing timing results.
 
 See the [x86-64 results](x86-64-graph-comparison.md) for the scalar comparison.
 
-The [linked ARM64 runtime measurements](arm64-runtime.md) cover the VM
+The linked runtime measurements for [ARM64](arm64-runtime.md) and
+[x86-64](x86-64-runtime.md) cover the VM
 workloads and the runtime's reproducibility.
 
 ## Renderer equivalence
