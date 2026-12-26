@@ -232,7 +232,7 @@ local function closefile(handle: any): nil
     if s.closed then
         return
     end
-    local ok, reason: (boolean?, string?) = nil, nil
+    local ok: boolean?, reason: string? = nil, nil
     if luaprocess.isprocess(handle) then
         local process: any = handle
         ok, reason = process:close()

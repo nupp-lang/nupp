@@ -1,0 +1,499 @@
+--[[
+The type each edition 2 `number` is replaced by.
+
+A `number` takes the type of the values that reach it. Each annotation, a
+field's included, and each local with none, is a slot. A value read from one slot and written to
+another joins the two, whether by an assignment, an argument, a return or
+arithmetic, so what is known about one is known about both:
+
+- a float value anywhere in a joined set makes every `number` in it `f64`;
+- otherwise an integer value makes them `i64`;
+- a set no value says anything about is `f64`, which may hold a fraction.
+
+A `number` that is one member of a union takes both types, `i64 | f64`, when
+both reach it.
+
+Only one file is read. A value that reaches a function from another module says
+nothing here, and the check of that module reports a type that does not fit it.
+]]
+module nupp.compiler.check.editionnumbers
+
+local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
+local S = require("nupp.compiler.check.syntaxreads")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+
+local type View = syntaxview.View
+
+const INTEGER_NAME = "i64"
+
+const FLOAT_NAME = "f64"
+
+--- What is known about the values reaching a set of joined slots.
+local record Slot
+    --- The slot this one joined, or nil when it stands for its set.
+    into: Slot?
+
+    --- An integer value reaches it.
+    whole: boolean
+
+    --- A float value reaches it.
+    fraction: boolean
+end
+
+--- The arithmetic whose result is an integer when both operands are.
+const KEEPS_WHOLE: {[string]: boolean} = {["+"] = true, ["-"] = true, ["*"] = true, ["%"] = true, ["//"] = true,}
+
+--- The arithmetic whose result is always a float.
+const MAKES_FRACTION: {[string]: boolean} = {["/"] = true, ["^"] = true}
+
+--- The operators that answer one of their operands.
+const CHOOSES: {[string]: boolean} = {["and"] = true, ["or"] = true, ["??"] = true}
+
+--- The slot standing for the set `slot` belongs to.
+local function standing(slot: Slot): Slot
+    local at = slot
+    while at.into do
+        at = at.into as Slot
+    end
+
+    return at
+end
+
+--- Make two slots one set.
+local function join(a: Slot, b: Slot): nil
+    local kept, gone = standing(a), standing(b)
+    if kept == gone then
+        return
+    end
+    kept.whole = kept.whole or gone.whole
+    kept.fraction = kept.fraction or gone.fraction
+    gone.into = kept
+end
+
+--- The annotation inside parentheses and optional marks.
+local function plain(view: View, annotation: any): any
+    local at = annotation
+    while at and (S.kind(view, at) == "tparen" or S.kind(view, at) == "topt") do
+        at = S.field(view, at, "inner")
+    end
+
+    return at
+end
+
+--- What the values in `root` say about each `number` annotation.
+---
+--- @param retired the annotations refused, each a type name reading `number`
+--- @return the type name that replaces each annotation, by its node
+export function names(view: View, root: any, retired: {any}): {[any]: string}
+    -- One slot for each refused annotation, and one for each local or parameter
+    -- with none, by the binding's definition.
+    local slots: {[any]: Slot} = {}
+    -- The annotation of each annotated binding, by definition, and the body of
+    -- each function, by its definition or the token that names it.
+    local annotations: {[any]: any} = {}
+    local bodies: {[any]: any} = {}
+    -- What each alias this file declares names.
+    local aliases: {[string]: any} = {}
+    -- The fields of each record this file declares.
+    local records: {[string]: any} = {}
+    -- The annotations written as one member of a union.
+    local members: {[any]: boolean} = {}
+    for _, annotation in ipairs(retired) do
+        slots[annotation] = Slot(whole = false, fraction = false)
+    end
+
+    -- The annotation a value meets at `annotation`: what an alias names, and in a
+    -- union the `number` it has.
+    local function reached(annotation: any, through: {[string]: boolean}?): any
+        local at = plain(view, annotation)
+        local kind = at and S.kind(view, at)
+        if kind == "tunion" then
+            for _, member in ipairs(S.field(view, at, "types") or {}) do
+                local inner = reached(member, through)
+                if inner and slots[inner] then
+                    return inner
+                end
+            end
+        elseif kind == "tname" and not slots[at] and #syntaxview.items(view, at) == 1 then
+            local name = S.field(view, at, "base").text
+            local seen: {[string]: boolean} = through or {}
+            if aliases[name] and not seen[name] then
+                seen[name] = true
+
+                return reached(aliases[name], seen)
+            end
+        end
+
+        return at
+    end
+
+    local function note(slot: Slot, t: T.Type?): nil
+        if t and t.tag == "union" then
+            for _, member in ipairs((t as T.Union).members) do
+                note(slot, member)
+            end
+            return
+        end
+        local base: any = t and t.tag == "literal" and t.base or t
+        if base == nil or base == T.number or base == T.any or base == T.never then
+            return
+        end
+        local at = standing(slot)
+        if relations.isA(base, T.integer) then
+            at.whole = true
+        elseif relations.isA(base, T.number) then
+            at.fraction = true
+        end
+    end
+
+    local function bodyOf(call: any): any
+        local callee = S.field(view, call, "obj")
+        local token = callee and S.kind(view, callee) == "name" and S.field(view, callee, "token") or nil
+
+        local definition = token and token.definition
+        if not definition then
+            return nil
+        end
+
+        return bodies[definition] or definition.token and bodies[definition.token] or nil
+    end
+
+    -- The annotation of the field `name` among a type's `entries`.
+    local function fieldNamed(entries: any, name: string): any
+        for _, entry in ipairs(entries) do
+            local kind = S.kind(view, entry)
+            local declared = (kind == "tshapeField" or kind == "fieldDecl") and S.field(view, entry, "name") or nil
+            if declared and declared.text == name then
+                return reached(S.field(view, entry, "type"))
+            end
+        end
+
+        return nil
+    end
+
+    -- The annotation of the field `name` in what `holder` annotates.
+    local function fieldIn(holder: any, name: string): any
+        local kind = holder and S.kind(view, holder)
+        local fields: any = nil
+        if kind == "tshape" then
+            fields = S.field(view, holder, "fields")
+        elseif kind == "tname" and #syntaxview.items(view, holder) == 1 then
+            fields = records[S.field(view, holder, "base").text]
+        end
+
+        return fields and fieldNamed(fields, name) or nil
+    end
+
+    local annotationOf: function(value: any): any
+
+    -- The annotation of the field a dotted name reads or writes.
+    local function fieldOf(value: any): any
+        local owner, name = S.field(view, value, "obj"), S.field(view, value, "name")
+        if not owner or not name then
+            return nil
+        end
+        local holder = annotationOf(owner)
+        if holder then
+            return fieldIn(holder, name.text)
+        end
+        -- With no annotation, what it was made by says which record it is.
+        local held: T.Type? = owner.inferredType
+        local raw = held and T.unwrapOwnership(held) or nil
+        local declared = raw and raw.tag == "nominal" and records[(raw as T.Nominal).name] or nil
+
+        return declared and fieldNamed(declared, name.text) or nil
+    end
+
+    -- The annotation that types `value`, when one written in this file does.
+    annotationOf = function(value: any): any
+        local kind = value and S.kind(view, value)
+        if kind == "paren" then
+            return annotationOf(S.field(view, value, "expr"))
+        elseif kind == "name" then
+            local definition = S.field(view, value, "token").definition
+
+            return definition and reached(annotations[definition]) or nil
+        elseif kind == "call" then
+            local body = bodyOf(value)
+            local results = body and S.field(view, body, "rets") or nil
+
+            return results and reached(results[1]) or nil
+        elseif kind == "dotIndex" then
+            return fieldOf(value)
+        elseif kind == "bracketIndex" then
+            local holder = annotationOf(S.field(view, value, "obj"))
+            local held = holder and S.kind(view, holder)
+            if held == "tarray" then
+                return reached(S.field(view, holder, "element"))
+            elseif held == "tmap" then
+                return reached(S.field(view, holder, "value"))
+            end
+        end
+
+        return nil
+    end
+
+    local flow: function(slot: Slot, value: any): nil
+
+    -- Two annotations one value passes between.
+    local function meet(a: any, b: any): nil
+        local left, right = reached(a), reached(b)
+        if not left or not right or left == right then
+            return
+        end
+        if slots[left] and slots[right] then
+            join(slots[left] as Slot, slots[right] as Slot)
+        elseif slots[left] then
+            note(slots[left] as Slot, right.resolvedType)
+        elseif slots[right] then
+            note(slots[right] as Slot, left.resolvedType)
+        elseif S.kind(view, left) == S.kind(view, right) then
+            if S.kind(view, left) == "tarray" then
+                meet(S.field(view, left, "element"), S.field(view, right, "element"))
+            elseif S.kind(view, left) == "tmap" then
+                meet(S.field(view, left, "key"), S.field(view, right, "key"))
+                meet(S.field(view, left, "value"), S.field(view, right, "value"))
+            end
+        end
+    end
+
+    -- A value written where `annotation` types it.
+    local function into(annotation: any, value: any): nil
+        local target = reached(annotation)
+        if not target or not value then
+            return
+        end
+        if slots[target] then
+            flow(slots[target] as Slot, value)
+            return
+        end
+        local source = annotationOf(value)
+        if source then
+            meet(target, source)
+        elseif S.kind(view, value) == "tableExpr" then
+            for _, item in ipairs(S.field(view, value, "fields") or {}) do
+                if S.kind(view, item) == "fieldNamed" then
+                    into(fieldIn(target, S.field(view, item, "name").text), S.field(view, item, "value"))
+                elseif S.kind(view, item) == "fieldItem" and S.kind(view, target) == "tarray" then
+                    into(S.field(view, target, "element"), S.field(view, item, "value"))
+                end
+            end
+        end
+    end
+
+    -- A value written to `slot`, through the arithmetic that makes it.
+    flow = function(slot: Slot, value: any): nil
+        local kind = value and S.kind(view, value)
+        if kind == nil then
+            return
+        elseif kind == "paren" then
+            flow(slot, S.field(view, value, "expr"))
+            return
+        elseif kind == "unop" and S.field(view, value, "op").text == "-" then
+            flow(slot, S.field(view, value, "operand"))
+            return
+        elseif kind == "compoundAssign" then
+            -- `x += e` writes `x + e`, and `x` already says what it holds.
+            local op: string = S.field(view, value, "op").text:sub(1, -2)
+            if MAKES_FRACTION[op] then
+                standing(slot).fraction = true
+            elseif KEEPS_WHOLE[op] or CHOOSES[op] then
+                flow(slot, S.field(view, value, "value"))
+            end
+            return
+        elseif kind == "binop" then
+            local op: string = S.field(view, value, "op").text
+            if KEEPS_WHOLE[op] or CHOOSES[op] then
+                flow(slot, S.field(view, value, "lhs"))
+                flow(slot, S.field(view, value, "rhs"))
+                return
+            elseif MAKES_FRACTION[op] then
+                standing(slot).fraction = true
+                return
+            end
+        elseif kind == "name" then
+            local definition = S.field(view, value, "token").definition
+            local held = definition and slots[definition]
+            if held then
+                join(slot, held as Slot)
+                return
+            end
+        end
+        local annotation = annotationOf(value)
+        if annotation and slots[annotation] then
+            join(slot, slots[annotation] as Slot)
+        else
+            note(slot, value.inferredType)
+        end
+    end
+
+    -- The annotation of the result a list of values ends with at `index`, when a
+    -- call to a function in this file is spread over the places left.
+    local function spread(values: {any}, index: integer): any
+        local last = values[#values]
+        if index <= #values or not last or S.kind(view, last) ~= "call" then
+            return nil
+        end
+        local body = bodyOf(last)
+        local results = body and S.field(view, body, "rets") or nil
+
+        return results and reached(results[index - #values + 1]) or nil
+    end
+
+    -- One place of a list written from `values`: an annotation, or the slot of a
+    -- binding with none.
+    local function place(annotation: any, slot: Slot?, values: {any}, index: integer): nil
+        local value = values[index]
+        if value and annotation then
+            into(annotation, value)
+        elseif value and slot then
+            flow(slot, value)
+        elseif not value then
+            local result = spread(values, index)
+            if result and annotation then
+                meet(annotation, result)
+            elseif result and slot and slots[result] then
+                join(slot, slots[result] as Slot)
+            elseif result and slot then
+                note(slot, result.resolvedType)
+            end
+        end
+    end
+
+    -- What binds a name: an annotation, or a slot of its own.
+    local function bind(name: any, annotation: any): nil
+        local definition = name and name.definition
+        if not definition then
+            return
+        end
+        if annotation then
+            annotations[definition] = annotation
+        elseif not slots[definition] then
+            slots[definition] = Slot(whole = false, fraction = false)
+        end
+    end
+
+    local function slotOf(name: any): Slot?
+        return name and name.definition and slots[name.definition] or nil
+    end
+
+    local function each(node: any, body: any, visit: function(node: any, body: any): nil): nil
+        visit(node, body)
+        local kind = S.kind(view, node)
+        local inside = (kind == "funcbody" or kind == "shortfn") and node or body
+        for _, child in ipairs(syntaxview.children(view, node)) do
+            each(child, inside, visit)
+        end
+    end
+
+    -- One target of an assignment from `values`.
+    local function assign(target: any, values: {any}, index: integer): nil
+        local kind = S.kind(view, target)
+        if kind == "name" then
+            local definition = S.field(view, target, "token").definition
+            if definition then
+                place(annotations[definition], slots[definition], values, index)
+            end
+        elseif kind == "bracketIndex" or kind == "dotIndex" then
+            place(annotationOf(target), nil, values, index)
+        end
+    end
+
+    each(root, nil, function(node: any, _body: any): nil
+        local kind = S.kind(view, node)
+        if kind == "localStmt" then
+            for index, name in ipairs(S.field(view, node, "names") or {}) do
+                bind(name, (S.field(view, node, "types") or {})[index])
+            end
+        elseif kind == "localFuncStmt" then
+            local name = S.field(view, node, "name")
+            if name and name.definition then
+                bodies[name.definition] = S.field(view, node, "body")
+            end
+        elseif kind == "funcStmt" then
+            local name = S.field(view, node, "name")
+            -- A method or a dotted name is reached through its table instead.
+            if name and #syntaxview.items(view, name) == 1 then
+                bodies[S.field(view, name, "base")] = S.field(view, node, "body")
+            end
+        elseif kind == "typeAlias" then
+            local name = S.field(view, node, "name")
+            if name and #(S.field(view, node, "qualifiers") or {}) == 0 and not S.field(view, node, "generics") then
+                aliases[name.text] = S.field(view, node, "value")
+            end
+        elseif kind == "recordDecl" then
+            local name = S.field(view, node, "name")
+            if name and #(S.field(view, node, "qualifiers") or {}) == 0 then
+                records[name.text] = S.field(view, node, "entries")
+            end
+        elseif kind == "tunion" then
+            for _, member in ipairs(S.field(view, node, "types") or {}) do
+                members[plain(view, member)] = true
+            end
+        elseif kind == "param" then
+            bind(S.field(view, node, "name"), S.field(view, node, "type"))
+        end
+    end)
+
+    each(root, nil, function(node: any, body: any): nil
+        local kind = S.kind(view, node)
+        if kind == "localStmt" then
+            local values = S.field(view, node, "exprs") or {}
+            for index, name in ipairs(S.field(view, node, "names") or {}) do
+                local definition = name.definition
+                if definition then
+                    place(annotations[definition], slots[definition], values, index)
+                end
+            end
+        elseif kind == "assignStmt" then
+            local values = S.field(view, node, "exprs") or {}
+            for index, target in ipairs(S.field(view, node, "targets") or {}) do
+                assign(target, values, index)
+            end
+        elseif kind == "fieldDecl" then
+            into(S.field(view, node, "type"), S.field(view, node, "defaultValue"))
+        elseif kind == "compoundAssign" then
+            assign(S.field(view, node, "target"), {node}, 1)
+        elseif kind == "returnStmt" then
+            local results = body and S.kind(view, body) == "funcbody" and S.field(view, body, "rets") or {}
+            local values = S.field(view, node, "exprs") or {}
+            for index, result in ipairs(results) do
+                place(result, nil, values, index)
+            end
+        elseif kind == "call" then
+            local called = bodyOf(node)
+            local params = called and S.field(view, called, "params") or {}
+            local args = called and S.field(view, node, "args")
+            local values = args and S.field(view, args, "exprs") or {}
+            local callee = S.field(view, node, "obj")
+            local made = callee and S.kind(view, callee) == "name" and records[S.field(view, callee, "token").text]
+                or nil
+            for _, value in ipairs(made and S.field(view, S.field(view, node, "args"), "exprs") or {}) do
+                if S.kind(view, value) == "namedArg" then
+                    into(fieldNamed(made, S.field(view, value, "name").text), S.field(view, value, "value"))
+                end
+            end
+            for index, param in ipairs(params) do
+                place(S.field(view, param, "type"), slotOf(S.field(view, param, "name")), values, index)
+            end
+        elseif kind == "bracketIndex" then
+            local holder = annotationOf(S.field(view, node, "obj"))
+            if holder and S.kind(view, holder) == "tmap" then
+                into(S.field(view, holder, "key"), S.field(view, node, "expr"))
+            end
+        end
+    end)
+
+    local found: {[any]: string} = {}
+    for _, annotation in ipairs(retired) do
+        local at = standing(slots[annotation] as Slot)
+        if at.whole and at.fraction and members[annotation] then
+            found[annotation] = INTEGER_NAME .. " | " .. FLOAT_NAME
+        else
+            found[annotation] = at.whole and not at.fraction and INTEGER_NAME or FLOAT_NAME
+        end
+    end
+
+    return found
+end

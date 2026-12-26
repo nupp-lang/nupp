@@ -291,6 +291,14 @@ end
 -- An exported function is in scope from the top of its module, so one declared after
 -- a binding of the same name would overwrite that binding rather than stand beside it:
 -- the local read by the code between them became the function at run time.
+function M.anAnnotationAfterAnUnannotatedNameIsChecked(): nil
+    local _, diags = checkedDiags("local a, b: string = 1, 2\nreturn a, b\n", nil)
+    testAssert.eq(#diags, 1, "the second name's initializer is held to its annotation")
+    testAssert.eq(diags[1].code, "NUPP2001", "as an ordinary initializer is")
+    local _, empty = checkedDiags("local x, y: {string} = nil, {}\ny[1] = 2\nreturn x\n", nil)
+    testAssert.eq(#empty > 0, true, "and a later write to it")
+end
+
 function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
     testAssert.eq(
         diagsOf(
@@ -1444,7 +1452,7 @@ function M.operatorContracts(): nil
                     "local record Left",
                     ("   metamethod %s: function(left: Left, right: Right): Result"):format(metamethod),
                     "end",
-                    "local left, right: Left, Right = Left(), Right()",
+                    "local left: Left, right: Right = Left(), Right()",
                     ("local result: Result = left %s right"):format(operator),
                 },
                 "\n"
@@ -1503,7 +1511,7 @@ function M.operatorContracts(): nil
                 {
                     left,
                     right,
-                    "local left, right: Left, Right = Left(), Right()",
+                    "local left: Left, right: Right = Left(), Right()",
                     ("local result: boolean = left %s right"):format(operator),
                 },
                 "\n"

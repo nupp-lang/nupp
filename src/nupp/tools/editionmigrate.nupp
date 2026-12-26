@@ -5,7 +5,7 @@ A file is planned in two passes, each from the checker's types:
 
 1. Checked by edition 1, the positions it counts from 1 are moved to count from
    0. `for i = 1, #t do` becomes `for i = 0, #t - 1 do` when every use of `i` in
-   the body indexes `t`; `t[#t + 1] = v` becomes the append `t[#t] = v`; a
+   the body indexes `t` or another array; `t[#t + 1] = v` becomes the append `t[#t] = v`; a
    constant key or position argument, `#t`, and `k + n` or `k - n` are written
    one less; and the positions a library function reports are left alone where
    the tool can follow them from the call to the library position they feed.
@@ -363,25 +363,22 @@ local function usesOf(root: any, definition: any, parents: {[any]: any}): {any}
     return found
 end
 
---- The index `use` keys into the array written `array`, when `use` is that key
---- or that key plus or minus a constant; nil otherwise.
-local function keyedIndex(use: any, parents: {[any]: any}, array: string): any
+--- The index `use` keys, when `use` is that key or that key plus or minus a
+--- constant, into an array or an open table a local names; nil otherwise. A
+--- position keys any array alike, whichever one it was counted in.
+local function keyedIndex(use: any, parents: {[any]: any}): any
     local key = use
     local parent = parents[use]
     if parent and parent.kind == "binop" and parent.lhs == use and (offsetBy(parent, "+") or offsetBy(parent, "-")) then
         key = parent
         parent = parents[parent]
     end
-    if parent
-        and parent.kind == "bracketIndex"
-        and parent.expr == key
-        and parent.obj
-        and shape(parent.obj) == array
-    then
-        return parent
+    if not parent or parent.kind ~= "bracketIndex" or parent.expr ~= key or not parent.obj then
+        return nil
     end
+    local objType = parent.obj.inferredType
 
-    return nil
+    return (positional(objType) or open(objType) and definitionOf(parent.obj) ~= nil) and parent or nil
 end
 
 --- The most byte values a `string.char` is rewritten for, one write each.
@@ -637,19 +634,36 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
         handled[node] = true
     end
 
-    -- Each use of a loop's index must key the array the loop walks.
-    local function indexesOnly(body: any, definition: any, array: string): {any}?
-        local sites: {any} = {}
+    -- The untyped locals filled at the positions a loop counts, which makes them
+    -- lists, by definition.
+    local listed: {[any]: boolean} = {}
+
+    -- Marks each array a loop's index keys as handled, since the index and the
+    -- array both count from 0 in edition 2. Answers whether every use of the index
+    -- is such a key. An open table is known to be a list once `moves` or that
+    -- answer says that the index counts from 0.
+    local function keysOnly(body: any, definition: any, moves: boolean): boolean
+        local all = true
+        local filled: {any} = {}
         local localParents: {[any]: any} = {}
         for _, use in ipairs(usesOf(body, definition, localParents)) do
-            local site = keyedIndex(use, localParents, array)
-            if not site then
-                return nil
+            local site = keyedIndex(use, localParents)
+            if site then
+                handled[site] = true
+                if open(site.obj.inferredType) then
+                    filled[#filled + 1] = definitionOf(site.obj)
+                end
+            else
+                all = false
             end
-            sites[#sites + 1] = site
+        end
+        if all or moves then
+            for _, table_ in ipairs(filled) do
+                listed[table_] = true
+            end
         end
 
-        return sites
+        return all
     end
 
     -- The reported positions of a local the tool follows: every use a library
@@ -729,30 +743,17 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
             local array = lengthOf(node.stop)
             if literal(node.start) == 1 and node.step == nil and array and node.var and node.body then
                 local arrayType = array.inferredType
-                local sites = arrayType
-                    and (positional(arrayType) or open(arrayType))
-                    and indexesOnly(node.body, node.var.definition, shape(array))
-                    or nil
-                if sites then
+                local walks = arrayType and (positional(arrayType) or open(arrayType))
+                if walks and keysOnly(node.body, node.var.definition, false) then
                     p.replace(node.start, "0")
                     p.append(node.stop, " - 1")
                     p.rewrote(node, "loop")
-                    for _, site in ipairs(sites) do
-                        handled[site] = true
-                    end
                 else
                     p.flag(
                         node,
                         "loop",
                         ("`%s` is used other than as an index of `%s`"):format(node.var.text, p.text(array))
                     )
-                    local loopParents: {[any]: any} = {}
-                    for _, use in ipairs(usesOf(node.body, node.var.definition, loopParents)) do
-                        local site = keyedIndex(use, loopParents, shape(array))
-                        if site then
-                            handled[site] = true
-                        end
-                    end
                 end
             end
         elseif node.kind == "forinStmt" then
@@ -765,19 +766,7 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     if index.definition then
                         moving[index.definition] = true
                     end
-                    local sites = indexesOnly(node.body, index.definition, shape(walked))
-                    if sites then
-                        for _, site in ipairs(sites) do
-                            handled[site] = true
-                        end
-                    else
-                        local loopParents: {[any]: any} = {}
-                        for _, use in ipairs(usesOf(node.body, index.definition, loopParents)) do
-                            local site = keyedIndex(use, loopParents, shape(walked))
-                            if site then
-                                handled[site] = true
-                            end
-                        end
+                    if not keysOnly(node.body, index.definition, true) then
                         p.flag(
                             node,
                             "loop",
@@ -788,15 +777,16 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     end
                 end
             end
-        elseif node.kind == "assignStmt" and #node.targets == 1 and #node.exprs == 1 then
-            local target = node.targets[1]
-            local key = target.kind == "bracketIndex" and target.expr or nil
-            local counted = key and offsetBy(key, "+") == 1 and lengthOf(key.lhs) or nil
-            local objType = target.obj and target.obj.inferredType
-            if counted and (positional(objType) or open(objType)) and shape(counted) == shape(target.obj) then
-                p.replace(key, "#" .. p.text(counted))
-                p.rewrote(node, "append")
-                handled[target] = true
+        elseif node.kind == "assignStmt" then
+            for _, target in ipairs(node.targets) do
+                local key = target.kind == "bracketIndex" and target.expr or nil
+                local counted = key and offsetBy(key, "+") == 1 and lengthOf(key.lhs) or nil
+                local objType = target.obj and target.obj.inferredType
+                if counted and (positional(objType) or open(objType)) and shape(counted) == shape(target.obj) then
+                    p.replace(key, "#" .. p.text(counted))
+                    p.rewrote(node, "append")
+                    handled[target] = true
+                end
             end
         elseif node.kind == "localStmt" and node.exprs and #node.exprs == 1 and reportedCall(node.exprs[1]) then
             for _, name in ipairs(node.names) do
@@ -822,10 +812,26 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
         end
     end)
 
+    -- Whether the key of `node` is a position whatever type its table has: the
+    -- table is filled as a list, or the key is measured by its length, as `t[#t]`
+    -- and `t[#t - 1]` are.
+    local function measured(node: any): boolean
+        local definition = definitionOf(node.obj)
+        if definition and listed[definition] then
+            return true
+        end
+        local by = lengthOf(node.expr)
+        if not by and (offsetBy(node.expr, "+") or offsetBy(node.expr, "-")) then
+            by = lengthOf(node.expr.lhs)
+        end
+
+        return by ~= nil and shape(by) == shape(node.obj)
+    end
+
     eachNode(root, function(node: any, parent: any): nil
         if node.kind == "bracketIndex" and not handled[node] and node.expr and node.expr.kind ~= "string" then
             local objType = node.obj and node.obj.inferredType
-            if open(objType) and numeric(node.expr.inferredType) then
+            if open(objType) and numeric(node.expr.inferredType) and not measured(node) then
                 p.flag(
                     node,
                     "position",
@@ -839,7 +845,7 @@ local function movePositions(p: any, root: any, env: any, source: string): nil
                     "position",
                     ("the key `%s` holds a position that counts from 0 in edition 2"):format(p.text(node.expr))
                 )
-            elseif positional(objType) then
+            elseif positional(objType) or open(objType) and measured(node) then
                 local moved = lessOne(p, node.expr)
                 if moved then
                     p.replace(node.expr, moved)
