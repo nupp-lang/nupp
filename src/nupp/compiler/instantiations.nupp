@@ -38,6 +38,12 @@ reached through more than `DEPTH` such substitutions takes the dictionary
 variant, so a generic that instantiates itself at a growing type ends. A
 dictionary variant's open calls go to the callee's dictionary variant.
 
+A generic another module exports is found by the module and member the checker
+gave the call (`exactCallExport`), and a type argument is keyed by its declaration.
+Each module reads an import through its interface, which may hold types and binders
+of its own for the same declarations, so two modules that call one generic at one
+type reach one instance.
+
 The dictionary holds, for each binder, its layout descriptor and what the body
 reaches through it: each method it calls, field it reads and operator it
 applies, its type for every other use, and the dictionary of each generic it
@@ -420,19 +426,35 @@ end
 -- The questions the plan asks while it decides, kept for the build.
 local record State
     generics: {[any]: Generic}
+
+    --- The generics modules export, by module name and then member.
+    exports: {[string]: {[string]: Generic}}
+
     deciding: {[Generic]: boolean}
     queries: {[Generic]: any}
     cold: {[any]: boolean}
 end
 
--- The generic `call` calls, when the build has a body for it.
+-- The generic `call` calls, when the build has a body for it: one of the call's own
+-- module, or one another module exports.
 local function calleeOf(state: State, call: any, queries: any): Generic?
     if call.genericBindings == nil or queries == nil then
         return nil
     end
     local record = queries.callee(call)
+    local own = record ~= nil and record.node ~= nil and state.generics[record.node] or nil
+    if own ~= nil then
+        return own
+    end
+    local callee = call.kind == "call" and call.obj or nil
+    if callee == nil or call.unstableCall then
+        return nil
+    end
+    local definition = callee.token ~= nil and callee.token.definition or nil
+    local exact = callee.exactCallExport or definition ~= nil and definition.exactCallExport or nil
+    local members = exact ~= nil and state.exports[exact.module] or nil
 
-    return record ~= nil and state.generics[record.node] or nil
+    return members ~= nil and members[exact.member] or nil
 end
 
 local depend: function(State, Generic): nil
@@ -567,8 +589,15 @@ end
 -- rebound by `map` when given.
 local function argumentsFor(generic: Generic, call: any, map: {[any]: any}?): {any}
     local result: {any} = {}
+    -- A call in another module binds the binders of the signature it imported.
+    local named: {[string]: any} = {}
+    for binder, argument in pairs(call.genericBindings) do
+        if binder.name ~= nil then
+            named[binder.name] = argument
+        end
+    end
     for index, binder in ipairs(generic.binders) do
-        local argument = call.genericBindings[binder] or types.any
+        local argument = call.genericBindings[binder] or named[binder.name] or types.any
         if map ~= nil then
             argument = generics.rebind(argument, map)
         end
@@ -578,11 +607,52 @@ local function argumentsFor(generic: Generic, call: any, map: {[any]: any}?): {a
     return result
 end
 
+-- A type's identity in the build. Two modules may hold a nominal each for one
+-- declaration, so it is named by where it is declared and not by its id.
+local function identityOf(t: any): string
+    t = bare(t)
+    if t == nil then
+        return "any"
+    end
+    local tag = t.tag
+
+    local function joined(members: {any}, sorted: boolean): string
+        local words: {string} = {}
+        for index, member in ipairs(members) do
+            words[index] = identityOf(member)
+        end
+        if sorted then
+            table.sort(words)
+        end
+
+        return table.concat(words, ",")
+    end
+
+    if tag == "nominal" then
+        local key = (t.origin or t).declarationKey
+        if key == nil or key == "" then
+            return tostring(t.id)
+        end
+
+        return ("%s@%q<%s>"):format(t.name, key, joined(t.typeArgs or {}, false))
+    elseif tag == "array" then
+        return "{" .. identityOf(t.elem) .. "}"
+    elseif tag == "map" then
+        return "{[" .. identityOf(t.key) .. "]:" .. identityOf(t.value) .. "}"
+    elseif tag == "tuple" then
+        return "(" .. joined(t.elems, false) .. ")"
+    elseif tag == "union" then
+        return "|(" .. joined(t.members, true) .. ")"
+    end
+
+    return tostring(t.id)
+end
+
 -- The key of `generic` at exact type arguments `arguments`.
 local function exactKey(generic: Generic, arguments: {any}): string
     local words: {string} = {}
     for index, argument in ipairs(arguments) do
-        words[index] = tostring(bare(argument).id)
+        words[index] = identityOf(argument)
     end
 
     return generic.key .. "<" .. table.concat(words, ",") .. ">"
@@ -623,7 +693,7 @@ local function valueOf(entry: Entry, arguments: {any}): string
         return entry.name .. "<" .. typeName(argument) .. ">"
     end
 
-    return tostring(bare(argument).id)
+    return identityOf(argument)
 end
 
 -- Every open call in `generic`'s body: one whose type arguments name its
@@ -658,6 +728,45 @@ local function openCalls(state: State, generic: Generic): {any}
     return found
 end
 
+-- `stat` without the annotations written before it.
+local function annotated(stat: any): any
+    while stat ~= nil and (stat.kind == "pragmaStmt" or stat.kind == "annotationApply") do
+        stat = stat.stat
+    end
+
+    return stat
+end
+
+-- The functions module tree `root` exports, by node, and the member each is.
+local function exportedFunctions(root: any): {[any]: string}
+    local found: {[any]: string} = {}
+    local module = cst.exportedLocal(root)
+    for _, block in ipairs(root.blocks or {}) do
+        for _, item in ipairs(block.stats or {}) do
+            local stat = annotated(item)
+            local exported = stat ~= nil and stat.kind == "exportStmt"
+            if exported then
+                stat = annotated(stat.stat)
+            end
+            if stat ~= nil and (stat.kind == "localFuncStmt" or stat.kind == "funcStmt") then
+                local name = stat.name
+                -- `function m.f`, where the module returns `m`.
+                local attached = stat.kind == "funcStmt"
+                    and module ~= nil
+                    and name.method == nil
+                    and #name == 3
+                    and name.base ~= nil
+                    and name.base.text == module
+                if exported or attached then
+                    found[stat] = cst.functionName(stat) or "?"
+                end
+            end
+        end
+    end
+
+    return found
+end
+
 -- Every generic in module `module` the build has a body for, recorded in
 -- `state`, in the order the module holds them.
 local function collect(state: State, module: Module): nil
@@ -676,6 +785,9 @@ local function collect(state: State, module: Module): nil
     end
 
     walk(module.root)
+    local exported = exportedFunctions(module.root)
+    local members: {[string]: Generic} = {}
+    state.exports[module.name] = members
     local ordinal: {[string]: integer} = {}
     for _, node in ipairs(functions) do
         local record = node.effectInfo
@@ -696,6 +808,10 @@ local function collect(state: State, module: Module): nil
             )
             state.generics[node] = generic
             state.queries[generic] = module.queries
+            local member = exported[node]
+            if member ~= nil then
+                members[member] = generic
+            end
         end
     end
 end
@@ -801,7 +917,7 @@ end
 --- runs, and which functions the build lowers, within code budget `budget`
 --- (`BUDGET` when nil).
 export function plan(modules: {Module}, budget: integer?): Plan
-    local state = State(generics = {}, deciding = {}, queries = {}, cold = {})
+    local state = State(generics = {}, exports = {}, deciding = {}, queries = {}, cold = {})
     for _, module in ipairs(modules) do
         collect(state, module)
     end

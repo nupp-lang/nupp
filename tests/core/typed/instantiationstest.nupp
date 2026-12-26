@@ -13,18 +13,23 @@ local env: any = loader("nupp.compiler.project.env")
 local analysis: any = loader("nupp.compiler.analysis")
 local types: any = loader("nupp.compiler.types")
 local instantiations: any = loader("nupp.compiler.instantiations")
+local fixture: any = loader("helpers.projectfixture")
 
 local M = {}
 
 -- One environment for every case: building one checks the prelude.
 local shared: any = nil
 
--- The build's module for checked `source`.
-local function module(source: string, name: string): any
+-- The build's module for checked `source`, the file at `path` of the project
+-- `project` checks when they are given.
+local function module(source: string, name: string, project: any?, path: string?): any
     shared = shared or env.new(".")
-    local result = parser.parse(source, name .. ".nupp")
+    local file = path or name .. ".nupp"
+    local result = parser.parse(source, file)
     test.eq(#result.errors, 0, "the source parses")
-    check.check(result, name .. ".nupp", shared, {})
+    for _, item in ipairs(check.check(result, file, project or shared, {})) do
+        test(item.severity ~= "error", tostring(item))
+    end
     local queries = analysis.queries(result.analysis)
     test(queries ~= nil, "the check ran the analysis")
 
@@ -128,6 +133,77 @@ return m
     for key, times in pairs(lowered) do
         test.eq(times, 1, key .. " is lowered once")
     end
+end
+
+-- The plan of a project of `sources`, by module name, in the order `names` gives.
+local function planOfProject(names: {string}, sources: {[string]: string}): any
+    local files: {[string]: string} = {["nupp.lua"] = "return {include = {\"src\"}}\n"}
+    for name, source in pairs(sources) do
+        files["src/" .. name .. ".nupp"] = source
+    end
+    local dir = fixture.tempProject(files)
+    local project = env.new(dir)
+    local modules: {any} = {}
+    for index, name in ipairs(names) do
+        modules[index] = module(assert(sources[name]), name, project, dir .. "/src/" .. name .. ".nupp")
+    end
+    local plan = instantiations.plan(modules, nil)
+    fixture.remove(dir)
+
+    return plan
+end
+
+const LIBRARY = [[
+module lists
+
+export record Point
+    x: integer
+end
+
+export function first<T>(items: {T}): T?
+    return items[1]
+end
+
+export function head<T>(items: {T}): T?
+    return first(items)
+end
+]]
+
+function M.modulesThatCallOneGenericAtOneTypeShareItsInstance(): nil
+    local plan = planOfProject({"left", "right", "lists"}, {
+        lists = LIBRARY,
+        left = "module left\nconst lists = require(\"lists\")\n"
+        .. "print(lists.first({lists.Point(x = 1)}), lists.first({1}))\n",
+        right = "module right\nconst {first, Point} = require(\"lists\")\n"
+        .. "print(first({Point(x = 2)}), first({\"x\"}))\n",
+    })
+    local count = 0
+    local lowered: {[string]: integer} = {}
+    for _, instance in ipairs(plan.instances) do
+        test.eq(instance.generic.key, "lists:first", "the body is the exporting module's")
+        count += 1
+    end
+    test.eq(count, 3, "one instance each for Point, integer and string")
+    local found = byName(plan)
+    test.eq(#found["first<Point>"].sites, 2, "both modules reach the one at Point")
+    test.eq(found["first<Point>"].variant, found["first<string>"].variant, "references share across modules")
+    instantiations.lower(plan, function(variant: any): any
+        lowered[variant.key] = (lowered[variant.key] or 0) + 1
+        return variant
+    end)
+    test.eq(lowered["lists:first[ref.gc]"], 1, "their body is lowered once")
+    test.eq(lowered["lists:first[raw]"], 1)
+end
+
+function M.anOpenCallOfAnImportedGenericReachesItsInstance(): nil
+    local plan = planOfProject({"lists", "app"}, {
+        lists = LIBRARY,
+        app = "module app\nconst lists = require(\"lists\")\nlocal function pick<T>(items: {T}): T?\n"
+        .. "    return lists.head(items)\nend\nprint(pick({1}), lists.first({2}))\n",
+    })
+    local found = byName(plan)
+    test(found["pick<int64>"] ~= nil and found["head<int64>"] ~= nil, "each generic on the way is planned")
+    test.eq(#found["first<int64>"].sites, 2, "through two modules and directly, one instance")
 end
 
 function M.typeArgumentsOfTheSameLayoutShareAVariant(): nil
