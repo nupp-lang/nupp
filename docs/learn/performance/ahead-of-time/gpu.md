@@ -55,6 +55,13 @@ Intermediate buffers can stay resident between dispatches. Buffers and kernels
 borrow their context. A binding borrows its kernel and binds live buffers.
 `io.gpu.available()` checks whether a device can open.
 
+## Buffers in snapshots
+
+A [snapshot](../../runtime/data/snapshot-policies.md#gpu-buffers) of a program
+saves its GPU context, kernels, bindings and buffers. A buffer's contents are
+read back, unless the program chooses `nupp.snapshot.recompute` or
+`nupp.snapshot.lose` for it. A browser cannot save GPU resources yet.
+
 ## Map kernels
 
 A kernel runs one invocation per element of a writable span. Each invocation

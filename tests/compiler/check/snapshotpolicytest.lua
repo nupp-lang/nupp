@@ -79,7 +79,7 @@ local function checked(dir, path, code)
         if diag.code == code then
             found[#found + 1] = diag
         elseif diag.severity == "error" then
-            errors[#errors + 1] = diag.code .. " " .. diag.msg
+            errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
     testAssert.eq(#errors, 0, "unexpected errors: " .. table.concat(errors, "; "))
@@ -125,10 +125,67 @@ function M.resolvingPoliciesAgainAnswersTheSame()
         for _ = 1, 2 do
             local diags = finish()
             for _, diag in ipairs(diags) do
-                testAssert.ne(diag.severity, "error", diag.code .. " " .. diag.msg)
+                testAssert.ne(diag.severity, "error", diag.code .. " " .. diag.message)
             end
             testAssert.eq(labels(parsed.restorePolicies), "Handle,Atlas", "each policy once, in order")
         end
+    end)
+end
+
+-- A program run from a checkout can compile a module by itself, under a path the
+-- project's index does not hold, beside modules that import it through the index.
+function M.aRecordHasOneKeyInItsModuleAndInThoseThatImportIt()
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE}, function(dir)
+        local checker = require("nupp.compiler.check")
+        local T = require("nupp.compiler.types")
+        local alone = parser.parse(WORLD, "elsewhere/world.nupp")
+        checker.check(
+            alone,
+            "elsewhere/world.nupp",
+            envMod.new(dir, {
+                config = {include = {"."}},
+                cache = false
+            }),
+            {
+                moduleName = "game.world"
+            }
+        )
+        local expected = {}
+
+        local function records(node)
+            if type(node) ~= "table" or node.text ~= nil then
+                return
+            end
+            if node.kind == "recordDecl" then
+                expected[node.name.text] = T.snapshotKey(node.resolvedType)
+            end
+            for _, child in ipairs(node) do
+                records(child)
+            end
+        end
+
+        records(alone.root)
+        assert(expected.Handle and expected.Atlas and expected.Handle ~= expected.Atlas, "each record has a key")
+
+        local parsed = checked(dir, "game/restore.nupp", "NUPP2833")
+        local bound = {}
+
+        local function policies(node)
+            if type(node) ~= "table" or node.text ~= nil then
+                return
+            end
+            if node.snapshotBound and not node.snapshotPolicyCall then
+                local exprs = node.args.exprs
+                bound[load("return " .. exprs[4].token.text)()] = load("return " .. exprs[2].token.text)()
+            end
+            for _, child in ipairs(node) do
+                policies(child)
+            end
+        end
+
+        policies(parsed.root)
+        testAssert.eq(bound.Handle, expected.Handle, "the policy's key for Handle")
+        testAssert.eq(bound.Atlas, expected.Atlas, "the policy's key for Atlas")
     end)
 end
 
@@ -182,7 +239,7 @@ export const handle = snapshot.policy<world.Handle, integer>({
     project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE, ["game/again.nupp"] = again}, function(dir)
         local _, found = checked(dir, "game/again.nupp", "NUPP2833")
         testAssert.eq(#found, 1, "the second policy is refused")
-        assert(found[1].msg:find('in module "game.restore"', 1, true), found[1].msg)
+        assert(found[1].message:find('in module "game.restore"', 1, true), found[1].message)
     end)
     local twice = RESTORE:gsub(
         "export const atlas = snapshot.policy<world.Atlas,",
@@ -219,7 +276,7 @@ export const handle = snapshot.policy<world.Handle, integer>({
     project({["game/world.nupp"] = WORLD, ["mods/fix.nupp"] = foreign}, function(dir)
         local parsed, found = checked(dir, "mods/fix.nupp", "NUPP2832")
         testAssert.eq(#found, 1, "another package cannot supply the policy")
-        assert(found[1].msg:find('package "game"', 1, true), found[1].msg)
+        assert(found[1].message:find('package "game"', 1, true), found[1].message)
         testAssert.eq(#parsed.restorePolicies, 0, "nothing is declared")
     end)
 end
@@ -320,7 +377,7 @@ export const random = snapshot.policy<math.Random, integer>({
     local errors = {}
     for _, diag in ipairs(diags) do
         if diag.severity == "error" then
-            errors[#errors + 1] = diag.code .. " " .. diag.msg
+            errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
     testAssert.eq(#errors, 0, table.concat(errors, "; "))
@@ -368,7 +425,11 @@ end
 function M.refusesACaptureThatReachesATypeNoPolicyCovers()
     local found = captureDiags(GAME)
     testAssert.eq(#found, 1, "the socket is refused once")
-    testAssert.eq(found[1].msg, "world.players[*].conn: Socket has no restore policy", "names the field path and type")
+    testAssert.eq(
+        found[1].message,
+        "world.players[*].conn: Socket has no restore policy",
+        "names the field path and type"
+    )
     assert(found[1].help:find('in package "game"', 1, true), found[1].help)
 end
 
@@ -421,6 +482,36 @@ export function save(state: State): string
 end
 ]]
     testAssert.eq(#captureDiags(plain), 0, "nothing here reaches outside the heap")
+end
+
+function M.aStructPointerIsCapturedWhenItsTypeSaysWhatItPointsAt()
+    local source = [[
+module game.net
+
+local snapshot = require("nupp.snapshot")
+
+cdef struct Opaque
+end
+
+cdef struct Node
+    value: int64
+    next: Node*?
+    samples: const float*
+    %s
+end
+
+export record State
+    first: Node
+end
+
+export function save(state: State): string
+    return snapshot.save(state)
+end
+]]
+    testAssert.eq(#captureDiags(source:format("")), 0, "typed pointers are remapped")
+    for _, field in ipairs({"raw: voidptr", "name: cstring", "handle: Opaque*"}) do
+        testAssert.eq(#captureDiags(source:format(field)), 1, field .. " reaches outside the heap")
+    end
 end
 
 function M.reportsAFieldOverrideInASavePolicy()
@@ -520,13 +611,11 @@ function M.preparationMayIterateSortAndShowValuesOfAnyType()
 end
 
 function M.whatALoopOverAnUntypedValueCallsIsStillJudged()
-    local found = prepareDiags(
-        [[
+    local found = prepareDiags([[
         for _ in os.execute("echo restored") as any do
-        end]]
-    )
+        end]])
     testAssert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
-    assert(found[1].msg:find("preparing Log spawns a process", 1, true), found[1].msg)
+    assert(found[1].message:find("preparing Log spawns a process", 1, true), found[1].message)
 end
 
 function M.preparationMayNotWriteRequestOrSpawn()
@@ -540,7 +629,7 @@ function M.preparationMayNotWriteRequestOrSpawn()
     )
     local messages = {}
     for index, diag in ipairs(found) do
-        messages[index] = diag.msg
+        messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
     testAssert.eq(#found, 4, text)
@@ -564,7 +653,7 @@ end
     )
     local messages = {}
     for index, diag in ipairs(found) do
-        messages[index] = diag.msg
+        messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
     testAssert.eq(#found, 2, text)
@@ -594,7 +683,45 @@ end
         found = diags
     end)
     testAssert.eq(#found, 1, "a helper prepare calls is walked")
-    assert(found[1].msg:find("can create or truncate", 1, true), found[1].msg)
+    assert(found[1].message:find("can create or truncate", 1, true), found[1].message)
+end
+
+function M.aReopenHelperInAnotherModuleIsAdmittedOnlyWhenItReopens()
+    for mode, expected in pairs({["r+"] = 0, w = 1}) do
+        local source = prepareWith(
+            "        reopen.at(state.path, state.offset)",
+            "\nlocal reopen = require(\"game.reopen\")\n"
+        )
+        local found
+        project(
+            {
+                ["game/log.nupp"] = source,
+                [
+                    "game/reopen.nupp"
+                ] = (
+                    [[
+module game.reopen
+
+local function open(path: string): any
+    return assert(io.open(path, "%s"))
+end
+
+export function at(path: string, offset: integer): any
+    local file = open(path)
+    file:seek("set", offset)
+
+    return file
+end
+]]
+                ):format(mode)
+            },
+            function(dir)
+                local _, diags = checked(dir, "game/log.nupp", "NUPP2836")
+                found = diags
+            end
+        )
+        testAssert.eq(#found, expected, "a helper opening with " .. mode)
+    end
 end
 
 function M.preparationMayNotPassALastingFunctionOrAppend()
@@ -606,7 +733,7 @@ function M.preparationMayNotPassALastingFunctionOrAppend()
     )
     local messages = {}
     for index, diag in ipairs(found) do
-        messages[index] = diag.msg
+        messages[index] = diag.message
     end
     local text = table.concat(messages, "\n")
     testAssert.eq(#found, 2, text)
@@ -629,7 +756,7 @@ function M.aLocalFunctionPassedAsAValueIsWalked()
         found = diags
     end)
     testAssert.eq(#found, 1, "a function pcall runs is judged as called")
-    assert(found[1].msg:find("can create or truncate", 1, true), found[1].msg)
+    assert(found[1].message:find("can create or truncate", 1, true), found[1].message)
 end
 
 function M.aFunctionPassedThroughAnotherNameIsRefused()
@@ -651,7 +778,7 @@ function M.aFunctionPassedThroughAnotherNameIsRefused()
     )
     testAssert.eq(#found, 3, "values pcall and xpcall run that nothing proves")
     for _, diag in ipairs(found) do
-        assert(diag.msg:find("passes a function whose effects nothing proves", 1, true), diag.msg)
+        assert(diag.message:find("passes a function whose effects nothing proves", 1, true), diag.message)
     end
 end
 
@@ -683,7 +810,7 @@ end
         found = diags
     end)
     testAssert.eq(#found, 1, "the named prepare is walked")
-    assert(found[1].msg:find("preparing Log opens a file", 1, true), found[1].msg)
+    assert(found[1].message:find("preparing Log opens a file", 1, true), found[1].message)
 end
 
 function M.aPrepareTheCheckerCannotSeeIsRefused()
@@ -706,7 +833,53 @@ local helpers = require("game.helpers")
         end
     )
     testAssert.eq(#found, 1, "a prepare named from another module")
-    assert(found[1].msg:find("names a function whose body the checker cannot see", 1, true), found[1].msg)
+    assert(found[1].message:find("names a function whose body the checker cannot see", 1, true), found[1].message)
+end
+
+function M.aPolicyNamesItsTypeAsDeclared()
+    local aliased = RESTORE:gsub("local record HandleState", "local type Grip = world.Handle\n\n%0", 1)
+        :gsub("policy<world%.Handle,", "policy<Grip,", 1)
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = aliased}, function(dir)
+        local _, found = checked(dir, "game/restore.nupp", "NUPP2830")
+        testAssert.eq(#found, 1, "the index finds a policy by its type's name")
+        assert(found[1].message:find('as it was declared, "Handle"', 1, true), found[1].message)
+    end)
+end
+
+-- Resolving a policy checks its module, so a module that looked at every policy of
+-- its package would depend on every module declaring one.
+function M.checksOnlyThePolicyModulesThatNameTheType()
+    local door = [[
+module game.door
+
+local snapshot = require("nupp.snapshot")
+
+export record Door
+    open: boolean
+end
+
+export const door = snapshot.policy<Door, boolean>({
+    capture = function(value: Door): boolean
+        return value.open
+    end,
+    prepare = function(open: boolean, _: snapshot.RestoreContext): Door
+        return Door(open = open)
+    end,
+})
+]]
+    local files = {["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE, ["game/door.nupp"] = door}
+    project(files, function(dir)
+        local env = envMod.new(dir, {config = {include = {"."}}, cache = false})
+        local resolveModuleExports = env.resolveModuleExports
+        local resolved = {}
+        env.resolveModuleExports = function(self, name)
+            resolved[name] = true
+            return resolveModuleExports(self, name)
+        end
+        local path = dir .. "/game/door.nupp"
+        check.check(parser.parse(door, path), path, env)
+        assert(not resolved["game.restore"], "a door's policy needs nothing of the world's")
+    end)
 end
 
 function M.aPolicySpelledThroughAnotherNameIsRefused()

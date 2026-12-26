@@ -22,9 +22,9 @@ local simd = require("simd")
 
 local function compile(src: any)
     local result = parser.parse(src, "fixed.nupp")
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "syntax errors")
+    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax errors")
     local diagnostics = check.check(result, "fixed.nupp", env)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "diagnostics")
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "diagnostics")
 
     return program.run(result, "fixed", "fixed.nupp")
 end

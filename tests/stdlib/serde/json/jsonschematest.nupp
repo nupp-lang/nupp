@@ -501,7 +501,7 @@ function M.fileDiagnosticsAlwaysCarryAMessage(): nil
     assert(value.range == nil, "a diagnostic about a file rather than a place in it has no range")
     assert(value.code == "NUPP0001", "and carries the code for a file the run never got inside")
 
-    diagnostic.related = {{filename = "other.nupp", offset = 1, length = 0, msg = "declared here"}}
+    diagnostic.related = {{span = {file = "other.nupp", offset = 1, length = 0}, message = "declared here"}}
     value = report.diagnosticValues({diagnostic})[1]
     assert(value.related[1].message == "declared here", "compiler related messages retain their text")
 end

@@ -22,6 +22,16 @@ local record Track
     bus: any
 end
 
+-- channelpolicy declares another.
+local record Marker
+    label: string
+end
+
+local record Markers
+    own: Marker
+    other: channelpolicy.Marker
+end
+
 local function fails(mention: string, body: function(): nil): nil
     local ok, problem = pcall(body)
     assert(not ok and tostring(problem):find(mention, 1, true), tostring(problem))
@@ -48,6 +58,16 @@ function M.recordGraphsKeepMethodsTypedReferencesAndCycles(): nil
     end)
 end
 
+function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
+    local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
+    local copy = snapshot.load(snapshot.save(markers))
+    assert(legacy.get(copy.own) == legacy.get(markers.own) and copy.own.label == "verse")
+    assert(legacy.get(copy.other) == legacy.get(markers.other) and copy.other.beat == 4)
+    local durable = snapshot.durable(markers, {application = "markers", version = 1})
+    local kept = snapshot.loadDurable(durable, {application = "markers"})
+    assert(kept.own.label == "verse" and kept.other.beat == 4)
+end
+
 function M.restorePolicyDescriptorsSaveAsOrdinaryData(): nil
     local policy = channelpolicy.policy
     local channel = channelpolicy.Channel(name = "music", volume = 0.5, open = true)
@@ -60,6 +80,61 @@ function M.restorePolicyDescriptorsSaveAsOrdinaryData(): nil
     local discard = assert(policy.discard)
     discard(restored)
     assert(not restored.open)
+end
+
+function M.aSaveKeepsACoveredValueThroughItsPolicy(): nil
+    local channel = channelpolicy.Channel(name = "music", volume = 0.5, open = false)
+    local world: any = {players = {{channel = channel}}, again = channel, [channel] = "key"}
+    local copy = snapshot.load(snapshot.save(world))
+    local restored = copy.players[1].channel
+    -- `open` is not in the descriptor: `prepare` sets it.
+    assert(restored ~= channel and restored.open and restored.name == "music" and restored.volume == 0.5)
+    assert(legacy.get(restored) == legacy.get(channel))
+    assert(copy.again == restored and copy[restored] == "key")
+end
+
+function M.aDescriptorsCoveredValuesArePreparedFirstAndDiscardedLast(): nil
+    local _ = channelpolicy.takeEvents()
+    local channel = channelpolicy.Channel(name = "music", volume = 1, open = true)
+    local mixer = channelpolicy.Mixer(title = "main", inputs = {channel}, live = true)
+    local bytes = snapshot.save({mixer = mixer, channel = channel})
+    local copy = snapshot.load(bytes)
+    assert(copy.mixer.live and copy.mixer.inputs[1] == copy.channel)
+    assert(channelpolicy.takeEvents() == "prepare:music@channel prepare:main@mixer")
+
+    fails("no thanks", function(): nil
+        snapshot.load(bytes, {
+            validate = function(_: any): nil
+                error("no thanks")
+            end
+        })
+    end)
+    assert(channelpolicy.takeEvents() == "prepare:music@channel prepare:main@mixer discard:main discard:music")
+end
+
+function M.aDescriptorThatReachesItsOwnValueIsRefused(): nil
+    local mixer = channelpolicy.Mixer(title = "loop", inputs = {}, live = true)
+    mixer.inputs[1] = mixer
+    local bytes = snapshot.save({mixer = mixer})
+    fails("the resource at mixer reaches itself through its own descriptor", function(): nil
+        snapshot.load(bytes)
+    end)
+end
+
+function M.aDurableSavesHooksSeeAStandInForACoveredValue(): nil
+    local _ = channelpolicy.takeEvents()
+    local channel = channelpolicy.Channel(name = "music", volume = 0.25, open = true)
+    local options: snapshot.DurableOptions = {
+        application = "covered",
+        version = 1,
+        select = function(value: any): any
+            return {channel = value.channel, seen = value.channel.name == nil}
+        end
+    }
+    local bytes = snapshot.durable({channel = channel, dropped = 1}, options)
+    assert(channelpolicy.takeEvents() == "")
+    local copy = snapshot.loadDurable(bytes, {application = "covered"})
+    assert(copy.seen and copy.dropped == nil and copy.channel.open and copy.channel.volume == 0.25)
 end
 
 function M.anUncoveredResourceReachedThroughAnyNamesItsFieldPath(): nil

@@ -170,6 +170,20 @@ insert:step()
 `bindrecord(binding, value)` binds each named parameter from the member declared
 with that name, and refuses a parameter no member is named for.
 
+## Snapshots
+
+A [snapshot](snapshot-policies.md) of a program saves its connections and
+statements. A `:memory:` database is saved whole. A file database is reopened,
+and the restore is refused when its contents changed since the capture;
+`nupp.snapshot.fileStrategy(path, "reopen")` accepts whatever the file holds, and
+`"refuse"` refuses the capture. A restored connection keeps its foreign key
+setting, busy timeout and last inserted row id. Other per-connection pragmas
+return to their defaults.
+
+A statement is prepared again with its bound values, ready for its first
+`step()`. A capture is refused while a statement is between rows, inside a
+transaction, and when the connection has temporary tables or attached databases.
+
 ## Hosts
 
 `sqlite` is provided on the native core: macOS, Linux and Windows on ARM64.

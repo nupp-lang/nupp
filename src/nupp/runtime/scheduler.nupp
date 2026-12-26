@@ -230,6 +230,16 @@ local function stale(entry: any): boolean
     return scope.closed or (scope.live + scope.forks == 0 and not scope.bodyActive)
 end
 
+local function timerWaits(): boolean
+    for _, entry in ipairs(timers) do
+        if not stale(entry) then
+            return true
+        end
+    end
+
+    return false
+end
+
 local deadlinepassed: function(any): nil
 
 local function fire(entry: any): nil
@@ -1866,27 +1876,27 @@ installOwnerWait(waitOwnerCall, ownerActiveCall)
 -- A checkpoint (nupp.vm.snapshot's saveThread) binds this module's functions
 -- and variables to the running instance instead of copying them, so a
 -- restored game has one scheduler. What a game keeps here beside its tasks'
--- records travels with it: the scopes its coroutines opened and the ready
--- queue.
+-- records travels with it: the scopes its coroutines opened, the ready queue
+-- and the timers.
 
 --- The tables whose functions reach this module's state.
 export function snapshotRoots(): {any}
     return {methods, ScopeMethods, ScopeMT, {runone, step, drive, park, wake, enqueue, removeReady}}
 end
 
---- Why the scheduler's tasks cannot be captured now, or nil: a timer, a
---- suspension source or I/O would wake one, and the capture cannot carry it.
-export function captureProblem(): string?
+--- The tables here a stopped frame may hold, by the name a checkpoint binds
+--- each to the running instance's by.
+export function snapshotTables(): {[any]: string}
+    return {[timers] = "scheduler timers"}
+end
+
+--- Why the scheduler's tasks cannot be captured now, or nil: a suspension
+--- source or I/O would wake one, or a timer the capture does not carry, unless
+--- `carriesTimers` says it does.
+export function captureProblem(carriesTimers: boolean): string?
     -- Reads the timers and changes nothing: a dedicated worker's driver asks
     -- this while its entry may be stopped inside a change to them.
-    local waiting = false
-    for _, entry in ipairs(timers) do
-        if not stale(entry) then
-            waiting = true
-            break
-        end
-    end
-    if waiting then
+    if not carriesTimers and timerWaits() then
         return "a task or scope waits on a timer"
     elseif #suspended > 0 then
         return "a task waits on a suspension source"
@@ -1913,11 +1923,55 @@ export function captureQueue(): any
     return {first = firstReady, last = lastReady, count = readyCount}
 end
 
---- Takes in what a restored game kept here: each coroutine's scopes and the
---- ready queue. The scheduler must have no ready task of its own.
-export function adopt(scopes: {[thread]: any}, queue: any): nil
+--- The timers, which a checkpoint captures as they stand, since a game may be
+--- stopped inside a change to them, and the clock they were set by. A passed
+--- one keeps its place but nothing it named. Nil when there are none.
+export function captureTimers(): any
+    if #timers == 0 then
+        return nil
+    end
+    local entries: {any} = {}
+    for index, entry in ipairs(timers) do
+        entries[index] = stale(entry) and {at = entry.at, seq = entry.seq, waiter = {done = true}} or entry
+    end
+
+    return {entries = entries, sequence = sequence, now = calls.now()}
+end
+
+-- Sets a restored game's timers. A deadline keeps its distance from now: a
+-- supervised game's clock goes on from the captured time, and any other
+-- process has its own.
+local function adoptTimers(saved: any): nil
+    if timerWaits() then
+        error("snapshot: a game with timers needs a scheduler with none", 0)
+    end
+    local shift = (calls.now() as number) - (saved.now as number)
+    for index = #timers, 1, -1 do
+        timers[index] = nil
+    end
+    local moved: {[any]: boolean} = {}
+    for index, entry in ipairs(saved.entries) do
+        if shift ~= 0 and not moved[entry] then
+            moved[entry] = true
+            entry.at = entry.at + shift
+            if entry.scope ~= nil then
+                entry.scope.deadline = entry.at
+            end
+        end
+        timers[index] = entry
+    end
+    sequence = saved.sequence
+end
+
+--- Takes in what a restored game kept here: each coroutine's scopes, the
+--- ready queue and the timers. The scheduler must have no ready task or timer
+--- of its own when the game has one.
+export function adopt(scopes: {[thread]: any}, queue: any, pending: any): nil
     if queue ~= nil and queue.count > 0 and readyCount ~= 0 then
         error("snapshot: a game with ready tasks needs a scheduler with none ready", 0)
+    end
+    if pending ~= nil then
+        adoptTimers(pending)
     end
     for thread, opened in pairs(scopes) do
         coroutinescopes[thread] = opened

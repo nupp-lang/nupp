@@ -15,7 +15,7 @@ local M = {}
 local function source(text)
     local path, name = "=core_budget_fixture.nupp", "core_budget_fixture"
     local parsed = parser.parse(text, path)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
@@ -23,7 +23,7 @@ local function source(text)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local catalog = program.describe({{name = name, path = path, parsed = parsed, diagnostics = diagnostics}}, name)
 

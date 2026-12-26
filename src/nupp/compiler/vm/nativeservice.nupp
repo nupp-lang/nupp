@@ -4155,7 +4155,7 @@ export function buildUnits(fixtures: any, rootNames: any, handlers: {[string]: b
         unitModules[name] = true
         requested[#requested + 1] = {moduleName = name, path = path}
     end)
-    local verified = unit.session(root, requested, targetTriple or "aarch64-apple-darwin", include, true)
+    local verified = unit.session(root, requested, targetTriple or "aarch64-apple-darwin", include, true, true)
     local entries = {}
     for _, item in ipairs(rootNames) do
         local region = verified.module(item[1])

@@ -22,118 +22,122 @@ See `docs/reference/diagnostics.md` for the shape of what is being rendered, and
 module nupp.compiler.diagnostics
 
 const terminal = require("io.cli")
-const {type Source, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
+const {type Source, lineAndColumn, placeIn, sourceReader} = require("nupp.compiler.diagnosticsource")
 
 local policy = require("nupp.compiler.diagnosticpolicy")
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local diagnosticreport = require("nupp.compiler.diagnosticreport")
 
 export const isFatal = policy.isFatal
 
 export const severityOf = policy.severityOf
 
--- Keep explicit locations for diagnostics that still carry them, including
--- tools reporting a line in a file we could not read.
-local function location(source: Source?, diagnostic: any): integer, integer
-    if diagnostic.line then
-        return diagnostic.line, diagnostic.col or 0
-    end
-    local at = positionAtByte(source, diagnostic.offset)
-
-    return at.line, at.column
-end
-
-local function lineText(source: Source?, line: integer): string?
-    if not source or line < 1 then
-        return nil
-    end
-    local start = source.lineStarts[line]
-    if not start then
-        return nil
-    end
-    local following = source.lineStarts[line + 1]
-    local finish = following and following - 2 or #source.text
-
-    return (source.text:sub(start, finish):gsub("\r$", ""))
-end
-
---- The quoted source line and the caret run under it, appended to the report. Nothing
---- is appended when the source could not be read, since a rail with no line beside it
---- says less than leaving it out.
-local function writeSourceMark(out, style, paint, source, line, column, width)
-    local shown = lineText(source, line)
-    if not shown then
-        return
-    end
-    local number = tostring(line)
-    local col = math.max(1, column)
-    -- Tabs are copied through rather than counted as one column, so the carets land
-    -- under the span however the line was indented.
-    local prefix = shown:sub(1, col - 1):gsub("[^\t]", " ")
-    local available = math.max(1, #shown - col + 1)
-    local length = math.max(1, math.min(width or 1, available))
-    local rail = style.gutter(" " .. number .. " |")
-    local blank = style.gutter(" " .. (" "):rep(#number) .. " |")
-    out[#out + 1] = rail .. " " .. shown .. "\n"
-    out[#out + 1] = blank .. " " .. prefix .. paint("^" .. ("~"):rep(length - 1)) .. "\n"
-end
-
 --- Render one report without writing it or changing the diagnostics.
-export function render(values: {any}, style: terminal.Style): string, boolean
-    local failed = false
-    local out: {string} = {}
-    local sourceFor = sourceReader()
+---
+--- @param values what to print, in order
+--- @param style how to color it
+--- @param read the text of a file, or nil to read each from disk
+export function render(
+    values: {diagnosticMod.Diagnostic},
+    style: terminal.Style,
+    read: (function(string?): Source?)?
+): string, boolean
+    return diagnosticreport.render(values, style, read)
+end
 
-    for _, diagnostic in ipairs(values) do
-        local source = sourceFor(diagnostic.filename)
-        local line, column = location(source, diagnostic)
-        local severity = policy.severityOf(diagnostic)
-        if severity == "error" then
-            failed = true
-        end
-        local paint = terminal.severity(style, severity)
-        local code = diagnostic.code or ""
-        if diagnostic.lint then
-            -- The name is what a suppression or a config entry writes, so it is said
-            -- beside the code rather than instead of it.
-            code = code ~= "" and (code .. " " .. diagnostic.lint) or diagnostic.lint
-        end
-        if code ~= "" then
-            code = style.faint(code .. ":") .. " "
-        end
-        out[
-            #out + 1
-        ] = style.path(
-            ("%s:%d:%d:"):format(diagnostic.filename or "?", line, column)
-        ) .. " " .. paint(
-            severity
-        ) .. ": " .. code .. (
-            diagnostic.status and ("[" .. diagnostic.status .. "] ") or ""
-        ) .. style.strong(diagnostic.msg or "error") .. "\n"
-        writeSourceMark(out, style, paint, source, line, column, diagnostic.length)
-        local notePaint = terminal.severity(style, "note")
-        for _, related in ipairs(diagnostic.related or {}) do
-            local path = related.filename or diagnostic.filename
-            local other = sourceFor(path)
-            local row, col = location(other, related)
-            out[
-                #out + 1
-            ] = style.path(
-                ("%s:%d:%d:"):format(path or "?", row, col)
-            ) .. " " .. notePaint("note") .. ": " .. (related.message or "related location") .. "\n"
-            writeSourceMark(out, style, notePaint, other, row, col, related.length)
-        end
-        for _, note in ipairs(diagnostic.notes or {}) do
-            out[#out + 1] = notePaint("note") .. ": " .. note .. "\n"
-        end
-        if diagnostic.help then
-            out[#out + 1] = terminal.severity(style, "help")("help") .. ": " .. diagnostic.help .. "\n"
-        end
+--- Where a diagnostic is, as `file:line:column`.
+---
+--- @param value the diagnostic
+--- @param source the file's text, or nil to read it from disk
+export function where(value: diagnosticMod.Diagnostic, source: string?): string
+    local line, column = 0, 0
+    if source ~= nil then
+        line, column = lineAndColumn(source, value.span.offset)
+    else
+        local at = placeIn(sourceReader()(value.span.file), value.span.file, value.span.offset)
+        line, column = at.line, at.column
     end
 
-    return table.concat(out), failed
+    return ("%s:%d:%d"):format(value.span.file ~= "" and value.span.file or "?", line, column)
+end
+
+--- The steps of a loop over a list.
+export record Steps
+    held: {diagnosticMod.Diagnostic}
+    at: integer
+
+    function __next(self): diagnosticMod.Diagnostic?
+        self.at += 1
+
+        return self.held[self.at]
+    end
+end
+
+-- What reads the files a list's diagnostics are in, made when it is first asked.
+local function textOf(held: any): function(string?): Source?
+    if held.read == nil then
+        held.read = sourceReader(held.texts)
+    end
+
+    return held.read
+end
+
+--- What a check or a compile said, with the text it said it about. The text of a
+--- file is indexed when something first asks for a line in it.
+export record Diagnostics
+    held: {diagnosticMod.Diagnostic}
+
+    --- The text of files that are not on disk as they were checked.
+    texts: {[string]: string}
+
+    read: (function(string?): Source?)?
+
+    function __len(self): integer
+        return #self.held
+    end
+
+    function __index(self, index: integer): diagnosticMod.Diagnostic?
+        return self.held[index]
+    end
+
+    function __iter(self): Steps
+        return Steps(held = self.held, at = 0)
+    end
+
+    --- The text report.
+    function __tostring(self): string
+        return diagnosticreport.text(self.held, textOf(self))
+    end
+
+    --- The 1-based line and byte column a span starts at, or two zeros for one
+    --- with no place in source.
+    function position(self, span: diagnosticMod.Span): (integer, integer)
+        local at = placeIn(textOf(self)(span.file), span.file, span.offset)
+
+        return at.line, at.column
+    end
+
+    --- The source a span covers.
+    function text(self, span: diagnosticMod.Span): string
+        local source = textOf(self)(span.file)
+        if source == nil or span.offset < 1 then
+            return ""
+        end
+
+        return source.text:sub(span.offset, span.offset + span.length - 1)
+    end
+end
+
+--- `values` as a list that can place and print itself.
+---
+--- @param values the diagnostics
+--- @param texts the text of each file by name, for files not read from disk
+export function list(values: {diagnosticMod.Diagnostic}, texts: {[string]: string}?): Diagnostics
+    return Diagnostics(held = values, texts = texts or {}, read = nil)
 end
 
 --- Writes diagnostics and returns whether an error was present.
-export function report(values: {any}): boolean
+export function report(values: {diagnosticMod.Diagnostic}): boolean
     if #values == 0 then
         return false
     end

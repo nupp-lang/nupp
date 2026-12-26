@@ -29,6 +29,7 @@ local corepiece = require("nupp.compiler.vm.corepiece")
 local corelink = require("nupp.compiler.vm.corelink")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local fingerprint = require("nupp.compiler.project.fingerprint")
+local builtins = require("nupp.compiler.project.builtins")
 local route = require("nupp.compiler.pe.route")
 local coverage = require("nupp.compiler.coverage")
 local piecestore = require("nupp.core.piecestore")
@@ -76,6 +77,9 @@ end
 -- The namespace of the VM's host modules, which the core answers only where
 -- `graph.coremodule` maps one.
 const VM_HOST_PREFIX = "nupp.vm."
+
+-- What a program compiles source with as it runs (compiler.internal.units).
+const COMPILER_SERVICE = "nupp.compiler.vm.unit"
 -- The suffix a Nupp source file has.
 const NUPP_SUFFIX = ".nupp"
 -- Where the program a declared case names is staged, under the checkout: a
@@ -471,6 +475,7 @@ local CASES: {[string]: {
     sqliteapi = {fixture = "catalog-sqlite-api", version = 8, follow = true},
     sqlitetransactions = {fixture = "catalog-sqlite-transactions", version = 8, follow = true},
     sqliterecords = {fixture = "catalog-sqlite-records", version = 8, follow = true},
+    sqlitesnapshot = {fixture = "catalog-sqlite-snapshot", version = 8, follow = true},
     -- Library behaviors the test runner's suites lean on.
     runnersmall = {fixture = "catalog-runner-small", version = 8},
     -- A plain Lua chunk the host compiles, as the runner's suites are.
@@ -1243,6 +1248,51 @@ local function portable(root: string, library: string, seen: {[string]: boolean}
     return answer
 end
 
+-- The module that keeps `library` from being carried and the one it needs that has no
+-- answer on the core, or that module alone when its source cannot be read.
+local function rejected(root: string, library: string, seen: {[string]: boolean}): (string, string?)
+    seen[library] = true
+    local graph: any = require("nupp.compiler.vm.graph")
+    local source = read(root .. "/" .. library .. (library:sub(-4) == ".lua" and "" or ".nupp"))
+    local parsed = parser.parse(source, root .. "/" .. library)
+    local declared = cst.declaredModule(parsed.root)
+    local needed: {string} = {}
+    local backend = declared and require("nupp.compiler.native").backend(declared)
+    if backend and (librarypath(root, backend) ~= nil or not graph.corecallmodule(backend)) then
+        needed[1] = backend
+    end
+    for name in source:gmatch("require%(%s*[\"']([%w%._]+)[\"']%s*%)") do
+        needed[#needed + 1] = name
+    end
+    for _, name in ipairs(needed) do
+        local found = librarypath(root, name)
+        if found == nil then
+            if name == backend or unansweredhost(name) then
+                return declared or library, name
+            end
+        elseif found == "src/" .. NATIVE_HOST_LOADER:gsub("%.", "/") and not portable(root, found) then
+            return declared or library, name
+        elseif not seen[found] and not portable(root, found) then
+            return rejected(root, found, seen)
+        end
+    end
+
+    return declared or library, nil
+end
+
+--- Why a program that compiles source as it runs cannot carry the compiler, whose
+--- module `library` is. A package that left one of its modules out would fail far
+--- from the build that made it.
+export function compilerProblem(root: string, library: string): string
+    local module, needed = rejected(root, library, {})
+    local why = needed and " needs " .. needed .. ", which the core does not answer" or " cannot be carried"
+
+    return "the program uses `compiler`, and "
+        .. module
+        .. why
+        .. ". Build it with `--without compiler` to leave the compiler out"
+end
+
 -- Whether `path` names a file from the root of a file system, Windows' drive
 -- letters included.
 local function rooted(path: string): boolean
@@ -1528,7 +1578,11 @@ local function moduleRequests(
 
     local graph: any = require("nupp.compiler.vm.graph")
     local required, dynamic = requiredmodules(parsed.root or parsed, source, follow)
+    local omitted = projectEntry ~= nil and builtins.omitsCompiler(projectEntry.inc.env.config._without)
     for _, name in ipairs(required) do
+        if omitted and name == COMPILER_SERVICE then
+            continue
+        end
         local sourcePath: string? = nil
         if projectEntry ~= nil and graph.coremodule(name) == name then
             local project = projectScope or projectEntry.inc
@@ -1557,6 +1611,8 @@ local function moduleRequests(
                     end
                     if available then
                         reach(library)
+                    elseif name == COMPILER_SERVICE then
+                        error(compilerProblem(root, library), 0)
                     end
                 end
             elseif staging and not dynamic[name] then
@@ -2480,7 +2536,10 @@ local function programCatalog(
             })
         end
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", path .. ":" .. tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+            assert(
+                diagnostic.severity ~= "error",
+                require("nupp.compiler.diagnostics").where(diagnostic) .. ": " .. diagnostic.message
+            )
         end
         local module = catalogModule(declared, path, parsed, diagnostics)
         if useRequests and type(recorded["interface"]) == "string" then

@@ -7,6 +7,8 @@ requires, not something the checker merely reads.
 ]]
 module nupp.tools.cli.importc
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
+local diagnosticsource = require("nupp.compiler.diagnosticsource")
 local usageError = require("nupp.tools.cli.error").forCommand("import-c")
 local cliModule = require("io.cli")
 local report = require("nupp.tools.cli.report")
@@ -37,9 +39,13 @@ local REPORT_SCHEMA = {
 
 --- An importer message as a diagnostic: a warning at the header line it names, when
 --- it names one.
-local function warningDiagnostic(header: string, warning: string): {[string]: any}
+local function warningDiagnostic(header: string, warning: string): diagnosticMod.Diagnostic
     local line, message = warning:match("^[^:]+:(%d+): (.*)$")
-    return {filename = header, line = line and tonumber(line) or nil, severity = "warning", msg = message or warning,}
+    local offset = line
+        and diagnosticsource.offsetAt(diagnosticsource.sourceReader()(header), tonumber(line) as integer, 1)
+        or 0
+
+    return diagnosticMod.at(header, offset, 0, "", message or warning, {severity = "warning"})
 end
 
 -- An inspection writes nothing, so a header outside every root still names a

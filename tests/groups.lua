@@ -81,7 +81,7 @@ local groups = {
         "templatevariabletest",
     },
 
-    ["gpu"] = {"gputest", "gpudevicetest", "gpuspirvtest"},
+    ["gpu"] = {"gputest", "gpudevicetest", "gpusnapshottest", "gpuspirvtest"},
     -- The SDL3 device bindings and runtime module, which a live SDL3 library
     -- turns from skips into conformance.
     ["device"] = {"gamepadtest", "sdlbindingstest", "sdlgamepadtest", "sdlpumptest", "sdlruntimetest", "sdlwindowtest"},
@@ -168,18 +168,19 @@ allocatorcontracttest aotinstructionstest aotrelationstest aotsimdindicestest ao
 aotverifytest aotvisittest allowtest apishortnamestest argumentplucktest
 associatedcompletetest associatedcomposetest associatedconformancetest associatedcycletest associateddecltest
 associatedgradualtest associatedlookuptest associatedmetadatatest associatedprojectiontest associatedsyntaxtest
-bindingpatterntest callableconstructiontest checktest declarationwitnessestest discardtest editiontest
+bindingpatterntest callableconstructiontest checktest declarationwitnessestest diagnosticrecordtest discardtest editiontest
 editionmigratetest
 doexpressiontest channelcontracttest nosuspendlooptest nosuspendtest raisestest heapfactstest nogctest storeeffectstest
 sendabletest exhausttest indexedassignmenttest inlinemethodtest memberstest
 methodtest methodprotocoltest operatormethodstest orexittest automaticdestructiontest ownershipflowtest ownershipregiontest
+paralleljobstest
 packtest privateexporttest reifiablerecordtest snapshotpolicytest structtest unusedtest
 conststrtest deriveacceptancetest derivematerializetest derivetest fieldcodecmaterializetest
 materializeobservetest prefercomptimetest typeprovidertest cabitest carraytest
 cdecltest layouttest targetvectorlayouttest bulkcolumntest concatbuffertest
 gentest loopclosuretest loweringinvarianttest neutralpolicytest optimizetest
 passpermutationtest runtimereflectiontest spanloweringtest switchplantest tableintrinsictest
-tier2test zoneintrinsictest analysisquerytest bundleddeclstest interfacehashtest interfaceimagetest plaincodectest
+tier2test zoneintrinsictest analysisquerytest bundleddeclstest unitstest interfacehashtest interfaceimagetest plaincodectest
 parallelcheckprotocoltest annotationtest elseiftest lexertest
 parsertest switchtest typedtest binderidentitytest intersectiontest
 narrowingtest narrowtest normalizetest operatortest reflectiontest
@@ -240,7 +241,7 @@ rusttoolchaintest toolchaintest
 end
 
 for name in (
-    "compressiontest digestboundarytest eventstest gpudevicetest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
+    "compressiontest digestboundarytest eventstest gpudevicetest gpusnapshottest gpuspirvtest gputest hashstreamtest portableiocontractstest processcompat_test sdlbindingstest sdlgamepadtest sdlpumptest sdlruntimetest sdlwindowtest streamadapterstest"
 ):gmatch("%S+") do
     scopes[name] = "integration"
 end
@@ -652,6 +653,7 @@ compiler/project/contracts/process
 compiler/project/contracts/syntax
 compiler/project/contracts/tasks
 compiler/project/contracts/test
+compiler/runtime
 compiler/types
 core/guests
 core/typed
@@ -877,6 +879,7 @@ projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 )
 requires("core", "the GPU providers, which bind their libraries only on the core", [[
 gpudevicetest
+gpusnapshottest
 gpuspirvtest
 ]])
 requires(

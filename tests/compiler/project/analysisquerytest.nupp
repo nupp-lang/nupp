@@ -369,7 +369,7 @@ put({}, "k", 1)
     local found: any
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2112" then
-            found = diag.msg
+            found = diag.message
         end
     end
     assert(found and found:find("reads = \"q\"", 1, true), "a contract without the key is refused: " .. tostring(found))

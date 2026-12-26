@@ -159,7 +159,7 @@ function M.sessionRefusesSignatureAndDeclarationChanges(): nil
         local result = session:prepare({path})
         testAssert.eq(result.kind, "restart-required", case[3])
         testAssert.eq(result.reason.kind, case[2], case[3])
-        assert(result.diagnostics[1].msg:find(case[3], 1, true), result.diagnostics[1].msg)
+        assert(result.diagnostics[1].message:find(case[3], 1, true), result.diagnostics[1].message)
     end
 end
 
@@ -217,7 +217,10 @@ function M.sessionRefusesRecordLayoutChanges(): nil
         local result = session:prepare({path})
         testAssert.eq(result.kind, "restart-required", case[1])
         testAssert.eq(result.reason.kind, "record-layout", case[1])
-        assert(result.diagnostics[1].msg:find("record layout changed in main", 1, true), result.diagnostics[1].msg)
+        assert(
+            result.diagnostics[1].message:find("record layout changed in main", 1, true),
+            result.diagnostics[1].message
+        )
         testAssert.eq(session.generation, 1, case[1])
     end
 
@@ -228,7 +231,7 @@ function M.sessionRefusesRecordLayoutChanges(): nil
     write(path, (before:gsub("return p.x", "return p.x * 2")))
     session:diskChanged(path, 2)
     local result = session:prepare({path})
-    testAssert.eq(result.kind, "prepared", result.diagnostics and result.diagnostics[1].msg)
+    testAssert.eq(result.kind, "prepared", result.diagnostics and result.diagnostics[1].message)
 end
 
 function M.selfRecursionUsesNewPrivateImplementation(): nil
@@ -388,7 +391,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
     local refused = driver.poll()
     testAssert.eq(refused.kind, "restart-required")
     testAssert.eq(refused.diagnostics[1].code, "NUPP5001")
-    assert(refused.diagnostics[1].msg:find("refused the staged bodies", 1, true), refused.diagnostics[1].msg)
+    assert(refused.diagnostics[1].message:find("refused the staged bodies", 1, true), refused.diagnostics[1].message)
     testAssert.eq(published, 0, "a refused stage is never published")
     testAssert.eq(session.generation, 1)
     assert(session.running.main == live, "the running manifest is the one that loaded")
@@ -398,7 +401,7 @@ function M.refusedStageOrPublishLeavesTheSessionOnItsGeneration(): nil
     write(path, source(11, 21))
     local unpublished = driver.poll()
     testAssert.eq(unpublished.kind, "diagnostics")
-    assert(unpublished.diagnostics[1].msg:find("refused to publish", 1, true), unpublished.diagnostics[1].msg)
+    assert(unpublished.diagnostics[1].message:find("refused to publish", 1, true), unpublished.diagnostics[1].message)
     testAssert.eq(session.generation, 1)
     assert(session.running.main == live, "a refused publish commits nothing")
 

@@ -210,6 +210,7 @@
     "guest:sqliteapi": 269,
     "guest:sqlitecodec": 197,
     "guest:sqliterecords": 425,
+    "guest:sqlitesnapshot": 900,
     "guest:sqlitetransactions": 896,
     "guest:standardosfirst": 546,
     "guest:storagebasics": 84,

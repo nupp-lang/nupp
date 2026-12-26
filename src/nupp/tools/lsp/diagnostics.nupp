@@ -13,6 +13,8 @@ that defines it.
 ]]
 module nupp.tools.lsp.diagnostics
 
+const {libraryText} = require("nupp.compiler.diagnosticsource")
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local packagemanifest = require("nupp.compiler.packagemanifest")
 local text = require("nupp.tools.lsp.text")
 local wire = require("nupp.tools.lsp.wire")
@@ -45,7 +47,7 @@ export type Session = {
 --- What installing diagnostics gives the session back.
 export type Api = {
     --- The compiler's diagnostics for a file, converted to the protocol's.
-    toLspDiagnostics: function(errors: {any}, source: string?): {any},
+    toLspDiagnostics: function(errors: {diagnosticMod.Diagnostic}, source: string?): {any},
 
     --- Rechecks a document and publishes what changed, answering whether it did.
     checkAndPublish: function(uri: string, force: boolean?): boolean,
@@ -80,33 +82,32 @@ export function install(s: Session): Api
     local function toLspDiagnostics(errors, source)
         local out = wire.array({})
         for _, e in ipairs(errors) do
-            local start = source and positionAtOffset(source, e.offset or 1)
-                or {line = math.max(0, (e.line or 1) - 1), character = math.max(0, (e.col or 1) - 1)}
-            local finish = source and positionAtOffset(source, (e.offset or 1) + (e.length or 0))
-                or {line = start.line, character = start.character + (e.length or 1)}
+            local offset = math.max(1, e.span.offset)
+            local start = source and positionAtOffset(source, offset) or {line = 0, character = 0}
+            local finish = source and positionAtOffset(source, offset + e.span.length)
+                or {line = 0, character = e.span.length}
             local related = wire.array({})
             for _, item in ipairs(e.related or {}) do
-                local path = item.filename or e.filename
-                local uri = path and pathToUri(path) or nil
+                local path = item.span.file
+                local uri = path ~= "" and pathToUri(path) or nil
                 local relatedDoc = uri and s.documents[uri] or nil
                 local relatedSource = relatedDoc and relatedDoc.text
-                    or (path and s.inc.fileText(path))
-                    or (path and readFile(path))
-                local relatedStart = relatedSource and positionAtOffset(relatedSource, item.offset or 1)
-                    or {line = math.max(0, (item.line or 1) - 1), character = math.max(0, (item.col or 1) - 1)}
-                local relatedFinish = relatedSource
-                    and positionAtOffset(relatedSource, (item.offset or 1) + (item.length or 0))
-                    or {line = relatedStart.line, character = relatedStart.character + (item.length or 1)}
+                    or (uri and s.inc.fileText(path))
+                    or (uri and (readFile(path) or libraryText(path)))
+                local at = math.max(1, item.span.offset)
+                local relatedStart = relatedSource and positionAtOffset(relatedSource, at) or {line = 0, character = 0}
+                local relatedFinish = relatedSource and positionAtOffset(relatedSource, at + item.span.length)
+                    or {line = 0, character = item.span.length}
                 if uri then
                     related[
                         #related + 1
                     ] = {
                         location = {uri = uri, range = {start = relatedStart, ["end"] = relatedFinish}},
-                        message = item.message or item.msg or "related location",
+                        message = item.message,
                     }
                 end
             end
-            local message = e.msg
+            local message = e.message
             for _, note in ipairs(e.notes or {}) do
                 message = message .. "\n\nnote: " .. note
             end
@@ -118,7 +119,7 @@ export function install(s: Session): Api
             ] = {
                 range = {start = start, ["end"] = finish,},
                 severity = PROTOCOL_SEVERITY[EDITOR_ADVICE[e.code] or e.severity] or 1,
-                code = e.code or "NUPP1001",
+                code = e.code ~= "" and e.code or "NUPP1001",
                 source = "nupp",
                 message = message,
                 relatedInformation = #related > 0 and related or nil,

@@ -1,0 +1,263 @@
+module nupp.runtime.typed.handlers.value
+
+--[[
+Instructions on value slots alone: captured variables, constants, and the tests
+of a value's truth. Each means what today's instruction it stands for does.
+
+A variable captured by reference lives in a cell, a collected object of one
+value, which is not laid out as a typed object. Loading one or storing into it
+fails when its slot holds anything else, as a chunk's check does not follow
+which slots hold a cell. A string constant is an entry of the function's typed
+pool, and is made the first time an instruction names it, so `KSTR` may
+collect. `JT.V` and `JF.V` jump forward alone, which the verifier and a chunk's
+check hold them to: a jump back is where a budget is charged and a cancelled
+program stops, and today's jumps do both.
+
+| Opcode | Operands |
+| --- | --- |
+| `GETCELL.V` | `a` defined from the cell in slot `b` |
+| `SETCELL.V` | the cell in slot `a` set to slot `b` |
+| `GETUPVAL.V` | `a` defined from capture `d` of the running closure |
+| `KV` | `a` defined as nil, false or true, where `d` is 0, 1 or 2 |
+| `KSTR` | `a` defined as string `d` of the function's typed pool |
+| `JT.V`, `JF.V` | a jump by `d` when slot `a` is true, or is false or nil |
+| `NOT.V` | `a` defined as whether slot `b` is false or nil |
+| `ISNIL.V` | `a` defined as whether slot `b` is nil |
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const heap = require("nupp.runtime.vm.heap")
+const ops = require("nupp.runtime.core.guestops")
+const guestscope = require("nupp.runtime.core.guestscope")
+local {fieldA, fieldB, fieldD, nextInstruction, jumpTarget} = require("nupp.runtime.typed.handlers.fields")
+local {isFalse, plainValue} = require("nupp.runtime.typed.handlers.objects")
+
+--- Value slot `a` holding what the cell in slot `b` does.
+export const GETCELL = declare.family({
+    name = "GETCELL",
+    types = {"V"},
+    operands = {a = "out v", b = "v"},
+    allocates = false,
+    suspends = false
+})
+
+--- The cell in slot `a` set to value slot `b`.
+export const SETCELL = declare.family({
+    name = "SETCELL",
+    types = {"V"},
+    operands = {a = "v", b = "v"},
+    allocates = false,
+    suspends = false
+})
+
+--- Value slot `a` holding capture `d` of the running closure.
+export const GETUPVAL = declare.family({
+    name = "GETUPVAL",
+    types = {"V"},
+    operands = {a = "out v", d = "n"},
+    allocates = false,
+    suspends = false
+})
+
+--- Value slot `a` holding nil, false or true, by `d`.
+export const KV = declare.family({name = "KV", operands = {a = "out v", d = "n"}, allocates = false, suspends = false})
+
+--- Value slot `a` holding string `d` of the function's typed pool.
+export const KSTR = declare.family({
+    name = "KSTR",
+    operands = {a = "out v", d = "k"},
+    allocates = true,
+    suspends = false,
+    pool = "string"
+})
+
+--- A jump forward by `d` instructions when slot `a` is neither false nor nil.
+export const JT = declare.family({
+    name = "JT",
+    types = {"V"},
+    operands = {a = "v", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+--- A jump forward by `d` instructions when slot `a` is false or nil.
+export const JF = declare.family({
+    name = "JF",
+    types = {"V"},
+    operands = {a = "v", d = "j"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+--- Value slot `a` holding whether slot `b` is false or nil.
+export const NOT = declare.family({
+    name = "NOT",
+    types = {"V"},
+    operands = {a = "out v", b = "v"},
+    allocates = false,
+    suspends = false
+})
+
+--- Value slot `a` holding whether slot `b` is nil.
+export const ISNIL = declare.family({
+    name = "ISNIL",
+    types = {"V"},
+    operands = {a = "out v", b = "v"},
+    allocates = false,
+    suspends = false
+})
+
+export function getcellV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local cell = ops.cellHeader(slots.readValue(frame, regs, fieldB(pc)))
+    if cell == 0ULL then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return native.fail()
+    end
+    local body = native.loadPointer(native.pointer(cell), native.fieldOffset<heap.Header>("auxPtr"))
+    slots.writeValue(frame, regs, fieldA(pc), native.load64(body, 0))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function setcellV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local cell = ops.cellHeader(slots.readValue(frame, regs, fieldA(pc)))
+    if cell == 0ULL then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return native.fail()
+    end
+    guestscope.store(ctx, cell, 0ULL, slots.readValue(frame, regs, fieldB(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function getupvalV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local captured = ops.capture(frame, native.word(fieldD(pc)))
+    if captured == 0ULL then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), native.load64(native.pointer(captured), 0))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function kv(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(frame, regs, fieldA(pc), plainValue(fieldD(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function kstr(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(frame, regs, fieldA(pc), ops.pooledString(ctx, frame, native.word(fieldD(pc))))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function jtV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if isFalse(slots.readValue(frame, regs, fieldA(pc))) then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+end
+
+export function jfV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if isFalse(slots.readValue(frame, regs, fieldA(pc))) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function notV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(
+        frame,
+        regs,
+        fieldA(pc),
+        native.chooseWord(isFalse(slots.readValue(frame, regs, fieldB(pc))), values.TRUE, values.FALSE)
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function isnilV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(
+        frame,
+        regs,
+        fieldA(pc),
+        native.chooseWord(slots.readValue(frame, regs, fieldB(pc)) == values.NIL, values.TRUE, values.FALSE)
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

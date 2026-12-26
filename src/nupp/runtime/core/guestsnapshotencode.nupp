@@ -92,7 +92,9 @@ const CHECK_BOOLEAN: uint64 = 3ULL
 --
 --   resource        2 kind, 3 descriptor
 --   table, set      2 metatable
---   record          2 shape, 3 slots, 4 slot count, 5 field names
+--   record          2 shape, 3 slots, 4 slot count, 5 field names, and for
+--                   one a restore policy covers 6 the table read for its
+--                   other entries
 --   thread          2 checkpoint
 --   typed storage   2 element kind, 3 bytes
 --   storage view    2 element kind, 3 owner, 4 offset, 5 count
@@ -1010,7 +1012,11 @@ local function writeAnswer(ctx: voidptr, e: voidptr, answer: uint64): uint64
     if scratch.wordAt(marksOf(e), cursor) & METATABLE ~= 0ULL and not tableKind then
         return REFUSED
     end
-    if tableKind and guestvalues.objkind(value) ~= heap.KIND_TABLE then
+    local source = value
+    if kind == KIND_RECORD and guestvalues.objkind(answered(answer, 6ULL)) == heap.KIND_TABLE then
+        source = answered(answer, 6ULL)
+    end
+    if tableKind and guestvalues.objkind(source) ~= heap.KIND_TABLE then
         return REFUSED
     end
     if kind == KIND_RESOURCE then
@@ -1036,7 +1042,7 @@ local function writeAnswer(ctx: voidptr, e: voidptr, answer: uint64): uint64
             local _ = scratch.push(slots, tables.get(names & values.PAYLOAD, values.TAG_INTEGER | index))
             index = index + 1ULL
         end
-        writeRecord(e, value & values.PAYLOAD, answered(answer, 2ULL) & values.PAYLOAD, count)
+        writeRecord(e, source & values.PAYLOAD, answered(answer, 2ULL) & values.PAYLOAD, count)
     elseif kind == KIND_CLOSURE or kind == KIND_CELL then
         local objectKind = guestvalues.objkind(value)
         if objectKind ~= heap.KIND_CLOSURE and objectKind ~= heap.KIND_CELL then
