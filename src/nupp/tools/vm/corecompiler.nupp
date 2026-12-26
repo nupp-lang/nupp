@@ -131,6 +131,10 @@ export function main(argv: {string}): integer
     local ok, problem = pcall(function(): nil
         local guestbuild = require("nupp.core.guestbuild")
         local producer = require("nupp.core.guestprogramproducer")
+        -- The build's workers read every source under the checkout, and give up
+        -- where one changes meanwhile, so the generated ones come first.
+        local declarations = require("nupp.build.declarations")
+        declarations.write(root as string, {declarations.STEP_PATH, declarations.BUILDERS_PATH})
         local caseName, name = COMPILER_CASE, COMPILER_BUNDLE
         -- Each lookup takes a second or more even when its library is built.
         -- Ask for both at once; libffi is staged once the bundle is written.

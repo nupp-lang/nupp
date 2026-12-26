@@ -887,12 +887,47 @@ export function sourcesAt(root: string): Sources
     return sources
 end
 
+-- Whether `a` and `b` hold the same texts under the same names.
+local function sameTexts(a: {[string]: string}, b: {[string]: string}): boolean
+    for name, text in pairs(a) do
+        if b[name] ~= text then
+            return false
+        end
+    end
+    for name in pairs(b) do
+        if a[name] == nil then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- What the last `write` generated, and from what: a build writes the outputs
+-- before it reads its sources, and again for the runtime it links.
+local lastSources: Sources? = nil
+local lastOutputs: {[string]: string} = {}
+
+local function outputsOf(sources: Sources): {[string]: string}
+    local last = lastSources
+    if last == nil
+        or last.list ~= sources.list
+        or not sameTexts(last.families, sources.families)
+        or not sameTexts(last.runtime or {}, sources.runtime or {})
+    then
+        lastOutputs = generate(sources)
+        lastSources = sources
+    end
+
+    return lastOutputs
+end
+
 --- Writes each output of `paths`, from the generation of the sources under
 --- `root`, unless it already holds that text, and answers their full paths.
 --- @raises string when the sources cannot be read or generated, or an output
 --- cannot be written
 export function write(root: string, paths: {string}): {string}
-    local outputs = generate(sourcesAt(root))
+    local outputs = outputsOf(sourcesAt(root))
     local targets: {string} = {}
     for index, path in ipairs(paths) do
         local text = outputs[path]
