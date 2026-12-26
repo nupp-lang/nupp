@@ -30,7 +30,7 @@ function M.anExpressionGivesItsValue(): nil
 end
 
 function M.aLastReturnGivesItsValue(): nil
-    local unit = assert(compiler.compile<integer>("local n = 6\nreturn n * 7", "answer"))
+    local unit = assert(compiler.compile<integer>("local n: integer = 6\nreturn n * 7", "answer"))
     testAssert.eq(unit:run({}), 42)
 end
 
@@ -55,20 +55,20 @@ function M.aFunctionKeepsWorkingAfterTheRun(): nil
     local unit = assert(
         compiler.compile<function(
             integer
-        ): integer>("local held = 40\nreturn function(n: integer): integer return held + n end", "adder")
+        ): integer>("local held: integer = 40\nreturn function(n: integer): integer return held + n end", "adder")
     )
     testAssert.eq(unit:run({})(2), 42)
 end
 
 function M.aModuleGivesItsExports(): nil
     local source = "module plugin\n\nexport function area(w: integer, h: integer): integer\n    return w * h\nend\n"
-    local unit = assert(compiler.compile<{area: function(integer, integer): integer}>(source, "plugin"))
+    local unit = assert(compiler.compile<{@readonly area: function(integer, integer): integer}>(source, "plugin"))
     testAssert.eq(unit:run({}).area(6, 7), 42)
 end
 
 function M.eachRunHasItsOwnState(): nil
     local source = "module counter\n\nlocal count: integer = 0\n\nexport function bump(): integer\n    count += 1\n    return count\nend\n"
-    local unit = assert(compiler.compile<{bump: function(): integer}>(source, "counter"))
+    local unit = assert(compiler.compile<{@readonly bump: function(): integer}>(source, "counter"))
     local first, second = unit:run({}), unit:run({})
     testAssert.eq(first.bump(), 1)
     testAssert.eq(first.bump(), 2)
@@ -121,7 +121,15 @@ end
 function M.anUndeclaredNameIsRefused(): nil
     local _, err = compiler.compile<integer>("10 + missing", "sum")
     local found = refused(err).diagnostics
-    testAssert.eq(found:text(assert(found[1]).span), "missing")
+    -- What the name leaves unknown is reported too, and first where it comes first.
+    local named: integer = 0
+    for item in found do
+        if item.code == "NUPP2105" then
+            named += 1
+            testAssert.eq(found:text(item.span), "missing")
+        end
+    end
+    testAssert.eq(named, 1)
 end
 
 function M.aSyntaxErrorIsPlacedInTheSource(): nil
