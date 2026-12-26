@@ -104,6 +104,6 @@ export function pop(state: voidptr, array: uint64): nil
     local stack = valuesStack(state)
     local address = array & values.PAYLOAD
     if native.load64(stack, native.fieldOffset<frames.DataStack>("cursor")) == address + reserved(length) then
-        native.store64(stack, native.fieldOffset<frames.DataStack>("cursor"), address)
+        frames.popStack(stack, address)
     end
 end

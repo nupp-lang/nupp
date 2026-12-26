@@ -176,8 +176,10 @@ local function capturing(node: any, moduleBindings: {[any]: boolean}): boolean
     return names(node)
 end
 
---- Every allocation in `root`, a checked module's tree, in source order.
-export function of(root: any): Found
+--- Every allocation in `root`, a checked module's tree, in source order. `within`, when
+--- given, lists the functions whose allocations are wanted, and only they and the
+--- functions inside them are read.
+export function of(root: any, within: {any}?): Found
     local found: {Site} = {}
     local parents: {[any]: any} = {}
     local uses: {[any]: {Use}} = {}
@@ -185,6 +187,7 @@ export function of(root: any): Found
     local becomes: {[any]: any} = {}
     local bound: {[any]: any} = {}
     local moduleBindings: {[any]: boolean} = {}
+    local entered: {[any]: boolean} = {}
 
     local function bindModule(node: any): nil
         for _, child in ipairs(node) do
@@ -241,6 +244,8 @@ export function of(root: any): Found
         end
     end
 
+    local enter: function(body: any)
+
     local function walk(node: any, body: any): nil
         if node == nil or cst.isToken(node) then
             return
@@ -260,14 +265,31 @@ export function of(root: any): Found
             known[#known + 1] = Use(node = node, body = body)
         end
         visit(node, body)
-        local inner = FUNCTIONS[node.kind] and node or body
+        if FUNCTIONS[node.kind] then
+            enter(node)
+            return
+        end
         for _, child in ipairs(node) do
             parents[child] = node
-            walk(child, inner)
+            walk(child, body)
         end
     end
 
-    walk(root, root)
+    -- Reads what function or module `body` runs, once.
+    enter = function(body: any): nil
+        if entered[body] then
+            return
+        end
+        entered[body] = true
+        for _, child in ipairs(body) do
+            parents[child] = body
+            walk(child, body)
+        end
+    end
+
+    for _, body in ipairs(within or {root}) do
+        enter(body)
+    end
 
     return Found(sites = found, parents = parents, uses = uses)
 end
