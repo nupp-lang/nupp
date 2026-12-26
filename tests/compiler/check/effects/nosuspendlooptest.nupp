@@ -73,6 +73,67 @@ function M.annotationErases(): nil
     )
 end
 
+-- What a file's functions do is worked out again whenever a function elsewhere
+-- changes what it does, on the tree and state the first time left.
+function M.workingOutEffectsAgainAnswersTheSame(): nil
+    local source = [[
+local function park(): boolean
+    coroutine.yield()
+    return true
+end
+
+local function add(left: integer, right: integer): integer
+    return left + right
+end
+
+local values = {2, 1}
+table.sort(values, function(left: integer, right: integer): boolean
+    return park() and left < right
+end)
+@nosuspend do
+    park()
+end
+@noalloc do
+    local made = {1}
+    print(made)
+end
+@noraise do
+    error("bad")
+end
+add(1, 2)
+local unused = 1
+return {park = park, add = add}
+]]
+    local result = parser.parse(source, "test.nupp")
+    assert(#result.errors == 0)
+    local finish: any = nil
+    check.check(result, "test.nupp", sharedEnv, {
+        walked = function(rest: any): nil
+            finish = rest
+        end
+    })
+
+    local function report(): (string, any, any)
+        local diags, moduleType, exports = finish()
+        local lines: {string} = {}
+        for index, diagnostic in ipairs(diags) do
+            lines[index] = diagnostic.line .. " " .. diagnostic.code .. " " .. diagnostic.msg
+        end
+
+        return table.concat(lines, "\n"), moduleType, exports
+    end
+
+    local first, firstType, firstExports = report()
+    for _, code in ipairs({"NUPP2701", "NUPP2702", "NUPP2710", "NUPP2711"}) do
+        assert(first:find(code, 1, true), code .. " is among them:\n" .. first)
+    end
+    local second, secondType, secondExports = report()
+    assert(first == second, "the same diagnostics:\n" .. first .. "\n---\n" .. second)
+    assert(firstType == secondType, "the same module type")
+    assert(firstExports ~= secondExports, "the first answer is not the table the second fills")
+    assert(firstExports.callGuarantees ~= secondExports.callGuarantees, "nor are its facts")
+end
+
 function M.cCallbackCallIsReportedOnce(): nil
     local source = [[
 local function park(): boolean

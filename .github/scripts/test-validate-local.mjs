@@ -275,17 +275,11 @@ test('local strength needs a result for every case', t => {
     }
 });
 
-function host(t, restoreExtension = 'mjs') {
+function host(t) {
     const p = project(t);
-    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'stage-leg-caches.sh', 'windows-current-compiler.sh',
-                        'trunk-compiler-keys.sh',
-                        'restore-queue-artifact.sh', 'lens-gate.lua']) {
+    for (const name of ['required-ci.sh', 'merge-suite-timings.sh', 'trunk-compiler-keys.sh', 'lens-gate.lua']) {
         p.write('.github/scripts/test-' + name);
     }
-    const restore = '.github/scripts/test-restore-pr-compiler.' + restoreExtension;
-    p.write(restore, restoreExtension === 'mjs'
-        ? "import {writeFileSync} from 'node:fs'; writeFileSync('.git/restore-checked','yes');\n"
-        : "open('.git/restore-checked','w').write('yes')\n");
     p.write('.github/scripts/validate-ci-coverage.lua');
     p.install('scripts/author-checks', ':');
     p.env.PATH = p.file('scripts') + ':' + p.env.PATH;
@@ -306,7 +300,6 @@ test('suite-only validation runs the selected workers without repeating the driv
     const head = commit();
     run(validator, [base, head]);
     assert.equal(existsSync(file('.git/driver-checked')), false);
-    assert.equal(read('.git/restore-checked'), 'yes');
     const targets = read('.git/calls').trim().split('\n');
     assert.ok(targets.includes('aarch64-unknown-linux-gnu'));
     assert.ok(targets.some(t => t.includes('-pc-windows-')));
@@ -318,16 +311,9 @@ test('suite-only validation runs the selected workers without repeating the driv
     assert.match(read('.git/calls'), /^x86_64-unknown-linux-gnu$/m);
 });
 
-test('local preflight rejects a broken cache staging fixture before dispatch', t => {
+test('local preflight propagates a failed compiler key check before dispatch', t => {
     const {base, commit, write, run} = host(t);
-    write('.github/scripts/test-stage-leg-caches.sh', 'exit 38\n');
-    const head = commit('specs/todo/compiler/staging.md');
-    run(validator, [base, head], 38);
-});
-
-test('local preflight propagates a failed Windows compiler probe before dispatch', t => {
-    const {base, commit, write, run} = host(t);
-    write('.github/scripts/test-windows-current-compiler.sh', 'exit 37\n');
+    write('.github/scripts/test-trunk-compiler-keys.sh', 'exit 37\n');
     const head = commit('specs/todo/compiler/another.md');
     run(validator, [base, head], 37);
 });
@@ -364,7 +350,6 @@ test('Windows worker runs both Win64 cases on the selected bridge', t => {
     assert.ok(expected.some(leg => leg.jobs === 1));
     assert.deepEqual(read('.git/shards').trim().split('\n'), expected.map(leg =>
         ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim()));
-    assert.equal(read('.git/restore-checked'), 'yes');
     const calls = read('.git/calls');
     const arm = plan(head).windowsTarget.startsWith('aarch64');
     assert.equal(calls.match(/--case=petieruptest\//g).length, 2);
@@ -656,11 +641,10 @@ exec "$@"`);
 });
 
 test('a successful host must finish its worker', t => {
-    const {install, commit, base, run, read, plan} = host(t, existsSync(join(scripts, 'test-restore-pr-compiler.py')) ? 'py' : 'mjs');
+    const {install, commit, base, run, plan} = host(t);
     install('scripts/nupp-validation-host', 'bash -n || exit 1\nexit 0');
     const head = commit('src/nupp/compiler/vm/nativeunit.nupp');
     const result = run(validator, [base, head], 2);
-    assert.equal(read('.git/restore-checked'), 'yes');
     for (const target of ['x86_64-unknown-linux-gnu', plan(head).windowsTarget]) {
         assert.ok(result.stderr.includes('Validation incomplete on ' + target + ' (host exit 0)'));
     }

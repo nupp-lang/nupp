@@ -981,6 +981,31 @@ local a = @marker 1
     testAssert.eq(checked("local a = @allow(unused-binding) 1"), "NUPP2112")
 end
 
+function M.aCallAboveAnUnsafeDeclarationNeedsUnsafeToo(): nil
+    local DANGER = "@unsafe\nexport function danger(): integer return 1 end\n"
+    local CALL = "export function run(): integer return danger() end\n"
+    testAssert.eq(checked(DANGER .. CALL), "NUPP2604", "a call below")
+    testAssert.eq(checked(CALL .. DANGER), "NUPP2604", "a call above")
+    testAssert.eq(
+        checked("export function run(): integer return @unsafe danger() end\n" .. DANGER),
+        "",
+        "a marked call above"
+    )
+end
+
+function M.unsafeInlineMethodsNeedUnsafeAtEachCall(): nil
+    local METHOD = "    @unsafe\n    function danger(self): integer return self.x end\n"
+    local CALLER = "    function run(self): integer return %sself:danger() end\n"
+
+    local function declared(first: string, second: string): string
+        return checked("export record R\n    x: integer\n" .. first .. second .. "end\n")
+    end
+
+    testAssert.eq(declared(METHOD, CALLER:format("")), "NUPP2604", "a call below")
+    testAssert.eq(declared(CALLER:format(""), METHOD), "NUPP2604", "a call above")
+    testAssert.eq(declared(CALLER:format("@unsafe "), METHOD), "", "a marked call")
+end
+
 function M.unsafeFunctionsNeedUnsafeAtEachCall(): nil
     local RAW = "@unsafe\nlocal function raw(n: integer): integer return n end\n"
     testAssert.eq(checked(RAW .. "local a = raw(1)"), "NUPP2604", "a bare call is refused")

@@ -109,6 +109,30 @@ function M.resolvesAUserTypesPolicyAndPreparesWhatItsDescriptorReachesFirst(): n
     end)
 end
 
+-- What a file's functions do is worked out again when a function elsewhere changes
+-- what it does, and its policies are resolved again with it.
+function M.resolvingPoliciesAgainAnswersTheSame(): nil
+    project({["game/world.nupp"] = WORLD, ["game/restore.nupp"] = RESTORE}, function(dir: any): any
+        local env: any = envMod.new(dir, {config = {include = {"."}}, cache = false})
+        local path = dir .. "/game/restore.nupp"
+        local parsed: any = parser.parse(RESTORE, path)
+        local finish: any = nil
+        loader("nupp.compiler.check").check(parsed, path, env, {
+            moduleName = "game.restore",
+            walked = function(rest: any): nil
+                finish = rest
+            end,
+        })
+        for _ = 1, 2 do
+            local diags = finish()
+            for _, diag in ipairs(diags) do
+                testAssert.ne(diag.severity, "error", diag.code .. " " .. diag.msg)
+            end
+            testAssert.eq(labels(parsed.restorePolicies), "Handle,Atlas", "each policy once, in order")
+        end
+    end)
+end
+
 function M.findsThePolicyAnotherModuleOfThePackageDeclares(): nil
     local scene = [[
 module game.scene
@@ -496,6 +520,30 @@ function M.preparationMayReopenReadAndAllocate(): nil
     testAssert.eq(#found, 0, "a reopen without truncation, reads and allocation are reversible")
 end
 
+function M.preparationMayIterateSortAndShowValuesOfAnyType(): nil
+    local found = prepareDiags(
+        [[
+        local held: any = state.mode
+        for item in held do
+            assert(item)
+        end
+        assert(("%s"):format(held) ~= "")
+        local list: {any} = {3, 1}
+        table.sort(list)]]
+    )
+    testAssert.eq(#found, 0, "the calls the checker writes for a value's methods are not the program's")
+end
+
+function M.whatALoopOverAnUntypedValueCallsIsStillJudged(): nil
+    local found = prepareDiags(
+        [[
+        for _ in os.execute("echo restored") as any do
+        end]]
+    )
+    testAssert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
+    assert(found[1].msg:find("preparing Log spawns a process", 1, true), found[1].msg)
+end
+
 function M.preparationMayNotWriteRequestOrSpawn(): nil
     local found = prepareDiags(
         [[
@@ -658,7 +706,7 @@ function M.aPrepareTheCheckerCannotSeeIsRefused(): nil
 
 local helpers = require("game.helpers")
 ]]
-    local source = namedPrepare(helpers, "tests.helpers.rebuild")
+    local source = namedPrepare(helpers, "helpers.rebuild")
     local found
     project(
         {

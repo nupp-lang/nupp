@@ -57,18 +57,6 @@ local function caseLeg(title, suites, shards)
     return {kind = "lane", title = title, select = "--case-shards=" .. suites, shards = shards, jobs = 1}
 end
 
---- Marks a leg the pull request's Windows subset runs. A pull request that
---- changes the runtime, the C bridge, processes or bundles runs these and
---- leaves the rest to the merge queue (`classifier.forPullRequest`). The
---- subset is the native gates (which run the bridge contracts), the
---- preflight, runner and worker-channel legs, the process suites and the
---- bundle cases, so it ends no later than the queue's slowest of those legs.
-local function pr(leg)
-    leg.pr = true
-
-    return leg
-end
-
 --- A leg that runs only when the change reaches `surface`, a key of `SURFACES`.
 local function when(surface, leg)
     assert(SURFACES[surface], surface)
@@ -282,73 +270,45 @@ composer.platforms = {
             -- Deal its independent cases into the existing case jobs.
             deadline(30, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
             deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
-            deadline(60, pr({kind = "gates", title = "native gates"})),
+            deadline(60, {kind = "gates", title = "native gates"}),
             -- The two Win64 tier cases under emulation can take about an hour
             -- on top of native preparation and the cold x64 bridge build.
             when(
                 "tier-up",
-                deadline(
-                    100,
-                    pr({
-                        kind = "win64-tier",
-                        title = "checked guest tier"
-                    })
-                )
+                deadline(100, {kind = "win64-tier", title = "checked guest tier"})
             ),
-            pr({
+            {
                 kind = "lane",
                 title = "native preflight",
                 select = "--group=windows-preflight --exclude=runnertest",
                 shards = 2,
                 jobs = 2,
                 timeout = 15
+            },
+            deadline(15, {
+                kind = "lane",
+                title = "runner",
+                select = "--case-shards=runnertest",
+                shards = 2,
+                jobs = 2
             }),
-            deadline(
-                15,
-                pr({
-                    kind = "lane",
-                    title = "runner",
-                    select = "--case-shards=runnertest",
-                    shards = 2,
-                    jobs = 2
-                })
-            ),
-            deadline(
-                45,
-                pr({
-                    kind = "lane",
-                    title = "worker channels",
-                    select = "--group=awaits-core",
-                    shards = 2,
-                    jobs = 1
-                })
-            ),
-            -- Child processes are what Windows answers differently. The
-            -- lanes run these suites too; this leg is only the pull request's
-            -- early answer.
-            deadline(
-                20,
-                pr({
-                    kind = "lane",
-                    title = "process",
-                    select = "processtest processfiletest processnativetest processargumenttest projectprocesstest",
-                    jobs = 2,
-                    prOnly = true
-                })
-            ),
+            deadline(45, {
+                kind = "lane",
+                title = "worker channels",
+                select = "--group=awaits-core",
+                shards = 2,
+                jobs = 1
+            }),
             -- Bundle cases finished last in six consecutive full queue
             -- runs through 50889122200. Start them ahead of the shorter
             -- shared shards so the final wave has less work to do.
-            deadline(
-                60,
-                pr({
-                    kind = "lane",
-                    title = "bundle cases",
-                    select = "--case-shards=bundletest",
-                    shards = 8,
-                    jobs = 2
-                })
-            ),
+            deadline(60, {
+                kind = "lane",
+                title = "bundle cases",
+                select = "--case-shards=bundletest",
+                shards = 8,
+                jobs = 2
+            }),
             deadline(35, caseLeg("shared cases", SHARED_CASES, 12)),
             {
                 kind = "lane",
@@ -366,14 +326,10 @@ composer.platforms = {
 --- Every leg of one platform, one entry per job. A leg marked `fullOnly` is
 --- left out unless `full` is true, and one marked `coreOnly` unless `full` or
 --- `core` is. `surfaces` is the set of selected `SURFACES`; a leg of any other
---- surface is left out. `subset` keeps only the legs marked `pr` (a pull request's
---- Windows subset); otherwise a leg marked `prOnly` is left out.
-function composer.compose(platform, full, core, subset, surfaces)
+--- surface is left out.
+function composer.compose(platform, full, core, surfaces)
     local entries = {}
     for _, leg in ipairs(platform.legs) do
-        if (subset and not leg.pr) or (leg.prOnly and not subset) then
-            goto continue
-        end
         if leg.fullOnly and not full then
             goto continue
         end
@@ -449,7 +405,7 @@ function composer.changedSuites(platform, suites, groups, surfaces)
         reached[name] = true
     end
     local legs, dealt = {}, {}
-    for _, entry in ipairs(composer.compose(platform, false, false, false, surfaces)) do
+    for _, entry in ipairs(composer.compose(platform, false, false, surfaces)) do
         local cases = entry.select:match("^%-%-case%-shards=(.+)$")
         local deals = false
         for name in (cases or ""):gmatch("[^,]+") do
@@ -526,11 +482,6 @@ if invokedDirectly then
         ["windows-arm64"] = selected["windows-arm64"] or os.getenv("SELECTED_WINDOWS_ARM64_COMPILER") == "true",
     }
 
-    local suites = {}
-    for name in (os.getenv("SELECTED_SUITES") or ""):gmatch("[%w_]+") do
-        suites[#suites + 1] = name
-    end
-    local groups = #suites > 0 and dofile("tests/groups.nupp") or {}
     local surfaces = {}
     for surface, variable in pairs(SURFACES) do
         surfaces[surface] = os.getenv(variable) == "true"
@@ -539,18 +490,14 @@ if invokedDirectly then
     local output = os.getenv("GITHUB_OUTPUT")
     local handle = output and assert(io.open(output, "a"))
     for _, platform in ipairs(composer.platforms) do
-        local legs = {}
-        if selected[platform.key] then
-            local subset = platform.key == "windows-arm64" and os.getenv("NUPP_CI_WINDOWS_PR") == "true"
-            legs = #suites > 0 and composer.changedSuites(platform, suites, groups, surfaces)
-                or composer.compose(
-                    platform,
-                    os.getenv("MACOS_FULL") == "true",
-                    os.getenv("SELECTED_CORE") == "true",
-                    subset,
-                    surfaces
-                )
-        end
+        local legs = selected[platform.key]
+            and composer.compose(
+                platform,
+                os.getenv("MACOS_FULL") == "true",
+                os.getenv("SELECTED_CORE") == "true",
+                surfaces
+            )
+            or {}
         local lines = (
             "%s-legs=%s\nbuild-%s=%s\n"
         ):format(platform.key, composer.encode(legs), platform.key, builds[platform.key] and "true" or "false")

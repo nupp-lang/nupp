@@ -91,11 +91,9 @@ binding the checker resolves by the caller's edition: `ipairs`,
 complete list is held to the
 [library inventory](../../design/standard-library/nupp-library-inventory.md),
 so a function added later declares its edition 2 behavior with it.
-`string.index`, `string.rindex`, `string.codes`, `utf8.offset` and
-`regex` do not exist yet: the
+`regex` does not exist yet: the
 [text matching spec](../standard-library/nupp-text-patterns.md#requirements)
-adds them with their edition 2 bindings, and until then edition 2 refuses
-them.
+adds it with its edition 2 bindings.
 Storing arrays from 0 belongs to the new core, under the
 [typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md)
 contract, not to this spec.

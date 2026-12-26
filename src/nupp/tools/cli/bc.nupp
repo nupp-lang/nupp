@@ -35,10 +35,11 @@ local REPORT_SCHEMA = {
                 type = "object",
                 properties = {
                     ["function"] = {type = "string"},
+                    firstLine = {type = "integer", description = "The line the function starts on."},
                     site = {type = "string", description = "FILE:LINE of the allocation."},
                     reason = {type = "string"},
                 },
-                required = {"function", "site", "reason"},
+                required = {"function", "firstLine", "site", "reason"},
             },
         },
         functions = {
@@ -159,7 +160,9 @@ local function run(options: any): integer
         local rows: {any} = {}
         for index, fallback in ipairs(found) do
             local site = ("%s:%d"):format(path, fallback.line)
-            rows[index] = {["function"] = fallback.name, site = site, reason = fallback.reason}
+            rows[
+                index
+            ] = {["function"] = fallback.name, firstLine = fallback.firstLine, site = site, reason = fallback.reason}
             if not asJson then
                 io.write(("%s: %s: %s\n"):format(site, fallback.name, fallback.reason))
             end

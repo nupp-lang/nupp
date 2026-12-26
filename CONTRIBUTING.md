@@ -161,9 +161,8 @@ it could not execute on the current runtime.
 
 ## What CI asks of a change
 
-Open a pull request against `main` when the local checks pass. Pushing a
-task branch or opening a draft leaves the compiler matrix idle. Marking
-the pull request ready starts CI.
+Run the suites that cover your change before you open a pull request
+against `main`. CI builds nothing and runs no suite for a pull request.
 
 ```bash
 git push -u origin my-task-branch
@@ -172,20 +171,17 @@ gh pr merge --auto
 ```
 
 The branch rules require a pull request, the merge queue and a passing
-`required-ci` status. The queue tests the proposed merge with changes
-ahead of it, then squashes the pull request into one commit. To update a
-published branch, merge `origin/main` into it.
-
-The [CI classifier](.github/scripts/classify-changes.lua) selects jobs
-from the changed paths. The [compiler workflow](.github/workflows/compiler.yml)
-reports the combined result as `required-ci`.
+`required-ci` status, which comes from the [short checks](.github/workflows/checks.yml)
+and takes seconds. The queue squashes the pull request into one commit. To
+update a published branch, merge `origin/main` into it.
 
 Measurements live in `.github/workflows/measurements.yml`, not in the gate. A
 benchmark harness that does not compile is a bug and fails there; a slower
 number is not an answer about an unrelated change.
 
-The nightly schedule runs the whole matrix whatever changed, as a backstop
-against a gap in the classification. A failure there is a bug like any other.
+The [nightly run](.github/workflows/compiler.yml) builds and tests everything
+on every platform, and lists what failed in the "Nightly failures" issue. A
+failure there is a bug like any other.
 
 ## Your first project
 

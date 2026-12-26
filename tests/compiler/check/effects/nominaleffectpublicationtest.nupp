@@ -87,7 +87,7 @@ end
 function Box.quiet<T>(self: Box<T>): integer
     return 1
 end
-function Box.waits<T>(self: Box<T>): integer
+function Box.waits<T>(self: Box<T>) yields() resumes(): integer
     coroutine.yield()
     return 1
 end

@@ -178,26 +178,6 @@ function validator.problems()
         problems[#problems + 1] = message
     end
 
-    -- A pull request keeps the selections this map and the classifier both
-    -- name. The merge queue runs the rest.
-    local pullRequest, mapped = {}, {}
-    for _, name in ipairs(classifier.pullRequestJobs) do
-        pullRequest[name] = true
-    end
-    for _, name in ipairs(((map.pullRequest or {}).selections) or {}) do
-        mapped[name] = true
-        require_(
-            pullRequest[name],
-            ("ci-coverage.json keeps %q on pull requests, which the classifier drops"):format(name)
-        )
-    end
-    for name in pairs(pullRequest) do
-        require_(
-            mapped[name],
-            ("the classifier keeps %q on pull requests, which ci-coverage.json does not name"):format(name)
-        )
-    end
-
     -- Every group a step names must exist. A group renamed in tests/groups.nupp and
     -- not here would leave a step failing at the point it is finally reached, on
     -- whichever platform reaches it first.

@@ -460,6 +460,8 @@ stdlibbrowsertest             | keep        | -                     | integratio
 stdlibiotest                  | keep        | -                     | integration: URI, path, process and popen types, native features, and public resources that hide their machinery
 stdlibsurfacestest            | keep        | -                     | integration: bundled standard surfaces, pure libraries, bitsets, keysets, open files, buffers and UTF-8
 stdlibtest                    | keep        | -                     | integration: owners close through own drop alone, readers take their cursor, and the string, math, select, pairs, table and require typing hold
+stencilstest                  | keep        | -                     | the first compiled tier's stencils: variants, refusals, object files, layout and the checked-in tables
+stitchtest                    | keep        | -                     | the first compiled tier's stitcher: registers, write-backs, the position map and the holes
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type
 streamadapterstest            | keep        | -                     | round trips every c scalar; moves raw bytes and tracks the cursor

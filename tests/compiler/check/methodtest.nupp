@@ -2736,4 +2736,45 @@ return #Span(size = 3)
     testAssert.eq(run(plain), 3)
 end
 
+function M.aSetsOwnMethodsAreHeldToItsElementType()
+    local wrong = table.concat(
+        {
+            "local record Prefix is Set<integer>",
+            "    function __contains(self, element: string): boolean",
+            "        return element ~= \"\"",
+            "    end",
+            "end",
+        },
+        "\n"
+    )
+    testAssert.eq(diagsOf(wrong), "NUPP2118:2")
+    wrong = table.concat(
+        {
+            "local record Prefix is Set<integer>",
+            "    function __pairs(self): (function(any, any): ((string, true) | (nil)), nil, nil)",
+            "        return function(_: any, _: any): ((string, true) | (nil)) return nil end, nil, nil",
+            "    end",
+            "end",
+        },
+        "\n"
+    )
+    testAssert.eq(diagsOf(wrong), "NUPP2118:2")
+    assertClean(
+        table.concat(
+            {
+                "local record Prefix is Set<integer>",
+                "    limit: integer",
+                "    function __contains(self, element: integer): boolean",
+                "        return element <= self.limit",
+                "    end",
+                "    function __pairs(self): (function(any, any): ((integer, true) | (nil)), nil, nil)",
+                "        return function(_: any, _: any): ((integer, true) | (nil)) return nil end, nil, nil",
+                "    end",
+                "end",
+            },
+            "\n"
+        )
+    )
+end
+
 return M

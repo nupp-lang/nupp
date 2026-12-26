@@ -2330,6 +2330,16 @@ export function install(c: state.Checker): nil
         end
         local saved = c.scope
         c.scope = owner
+        -- A signature the pre-pass publishes can name this alias before the locals
+        -- its value reads are bound. Each stands in here as it does for the signature,
+        -- so `alias.T` means the module `alias` requires and never one of that name.
+        local standing = c.hoisting and next(waiting.bound) ~= nil
+        if standing then
+            c.pushScope()
+            for bound, module in pairs(waiting.bound) do
+                c.scope.vars[bound] = state.Binding(t = T.any, requiredModule = module or nil)
+            end
+        end
         local t
         local decl = waiting.decl
         local declGenerics = decl and fieldOf(view, decl, "generics")
@@ -2367,13 +2377,16 @@ export function install(c: state.Checker): nil
         if decl and decl.comptimeOnly then
             c.comptimeFunctionDepth = c.comptimeFunctionDepth - 1
         end
+        if standing then
+            c.popScope()
+        end
         c.scope = saved
-        -- The pre-pass that publishes exported signatures runs before a top-level
-        -- `require` has been bound, so an alias naming a type through one resolves to
-        -- `any` there. Answering that early is the conservative behaviour the pre-pass
-        -- already accepts; committing it is not, because every later use of the alias
-        -- would read the placeholder. Leave it pending so the ordinary pass resolves
-        -- the alias against a scope that has the require in it.
+        -- The pre-pass that publishes exported signatures runs before the block's
+        -- locals are bound, so an alias naming a type a binding pattern selects
+        -- resolves to `any` there. Answering that early is the conservative behaviour
+        -- the pre-pass already accepts; committing it is not, because every later use
+        -- of the alias would read the placeholder. Leave it pending so the ordinary
+        -- pass resolves the alias against a scope that has the locals in it.
         if c.hoisting then
             return t
         end
