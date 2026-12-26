@@ -78,7 +78,11 @@ export function encode(
             groupOf[name] = position
         end
     end
-    local origins: {[any]: any} = {}
+    -- Where each group's image keeps the types it describes. An image points only into
+    -- the groups it needs, which its reader has loaded: a type some other group
+    -- happened to describe first is described again.
+    local described: {{[any]: any}} = {}
+    local reaches: {{[integer]: boolean}} = {}
     local arenas: {[string]: {any}} = {}
     local index: {Group} = {}
     local parts: {string} = {}
@@ -86,8 +90,7 @@ export function encode(
     for position, names in ipairs(groups) do
         local members: {[string]: any} = {}
         local modules: {[string]: Kept} = {}
-        local seen: {[integer]: boolean} = {}
-        local reached: {integer} = {}
+        local direct: {[integer]: boolean} = {}
         for _, name in ipairs(names) do
             local semantic = semantics[name]
             members[name] = {["interface"] = {type = semantic.type}, exports = semantic.exports, diags = {},}
@@ -96,21 +99,67 @@ export function encode(
             ] = {resource = semantic.resource, declared = semantic.declared == true, source = semantic.source,}
             for _, needed in ipairs(needs[name] or {}) do
                 local group = groupOf[needed]
-                if group ~= nil and group ~= position and not seen[group] then
-                    seen[group] = true
-                    reached[#reached + 1] = group
+                if group ~= nil and group ~= position then
+                    direct[group] = true
                 end
             end
         end
-        table.sort(reached)
-        local image, problem = interfaceimage.encode(members, {
-            origins = origins,
-            arenas = arenas,
-            arena = "library-" .. tostring(position)
-        })
-        if image == nil then
-            return nil, table.concat(names, ", ") .. ": " .. tostring(problem)
+        local image: any = nil
+        repeat
+            local settled = true
+            local reached: {[integer]: boolean} = {}
+            local origins: {[any]: any} = {}
+            for group in pairs(direct) do
+                reached[group] = true
+                for further in pairs(reaches[group] or {}) do
+                    reached[further] = true
+                end
+            end
+            for group in pairs(reached) do
+                for source, origin in pairs(described[group] or {}) do
+                    origins[source] = origin
+                end
+            end
+            local made, problem = interfaceimage.encode(members, {
+                origins = origins,
+                arenas = arenas,
+                arena = "library-" .. tostring(position)
+            })
+            if made == nil then
+                return nil, table.concat(names, ", ") .. ": " .. tostring(problem)
+            end
+            -- A declaration another module owns has to come from that module, or its
+            -- readers would hold two of it. It is needed although nothing read it by
+            -- name.
+            for _, node in ipairs((made as any).descriptor.types) do
+                local key = node.nominal and node.kind ~= "external" and node.declarationKey
+                local owner = type(key) == "string" and groupOf[key:match("^([^%z]*)") or ""] or nil
+                if owner ~= nil and owner ~= position and not reached[owner] then
+                    if owner > position then
+                        return nil, table.concat(names, ", ") .. " declares a type of a later module"
+                    end
+                    direct[owner] = true
+                    settled = false
+                end
+            end
+            if settled then
+                image = made
+                reaches[position] = reached
+                local own: {[any]: any} = {}
+                local name = "library-" .. tostring(position)
+                for node, source in ipairs(arenas[name] or {}) do
+                    if own[source] == nil then
+                        own[source] = {arena = name, node = node}
+                    end
+                end
+                described[position] = own
+            end
+        until settled
+        local reached: {integer} = {}
+        for group in pairs(direct) do
+            reached[#reached + 1] = group
         end
+        table.sort(reached)
         local bytes = plain.encode(image) as string
         parts[position] = bytes
         index[position] = {modules = modules, needs = reached, offset = offset, length = #bytes}
