@@ -136,14 +136,14 @@ local function truncating(mode: any): string?
     return nil
 end
 
---- The modules whose calls the checker writes in place of a loop, a comparison, a
---- literal or a conversion to text.
+--- The modules whose functions the checker writes in place of a loop, a comparison,
+--- a literal or a conversion to text, and gives a sort that has no comparison.
 const PROTOCOL_MODULES: {[string]: boolean} = {["\"nupp.runtime.protocol\""] = true, ["\"nupp.protocol\""] = true,}
 
---- Whether a call is one the checker wrote in place of other syntax. The author
---- called nothing there, so only what it is given is judged.
+--- Whether an expression names one of those functions as the checker writes it. The
+--- author named nothing there, so only what a call of it is given is judged.
 local function standsForSyntax(node: any): boolean
-    local loader = node.obj and node.obj.obj or nil
+    local loader = node and node.kind == "dotIndex" and node.obj or nil
     local module = loader and loader.inserted and loader.args.exprs[1] or nil
 
     return module ~= nil and PROTOCOL_MODULES[module.token.text] == true
@@ -347,6 +347,8 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
         local kind = value.kind
         if kind == "funcExpr" or kind == "shortfn" or kind == "string" or kind == "tableExpr" then
             return
+        elseif standsForSyntax(value) then
+            return
         end
         local known = kind == "name" and queries and queries.known(value.token) or nil
         if known and known.body and owned(known.body) then
@@ -368,7 +370,9 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
             return
         end
         local kind = node.kind
-        if kind == "call" and standsForSyntax(node) then
+        if standsForSyntax(node) then
+            return
+        elseif kind == "call" and standsForSyntax(node.obj) then
             for _, child in ipairs(node.args) do
                 visit(child, false)
             end

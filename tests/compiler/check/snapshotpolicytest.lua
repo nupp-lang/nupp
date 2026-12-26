@@ -505,6 +505,20 @@ function M.preparationMayReopenReadAndAllocate()
     testAssert.eq(#found, 0, "a reopen without truncation, reads and allocation are reversible")
 end
 
+function M.preparationMayIterateSortAndShowValuesOfAnyType()
+    local found = prepareDiags(
+        [[
+        local held: any = state.mode
+        for item in held do
+            assert(item)
+        end
+        assert(("%s"):format(held) ~= "")
+        local list: {any} = {3, 1}
+        table.sort(list)]]
+    )
+    testAssert.eq(#found, 0, "the calls the checker writes for a value's methods are not the program's")
+end
+
 function M.whatALoopOverAnUntypedValueCallsIsStillJudged()
     local found = prepareDiags(
         [[
