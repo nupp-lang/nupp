@@ -3,6 +3,7 @@ module nupp.core.chunkopcodesgen
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local typedtable = require("nupp.core.bytecode.opcodes")
 local typedpool = require("nupp.core.bytecode.pool")
+local objectrules = require("nupp.core.bytecode.objectrules")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -56,6 +57,42 @@ local function poolCode(kind: string): integer
     end
 
     error("no pool entry kind " .. kind, 0)
+end
+
+-- An object rule's word: its kind's code from one, and what the kind takes.
+const RULE_KINDS = {"plain", "staged", "window", "array", "copy", "new", "load", "store", "refused"}
+const RULE_BASE_SHIFT = 8
+const RULE_CLASS_SHIFT = 16
+const RULE_RAW = 1 << 24
+const RULE_DEFINES_SHIFT = 32
+
+-- What opcode `description` may do with a typed object
+-- (nupp.core.bytecode.objectrules), and a bit from RULE_DEFINES_SHIFT for each
+-- instruction byte that names a value slot it defines.
+local function objectWord(description: any): integer
+    local rule = objectrules.of(description.name, description.fields)
+    local bits: integer = 0
+    for code, kind in ipairs(RULE_KINDS) do
+        if kind == rule.kind then
+            bits = code
+        end
+    end
+    assert(bits ~= 0, "no code for object rule " .. rule.kind)
+    for code, class in ipairs(objectrules.CLASSES) do
+        if class == rule.class then
+            bits = bits | (code << RULE_CLASS_SHIFT)
+        end
+    end
+    if rule.raw then
+        bits = bits | RULE_RAW
+    end
+    for _, field in ipairs(description.fields) do
+        if field.class == "v" and field.mode == "def" then
+            bits = bits | (1 << (RULE_DEFINES_SHIFT + field.offset as integer))
+        end
+    end
+
+    return bits | (rule.base << RULE_BASE_SHIFT)
 end
 
 local function shape(description: any): integer
@@ -132,6 +169,24 @@ local function described(): {any}
     return rows
 end
 
+-- The lines of function `name`, which answers `words[index]` for each row's
+-- opcode and 0 for one the core does not run.
+local function lookup(name: string, rows: {any}, words: function(any): integer): {string}
+    local lines = {"export function " .. name .. "(op: uint64): uint64"}
+    for index, row in ipairs(rows) do
+        local key = row.named and row.constant or row.description.id .. "ULL"
+        local named = row.named and "" or " -- " .. row.constant
+        lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " op == " .. key .. " then" .. named
+        lines[#lines + 1] = ("        return 0x%XULL"):format(words(row))
+    end
+    lines[#lines + 1] = "    end"
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "    return 0ULL"
+    lines[#lines + 1] = "end"
+
+    return lines
+end
+
 -- The runtime's opcode ids and operand shapes for a loaded chunk's
 -- admission (nupp.runtime.core.chunkadmission), from the final-core byte
 -- recipes (nupp.compiler.vm.corebytecode).
@@ -175,8 +230,18 @@ export function source(): string
         "export const CALL_WINDOW: uint64 = " .. bytecode.CALL_WINDOW .. "ULL",
         "export const CALL_RESULTS: uint64 = " .. bytecode.CALL_RESULTS .. "ULL",
         "export const CLOSURE_CAPTURES: uint64 = " .. bytecode.CLOSURE_CAPTURES .. "ULL",
-        ""
+        "",
+        "-- What an object rule's word holds (`objects`).",
+        "export const RULE_MASK: uint64 = 255ULL",
+        "export const RULE_BASE_SHIFT: uint64 = " .. RULE_BASE_SHIFT .. "ULL",
+        "export const RULE_CLASS_SHIFT: uint64 = " .. RULE_CLASS_SHIFT .. "ULL",
+        "export const RULE_RAW: uint64 = " .. RULE_RAW .. "ULL",
+        "export const RULE_DEFINES_SHIFT: uint64 = " .. RULE_DEFINES_SHIFT .. "ULL"
     }
+    for code, kind in ipairs(RULE_KINDS) do
+        lines[#lines + 1] = "export const RULE_" .. kind:upper() .. ": uint64 = " .. code .. "ULL"
+    end
+    lines[#lines + 1] = ""
     local rows = described()
     for _, row in ipairs(rows) do
         if row.named then
@@ -185,17 +250,23 @@ export function source(): string
     end
     lines[#lines + 1] = ""
     lines[#lines + 1] = "-- The shape of opcode `op`, or 0 for one the core does not run."
-    lines[#lines + 1] = "export function shape(op: uint64): uint64"
-    for index, row in ipairs(rows) do
-        local key = row.named and row.constant or row.description.id .. "ULL"
-        local named = row.named and "" or " -- " .. row.constant
-        lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " op == " .. key .. " then" .. named
-        lines[#lines + 1] = ("        return 0x%XULL"):format(row.bits)
+    for _, line in ipairs(
+        lookup("shape", rows, function(row: any): integer
+            return row.bits
+        end)
+    ) do
+        lines[#lines + 1] = line
     end
-    lines[#lines + 1] = "    end"
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "    return 0ULL"
-    lines[#lines + 1] = "end"
+    lines[#lines + 1] = "-- What opcode `op` may do with a typed object (nupp.core.bytecode.objectrules):"
+    lines[#lines + 1] = "-- its rule's code, and what that rule takes; 0 for one the core does not run."
+    for _, line in ipairs(
+        lookup("objects", rows, function(row: any): integer
+            return objectWord(row.description)
+        end)
+    ) do
+        lines[#lines + 1] = line
+    end
 
     return table.concat(lines, "\n") .. "\n"
 end

@@ -400,6 +400,32 @@ image from an untrusted source is always verified. `nupp bc --core typed`
 prints typed bytecode beside its source lines, and `nupp lsp artifact --kind
 bytecode` shows it when the file is built with the new core.
 
+### Checking objects
+
+`LOADF` and `STOREF` trust the object they are given, so `load` admits a chunk
+only when each one reaches an object made in the same function, inside its
+words. `runtime/core/objectadmission.nupp` follows what every value slot holds
+through each function that uses one: a plain value, an object of one layout
+and class, or either, which nothing may read. It follows branches until what
+they keep stops changing. Nothing is trusted for where it came from: a program
+can replace the compiler's own functions while it runs, so a list of the
+chunks this process compiled would admit forged ones.
+
+What each opcode may do is a row in `core/bytecode/objectrules.nupp`, which
+`runtime/core/chunkopcodes.nupp` is generated from. An opcode with a value
+operand and no row stops the build. To let an opcode take, answer or keep an
+object:
+
+1. Change its row, or give it a new kind of rule there.
+2. For a new kind, give it a code in `core/chunkopcodesgen.nupp`, and say in
+   `objectadmission.follows` what it needs and what it leaves in its slots.
+3. Add a program that keeps the rule, and the one change that breaks it, to
+   `tests/core/typed/objectadmissiontest.nupp`.
+
+Owned objects, spans and `REGION.CLOSE` are refused until they have such
+rules. Typed code does not become the default before `interp-hostile-images`
+is done.
+
 ### Frozen data
 
 Comptime results and assets enter the image's frozen region in the typed
@@ -592,7 +618,7 @@ graph TD
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
   - [ ] `interp-hostile-images` Check the verifier on altered images (R5)
-    - `load` runs the verifier over a typed function of a chunk it is given. Until then admission bounds only its registers, constants and branches, so a crafted chunk can hand `LOADF`, `STOREF` or a span opcode a value of the wrong kind.
+    - `load` runs the verifier over a typed function of a chunk it is given. Its objects are [checked](#checking-objects); the rest of what the verifier holds a function to is still to do.
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
