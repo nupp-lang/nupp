@@ -612,6 +612,19 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
     ), nil
 end
 
+-- An annotated class's operators are read as `metamethod` contracts, which only
+-- Lua input has. In Nupp they are members with the methods' names. `__lt` and
+-- `__le` have no such method, so they stay for the check to explain.
+local function asProtocol(declaration: string): string
+    return (declaration:gsub("metamethod (__%a+):", function(name: string): string?
+        if name == "__lt" or name == "__le" then
+            return nil
+        end
+
+        return name .. ":"
+    end))
+end
+
 --- Plans a source-family migration. Extension dispatch belongs here, not in a
 --- command, so the editor gets the same refusal for unsupported inputs.
 ---
@@ -650,12 +663,13 @@ export function plan(source: string, path: string, dialect: string?, env: table?
     local first = parsed.root.blocks and parsed.root.blocks[1]
     for _, stat in ipairs(first and first.stats or {}) do
         if stat.foreignAnnotation and (stat.kind == "typeAlias" or stat.kind == "recordDecl") then
-            declarations[#declarations + 1] = cst.textOf(stat):gsub("^%s+", "")
+            local written = cst.textOf(stat):gsub("^%s+", "")
+            declarations[#declarations + 1] = asProtocol(written)
         end
     end
     if #declarations > 0 then
         local offset = source:match("^#![^\n]*\n") and (assert(source:find("\n", 1, true)) + 1) or 1
-        addEdit(edits, offset, table.concat(declarations, "") .. "\n")
+        addEdit(edits, offset, table.concat(declarations, "\n") .. "\n")
     end
     collectNode(parsed.root, edits)
     collectSemantic(parsed.root, edits)

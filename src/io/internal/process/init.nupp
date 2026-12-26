@@ -1304,7 +1304,8 @@ local function ensurePump(self: any): nil
     end
     -- A registration must not keep an abandoned Lua file owner alive. Active
     -- waits and exposed streams retain the child; the global pump does not.
-    local owner: any = metatable.set({self}, {__mode = "v"})
+    local owner = metatable.weak("v")
+    owner[1] = self
     local source: any = nil
     source = suspension.source("io.internal.process", 50, function(): integer
         local child = owner[1]
