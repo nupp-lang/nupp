@@ -9,6 +9,8 @@ const MODULE_OPERAND = 1024
 const BRANCH_OPERAND = 2048
 const FALLS = 4096
 const KNOWN = 8192
+-- A typed opcode, which only a function that opens with ENTER holds.
+const TYPED = 16384
 -- A typed opcode's integer, float and vector registers: a bit per byte,
 -- from these.
 const INTEGER_REGISTERS = 16
@@ -82,7 +84,7 @@ local function described(): {any}
             #rows + 1
         ] = {
             description = description,
-            bits = shape(description),
+            bits = shape(description) | TYPED,
             constant = constant,
             named = NAMED_TYPED[constant] == true
         }
@@ -116,6 +118,8 @@ export function source(): string
         "export const BRANCH_OPERAND: uint64 = " .. BRANCH_OPERAND .. "ULL",
         "export const FALLS: uint64 = " .. FALLS .. "ULL",
         "export const KNOWN: uint64 = " .. KNOWN .. "ULL",
+        "-- A typed opcode, which only a function that opens with ENTER holds.",
+        "export const TYPED: uint64 = " .. TYPED .. "ULL",
         "-- A typed opcode's integer, float and vector registers: a bit per byte,",
         "-- from these.",
         "export const INTEGER_REGISTERS: uint64 = " .. INTEGER_REGISTERS .. "ULL",
