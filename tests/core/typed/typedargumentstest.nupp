@@ -228,6 +228,76 @@ return read(3)
     )
 end
 
+-- A call that passes and answers no integer names no integer slots, and leaves the
+-- region of the loop around it open.
+function M.aLoopLendsToACallWithoutIntegers(): nil
+    answers(
+        [[
+local function named(one: Named): string
+    return one.name .. "!"
+end
+
+local function half(one: Named): float64
+    return one.pair * 0.5
+end
+
+local function read(n: integer): string
+    local out = ""
+    for i = 1, n do
+        local one = Named(name = "n", pair = i)
+        out = out .. named(one) .. tostring(half(one))
+    end
+    return out
+end
+
+return read(3)
+]],
+        "1 1",
+        "n!0.5n!1.0n!1.5"
+    )
+end
+
+-- What a returned call is given, before the results of an open call too, outlives this
+-- function when the callee keeps it.
+function M.aReturnedCallKeepsWhatItIsGiven(): nil
+    same(
+        lending(
+            [[
+local kept: {Pair} = {}
+
+local function many(): (integer, integer)
+    return 3, 4
+end
+
+local function keep(pair: Pair, ...: integer): integer
+    kept[#kept + 1] = pair
+    return pair.left + select("#", ...)
+end
+
+local function last(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return keep(pair)
+end
+
+local function open(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return keep(pair, many())
+end
+
+local function lendLast(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    return sum(pair)
+end
+
+local total = last(5) * 100 + open(6) * 10 + lendLast(7)
+collectgarbage()
+return total + sum(kept[1]) + sum(kept[2])
+]]
+        ),
+        766
+    )
+end
+
 function M.recordsAmongOtherArguments(): nil
     answers(
         [[
