@@ -535,6 +535,14 @@ export function environment(state: any): (any, any)
         end,
         find = string.find,
         format = function(format, ...)
+            -- As `tostring`: a table or a function would print its address.
+            for position = 1, select("#", ...) do
+                local given = select(position, ...)
+                local kind = type(given)
+                if kind ~= "string" and kind ~= "number" and kind ~= "boolean" and kind ~= "nil" then
+                    error(("string.format is unavailable for a %s at comptime"):format(kind), 0)
+                end
+            end
             if type(format) == "string" then
                 for width in format:gmatch("%%[^%%]-([0-9]+)") do
                     if tonumber(width) and tonumber(width) > MAX_RESULT_BYTES then
