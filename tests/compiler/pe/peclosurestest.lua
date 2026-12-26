@@ -3,6 +3,7 @@
 -- built by the evaluator into the tagged guest graph, the program verifies
 -- whole, and interpretation of its core form answers what the core runs.
 -- The core runs the fixture (tests/core/guests/run.lua, case peClosures).
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -27,7 +28,7 @@ local function checked()
     local text = file:read("a")
     file:close()
     local parsed = parser.parse(text, PATH)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, PATH, env, {
         moduleName = NAME,
@@ -35,7 +36,7 @@ local function checked()
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
     end
 
     return {name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}

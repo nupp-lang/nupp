@@ -17,7 +17,7 @@ local function run(case, source)
     local tree = parser.parse(source, name .. ".nupp")
     test.eq(#tree.errors, 0, "syntax errors")
     local diagnostics = check.check(tree, name .. ".nupp", env, {moduleName = name})
-    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg or "check diagnostics")
+    test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message or "check diagnostics")
 
     return program.run(tree, name)
 end

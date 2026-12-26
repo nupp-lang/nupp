@@ -310,7 +310,7 @@ end
 
 local function diagsOf(src: any): ...any
     local result = parser.parse(src, HERE .. "/probe.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, HERE .. "/probe.nupp", env)) do
         out[j] = d.code
@@ -369,10 +369,10 @@ function M.theFirstHeaderThatExistsIsTheOneReported(): nil
     local path, dir = scratchHeader("broken.h", "int nupp_broken(int a b);\n")
     local diags = diagnosticsAt(dir .. "/probe.nupp", "local x = cheader(\"broken.h\")")
     testAssert.eq(diags[1] and diags[1].code, "NUPP2302")
-    assert(diags[1].msg:find("could not parse", 1, true), diags[1].msg)
+    assert(diags[1].message:find("could not parse", 1, true), diags[1].message)
     local absolute = diagnosticsAt(HERE .. "/probe.nupp", ("local x = cheader(%q)"):format(path))
     testAssert.eq(#absolute, 1, "an absolute path names the one file")
-    assert(absolute[1].msg:find("broken.h:1: ", 1, true), absolute[1].msg)
+    assert(absolute[1].message:find("broken.h:1: ", 1, true), absolute[1].message)
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
@@ -404,7 +404,7 @@ function M.aStructHasOneIdentityWhicheverWayItIsReached(): nil
         )
     )
     loader("tests.helpers.scratchdir").remove(dir)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message)
 end
 
 function M.enumMembersAreExported(): nil
@@ -422,7 +422,7 @@ function M.enumMembersAreExported(): nil
         file,
         "local h = cheader(\"modes.h\")\nlocal rc: int32 = h.nupp_mode_set(h.NUPP_MODE_ON)"
     )
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message)
     local result = parser.parse("local h = cheader(\"modes.h\")\nreturn h.NUPP_MODE_ON", dir .. "/probe.nupp")
     check.check(result, dir .. "/probe.nupp", env)
     testAssert.eq(program.run(result, "modes", dir .. "/probe.nupp"), 2, "the namespace answers the constant")

@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 -- private-export-type: a valid unnameable nominal in a declared module's public
 -- surface is suspicious, while transparent aliases and intentionally private fields
@@ -15,7 +16,7 @@ local function reports(source: any, opts: any): any
     local filename = "geom/shapes.nupp"
     local result = parser.parse(source, filename)
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
-    local diags = check.check(result, filename, sharedEnv, opts or {moduleName = "geom.shapes"})
+    local diags = places.seen(check.check(result, filename, sharedEnv, opts or {moduleName = "geom.shapes"}), source)
     local found = {}
     for _, diag in ipairs(diags) do
         if diag.code == "NUPP2516" then
@@ -53,7 +54,7 @@ end
     testAssert.eq(at.lint, "private-export-type", "lint name")
     testAssert.eq(at.severity, "warning", "default level")
     testAssert.eq(at.line, 8, "reports at the exported declaration")
-    assert(at.msg:find("exported \"Point\" exposes private record \"Coordinate\"", 1, true), at.msg)
+    assert(at.message:find("exported \"Point\" exposes private record \"Coordinate\"", 1, true), at.message)
     testAssert.eq(#(at.related or {}), 1, "points to the private declaration")
     testAssert.eq(at.related[1].line, 3, "private declaration line")
 end
@@ -73,7 +74,7 @@ end
 ]]
     )
     testAssert.eq(#found, 1, "one export reports one private identity")
-    assert(found[1].msg:find("private struct \"Coordinate\"", 1, true), found[1].msg)
+    assert(found[1].message:find("private struct \"Coordinate\"", 1, true), found[1].message)
 end
 
 function M.anExportedAliasGivesTheNominalAPublicName(): nil
@@ -129,7 +130,7 @@ end
 ]]
     )
     testAssert.eq(#found, 1, "the omitted type argument exposes Coordinate")
-    assert(found[1].msg:find("private record \"Coordinate\"", 1, true), found[1].msg)
+    assert(found[1].message:find("private record \"Coordinate\"", 1, true), found[1].message)
 end
 
 function M.transparentPrivateAliasesDoNotWarn(): nil

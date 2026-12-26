@@ -125,7 +125,7 @@ export function report(c: state.Checker, root: any): nil
     local reported: {[integer]: boolean} = {}
     for _, diagnostic in ipairs(c.diags) do
         if diagnostic.code == "NUPP2008" or diagnostic.code == "NUPP2006" then
-            reported[diagnostic.offset] = true
+            reported[c.placeOf(diagnostic)] = true
         end
     end
     for _, item in ipairs(found) do

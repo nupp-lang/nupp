@@ -15,7 +15,7 @@ local function checked(source)
     local parsed = parser.parse(source, name)
     test.eq(#parsed.errors, 0, "loop fixture syntax")
     for _, diagnostic in ipairs(checker.check(parsed, name, env)) do
-        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        test(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return parsed, name

@@ -84,7 +84,7 @@ return {newBuffer = newBuffer, now = os.monotonic, bytes = bytes}
         assert(#parsed.errors == 0)
         local diagnostics = loader("tests.helpers.fragment").check(parsed, path, environment)
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
         end
         testAssert.eq(parsed.host, "browser", "the editor honors the named default target")
         testAssert.eq(project.check(dir), 0, "the default browser target checks")
@@ -126,13 +126,13 @@ function M.aBinaryBuildWithoutACoreRuntimeIsRefused(): nil
     assert(not built, "nor anything else")
     local refused = false
     for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.code == "NUPP0002" and tostring(diagnostic.msg):find("needs the core runtime", 1, true) then
+        if diagnostic.code == "NUPP0002" and tostring(diagnostic.message):find("needs the core runtime", 1, true) then
             refused = true
         end
     end
     local seen = {}
     for _, diagnostic in ipairs(diagnostics) do
-        seen[#seen + 1] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.msg)
+        seen[#seen + 1] = tostring(diagnostic.code) .. " " .. tostring(diagnostic.message)
     end
     assert(refused, "the refusal says the core runtime is what is missing, not: " .. table.concat(seen, "; "))
 end

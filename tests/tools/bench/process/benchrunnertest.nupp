@@ -136,7 +136,7 @@ function M.againstAlternatesOrderNamesTheExecutableAndFailsAChecksumMismatch(): 
     testAssert.eq(report.ok, false, "and the document says so")
     local mismatch = false
     for _, diagnostic in ipairs(report.diagnostics) do
-        if tostring(diagnostic.message or diagnostic.msg):find("checksum mismatch", 1, true) then
+        if tostring(diagnostic.message or diagnostic.message):find("checksum mismatch", 1, true) then
             mismatch = true
         end
     end

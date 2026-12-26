@@ -17,14 +17,14 @@ local function checked(source, path, name)
         unitsEnvironment = environment.new(root .. "/tests/core/units")
     end
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = checker.check(parsed, path, unitsEnvironment, {
         moduleName = name,
         strict = true,
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
 
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics}

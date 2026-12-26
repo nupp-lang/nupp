@@ -1,0 +1,203 @@
+@!internal
+
+--[[
+What the calls of the `compiler` module do.
+
+The checker sends each call here with one more argument, the types written at the
+call (nupp.compiler.check.compilercalls), because the public functions cannot show
+an argument no caller writes.
+]]
+module compiler.internal.units
+
+const diagnosticMod = require("nupp.compiler.diagnostic")
+const diagnosticsMod = require("nupp.compiler.diagnostics")
+const files = require("nupp.runtime.files")
+const luaload = require("nupp.runtime.luaload")
+
+local type Diagnostic = diagnosticMod.Diagnostic
+local type Diagnostics = diagnosticsMod.Diagnostics
+
+--- The checked type of the imports a unit takes. Made by `compiler.imports`.
+export record Interfaces<I>
+    @private contract: string
+end
+
+--- Why no unit was made.
+export record CompileError
+    --- Every error, warning and note.
+    diagnostics: Diagnostics
+
+    --- The text report.
+    function __tostring(self): string
+        return tostring(self.diagnostics)
+    end
+end
+
+--- Source that compiled: something to run, any number of times.
+export record Unit<T, I>
+    --- The warnings and notes. A unit has no errors.
+    diagnostics: Diagnostics
+
+    @private start: function(any): any
+
+    @private refuse: function(any): string?
+
+    --- Runs the source in a fresh instance and returns its value: an expression's or
+    --- a `return`'s, or a module's exports.
+    ---
+    --- What the source raises, this raises.
+    ---
+    --- @param imports a value for each import the interfaces declare
+    --- @raises string when an import is missing or has another type
+    function run(self, imports: I): T
+        local problem = self.refuse(imports)
+        if problem ~= nil then
+            error("cannot run the unit: " .. problem, 2)
+        end
+
+        return self.start(imports) as T
+    end
+end
+
+-- The compiler. A program that calls these is packaged with it where it can be.
+@allow("unused-binding")
+const _DYNAMIC_REQUIRES = "@requires-dynamically nupp.compiler.vm.unit"
+const COMPILER = "nupp.compiler.vm.unit"
+local service: any = nil
+
+local function compilerService(): any
+    if service == nil then
+        local loader: any = require
+        local found, carried = pcall(loader, COMPILER)
+        service = found and carried or false
+    end
+
+    return service or nil
+end
+
+local function failure(diagnostics: {Diagnostic}, texts: {[string]: string}): CompileError
+    return CompileError(diagnostics = diagnosticsMod.list(diagnostics, texts))
+end
+
+local function compiled<T, I>(
+    source: string,
+    name: string,
+    interfaces: Interfaces<I>?,
+    contract: string?
+): (Unit<T, I>?, CompileError?)
+    local texts: {[string]: string} = {[name] = source}
+    local carried = compilerService()
+    if carried == nil then
+        return nil, failure(
+            {
+                diagnosticMod.about(name, "NUPP6005", "this program was packaged without the compiler", {
+                    help = "compile the source at build time, or package the compiler with the program"
+                })
+            },
+            texts
+        )
+    end
+    local made: any = carried.compile({
+        text = source,
+        name = name,
+        imports = interfaces and interfaces.contract,
+        result = contract
+    })
+    if made.chunk == nil then
+        return nil, failure(made.diagnostics, texts)
+    end
+
+    return Unit<T, I>(
+        diagnostics = diagnosticsMod.list(made.diagnostics, texts),
+        start = luaload.unitStarter(made.chunk, name, made.builtins),
+        refuse = made.refuse
+    ), nil
+end
+
+--- Names the types of a unit's imports.
+---
+--- `compiler.imports<{i: integer}>()` declares one import, `i`, which the source
+--- reads as a constant.
+---
+--- @param contract the type written at the call, encoded
+export function imports<I>(contract: string?): Interfaces<I>
+    if contract == nil then
+        error("compiler.imports must be called with a written type", 2)
+    end
+
+    return Interfaces<I>(contract = contract)
+end
+
+--- Compiles source text.
+---
+--- The source is an expression, statements that end in a `return`, or a module.
+--- Its value must be a `T`. Without a type the unit gives `unknown`.
+---
+--- @param source the text
+--- @param name what diagnostics and stack traces call it
+--- @param interfaces the types of its imports, or nil for none
+--- @param contract the type written at the call, encoded
+export function compile<T = unknown, I = table>(
+    source: string,
+    name: string,
+    interfaces: Interfaces<I>?,
+    contract: string?
+): (Unit<T, I>?, CompileError?)
+    return compiled<T, I>(source, name, interfaces, contract)
+end
+
+const READ_BYTES = 65536
+
+-- What the system answers when the process may not do something: EPERM and EACCES.
+const NOT_PERMITTED = 1
+const ACCESS_DENIED = 13
+
+-- The text of a file, or nil, why not, and the code to say it under.
+local function contents(path: string): (string?, string?, string?)
+    local function refused(code: integer): (string?, string?, string?)
+        local denied = code == NOT_PERMITTED or code == ACCESS_DENIED
+
+        return nil, files.reason(code), denied and "NUPP6007" or "NUPP6006"
+    end
+
+    local opened = files.open(path, files.READING)
+    if opened.code ~= 0 then
+        return refused(opened.code)
+    end
+    local descriptor: integer = opened.value
+    local pieces: {string} = {}
+    while true do
+        local done = files.read(descriptor, READ_BYTES)
+        if done.code ~= 0 then
+            files.close(descriptor)
+            return refused(done.code)
+        end
+        local piece: string = done.text or ""
+        if piece == "" then
+            break
+        end
+        pieces[#pieces + 1] = piece
+    end
+    files.close(descriptor)
+
+    return table.concat(pieces), nil, nil
+end
+
+--- Compiles a file, as `compile` does its text. Each place names the file's path.
+---
+--- @param path the file
+--- @param interfaces the types of its imports, or nil for none
+--- @param contract the type written at the call, encoded
+export function load<T = unknown, I = table>(
+    path: string,
+    interfaces: Interfaces<I>?,
+    contract: string?
+): (Unit<T, I>?, CompileError?)
+    local source, reason, code = contents(path)
+    if source == nil then
+        local message = code == "NUPP6007" and "permission to read the file was refused: " or "cannot read the file: "
+        return nil, failure({diagnosticMod.about(path, code or "NUPP6006", message .. tostring(reason))}, {})
+    end
+
+    return compiled<T, I>(source, path, interfaces, contract)
+end

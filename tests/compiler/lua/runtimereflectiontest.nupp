@@ -16,7 +16,7 @@ local function checked(source: any, moduleName: any): any
     local parsed = parser.parse(source, filename)
     testAssert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics = check.check(parsed, filename, env, {moduleName = moduleName})
-    testAssert.eq(#diagnostics, 0, "check: " .. (diagnostics[1] and diagnostics[1].msg or ""))
+    testAssert.eq(#diagnostics, 0, "check: " .. (diagnostics[1] and diagnostics[1].message or ""))
 
     return parsed
 end

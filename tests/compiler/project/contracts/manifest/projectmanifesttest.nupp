@@ -93,15 +93,15 @@ function M.projectDependencyErrorsNameTheDeclaringManifest(): nil
             local config, reason, problem = project.loadManifest(root)
             testAssert.eq(config, nil)
             testAssert.eq(problem.code, case.code)
-            testAssert.eq(problem.filename, case.file or "nupp.lua")
-            assert(problem.msg:find(case.text, 1, true), reason)
+            testAssert.eq(problem.span.file, case.file or "nupp.lua")
+            assert(problem.message:find(case.text, 1, true), reason)
             if case.note then
                 assert(problem.notes[1]:find(case.note, 1, true), reason)
             end
             local diagnostics = {}
             testAssert.eq(project.check(root, {diagnostics = diagnostics}), 1)
             testAssert.eq(diagnostics[1].code, case.code)
-            testAssert.eq(diagnostics[1].filename, problem.filename)
+            testAssert.eq(diagnostics[1].span.file, problem.span.file)
         end)
     end
 end
@@ -161,7 +161,7 @@ end
             local function checked(compiled: any, reused: any): any
                 local diagnostics, produced = {}, {}
                 local status = project.check(a, {diagnostics = diagnostics, produced = produced})
-                testAssert.eq(status, 0, diagnostics[1] and diagnostics[1].msg)
+                testAssert.eq(status, 0, diagnostics[1] and diagnostics[1].message)
                 testAssert.eq(produced.timing.compiledModules, compiled)
                 testAssert.eq(produced.timing.reusedModules, reused)
             end
@@ -213,7 +213,7 @@ export const value = model.value
             testAssert.eq(project.check(a, {diagnostics = diagnostics}), 1)
             local refusal = assert(diagnostics[1])
             testAssert.eq(refusal.code, "NUPP2103")
-            assert(refusal.msg:find("project \"model\"", 1, true), refusal.msg)
+            assert(refusal.message:find("project \"model\"", 1, true), refusal.message)
             assert(refusal.notes[1]:find("app reaches model", 1, true), refusal.notes[1])
             local presented = loader("nupp.tools.cli.report").diagnosticValues(diagnostics)
             local edit = presented[1].fixes[1].edits[1]
@@ -1039,7 +1039,7 @@ function M.checkedCdefIdentityUsesTheResolvedLibrary(): nil
     local result = parser.parse([[cdef function step(): int32 from "\112hysics"
 return step]], "main.nupp")
     local diagnostics = loader("tests.helpers.fragment").check(result, "main.nupp", configured)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local declaration = result.root[1][1]
     testAssert.eq(declaration.nativeLibraryName, "physics")
     testAssert.eq(declaration.resolvedLibrary, "@lib/physical.so")
@@ -1105,7 +1105,7 @@ function M.nativeForeignDescriptorsUseResolvedIdentitiesAndRejectMissingInputs()
         })
         local parsed = parser.parse("cdef function step(): int32 from \"physics\"\nreturn step()\n", "main.nupp")
         local diagnostics = loader("tests.helpers.fragment").check(parsed, "main.nupp", env)
-        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
         local call = parsed.root[1][2].exprs[1]
         local ok, descriptor = pcall(tagged.descriptor, call, call.obj.inferredType)
         if problem then
@@ -1128,7 +1128,7 @@ function M.aLiteralDefaultLibraryNameIsStillALoaderName(): nil
     local env = fixture.compilerEnv.new(root, {cache = false})
     local diagnostics = loader("tests.helpers.fragment").check(parsed, path, env)
     fixture.remove(root)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local call = parsed.root[1][2].exprs[1]
     local descriptor = loader("nupp.compiler.vm.taggedforeign").descriptor(call, call.obj.inferredType)
     testAssert.eq(descriptor, "i\0\0step", "the call names the loader's default library")

@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local lexer: any = loader("nupp.compiler.syntax.lexer")
@@ -200,8 +201,8 @@ function M.everySourceByteMakesProgress(): nil
     local source = "\192\175name"
     local tokens, errors = lexer.lex(source)
     testAssert.eq(#errors, 2, "each malformed UTF-8 lead byte is one lexical error")
-    testAssert.eq(errors[1].offset, 1)
-    testAssert.eq(errors[2].offset, 2)
+    testAssert.eq(errors[1].span.offset, 1)
+    testAssert.eq(errors[2].span.offset, 2)
     testAssert.eq(tokens[3].kind, "name")
     testAssert.eq(lexer.textOf(tokens), source)
 end
@@ -215,10 +216,10 @@ function M.interpolatedStrings(): nil
     -- nested interpolated strings
     testAssert.eq(kindsOf("`o ${`i ${x}`}`"), "istringOpen istringOpen name istringClose istringClose")
     local _, errors = lexer.lex("`open ${x")
-    testAssert.eq(errors[#errors].msg, "unterminated interpolated string")
+    testAssert.eq(errors[#errors].message, "unterminated interpolated string")
     local trailing, trailingErrors = lexer.lex("`\\")
     testAssert.eq(trailing[#trailing].kind, "eof", "a final escape still reaches eof")
-    testAssert.eq(trailingErrors[#trailingErrors].msg, "unterminated interpolated string")
+    testAssert.eq(trailingErrors[#trailingErrors].message, "unterminated interpolated string")
     testAssert.eq(lexer.textOf(trailing), "`\\", "the malformed string still round trips")
 end
 
@@ -240,7 +241,7 @@ function M.malformedNumbers(): nil
     local tokens, errors = lexer.lex("local a = 0x")
     testAssert.eq(tokens[4].kind, "error")
     testAssert.eq(#errors, 1)
-    testAssert.eq(errors[1].msg, "malformed number")
+    testAssert.eq(errors[1].message, "malformed number")
     assertRoundtrip("local a = 0x + 12abc")
 end
 
@@ -288,9 +289,9 @@ end
 function M.unterminatedString(): nil
     local tokens, errors = lexer.lex("local s = 'oops\nreturn 1")
     testAssert.eq(tokens[4].kind, "error")
-    testAssert.eq(errors[1].msg, "unterminated string")
+    testAssert.eq(errors[1].message, "unterminated string")
     testAssert.eq(errors[1].code, "NUPP1001")
-    assert(errors[1].length > 1, "lexical range covers the malformed token")
+    assert(errors[1].span.length > 1, "lexical range covers the malformed token")
     -- lexing continues on the next line
     testAssert.eq(tokens[5].kind, "return")
     assertRoundtrip("local s = 'oops\nreturn 1")
@@ -302,7 +303,7 @@ end
 
 function M.unterminatedLongComment(): nil
     local tokens, errors = lexer.lex("--[[ open")
-    testAssert.eq(errors[1].msg, "unterminated long comment")
+    testAssert.eq(errors[1].message, "unterminated long comment")
     testAssert.eq(tokens[#tokens].kind, "eof")
     testAssert.eq(lexer.triviaKind(tokens[#tokens], 1), "comment")
 end
@@ -338,8 +339,8 @@ end
 local function errorsOf(src: any): ...any
     local _, errors = lexer.lex(src)
     local out = {}
-    for _, e in ipairs(errors) do
-        out[#out + 1] = ("%d:%d %s"):format(e.line, e.col, e.msg)
+    for _, e in ipairs(places.seen(errors, src)) do
+        out[#out + 1] = ("%d:%d %s"):format(e.line, e.col, e.message)
     end
 
     return table.concat(out, "; ")
@@ -408,10 +409,10 @@ end
 function M.unexpectedBytesAreNamedInASCII(): nil
     local _, errors = lexer.lex("local \255\254 = 2")
     testAssert.eq(#errors, 2)
-    testAssert.eq(errors[1].msg, "unexpected character \"\\xFF\"")
-    testAssert.eq(errors[2].msg, "unexpected character \"\\xFE\"")
+    testAssert.eq(errors[1].message, "unexpected character \"\\xFF\"")
+    testAssert.eq(errors[2].message, "unexpected character \"\\xFE\"")
     local _, others = lexer.lex("x = $")
-    testAssert.eq(others[1].msg, "unexpected character \"$\"")
+    testAssert.eq(others[1].message, "unexpected character \"$\"")
 end
 
 -- LuaJIT skips a hashbang line after a byte-order mark too.

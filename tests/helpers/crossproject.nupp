@@ -38,7 +38,7 @@ end
 --- Whether `diagnostics` holds the selected-platform refusal.
 export function refused(diagnostics: any): ...any
     for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.code == "NUPP0002" and tostring(diagnostic.msg):find(REFUSAL, 1, true) then
+        if diagnostic.code == "NUPP0002" and tostring(diagnostic.message):find(REFUSAL, 1, true) then
             return true
         end
     end

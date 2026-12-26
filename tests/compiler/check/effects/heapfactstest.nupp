@@ -25,7 +25,7 @@ local function checked(name: string, source: string): any
     testAssert.eq(#parsed.errors, 0, "syntax errors")
     local diagnostics, moduleType, exports = check.check(parsed, filename, env(), {moduleName = name})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
 
     return {["interface"] = {type = moduleType}, exports = exports, path = filename, result = parsed}
@@ -283,7 +283,7 @@ end
     )
     local consumer = worker.checkFile(path)
     for _, diagnostic in ipairs(consumer.diags) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local guarantees = consumer.exports.callGuarantees
 

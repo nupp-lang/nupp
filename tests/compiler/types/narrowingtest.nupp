@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
 -- Narrowing through paths, discriminated unions, literal types, and the
@@ -18,10 +19,10 @@ local env = envMod.new(HERE .. "/..")
 
 local function diagsOf(src: any, opts: any): ...any
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(result, "test.nupp", env, opts)) do
-        out[j] = d.code .. ":" .. d.line
+        out[j] = d.code .. ":" .. places.line(d, src)
     end
 
     return table.concat(out, " ")

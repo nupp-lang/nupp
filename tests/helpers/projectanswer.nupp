@@ -27,7 +27,7 @@ export function answerFrom(dir: any): ...any
     fixture.write(dir .. "/nupp.lua", manifest)
     os.remove(dir .. "/src/answer.nupp")
     if built ~= 0 then
-        return "the program did not build: " .. tostring(diagnostics[1] and diagnostics[1].msg)
+        return "the program did not build: " .. tostring(diagnostics[1] and diagnostics[1].message)
     end
     local code, out = process.capture({dir .. "/out/" .. fixture.executableName("binary")}, {cwd = dir})
     if code ~= 0 then

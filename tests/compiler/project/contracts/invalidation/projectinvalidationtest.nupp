@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local fixture: any = loader("tests.helpers.projectfixture")
 local testAssert: any = fixture.testAssert
 local project: any = fixture.project
@@ -120,7 +121,7 @@ return {
         local code = project.check(dir, {stats = {}, diagnostics = diags})
         local parts = {tostring(code)}
         for _, d in ipairs(diags) do
-            parts[#parts + 1] = ("%s@%d:%d %s"):format(tostring(d.code), d.line or 0, d.col or 0, tostring(d.msg))
+            parts[#parts + 1] = ("%s@%d:%d %s"):format(d.code, d.span.offset, d.span.length, d.message)
         end
 
         return table.concat(parts, "\n")

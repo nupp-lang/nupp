@@ -15,7 +15,7 @@ local env = envMod.new(HERE .. "/..")
 local function codes(source: any): any
     env.loaded = {}
     local parsed = parser.parse(source, "test.nupp")
-    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].msg or ""))
+    testAssert.eq(#parsed.errors, 0, "syntax: " .. (parsed.errors[1] and parsed.errors[1].message or ""))
     local out = {}
     for j, d in ipairs(check.check(parsed, "test.nupp", env)) do
         out[j] = d.code

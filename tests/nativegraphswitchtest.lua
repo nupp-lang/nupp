@@ -46,7 +46,7 @@ end
 local function valid(text)
     local owners, diagnostics = checked(text)
     for _, item in ipairs(diagnostics) do
-        assert(item.severity ~= "error", item.code .. ": " .. item.msg)
+        assert(item.severity ~= "error", item.code .. ": " .. item.message)
     end
 
     local g = units.graph(assert(owners.dispatch), unitoptions.of(assert(owners.dispatch), {abi = "leaf"}), native)

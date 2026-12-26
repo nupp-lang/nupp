@@ -150,11 +150,9 @@ export function install(c: state.Checker): Ops
                 related[
                     #related + 1
                 ] = {
-                    line = token.line,
-                    col = token.col,
                     offset = token.offset,
                     length = #token.text,
-                    msg = effect == "allocates" and (token.text .. " may allocate") or (token.text .. " may raise"),
+                    message = effect == "allocates" and (token.text .. " may allocate") or (token.text .. " may raise"),
                 }
             end
             current = step.info

@@ -32,7 +32,7 @@ end
     local diagnostics = check.check(parsed, "derive_acceptance.nupp", env)
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity ~= "warning" and diagnostic.severity ~= "note" then
-            error(diagnostic.code .. ": " .. diagnostic.msg, 2)
+            error(diagnostic.code .. ": " .. diagnostic.message, 2)
         end
     end
 

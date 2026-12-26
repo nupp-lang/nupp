@@ -504,7 +504,7 @@ function M.roundTripsDefinitionsComptimeProgramsEffectsAndDiagnostics(): nil
         providerModuleLocal = "provider",
         runtimeHelpers = {"runtime.helper"},
     }
-    sample.diags = {{code = "NUPP2001", msg = "fixture diagnostic"}}
+    sample.diags = {{code = "NUPP2001", message = "fixture diagnostic"}}
     sample.source = "return sample"
 
     local image = assert(encode({sample = sample}))
@@ -977,7 +977,7 @@ return use
     testAssert.eq(#consumer.errors, 0, "consumer syntax")
     local consumerDiagnostics = check.check(consumer, "/project/consumer.nupp", env)
     for _, diagnostic in ipairs(consumerDiagnostics) do
-        assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity == "warning", diagnostic.code .. ": " .. diagnostic.message)
     end
     image.schema = interfaceimage.SCHEMA - 1
     assert(interfaceimage.decode(image) == nil, "lossy older interface schema was accepted")
@@ -996,7 +996,7 @@ function M.inferredRetentionSurvivesWorkerInterfacesAndImportCalls(): nil
         testAssert.eq(#parsed.errors, 0, "syntax errors")
         local diagnostics, moduleType, exports = check.check(parsed, filename, env, {moduleName = name})
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
         end
 
         return {["interface"] = {type = moduleType}, exports = exports, path = filename}
@@ -1052,7 +1052,7 @@ end
     )
     local consumer = worker.checkFile(consumerPath)
     for _, diagnostic in ipairs(consumer.diags) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
     end
     local imported = consumer.exports.callGuarantees.relay.callableEffects.summary
     assert(imported.escape.retains == 0 and imported.escape.returns[1] == 1)
@@ -1139,7 +1139,7 @@ return {value = original, read = read, matches = matches}
         local parsed = parser.parse(text or source, filename)
         testAssert.eq(#parsed.errors, 0, "fixture parses")
         local diagnostics = check.check(parsed, filename, env, {moduleName = moduleName})
-        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].code .. ": " .. diagnostics[1].msg)
+        testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].code .. ": " .. diagnostics[1].message)
 
         return parsed, parsed.root.blocks[1].stats[1].resolvedType
     end

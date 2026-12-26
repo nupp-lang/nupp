@@ -16,7 +16,7 @@ local function checked(source, name, asModule)
     name = name or "callfront_fixture"
     local path = "=" .. name .. ".nupp"
     local parsed = parser.parse(source, path)
-    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
+    assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {
         moduleName = name,
@@ -24,7 +24,7 @@ local function checked(source, name, asModule)
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
 
     local module = {name = name, path = path, parsed = parsed, diagnostics = diagnostics}
@@ -680,7 +680,7 @@ function M.coroutineValuesRetainCheckedPreludeAuthority()
             lints = {["unused-binding"] = "off"}
         })
         for _, diagnostic in ipairs(diagnostics) do
-            assert(diagnostic.severity ~= "error", diagnostic.msg)
+            assert(diagnostic.severity ~= "error", diagnostic.message)
         end
         local count = 0
 

@@ -3,6 +3,7 @@
 -- initializer makes, for a record's static functions and for functions inside
 -- a loop, not only for declared functions: an owner without one fails the
 -- compile. `pecoreformtest` has one inside a construct the core form refuses.
+local places = require("tests.helpers.places")
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -76,7 +77,7 @@ export const result = ops.double(1) + ops.nest(2) + triple(3) + adder(1)(2) + Co
 
 local function checked()
     local parsed = parser.parse(SOURCE, PATH)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, PATH, env, {
         moduleName = NAME,
@@ -84,7 +85,7 @@ local function checked()
         lints = {["unused-binding"] = "off"}
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", tostring(diagnostic.line) .. ": " .. diagnostic.msg)
+        assert(diagnostic.severity ~= "error", places.line(diagnostic, parsed.source) .. ": " .. diagnostic.message)
     end
 
     return {name = NAME, path = PATH, parsed = parsed, diagnostics = diagnostics}

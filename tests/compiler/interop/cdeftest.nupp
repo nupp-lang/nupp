@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -19,7 +20,7 @@ local sharedEnv = envMod.new(HERE .. "/..")
 
 local function compile(src: any): (any, any)
     local result = parser.parse(src, "test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax errors" .. (result.errors[1] and (": " .. result.errors[1].msg) or ""))
+    testAssert.eq(#result.errors, 0, "syntax errors" .. (result.errors[1] and (": " .. result.errors[1].message) or ""))
     local diags = check.check(result, "test.nupp", sharedEnv)
 
     return result, diags
@@ -29,7 +30,7 @@ local function diagsOf(src: any): (any, any)
     local _, diags = compile(src)
     local out = {}
     for j, d in ipairs(diags) do
-        out[j] = d.code .. ":" .. d.line
+        out[j] = d.code .. ":" .. places.line(d, src)
     end
 
     return table.concat(out, " "), diags
@@ -43,7 +44,7 @@ local function run(src: any): ...any
     local result, diags = compile(src)
     local messages = {}
     for _, diagnostic in ipairs(diags) do
-        messages[#messages + 1] = diagnostic.code .. ":" .. diagnostic.line .. ": " .. diagnostic.msg
+        messages[#messages + 1] = diagnostic.code .. ":" .. places.line(diagnostic, src) .. ": " .. diagnostic.message
     end
     testAssert.eq(
         #diags,

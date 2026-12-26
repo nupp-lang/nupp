@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
 local check: any = loader("tests.helpers.fragment")
@@ -35,7 +36,7 @@ function M.genericIteratorStep(): nil
     local iterator = "local function iter(): function(): integer?\n"
         .. "    return function(): integer?\n        coroutine.yield()\n        return nil\n    end\nend\n"
     local refusals = diagnose(iterator .. "@nosuspend\nfor value in iter() do\n    print(value)\nend")
-    assert(#refusals == 1 and refusals[1].msg:find("iterator", 1, true), "the implicit iterator step is covered")
+    assert(#refusals == 1 and refusals[1].message:find("iterator", 1, true), "the implicit iterator step is covered")
 end
 
 function M.whileAndRepeatConditions(): nil
@@ -58,7 +59,7 @@ function M.loopBodyCleanup(): nil
     ) .. "\n"
     local refusals = diagnose(resource .. "@nosuspend\nfor i = 1, 2 do\n    local value = open()\nend")
     assert(
-        #refusals == 1 and refusals[1].msg:find("settling", 1, true),
+        #refusals == 1 and refusals[1].message:find("settling", 1, true),
         "a loop body owner must settle without suspending"
     )
 end
@@ -117,7 +118,7 @@ return {park = park, add = add}
         local diags, moduleType, exports = finish()
         local lines: {string} = {}
         for index, diagnostic in ipairs(diags) do
-            lines[index] = diagnostic.line .. " " .. diagnostic.code .. " " .. diagnostic.msg
+            lines[index] = places.line(diagnostic, source) .. " " .. diagnostic.code .. " " .. diagnostic.message
         end
 
         return table.concat(lines, "\n"), moduleType, exports

@@ -25,7 +25,7 @@ local function runs(src: any, label: any): any
     local diags = check.check(result, name .. ".nupp", env, {moduleName = name})
     for _, diag in ipairs(diags or {}) do
         if diag.severity == "error" then
-            error(("%s: %s: %s\n%s"):format(label or "", diag.code, diag.msg, src), 2)
+            error(("%s: %s: %s\n%s"):format(label or "", diag.code, diag.message, src), 2)
         end
     end
     local chunk, err = program.load(result, name)
@@ -118,7 +118,7 @@ function M.fileTypeDoesNotLoadItsImplementation(): nil
     end
     local parsed = parser.parse("local function same(handle: io.File): io.File return handle end\nreturn same", "test")
     for _, diagnostic in ipairs(check.check(parsed, "test", isolated)) do
-        testAssert.ne(diagnostic.severity, "error", diagnostic.msg)
+        testAssert.ne(diagnostic.severity, "error", diagnostic.message)
     end
     testAssert.eq(loaded, 0, "a prelude type must not initialize the I/O implementation")
 end
@@ -127,7 +127,7 @@ function M.retiredGlobalDescriptorTypesAreRejected(): nil
     for _, name in ipairs({"Layout", "LayoutField", "LuaFile", "Assertion", "DateFields"}) do
         local found = false
         for _, diagnostic in ipairs(diagnostics("local value: " .. name .. " = nil\n")) do
-            if diagnostic.severity == "error" and diagnostic.msg:find(name, 1, true) then
+            if diagnostic.severity == "error" and diagnostic.message:find(name, 1, true) then
                 found = true
             end
         end
@@ -143,7 +143,7 @@ local struct Point
 end
 return layoutof(Point)
 ]])) do
-        refused = refused or diagnostic.severity == "error" and diagnostic.msg:find("layoutof", 1, true) ~= nil
+        refused = refused or diagnostic.severity == "error" and diagnostic.message:find("layoutof", 1, true) ~= nil
     end
     testAssert.eq(refused, true, "the bare layoutof global is removed")
 end

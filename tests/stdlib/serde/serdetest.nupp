@@ -20,7 +20,7 @@ local function run(moduleName: any, source: any)
     local problems = check.check(parsed, filename, env, {moduleName = moduleName})
     for _, problem in ipairs(problems) do
         if problem.severity ~= "warning" and problem.severity ~= "note" then
-            error(problem.code .. ": " .. problem.msg, 2)
+            error(problem.code .. ": " .. problem.message, 2)
         end
     end
 
@@ -188,7 +188,7 @@ print(narrowed)
     assert(
         first
         and first.code == "NUPP2001"
-        and first.msg:find("ExtensionKey<string> is not a ExtensionKey<integer>", 1, true),
+        and first.message:find("ExtensionKey<string> is not a ExtensionKey<integer>", 1, true),
         "an extension key was narrowed to another value type"
     )
 end

@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -12,7 +13,7 @@ local scratchdir: any = loader("tests.helpers.scratchdir")
 
 local function diagnosticContaining(diags: any, text: any): any
     for _, diag in ipairs(diags) do
-        if diag.msg and diag.msg:find(text, 1, true) then
+        if diag.message and diag.message:find(text, 1, true) then
             return diag
         end
     end
@@ -60,11 +61,11 @@ end
 local function compile(path: any, env: any, name: any, source: any): (any, any)
     local result = parser.parse(source or readFile(path), path)
     if #result.errors > 0 then
-        return nil, result.errors[1].msg
+        return nil, result.errors[1].message
     end
     local diags = check.check(result, path, env)
     if #diags > 0 then
-        return nil, diags[1].msg
+        return nil, diags[1].message
     end
 
     return program.image(result, name, path)
@@ -139,7 +140,7 @@ end
             local parsed = parser.parse(readFile(path), path)
             testAssert.eq(#parsed.errors, 0, "declared syntax")
             local diags, moduleType, exports = check.check(parsed, path, env)
-            testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+            testAssert.eq(#diags, 0, diags[1] and diags[1].message)
             assert(exports.values.answer, "constant is in the value interface")
             assert(exports.values.twice, "function is in the value interface")
             assert(exports.types.Box, "record is in the type interface")
@@ -171,7 +172,7 @@ function M.aValueCarryingExportIsRefusedBesideAnExportAssignment(): nil
         withProject({["src/m.nupp"] = "module m\n\nlocal api = {}\n\n" .. form .. "\n\nexport = api\n",}, function(dir)
             local path = dir .. "/src/m.nupp"
             local parsed = parser.parse(readFile(path), path)
-            testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+            testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
             local diags = check.check(parsed, path, projectEnv(dir))
             testAssert.eq(#diags, 1, "one diagnostic for " .. form)
             testAssert.eq(diags[1].code, "NUPP2143", form .. " is refused beside export =")
@@ -215,9 +216,9 @@ export = api
             local path = dir .. "/src/erased.nupp"
             local env = projectEnv(dir)
             local parsed = parser.parse(readFile(path), path)
-            testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+            testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
             local diags, _, exports = check.check(parsed, path, env)
-            testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+            testAssert.eq(#diags, 0, diags[1] and diags[1].message)
             assert(exports.types.Reader, "an exported interface enters the declared interface")
             assert(exports.types.Count, "an exported type alias enters the declared interface")
 
@@ -255,9 +256,9 @@ export = legacy
             local path = dir .. "/src/legacy.nupp"
             local env = projectEnv(dir)
             local parsed = parser.parse(readFile(path), path)
-            testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+            testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
             local diags, moduleType, exports = check.check(parsed, path, env)
-            testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+            testAssert.eq(#diags, 0, diags[1] and diags[1].message)
             assert(moduleType, "export assignment has a module boundary")
             assert(exports.values.add, "table members enter the declared interface")
             assert(exports.types.Count, "qualified table types enter the declared interface")
@@ -279,10 +280,10 @@ function M.rejectsWrongCanonicalNameAndEarlyReturn(): nil
         local path = dir .. "/src/right.nupp"
         local parsed = parser.parse(readFile(path), path)
         local diags = check.check(parsed, path, projectEnv(dir))
-        assert(diags[1] and diags[1].msg:find("canonical module name", 1, true))
+        assert(diags[1] and diags[1].message:find("canonical module name", 1, true))
         local sawReturn = false
         for _, diag in ipairs(diags) do
-            sawReturn = sawReturn or diag.msg:find("at the end of the file", 1, true) ~= nil
+            sawReturn = sawReturn or diag.message:find("at the end of the file", 1, true) ~= nil
         end
         assert(sawReturn, "a module returns its value only at the end of the file")
     end)
@@ -324,7 +325,7 @@ end
             for _, name in ipairs({"linefree/shapes", "linefreeuser"}) do
                 local path = dir .. "/src/" .. name .. ".nupp"
                 local diags = check.check(parser.parse(readFile(path), path), path, env)
-                testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+                testAssert.eq(#diags, 0, diags[1] and diags[1].message)
             end
             testAssert.eq(callFrom(dir, "linefreeuser", "x"), 42, "the path names the module")
         end
@@ -353,7 +354,7 @@ return holder
                 local path = dir .. "/src/" .. name .. ".nupp"
                 local parsed = parser.parse(readFile(path), path)
                 local diags, _, exports = check.check(parsed, path, projectEnv(dir))
-                testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+                testAssert.eq(#diags, 0, diags[1] and diags[1].message)
                 assert(exports.types.Count, "an erased export sits beside the returned value")
                 assert(exports.values.two, "the returned table's members are the module's")
                 testAssert.eq(callFrom(dir, name, "two"), 2)
@@ -375,7 +376,7 @@ function M.aFileOutsideEveryIncludeRootExports(): nil
     withProject({["scripts/tool.nupp"] = "export const ANSWER = 42\n"}, function(dir)
         local path = dir .. "/scripts/tool.nupp"
         local diags, _, exports = check.check(parser.parse(readFile(path), path), path, projectEnv(dir))
-        testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+        testAssert.eq(#diags, 0, diags[1] and diags[1].message)
         assert(exports.values.ANSWER, "an anonymous module keeps its exports")
     end)
 end
@@ -409,10 +410,10 @@ end
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local first = inc.checkFile(dir .. "/src/a.nupp")
-            testAssert.eq(#first.diags, 0, first.diags[1] and first.diags[1].msg)
+            testAssert.eq(#first.diags, 0, first.diags[1] and first.diags[1].message)
             local second = inc.checkFile(dir .. "/src/b.nupp")
             testAssert.eq(#second.diags, 1, "only the integer returned as a string is wrong")
-            testAssert.eq(second.diags[1].line, 9)
+            testAssert.eq(places.line(second.diags[1]), 9)
         end
     )
 end
@@ -445,7 +446,7 @@ end
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/a.nupp")
-            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].msg)
+            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].message)
             assert(checked.exports.values.fromA ~= nil, "the recursive interface keeps its function")
 
             package.loaded.a = nil
@@ -482,7 +483,7 @@ end
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/use.nupp")
-            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].msg)
+            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].message)
             local image = projectImage(dir, checked.result, "use")
             assert(not program.names(image, "model"), "a type-only selection emits no require")
         end
@@ -514,7 +515,7 @@ end
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/usequery.nupp")
-            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].msg)
+            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].message)
             local image = projectImage(dir, checked.result, "usequery")
             assert(not program.names(image, "tecs"), "qualified path is lowered away")
 
@@ -570,7 +571,7 @@ end
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/use.nupp")
-            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].msg)
+            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].message)
             local image = projectImage(dir, checked.result, "use")
             assert(not program.names(image, "tecs"), "qualified path is lowered away")
 
@@ -652,7 +653,7 @@ end
 
 function M.moduleWordsRemainContextualNames(): nil
     local parsed = parser.parse("export = function() end\nexport()\nmodule(\"legacy\")\n", "names.lua")
-    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     testAssert.eq(parsed.root.blocks[1].stats[1].kind, "assignStmt")
     testAssert.eq(parsed.root.blocks[1].stats[2].kind, "callStmt")
     testAssert.eq(parsed.root.blocks[1].stats[3].kind, "callStmt")
@@ -731,9 +732,9 @@ function M.internalModulesEnforcePackageBoundaries(): nil
             local diags = inspect("module app.main\nlocal value: library.hidden.Token = nil as any\n", client)
             assert(diagnosticContaining(diags, "is internal to package namespace"), "qualified type must be private")
             diags = inspect(readFile(dir .. "/src/library/client.nupp"), dir .. "/src/library/client.nupp")
-            testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+            testAssert.eq(#diags, 0, diags[1] and diags[1].message)
             diags = inspect("module app.main\nlocal value = library.answer\n", client)
-            testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+            testAssert.eq(#diags, 0, diags[1] and diags[1].message)
         end
     )
 end
@@ -806,7 +807,7 @@ function M.bareBundledModuleRootsKeepCanonicalCachedIdentity(): nil
         local source = readFile(dir .. "/src/app.nupp")
         local parsed = parser.parse(source, dir .. "/src/app.nupp")
         local problems = check.check(parsed, dir .. "/src/app.nupp", env)
-        testAssert.eq(#problems, 0, problems[1] and problems[1].msg)
+        testAssert.eq(#problems, 0, problems[1] and problems[1].message)
         -- Run before the VM image is made: its lowering adds statements to
         -- the checked tree, which the core's would then find there.
         local published = program.run(parsed, "app", dir .. "/src/app.nupp")
@@ -994,7 +995,7 @@ function M.twoFilesProvidingOneModuleAreEachRefused(): nil
                 local found = diagnosticContaining(inc.checkFile(path).diags, "more than one file")
                 assert(found, label .. ": " .. root .. "/util.nupp reports the other provider")
                 testAssert.eq(found.code, "NUPP1002", label .. " code")
-                assert(found.line >= 1 and found.col >= 1, label .. ": the report has a position")
+                assert(found.span.offset >= 1, label .. ": the report has a position")
                 assert(found.related and found.related[1], label .. ": and names the other file")
             end
         end)
@@ -1089,7 +1090,7 @@ export record Message
 end
 ]])
             local result = inc.checkFile(dir .. "/src/app.nupp")
-            testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].msg)
+            testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].message)
         end
     )
 end
@@ -1139,7 +1140,7 @@ end
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/draw.nupp")
             testAssert.eq(#checked.diags, 1, "only the field the nested record does not have")
-            testAssert.eq(checked.diags[1].code, "NUPP2004", checked.diags[1].msg)
+            testAssert.eq(checked.diags[1].code, "NUPP2004", checked.diags[1].message)
             assert(
                 diagnosticContaining({checked.diags[1]}, "Layer"),
                 "the nested declaration answers rather than being erased"
@@ -1189,7 +1190,7 @@ end
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local checked = inc.checkFile(dir .. "/src/first.nupp")
-            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].msg)
+            testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].message)
         end
     )
 end
@@ -1400,7 +1401,7 @@ export const result = true
         },
         function(dir)
             local parsed = parser.parse(ARRAY_PROVIDER, dir .. "/src/nupp/fixtures/arrayprovider.nupp")
-            testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+            testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
             local found = header.of(
                 dir .. "/src/nupp/fixtures/arrayprovider.nupp",
                 "nupp.fixtures.arrayprovider",
@@ -1454,7 +1455,7 @@ function M.arbitraryMetatablesDoNotPublishAnotherLocalNamespace(): nil
         local first: any, last: any = assert(ARRAY_PROVIDER:find(change[1], 1, true))
         local source = ARRAY_PROVIDER:sub(1, first - 1) .. change[2] .. ARRAY_PROVIDER:sub(last + 1)
         local parsed = parser.parse(source, "arrayprovider.nupp")
-        testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+        testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
         local found = header.of("arrayprovider.nupp", "arrayprovider", parsed)
         testAssert.eq(found.moduleLocal, "argv", change[2])
         for _, declaration in ipairs(found.declarations) do
@@ -1469,7 +1470,10 @@ local record Value end
                 dir .. "/src/consumer.nupp"
             )
             local diags = check.check(parsedConsumer, dir .. "/src/consumer.nupp", projectEnv(dir))
-            assert(diagnosticContaining(diags, "not an exported comptime derive provider"), diags[1] and diags[1].msg)
+            assert(
+                diagnosticContaining(diags, "not an exported comptime derive provider"),
+                diags[1] and diags[1].message
+            )
         end)
     end
 end
@@ -1516,7 +1520,7 @@ end
             local filename = dir .. "/src/main.nupp"
             local parsed = parser.parse(readFile(filename), filename)
             local diagnostics = check.check(parsed, filename, env)
-            testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+            testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
             local rangeProof, factoryProof = false, false
             local seen = {}
 
@@ -1538,7 +1542,7 @@ end
             local facadePath = dir .. "/src/bytes/span.nupp"
             local facade = parser.parse(readFile(facadePath), facadePath)
             local facadeErrors = check.check(facade, facadePath, env)
-            testAssert.eq(#facadeErrors, 0, facadeErrors[1] and facadeErrors[1].msg)
+            testAssert.eq(#facadeErrors, 0, facadeErrors[1] and facadeErrors[1].message)
             local oldSpan, preloadSpan = package.loaded["bytes.span"], package.preload["bytes.span"]
             local oldMain, preloadMain = package.loaded.main, package.preload.main
             -- On the native core each module is an instance compiled from its
@@ -1575,7 +1579,7 @@ return result
                 )
                 testAssert.eq(#caller.errors, 0)
                 local callerErrors = check.check(caller, callerPath, env)
-                testAssert.eq(#callerErrors, 0, callerErrors[1] and callerErrors[1].msg)
+                testAssert.eq(#callerErrors, 0, callerErrors[1] and callerErrors[1].message)
                 testAssert.eq(program.run(caller, "span-facade-caller", callerPath), 16)
             end)
             package.loaded["bytes.span"] = oldSpan
@@ -1601,7 +1605,7 @@ const rows = span.range(1, 1, {})
                 "shadow-span-consumer.nupp"
             )
             local ordinary = check.check(shadow, "shadow-span-consumer.nupp", env)
-            testAssert.eq(#ordinary, 0, ordinary[1] and ordinary[1].msg)
+            testAssert.eq(#ordinary, 0, ordinary[1] and ordinary[1].message)
         end
     )
 end

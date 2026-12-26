@@ -15,7 +15,7 @@ local function checked(source, name, preparedEnvironment, path)
     name = name or "programgraph_fixture"
     path = path or "=" .. name .. ".nupp"
     local parsed = parser.parse(source, path)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local env = preparedEnvironment or environment.new(".", {
         memoryOnly = true,
         cache = false,
@@ -27,7 +27,7 @@ local function checked(source, name, preparedEnvironment, path)
         lints = {["unused-binding"] = "off"},
     })
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
 
     return {name = name, path = path, parsed = parsed, diagnostics = diagnostics, type = moduleType}
@@ -895,7 +895,7 @@ return answer
     for _, diagnostic in ipairs(input.diagnostics) do
         if diagnostic.code == "NUPP2513" then
             warnings = warnings + 1
-            assert(diagnostic.msg:find("legacy answer", 1, true))
+            assert(diagnostic.message:find("legacy answer", 1, true))
             test.eq(diagnostic.help, "use current answer instead")
         end
     end

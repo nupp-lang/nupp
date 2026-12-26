@@ -34,7 +34,7 @@ end
         if not found then
             local shown = {}
             for _, diagnostic in ipairs(diagnostics) do
-                shown[#shown + 1] = diagnostic.code .. ": " .. diagnostic.msg
+                shown[#shown + 1] = diagnostic.code .. ": " .. diagnostic.message
             end
             error(("missing %s:\n%s"):format(fixture[1], table.concat(shown, "\n")))
         end

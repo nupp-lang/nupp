@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local testAssert = require("assert")
 -- Editions: one source, checked as a package of each edition. A package names
 -- its edition in its manifest, every module in it is checked by that edition,
@@ -33,7 +34,7 @@ local function errorsOf(src: any, edition: any): any
     local found = {}
     for _, diag in ipairs((diagnostics(src, edition))) do
         if diag.severity == "error" then
-            found[#found + 1] = diag.code .. " " .. diag.msg
+            found[#found + 1] = diag.code .. " " .. diag.message
         end
     end
 
@@ -69,7 +70,7 @@ function M.numberIsRefusedInEditionTwoWithTheTypeItsInitializerImplies(): nil
     for _, case in ipairs(cases) do
         local found = withCode(case[1], 2, "NUPP2152")
         testAssert.eq(#found >= 1, true, "number is refused\n" .. case[1])
-        testAssert.eq(found[1].line, 1, "at the annotation")
+        testAssert.eq(places.line(found[1], case[1] .. "\n"), 1, "at the annotation")
         local title, text = onlyFix(found[1])
         testAssert.eq(text, case[2], "the fix writes the implied type\n" .. case[1])
         testAssert.eq(title, "write `" .. case[2] .. "`", "and says so")
@@ -158,8 +159,8 @@ function M.aConstantIsHeldToTheTypeItMeetsExactly(): nil
     for _, case in ipairs(refused) do
         local found = withCode(case[1] .. "\nreturn 0\n", 2, "NUPP2155")
         testAssert.eq(#found, 1, case[1])
-        testAssert.eq(found[1].msg, case[2], case[1])
-        testAssert.eq(found[1].line, 1, "at the literal")
+        testAssert.eq(found[1].message, case[2], case[1])
+        testAssert.eq(places.line(found[1], case[1] .. "\n"), 1, "at the literal")
     end
     testAssert.eq(#withCode("local count = 9223372036854775808\nreturn count\n", 1, "NUPP2155"), 0, "edition 1 rounds")
 end
@@ -209,7 +210,7 @@ local function run(src: any, edition: any): ...any
     local errors = {}
     for _, diag in ipairs(loader("tests.helpers.fragment").check(result, path, env, {})) do
         if diag.severity == "error" then
-            errors[#errors + 1] = diag.code .. " " .. diag.msg
+            errors[#errors + 1] = diag.code .. " " .. diag.message
         end
     end
     testAssert.eq(result.edition, edition, "checked by the package's edition")

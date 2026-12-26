@@ -9,7 +9,7 @@ local env: any = loader("nupp.compiler.project.env")
 
 local function parsed(source: any): any
     local result = parser.parse(source, "test.nupp")
-    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].msg or "unexpected syntax error")
+    testAssert.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "unexpected syntax error")
     return result
 end
 
@@ -26,7 +26,7 @@ end
 local function run(source: any): any
     local result = parsed(source)
     local checked = check.check(result, "test.nupp", env.new("."), check.library("bindingpatterntest"))
-    testAssert.eq(#checked, 0, checked[1] and checked[1].msg or "unexpected check diagnostic")
+    testAssert.eq(#checked, 0, checked[1] and checked[1].message or "unexpected check diagnostic")
     return program.run(result, "binding_pattern_test")
 end
 

@@ -8,6 +8,7 @@ local check: any = loader("tests.helpers.fragment")
 local environments: any = loader("nupp.compiler.project.env")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local lineAndColumn: any = loader("nupp.compiler.diagnosticsource").lineAndColumn
 local HERE: string = loader("tests.helpers.paths").tests
 
 local M = {}
@@ -31,8 +32,16 @@ const FIRST = 3
 -- What checking `source` reports, `line code: message` each, with the lines its notes
 -- are on after a report that has any.
 local function reports(source: string): string
-    local parsed = parser.parse(PRELUDE .. source, "nogc.nupp")
+    local text = PRELUDE .. source
+    local parsed = parser.parse(text, "nogc.nupp")
     test.eq(#parsed.errors, 0, "syntax errors")
+
+    local function lineOf(place: any): integer
+        local line = lineAndColumn(text, place.span.offset)
+
+        return line - FIRST
+    end
+
     nogc.allow(true)
     local ok, diagnostics = pcall(check.check, parsed, "nogc.nupp", env())
     nogc.allow(false)
@@ -40,9 +49,9 @@ local function reports(source: string): string
     local out: {string} = {}
     for _, each in ipairs(diagnostics) do
         if each.severity == "error" then
-            local line = ("%d %s: %s"):format(each.line - FIRST, each.code, each.msg)
+            local line = ("%d %s: %s"):format(lineOf(each), each.code, each.message)
             for _, related in ipairs(each.related or {}) do
-                line = line .. (" [%d: %s]"):format(related.line - FIRST, related.msg)
+                line = line .. (" [%d: %s]"):format(lineOf(related), related.message)
             end
             out[#out + 1] = line
         end
@@ -262,7 +271,7 @@ function M.programsCannotWriteItYet(): nil
     local parsed = parser.parse("@nogc\nlocal function f(): nil\nend\nf()\n", "nogc.nupp")
     local diagnostics = check.check(parsed, "nogc.nupp", env())
     test.eq(diagnostics[1] and diagnostics[1].code, "NUPP2112")
-    test.eq(diagnostics[1].msg, "@nogc isn't available yet")
+    test.eq(diagnostics[1].message, "@nogc isn't available yet")
 end
 
 return M

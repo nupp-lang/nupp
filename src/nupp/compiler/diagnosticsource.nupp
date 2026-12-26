@@ -2,7 +2,22 @@ module nupp.compiler.diagnosticsource
 
 -- Text and JSON reports count bytes from one. LSP converts offsets to
 -- the editor's position encoding separately.
-local fs = require("nupp.compiler.fs")
+
+-- A program that compiles source can be packaged without the compiler, and still
+-- prints diagnostics. What only the compiler carries is asked for by name, so that
+-- such a program does not carry it for this file's sake.
+local function compilerModule(name: string): any
+    local loader: any = require
+    local found, module = pcall(loader, "nupp.compiler." .. name)
+
+    return found and module or nil
+end
+
+local function onDisk(path: string): string?
+    local fs = compilerModule("fs")
+
+    return fs and fs.readFile(path) or nil
+end
 
 --- A source and where each of its lines starts, so that an offset is turned
 --- into a line by searching a list rather than by walking the text again for
@@ -44,16 +59,62 @@ export function positionAtByte(source: Source?, offset: number?): any
     return {line = low, column = offset - starts[low] + 1, offset = offset}
 end
 
+--- The line and byte column of a place in `text`, or two zeros for something with
+--- no place in it.
+export function lineAndColumn(text: string, offset: integer): (integer, integer)
+    local at = positionAtByte(indexed(text), offset)
+
+    return at.line, at.column
+end
+
+--- The byte `column` of `line` starts at, or 0 past the end of the text.
+export function offsetAt(source: Source?, line: integer, column: integer): integer
+    local start = source and source.lineStarts[line] or nil
+
+    return start and start + column - 1 or 0
+end
+
+--- The text of a library module, which a diagnostic names by its module, or of a
+--- prelude file, named `nupp:` and its file name. Nil for any other name.
+export function libraryText(name: string): string?
+    local bundled = compilerModule("bundled")
+    if bundled == nil then
+        return nil
+    end
+    local file = compilerModule("project.carried").implementations[name]
+    local prelude = name:match("^nupp:(.+)$")
+    if prelude ~= nil then
+        for _, candidate in ipairs(compilerModule("preludecontracts").files) do
+            if candidate == "/prelude/" .. prelude then
+                file = candidate
+            end
+        end
+    end
+    if file == nil then
+        return nil
+    end
+
+    return bundled.source(file) or bundled.source((file:gsub("%.nupp$", "/init.nupp")))
+end
+
+--- Where `offset` is in `path`, whose text is `source`. A library module is not a
+--- file that can be read, so its lines are found in the text the compiler carries.
+export function placeIn(source: Source?, path: string, offset: integer): any
+    local text = source == nil and offset > 0 and libraryText(path) or nil
+
+    return positionAtByte(text and indexed(text) or source, offset)
+end
+
 --- Reads and indexes each file at most once, even when many diagnostics point
---- into it.
-export function sourceReader(): function(string?): Source?
+--- into it. `texts` answers for a file before the disk does.
+export function sourceReader(texts: {[string]: string}?): function(string?): Source?
     local sources: {[string]: any} = {}
     return function(path: string?): Source?
         if not path then
             return nil
         end
         if sources[path] == nil then
-            local text = fs.readFile(path)
+            local text = texts and texts[path] or onDisk(path)
             sources[path] = text and indexed(text) or false
         end
 

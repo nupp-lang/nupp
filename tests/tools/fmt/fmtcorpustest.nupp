@@ -119,7 +119,7 @@ for _, entry in ipairs(cases()) do
     M[entry.category .. "/" .. entry.case] = function()
         local source = readFile(base .. ".nupp")
         local formatted, problems = formatter:format(source, base .. ".nupp")
-        assert(#problems == 0, "the formatter refused the input: " .. tostring(problems[1] and problems[1].msg))
+        assert(#problems == 0, "the formatter refused the input: " .. tostring(problems[1] and problems[1].message))
 
         local goldenPath = base .. ".expected.nupp"
         if WRITE then
@@ -141,7 +141,7 @@ for _, entry in ipairs(cases()) do
         local parsed = parser.parse(golden, goldenPath)
         assert(
             #parsed.errors == 0,
-            "the golden output does not parse: " .. tostring(parsed.errors[1] and parsed.errors[1].msg)
+            "the golden output does not parse: " .. tostring(parsed.errors[1] and parsed.errors[1].message)
         )
     end
 end

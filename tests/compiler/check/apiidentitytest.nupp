@@ -26,12 +26,12 @@ end
 local function compile(source: any, env: any, filename: any): (any, any, any)
     filename = filename or "api-identity.nupp"
     local parsed = parser.parse(source, filename)
-    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].message)
     local diagnostics = checker.check(parsed, filename, env or finalEnv())
     local errors = {}
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity ~= "warning" and diagnostic.severity ~= "note" then
-            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.msg
+            errors[#errors + 1] = diagnostic.code .. ": " .. diagnostic.message
         end
     end
 

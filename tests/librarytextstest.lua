@@ -14,7 +14,7 @@ function M.generatedModuleFitsTheOrdinaryVmInitializer()
     local name = "nupp.runtime.core.librarytexts"
     local diagnostics = require("nupp.compiler.check").check(parsed, PATH, env, {moduleName = name})
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     local program = require("tests.program")
     local image = program.image(parsed, name, PATH)

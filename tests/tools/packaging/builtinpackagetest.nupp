@@ -246,6 +246,23 @@ function M.aBundleThatBindsNothingStagesNoneOfIt(): nil
     scratchdir.remove(directory)
 end
 
+-- The program runs with no checkout named, so all it compiles with came in the package.
+function M.aProgramThatCompilesCarriesTheCompiler(): nil
+    local why = closure.unavailable()
+    if why then
+        return require("assert").suite.skip(why)
+    end
+    local directory = scratch()
+    scratchdir.copyTree(loader("tests.helpers.paths").absoluteTests .. "/tools/packaging/fixtures/compiles", directory)
+    local report, built, errors = closure.build(directory, "")
+    assert(built, errors:sub(-2000))
+    local artifact = quote(directory .. "/" .. report.artifact)
+    local text = capture("cd / && env -u NUPP_COMPILER_ROOT " .. artifact .. " 2>&1")
+    assert(text:find("sum\t42", 1, true), text)
+    assert(text:find("sum:1:6: error:", 1, true), text)
+    scratchdir.remove(directory)
+end
+
 function M.theReportFieldsAreInTheSchema(): nil
     local _, text = incli.run({"build", "--schema"})
     local schema = json.decode(text)

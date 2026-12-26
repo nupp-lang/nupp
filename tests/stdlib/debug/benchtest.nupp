@@ -59,7 +59,7 @@ bench.report()
     testAssert.eq(#parsed.errors, 0)
     local diagnostics = check.check(parsed, "standalone-bench.nupp", standalone)
     for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.msg)
+        assert(diagnostic.severity ~= "error", diagnostic.message)
     end
     assert(envMod.resolveModule(standalone, "debug.bench"))
 end

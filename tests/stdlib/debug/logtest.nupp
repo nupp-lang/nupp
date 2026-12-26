@@ -15,7 +15,7 @@ local function checked(src: any, moduleName: any)
     local result = parser.parse(src, "test.nupp")
     testAssert.eq(#result.errors, 0, "syntax errors in test source")
     local diags = check.check(result, "test.nupp", env)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check diagnostics")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check diagnostics")
     result.moduleName = moduleName or "test"
 
     return result

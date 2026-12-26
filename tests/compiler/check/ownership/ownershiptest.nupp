@@ -1,4 +1,5 @@
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
@@ -12,7 +13,7 @@ local env = envMod.new(HERE .. "/..")
 
 local function checked(source: any, opts: any): (any, any)
     local result = parser.parse(source, "ownership-test.nupp")
-    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].msg or ""))
+    testAssert.eq(#result.errors, 0, "syntax: " .. (result.errors[1] and result.errors[1].message or ""))
     local diags = check.check(result, "ownership-test.nupp", env, opts)
     return result, diags
 end
@@ -36,7 +37,7 @@ local assertClean = assertions.check(diagnosticsOf)
 
 local function runGenerated(source: any, label: any): ...any
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
 
     return program.run(result, label)
 end
@@ -1379,7 +1380,7 @@ function M.managedCellsCarryExactCleanupPoliciesBehindAliases(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     program.image(result, "ownership-test")
 end
 
@@ -1416,7 +1417,7 @@ function M.managedCellsEnforceCustodyAtRuntime(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-dynamic-runtime")
     assert(chunk, tostring(loadErr))
     local cleaned, staleCode = chunk()
@@ -1591,7 +1592,7 @@ function M.aliasRecoveryChecksTheStoredCapabilityPolicy(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-alias-recovery")
     assert(chunk, tostring(loadErr))
     local mismatch, mismatchCode = chunk()
@@ -1628,7 +1629,7 @@ function M.managedCallbackBorrowsReleaseOnErrorsAndRejectConflicts(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-managed-borrows")
     assert(chunk, tostring(loadErr))
     local conflict, raised, answer, finalProblem = chunk()
@@ -2092,7 +2093,7 @@ function M.heapArraysPreserveCountsAndCleanUpAtRuntime(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-heap-array")
     assert(chunk, tostring(loadErr))
     local zero, one, value, negative, overflow, fractional, unwound = chunk()
@@ -2254,7 +2255,7 @@ function M.writeSpanPartitionsKeepCountsOffsetsAndBoundsAtRuntime(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-partitions")
     assert(chunk, tostring(loadErr))
     local l0, r0, l1, r1, l3, r3, l4, r4, first4, last4, low, high = chunk()
@@ -3115,7 +3116,7 @@ function M.affineUsesItsExactCleanupFunction(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-default-drop")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), "close", "default drop operation runs")
@@ -3138,7 +3139,7 @@ function M.anExplicitDropAfterACallIsASeparateStatement(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-explicit-drop")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), "stop", "the terminal call runs once after another call statement")
@@ -3981,7 +3982,7 @@ function M.affineRecordsDropOwnedFieldsInReverseOrder(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-affine-record")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), "ba", "fields close in reverse declaration order")
@@ -4102,7 +4103,7 @@ function M.contextualCleanupUsesExplicitOwnerFields(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-context")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), "frame:buffer", "the drop operation reads its explicit context")
@@ -4356,7 +4357,7 @@ function M.cdefOwnedOutputsBecomeLuaReturns(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     if package.config:sub(1, 1) == "\\" then
         return
     end
@@ -4400,7 +4401,7 @@ function M.multipleOwnedOutputsPreserveCAndLuaOrder(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     program.image(result, "ownership-test")
 end
 
@@ -4474,7 +4475,7 @@ function M.attemptAllRunsEveryStepAfterAFailure(): nil
             "\n"
         )
         local result, diags = checked(source)
-        testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+        testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
         local chunk, loadErr = program.load(result, "ownership-attempt-all" .. index)
         assert(chunk, tostring(loadErr))
         local calls, ok = chunk()
@@ -4713,7 +4714,7 @@ function M.pinsProveAndAnchorManagedPointers(): nil
             "\n"
         )
     )
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     -- The proven pin lowers, and each call that takes it lowers to a foreign
     -- call passing a C string. It is not run: the core carries no `ffi`
     -- module, so its `ffi.cast` has nothing to call.
@@ -4871,7 +4872,7 @@ function M.rawTransferAndDropAreStaticAndDeterministic(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-runtime")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), true, "raw transfer runs without a double free")
@@ -4899,7 +4900,7 @@ function M.sameSpelledCleanupBindingsKeepDistinctReferences(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-cleanup-identity")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), "ab", "each contract kept its resolved binding")
@@ -4920,7 +4921,7 @@ function M.consumingCFunctionsNeedNoRuntimeDetachment(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-takes")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), true, "C consumption runs without a double free")
@@ -5179,7 +5180,7 @@ function M.aCalledTakingClosureCleansItsCapture(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "taking-closure-call")
     assert(chunk, tostring(loadErr))
     local answer, calls = chunk()
@@ -5205,7 +5206,7 @@ function M.aTakingClosureOverAnOwnedParameterGenerates(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "taking-closure-parameter")
     assert(chunk, tostring(loadErr))
     local answer, calls = chunk()
@@ -5228,7 +5229,7 @@ function M.anUncalledTakingClosureCleansItsCapture(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "taking-closure-drop")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), 1, "an uncalled closure releases its capture once")
@@ -5385,7 +5386,7 @@ function M.pcallConsumesATakingClosure(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "taking-closure-pcall")
     assert(chunk, tostring(loadErr))
     local ok, answer, calls = chunk()
@@ -5556,7 +5557,7 @@ function M.raceDropsATakingLoserThatWasNeverEntered(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "taking-closure-race")
     assert(chunk, tostring(loadErr))
     local answer, winner, entered, calls = chunk()
@@ -5648,7 +5649,7 @@ function M.gatherCallsEveryTakingBranchOnce(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "taking-closure-gather")
     assert(chunk, tostring(loadErr))
     local one, two, calls = chunk()
@@ -5754,7 +5755,7 @@ function M.anOwnedResultUsesALaterQualifiedStructuralDropOperation(): nil
     local result = parser.parse(source, path)
     local diags = check.check(result, path, project)
     loader("tests.helpers.scratchdir").remove(dir)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-qualified-order")
     assert(chunk, tostring(loadErr))
     assert(chunk())
@@ -5788,7 +5789,7 @@ function M.anOwnedResultCanNameAQualifiedFreeTerminal(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-qualified-free-drop")
     assert(chunk, tostring(loadErr))
     local module = chunk()
@@ -5862,7 +5863,7 @@ function M.anOwnedResultCannotSilentlyDiscardExtraTerminals(): nil
             "\n"
         )
     )
-    testAssert.eq(#diagnostics, 1, diagnostics[2] and diagnostics[2].msg or "one diagnostic")
+    testAssert.eq(#diagnostics, 1, diagnostics[2] and diagnostics[2].message or "one diagnostic")
     testAssert.eq(diagnostics[1].code, "NUPP2421")
 end
 
@@ -5887,7 +5888,7 @@ function M.anOwnedNonFirstResultIsDestroyedAtItsScope(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local answer, closed = program.run(result, "ownership-test")
     testAssert.eq(answer, 14)
     testAssert.eq(closed, 1, "the second result is discharged at scope exit")
@@ -5913,7 +5914,7 @@ function M.aCleanupKeyDoesNotMoveWithTextAboveIt(): nil
 
     local function keysOf(source: any): ...any
         local result, diags = checked(source)
-        testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+        testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
         local found, seen = {}, {}
 
         local function walk(node: any): any
@@ -5967,7 +5968,7 @@ end
 return run()
 ]]
     )
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     testAssert.eq(program.run(result, "portablecleanup"), 7)
 end
 
@@ -5990,7 +5991,7 @@ own.drop(create())
 return closed
 ]]
     )
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     testAssert.eq(program.run(result, "inlinecleanup"), 1)
 end
 
@@ -6015,7 +6016,7 @@ export = resource
         declarationPath
     )
     local diagnostics, moduleType, exports = check.check(declaration, declarationPath, environment)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     environment.loaded.cleanupcontract = {type = moduleType, exports = exports, path = declarationPath}
     local consumer = parser.parse(
         [[
@@ -6029,7 +6030,7 @@ return true
         "cleanupconsumer.nupp"
     )
     diagnostics = check.check(consumer, "cleanupconsumer.nupp", environment)
-    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].msg)
+    testAssert.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
     local loaded = package.loaded.cleanupcontract
     local ok, problem = pcall(function()
         local provider = program.run(declaration, "cleanupcontract")
@@ -6055,7 +6056,7 @@ function M.aTerminalNamedInATypeIsRegisteredAtItsDeclaration(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local ok, answer = pcall(program.run, result, "ownership-test")
     assert(ok, tostring(answer))
     testAssert.eq(answer, true, "the top-level owner was not discharged")
@@ -6171,7 +6172,7 @@ function M.aggregatesOwnTheAffineMemberActuallyStoredInAUnionField(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-affine-union-field")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), "r", "only the affine union member is closed")
@@ -6391,7 +6392,7 @@ function M.anOwnerMovedIntoAFieldIsClosedOnce(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-field-move")
     assert(chunk, tostring(loadErr))
     testAssert.eq(table.concat(chunk(), ","), "1,1,1,0,1", "each moved owner is closed once, by the record")
@@ -6433,7 +6434,7 @@ function M.aClaimDeclaredBelowItsFirstUseStillGivesATerminal(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-forward-claim")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), 12, "each acquisition is closed once at the end of its with")
@@ -6473,7 +6474,7 @@ function M.aNestedClaimDeclaredBelowItsFirstUseStillGivesATerminal(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-nested-forward-claim")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), 11, "each acquisition is closed once at the end of its with")
@@ -6502,7 +6503,7 @@ function M.readingClaimsEarlyLeavesALaterGenericContractIntact(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
 end
 
 -- An optional owner narrowed by `if p == nil then error() end` is as present as one
@@ -6536,7 +6537,7 @@ function M.aFieldMovesOutOfAnOptionalOwnerOnceItIsNarrowed(): nil
         "\n"
     )
     local _, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
 end
 
 -- A record whose own `close` closes its fields runs it on whatever it still holds.
@@ -6600,7 +6601,7 @@ function M.anOptionalFieldTakenFromASelfClosingRecordIsClosedOnce(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-field-take")
     assert(chunk, tostring(loadErr))
     testAssert.eq(table.concat(chunk(), ","), "101,101,101,101,101,100,101", "the taken field is closed once")
@@ -6629,9 +6630,9 @@ function M.aRequiredFieldCannotLeaveASelfClosingRecord(): nil
         "\n"
     )
     local _, diags = checked(source)
-    testAssert.eq(#diags, 1, diags[2] and diags[2].msg or "one refusal")
+    testAssert.eq(#diags, 1, diags[2] and diags[2].message or "one refusal")
     testAssert.eq(diags[1].code, "NUPP2602")
-    assert(diags[1].msg:find("cannot move out of a record its own cleanup closes", 1, true), diags[1].msg)
+    assert(diags[1].message:find("cannot move out of a record its own cleanup closes", 1, true), diags[1].message)
     assert(diags[1].help and diags[1].help:find("`w: W?`", 1, true), tostring(diags[1].help))
 end
 
@@ -6675,7 +6676,7 @@ function M.anOptionalAggregateOwnerClosesItsFields(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-optional-aggregate")
     assert(chunk, tostring(loadErr))
     local ok, counts = pcall(chunk)
@@ -6724,7 +6725,7 @@ function M.cancellingAQueuedTaskDropsItsTransferredCaptures(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "ownership-task-capture")
     assert(chunk, tostring(loadErr))
     testAssert.eq(chunk(), 1, "the cancelled child's uncalled capture was not dropped")
@@ -6945,7 +6946,7 @@ function M.aSpreadOwnerPassesToTheResultThatReturnsIt(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "spread-owner-results")
     assert(chunk, tostring(loadErr))
     local text, calls = chunk()
@@ -6988,7 +6989,7 @@ function M.statementOwnedTemporariesRunTheirTerminalsAtCompletion(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "statement-owned-temporaries")
     assert(chunk, tostring(loadErr))
     local answer, ok, calls = chunk()
@@ -7036,7 +7037,7 @@ function M.aLocalInitializedThroughAStatementOwnedTemporaryIsBound(): nil
         "\n"
     )
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, loadErr = program.load(result, "statement-owned-locals")
     assert(chunk, tostring(loadErr))
     local top, name, size, loop, nested, calls = chunk()
@@ -7335,12 +7336,12 @@ end
 -- An implicit global has no declaration, so a leak through it used to be
 -- reported at 0:0; the assignment that made the global is where it belongs.
 function M.aLeakThroughAnImplicitGlobalIsReportedAtTheAssignment(): nil
-    local _, diags = checked(
+    local result, diags = checked(
         CONSUMABLE .. "\nlocal function stash(): nil\n   local a = open(1)\n   kept = a\nend\nstash()"
     )
-    testAssert.eq(#diags, 1, diags[1] and diags[1].msg or "one leak")
+    testAssert.eq(#diags, 1, diags[1] and diags[1].message or "one leak")
     testAssert.eq(diags[1].code, "NUPP2603")
-    testAssert.eq(diags[1].line, 9, "reported at the assignment")
+    testAssert.eq(places.line(diags[1], result.source), 9, "reported at the assignment")
 end
 
 -- A local function that reads a captured owner borrows it, as a function
@@ -8097,7 +8098,7 @@ local returned = returning()
 return answer, returned, log
 ]]
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message)
     local answer, returned, log = program.run(result, "test")
     testAssert.eq(answer, 7)
     testAssert.eq(returned, 8)
@@ -8262,7 +8263,7 @@ end
 return table.concat(events, ",")
 ]]
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, problem = program.load(result, "ownership-for-header")
     assert(chunk, tostring(problem))
     testAssert.eq(chunk(), "1,state,step")
@@ -8287,7 +8288,7 @@ own.drop(step)
 return table.concat(events, ",")
 ]]
     local result, diags = checked(source)
-    testAssert.eq(#diags, 0, diags[1] and diags[1].msg or "check")
+    testAssert.eq(#diags, 0, diags[1] and diags[1].message or "check")
     local chunk, problem = program.load(result, "ownership-for-borrow")
     assert(chunk, tostring(problem))
     testAssert.eq(chunk(), "after,step")

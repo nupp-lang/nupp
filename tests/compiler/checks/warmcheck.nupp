@@ -19,6 +19,7 @@
 -- case of `budget.nupp`. The seed is fixed. Set NUPP_WARM_CHECK_SEED to explore, and
 -- NUPP_WARM_CHECK_PROJECTS to explore for longer.
 local loader: any = require
+local places: any = loader("tests.helpers.places")
 local budget = require("tests.compiler.checks.budget")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local interfacehash: any = loader("nupp.compiler.project.interfacehash")
@@ -131,7 +132,9 @@ local function verdict(session: any, file: string): string
     for _, diagnostic in ipairs(session.checkFile(ROOT .. "/" .. file .. ".nupp").diags) do
         lines[
             #lines + 1
-        ] = ("%s:%d:%d %s %s"):format(file, diagnostic.line, diagnostic.col, diagnostic.code or "", diagnostic.msg)
+        ] = (
+            "%s:%d:%d %s %s"
+        ):format(file, diagnostic.span.offset, diagnostic.span.length, diagnostic.code, diagnostic.message)
     end
 
     return table.concat(lines, "\n")

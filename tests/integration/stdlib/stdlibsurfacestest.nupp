@@ -79,7 +79,7 @@ assert(json:decodebuffer(binding, buffer).text == "buffer")
             #diagnostics,
             0,
             "the shipped " .. surface .. " source supplies its typed surface: " .. (
-                diagnostics[1] and diagnostics[1].msg or ""
+                diagnostics[1] and diagnostics[1].message or ""
             )
         )
     end
