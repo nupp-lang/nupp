@@ -369,8 +369,8 @@ local MODULE_LOCAL_LIMIT = 200
 --- Reports a top level that declares more locals than `MODULE_LOCAL_LIMIT`.
 ---
 --- A declared module's records, structs, interfaces, cdef items and exported
---- functions do not count, so only the `local`s it wrote are counted. A file with no
---- `module` line counts its records, structs and cdef items too.
+--- functions do not count, so only the `local`s it wrote are counted. A script
+--- counts its records, structs and cdef items too.
 local function reportModuleLocals(c: state.Checker, root: any, declaredModule: boolean): nil
     local view = c.view
     local count = 0

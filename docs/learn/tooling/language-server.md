@@ -71,7 +71,7 @@ or a built-in editor code action.
 ## Direct module exports
 
 The **Convert module table to direct exports** action replaces a plain local
-module table and its final `export =` with exported declarations. Preview it
+module table and its final `return` with exported declarations. Preview it
 from the command line:
 
 ```bash

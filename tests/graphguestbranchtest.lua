@@ -1,6 +1,5 @@
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
-local cst = require("nupp.compiler.syntax.cst")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local fs = require("nupp.compiler.fs")
 local ROOT = fs.absolute(assert(debug.getinfo(1, "S").source:match("^@(.*)[/\\]")) .. "/..")
@@ -17,7 +16,7 @@ local M = {}
 local function compile(text, sourcePath, profile)
     local path = sourcePath or "=guest_branch_fixture.nupp"
     local parsed = parser.parse(text, path)
-    local name = cst.declaredModule(parsed.root) or "guest_branch_fixture"
+    local name = "guest_branch_fixture"
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {

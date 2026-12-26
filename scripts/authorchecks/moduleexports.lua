@@ -1,8 +1,18 @@
 -- Only modules with a documented reason to preserve their value may still
--- assemble an export. Scan the selected revision, including unchanged files.
+-- return one. Scan the selected revision, including unchanged files.
 local change = dofile("scripts/authorchecks/change.lua")
 local M = {}
 local inventory = "specs/design/direct-module-export-inventory.md"
+
+-- Whether a `return` in the first column ends the file. Nothing else that opens
+-- a column follows the module's value but the end of its own table.
+local function returnsValue(text)
+    local tail
+    for rest in ("\n" .. (text or "")):gmatch("\nreturn ()") do
+        tail = text:sub(rest - 1)
+    end
+    return tail ~= nil and not tail:find("\n[%w@%-]")
+end
 
 function M.check(c, ctx)
     local text = c.head(inventory)
@@ -17,20 +27,24 @@ function M.check(c, ctx)
         end
     end
 
-    -- Git exits 1 when the last assembled export disappears.
-    local paths, ok, stopped = change.grep(c, ctx.run, "-l -e '^export ='", "src || test $? = 1")
+    -- Git exits 1 when the last returned value disappears.
+    local paths, ok, stopped = change.grep(c, ctx.run, "-l -e '^return '", "src || test $? = 1")
     if stopped or not ok then
         return {problems = {"Could not scan src for assembled exports"}}
     end
     local problems = {}
     for path in paths:gmatch("[^\n]+") do
-        if not retained[path] then
-            problems[#problems + 1] = path .. " uses export = without a retained entry in " .. inventory
+        if not returnsValue(c.head(path)) then
+            -- The word opens a line of prose or of an example.
+        elseif not retained[path] then
+            problems[#problems + 1] = path .. " returns its module value without a retained entry in " .. inventory
+            retained[path] = nil
+        else
+            retained[path] = nil
         end
-        retained[path] = nil
     end
     for path in pairs(retained) do
-        problems[#problems + 1] = inventory .. " still lists " .. path .. " after its assembled export was removed"
+        problems[#problems + 1] = inventory .. " still lists " .. path .. " after its returned value was removed"
     end
     table.sort(problems)
 

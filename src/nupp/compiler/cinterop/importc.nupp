@@ -1582,7 +1582,7 @@ export type Options = {
     @readonly cppflags: {string}?,
     @readonly lib: string?,
 
-    --- Canonical name of the generated module, written as its `module` line.
+    --- Canonical name of the generated module, which its path has to match.
     @readonly module: string,
 
     --- Generate C wrappers for target-header static inline functions.

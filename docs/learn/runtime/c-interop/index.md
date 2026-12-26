@@ -51,7 +51,7 @@ executable's directory, which is how a built binding finds the library built
 beside it.
 
 `cdef` bindings are always file-local. Export them through a declared module,
-as `import-c` does when it collects its declarations into one `export =`
+as `import-c` does when it collects its declarations into one returned
 boundary. See [modules.md](../../language/modules.md) for how that boundary is declared.
 
 ### Logical libraries
@@ -161,7 +161,7 @@ name a module no build accepts.
 The generated file is formatted as `nupp fmt` formats it, declares the canonical
 module derived from its output path,
 holds `cdef struct` and `cdef function` declarations, and exports the resulting
-binding table with `export =`. It is deliberately hand-editable: review it,
+binding table with `return`. It is deliberately hand-editable: review it,
 remove declarations your program does not use, and add the contracts the header
 cannot express.
 

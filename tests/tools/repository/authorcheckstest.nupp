@@ -152,14 +152,19 @@ end
 function M.assembledExportsMatchTheRetainedInventory(): nil
     local check = dofile("scripts/authorchecks/moduleexports.lua").check
     local inventory = "specs/design/direct-module-export-inventory.md"
-    local c = fixture({}, {[inventory] = "- `src/a.nupp` — retained, callable value.\n- `src/b.nupp` — remaining.\n"})
+    local c = fixture({}, {
+        [inventory] = "- `src/a.nupp` — retained, callable value.\n- `src/b.nupp` — remaining.\n",
+        ["src/a.nupp"] = "local value = {}\n\nreturn value\n",
+        ["src/b.nupp"] = "return {\n    size = 1,\n}\n",
+        ["src/prose.nupp"] = "--[[\nreturn values last\n]]\nexport const size = 1\n",
+    })
     c.commit = "abc"
-    local found = check(c, context({{"git grep", "abc:src/a.nupp\n"}}))
+    local found = check(c, context({{"git grep", "abc:src/a.nupp\nabc:src/prose.nupp\n"}}))
     test.eq(joined(found), "")
     found = check(c, context({{"git grep", "abc:src/b.nupp\n"}}))
     test.eq(#found.problems, 2)
     test(joined(found):find("still lists src/a.nupp", 1, true) ~= nil)
-    test(joined(found):find("src/b.nupp uses export =", 1, true) ~= nil)
+    test(joined(found):find("src/b.nupp returns its module value", 1, true) ~= nil)
     test.eq(runner.result(check(c, context({{"git grep", "", false}}))), "fail")
     test.eq(runner.result(check(fixture({}, {}), context())), "fail")
     test.eq(runner.result(check(fixture({}, {[inventory] = "# No exceptions"}), context())), "pass")

@@ -1,6 +1,5 @@
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
-local cst = require("nupp.compiler.syntax.cst")
 local environment = require("nupp.compiler.project.env")
 local program = require("nupp.compiler.vm.programgraph")
 local tagged = require("nupp.compiler.vm.taggedprofile")
@@ -17,7 +16,7 @@ local function compile(source, path)
     path = path or "=tagged-transport.nupp"
     local parsed = parser.parse(source, path)
     assert(#parsed.errors == 0, parsed.errors[1] and parsed.errors[1].msg)
-    local name = cst.declaredModule(parsed.root) or "tagged_transport_fixture"
+    local name = "tagged_transport_fixture"
     local env = environment.new(root, {memoryOnly = true, cache = false, nativeCompilerServices = false})
     for _, diagnostic in ipairs(
         checker.check(parsed, path, env, {

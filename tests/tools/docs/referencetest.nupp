@@ -12,8 +12,6 @@ local explain: any = loader("nupp.tools.explain")
 local lints: any = loader("nupp.compiler.lints")
 local project: any = loader("nupp.tools.build.project")
 local json: any = loader("testjson")
-local parser: any = loader("nupp.compiler.syntax.parser")
-local cst: any = loader("nupp.compiler.syntax.cst")
 
 local HERE: any = loader("helpers.paths").absoluteTests
 local incli: any = loader("helpers.incli")
@@ -34,22 +32,6 @@ local function stdout(argv: any): (any, any)
     local code, out = incli.run(argv)
 
     return out, code
-end
-
---- Where a section's example belongs inside its project.
----
---- An example that declares a module has to be checked in the file that module
---- names, or the first thing reported is the name not matching -- which is a
---- fact about this harness rather than about the example. A dotted module names
---- directories the same way the compiler resolves it. Everything else is
---- `sample`, which declares nothing and so can be called anything.
-local function examplePath(example: any): any
-    local declared = cst.declaredModule(parser.parse(example).root)
-    if not declared then
-        return "sample.nupp"
-    end
-
-    return (declared:gsub("%.", "/")) .. ".nupp"
 end
 
 -- The section's example as a project of its own, companions and all.
@@ -80,11 +62,7 @@ local function tempProject(section: any): (any, any)
         companion:write(source)
         companion:close()
     end
-    local relative = examplePath(section.example)
-    local parent = relative:match("^(.*)/[^/]+$")
-    if parent then
-        assert(loader("nupp.compiler.fs").mkdir(dir .. "/" .. parent))
-    end
+    local relative = "sample.nupp"
     local file = assert(io.open(dir .. "/" .. relative, "wb"))
     file:write(section.example)
     file:close()
@@ -100,10 +78,6 @@ local function diagnosticsFor(section: any): any
     loader("helpers.scratchdir").remove(dir)
 
     return diagnostics
-end
-
-function M.documentedModuleExamplesUseTheirCanonicalPaths(): nil
-    testAssert.eq(examplePath("--[[Shapes.]]\n"), "geom/shapes.nupp")
 end
 
 local exampleCount = 0

@@ -1949,12 +1949,26 @@ export function moduleName(path: string, root: string, includes: {string}?): str
     return best
 end
 
--- A long comment above the module declaration is its documentation. Without a
--- declared module, read the file header instead. Comments below a module belong
--- to its contents; an explicit `@module` docblock still overrides the header.
+-- A `--- @namespace a.b` line in the file's header names the public namespace its
+-- declarations are published under.
+local function headerNamespace(root: any): string?
+    local token = firstToken(root)
+    for index = 1, token and token.triviaCount or 0 do
+        if lexer.triviaKind(token, index) == "comment" then
+            local namespace = lexer.triviaText(token, index):match("^%-%-%-%s*@namespace%s+([%w_.]+)%s*$")
+            if namespace then
+                return namespace
+            end
+        end
+    end
+
+    return nil
+end
+
+-- A long comment that opens the file, after any `@!` directives, is the module's
+-- documentation. An explicit `@module` docblock still overrides it.
 local function headerDoc(root, tokens)
-    local _, moduleNode = cst.declaredModule(root)
-    local token = firstToken(moduleNode or root) or (tokens and tokens[#tokens])
+    local token = firstToken(root) or (tokens and tokens[#tokens])
     for index = 1, token and token.triviaCount or 0 do
         local text = lexer.triviaText(token, index)
         if lexer.triviaKind(token, index) ~= "comment" then
@@ -2607,9 +2621,8 @@ export function extract(source: string, path: string?, name: string, opts: Optio
 
     -- A private implementation can publish its existing declarations under a host
     -- table's public namespace without making its own module a public API.
-    local _, moduleNode = cst.declaredModule(parsed.root)
-    local namespace = moduleNode and parseDoc(docLines(moduleNode)).tags.namespace
-    if type(namespace) == "string" and namespace ~= name then
+    local namespace = headerNamespace(parsed.root)
+    if namespace ~= nil and namespace ~= name then
         local projection = extract(source, path, namespace, {includePrivate = false})
         if projection then
             projection.documentationInternal = nil
