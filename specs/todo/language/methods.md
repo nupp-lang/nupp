@@ -247,14 +247,13 @@ graph TD
     methods_required["methods-required Refuse a missing method (R6)"]
   end
   methods_owner --> methods_constructors
-  methods_owner --> methods_defaults
-  methods_constructors --> methods_tool
+  methods_constructors --> methods_defaults
   methods_defaults --> methods_tool
   methods_tool --> methods_seed_release
   methods_seed_release --> methods_pin_move
   methods_pin_move --> methods_move
   methods_move --> methods_refused
-  methods_move --> methods_required
+  methods_refused --> methods_required
 ```
 <!-- /task-graph -->
 
