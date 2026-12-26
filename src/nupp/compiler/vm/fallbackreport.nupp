@@ -1,0 +1,270 @@
+module nupp.compiler.vm.fallbackreport
+
+--[[
+Every allocation a file's typed bytecode puts on the collected heap: the fallback
+report (specs/todo/performance/performance-gates.md#collector-fallbacks,
+specs/todo/compiler/nogc.md#the-report).
+
+The bytecode says what falls back, so an allocation is listed for what it does, not
+for what placement would allow. Placement (nupp.compiler.placement) gives the reason.
+Where it admits a better class than the bytecode has a form for, the reason says so.
+
+What sets a module up runs once and is left out, and so is `BOX.I`: the bytecode writes it for every integer
+kept as a value, and only one too wide for a value's own bits allocates.
+]]
+
+const analysis = require("nupp.compiler.analysis")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const placement = require("nupp.compiler.placement")
+
+--- One allocation left on the collected heap: the function it is in, named as a listing
+--- names it, its line, and why it is there.
+export record Fallback
+    name: string
+    line: integer
+    reason: string
+end
+
+-- What each instruction that always allocates builds, by the kinds of allocation
+-- placement knows it as.
+const BUILDS: {
+    [string]: {string}
+} = {["NEW.GC"] = {"record"}, NewTable = {"record", "array", "map", "set", "table"}, NewClosure = {"closure"}}
+
+-- The library calls that build what a program wrote as an operator or a literal, by the
+-- kinds of allocation placement knows it as.
+const CALLED: {
+    [string]: {string}
+} = {
+    CONCAT2 = {"string"},
+    TOSTRING = {"string"},
+    STRING_FORMAT = {"string"},
+    TABLE_CONCAT = {"string"},
+    TABLE_NEWARRAY = {"array", "table"},
+    TABLE_NEW = {"map", "table"},
+    TABLE_CREATESET = {"set"},
+    TABLE_NEWSET = {"set"}
+}
+
+-- How the name of a function the lowering adds starts.
+const ADDED = "__nupp_"
+
+-- The library calls that leave the collected heap alone. Any other may allocate, so a
+-- call added later is reported until it is listed here.
+const FREE: {[string]: boolean} = {}
+
+for _, name in ipairs({
+    "TONUMBER",
+    "TONUMBER_BASE",
+    "SELECT",
+    "SETMETATABLE",
+    "GETMETATABLE",
+    "RECORD_IS",
+    "RAWGET",
+    "RAWEQUAL",
+    "TYPE",
+    "NEXT",
+    "NEXT_STEP",
+    "FOR_LIMIT",
+    "DIVIDE",
+    "FLOOR_DIVIDE",
+    "POW",
+    "UNM",
+    "BAND",
+    "BOR",
+    "BXOR",
+    "SHL",
+    "SHR",
+    "SAR",
+    "BNOT",
+    "ERROR",
+    "RERAISE",
+    "ASSERT",
+    "STRING_LEN",
+    "STRING_BYTE",
+    "TABLE_ISFROZEN",
+    "TABLE_PACKEDKIND",
+    "TABLE_CONTAINS",
+    "TABLE_CAPACITY",
+    "MATH_ABS",
+    "MATH_CEIL",
+    "MATH_MAX",
+    "MATH_MIN",
+    "MATH_TOINTEGER",
+    "MATH_TYPE",
+    "MATH_SQRT",
+    "MATH_EXP",
+    "MATH_LOG",
+    "MATH_SIN",
+    "MATH_COS",
+    "MATH_TAN",
+    "MATH_ASIN",
+    "MATH_ACOS",
+    "MATH_ATAN",
+    "MATH_FMOD",
+    "MATH_RANDOM",
+    "MATH_RANDOM_FLOAT",
+    "MATH_U32_WRAP",
+    "MATH_I32_WRAP",
+    "MATH_I32_ADD",
+    "MATH_I32_SUB",
+    "MATH_I32_MUL",
+    "MATH_I32_TOU32",
+    "MATH_U32_ADD",
+    "MATH_U32_SUB",
+    "MATH_U32_MUL",
+    "MATH_U32_DIV",
+    "MATH_U32_MOD",
+    "MATH_U32_TOI32",
+    "MATH_U64_SUB",
+    "STORAGE_LOAD",
+    "STORAGE_STORE",
+    "STORAGE_STORE_POINTER",
+    "STORAGE_COPY",
+    "STORAGE_FILL",
+    "STORAGE_ELEMENTS",
+    "STORAGE_ELEMENTKIND",
+    "STRUCT_IS",
+    "BUFFER_LENGTH",
+    "BUFFER_CAPACITY",
+    "BUFFER_READ",
+    "BUFFER_CLOSED",
+    "BUFFER_VIEWOFFSET",
+    "COROUTINE_STATUS",
+    "COROUTINE_ISYIELDABLE",
+}) do
+    FREE[name] = true
+end
+
+const CALLS: {[integer]: string} = {}
+
+for _, subject in ipairs(corelibrary.subjects()) do
+    for _, call in ipairs(subject.calls) do
+        CALLS[call.id] = call.name
+    end
+end
+
+-- The proofs of a module's allocations, by line, then by kind, in source order.
+local type Proofs = {[integer]: {[string]: {placement.Proof}}}
+
+local function lineOf(node: any): integer
+    local token = node
+    while token ~= nil and token.line == nil do
+        token = token[1]
+    end
+
+    return token ~= nil and token.line as integer or 0
+end
+
+local function proofsOf(parsed: any): Proofs
+    local out: Proofs = {}
+    local queries = analysis.queries(parsed.analysis)
+    if queries == nil then
+        return out
+    end
+    placement.each(queries, parsed.root, nil, |site, proof| -> do
+        local line = lineOf(site.node)
+        local kinds = out[line] or {}
+        out[line] = kinds
+        local proofs = kinds[site.kind] or {}
+        kinds[site.kind] = proofs
+        proofs[#proofs + 1] = proof
+    end)
+
+    return out
+end
+
+-- Whether placement knows an allocation of one of `kinds` at `line`.
+local function knows(proofs: Proofs, line: integer, kinds: {string}): boolean
+    local here = proofs[line] or {}
+    for _, kind in ipairs(kinds) do
+        if here[kind] ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Why an allocation of one of `kinds` at `line` is on the collected heap. Two of a kind
+-- on one line are told apart by neither, so the one placement left there answers first.
+local function reasonFor(proofs: Proofs, line: integer, kinds: {string}): string
+    local here = proofs[line] or {}
+    local better: string? = nil
+    for _, kind in ipairs(kinds) do
+        for _, proof in ipairs(here[kind] or {}) do
+            local what = placement.describe(kind)
+            if proof.class == "gc" then
+                local why = proof.refused[2]
+                return what .. ": " .. (why and why.reason or proof.reason)
+            end
+            better = better
+                or (
+                    "%s: placement gives it %s storage, which the bytecode has no form for yet"
+                ):format(what, proof.class)
+        end
+    end
+
+    return better or placement.describe(kinds[1]) .. " the compiler builds here"
+end
+
+--- The fallbacks of the typed code `code` derived from `catalog`, a checked file.
+---
+--- @param code the derived functions, each with its instructions and their lines
+--- @param catalog the catalog the code was derived from
+export function of(code: any, catalog: any): {Fallback}
+    local parsed = catalog.modules[1].parsed
+    local proofs = proofsOf(parsed)
+    local seen: {[string]: boolean} = {}
+
+    -- Whether the program wrote function `owner`. The lowering adds its own to a
+    -- module, under names no program can use, with functions of theirs inside them.
+    local function written(owner: any): boolean
+        local at = owner
+        while at ~= nil do
+            if (at.name as string):sub(1, #ADDED) == ADDED then
+                return false
+            end
+            at = at.parent ~= nil and catalog.owners[(at.parent as integer) + 1] or nil
+        end
+
+        return owner.kind ~= "module"
+    end
+
+    local found: {Fallback} = {}
+    for _, fn in ipairs(code.functions as {any}) do
+        local owner = catalog.owners[(fn.owner as integer) + 1]
+        if written(owner) then
+            for index, instruction in ipairs(fn.instructions as {any}) do
+                local op = instruction[1] as string
+                local line = math.tointeger(fn.lines[index] or 0) or 0
+                local builds = BUILDS[op]
+                local reason: string? = nil
+                if builds ~= nil then
+                    reason = reasonFor(proofs, line, builds)
+                elseif op == "NewCell" then
+                    reason = "a local a closure captures"
+                elseif op == "LibCall" then
+                    local name = CALLS[(corelibrary.split(instruction[3] as integer))] or "UNKNOWN"
+                    local called = CALLED[name]
+                    if called ~= nil and knows(proofs, line, called) then
+                        reason = reasonFor(proofs, line, called)
+                    elseif not FREE[name] then
+                        reason = "the library call " .. name .. " may allocate its result"
+                    end
+                end
+                if reason ~= nil and line > 0 then
+                    -- One expression can take several instructions, as a chain of
+                    -- concatenations does.
+                    local key = ("%d %d %s"):format(fn.owner as integer, line, reason)
+                    if not seen[key] then
+                        seen[key] = true
+                        found[#found + 1] = Fallback(name = owner.name as string, line = line, reason = reason)
+                    end
+                end
+            end
+        end
+    end
+
+    return found
+end

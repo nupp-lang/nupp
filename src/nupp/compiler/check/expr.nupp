@@ -2503,6 +2503,10 @@ export function install(c: state.Checker): nil
     end
 
     c.infer = function(node: Node): Type
+        local settled = c.settledTypes[node]
+        if settled then
+            return settled
+        end
         if not node.expressionAnnotations and not pendingUnsafe[node] then
             if node.snapshotCaptureRoot then
                 -- What a capture's root is, for the capturability sweep.
