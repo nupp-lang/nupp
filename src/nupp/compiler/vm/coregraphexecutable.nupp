@@ -13,6 +13,7 @@ const {type Entry as TypedEntry} = require("nupp.compiler.vm.typedentries")
 local typedentries = require("nupp.compiler.vm.typedentries")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
+local interfacecalls = require("nupp.compiler.vm.interfacecalls")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
 local callstaging = require("nupp.compiler.vm.callstaging")
 local typedbranches = require("nupp.compiler.vm.typedbranches")
@@ -201,6 +202,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- The record constructions it builds as typed objects
     -- (nupp.compiler.vm.typedrecords), which make a function typed too.
     local entries: {[integer]: TypedEntry} = typing and typing.entries or {}
+    -- The number of the interface method each block's call calls, if any.
+    local methods: {[integer]: integer} = typing and typing.methods or {}
     -- A function that gives or takes objects has two bodies: the one today's calls
     -- enter, which gives and takes tables, and the one typed calls do.
     local entry = entries[g.programOwner as integer]
@@ -1253,7 +1256,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     need(contract.owner == g.programOwner and contract.block == block.id, "callsite owner differs")
                     -- All source values were evaluated by the common graph frontend.
                     -- The entire staging window is disjoint from every SSA location.
-                    emit({"Move", callBase, physical(term.callee)}, position)
+                    moveInto(callBase, term.callee, position)
                     local nargs = contract.handled and #term.args - 1 or #term.args
                     local typedCall: TypedEntry? = callsTyped and typedCallee(block) or nil
                     -- The slots of the call window that hold objects.
@@ -1343,6 +1346,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                                 destination << DESTINATION_SHIFT,
                                 contract.target
                             },
+                            position
+                        )
+                    elseif typedValues and contract.target == catalog.schema.absent and not term.open then
+                        -- Whatever it calls is entered as today's calls enter it.
+                        local method = methods[block.id]
+                        at = emit(
+                            method ~= nil and {"CALLI", callBase, nargs, encoded, method}
+                            or {"CALLF", callBase, nargs, encoded},
                             position
                         )
                     else
@@ -1546,6 +1557,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 entries = entries,
                 read = read,
                 callees = {},
+                methods = interfacecalls.of(g),
                 objects = fits
             }
             local entry = typedentries.entryOf(
