@@ -1566,4 +1566,35 @@ function M.reportsInsideTheBlockWithOrdinaryChecking(): nil
     testAssert.eq(codes[1], "NUPP2001", "an ordinary type error inside the block")
 end
 
+-- A guard that fails goes on to the next arm, and a clause that binds a name
+-- gives it to its block, as when the program runs.
+function M.guardsAndBindingClausesAnswerAsAtRunTime(): nil
+    local source = [[
+local answers: {string} = {}
+for n = 1, 3 do
+    for _, strict in ipairs({true, false}) do
+        answers[#answers + 1] = switch n do
+            case 1 where strict -> "strict"
+            case 1, 2 -> "low"
+            else -> "high"
+        end
+    end
+end
+for _, text in ipairs({"7", "x", "no"}) do
+    local found = "absent"
+    if number = tonumber(text) then
+        found = "number " .. tostring(number)
+    elseif place = string.find(text, "o") then
+        found = "place " .. tostring(place)
+    end
+    answers[#answers + 1] = found
+end
+return answers
+]]
+    local name = "comptimetest.guardsAndBindingClausesAnswerAsAtRunTime"
+    local expected = "strict,low,low,low,high,high,number 7,absent,place 2"
+    testAssert.eq(table.concat(run(name .. ".runtime", source), ","), expected)
+    testAssert.eq(table.concat(run(name .. ".comptime", "return comptime do " .. source .. " end"), ","), expected)
+end
+
 return M
