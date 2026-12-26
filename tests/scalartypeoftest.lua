@@ -64,6 +64,7 @@ local function catalog(module)
             actualmodule("nupp.runtime.setoperations"),
             actualmodule("nupp.runtime.setoperators"),
             actualmodule("nupp.runtime.snapshotobjects"),
+            actualmodule("nupp.runtime.stringhelpers"),
             actualmodule("nupp.runtime.tableprotocol"),
             coroutineProjection,
             actualmodule(projection.MODULE),
