@@ -37,7 +37,7 @@ local function double(scale: Scale): nil
     scale.factor = scale.factor * 2.0
 end
 local function run(): float64
-    local scale = Scale(factor = 1.0)
+    local scale = Scale(factor = -0.375)
     double(scale)
     double(scale)
     return scale.factor
@@ -144,8 +144,8 @@ conformance.case(
     "typed-bytecode#typed-opcodes",
     "LOADF.F64 and STOREF.F64.FRAME a float field of a frame record",
     function(): nil
-        conformance.lowersTo("LOADF.F64", SCALED, 4.0)
-        conformance.lowersTo("STOREF.F64.FRAME", SCALED, 4.0)
+        conformance.lowersTo("LOADF.F64", SCALED, -1.5)
+        conformance.lowersTo("STOREF.F64.FRAME", SCALED, -1.5)
     end
 )
 
