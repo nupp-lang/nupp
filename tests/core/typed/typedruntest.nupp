@@ -438,6 +438,116 @@ return quotients(7, 2)
     )
 end
 
+function M.aWrongCastRaisesWhereItsResultIsUsed(): nil
+    -- Each use of the result checks it, since the signature proves nothing.
+    same(
+        [[
+local record Point
+    x: integer
+end
+
+local function word(n: integer): string
+    return "w" .. tostring(n)
+end
+
+local function count(n: integer): integer
+    return n + 1
+end
+
+local function why(use: function(): any): string
+    local ok, problem = pcall(use)
+    return tostring(ok) .. " " .. (tostring(problem):gsub("^.-:(%d+): ", "%1: "))
+end
+
+local asCount = (word as any) as function(integer): integer
+local asPoint = (count as any) as function(integer): Point
+local asList = (count as any) as function(integer): {integer}
+local asText = (count as any) as function(integer): string
+
+return table.concat({
+    why(function(): any
+        local sum = 1
+        for index = 1, 3 do
+            sum = sum + asCount(index) * 2
+        end
+        return sum
+    end),
+    why(function(): any
+        local point = asPoint(1)
+        return point.x + 1
+    end),
+    why(function(): any
+        local items = asList(1)
+        return items[1] + 1
+    end),
+    why(function(): any
+        return #asText(1)
+    end),
+    why(function(): any
+        return asCount(1)
+    end)
+}, "\n")
+]],
+        "false 25: attempt to perform arithmetic on a string value\n"
+        .. "false 31: attempt to index a number value\n"
+        .. "false 35: attempt to index a number value\n"
+        .. "false 38: attempt to get length of a number value\n"
+        .. "true w1"
+    )
+end
+
+function M.aWrongArgumentRaisesInTheFunctionItReaches(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local ok, value = run(
+        [[
+local function double(n: integer): integer
+    return n * 2
+end
+
+local any1: any = double
+local halves = any1 as function(number): integer
+local words = any1 as function(string): integer
+local none = any1 as function(): integer
+local first, why = pcall(function(): any
+    return halves(1.5)
+end)
+return {
+    first,
+    tostring(why),
+    pcall(function(): any
+        return words("x")
+    end) == false,
+    pcall(function(): any
+        return none()
+    end) == false,
+    halves(4.0)
+}
+]],
+        true
+    )
+    assert(ok, value)
+    test.eq(value[1], false)
+    test(tostring(value[2]):find(":1: number has no integer representation", 1, true) ~= nil, tostring(value[2]))
+    test.eq(value[3], true)
+    test.eq(value[4], true)
+    test.eq(value[5], 8)
+end
+
+function M.aCalledNumberIsNamedByItsType(): nil
+    same(
+        [[
+local call = (5 as any) as function(integer): integer
+local ok, why = pcall(function(): any
+    return ((5 as any) as function(integer): integer)(3)
+end)
+return tostring(ok) .. " " .. tostring(tostring(why):match("attempt.*")) .. " " .. type(call)
+]],
+        "false attempt to call a number value number"
+    )
+end
+
 function M.typedValuesReachUntypedCode(): nil
     same(
         [[

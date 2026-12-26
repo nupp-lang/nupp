@@ -313,6 +313,24 @@ frame a typed call made as they walk any other. Calls through a function value,
 an interface, `pcall` and a coroutine's start stay boxed: the callee is not
 known, so its signature is not either.
 
+### Calls through a function value
+
+A cast from `any` to a function type proves nothing about the function, so a call
+through a function value trusts neither side's signature:
+
+- It takes the untyped entry, which checks each number as it unboxes it. A wrong
+  one raises.
+- It reads references as tables, with the checks today's accesses make.
+- No pass or tier treats the declared result as proven. One that drops a check
+  drops it because of a guard or a check that ran, never because of the
+  signature. Otherwise a wrong cast would become a memory fault once a tier
+  removes checks.
+
+A reference of the wrong type raises where it is used, not at the call. That is
+deliberate, and matches today's interpreter: neither a function nor a call through
+a function value can tell whether a cast was involved, so an earlier error would
+cost every such call a check.
+
 ### Objects in a signature
 
 A record is a table to everything but a field access, so a function that takes or
@@ -634,7 +652,6 @@ graph TD
   subgraph phase_interp_deletions["interp-deletions Delete the all-known evaluator"]
     interp_delete_interpret["interp-delete-interpret Delete pe/interpret.nupp and the comptime evaluator (R9)"]
   end
-  spec_incremental_core[["spec incremental-core"]]
   interp_generator --> interp_binding_times
   interp_binding_times --> interp_format
   interp_format --> interp_lower_core
@@ -664,7 +681,6 @@ graph TD
   interp_comptime_entry --> interp_frozen_encoding
   interp_frozen_encoding --> interp_queries
   interp_queries --> interp_delete_interpret
-  spec_incremental_core --> interp_queries
 ```
 <!-- /task-graph -->
 
@@ -703,7 +719,7 @@ graph TD
     - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
-    - A function cast from `any` to a function type is safe to call with any signature: the cast compares its type id, or its calls take the untyped entry and check each argument and result against the declared type, references as well as numbers. An in-process test calls one whose signature differs. Typed code is not the default before this holds.
+    - A function cast from `any` to a function type is safe to call with any signature, as [calls through a function value](#calls-through-a-function-value) says. In-process tests call functions through wrong signatures and use the results in typed arithmetic, a record field read and an index. Typed code is not the default before this holds.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
     - The diff adds `POPCNT.I32` and `POPCNT.I64` to `arith.nupp`, two lines to `opcodes.list` and their conformance cases, and touches no other file by hand; the generator rewrites the compiler's table.
 - [ ] `interp-conformance` Pass the conformance suite on the new interpreter (**PHASE**)
@@ -727,7 +743,7 @@ graph TD
   - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
-    - Depends on spec: `incremental-core`
+    - Waits on `incr-query-kinds`, `incr-signatures`, `incr-facts` and `incr-bodies` of [incremental-core](incremental-core.md#tasks), and on none of its other tasks.
     - Each is a query kind file under `src/nupp/compiler/queries/`, and after the private body edit in `bench/compiler-reuse/edits.py` only the edited function's lowering query reruns.
 - [ ] `interp-deletions` Delete the all-known evaluator (**PHASE**)
   - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)

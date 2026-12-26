@@ -1200,7 +1200,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         frameAt = emit({"ENTER", 0, 0, 0, 0, 0}, 0)
         for value = 1, g.nparams as integer do
             if typedClass[value] ~= nil then
-                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 0)
+                -- What it raises is the function's, whose position a graph
+                -- records first.
+                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 1)
             end
         end
         if own ~= nil then
@@ -1530,7 +1532,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     need(contract.owner == g.programOwner and contract.block == block.id, "callsite owner differs")
                     -- All source values were evaluated by the common graph frontend.
                     -- The entire staging window is disjoint from every SSA location.
-                    emit({"Move", callBase, physical(term.callee)}, position)
+                    moveInto(callBase, term.callee, position)
                     local nargs = contract.handled and #term.args - 1 or #term.args
                     local typedCall: TypedEntry? = callsTyped and typedCallee(block) or nil
                     -- The slots of the call window that hold objects.
