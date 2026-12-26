@@ -9,7 +9,7 @@ export const TEXT: {
 format 1
 machine x64
 clang 23.1.1
-source f0b37d12df76fa4fda417709109f06e5a4697d1b0788cfe31492af080c789bb7
+source 86b2d1fdab4367cbba19bedb65a805df316a7d19f1f6de0b9a7e9b2574828033
 register frame r12
 register regs r13
 register ctx r14
@@ -5464,5 +5464,13 @@ hole 207 rel32 cold4 -4
 cold cold4
 code 504c89f7be04000000e80000000031c059c3
 hole 10 rel32 nupp.runtime.core.guestops.failure -4
+]],
+    [[
+stencil LEAVE generic
+code 49bf0000000000000000b80000000089c74c01efb80000000089c64c01eee900000000
+hole 2 abs64 NUPP_HOLE_PC 0
+hole 11 abs32 NUPP_HOLE_INTEGERS 0
+hole 21 abs32 NUPP_HOLE_FLOATS 0
+hole 31 rel32 NUPP_HOLE_EXIT -4
 ]]
 }

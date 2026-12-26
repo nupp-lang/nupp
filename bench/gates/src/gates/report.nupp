@@ -71,6 +71,26 @@ local function benchmarkJson(benchmark: rules.Benchmark): string
     )
 end
 
+--- A count as JSON, `null` where the host had no counter.
+local function countJson(count: rules.Count): string
+    return string.format(
+        "{\"benchmark\": %s, \"implementation\": %s, \"instructions\": %s, \"cycles\": %s}",
+        quote(count.benchmark),
+        quote(count.implementation),
+        count.instructions and string.format("%.0f", count.instructions) or "null",
+        count.cycles and string.format("%.0f", count.cycles) or "null"
+    )
+end
+
+--- A count in billions, or why there is none.
+local function billions(value: number?): string
+    if value == nil then
+        return "unavailable"
+    end
+
+    return number(value / 1e9)
+end
+
 local function list(items: {string}): string
     if #items == 0 then
         return "[]"
@@ -90,6 +110,10 @@ export function json(verdict: rules.Verdict, machine: string): string
     for index, benchmark in ipairs(verdict.benchmarks) do
         benchmarks[index] = benchmarkJson(benchmark)
     end
+    local counts: {string} = {}
+    for index, count in ipairs(verdict.counts) do
+        counts[index] = countJson(count)
+    end
 
     return table.concat(
         {
@@ -101,7 +125,8 @@ export function json(verdict: rules.Verdict, machine: string): string
             "  \"fixtures\": " .. strings(verdict.fixtures) .. ",",
             "  \"machine\": " .. machine .. ",",
             "  \"measures\": " .. list(measures) .. ",",
-            "  \"benchmarks\": " .. list(benchmarks),
+            "  \"benchmarks\": " .. list(benchmarks) .. ",",
+            "  \"counts\": " .. list(counts),
             "}",
             "",
         },
@@ -158,6 +183,25 @@ export function markdown(verdict: rules.Verdict, description: string): string
         end
         lines[#lines + 1] = ""
     end
+    if #verdict.counts > 0 then
+        lines[#lines + 1] = "Billions retired per process, start-up included. They decide no verdict, and"
+        lines[#lines + 1] = "compare only one Nupp build with another on the same machine."
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = "| Benchmark | Implementation | Instructions | Cycles |"
+        lines[#lines + 1] = "| --- | --- | ---: | ---: |"
+        for _, count in ipairs(verdict.counts) do
+            lines[
+                #lines + 1
+            ] = string.format(
+                "| %s | %s | %s | %s |",
+                count.benchmark,
+                count.implementation,
+                billions(count.instructions),
+                billions(count.cycles)
+            )
+        end
+        lines[#lines + 1] = ""
+    end
 
     return table.concat(lines, "\n")
 end
@@ -168,12 +212,12 @@ export const SCHEMA = [[
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Nupp performance gate report",
   "type": "object",
-  "required": ["version", "gate", "status", "reason", "fixtures", "machine", "measures", "benchmarks"],
+  "required": ["version", "gate", "status", "reason", "fixtures", "machine", "measures", "benchmarks", "counts"],
   "additionalProperties": false,
   "properties": {
     "version": {"const": 1},
     "gate": {
-      "enum": ["throughput-checkpoint", "throughput", "native-throughput", "tail-latency", "collector-fallbacks", "rebuild"]
+      "enum": ["throughput-checkpoint", "throughput", "stencil-speedup", "native-throughput", "tail-latency", "collector-fallbacks", "rebuild"]
     },
     "status": {"enum": ["passed", "failed", "unavailable"]},
     "reason": {"type": "string", "description": "Why the gate failed or is unavailable; empty when it passed"},
@@ -191,7 +235,7 @@ export const SCHEMA = [[
           "low": {"type": ["number", "null"], "description": "Lower end of the 95% interval"},
           "upper": {"type": ["number", "null"], "description": "Upper end of the 95% interval"},
           "bar": {"type": "number"},
-          "passed": {"type": "boolean", "description": "Whether the point is at or below the bar"}
+          "passed": {"type": "boolean", "description": "Whether the point is at or below the bar, or at or above it for stencil-speedup"}
         }
       }
     },
@@ -216,6 +260,21 @@ export const SCHEMA = [[
               "noSteadyState": {"type": "integer"}
             }
           }
+        }
+      }
+    },
+    "counts": {
+      "type": "array",
+      "description": "What each implementation retired per process, which no verdict reads",
+      "items": {
+        "type": "object",
+        "required": ["benchmark", "implementation", "instructions", "cycles"],
+        "additionalProperties": false,
+        "properties": {
+          "benchmark": {"type": "string"},
+          "implementation": {"type": "string"},
+          "instructions": {"type": ["integer", "null"], "description": "Mean per process; null without a counter"},
+          "cycles": {"type": ["integer", "null"], "description": "Mean per process; null without a counter"}
         }
       }
     }

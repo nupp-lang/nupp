@@ -3011,6 +3011,8 @@ end
 local PROCESS_ISOLATED = {
     -- Debug type witnesses and schema extensions need a fresh runtime context.
     contractprojecttest = true,
+    -- It sets the variable that lets the bridge publish code.
+    firstcalltest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
     evalsemanticstest = true,
