@@ -12,6 +12,7 @@
 -- for the suite, reached the way a generated program reaches it.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 -- Files open through an untyped call: the suites hand them to dynamic
 -- callers, as Lua code does.
 local open: any = io.open
@@ -189,7 +190,7 @@ function M.rootIoUsesTheCanonicalUriAndNestedComponents(): nil
     local address = assert(api.URI.of(parts))
     test.eq(address:host(), "example.com")
     test.eq(address:path(), "/status")
-    test.eq(getmetatable(address), api.URI)
+    test.eq(legacy.get(address), api.URI)
     test.eq(api.isuri, nil)
     local valid, why = api.validateuri("http://[")
     test.eq(valid, false)
@@ -643,10 +644,10 @@ end
 -- A page host with its own `URL` is asked, and its canonical text is read back,
 -- so the host's IDNA mapping reaches the components.
 function M.browserHostUrlIsReadBack(): nil
-    local previousHost = rawget(_G, "__nuppBrowser")
+    local previousHost = legacy.rawget(_G, "__nuppBrowser")
     local previousModule = package.loaded["nupp.runtime.browser.uri"]
     local asked: any = {}
-    rawset(_G, "__nuppBrowser", {
+    legacy.rawset(_G, "__nuppBrowser", {
         url = function(text: any)
             asked[#asked + 1] = text
             if text == "https://caf\195\169.example/a b" then
@@ -672,7 +673,7 @@ function M.browserHostUrlIsReadBack(): nil
         test.eq(reason, "URI contains a NUL byte")
         test.eq(#asked, 2)
     end)
-    rawset(_G, "__nuppBrowser", previousHost)
+    legacy.rawset(_G, "__nuppBrowser", previousHost)
     package.loaded["nupp.runtime.browser.uri"] = previousModule
     assert(ok, problem)
 end
@@ -906,7 +907,7 @@ local FROZEN_PROVIDER_CASES: any = {
 -- reading on the VM, the standard's on the core, whose provider is the
 -- portable parser.
 local function frozenNative(case: any)
-    if rawget(_G, "__nupp_load_image") ~= nil then
+    if legacy.rawget(_G, "__nupp_load_image") ~= nil then
         return case.native
     end
 
@@ -1035,10 +1036,10 @@ function M.interningUsesNormalizedKeysAndPromotesCacheHits(): nil
     for index = 1, 1022 do
         assert(uris.of(prefix .. index))
     end
-    assert(rawequal(assert(uris.of(prefix .. "hot")), hot))
+    assert(legacy.rawequal(assert(uris.of(prefix .. "hot")), hot))
     assert(uris.of(prefix .. "newest"))
-    assert(not rawequal(assert(uris.of(prefix .. "cold")), cold))
-    assert(rawequal(assert(uris.of("HTTPS://CACHE.EXAMPLE/hot")), hot))
+    assert(not legacy.rawequal(assert(uris.of(prefix .. "cold")), cold))
+    assert(legacy.rawequal(assert(uris.of("HTTPS://CACHE.EXAMPLE/hot")), hot))
 end
 
 return M

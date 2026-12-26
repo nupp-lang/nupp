@@ -1,6 +1,8 @@
 @!internal
 module nupp.runtime.managed
 
+local metatable = require("nupp.internal.metatable")
+
 -- Reuse one ownership runtime across module initialization.
 export function install(__nupp: any, runtime: any): nil
     if not rawget(__nupp, "__managedRuntimeReady") then
@@ -11,7 +13,7 @@ export function install(__nupp: any, runtime: any): nil
         end
         local __nuppManagedCells = runtime.__nuppManagedCells
         if not __nuppManagedCells then
-            __nuppManagedCells = setmetatable({}, {__mode = "k"});
+            __nuppManagedCells = metatable.weak("k");
             runtime.__nuppManagedCells = __nuppManagedCells
         end
         local __nuppManagedOwner = {};
@@ -67,7 +69,7 @@ export function install(__nupp: any, runtime: any): nil
         end
 
         function __nuppManagedOwner:alias()
-            return setmetatable({_cell = self, _brand = __nuppManagedBrand}, __nuppManagedAlias)
+            return metatable.set({_cell = self, _brand = __nuppManagedBrand}, __nuppManagedAlias)
         end
 
         function __nuppManagedOwner:close()
@@ -77,7 +79,7 @@ export function install(__nupp: any, runtime: any): nil
         local function __nuppAliasCell(self)
             if type(self) ~= "table"
                 or self._brand ~= __nuppManagedBrand
-                or getmetatable(self) ~= __nuppManagedAlias
+                or metatable.get(self) ~= __nuppManagedAlias
             then
                 return nil, __nuppManagedError("NUPP2614", "value is not a managed alias")
             end
@@ -169,7 +171,7 @@ export function install(__nupp: any, runtime: any): nil
         end
 
         function __nupp.__manage(value, cleanup, policy)
-            local cell = setmetatable(
+            local cell = metatable.set(
                 {
                     _brand = __nuppManagedBrand,
                     _value = value,
@@ -189,7 +191,7 @@ export function install(__nupp: any, runtime: any): nil
         function __nupp.__recoverAlias(value)
             if type(value) ~= "table"
                 or value._brand ~= __nuppManagedBrand
-                or getmetatable(value) ~= __nuppManagedAlias
+                or metatable.get(value) ~= __nuppManagedAlias
             then
                 return nil, __nuppManagedError("NUPP2614", "value is not a managed alias")
             end

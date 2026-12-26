@@ -8,6 +8,7 @@
 -- (io.internal.fileformat), and the paths `open` takes.
 local loader: any = require
 
+local legacy: any = require("tests.helpers.legacymetatables")
 local calls = loader("tests.helpers.iofilecalls")
 local file = loader("io.internal.fileformat")
 local namespace = loader("nupp.runtime.standardio")
@@ -115,7 +116,7 @@ function Process:setvbuf(mode: any, size: any)
     return result, problem
 end
 
-local child: any = setmetatable({state = {reaped = false}}, {__index = Process})
+local child: any = legacy.set({state = {reaped = false}}, {__index = Process})
 
 function M.processOptionErrorsKeepAvailableCallFormAndExactDetail(): nil
     local info = debug.getinfo(1, "n")

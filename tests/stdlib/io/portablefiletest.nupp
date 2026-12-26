@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local providerstate: any = loader("tests.helpers.providerstate")
 local M = {}
 
@@ -81,7 +82,7 @@ local function fixture(text: any, options: any)
         state.closeCalls = state.closeCalls + 1
     end
 
-    local handles: any = setmetatable({}, {__mode = "kv"})
+    local handles: any = legacy.set({}, {__mode = "kv"})
     local views: any = {}
     local readerView, writerView = {}, {}
     function views.reader(file: any)
@@ -317,7 +318,7 @@ end
 function M.portableFileFinalizerClosesAnUnclosedHandle(): nil
     local files, state = fixture("")
     local file = assert(files.open({}, "w"))
-    local meta: any = getmetatable(file)
+    local meta: any = legacy.get(file)
     if type(file) == "userdata" then
         assert(type(meta.__gc) == "function")
         meta.__gc(file)

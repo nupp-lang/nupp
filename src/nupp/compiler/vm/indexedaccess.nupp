@@ -3,9 +3,10 @@ module nupp.compiler.vm.indexedaccess
 local cst = require("nupp.compiler.syntax.cst")
 local indexedviews = require("nupp.compiler.types.indexedviews")
 local T = require("nupp.compiler.types")
+local metatable = require("nupp.internal.metatable")
 local need = require("nupp.compiler.vm.taggedvalues").need
 
-local issued: {[any]: any} = setmetatable({}, {__mode = "k"})
+local issued: {[any]: any} = metatable.weak("k")
 
 -- Length and element access use the same checked sealed-view identity.
 export function descriptor(receiver: any, marked: any, message: string): any

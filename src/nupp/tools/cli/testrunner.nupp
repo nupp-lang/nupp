@@ -1,6 +1,7 @@
 --[[Runs the test runner the compiler carries.]]
 module nupp.tools.cli.testrunner
 
+local metatable = require("nupp.internal.metatable")
 const runner = require("nupp.tools.test.runner")
 const shell = require("nupp.tools.test.shell")
 
@@ -39,7 +40,7 @@ export function run(args: {string}): integer
     local system: any = os
     local program = executable(system.getenv("NUPP_COMPILER_ROOT"), tostring(io.cli.args[0] or "nupp"))
     local arguments: any = forwarded(program, args)
-    setmetatable(arguments, getmetatable(rawget(_G, "arg")))
+    metatable.set(arguments, metatable.get(rawget(_G, "arg")))
     rawset(_G, "arg", arguments)
     io.cli.args = arguments
     rawset(_G, "__NUPP_TEST_RUNNER_COMMAND", workerCommand(program))

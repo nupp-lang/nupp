@@ -55,7 +55,7 @@ function M.numericConstantsPreserveSubtypeAndIntegerBits()
         "local second, first = 1.0, 1\nlocal negative, positive = -0.0, 0.0",
     }) do
         local integerKind, floatKind, positive, negative, firstWide, secondWide = compile(
-            "vmindexkeytest.numericConstants" .. index .. ".fragment",
+            "nupp.fixtures.vmindexkeytest.numericConstants" .. index .. ".fragment",
             source
             .. "\n"
             .. [[
@@ -74,7 +74,7 @@ end
 
 function M.annotatedIntegerConstantsPreserveAllBits()
     local first, second, minimum, nextMinimum, maximum = compile(
-        "vmindexkeytest.annotatedIntegerConstants.fragment",
+        "nupp.fixtures.vmindexkeytest.annotatedIntegerConstants.fragment",
         [[
 local first: integer = 9007199254740993
 local second: integer = 9007199254740995
@@ -113,10 +113,10 @@ function Probe.unsigned(): string
 end
 return Probe
 ]]
-    local api = compile("vmindexkeytest.rawDecimalConstants.fragment", source)
+    local api = compile("nupp.fixtures.vmindexkeytest.rawDecimalConstants.fragment", source)
     -- A decimal literal past 2^53 is an integer constant, never a float one
     -- rounded to its neighbour, whether its context is typed or `any`.
-    local functions = listed("vmindexkeytest.rawDecimalConstants.fragment", source).byName
+    local functions = listed("nupp.fixtures.vmindexkeytest.rawDecimalConstants.fragment", source).byName
     local integer = assert(functions["Probe.integer"])
     for _, text in ipairs({"0", "9007199254740993", "9223372036854775807"}) do
         assert(program.holds(integer, "int64", text), "Probe.integer holds the integer " .. text)
@@ -137,7 +137,7 @@ end
 
 function M.aZeroHeadIntegerCallReachesIndexWithNil()
     local run = compile(
-        "vmindexkeytest.aZeroHeadIntegerCallReachesIndexWithNil.fragment",
+        "nupp.fixtures.vmindexkeytest.aZeroHeadIntegerCallReachesIndexWithNil.fragment",
         [[
 return function(): (any, number)
     local calls = 0
@@ -159,7 +159,7 @@ end
 
 function M.boxedAliasesParensCastsAndCapturesKeepMissingKeys()
     local run = compile(
-        "vmindexkeytest.boxedAliasesParensCastsAndCapturesKeepMissingKeys.fragment",
+        "nupp.fixtures.vmindexkeytest.boxedAliasesParensCastsAndCapturesKeepMissingKeys.fragment",
         [[
 return function(): (any, string)
     local first = string.byte("", 1)
@@ -185,7 +185,7 @@ end
 
 function M.zeroHeadNumberCallsAndAliasesReachNewIndexWithNil()
     local run = compile(
-        "vmindexkeytest.zeroHeadNumberCallsAndAliasesReachNewIndexWithNil.fragment",
+        "nupp.fixtures.vmindexkeytest.zeroHeadNumberCallsAndAliasesReachNewIndexWithNil.fragment",
         [[
 local function missing(): ...number
     return
@@ -215,7 +215,7 @@ end
 
 function M.assignmentHoldsOneObjectAndMissingKeyBeforeItsValues()
     local run = compile(
-        "vmindexkeytest.assignmentHoldsOneObjectAndMissingKeyBeforeItsValues.fragment",
+        "nupp.fixtures.vmindexkeytest.assignmentHoldsOneObjectAndMissingKeyBeforeItsValues.fragment",
         [[
 return function(): (string, number, integer)
     local order = ""
@@ -277,12 +277,15 @@ function Probe.missing(values: any): any
 end
 return Probe
 ]]
-    local api = compile("vmindexkeytest.realNumericProducersAndOpenCallsIndexTheSameElements.fragment", source)
+    local api = compile(
+        "nupp.fixtures.vmindexkeytest.realNumericProducersAndOpenCallsIndexTheSameElements.fragment",
+        source
+    )
     -- A key keeps the kind it was written with up to the one index
     -- instruction: a float literal stays a float constant, a typed integer
     -- an integer one, and an open call's result is no constant at all.
     local functions = listed(
-        "vmindexkeytest.realNumericProducersAndOpenCallsIndexTheSameElements.fragment",
+        "nupp.fixtures.vmindexkeytest.realNumericProducersAndOpenCallsIndexTheSameElements.fragment",
         source
     ).byName
     for _, name in ipairs({"literal", "integer", "loop", "boxedInteger"}) do
@@ -331,13 +334,16 @@ function Probe.wideKeys(): (string, string, string, number)
 end
 return Probe
 ]]
-    local api = compile("vmindexkeytest.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues.fragment", source)
+    local api = compile(
+        "nupp.fixtures.vmindexkeytest.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues.fragment",
+        source
+    )
     -- Both keys are integer constants holding their exact bits: the unsigned
     -- maximum is every bit set, which reads -1 as int64, and neither is a
     -- float constant.
     local fn = assert(
         listed(
-            "vmindexkeytest.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues.fragment",
+            "nupp.fixtures.vmindexkeytest.wideLiteralAndUnsignedProducerKeysKeepTheirExactValues.fragment",
             source
         ).byName["Probe.wideKeys"],
         "named wide key producer"
@@ -364,11 +370,11 @@ return function(): (string, string, string, string, string, boolean, boolean, bo
         small > other, small >= other, small < other, small <= other
 end
 ]]
-    local run = compile("vmindexkeytest.signedNativeArithmetic.fragment", source)
+    local run = compile("nupp.fixtures.vmindexkeytest.signedNativeArithmetic.fragment", source)
     -- Every number the function holds is an exact integer, the wrapped sum
     -- included: none went through a float.
     local exact, wrapped = true, false
-    for _, fn in ipairs(listed("vmindexkeytest.signedNativeArithmetic.fragment", source).functions) do
+    for _, fn in ipairs(listed("nupp.fixtures.vmindexkeytest.signedNativeArithmetic.fragment", source).functions) do
         exact = exact and not holdsKind(fn, "num")
         wrapped = wrapped or program.holds(fn, "int64", "-9223372036854775808")
     end
@@ -387,7 +393,7 @@ end
 
 function M.signedWideConversionsPreserveEvaluationOrderAndFractionalComparisons()
     local run = compile(
-        "vmindexkeytest.signedNativeConversions.fragment",
+        "nupp.fixtures.vmindexkeytest.signedNativeConversions.fragment",
         [[
 return function(): (string, boolean, boolean, boolean)
     local events = ""
@@ -417,7 +423,7 @@ end
 
 function M.signedWideOperandsSnapshotBeforeTheRightSideWrites()
     local sum, greater = compile(
-        "vmindexkeytest.signedNativeSnapshot.fragment",
+        "nupp.fixtures.vmindexkeytest.signedNativeSnapshot.fragment",
         [[
 local number: integer = 7
 local sum = number + do
@@ -437,7 +443,7 @@ end
 
 function M.signedWideNativeBoundariesKeepExactBitsAndNaNComparisons()
     local first, second, unsigned, less, atLeast = compile(
-        "vmindexkeytest.signedNativeBoundaries.fragment",
+        "nupp.fixtures.vmindexkeytest.signedNativeBoundaries.fragment",
         [[
 local large: integer = 9007199254740993
 local small: integer = 2
@@ -458,7 +464,7 @@ end
 
 function M.signedWideValueOperandsRetainNumericStringErrors()
     local sum, both = compile(
-        "vmindexkeytest.signedNativeStrings.fragment",
+        "nupp.fixtures.vmindexkeytest.signedNativeStrings.fragment",
         [[
 local first: any = "123"
 local second: any = "7"
@@ -486,7 +492,10 @@ return (large as integer) > (rounded as integer),
     (first as integer) <= (second as integer),
     (nan as integer) < 0LL, (nan as integer) >= 0LL
 ]]
-    local greater, fractional, nanLess, nanAtMost = compile("vmindexkeytest.numericOrdering.fragment", source)
+    local greater, fractional, nanLess, nanAtMost = compile(
+        "nupp.fixtures.vmindexkeytest.numericOrdering.fragment",
+        source
+    )
     test.eq(greater, true)
     test.eq(fractional, false)
     test.eq(nanLess, false)
@@ -495,7 +504,7 @@ end
 
 function M.signedWideOrderingRejectsStringsAndMetamethods()
     local strings, objects, calls = compile(
-        "vmindexkeytest.numericOrderingRefusals.fragment",
+        "nupp.fixtures.vmindexkeytest.numericOrderingRefusals.fragment",
         [[
 local first: any = "2"
 local second: any = "3"
@@ -537,8 +546,8 @@ function Probe.boundaries(): (string, string, string)
 end
 return Probe
 ]]
-    local api = compile("vmindexkeytest.signedLiteralHints.fragment", source)
-    local functions = listed("vmindexkeytest.signedLiteralHints.fragment", source).byName
+    local api = compile("nupp.fixtures.vmindexkeytest.signedLiteralHints.fragment", source)
+    local functions = listed("nupp.fixtures.vmindexkeytest.signedLiteralHints.fragment", source).byName
     local expected = {add = "1", left = "1", subtract = "1", band = "3", bor = "8", bxor = "3"}
     for name, literal in pairs(expected) do
         local fn = assert(functions["Probe." .. name], "missing named function " .. name)
@@ -574,11 +583,11 @@ end
 function Probe.cast(value: integer): integer return value + ((1.5 as any) as integer) end
 return Probe
 ]]
-    local api = compile("vmindexkeytest.signedLiteralFallbacks.fragment", source)
+    local api = compile("nupp.fixtures.vmindexkeytest.signedLiteralFallbacks.fragment", source)
     -- A hex literal wraps to its low 64 bits and a boxed one is exact, both
     -- integer constants; the float a cast asserts to be an integer stays the
     -- float it is.
-    local functions = listed("vmindexkeytest.signedLiteralFallbacks.fragment", source).byName
+    local functions = listed("nupp.fixtures.vmindexkeytest.signedLiteralFallbacks.fragment", source).byName
     assert(program.holds(assert(functions["Probe.hex"]), "int64", "1"), "a hex literal is an integer")
     assert(program.holds(assert(functions["Probe.oversizedHex"]), "int64", "1"), "an oversized one wraps")
     assert(program.holds(assert(functions["Probe.boxed"]), "int64", "9007199254740993"), "a boxed one is exact")
@@ -592,7 +601,7 @@ end
 
 function M.signedLiteralHintsPreserveOperandEffectsAndSnapshots()
     local events, sum, reverse, shifted = compile(
-        "vmindexkeytest.signedLiteralHintOrder.fragment",
+        "nupp.fixtures.vmindexkeytest.signedLiteralHintOrder.fragment",
         [[
 local events = ""
 local current: integer = 7
@@ -623,7 +632,7 @@ end
 
 function M.signedLiteralHintsPreserveCheckedFailureOrder()
     local events, fractional, missing, text = compile(
-        "vmindexkeytest.signedLiteralHintErrors.fragment",
+        "nupp.fixtures.vmindexkeytest.signedLiteralHintErrors.fragment",
         [[
 local events = ""
 local function bad(): integer

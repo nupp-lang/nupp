@@ -66,4 +66,11 @@ function fragment.check(result: any, filename: any, env: any, opts: any): ...any
     return diagnostics, moduleType, exports
 end
 
+--- The options of a fragment checked as one of the standard library's own modules,
+--- which may still use the metatables a program is refused. Use it for what the
+--- runtime does with a metatable.
+function fragment.library(name: string): any
+    return {moduleName = "nupp.fixtures." .. name}
+end
+
 export = fragment

@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local assertions: any = loader("tests.helpers.assertions")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -232,7 +233,7 @@ function M.inlineStructMethodsUseTheFfiMetatypeNamespace(): nil
                 )
             )
         ),
-        "NUPP2118:3"
+        "NUPP2118:3 NUPP2160:3"
     )
 end
 
@@ -478,7 +479,7 @@ function M.anInterfaceDefaultFromAnotherModuleReachesTheStructByName(): nil
     local diags = check.check(parsed, "structsizedbox.nupp", consumerEnv, {moduleName = "structsizedbox"})
     testAssert.eq(#diags, 0, "check diagnostics" .. (diags[1] and (": " .. diags[1].msg) or ""))
     local ok, before, after, w = pcall(program.run, parsed, "structsizedbox")
-    rawset(package.preload, "structsized", preloaded)
+    legacy.rawset(package.preload, "structsized", preloaded)
     package.loaded.structsized = nil
     loader("tests.helpers.scratchdir").remove(root)
     assert(ok, before)

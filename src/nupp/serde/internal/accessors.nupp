@@ -8,6 +8,7 @@ const reflect = require("types.reflect")
 -- these handles identify only readable storage and constructor parameters.
 
 const carrier = require("nupp.serde.internal.carrier")
+local metatable = require("nupp.internal.metatable")
 
 local cacheKey: table = {}
 local create: function<T is own.Copyable>(target: Type<T>, info: types.reflect.Info, index: integer): Access<T>
@@ -60,7 +61,7 @@ local function checkValue(info: types.reflect.Info, index: integer, value: any, 
     elseif kind == "const" then
         return checkValue(info, node.element, value, path, seen)
     elseif kind == "record" then
-        return type(value) == "table" and getmetatable(value) == witness(info, index)
+        return type(value) == "table" and metatable.get(value) == witness(info, index)
     elseif kind == "struct" then
         return carrier.isStruct(witness(info, index), value)
     elseif kind == "union" then
@@ -430,7 +431,7 @@ export record Access<T is own.Copyable>
             local construct = target["__nuppCtor" .. tostring(self.constructor)]
             value = construct(table.unpack(arguments, 1, #self.parameters))
         else
-            value = self.info.types[self.typeindex].kind == "struct" and target() or setmetatable({}, target)
+            value = self.info.types[self.typeindex].kind == "struct" and target() or metatable.set({}, target)
             for _, parameter in ipairs(self.parameters) do
                 value[parameter.name] = arguments[parameter.index]
             end

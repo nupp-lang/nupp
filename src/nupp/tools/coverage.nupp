@@ -11,7 +11,7 @@ module nupp.tools.coverage
 local json = require("serde.json")
 local fs = require("nupp.compiler.fs")
 local cache = require("nupp.tools.build.cache")
-local highlight = require("nupp.tools.doc.highlight")
+local highlight = require("nupp.tools.doc.internal.highlight")
 local report = require("nupp.tools.cli.report")
 
 local readFile, writeFile, normalize = fs.readFile, fs.writeFile, fs.normalize

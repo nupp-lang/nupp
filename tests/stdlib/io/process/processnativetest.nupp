@@ -5,6 +5,7 @@
 -- child lifecycle together.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local native: any = loader("nupp.compiler.native")
 local stdlib: any = loader("nupp.compiler.stdlib")
 
@@ -33,7 +34,7 @@ end
 -- test runner otherwise hands a test's command lines to Git Bash through a
 -- stand-in that is not a process handle, and these cases are about the handle.
 local function platformCommand(command: any)
-    return (rawget(_G, "__NUPP_TEST_CMD_MARKER") or "") .. command
+    return (legacy.rawget(_G, "__NUPP_TEST_CMD_MARKER") or "") .. command
 end
 
 function M.beforeAll(): nil
@@ -241,7 +242,7 @@ function M.shellAndArgumentVectorsReturnTheSamePublicProcess(): nil
     for _, command in ipairs({platformCommand("echo unified-process"), shell("printf unified-process")}) do
         local child = assert(public.popen(command, "r"))
         test.eq(io.type(child), "file")
-        if rawget(_G, "jit") ~= nil then
+        if legacy.rawget(_G, "jit") ~= nil then
             test.eq(type(child), "userdata")
         end
         assert(type(child.pid) == "number" and child.pid > 0)

@@ -98,7 +98,7 @@ local function genericEncode(value: any, description: Schema, slots: boolean): s
         if slots then
             field = value[item.index]
         else
-            field = rawget(value, item.name)
+            field = value[item.name]
         end
         if item.kind == "string" then
             target:writestring(item, field as string)
@@ -185,7 +185,7 @@ legacyDebugRecord = function(value: any, spec: any, state: any?): string
     open.active[value] = true
     local parts: {string} = {}
     for _, field in ipairs(spec.fields) do
-        parts[#parts + 1] = field.name .. " = " .. legacyDebugValue(rawget(value, field.name), field.value, open)
+        parts[#parts + 1] = field.name .. " = " .. legacyDebugValue(value[field.name], field.value, open)
     end
     open.active[value] = nil
 

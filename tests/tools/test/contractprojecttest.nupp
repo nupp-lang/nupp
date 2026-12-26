@@ -3,6 +3,7 @@
 -- back whether the program passes or fails.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local scratchdir: any = loader("tests.helpers.scratchdir")
 local contractproject: any = loader("tests.helpers.contractproject")
 local M = {}
@@ -35,7 +36,7 @@ function M.capturedExecutionRestoresPrintAfterSuccessAndFailure(): nil
     local original: any = print
     project("print(\"one\", nil, 3)\n", function(instance: any, _: string): nil
         test.eq(instance.run("main.nupp", true), "one\tnil\t3\n")
-        test(rawequal(print, original), "print is restored after a run")
+        test(legacy.rawequal(print, original), "print is restored after a run")
     end)
     project("print(\"before failure\")\nerror(\"intentional fixture failure\")\n", function(
         instance: any,
@@ -44,7 +45,7 @@ function M.capturedExecutionRestoresPrintAfterSuccessAndFailure(): nil
         local ok, problem = pcall(instance.run, "main.nupp", true)
         test.eq(ok, false)
         test.matches(tostring(problem), "intentional fixture failure")
-        test(rawequal(print, original), "print is restored after a failure")
+        test(legacy.rawequal(print, original), "print is restored after a failure")
     end)
 end
 

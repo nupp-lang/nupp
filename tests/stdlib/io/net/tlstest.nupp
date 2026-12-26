@@ -1,5 +1,6 @@
 local testAssert = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 -- TLS over real loopback connections.
 --
 -- Real connections check whether a handshake completes, a certificate is
@@ -143,7 +144,7 @@ end
 
 function M.anOmittedAuthorityUsesThePlatformTrustStore(): nil
     local source = loader("tests.helpers.paths").root
-    local runner = rawget(_G, "__NUPP_TEST_RUNNER_COMMAND") or ("%q"):format(source .. "/build/nupp-test")
+    local runner = legacy.rawget(_G, "__NUPP_TEST_RUNNER_COMMAND") or ("%q"):format(source .. "/build/nupp-test")
     local command = (
         "cd %q && NUPP_TLS_SYSTEM_ROOTS_CHILD=1 "
         .. "SSL_CERT_FILE=%q SSL_CERT_DIR= %s tlstest --jobs=1 --no-color 2>&1; "

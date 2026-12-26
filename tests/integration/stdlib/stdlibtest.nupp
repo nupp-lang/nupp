@@ -340,7 +340,6 @@ function M.coreFunctions(): nil
     assertClean("local n: number? = tonumber(\"42\")")
     assertClean("local v: number = assert(tonumber(\"42\"))")
     assertClean("local ok, err = pcall(function() end)\nlocal b: boolean = ok")
-    assertClean("local t = setmetatable({}, {__index = {}})")
 end
 
 function M.everyFeatureRuntimeIsReachableOrRefused(): nil

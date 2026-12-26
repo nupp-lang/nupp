@@ -310,7 +310,7 @@ do local scope = tasks.scope() ;
     -- A LuaJIT worker is a fresh Lua state that runs its modules again, so its
     -- provider starts over; a VM worker runs none of its modules' bodies and
     -- receives the provider state its function reaches as a copy.
-    const fresh = rawget(_G, "__nupp_load_image") == nil and 1 or 101
+    const fresh = (_G as any).__nupp_load_image == nil and 1 or 101
     assert(independent:await() == fresh, "the worker has its own provider state")
     assert(counter.next() == 101, "worker initialization does not mutate the caller's provider")
     const left = scope:work(6, jobs.square)
@@ -416,7 +416,7 @@ end
 
 local copied, copyProblem = pcall(function(): nil
     do local scope = tasks.scope() ;
-        scope:work(setmetatable({value = 1}, {}), jobs.gradual)
+        scope:work(table.keyset({value = 1}) as any, jobs.gradual)
     end
 end)
 print(copied, tostring(copyProblem):find("has a metatable", 1, true) ~= nil)

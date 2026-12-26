@@ -3,6 +3,7 @@
 -- and leaves no bare `arg` global.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local globals: any = _G
 local M = {}
 
@@ -20,8 +21,8 @@ local function contents(value: any): (any, any)
 end
 
 function M.theCliLibraryKeepsTheRawArgvSeparate(): nil
-    local original: any = rawget(globals, "arg")
-    local metatable = getmetatable(original)
+    local original: any = legacy.rawget(globals, "arg")
+    local metatable = legacy.get(original)
     local before, sequential = contents(original)
     local cli: any = loader("io.cli")
     local argv: any = cli.args
@@ -29,12 +30,12 @@ function M.theCliLibraryKeepsTheRawArgvSeparate(): nil
     test.ne(cli, argv)
     test.eq(loader("io.cli"), cli)
     test.eq(#argv, #original)
-    test.eq(getmetatable(argv), metatable, "loading CLI helpers must not change argv's metatable")
+    test.eq(legacy.get(argv), metatable, "loading CLI helpers must not change argv's metatable")
     local after, traversed = contents(argv)
     test.deepeq(after, before)
     test.deepeq(traversed, sequential)
     for _, name in ipairs({"parse", "schema", "optparser", "getopt", "application", "descriptor", "style", "table"}) do
-        test.eq(rawget(argv, name), nil, name)
+        test.eq(legacy.rawget(argv, name), nil, name)
         test.eq(argv[name], nil, "argv has no library helper " .. name)
         test.eq(type(cli[name]), "function", name)
     end
@@ -52,7 +53,7 @@ const TABLE_METHODS: {
 
 -- base-passes: moved from `cliargtest.lua`, with this suite's helpers.
 function M.theCliModuleKeepsTerminalHelpersOffTheIoFacade(): nil
-    local original: any = rawget(globals, "io")
+    local original: any = legacy.rawget(globals, "io")
     local loaded: any = loader("io")
     local write, stdout = original.write, original.stdout
     local terminal: any = loader("io.cli")
@@ -77,7 +78,7 @@ end
 function M.theFacadeSharesTheApplicationColorPolicy(): nil
     local terminal: any = loader("io.cli")
     local implementation: any = loader("nupp.cli.internal.terminal")
-    local stderr: any = (rawget(globals, "io") as any).stderr
+    local stderr: any = (legacy.rawget(globals, "io") as any).stderr
     terminal.withcolormode("always", function(): nil
         test.eq(implementation.colorEnabled(stderr), true)
         test.eq(terminal.colorenabled(stderr), true)

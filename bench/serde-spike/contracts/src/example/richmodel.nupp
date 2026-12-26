@@ -158,7 +158,7 @@ local record IndexedStorage is Storage<Indexed>
     function created(self, borrows value: Indexed): core.Timestamp
         self:validate(value)
         local item = value.slots[2]
-        if getmetatable(item) ~= core.Timestamp then
+        if not (item is core.Timestamp) then
             error("invalid indexed timestamp", 2)
         end
 
@@ -183,7 +183,7 @@ local record IndexedStorage is Storage<Indexed>
     function document(self, borrows value: Indexed): documents.Document?
         self:validate(value)
         local item = value.slots[4]
-        if item ~= nil and getmetatable(item) ~= documents.Document then
+        if item ~= nil and not (item is documents.Document) then
             error("invalid indexed document", 2)
         end
 
@@ -193,7 +193,7 @@ local record IndexedStorage is Storage<Indexed>
     function labels(self, borrows value: Indexed): Labels?
         self:validate(value)
         local item = value.slots[5]
-        if item ~= nil and (type(item) ~= "table" or getmetatable(item) ~= nil) then
+        if item ~= nil and type(item) ~= "table" then
             error("invalid indexed map", 2)
         end
 
@@ -203,7 +203,7 @@ local record IndexedStorage is Storage<Indexed>
     function next(self, borrows value: Indexed): Indexed?
         self:validate(value)
         local item = value.slots[6]
-        if item ~= nil and getmetatable(item) ~= Indexed then
+        if item ~= nil and not (item is Indexed) then
             error("invalid indexed child", 2)
         end
 
@@ -213,7 +213,7 @@ local record IndexedStorage is Storage<Indexed>
     function choice(self, borrows value: Indexed): Choice?
         self:validate(value)
         local item = value.slots[7]
-        if item ~= nil and getmetatable(item) ~= Choice then
+        if item ~= nil and not (item is Choice) then
             error("invalid indexed union", 2)
         end
 
@@ -635,7 +635,7 @@ end
 local record Policy<M is core.Member> is plans.Policy<M>
     @readonly rename: boolean
     function name(self, member: M): string
-        if getmetatable(member) ~= Member then
+        if not (member is Member) then
             error("policy requires this model's member handles", 2)
         end
         local selected = member as Member
@@ -671,7 +671,7 @@ local record Factory is plans.PolicyFactory
         if documentPolicy ~= nil then
             return documentPolicy
         end
-        if getmetatable(member) ~= Member then
+        if not (member is Member) then
             error("policy requires this model's member handles", 2)
         end
 

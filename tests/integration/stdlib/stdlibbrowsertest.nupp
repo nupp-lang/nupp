@@ -1,6 +1,7 @@
 -- The browser and native host providers' boundaries: HTTP, files, crypto,
 -- system and time reject malformed host values before they take effect.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
@@ -261,7 +262,7 @@ function M.browserHttpRejectsMalformedSharedInputsBeforeEffects(): nil
     local messages = loader("nupp.io.http.messages")
 
     local function rejected(fields: any, expected: any)
-        local request: any = setmetatable(fields, messages.Request)
+        local request: any = legacy.set(fields, messages.Request)
         local client = browser.newclient()
         local ok, problem = pcall(client.send, client, request)
         client:close()
@@ -323,7 +324,7 @@ function M.nativeHttpProviderRejectsMalformedBoundaries(): nil
     end
 
     local client = provider.newclient()
-    local request: any = setmetatable(
+    local request: any = legacy.set(
         {url = assert(loader("io.internal.uri").newuri("https://example.com/"))},
         loader("nupp.io.http.messages").Request
     )
@@ -581,7 +582,7 @@ function M.browserHttpRejectsMalformedHostValuesAndReleasesBodies(): nil
     end
     local ok, problem = pcall(function()
         local browser = loader("tests.helpers.providerstate").browserHttp(memory)
-        local request: any = setmetatable(
+        local request: any = legacy.set(
             {url = assert(loader("io.internal.uri").newuri("https://example.com/"))},
             loader("nupp.io.http.messages").Request
         )
@@ -680,7 +681,7 @@ function M.browserHttpTransfersItsBodyToTheReturnedResponse(): nil
             closedUpload = true
             close(self)
         end
-        local request: any = setmetatable(
+        local request: any = legacy.set(
             {
                 url = assert(loader("io.internal.uri").newuri("https://example.com/")),
                 headers = {["x-test"] = "request", ["content-type"] = "request/type"},

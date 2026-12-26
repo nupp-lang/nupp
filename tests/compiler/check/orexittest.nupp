@@ -542,7 +542,7 @@ local function wrapped(n: integer): (integer?, unknown)
 end
 local first, why = wrapped(1)
 local second, empty = wrapped(0)
-return first == nil and rawequal(why, raised) and second == nil and empty == nil and entered == 0
+return first == nil and why == raised and second == nil and empty == nil and entered == 0
 ]=]
     )
 end

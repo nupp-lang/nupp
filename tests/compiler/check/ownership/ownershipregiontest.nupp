@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -107,12 +108,17 @@ function M.publishingAQualifiedWrapperCanCallItImmediately(): nil
         RESOURCE
         .. [[
 local observed = 0
-local target: any = setmetatable({}, {
-    __newindex = function(self: any, key: any, value: any): nil
+local kept: any = {}
+local record Target
+    function __index(self, key: string): any
+        return kept[key]
+    end
+    function __newindex(self, key: string, value: any): nil
         observed = value(10)
-        rawset(self, key, value)
-    end,
-})
+        kept[key] = value
+    end
+end
+local target: any = Target()
 function target.run(value: integer): integer
     local first = create(value)
     local second = create(value + 1)
@@ -311,7 +317,7 @@ return run
     for _, value in ipairs({20, 40}) do
         local instance, identity = run(value)
         assert(
-            instance.id == value and getmetatable(instance) == identity,
+            instance.id == value and legacy.get(instance) == identity,
             "construction must use this invocation's type identity"
         )
     end

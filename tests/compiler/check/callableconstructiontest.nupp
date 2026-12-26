@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
@@ -58,7 +59,7 @@ return Point, a:total(), b:total(), Point(x = 7):total()
     )
     assert(direct == 7 and alias == 9 and chained == 11)
     assert(Point(10):total() == 14, "declarations are callable from Lua")
-    local untypedSetmetatable: any = setmetatable
+    local untypedSetmetatable: any = legacy.set
     assert(
         not pcall(untypedSetmetatable, Point, {
             __call = function()
@@ -75,10 +76,9 @@ function suite.instanceCallIsSeparateFromConstruction(): nil
 local record Handler
     prefix: string
     constructor(self, prefix: string) self.prefix = prefix end
-    metamethod __call: function(self, request: string): string
-end
-Handler.__call = function(self: Handler, request: string): string
-    return self.prefix .. request
+    function __call(self, request: string): string
+        return self.prefix .. request
+    end
 end
 local handler = Handler("hello ")
 return Handler, handler("world")
@@ -141,7 +141,7 @@ end
 function suite.instancesAndGenericBoundsDoNotImplyConstructors(): nil
     for _, source in ipairs({
         "local record R end local value = R() return value()",
-        [[local interface Callable metamethod __call: function(self): self end
+        [[local interface Callable __call: function(self): self end
 local function build<T is Callable>(declaration: Type<T>): T return declaration() end]],
     }) do
         local _, errors = compile(source)
@@ -372,7 +372,7 @@ function suite.interfaceCallContractsBelongToInstances(): nil
     local _, errors = compile(
         [[
 local interface Callable
-    metamethod __call: function(self): string
+    __call: function(self): string
     function of(): string return "factory" end
 end
 local held = Callable
@@ -382,7 +382,7 @@ local invalid = held()
     assert(#errors > 0, "an interface declaration has no constructor")
     local _, valid = compile(
         [[
-local interface Callable metamethod __call: function(self): string end
+local interface Callable __call: function(self): string end
 local function invoke(value: Callable): string return value() end
 ]]
     )

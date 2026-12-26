@@ -1,6 +1,7 @@
 -- The bundled standard surfaces: the random generator, pure libraries,
 -- bitsets, keysets, open files, buffers and UTF-8.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local byteapi: any = loader("bytes")
 local testAssert = require("assert")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -177,7 +178,7 @@ function M.bitsetsReachTheCheckedModule(): nil
 
     assert(data.WORD_BITS == nil, "word width is private implementation storage")
     assert(set:wordat(0) == 32)
-    assert(not rawequal(bitset(8), bitset(8)))
+    assert(not legacy.rawequal(bitset(8), bitset(8)))
 end
 
 function M.bitsetOperatorsAgreeWithCountedSets(): nil
@@ -234,10 +235,6 @@ function M.keysetViewsFollowRawTableKeys(): nil
         source.new = false
         assert(not table.contains(view, "old") and table.contains(view, "new"))
         assert(view == table.createset("keep", "new"))
-
-        local prototype: any = getmetatable(view)
-        local _, state = prototype.__pairs(view)
-        assert(rawequal(state, view))
 
         local actual: {[string]: true} = {}
         for key, present in pairs(view) do
@@ -366,13 +363,13 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
 
     local path = loader("io.internal.path")
     local first = path.Path.of("cache", "first")
-    assert(rawequal(first, path.Path.of("cache", "first")), "path.Path.of interns equal path text")
+    assert(legacy.rawequal(first, path.Path.of("cache", "first")), "path.Path.of interns equal path text")
     assert(path.Path.__nuppCtor1 == nil, "Path exposes no generated constructor")
     for index = 1, 1024 do
         path.Path.of("cache", tostring(index))
     end
     assert(
-        not rawequal(first, path.Path.of("cache", "first")),
+        not legacy.rawequal(first, path.Path.of("cache", "first")),
         "path.Path.of evicts the least recently used path after 1024 entries"
     )
 
@@ -394,20 +391,20 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
     local uri = loader("io.internal.uri")
     local firstURI = assert(uri.URI.of("https://example.com/cache/first"))
     assert(
-        rawequal(firstURI, assert(uri.URI.of("https://example.com/cache/first"))),
+        legacy.rawequal(firstURI, assert(uri.URI.of("https://example.com/cache/first"))),
         "uri.URI.of interns equal normalized URI text"
     )
     assert(uri.URI.__nuppCtor1 == nil, "URI exposes no generated constructor")
     local base = assert(uri.URI.of("https://example.com/base"))
     assert(
-        rawequal(base:withpath("/derived"), assert(uri.URI.of("https://example.com/derived"))),
+        legacy.rawequal(base:withpath("/derived"), assert(uri.URI.of("https://example.com/derived"))),
         "URI-producing operations share the uri.URI.of cache"
     )
     for index = 1, 1024 do
         assert(uri.URI.of("https://example.com/cache/" .. tostring(index)))
     end
     assert(
-        not rawequal(firstURI, assert(uri.URI.of("https://example.com/cache/first"))),
+        not legacy.rawequal(firstURI, assert(uri.URI.of("https://example.com/cache/first"))),
         "uri.URI.of evicts the least recently used URI after 1024 entries"
     )
     local validatedSentinel = assert(uri.URI.of("https://example.com/cache/validated-sentinel"))
@@ -415,7 +412,7 @@ function M.luaFilesAndPublicResourcesUseAffineConstructors(): nil
         assert(uri.validateuri("https://example.com/validated/" .. tostring(index)))
     end
     assert(
-        rawequal(validatedSentinel, assert(uri.URI.of("https://example.com/cache/validated-sentinel"))),
+        legacy.rawequal(validatedSentinel, assert(uri.URI.of("https://example.com/cache/validated-sentinel"))),
         "uri.validateuri does not retain parsed URIs or disturb the cache"
     )
 end

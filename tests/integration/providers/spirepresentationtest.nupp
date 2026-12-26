@@ -3,6 +3,7 @@
 -- representation the target cannot use before anything reads it.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local fixtures: any = loader("tests.helpers.providerstate")
 local M = {}
 
@@ -23,9 +24,9 @@ function M.facadesRetainSelectedRepresentationMembers(): nil
     local storage: any = {representation = "native", structs = structs, allocbytes = allocateBytes}
     local load = runtime(storage)
 
-    test(rawequal(load("nupp.runtime.storage").allocateBytes, allocateBytes), "the facade keeps the allocator")
+    test(legacy.rawequal(load("nupp.runtime.storage").allocateBytes, allocateBytes), "the facade keeps the allocator")
     test(storage.allocateBytes == nil, "the implementation has no preceding public allocation key")
-    test(rawequal(load("nupp.runtime.structvalue"), structs), "the facade keeps the structs")
+    test(legacy.rawequal(load("nupp.runtime.structvalue"), structs), "the facade keeps the structs")
 end
 
 -- base-passes: moved from `spirepresentationtest.lua`, with this suite's helpers.
@@ -40,6 +41,25 @@ function M.incompatibleStorageIsRejectedBeforeUse(): nil
     local ok, problem = pcall(load, "bytes._representation")
     test(not ok, "a linear32 representation is refused")
     test(tostring(problem):find("target requires native pointer storage", 1, true) ~= nil, tostring(problem))
+end
+
+-- base-passes: byte storage and arrays already share these private span constructors.
+function M.spanKeepsItsPrivateStorageHooks(): nil
+    local span: any = loader("nupp.mem.span")
+    for _, name in ipairs({
+        "__foreignByteSpan",
+        "__foreignByteWriteSpan",
+        "__foreignSpan",
+        "__arrayRead",
+        "__arrayWrite",
+        "__columnRead",
+        "__columnWrite",
+        "__sharedRef"
+    }) do
+        local hook = legacy.rawget(span, name)
+        test(type(hook) == "function", name)
+        test(legacy.rawequal(legacy.rawget(loader("nupp.mem.span"), name), hook), name)
+    end
 end
 
 return M

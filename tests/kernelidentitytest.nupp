@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local inputs: any = loader("nupp.compiler.project.checkinputs")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local instances: any = loader("tests.helpers.providerstate")
@@ -194,7 +195,7 @@ function M.nativeUnitPublishesOnlyADetachedFingerprint(): nil
             },
             nil,
             {
-                os = setmetatable(
+                os = legacy.set(
                     {
                         getenv = function(name: any)
                             if name == "NUPP_COMPILER_ROOT" then
@@ -247,7 +248,7 @@ function M.unverifiablePrivateInputsDisableKernelReuse(): nil
         write("tests/core/units/nupp.lua", "return {}\n")
         local authorized = true
         local private = true
-        local environment: any = setmetatable(
+        local environment: any = legacy.set(
             {
                 getenv = function(name: any)
                     if name == "NUPP_UNIT_COMPILER_PIN" then

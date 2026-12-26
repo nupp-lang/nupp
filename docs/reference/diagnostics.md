@@ -144,7 +144,7 @@ that page:
 | Lints | [lints.md](lints.md) | `NUPP2107`, `NUPP2120`, `NUPP2501`, `NUPP2506` through `NUPP2513`, `NUPP2516` through `NUPP2518` |
 | Logging | [](debug.log) | `NUPP2006` |
 | Math | [](math) | `NUPP2011`, `NUPP2012` |
-| Metamethods | [metamethods.md](../learn/language/metamethods.md) | `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2007`, `NUPP2116`, `NUPP2117`, `NUPP2118` |
+| Method protocol | [metamethods.md](../learn/language/metamethods.md) | `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2007`, `NUPP2116`, `NUPP2117`, `NUPP2118`, `NUPP2161` through `NUPP2160` |
 | Modules | [modules.md](../learn/language/modules.md) | `NUPP1002`, `NUPP2004`, `NUPP2101`, `NUPP2103`, `NUPP2105`, `NUPP2119` |
 | Named and plucked arguments | [calls.md](../learn/language/named-arguments.md) | `NUPP2004`, `NUPP2006`, `NUPP2125` |
 | Narrowing | [narrowing.md](../learn/language/types/narrowing.md) | `NUPP2002`, `NUPP2109`, `NUPP2110` |
@@ -156,6 +156,7 @@ that page:
 | Reflection | [reflection.md](../learn/language/reflection.md) | `NUPP2414`, `NUPP2415`, `NUPP2416`, `NUPP2418` |
 | Refinements | [refinements.md](../learn/language/types/refinements.md) | `NUPP2122` |
 | Sets | [sets.md](../learn/language/types/sets.md) | `NUPP2001`, `NUPP2003`, `NUPP2005`, `NUPP2006`, `NUPP2118` |
+| Snapshot restore policies | [snapshot-policies.md](../learn/runtime/data/snapshot-policies.md) | `NUPP2522`, `NUPP2830` through `NUPP2836` |
 | Structure-of-arrays storage | [structure-of-arrays.md](../learn/runtime/data/structure-of-arrays.md) | `NUPP2009`, `NUPP2403` |
 | Suspension | [suspension.md](../learn/runtime/concurrency/suspension.md) | `NUPP2603`, `NUPP2701`, `NUPP2702` |
 | Do expressions | [do-expressions.md](../learn/language/do-expressions.md) | `NUPP2141`, `NUPP2142` |

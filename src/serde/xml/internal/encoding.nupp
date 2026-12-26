@@ -9,6 +9,7 @@ a pass in the runtime's pattern code rather than a loop per byte.
 module serde.xml.internal.encoding
 
 local text = require("serde.xml.internal.text")
+local metatable = require("nupp.internal.metatable")
 
 local find = string.find
 local sub = string.sub
@@ -91,7 +92,7 @@ end
 local function unitTable(bigEndian: boolean): {[string]: string}
     local cache: {[string]: string} = {}
 
-    return setmetatable(cache, {
+    return metatable.set(cache, {
         __index = function(store: {[string]: string}, pair: string): string
             local a, b = byte(pair, 1, 2)
             local unit = bigEndian and ((a as integer) << 8 | (b as integer)) or ((b as integer) << 8 | (a as integer))

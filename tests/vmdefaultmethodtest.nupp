@@ -2,6 +2,7 @@
 -- globals reclaim their closure temporaries.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("tests.helpers.fragment")
 local environment: any = loader("nupp.compiler.project.env")
@@ -54,12 +55,12 @@ local function execute(kind: string): nil
     -- The core loads a fragment's chunk in the running program's globals,
     -- so the marker is one of those while its methods run.
     local globals: any = _G
-    local previous: any = rawget(globals, "marker")
-    rawset(globals, "marker", kind .. " environment")
+    local previous: any = legacy.rawget(globals, "marker")
+    legacy.rawset(globals, "marker", kind .. " environment")
     local ok, problem = pcall(function(): nil
         verify(kind, program.run(result, name, path))
     end)
-    rawset(globals, "marker", previous)
+    legacy.rawset(globals, "marker", previous)
     test.truthy(ok, tostring(problem))
 end
 

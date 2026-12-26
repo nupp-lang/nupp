@@ -15,6 +15,8 @@ module nupp.compiler.check.callexpr
 const moduleaccess = require("nupp.compiler.check.moduleaccess")
 
 local apiidentity = require("nupp.compiler.apiidentity")
+local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
+local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local LAYOUT_INTRINSICS: {
     [string]: string
 } = {["types.sizeof"] = "sizeof", ["types.alignof"] = "alignof", ["types.offsetof"] = "offsetof",}
@@ -39,6 +41,7 @@ local targetLayout = require("nupp.compiler.targetlayout")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local state = require("nupp.compiler.check.state")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -106,8 +109,6 @@ end
 local dropSelf = generics.dropSelf
 local specializeSelf = generics.specializeSelf
 local specializeReceiver = generics.specializeReceiver
-
-local callexpr: {install: function(state.Checker): state.ExprHandlers} = {}
 
 local editionindex = require("nupp.compiler.check.editionindex")
 local editionutf8 = require("nupp.compiler.check.editionutf8")
@@ -311,7 +312,7 @@ end
 ---
 --- @param c the run's state
 --- @return the expression kinds this family answers
-function callexpr.install(c: state.Checker): state.ExprHandlers
+export function install(c: state.Checker): state.ExprHandlers
     local inferFfiIntrinsic = ffiMod.install(c)
 
     local handlers = {}
@@ -529,11 +530,16 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             -- A string made from bytes, a file or C is checked where it is made.
             editionutf8.rewriteCall(c, node)
         end
+        protocolrewrite.sort(c, node)
         -- The intrinsic dispatch below asks the same three questions of every call,
         -- what is being called, what it is dotted off, and what was passed, so they
         -- are answered once here. An empty name matches nothing, which is what a callee
         -- of another shape is.
         local callee = syntaxview.field(c.view, node, "obj")
+        if node.kind == "call" and stringFormatIntrinsic(c, callee) then
+            local written = node.args and node.args.kind == "args" and (node.args as cst.Args).exprs or {}
+            protocolrewrite.shown(c, node.args, literalString(written[1]), 1)
+        end
         local calleeName, baseName, memberName = "", "", ""
         local typeArg: Node? = nil
         if callee then
@@ -562,6 +568,16 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             argTable = syntaxview.read(c.view, callArgs, "table")
         end
         local calleeIdentity = apiidentity.expression(c, callee)
+        if calleeIdentity == snapshotpolicy.IDENTITY and c.snapshotPolicy then
+            (node as any).snapshotPolicyCall = true
+            c.snapshotPolicy.called(node)
+        elseif calleeIdentity and snapshotcapture.SAVES[calleeIdentity] and c.snapshotCapture then
+            c.snapshotCapture.saved()
+            if snapshotcapture.CAPTURES[calleeIdentity] and argExprs[1] then
+                argExprs[1].snapshotCaptureRoot = true
+                c.snapshotCapture.captured(argExprs[1])
+            end
+        end
         local layoutIntrinsic = calleeIdentity and LAYOUT_INTRINSICS[calleeIdentity] or nil
         local comptimeIntrinsic = layoutIntrinsic or (calleeIdentity == "types.reflect" and "reflect" or nil)
         local intrinsicQualified = comptimeIntrinsic ~= nil
@@ -1077,7 +1093,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
             if tok then
                 local modname = node.requiredModule
                 if modname then
-                    if moduleaccess.refuse(c, modname, tok) then
+                    if not (node as any).inserted and moduleaccess.refuse(c, modname, tok) then
                         return T.any
                     end
 
@@ -2167,7 +2183,17 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
         if not receiver or not member then
             return T.any
         end
+        if member.text == "format" then
+            local shape: any = receiver
+            while shape and shape.kind == "paren" do
+                shape = shape.expr
+            end
+            protocolrewrite.shown(c, node.args, literalString(shape), 0)
+        end
         local ot = c.infer(receiver)
+        if protocolrewrite.primitiveCall(c, node, ot) then
+            return c.infer(node)
+        end
         if c.edition == 2 then
             -- What a method makes or reports is passed through the function that
             -- checks it or moves its positions, and the call is typed as one.
@@ -2338,6 +2364,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                 channelCall.workerChannelScope = true
                 channelCall.workerChannelRoot = scopeEntry and c.borrowRoot(scopeEntry) or nil
             end
+            (node as any).borrowReceiverSignature = callable and methodType or nil
             local first, rets, pack = c.inferCall(node, callable and dropSelf(methodType) or methodType, callArgs)
             if callable and methodType.tag == "intersection" and node.overloadWinner then
                 for _, signature in ipairs(methodType.members) do
@@ -2512,13 +2539,15 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                     local entry = c.ownershipEntry(receiver)
                     local exclusive = c.own.capabilityFacts(receiver, nil, false).exclusive
                         or entry and c.own.capabilityFacts(entry, nil, false).exclusive
+                    local loans = c.own.sourceLoansOf(receiver)
                     c.own.retainConsumedLoans(
                         node,
-                        c.own.rootsOf(receiver),
+                        loans and {} or c.own.rootsOf(receiver),
                         rets or {first},
                         exclusive,
                         c.own.inputDependenciesOf(receiver),
-                        pack
+                        pack,
+                        loans
                     )
                     c.moveExpression(receiver, ot, "method receiver")
                     -- The lowering hands a fresh receiver's obligation to the
@@ -2559,7 +2588,7 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                             end
                         end
                     end
-                    if c.ownershipKind(first) then
+                    if c.ownershipKind(first) and not c.own.capabilityFacts(node, 1, false).loans then
                         local resultFacts = c.own.capabilityFacts(node, 1)
                         resultFacts.exclusive = true
                         if regionRoot and regionPath and regionPath ~= "" then
@@ -2580,7 +2609,12 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
                             break
                         end
                     end
-                    if regionRoot and regionPath and regionPath ~= "" and c.ownershipKind(first) then
+                    if regionRoot
+                        and regionPath
+                        and regionPath ~= ""
+                        and c.ownershipKind(first)
+                        and not c.own.capabilityFacts(node, 1, false).loans
+                    then
                         local resultFacts = c.own.capabilityFacts(node)
                         resultFacts.regionRoot = regionRoot
                         resultFacts.regionPath = regionPath
@@ -2699,5 +2733,3 @@ function callexpr.install(c: state.Checker): state.ExprHandlers
 
     return handlers
 end
-
-export = callexpr

@@ -11,6 +11,7 @@ const console = require("nupp.tools.test.console")
 const fixtures = require("nupp.tools.test.fixtures")
 const host = require("nupp.tools.test.host")
 const json = require("nupp.tools.test.json")
+const metatable = require("nupp.internal.metatable")
 const suiteload = require("nupp.tools.test.suiteload")
 const suites = require("nupp.tools.test.suites")
 const tallies = require("nupp.tools.test.tally")
@@ -78,7 +79,7 @@ const getinfo: any = hostDebug ~= nil and hostDebug.getinfo or nil
 
 -- Where a parameterized case was written, which the function that runs it does
 -- not say.
-local definitions: {[any]: any} = setmetatable({}, {__mode = "k"}) as any
+local definitions: {[any]: any} = metatable.weak("k")
 
 --- Has the assertion module record where parameterized cases are written.
 export function start(): nil

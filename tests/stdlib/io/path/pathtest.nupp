@@ -10,6 +10,7 @@
 -- Asking for a path's parent asks about that path, not about a tidier one.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local native: any = loader("nupp.compiler.native")
 local stdlib: any = loader("nupp.compiler.stdlib")
 local pathtext: any = loader("nupp.io.path.pathtext")
@@ -340,11 +341,11 @@ end
 function M.storageDerivationKeepsItsRootAndPortableComponents(): nil
     local paths = ready()
     local root = paths.browser("data", "example", "notes")
-    assert(getmetatable(root) == paths.Path, "app directories use the public Path record")
+    assert(legacy.get(root) == paths.Path, "app directories use the public Path record")
     assert(root:parent() == nil, "an app root has no accessible parent")
     assert(root:isabsolute() and not root:isrelative())
-    assert(rawequal(root:normalize(), root))
-    assert(rawequal(assert(root:absolute()), root))
+    assert(legacy.rawequal(root:normalize(), root))
+    assert(legacy.rawequal(assert(root:absolute()), root))
     local file = assert(root:resolve("draft.txt")):withfilename("note.tmp"):withextension("txt")
     test.eq(file:tostring(), "opfs:/data/example/notes/note.txt")
     test.eq(file:filename(), "note.txt")
@@ -418,7 +419,7 @@ function M.pathCachingNeverGrantsStorageAuthorityFromText(): nil
     local paths = ready()
     local app = paths.browser("data", "example", "notes")
     local ordinary = paths.newpath(app:tostring())
-    assert(not rawequal(app, ordinary))
+    assert(not legacy.rawequal(app, ordinary))
     assert(app ~= ordinary, "equal display text is not equal storage authority")
     assert(not paths.isapplication(ordinary))
     assert(not paths.isapplication(ordinary:join("file"):normalize()))
@@ -453,10 +454,10 @@ function M.interningPromotesCacheHitsAndEvictsTheLeastRecentPath(): nil
     for index = 1, 1022 do
         paths.newpath(prefix .. index)
     end
-    assert(rawequal(paths.newpath(prefix .. "hot"), hot))
+    assert(legacy.rawequal(paths.newpath(prefix .. "hot"), hot))
     paths.newpath(prefix .. "newest")
-    assert(not rawequal(paths.newpath(prefix .. "cold"), cold))
-    assert(rawequal(paths.newpath(prefix .. "hot"), hot))
+    assert(not legacy.rawequal(paths.newpath(prefix .. "cold"), cold))
+    assert(legacy.rawequal(paths.newpath(prefix .. "hot"), hot))
 end
 
 return M

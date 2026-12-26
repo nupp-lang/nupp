@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 -- First-class record type witnesses and lazy runtime descriptors.
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -190,7 +191,7 @@ end
     -- temporary's register keeps its value reachable until it is reused (see
     -- Differences from Lua), and these frames end before each collection.
     local held = {}
-    local weak = setmetatable({}, {__mode = "v"})
+    local weak = legacy.set({}, {__mode = "v"})
 
     local function start(): any
         local witness, info = make()
@@ -360,11 +361,11 @@ function M.identityAndMetatableUsesDoNotCarryDescriptors(): nil
     local source = [[
 local record User
     name: string
+    function __tostring(self): string return "user" end
 end
-local Alias = User;
-(User as {[string]: any}).__tostring = function(): string return "user" end
+local Alias = User
 local value = User(name = "a")
-return getmetatable(value) == Alias and User == (Alias as any)
+return value is User and tostring(value) == "user" and User == (Alias as any)
 ]]
     testAssert.eq(run("runtimereflectiontest.identityAndMetatableUsesDoNotCarryDescriptors", source), true)
     testAssert.eq(compile(source):find("__reflect", 1, true), nil)

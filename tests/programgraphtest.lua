@@ -185,7 +185,14 @@ own.drop(borrowed)
     local module = require("nupp.compiler.vm.ownedcallables").MODULE
     local path = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/src/" .. module:gsub("%.", "/") .. ".nupp"
     local factory = checked(assert(require("nupp.compiler.fs").readFile(path)), module, nil, path)
-    local p = program.describe({input, factory}, input.name)
+    local metatablePath = assert(os.getenv("NUPP_COMPILER_ROOT")) .. "/src/nupp/internal/metatable.nupp"
+    local metatable = checked(
+        assert(require("nupp.compiler.fs").readFile(metatablePath)),
+        "nupp.internal.metatable",
+        nil,
+        metatablePath
+    )
+    local p = program.describe({input, metatable, factory}, input.name)
     test.eq(#owner(p, "close").captures, 0)
     -- Constructing a plain record reads the record's table, which becomes
     -- the instance's metatable: `open` captures the record's name.

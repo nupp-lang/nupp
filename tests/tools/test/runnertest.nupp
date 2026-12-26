@@ -2,6 +2,7 @@
 -- test can observe exactly what a person sees, without recursing into this
 -- repository's own suite.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 -- Files as Lua handles them: this suite opens, swaps and closes them freely.
 local io: any = io
 local test = require("assert")
@@ -54,7 +55,7 @@ do
     local built = io.open(RUNNER, "rb")
     if built then
         built:close()
-    elseif rawget(_G, "__nupp_load_image") == nil then
+    elseif legacy.rawget(_G, "__nupp_load_image") == nil then
         RUNNER = coreRunner()
     end
 end

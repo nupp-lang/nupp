@@ -5,6 +5,7 @@
 -- applies the fix the lint attached, and checks the result again: a fix that leaves
 -- the lint reporting, or that changes what the program means, is the failure.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local fmt: any = loader("nupp.tools.fmt")
 local envMod: any = loader("nupp.compiler.project.env")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -257,7 +258,7 @@ function M.keepsModuleDocumentationAheadOfImports(): nil
         "--[[A documented module.]]\nmodule format\n\nexport function read(): (string?, string?)\nreturn app.files.read(\"a\")\nend\n"
     )
     assert(output:find("--[[A documented module.]]\nmodule format\n\nconst files", 1, true), output)
-    local documented = loader("nupp.tools.doc.extract").extract(output, FILE, "format")
+    local documented = loader("nupp.tools.doc.internal.extract").extract(output, FILE, "format")
     assert(documented.text == "A documented module.", documented.text)
 end
 
@@ -348,7 +349,7 @@ function M.constructsTheSameRecordThroughItsBuiltinNamespace(): nil
     local original = program.run(compile(baseline), "format", FILE)
     local qualified = program.run(compile(source), "format", FILE)
     assert(original.path == qualified.path)
-    assert(getmetatable(original) == getmetatable(qualified))
+    assert(legacy.get(original) == legacy.get(qualified))
 end
 
 function M.preservesCodeOnTheModuleHeadersLine(): nil

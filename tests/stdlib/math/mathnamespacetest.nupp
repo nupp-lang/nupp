@@ -1,5 +1,6 @@
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local check: any = loader("tests.helpers.fragment")
 local envMod: any = loader("nupp.compiler.project.env")
@@ -288,23 +289,23 @@ function M.onlyTheFinalMathSurfaceIsInstalled(): nil
     local names: any = {"lerp", "wrapangle", "dtangle", "i32", "u32", "u64", "f32", "vec2", "quat"}
     local saved: any = {}
     for _, name in ipairs(names) do
-        saved[name] = rawget(math, name)
+        saved[name] = legacy.rawget(math, name)
     end
-    local prior = rawget(_G, "nupp")
+    local prior = legacy.rawget(_G, "nupp")
     local ok, problem = pcall(function()
-        rawset(_G, "nupp", {})
+        legacy.rawset(_G, "nupp", {})
         assert(loadstring(stdlib.bootstrap({["stdlib.math"] = true})))()
-        test.eq(rawget(nupp, "math"), nil, "the old public math table is not installed")
-        test.eq(rawget(math, "wrapAngle"), nil)
-        test.eq(rawget(math, "deltaAngle"), nil)
-        test.eq(rawget(math, "deltaangle"), nil)
+        test.eq(legacy.rawget(nupp, "math"), nil, "the old public math table is not installed")
+        test.eq(legacy.rawget(math, "wrapAngle"), nil)
+        test.eq(legacy.rawget(math, "deltaAngle"), nil)
+        test.eq(legacy.rawget(math, "deltaangle"), nil)
         for _, name in ipairs(names) do
             assert((math as any)[name] ~= nil, name .. " is installed on the math table")
         end
     end)
-    rawset(_G, "nupp", prior)
+    legacy.rawset(_G, "nupp", prior)
     for _, name in ipairs(names) do
-        rawset(math, name, saved[name])
+        legacy.rawset(math, name, saved[name])
     end
     assert(ok, problem)
 end

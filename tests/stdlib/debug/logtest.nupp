@@ -1,5 +1,6 @@
 local testAssert = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local program: any = loader("tests.program")
 local check: any = loader("tests.helpers.fragment")
@@ -438,7 +439,7 @@ end
 function M.theDefaultSinkCanBeRestored(): nil
     local streams: any = io
     local previousLog, previousError = package.loaded["debug.log"], streams.stderr
-    local previousWarn = rawget(_G, "warn")
+    local previousWarn = legacy.rawget(_G, "warn")
     package.loaded["debug.log"] = nil
     local ok, problem = pcall(function()
         local log = runtime()
@@ -464,7 +465,7 @@ function M.theDefaultSinkCanBeRestored(): nil
     end)
     streams.stderr, package.loaded["debug.log"] = previousError, previousLog
     -- Reloading debug.log also replaces the global warning function.
-    rawset(_G, "warn", previousWarn)
+    legacy.rawset(_G, "warn", previousWarn)
     assert(ok, problem)
 end
 

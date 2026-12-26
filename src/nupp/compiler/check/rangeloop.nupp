@@ -14,6 +14,7 @@ local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local state = require("nupp.compiler.check.state")
 local syntax = require("nupp.compiler.check.editionsyntax")
+local metatable = require("nupp.internal.metatable")
 
 -- The `range(...)` call `stat` counts over, or nil when it iterates something else.
 local function header(c: state.Checker, stat: any): any
@@ -60,7 +61,7 @@ export function rewrite(c: state.Checker, stat: any): boolean
         end
     end
     -- It is a generic loop's record no more, whose fields are typed.
-    setmetatable(stat, nil)
+    metatable.set(stat, nil)
     stat.kind = "fornumStmt"
     stat.var, stat.start, stat.stop = stat.names[1], start, stop
     stat.names, stat.exprs = nil, nil

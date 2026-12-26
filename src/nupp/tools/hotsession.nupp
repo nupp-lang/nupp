@@ -23,10 +23,10 @@ local cst = require("nupp.compiler.syntax.cst")
 local envMod = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
 local cheader = require("nupp.compiler.cinterop.cheader")
+local metatable = require("nupp.internal.metatable")
 
-local hotSession = {}
-local Session = {}
-Session.__index = Session
+local SessionMethods = {}
+SessionMethods.__index = SessionMethods
 
 ----------------------------------------------------------------------------
 -- What a reload decides
@@ -36,7 +36,7 @@ Session.__index = Session
 ---
 --- The changed chunks and their manifests wait in the session's `prepared` table
 --- under `generation`, where the host that stages them reads them.
-record hotSession.Prepared
+export record Prepared
     kind: "prepared"
 
     --- The generation this was prepared against, and the one committing it produces.
@@ -47,13 +47,13 @@ record hotSession.Prepared
 end
 
 --- The candidate did not check. The running generation remains valid.
-record hotSession.Rejected
+export record Rejected
     kind: "diagnostics"
     diagnostics: {any}
 end
 
 --- The change is well-typed but outside what a live process can take.
-record hotSession.Restart
+export record Restart
     kind: "restart-required"
     diagnostics: {any}
 
@@ -62,16 +62,16 @@ record hotSession.Restart
 end
 
 --- Nothing an implementation depends on changed, so there is nothing to publish.
-record hotSession.Unchanged
+export record Unchanged
     kind: "no-change"
     generation: integer
 end
 
 --- What `prepare` returns, discriminated by `kind`.
-type hotSession.Result = hotSession.Prepared | hotSession.Rejected | hotSession.Restart | hotSession.Unchanged
+export type Result = Prepared | Rejected | Restart | Unchanged
 
 --- The entry's chunk and the manifest describing what it holds.
-record hotSession.InitialBuild
+export record InitialBuild
     kind: "initial"
     generation: integer
 
@@ -88,7 +88,7 @@ end
 ---
 --- `kind` separates project source from the headers and native artifacts a loaded
 --- module pulled in, which is what lets a host watch a header without guessing.
-type hotSession.WatchedInput = {
+export type WatchedInput = {
     path: string,
     kind: string
 }
@@ -100,16 +100,16 @@ type hotSession.WatchedInput = {
 --- The manifest lists the chunk's functions by identity, and spells the record
 --- and struct layouts the module declares as `shapes`: a reload that changes
 --- them is refused as a layout change before any function is compared.
-type hotSession.LowerChunk = function(path: string, module: string, pin: (function(any): nil)?): (any, string?)
+export type LowerChunk = function(path: string, module: string, pin: (function(any): nil)?): (any, string?)
 
 --- Loader names whose binary identity the session could not pin, reported once each.
-type hotSession.Notices = {unverifiedLibraries: {string}}
+export type Notices = {unverifiedLibraries: {string}}
 
 --- A compiler-side hot reload session, owning one incremental query graph.
 ---
 --- The baseline only advances when the host says a commit landed, so a session and a
 --- running process cannot disagree about which generation is live.
-record hotSession.Session
+export record Session
     --- The query graph this session owns.
     inc: any
 
@@ -128,30 +128,28 @@ record hotSession.Session
     libraryConfiguredPaths: {[string]: string}
 
     --- How a module becomes a chunk, which is the host's to decide.
-    lowerChunk: hotSession.LowerChunk
+    lowerChunk: LowerChunk
 
     --- Forwards a file-watcher event to the query graph. `changeType` is the LSP
     --- code, where 3 means the file was deleted.
-    diskChanged: function(self: hotSession.Session, path: string, changeType: integer)
+    diskChanged: function(self: Session, path: string, changeType: integer)
 
     --- Builds the entry watch artifact, or returns why it could not be built.
-    initial: function(self: hotSession.Session, entries: {string}): hotSession.InitialBuild
-        | hotSession.Rejected
-        | hotSession.Restart
+    initial: function(self: Session, entries: {string}): InitialBuild | Rejected | Restart
 
     --- Checks the affected source closure against the running generation.
-    prepare: function(self: hotSession.Session, paths: {string}): hotSession.Result
+    prepare: function(self: Session, paths: {string}): Result
 
     --- Records that a module executed and registered its slots.
-    loaded: function(self: hotSession.Session, module: string, generation: integer, manifest: any): hotSession.Notices
+    loaded: function(self: Session, module: string, generation: integer, manifest: any): Notices
 
     --- Advances the baseline after the host reports a commit landed.
-    committed: function(self: hotSession.Session, generation: integer): hotSession.Notices
+    committed: function(self: Session, generation: integer): Notices
 
     --- Every file this session wants events for.
-    watchedInputs: function(self: hotSession.Session): {hotSession.WatchedInput}
+    watchedInputs: function(self: Session): {WatchedInput}
 
-    persist: function(self: hotSession.Session): nil
+    persist: function(self: Session): nil
 end
 
 ----------------------------------------------------------------------------
@@ -226,7 +224,7 @@ local function restart(path, message, reason)
         help = "restart the process; loaded cdata, callbacks, function pointers, and native state cannot be rebound"
     end
 
-    return hotSession.Restart(
+    return Restart(
         kind = "restart-required",
         reason = reason,
         diagnostics = {
@@ -236,7 +234,7 @@ local function restart(path, message, reason)
 end
 
 local function diagnosticsFailure(values)
-    return hotSession.Rejected(kind = "diagnostics", diagnostics = values)
+    return Rejected(kind = "diagnostics", diagnostics = values)
 end
 
 ----------------------------------------------------------------------------
@@ -604,7 +602,7 @@ end
 --- @param rootDir the directory configured paths are relative to
 --- @return canonical paths by loader name, and the configured spellings by name
 --- @raises string when the `hotreload` section is not the shape it must be
-function hotSession.libraries(config: any, rootDir: string): {[string]: string}, {[string]: string}
+export function libraries(config: any, rootDir: string): {[string]: string}, {[string]: string}
     local configured = config and config.hotreload
     if configured ~= nil and type(configured) ~= "table" then
         error("hotreload must be a table", 2)
@@ -627,10 +625,10 @@ function hotSession.libraries(config: any, rootDir: string): {[string]: string},
     return canonical, spelled
 end
 
-function hotSession.new(root: string?, opts: table?, lowerChunk: hotSession.LowerChunk): hotSession.Session
-    -- `Session` is a plain table of methods used as a metatable, so the claim that
+export function new(root: string?, opts: table?, lowerChunk: LowerChunk): Session
+    -- `SessionMethods` is the metatable, so the claim that
     -- this is a session is made here, once, where the fields below fill it in.
-    local self = setmetatable({}, Session) as hotSession.Session
+    local self = metatable.set({}, SessionMethods) as Session
     self.inc = incremental.new(root or ".", opts or {})
     self.lowerChunk = lowerChunk
     self.generation = 1
@@ -640,7 +638,7 @@ function hotSession.new(root: string?, opts: table?, lowerChunk: hotSession.Lowe
     self.observedInputs = {}
     self.libraryPaths = {}
     self.libraryConfiguredPaths = {}
-    self.libraryPaths, self.libraryConfiguredPaths = hotSession.libraries(self.inc.env.config, self.inc.env.rootDir)
+    self.libraryPaths, self.libraryConfiguredPaths = libraries(self.inc.env.config, self.inc.env.rootDir)
     local explicit, spelled = {}, {}
     for name, path in pairs(self.libraryPaths) do
         explicit[name], spelled[name] = path, self.libraryConfiguredPaths[name]
@@ -757,14 +755,14 @@ end
 -- Compiling one file
 ----------------------------------------------------------------------------
 
-function Session:diskChanged(path, changeType)
+function SessionMethods:diskChanged(path, changeType)
     self.inc.diskChanged(path, changeType)
 end
 
 --- Capture every semantic boundary the loaded module was checked against. New
 --- dependencies and dependencies removed by a body edit do not invalidate the
 --- generation; a retained dependency changing its meaning does.
-function Session:semanticSnapshot(path, checked, module)
+function SessionMethods:semanticSnapshot(path, checked, module)
     local snapshot = {modules = {}, declarations = {}, inputs = {}, unverifiedLibraries = {}}
     local visited = {}
 
@@ -901,7 +899,7 @@ end
 
 -- Pin the declaration operands and the direct calls to the exact artifacts
 -- the session observes.
-local function pinLibraries(tree: any, libraries: {[string]: string}): nil
+local function pinLibraries(tree: any, libraryPaths: {[string]: string}): nil
     -- The declarations pinned by a literal `<default>`: a call's identity
     -- alone does not tell one from an unpinned or linked declaration of the
     -- same C name, so the call asks the declaration it resolved to.
@@ -915,7 +913,7 @@ local function pinLibraries(tree: any, libraries: {[string]: string}): nil
             local path: string? = nil
             if not linkedLibrary(node) then
                 local name = authoredLibrary(node)
-                path = name and libraries[name] or node.resolvedLibrary and libraries[node.resolvedLibrary] or nil
+                path = name and libraryPaths[name] or node.resolvedLibrary and libraryPaths[node.resolvedLibrary] or nil
             end
             if path then
                 -- The pin supplies the file a logical binding could not find.
@@ -940,7 +938,7 @@ local function pinLibraries(tree: any, libraries: {[string]: string}): nil
                 node.pinnedForeignLibrary = name == "<default>"
                     and node.cdefDeclaration ~= nil
                     and defaults[node.cdefDeclaration]
-                    or name ~= "<default>" and libraries[name]
+                    or name ~= "<default>" and libraryPaths[name]
                     or nil
                 if node.pinnedForeignLibrary ~= nil then
                     node.nativeLibraryProblem = nil
@@ -957,7 +955,7 @@ end
 
 --- Checks and lowers one module to its chunk, with the manifest a later
 --- reload compares against.
-function Session:compile(path, module)
+function SessionMethods:compile(path, module)
     local checked = self.inc.checkFile(path)
     if fatalIn(checked.diags) then
         return nil, diagnosticsFailure(checked.diags)
@@ -1005,7 +1003,7 @@ function Session:compile(path, module)
     return built
 end
 
-function Session:initial(entries)
+function SessionMethods:initial(entries)
     local path = entries and entries[1]
     if not path then
         error("hot reload initial build needs one entry", 2)
@@ -1019,7 +1017,7 @@ function Session:initial(entries)
     return {kind = "initial", generation = self.generation, entryCode = built.code, entryManifest = built.manifest,}
 end
 
-function Session:loaded(module, generation, manifest)
+function SessionMethods:loaded(module, generation, manifest)
     if generation ~= self.generation then
         error("hot reload loaded acknowledgement names an unknown generation", 2)
     end
@@ -1035,7 +1033,7 @@ function Session:loaded(module, generation, manifest)
     return self:unverifiedNotices({[module] = manifest})
 end
 
-function Session:unverifiedNotices(manifests)
+function SessionMethods:unverifiedNotices(manifests)
     local notices = {}
     for _, manifest in pairs(manifests or {}) do
         for name in pairs(manifest.unverifiedLibraries or {}) do
@@ -1050,8 +1048,8 @@ function Session:unverifiedNotices(manifests)
     return {unverifiedLibraries = notices}
 end
 
-function Session:watchedInputs()
-    local byPath: {[string]: hotSession.WatchedInput} = {}
+function SessionMethods:watchedInputs()
+    local byPath: {[string]: WatchedInput} = {}
     for _, path in ipairs(envMod.listProjectFiles(self.inc.env)) do
         byPath[path] = {path = path, kind = "source"}
     end
@@ -1091,7 +1089,7 @@ end
 -- Preparing a generation
 ----------------------------------------------------------------------------
 
-function Session:prepare(paths)
+function SessionMethods:prepare(paths)
     self.observedInputs = {}
     local candidate, chunks = {}, {}
     for module, manifest in pairs(self.running) do
@@ -1173,7 +1171,7 @@ function Session:prepare(paths)
                 return restart(path, dependencyChangeMessage(abiChange, module, path), abiChange)
             end
 
-            local function refuse(message: string, kind: string, dependency: string): hotSession.Restart
+            local function refuse(message: string, kind: string, dependency: string): Restart
                 return restart(path, message, {kind = kind, dependency = dependency, path = path, consumer = module})
             end
 
@@ -1225,18 +1223,18 @@ function Session:prepare(paths)
     if changedCount == 0 then
         self.running = candidate
         self.observedInputs = {}
-        return hotSession.Unchanged(kind = "no-change", generation = self.generation)
+        return Unchanged(kind = "no-change", generation = self.generation)
     end
     -- Integer arithmetic widens, so the sum is narrowed back where it is bound
     -- rather than at each of the two places the record wants an integer.
     local generation = (self.generation + 1) as integer
-    local result = hotSession.Prepared(kind = "prepared", baseGeneration = self.generation, generation = generation)
+    local result = Prepared(kind = "prepared", baseGeneration = self.generation, generation = generation)
     self.prepared[generation] = {result = result, manifests = candidate, chunks = chunks}
 
     return result
 end
 
-function Session:committed(generation)
+function SessionMethods:committed(generation)
     local pending = self.prepared[generation]
     if not pending or generation ~= self.generation + 1 then
         error("hot reload commit acknowledgement is unknown or stale", 2)
@@ -1249,8 +1247,6 @@ function Session:committed(generation)
     return self:unverifiedNotices(self.running)
 end
 
-function Session:persist()
+function SessionMethods:persist()
     self.inc.persist()
 end
-
-export = hotSession

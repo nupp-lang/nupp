@@ -17,6 +17,7 @@ local text = require("serde.xml.internal.text")
 local scalars = require("serde.xml.internal.scalars")
 local reflect = require("types.reflect")
 local byteapi = require("bytes")
+local metatable = require("nupp.internal.metatable")
 
 local type Cursor = cursors.Cursor
 
@@ -309,7 +310,7 @@ local function finishRecord(c: Cursor, plan: Record, fields: any, at: integer): 
         return construct(fields)
     end
 
-    return setmetatable(fields, plan.witness)
+    return metatable.set(fields, plan.witness)
 end
 
 local function readAttributes(c: Cursor, plan: Record, fields: any): nil

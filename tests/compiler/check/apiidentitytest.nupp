@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local test = require("assert")
 local identities: any = loader("nupp.compiler.apiidentity")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -987,8 +988,8 @@ return value
         -- A comptime helper leaves no runtime value behind, under its own
         -- name or the facade's.
         local published = loader("coroutine.workers.contracts")
-        test.eq(rawget(published, "submitted"), nil)
-        test.eq(rawget(published, "Parameters"), nil)
+        test.eq(legacy.rawget(published, "submitted"), nil)
+        test.eq(legacy.rawget(published, "Parameters"), nil)
         local images = loader("nupp.compiler.project.interfaceimage")
         local encoded, problem = images.encode(
             {

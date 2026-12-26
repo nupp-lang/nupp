@@ -10,7 +10,7 @@
 -- residue, to be fixed rather than classified away.
 local canonical = require("tests.stdlib.serde.xml.canonical")
 local json = require("serde.json")
-local arguments: {string} = (rawget(_G, "arg") or {}) as {string}
+local arguments: {string} = (_G["arg"] or {}) as {string}
 local root = assert(arguments[1], "pass the xmlconf directory scripts/toolchain xmlts prints")
 local output = arguments[2] or "tests/stdlib/serde/xml/conformance-manifest.json"
 local cases = canonical.suite(root)

@@ -66,7 +66,7 @@ return {
     fingerprint = PositionCodec.fingerprint,
     decodedX = decoded and decoded.x,
     decodeProblem = problem,
-    decodeType = decoded and getmetatable(decoded) == Position,
+    decodeType = decoded is Position,
     invalid = invalid,
     invalidProblem = invalidProblem,
 }

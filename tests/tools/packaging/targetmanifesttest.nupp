@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local project: any = loader("nupp.tools.build.project")
 local fs: any = loader("nupp.compiler.fs")
@@ -97,14 +98,14 @@ end
 -- package the program with, and says so rather than writing another kind of
 -- binary.
 function M.aBinaryBuildWithoutACoreRuntimeIsRefused(): nil
-    local calls = rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    local calls = legacy.rawget(_G, "__NUPP_TEST_HOST_CALLS")
     if not (calls and calls.setenv and calls.unsetenv) then
         testAssert.suite.skip("this host cannot change its environment")
         return
     end
     -- The environment is this process's own only where the suite runs alone,
     -- which the runner's isolated lane is (PROCESS_ISOLATED in nupp.tools.test.lanes).
-    assert(rawget(_G, "__NUPP_TEST_CAPTURE") == nil, "this suite shares its process, so the case cannot run")
+    assert(legacy.rawget(_G, "__NUPP_TEST_CAPTURE") == nil, "this suite shares its process, so the case cannot run")
     local dir = tempProject({
         ["nupp.lua"] = [[return {build = {kind = "binary", stub = "nupp", entries = {"main"}}}]],
         ["main.nupp"] = "print(\"built\")\n",

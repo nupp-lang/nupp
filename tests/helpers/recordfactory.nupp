@@ -7,6 +7,7 @@ local checked: any = {}
 local M: any = legacy.set({}, {__index = program})
 local factoryName: any = "nupp.runtime.provider.corerecord"
 local providers: any = {
+    "nupp.internal.metatable",
     "nupp.compiler.floatparts",
     "nupp.compiler.vm.imagebytes",
     "nupp.compiler.project.plaincodec",
@@ -39,8 +40,8 @@ end
 local ownedcallables: any = loader("nupp.compiler.vm.ownedcallables")
 local managedcalls: any = loader("nupp.compiler.vm.managedcalls")
 local ownershipProviders: any = {
-    callable = {ownedcallables.MODULE},
-    managed = {"nupp.runtime.managed", managedcalls.MODULE},
+    callable = {"nupp.internal.metatable", ownedcallables.MODULE},
+    managed = {"nupp.internal.metatable", "nupp.runtime.managed", managedcalls.MODULE},
 }
 
 -- Adds the checked factory without moving existing inputs. Piece fixtures
