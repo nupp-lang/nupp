@@ -13,7 +13,8 @@
 --
 -- Two graphs in three hold only what the backends take. The third holds the
 -- operations tier 2 adds, its slots, runtime calls and exits, and is held to
--- the passes alone.
+-- the passes alone. Some of the first are loops over a span and some are sums of
+-- arrays, for the passes no other random graph would give work.
 --
 -- `passes.json` beside this is the check. The seeds are 1 to the number of
 -- cases, so a run is the same everywhere and a failure names a seed;
@@ -29,6 +30,8 @@ local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local graphs = require("tests.compiler.checks.passgraphs")
 local native = require("tests.compiler.checks.passnative")
 local spans = require("tests.compiler.checks.passspans")
+local sums = require("tests.compiler.checks.passsums")
+local ir: any = loader("nupp.compiler.backend.ir")
 local oracle: any = loader("nupp.compiler.backend.oracle")
 local passes: any = loader("nupp.core.optimize.passes")
 local process: any = loader("nupp.compiler.process")
@@ -52,6 +55,11 @@ const FEW = 2
 -- take out where they can.
 const SPANS = 8
 
+-- One in this many, and not the same ones, is a loop that sums an array, which
+-- the passes vectorize where they can.
+const SUMS = 8
+const SUMS_AT = 4
+
 -- More than any random graph takes.
 const FUEL = 1000000
 
@@ -71,7 +79,7 @@ local type Compiled = {
 
 local host = targetlayout.hostKey() as string
 
-local function inputsOf(next_: graphs.Random): {Input}
+local function inputsOf(next_: graphs.Random, bytes: integer): {Input}
     local inputs: {Input} = {}
     for index = 1, INPUTS do
         local arguments: {integer} = {}
@@ -79,7 +87,7 @@ local function inputsOf(next_: graphs.Random): {Input}
             arguments[place] = graphs.word(next_)
         end
         local memory: {integer} = {}
-        for at = 1, graphs.MEMORY do
+        for at = 1, bytes do
             memory[at] = next_(256) - 1
         end
         inputs[index] = {arguments = arguments, memory = memory}
@@ -118,8 +126,18 @@ local function requireMeaning(label: string, g: Graph, inputs: {Input}, expected
         error(label .. ": " .. tostring(problem), 0)
     end
     for index, input in ipairs(inputs) do
-        requireSame(label, index, graphs.run(g, withAddress(input), input.memory), expected[index])
+        requireSame(label, index, graphs.run(g, withAddress(input), input.memory, sums.ROUNDS), expected[index])
     end
+end
+
+local function holdsVectors(f: any): boolean
+    for _, kind in ipairs(f.valueKinds) do
+        if kind == ir.V128 then
+            return true
+        end
+    end
+
+    return false
 end
 
 -- Lowers `g` for `triple` and holds the machine IR and its allocations to
@@ -143,7 +161,7 @@ local function lowered(
         for at, byte in ipairs(input.memory) do
             bytes[at] = byte
         end
-        local memory = oracle.Memory(bytes, graphs.MEMORY)
+        local memory = oracle.Memory(bytes, #bytes)
         local result = oracle.run(f, withAddress(input), memory, oracle.Hooks(), FUEL)
         if result.status ~= oracle.OK then
             error(("%s, input %d: the oracle ends with status %d"):format(label, index, result.status), 0)
@@ -154,7 +172,10 @@ local function lowered(
     local target: any = backend.allocate.target(options)
     if few then
         target.integerRegisters = {table.unpack(target.integerRegisters, 1, FEW)}
-        target.floatRegisters = {table.unpack(target.floatRegisters, 1, FEW)}
+        -- A vector has nowhere to spill to.
+        if not holdsVectors(f) then
+            target.floatRegisters = {table.unpack(target.floatRegisters, 1, FEW)}
+        end
     end
     local allocation = allocate.run(f, target)
     allocationcheck.run(f, target, allocation)
@@ -194,22 +215,27 @@ end
 -- One random graph through every pass and backend. Answers its machine code
 -- for this processor.
 local function examine(seed: integer): Pending
-    local tier = seed % 3 == 0
     local span = seed % SPANS == 0
+    local sum = seed % SUMS == SUMS_AT
+    local tier = seed % 3 == 0 and not sum
 
     -- A pass changes the graph it is given, so each gets the same one anew.
     local function fresh(): (Graph, graphs.Random)
         local next_ = graphs.random(seed)
 
+        if sum then
+            return sums.generate(next_), next_
+        end
+
         return span and spans.generate(next_) or graphs.generate(next_, tier), next_
     end
 
     local first, next_ = fresh()
-    local inputs = inputsOf(next_)
+    local inputs = inputsOf(next_, sum and sums.MEMORY or graphs.MEMORY)
     flatverify.verify(first)
     local expected: {Outcome} = {}
     for index, input in ipairs(inputs) do
-        expected[index] = graphs.run(first, withAddress(input), input.memory)
+        expected[index] = graphs.run(first, withAddress(input), input.memory, sums.ROUNDS)
     end
     local forms: {{
         label: string,
@@ -222,7 +248,7 @@ local function examine(seed: integer): Pending
     end
     local optimized = fresh()
     passes.run(optimized)
-    boundscheck.check(optimized, not span)
+    boundscheck.check(optimized, not span and not sum)
     requireMeaning("after every pass", optimized, inputs, expected)
     forms[2] = {label = "after every pass", graph = optimized}
     local compiled: {Compiled} = {}
@@ -261,18 +287,45 @@ local check = budget.open()
 for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.plan(check, "graph " .. seed)
 end
-local batch: {Pending} = {}
+
+-- The graphs waiting to run, by the bytes of memory they take.
+local waiting: {[integer]: {Pending}} = {}
+
+local function runWaiting(bytes: integer): nil
+    local batch = waiting[bytes]
+    waiting[bytes] = nil
+    if batch ~= nil then
+        runBatch(bridge, batch)
+    end
+end
+
+-- How many graphs with `bytes` of memory one process runs, each on every input
+-- in both its forms.
+local function batchOf(bytes: integer): integer
+    return math.min(BATCH, native.most(bytes) // (2 * INPUTS))
+end
+
 for seed = FIRST, FIRST + GRAPHS - 1 do
     budget.run(check, "graph " .. seed, function(): nil
         local ok, problem = pcall(function(): nil
-            batch[#batch + 1] = examine(seed)
+            local pending = examine(seed)
+            if #pending.compiled > 0 then
+                local bytes = #pending.inputs[1].memory
+                local batch = waiting[bytes] or {}
+                batch[#batch + 1] = pending
+                waiting[bytes] = batch
+                if #batch >= batchOf(bytes) then
+                    runWaiting(bytes)
+                end
+            end
         end)
         if not ok then
             error(("seed %d: %s"):format(seed, tostring(problem)), 0)
         end
-        if #batch == BATCH or seed == FIRST + GRAPHS - 1 then
-            runBatch(bridge, batch)
-            batch = {}
+        if seed == FIRST + GRAPHS - 1 then
+            for _, bytes in ipairs({graphs.MEMORY, sums.MEMORY}) do
+                runWaiting(bytes)
+            end
         end
     end)
 end
