@@ -366,8 +366,9 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     end
     for _, token in ipairs(result.tokens) do
         local text = token.definition and written[token.definition]
-        if text and not gone[token] and token.text ~= text then
-            replace(token.offset, token.offset + #token.text - 1, text)
+        local old: string = token.text
+        if text and not gone[token] and old ~= text then
+            replace(token.offset, token.offset + #old - 1, text)
         end
     end
     -- A documentation comment names what it raises or takes as the code does.
