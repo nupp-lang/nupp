@@ -504,7 +504,7 @@ const CALL_PLAN: int64 = 8
 const CALL_MARK: int64 = 16
 
 -- Starts a thread on `state`: its bottom frame, active.
-local function began(borrows a: arena.Arena*, state: voidptr): voidptr
+local function began(borrows a: arena.Arena*, state: voidptr): uint64
     local thread = native.pointer(scratch(a, 24ULL))
     local segment = native.pointer(scratch(a, 64ULL))
     local pool = scratch(a, 65536ULL)
@@ -531,14 +531,14 @@ local function began(borrows a: arena.Arena*, state: voidptr): voidptr
     native.store64(thread, CALL_PLAN, native.address(plan))
     native.store64(thread, CALL_MARK, native.address(bottomMark))
 
-    return thread
+    return native.address(thread)
 end
 
 -- Three frames of a thread on `state`: the bottom, and two calls above
 -- it. Reserving, as a parked task's frames had: 32 bytes of values in the
 -- bottom frame, and 48 of values and 64 raw in each call. Answers the top.
 local function framed(borrows a: arena.Arena*, state: voidptr, reserving: boolean): uint64
-    local thread = began(a, state)
+    local thread = native.pointer(began(a, state))
     local metadata = native.loadPointer(thread, CALL_FUNCTION)
     local plan = native.loadPointer(thread, CALL_PLAN)
     local top = native.load64(state, native.fieldOffset<frames.State>("active"))
@@ -908,7 +908,7 @@ export function destinations(how: uint64): uint64
     do
         local a = arena.open(1048576ULL)
         local state = native.pointer(stateWithStacks(a))
-        local thread = began(a, state)
+        local thread = native.pointer(began(a, state))
         local ctx = contextOver(a, state)
         local mine = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
         setField(mine, 0ULL, NUMBER)
@@ -960,7 +960,7 @@ export function regionResults(calls: uint64): uint64
     do
         local a = arena.open(1048576ULL)
         local state = native.pointer(stateWithStacks(a))
-        local thread = began(a, state)
+        local thread = native.pointer(began(a, state))
         local ctx = contextOver(a, state)
         local start = typedstorage.openRegionIn(state)
         local kept = typedstorage.frameObjectIn(state, 0ULL, 1ULL)
@@ -1014,7 +1014,7 @@ export function twoStacks(how: uint64): uint64
             collector.register(h, roots, 3ULL)
             local state = native.pointer(stateWithStacks(a))
             local data = native.load64(state, native.fieldOffset<frames.State>("data"))
-            local thread = began(a, state)
+            local thread = native.pointer(began(a, state))
             local ctx = contextOver(a, state)
             native.store64(native.pointer(roots), 8, threadOver(h, data))
             local outerArray = dataarrays.reserve(state, 3ULL)
@@ -1041,7 +1041,7 @@ export function twoStacks(how: uint64): uint64
                 answer = answer | bit(datasnapshot.check(image, 2ULL) ~= 0ULL, 4ULL)
                 local second = native.pointer(stateWithStacks(a))
                 local secondData = native.load64(second, native.fieldOffset<frames.State>("data"))
-                local again = began(a, second)
+                local again = native.pointer(began(a, second))
                 local rebuilt = callFor(second, again, frames.RESULT_HEAP)
                 native.store64(native.pointer(roots), 16, threadOver(h, secondData))
                 answer = answer | bit(datasnapshot.restore(second, rebuilt, 2ULL, image) ~= 0ULL, 8ULL)
