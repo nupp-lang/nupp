@@ -105,7 +105,7 @@ local function fn(instructions: {any}, codes: any?, edit: (function(any): nil)?)
         layout = {
             kinds = {"box", "raw", "raw"},
             structs = {},
-            safepoints = {{position = 3, live = {0}}},
+            safepoints = {{position = 6, live = {0}}},
             cleanups = {},
             suspends = false
         }
