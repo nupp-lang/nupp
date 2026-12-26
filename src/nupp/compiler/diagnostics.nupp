@@ -26,45 +26,11 @@ const {type Source, lineAndColumn, positionAtByte, sourceReader} = require("nupp
 
 local policy = require("nupp.compiler.diagnosticpolicy")
 local diagnosticMod = require("nupp.compiler.diagnostic")
+local diagnosticreport = require("nupp.compiler.diagnosticreport")
 
 export const isFatal = policy.isFatal
 
 export const severityOf = policy.severityOf
-
-local function lineText(source: Source?, line: integer): string?
-    if not source or line < 1 then
-        return nil
-    end
-    local start = source.lineStarts[line]
-    if not start then
-        return nil
-    end
-    local following = source.lineStarts[line + 1]
-    local finish = following and following - 2 or #source.text
-
-    return (source.text:sub(start, finish):gsub("\r$", ""))
-end
-
---- The quoted source line and the caret run under it, appended to the report. Nothing
---- is appended when the source could not be read, since a rail with no line beside it
---- says less than leaving it out.
-local function writeSourceMark(out, style, paint, source, line, column, width)
-    local shown = lineText(source, line)
-    if not shown then
-        return
-    end
-    local number = tostring(line)
-    local col = math.max(1, column)
-    -- Tabs are copied through rather than counted as one column, so the carets land
-    -- under the span however the line was indented.
-    local prefix = shown:sub(1, col - 1):gsub("[^\t]", " ")
-    local available = math.max(1, #shown - col + 1)
-    local length = math.max(1, math.min(width or 1, available))
-    local rail = style.gutter(" " .. number .. " |")
-    local blank = style.gutter(" " .. (" "):rep(#number) .. " |")
-    out[#out + 1] = rail .. " " .. shown .. "\n"
-    out[#out + 1] = blank .. " " .. prefix .. paint("^" .. ("~"):rep(length - 1)) .. "\n"
-end
 
 --- Render one report without writing it or changing the diagnostics.
 ---
@@ -76,60 +42,7 @@ export function render(
     style: terminal.Style,
     read: (function(string?): Source?)?
 ): string, boolean
-    local failed = false
-    local out: {string} = {}
-    local sourceFor = read or sourceReader()
-
-    for _, diagnostic in ipairs(values) do
-        local file = diagnostic.span.file
-        local source = sourceFor(file ~= "" and file or nil)
-        local at = positionAtByte(source, diagnostic.span.offset)
-        local severity = policy.severityOf(diagnostic)
-        if severity == "error" then
-            failed = true
-        end
-        local paint = terminal.severity(style, severity)
-        local code = diagnostic.code
-        if diagnostic.lint then
-            -- The name is what a suppression or a config entry writes, so it is said
-            -- beside the code rather than instead of it.
-            code = code ~= "" and (code .. " " .. diagnostic.lint) or diagnostic.lint
-        end
-        if code ~= "" then
-            code = style.faint(code .. ":") .. " "
-        end
-        out[
-            #out + 1
-        ] = style.path(
-            ("%s:%d:%d:"):format(file ~= "" and file or "?", at.line, at.column)
-        ) .. " " .. paint(severity) .. ": " .. code .. style.strong(diagnostic.message) .. "\n"
-        writeSourceMark(out, style, paint, source, at.line, at.column, diagnostic.span.length)
-        local notePaint = terminal.severity(style, "note")
-        for _, related in ipairs(diagnostic.related or {}) do
-            local path = related.span.file
-            local other = sourceFor(path)
-            local place = positionAtByte(other, related.span.offset)
-            out[
-                #out + 1
-            ] = style.path(
-                ("%s:%d:%d:"):format(path, place.line, place.column)
-            ) .. " " .. notePaint("note") .. ": " .. related.message .. "\n"
-            writeSourceMark(out, style, notePaint, other, place.line, place.column, related.span.length)
-        end
-        for _, note in ipairs(diagnostic.notes or {}) do
-            out[#out + 1] = notePaint("note") .. ": " .. note .. "\n"
-        end
-        if diagnostic.help then
-            out[#out + 1] = terminal.severity(style, "help")("help") .. ": " .. diagnostic.help .. "\n"
-        end
-    end
-
-    return table.concat(out), failed
-end
-
---- The report without color, as `tostring` of a diagnostic gives it.
-export function text(values: {diagnosticMod.Diagnostic}, read: (function(string?): Source?)?): string
-    return (render(values, require("nupp.cli.internal.terminal").unstyled(), read))
+    return diagnosticreport.render(values, style, read)
 end
 
 --- Where a diagnostic is, as `file:line:column`.
@@ -148,8 +61,8 @@ export function where(value: diagnosticMod.Diagnostic, source: string?): string
     return ("%s:%d:%d"):format(value.span.file ~= "" and value.span.file or "?", line, column)
 end
 
--- The steps of a loop over a list.
-local record Steps
+--- The steps of a loop over a list.
+export record Steps
     held: {diagnosticMod.Diagnostic}
     at: integer
 
@@ -193,7 +106,7 @@ export record Diagnostics
 
     --- The text report.
     function __tostring(self): string
-        return text(self.held, textOf(self))
+        return diagnosticreport.text(self.held, textOf(self))
     end
 
     --- The 1-based line and byte column a span starts at, or two zeros for one

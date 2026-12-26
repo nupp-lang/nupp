@@ -13,6 +13,8 @@ file's back into diagnostics, and nothing else converts between the two.
 ]]
 module nupp.compiler.diagnostic
 
+local diagnosticreport = require("nupp.compiler.diagnosticreport")
+
 --- Bytes of a file. `file` is empty for something that has no file, and `offset`
 --- is 0 for something with no place in one.
 export record Span
@@ -62,7 +64,7 @@ export record Diagnostic
 
     --- What the text report prints for it, without color.
     function __tostring(self): string
-        return require("nupp.compiler.diagnostics").text({self})
+        return diagnosticreport.text({self})
     end
 end
 
@@ -131,11 +133,6 @@ local function relatedIn(file: string, related: {any}?): {Related}?
     return out
 end
 
--- A list with nothing in it is left out, so an ordinary diagnostic is two records.
-local function filled<T>(list: {T}?): {T}?
-    return list ~= nil and #list > 0 and list or nil
-end
-
 --- A diagnostic about `length` bytes of `file` from `offset`.
 export function at(
     file: string?,
@@ -154,7 +151,7 @@ export function at(
         message = message,
         span = Span(file = name, offset = offset, length = length),
         help = more.help,
-        notes = filled(more.notes),
+        notes = more.notes ~= nil and #more.notes > 0 and more.notes or nil,
         related = relatedIn(name, more.related),
         fixes = fixesIn(name, more.fixes),
         lint = more.lint

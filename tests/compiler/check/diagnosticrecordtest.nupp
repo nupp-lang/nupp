@@ -88,6 +88,9 @@ function M.aListIsAnArrayThatPrintsTheReport(): nil
         count += 1
     end
     testAssert.eq(count, 2)
+    local steps = diagnostics.Steps(held = found, at = 1)
+    testAssert.eq(steps:__next(), found[2], "a loop goes in order")
+    testAssert.eq(steps:__next(), nil, "and stops at the end")
     local text = tostring(list)
     assert(text:find("test.nupp:1:20: error: NUPP2001", 1, true), text)
     assert(text:find("test.nupp:2:20: error: NUPP2001", 1, true), text)
