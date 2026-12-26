@@ -276,6 +276,23 @@ if input == nil then
         end
         graph.answer, graph.alias, graph[answer] = answer, answer, "key"
         graph.increment, graph.read = increment, read
+        -- What this process does to its globals, the next one never did.
+        local library: any = string
+        local globals: any = _G
+        library.upper = function(text: string): string
+            return "<" .. text .. ">"
+        end
+        globals.addedBeforeTheSave = 7
+        graph.shout = function(text: string): string
+            return library.upper(text) .. string.upper(text)
+        end
+        graph.library = function(): any
+            return library
+        end
+        graph.added = function(): any
+            return globals.addedBeforeTheSave
+        end
+        assert(graph.shout("a"):sub(1, 3) == "<a>" and graph.added() == 7)
         assert(not pcall(snapshot.durable, answer, {application = "closure", version = 1}))
         return snapshot.save(graph)
     end
@@ -292,6 +309,8 @@ else
     assert(restored.increment() == 41)
     local count, graph, empty = restored.read()
     assert(count == 41 and graph == restored and empty == nil)
+    assert(restored.library() == string and restored.shout("a") == "AA", "library functions are this process's")
+    assert(restored.added() == nil, "the other process's global is not here")
     assert(not pcall(snapshot.loadData, bytes))
     local durable = snapshot.saveData({
         format = "nupp.snapshot.durable",

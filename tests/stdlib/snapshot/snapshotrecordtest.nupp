@@ -88,6 +88,43 @@ function M.aClosureUsesTheGlobalsOfTheProgramThatRestoresIt(): nil
     assert(snapshot.load(snapshot.save({call = own})).call() == 4, "an environment load was given is saved")
 end
 
+-- What a program did to its globals before a save stays with it: a restore
+-- finds the running program's, never some of each.
+function M.aSaveLeavesAProgramsChangesToItsGlobalsBehind(): nil
+    local globals: any = _G
+    local library: any = string
+    local original = library.upper
+    local source = [[
+        local held = string
+        return {
+            shout = function(text) return string.upper(text) end,
+            through = function(text) return held.upper(text) end,
+            library = function() return held end,
+            added = function() return addedBeforeTheSave end
+        }
+    ]]
+    library.upper = function(text: string): string
+        return "<" .. text .. ">"
+    end
+    globals.addedBeforeTheSave = 7
+    local ok, saved = pcall(function(): string
+        local calls = assert(load(source, "=changes", "t"))() as any
+        assert(calls.shout("a") == "<a>" and calls.through("a") == "<a>" and calls.added() == 7)
+
+        return snapshot.save(calls)
+    end)
+    library.upper = original
+    globals.addedBeforeTheSave = nil
+    assert(ok, tostring(saved))
+    local restored = snapshot.load(saved as string)
+    assert(restored.library() == library, "a library's table is the running program's")
+    assert(
+        restored.shout("a") == "A" and restored.through("a") == "A",
+        "so are its functions, however they are reached"
+    )
+    assert(restored.added() == nil, "a global the save added is not there")
+end
+
 function M.recordsOfOneNameAreToldApartByTheirDeclarations(): nil
     local markers = Markers(own = Marker(label = "verse"), other = channelpolicy.Marker(beat = 4))
     local copy = snapshot.load(snapshot.save(markers))
