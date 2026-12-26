@@ -960,18 +960,18 @@ end
 
 local record Policy<M is core.Member> is plans.Policy<M>
     function name(self, member: M): string
-        assert2(metatable.get(member) == Member, "declaration policy requires declaration members")
+        assert2(member is Member, "declaration policy requires declaration members")
         return (member as Member).wireName or member.name
     end
 
     function select(self, member: M, direction: core.Direction): plans.Selection
-        assert2(metatable.get(member) == Member, "declaration policy requires declaration members")
+        assert2(member is Member, "declaration policy requires declaration members")
         return "traverse"
     end
 
     function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
         assert2(
-            metatable.get(member) == Member and (member as Member).representation == "iso8601seconds",
+            member is Member and (member as Member).representation == "iso8601seconds",
             "a timestamp requires an explicit declaration mapping"
         )
 
@@ -980,7 +980,7 @@ local record Policy<M is core.Member> is plans.Policy<M>
 
     function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
         assert2(
-            metatable.get(member) == Member and (member as Member).representation == "iso8601seconds",
+            member is Member and (member as Member).representation == "iso8601seconds",
             "a timestamp requires an explicit declaration mapping"
         )
         assert2(kind == "string", "ISO timestamp requires a JSON string")
@@ -991,7 +991,7 @@ end
 
 local record Factory is plans.PolicyFactory
     function policy<M is core.Member>(self, member: M): plans.Policy<M>
-        assert2(metatable.get(member) == Member, "declaration policy requires a declaration binding")
+        assert2(member is Member, "declaration policy requires a declaration binding")
         return Policy<M>()
     end
 end
@@ -1001,14 +1001,14 @@ export function policy(): plans.PolicyFactory
 end
 
 export function annotations<M is core.Member>(member: M): const{types.reflect.Annotation}?
-    if metatable.get(member) ~= Member then
+    if not (member is Member) then
         return nil
     end
     return (member as Member).annotations
 end
 
 export function label<M is core.Member>(member: M): string?
-    if metatable.get(member) ~= Member then
+    if not (member is Member) then
         return nil
     end
     return (member as Member).label
