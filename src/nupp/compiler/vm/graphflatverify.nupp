@@ -243,12 +243,24 @@ local function constantText(value: any, kind: string): any
 end
 
 -- The nested graph's contract of a load or store of `kind`, `width` bytes.
-local function memoryContract(kind: string, width: integer, write: boolean): any
-    return {source = "borrowed", kind = kind, width = width, signed = kind == "int64" and width >= 4, write = write}
+local function memoryContract(source: string, kind: string, width: integer, write: boolean): any
+    return {source = source, kind = kind, width = width, signed = kind == "int64" and width >= 4, write = write}
+end
+
+-- A runtime function's declaration as the nested graph's leaf call names it.
+local function leafDeclaration(callee: any): any
+    return {
+        moduleName = callee.module,
+        name = callee.name,
+        params = callee.params,
+        result = callee.result,
+        abi = "leaf",
+        source = {path = callee.module, module = callee.module, name = callee.name}
+    }
 end
 
 -- The operands of instruction `id` as the nested graph takes them.
-local function nestedOperands(g: Graph, id: integer, named: {[integer]: integer}): {any}
+local function nestedOperands(g: Graph, id: integer, named: {[integer]: integer}, source: string): {any}
     local name = g.operations[id]
     local operation = graphflat.operationNamed(name)
     local out: {any} = {}
@@ -263,9 +275,11 @@ local function nestedOperands(g: Graph, id: integer, named: {[integer]: integer}
     if name == "NativeConstant" then
         out[1] = constantText(out[1], g.kinds[g.results[id]])
     elseif name == "NativeLoad" then
-        out[3] = memoryContract(g.kinds[g.results[id]], out[3], false)
+        out[3] = memoryContract(source, g.kinds[g.results[id]], out[3], false)
     elseif name == "NativeStore" then
-        out[4] = memoryContract(g.kinds[graphflat.argument(g, id, 3) as integer], out[4], true)
+        out[4] = memoryContract(source, g.kinds[graphflat.argument(g, id, 3) as integer], out[4], true)
+    elseif name == "RuntimeCall" then
+        out[1] = leafDeclaration(out[1])
     end
 
     return out
@@ -296,12 +310,16 @@ local function reachable(g: Graph): {integer}
     return blocks
 end
 
---- Flat graph `g` as a leaf function's nested graph, for the owned backends'
---- reader until it takes this graph itself. Only the operations a backend
---- selects have a nested form, and a block nothing reaches has none.
---- @raises string when `g` holds an operation of tier 2's own
-export function nested(g: Graph): any
-    local out = graph.newNative({table.unpack(g.kinds, 1, g.parameterCount)}, g.result, "leaf")
+--- Flat graph `g` as the nested graph of a function with calling convention
+--- `abi`, a leaf unless it is given, for the owned backends' reader until it
+--- takes this graph itself. Only the operations a backend selects have a nested
+--- form, with a runtime call as a leaf call, and a block nothing reaches has
+--- none.
+--- @raises string when `g` holds an operation of tier 2's own that
+--- nupp.core.optimize.lower takes out
+export function nested(g: Graph, abi: string?): any
+    local out = graph.newNative({table.unpack(g.kinds, 1, g.parameterCount)}, g.result, abi or "leaf")
+    local source = out.native.abi == "leaf" and "borrowed" or "live"
     local named: {[integer]: integer} = {}
     for id = 1, g.parameterCount do
         named[id] = id
@@ -326,8 +344,8 @@ export function nested(g: Graph): any
             local made = graph.emitNative(
                 out,
                 blocks[at],
-                g.operations[id],
-                nestedOperands(g, id, named),
+                g.operations[id] == "RuntimeCall" and "NativeLeafCall" or g.operations[id],
+                nestedOperands(g, id, named, source),
                 result ~= 0 and g.kinds[result] or nil
             )
             if result ~= 0 then
@@ -345,7 +363,8 @@ export function nested(g: Graph): any
             edges[index] = {target = numbers[g.targets[edge]], args = passed}
         end
         local value = g.terminatorCounts[at] > 0 and named[g.arguments[g.terminatorStarts[at]] as integer] or nil
-        blocks[at].term = {kind = g.terminators[at], value = value, edges = edges}
+        local kind = g.terminators[at] == "fail" and "nativeFail" or g.terminators[at]
+        blocks[at].term = {kind = kind, value = value, edges = edges}
     end
 
     return out

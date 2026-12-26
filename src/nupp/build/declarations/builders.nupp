@@ -542,12 +542,23 @@ local function statementsOf(body: any): {any}
 end
 
 -- The blocks inside statement `node`.
+-- The arms of `if` statement `node`, its `else` last.
+local function armsOf(node: any): {any}
+    local arms: {any} = {}
+    for index, clause in ipairs(node.clauses) do
+        arms[index] = clause
+    end
+    arms[#arms + 1] = node.elseClause
+
+    return arms
+end
+
 local function bodiesOf(node: any): {any}
     if node.kind == "doStmt" then
         return {node.body}
     end
     local bodies: {any} = {}
-    for index, clause in ipairs(node.kind == "ifStmt" and node.clauses or {}) do
+    for index, clause in ipairs(node.kind == "ifStmt" and armsOf(node) or {}) do
         bodies[index] = clause.body
     end
 
@@ -565,7 +576,7 @@ ends = function(body: any): boolean
         return false
     elseif last.kind == "returnStmt" then
         return true
-    elseif last.kind ~= "doStmt" and (last.kind ~= "ifStmt" or last.clauses[#last.clauses].kind ~= "elseClause") then
+    elseif last.kind ~= "doStmt" and (last.kind ~= "ifStmt" or last.elseClause == nil) then
         return false
     end
     for _, inner in ipairs(bodiesOf(last)) do
@@ -605,10 +616,10 @@ local function leaves(unit: Unit, node: any): nil
     )
 end
 
--- An `if` from clause `index` on. Both sides are built, and meet in `after`
--- where one of them runs on.
-local function clauses(unit: Unit, node: any, index: integer, after: string?): nil
-    local clause = node.clauses[index]
+-- An `if` with `arms` from arm `index` on. Both sides are built, and meet in
+-- `after` where one of them runs on.
+local function clauses(unit: Unit, node: any, arms: {any}, index: integer, after: string?): nil
+    local clause = arms[index]
     if clause == nil then
         return
     elseif clause.kind == "elseClause" then
@@ -628,22 +639,25 @@ local function clauses(unit: Unit, node: any, index: integer, after: string?): n
         put(unit, ("staged.reach(b, %s)"):format(after as string))
     end
     put(unit, ("staged.enter(b, %s)"):format(otherwise))
-    clauses(unit, node, index + 1, after)
+    clauses(unit, node, arms, index + 1, after)
 end
 
 local function branches(unit: Unit, node: any): nil
     local meets = false
-    for _, clause in ipairs(node.clauses) do
+    local arms = armsOf(node)
+    for _, clause in ipairs(arms) do
         meets = meets or clause.kind ~= "elseClause" and not ends(clause.body)
     end
     if not meets then
-        clauses(unit, node, 1, nil)
+        clauses(unit, node, arms, 1, nil)
         return
     end
     local after = fresh(unit, "after")
     put(unit, ("local %s = staged.newBlock(b)"):format(after))
-    clauses(unit, node, 1, after)
-    put(unit, ("staged.reach(b, %s)"):format(after))
+    clauses(unit, node, arms, 1, after)
+    if node.elseClause == nil or not ends(node.elseClause.body) then
+        put(unit, ("staged.reach(b, %s)"):format(after))
+    end
     put(unit, ("staged.settle(b, %s)"):format(after))
 end
 

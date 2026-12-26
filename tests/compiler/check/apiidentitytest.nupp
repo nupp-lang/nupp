@@ -1178,10 +1178,10 @@ end
     test.eq(calls[1].trailingCallableMember, "spawn", "arguments and a body start an ordinary child")
     test.eq(calls[2].trailingCallableMember, "_spawnNamed", "a name and a nullary body start a named child")
 
-    -- The candidates of a call are an intersection's members, which between two
-    -- functions stand in the order they were interned. Declaring the overloads both
-    -- ways round presents them both ways round, which is what one declaration does
-    -- from process to process, and the routed member has to be the same either way.
+    -- The candidates of a call are an intersection's members, which stand in an order
+    -- of what they are made of. Declaring the overloads both ways round interns them
+    -- both ways round, as one declaration may from process to process, and both the
+    -- candidates' order and the routed member have to be the same either way.
     local surfaces = loader("nupp.compiler.check.surfaces").COMPILER_SURFACES
     local routing = {Scope = {spawn = {rotate = true, overloadMembers = {name = "_spawnNamed"}}}}
     local namedLeads = {}
@@ -1223,8 +1223,11 @@ return start
     if not ok then
         error(failure, 0)
     end
-    test.eq(namedLeads.generalfirstspawn, false, "declared first, the general overload is the first candidate")
-    test.eq(namedLeads.namedfirstspawn, true, "declared second, the general overload is the second candidate")
+    test.eq(
+        namedLeads.generalfirstspawn,
+        namedLeads.namedfirstspawn,
+        "the candidates stand in one order however they are declared"
+    )
 end
 
 return M
