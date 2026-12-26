@@ -1139,4 +1139,24 @@ end
     )
 end
 
+function M.aTestedOptionalCallResultLosesItsNil(): nil
+    clean(
+        [[
+local record Held
+    text: string?
+    function get(self): string?
+        return self.text
+    end
+end
+local function size(held: Held?): integer
+    local text = held?.:get()
+    if text then
+        return #text
+    end
+    return 0
+end
+]]
+    )
+end
+
 return M
