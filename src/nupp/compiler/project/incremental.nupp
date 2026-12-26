@@ -803,7 +803,7 @@ export function new(rootDir: string, opts: table?): Inc
         activeModules[path] = frame
         innermostCheck = frame
 
-        local tracked = views.track(self, path, function(name: string): boolean
+        local tracked: views.Tracker = views.track(self, path, function(name: string): boolean
             local target = modulePath(self, name)
             local held = target and self.memo.checkModule and self.memo.checkModule[target]
 
