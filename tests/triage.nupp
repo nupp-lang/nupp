@@ -302,6 +302,7 @@ nativevoidleaftest            | retire-with | optimizing-tier       | checks the
 netnativetest                 | keep        | -                     | the standard library: the module example connects its own peer; a half close is the end in one direction only
 nettest                       | keep        | -                     | the standard library: public network import does not initialize tls; a quiet connection is not the end
 neutralpolicytest             | keep        | -                     | lowering: every audited boundary has an explicit neutral policy
+nogctest                      | keep        | -                     | `@nogc` refuses a function that reaches the collected heap, by its body, a call or a type
 nominaleffectpublicationtest  | keep        | -                     | the checker: fresh pool applications keep finalized effects; restored pool effects match fresh source without replacing members
 normalizetest                 | keep        | -                     | the type system: one hop reduces; many hops reduce to a fixed point
 nosuspendlooptest             | keep        | -                     | the checker: numeric header and body; generic iterator step
@@ -517,9 +518,11 @@ timerstest                    | keep        | -                     | integratio
 tlstest                       | keep        | -                     | the standard library: omitted authority uses the configured system roots; close returns when the peer has stopped reading
 toollayeringtest              | keep        | -                     | the tools: The compiler may not depend on the tools built on it
 tracebacktest                 | keep        | -                     | the standard library: debug.traceback([thread,] [message [, level]]): the message, then a 'stack traceback:' listing of the levels from `level` outward
+typedargumentstest            | keep        | -                     | records typed calls take as arguments: a callee reads and writes its caller's record, a call without one passes tables, altered signatures are refused
 typedrecordstest              | keep        | -                     | the record constructions the typed interpreter builds as typed objects, and the field accesses each lowers to
 typedsectionstest             | keep        | -                     | the typed tables of a program artifact: its one type-id table, each function's typed pool and its frame layout
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
+objectadmissiontest           | keep        | -                     | typed objects in a loaded chunk: a program for each object rule that keeps it, and one change that breaks it is refused
 typedtest                     | keep        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | keep        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; keeps the process starts its helpers make
