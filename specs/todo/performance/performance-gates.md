@@ -365,13 +365,13 @@ graph TD
     - `bench/gates/run --gate rebuild` reports the cold self-build, body-edit and layout-edit self-builds and peak RSS from `bench/compiler-reuse`, plus time to first diagnostic and time to a runnable dev binary after a private body edit.
   - [x] `gates-fallback-reader` Read the collector fallback report
     - The `collector-fallbacks` gate counts fallbacks on hot paths from a recorded report in an in-process test, and reports unavailable when no compiler emits the report.
-- [ ] `gates-baselines` Record the baselines (**PHASE**)
+- [x] `gates-baselines` Record the baselines (**PHASE**)
   - [x] `gates-c1-reference` Hold the checkpoint to HotSpot C1
     - The `throughput-checkpoint` gate compares Nupp with HotSpot run with `-XX:TieredStopAtLevel=1`, the AWFY fixture times that configuration, and `rulestest` holds the gate to it.
     - `bench/awfy/` vendors only the Java versions, and no gate or fixture runs LuaJIT.
-  - [ ] `gates-instruction-counts` Record instruction counts beside the times
+  - [x] `gates-instruction-counts` Record instruction counts beside the times
     - The four program fixtures record each process's instructions and cycles, the report lists them, and `rulestest` holds that they change no verdict and that a missing count reads "unavailable".
-  - [ ] `gates-baseline-runs` Run every gate on today's compiler
+  - [x] `gates-baseline-runs` Run every gate on today's compiler
     - `bench/gates/results/m1-mac-mini.md` and `bench/gates/results/x86-64-linux.md` hold a report for every gate with today's fastest Nupp configuration, HotSpot C1, HotSpot, GraalVM and Rust, and the host details [Machine control](#machine-control) lists.
-  - [ ] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
+  - [x] `gates-bars-approval` Fix the gate bars against the baselines (**MANUAL**)
     - The owner fixes the rebuild budgets as numbers and confirms each other target, and [Targets](#targets) records them as eventual targets that no work waits on.
