@@ -12,6 +12,8 @@ they were computed.
 ]]
 module nupp.core.stencils.variants
 
+const textparts = require("nupp.util.internal.textparts")
+
 --- The most variants an opcode has besides its generic one.
 export const LIMIT: integer = 8
 
@@ -113,10 +115,10 @@ export function reachesFrame(opcode: any): boolean
         or opcode.suspends
         or opcode.flow == "stop"
         or opcode.name == "DROP"
-        or opcode.name:find("^REGION%.") ~= nil
-        or opcode.name:find("^NEW%.") ~= nil
-        or opcode.name:find("^RET%.") ~= nil
-        or opcode.role:find("^call") ~= nil
+        or opcode.name:startswith("REGION.")
+        or opcode.name:startswith("NEW.")
+        or opcode.name:startswith("RET.")
+        or opcode.role:startswith("call")
 end
 
 --- The variants of `opcode`, its generic one first.
@@ -138,14 +140,14 @@ export function of(opcode: any): {Variant}
             return out
         end
     end
-    local list = SHAPES[(opcode.name:match("^[^.]+") or "") .. " " .. shape] or SHAPES[shape] or {}
+    local list = SHAPES[(textparts.first(opcode.name, ".") or "") .. " " .. shape] or SHAPES[shape] or {}
     if #list > LIMIT then
         error(("stencil variants: %s has %d, more than %d"):format(opcode.name, #list, LIMIT), 0)
     end
     for _, name in ipairs(list) do
         local locations: {[string]: string} = {}
         local count: integer = 0
-        for location in name:gmatch("[^,]+") do
+        for _, location in ipairs(textparts.pieces(name, ",")) do
             count += 1
             local operand = operands[count]
             if operand == nil then

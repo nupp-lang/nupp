@@ -31,6 +31,12 @@ alone: a rebuild emits the bytes a cold build does
 ]]
 const fs = require("nupp.compiler.fs")
 const process = require("nupp.compiler.process")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const NAMED = regex.compile([[([^\r\n]+)\r?\n?$]])
+const SELECTION = regex.compile("(?s)^bundled:(.*)$")
+const PROFILE = regex.compile("(?s)^@(.+)$")
 
 -- The scratch a unit-built guest maps: its collector's call chain spills there.
 const SCRATCH = 1048576
@@ -49,7 +55,7 @@ const MARKDOWN_DIRECTORY = "build/core-guests/lib"
 -- what `scripts/toolchain cmark` answered.
 local function stageMarkdown(root: string, status: integer, built: string): nil
     assert(status == 0, "the Markdown library did not build: " .. built)
-    local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/toolchain cmark named no library")
+    local named = assert(NAMED:find(built)?.:get(1), "scripts/toolchain cmark named no library")
     local prefix = fs.fromShell(named)
     local filename = require("nupp.compiler.project.libraries").filename("nupp_markdown")
     local directory = fs.join(root, MARKDOWN_DIRECTORY)
@@ -87,7 +93,7 @@ end
 -- from, from what `scripts/native-libraries libffi` answered.
 local function stageFfi(output: string, status: integer, built: string): nil
     assert(status == 0, "libffi did not build: " .. built)
-    local named = assert(built:match("([^\r\n]+)\r?\n?$"), "scripts/native-libraries libffi named no library")
+    local named = assert(NAMED:find(built)?.:get(1), "scripts/native-libraries libffi named no library")
     local prefix = fs.fromShell(named)
     local library = fs.exists(fs.join(prefix, FFI_WINDOWS_LIBRARY)) and FFI_WINDOWS_LIBRARY or FFI_LIBRARY
     stage(output, library, fs.join(prefix, library))
@@ -105,7 +111,7 @@ local function aotOwners(configured: string?): {integer}?
     end
     local owners: {integer} = {}
     local previous = -1
-    for field in configured:gmatch("[^,]+") do
+    for _, field in ipairs(textparts.pieces(configured, ",")) do
         local owner = assert(math.tointeger(tonumber(field)), "invalid ahead-of-time owner ordinal")
         assert(owner > previous, "ahead-of-time owner ordinals must be distinct and ascending")
         owners[#owners + 1] = owner
@@ -149,13 +155,13 @@ export function main(argv: {string}): integer
         guestbuild.singleProgram()
         guestbuild.reportProgress()
         if entry ~= nil then
-            local fixture = (entry as string):gsub("%.nupp$", "")
+            local fixture = (entry as string):cutsuffix(".nupp")
             local base = fs.basename(fixture)
             caseName, name = guestbuild.declareProgram(fixture), base .. ".bundle"
         end
         local mode = os.getenv("NUPP_CORE_CATALOG") or ""
-        local selection = mode:match("^bundled:(.*)$")
-        local profile = selection and selection:match("^@(.+)$") or nil
+        local selection = (SELECTION:find(mode)?.:get(1))
+        local profile = selection and PROFILE:find(selection)?.:get(1) or nil
         local bytes = producer.bundle(
             caseName,
             SCRATCH,

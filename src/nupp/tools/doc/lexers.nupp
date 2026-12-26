@@ -1,5 +1,14 @@
 module nupp.tools.doc.lexers
 
+const regex = require("regex")
+
+const SCAN = regex.compile("[[:space:]]")
+const SCAN_PATTERN = regex.compile([=[[[:space:];|\&(]]=])
+const SCAN_PATTERN2 = regex.compile("[0-9]")
+const SCAN_PATTERN3 = regex.compile("[A-Za-z_]")
+const SCAN_PATTERN4 = regex.compile("[[:punct:]]")
+const LINE = regex.compile([[([^\n]*)(\n?)]])
+
 const SPACE = " \t\r\n\v\f"
 -- What ends a shell word.
 const SHELL_BREAKS = " \t\r\n\v\f;|&()<>'\"`$"
@@ -63,7 +72,7 @@ local type Spec = {
 
 local function set(words: string): {[string]: boolean}
     local out: {[string]: boolean} = {}
-    for word in words:gmatch("%S+") do
+    for _, word in ipairs(words:fields()) do
         out[word] = true
     end
 
@@ -284,7 +293,7 @@ local function scan(source: string, spec: Spec): {Span}
             index = index + 1
             lineStart, commandNext = true, true
             handled = true
-        elseif char:match("%s") then
+        elseif SCAN:test(char) then
             local blank = run(source, index, isBlank)
             emit(blank)
             index = index + #blank
@@ -309,7 +318,7 @@ local function scan(source: string, spec: Spec): {Span}
         end
         if not handled and spec.wordComments and char == "#" then
             local previous = index > 1 and source:sub(index - 1, index - 1) or " "
-            if previous:match("[%s;|&(]") then
+            if SCAN_PATTERN:test(previous) then
                 local line = lineFrom(source, index)
                 emit(line, "comment")
                 index = index + #line
@@ -319,7 +328,7 @@ local function scan(source: string, spec: Spec): {Span}
         if not handled then
             for _, pair in ipairs(spec.blockComments or {}) do
                 if startsWith(source, index, pair[1]) then
-                    local close = source:find(pair[2], index + #pair[1], true)
+                    local close = source:index(pair[2], index + #pair[1])
                     local last = close and close + #pair[2] - 1 or #source
                     emit(source:sub(index, last), "comment")
                     index = last + 1
@@ -328,7 +337,7 @@ local function scan(source: string, spec: Spec): {Span}
                 end
             end
         end
-        if not handled and spec.quotes and spec.quotes:find(char, 1, true) then
+        if not handled and spec.quotes and spec.quotes:has(char) then
             local last = stringEnd(source, index, char, spec.escapes == true)
             local text = source:sub(index, last)
             local key = spec.stringKeys and nextInk(source, last + 1) == ":"
@@ -349,7 +358,7 @@ local function scan(source: string, spec: Spec): {Span}
         -- A shell word is whatever runs up to a blank or an operator, so a flag
         -- such as `-n` or a path such as `./bin/nupp` is one word.
         local shellWord = spec.commands and not handled and run(source, index, inShellWord) or ""
-        if shellWord ~= "" and not (char:match("%d") and not commandNext) then
+        if shellWord ~= "" and not (SCAN_PATTERN2:test(char) and not commandNext) then
             local word = shellWord
             local style = keywordStyle(spec, word)
             if not style and commandNext then
@@ -360,13 +369,13 @@ local function scan(source: string, spec: Spec): {Span}
             commandNext = style == "keyword"
             handled = true
         end
-        if not handled and char:match("%d") then
+        if not handled and SCAN_PATTERN2:test(char) then
             local number = run(source, index, inNumber)
             emit(number, "number")
             index = index + #number
             handled = true
         end
-        if not handled and char:match("[%a_]") then
+        if not handled and SCAN_PATTERN3:test(char) then
             local word = run(source, index, inWord)
             local style = keywordStyle(spec, word)
             if not style and spec.lineKeys and lineStart and nextInk(source, index + #word) == "=" then
@@ -383,7 +392,7 @@ local function scan(source: string, spec: Spec): {Span}
             handled = true
         end
         if not handled then
-            emit(char, char:match("[%p]") and "operator" or nil)
+            emit(char, SCAN_PATTERN4:find(char)?.text and "operator" or nil)
             index = index + 1
             if spec.commands and (char == "|" or char == ";" or char == "&" or char == "(") then
                 commandNext = true
@@ -400,18 +409,19 @@ end
 -- A unified diff, a line at a time: what it adds, removes and where.
 local function diff(source: string): {Span}
     local spans: {Span} = {}
-    for line, ending in source:gmatch("([^\n]*)(\n?)") do
+    for lineMatch in LINE:each(source) do
+        local line, ending = lineMatch:get(1) as string, lineMatch:get(2) as string
         if line == "" and ending == "" then
             break
         end
         local style: string? = nil
-        if line:match("^@@") or line:match("^diff ") or line:match("^index ") then
+        if line:startswith("@@") or line:startswith("diff ") or line:startswith("index ") then
             style = "meta"
-        elseif line:match("^%+%+%+") or line:match("^%-%-%-") then
+        elseif line:startswith("+++") or line:startswith("---") then
             style = "keyword"
-        elseif line:match("^%+") then
+        elseif line:startswith("+") then
             style = "string"
-        elseif line:match("^%-") then
+        elseif line:startswith("-") then
             style = "comment"
         end
         spans[#spans + 1] = {text = line, style = style}

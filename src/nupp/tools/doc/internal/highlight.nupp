@@ -15,6 +15,9 @@ local semantic = require("nupp.tools.lsp.semantic")
 local syntaxstyle = require("nupp.tools.syntaxstyle")
 local stringsMod = require("nupp.tools.doc.strings")
 local lexers = require("nupp.tools.doc.lexers")
+const regex = require("regex")
+
+const TOKEN_CLASSES = regex.compile([=[[^0-9A-Za-z\-]]=])
 
 local htmlEscape = stringsMod.htmlEscape
 
@@ -26,7 +29,7 @@ local function tokenClasses(style, text)
         return "token directive nuppdoc-token-meta"
 
     elseif style == "keyword" then
-        return "token keyword keyword-" .. text:gsub("[^%w%-]", "-") .. " nuppdoc-token-keyword"
+        return "token keyword keyword-" .. TOKEN_CLASSES:replace(text, "-") .. " nuppdoc-token-keyword"
     end
 
     return "token " .. style .. " nuppdoc-token-" .. style
@@ -54,7 +57,7 @@ local function lineWriter(source)
     local function append(text, class)
         local start = 1
         while true do
-            local finish = text:find("\n", start, true)
+            local finish = text:index("\n", start)
             local piece = finish and text:sub(start, finish - 1) or text:sub(start)
             local rendered = htmlEscape(piece)
             if class and piece ~= "" then

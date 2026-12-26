@@ -9,6 +9,9 @@ local cst = require("nupp.compiler.syntax.cst")
 local docblock = require("nupp.compiler.syntax.docblock")
 local receiverIntrinsics = require("nupp.compiler.check.receiverintrinsics")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
+const regex = require("regex")
+
+const PART = regex.compile([[([^.]*)\.]])
 
 local function dottedPath(node): {string}?
     local parts = {}
@@ -45,7 +48,8 @@ end
 
 local function raisedModule(name: string, declaredModules: {[string]: boolean}?): string?
     local parts: {string} = {}
-    for part in (name .. "."):gmatch("([^%.]*)%.") do
+    for partMatch in PART:each((name .. ".")) do
+        local part = partMatch:get(1) as string
         if not cst.identifier(part) then
             return nil
         end

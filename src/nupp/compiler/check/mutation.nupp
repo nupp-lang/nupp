@@ -209,13 +209,13 @@ export function joinPaths(prefix: string, suffix: string): string
     end
     local joined = suffix == "*" and prefix .. "*" or prefix .. suffix
     local depth = 0
-    local position = joined:find(".", 1, true)
+    local position = joined:index(".")
     while position do
         depth = depth + 1
         if depth > MAX_PATH_DEPTH then
             return joined:sub(1, position - 1) .. "*"
         end
-        position = joined:find(".", position + 1, true)
+        position = joined:index(".", position + 1)
     end
 
     return joined
@@ -232,12 +232,12 @@ local function covered(paths: Paths, suffix: string): boolean
     end
     -- Every field starts with a dot. The first follows the root covered
     -- above, and each later dot ends a possible wildcard prefix.
-    local position = suffix:find(".", 2, true)
+    local position = suffix:index(".", 2)
     while position do
         if paths[suffix:sub(1, position - 1) .. "*"] then
             return true
         end
-        position = suffix:find(".", position + 1, true)
+        position = suffix:index(".", position + 1)
     end
 
     return false
@@ -285,10 +285,10 @@ export const INDEXED_FROM = 32
 local indexes: {[any]: {[string]: WriteIndex}} = metatable.weak("k") as {[any]: {[string]: WriteIndex}}
 
 local function noteAbove(above: {[string]: boolean}, path: string): nil
-    local position = path:find(".", 2, true)
+    local position = path:index(".", 2)
     while position do
         above[path:sub(1, position - 1)] = true
-        position = path:find(".", position + 1, true)
+        position = path:index(".", position + 1)
     end
 end
 
@@ -357,13 +357,13 @@ export function touches(
     if below and lead == "" and not named and belows[""] then
         return true
     end
-    local position = rest:find(".", 2, true)
+    local position = rest:index(".", 2)
     while position do
         local part = lead .. rest:sub(1, position - 1)
         if below and belows[part] or whole and wholes[part] then
             return true
         end
-        position = rest:find(".", position + 1, true)
+        position = rest:index(".", position + 1)
     end
 
     return whole and wholes[lead .. rest] == true
@@ -1109,7 +1109,7 @@ end
 --- building either string.
 local function startsSegment(path: string, prefix: string): boolean
     local length = #prefix
-    return #path > length and path:byte(length + 1) == DOT and path:find(prefix, 1, true) == 1
+    return #path > length and path:byte(length + 1) == DOT and path:startswith(prefix)
 end
 
 --- Whether a binding may be written after a function literal at `offset` is

@@ -13,6 +13,18 @@ local filesMod = require("nupp.tools.doc.files")
 local syntax = require("nupp.compiler.syntax.docsyntax")
 local metatable = require("nupp.internal.metatable")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const MODULE_FILE = regex.compile([=[[^0-9A-Za-z._\-]]=])
+const OPENING = regex.compile("`+")
+const NAME = regex.compile([[(?s)^([^#]*)(\#.*)$]])
+const REWRITE = regex.compile([[^[0-9A-Za-z+.\-]+:]])
+const REWRITE_PATTERN = regex.compile([=[\[([^\[\]]*)\]\(([^[:space:]()]+)\)]=])
+const BARE = regex.compile("(?s)^`(.*)`$")
+const RESOLVE_ROUTED_LINK = regex.compile("^[/#]")
+const RESOLVE_ROUTED_LINK_PATTERN = regex.compile("[[:space:]]")
+const PATH = regex.compile([[(?s)^([^#]+)(\#.*)$]])
+const PATH_PATTERN = regex.compile("^([^#]+)")
 
 const WRITTEN_LINK = regex.compile([=[\[[^\[\]]*(?:\[[^\[\]]*\][^\[\]]*)*\]\([^()]*(?:\([^()]*\)[^()]*)*\)]=])
 const LINK = regex.compile([=[\[([^\]]+)\]\(([^)]+)\)]=])
@@ -34,11 +46,11 @@ export type Page = {
 }
 
 export function moduleFile(name: string): string
-    return "modules/" .. name:gsub("[^%w._-]", "-"):gsub("%.", "/") .. "/index.html"
+    return "modules/" .. MODULE_FILE:replace(name, "-"):replace(".", "/") .. "/index.html"
 end
 
 export function relativePrefix(file: string): string
-    local _, count = file:gsub("/", "")
+    local _, count = file:replace("/", "")
     return string.rep("../", count)
 end
 
@@ -61,7 +73,8 @@ local function rewriteOutsideInlineCode(markdown: string, rewrite: function(stri
     local position: integer = 1
     local start: integer = 1
     while position <= #markdown do
-        local opening, openingEnd = markdown:find("`+", position)
+        local openingMatch = OPENING:find(markdown, position)
+        local opening, openingEnd = openingMatch?.start, openingMatch?.stop as integer
         if not opening or not openingEnd then
             break
         end
@@ -73,9 +86,11 @@ local function rewriteOutsideInlineCode(markdown: string, rewrite: function(stri
             position = opening + 1
         else
             local width = openingEnd - opening + 1
-            local closing, closingEnd = markdown:find("`+", openingEnd + 1)
+            local closingMatch = OPENING:find(markdown, openingEnd + 1)
+            local closing, closingEnd = closingMatch?.start, closingMatch?.stop as integer
             while closing and closingEnd and closingEnd - closing + 1 ~= width do
-                closing, closingEnd = markdown:find("`+", closingEnd + 1)
+                local foundMatch = OPENING:find(markdown, closingEnd + 1)
+                closing, closingEnd = foundMatch?.start, foundMatch?.stop as integer
             end
             if not closing or not closingEnd then
                 -- An unmatched run is ordinary prose. A later run of another
@@ -108,7 +123,7 @@ local function rewriteOutsideBackticks(markdown: string, rewrite: function(strin
     local out, position, start, protected = {}, 1, 1, 1
     local fenced: string? = nil
     while position <= #markdown do
-        local newline = markdown:find("\n", position, true)
+        local newline = markdown:index("\n", position)
         local last = newline or #markdown
         local line = markdown:sub(position, newline and newline - 1 or last)
         local previous = fenced
@@ -171,7 +186,7 @@ export function symbolLinkIndex(modules: {Module}, target: Target?, extra: Links
             if owned(item.path) then
                 addSymbolLink(links, ambiguous, item.path, url)
                 addSymbolLink(links, ambiguous, item.name, url)
-                local tail = item.name:match("([^.]+)$")
+                local tail = textparts.last(item.name, ".")
                 addSymbolLink(links, ambiguous, tail, url)
             end
 
@@ -234,14 +249,18 @@ end
 --- @return the same text with every resolved reference rewritten
 export function rewriteSymbolLinks(markdown: string, resolve: function(string): string?): string
     local function rewrite(prose: string): string
-        return (prose:gsub("%[([^%[%]]*)%]%(([^%s%(%)]+)%)", function(text: string, target: string): string
-            local name, fragment = target:match("^([^#]*)(#.*)$")
+        return (REWRITE_PATTERN:replace(prose, function(groups: regex.Match): string
+            local text = groups:get(1) as string
+            local target = groups:get(2) as string
+
+            local nameMatch = NAME:find(target)
+            local name, fragment = nameMatch?.:get(1), nameMatch?.:get(2) as string
             name, fragment = name or target, fragment or ""
-            if target:match("^[%w+.-]+:") or name == "" or name:find("/", 1, true) then
+            if REWRITE:test(target) or name == "" or name:has("/") then
                 return "[" .. text .. "](" .. target .. ")"
             end
             local url = resolve(name)
-            local named = text:match("^%s*$") ~= nil
+            local named = text:trim() == ""
             if not url and not named then
                 -- Nothing answers to it and the author wrote their own text, so this is
                 -- an ordinary relative link that happens to have no slash in it.
@@ -262,7 +281,7 @@ export function symbolLinks(index: Links, module: Module?, prefix: string): Link
         for _, item in ipairs(module.items) do
             local url = prefix .. moduleFile(module.name) .. "#" .. item.path
             links[item.name] = url
-            links[item.name:match("([^.]+)$") or item.name] = url
+            links[textparts.last(item.name, ".") or item.name] = url
             for _, member in ipairs(item.members) do
                 local memberUrl = prefix .. moduleFile(module.name) .. "#" .. member.path
                 links[member.path] = memberUrl
@@ -284,12 +303,12 @@ export function routeFile(route: string): string
 end
 
 export function cleanRoute(route: string?): string?
-    route = normalize(tostring(route or "")):gsub("^/", "")
-    route = route:gsub("/index%.html$", ""):gsub("%.html$", "")
+    route = normalize(tostring(route or "")):cutprefix("/")
+    route = route:cutsuffix("/index.html"):cutsuffix(".html")
     if route == "." then
         route = ""
     end
-    for segment in route:gmatch("[^/]+") do
+    for _, segment in ipairs(textparts.pieces(route, "/")) do
         if segment == "." or segment == ".." then
             return nil
         end
@@ -309,7 +328,7 @@ end
 -- it sits and once the page is routed somewhere else.
 local function resolveDots(path)
     local parts = {}
-    for segment in path:gmatch("[^/]+") do
+    for _, segment in ipairs(textparts.pieces(path, "/")) do
         if segment == ".." and #parts > 0 and parts[#parts] ~= ".." then
             parts[#parts] = nil
         elseif segment ~= "." then
@@ -327,9 +346,9 @@ local function linkText(text: string, path: string, title: string?): string
     if title == nil or title == "" then
         return text
     end
-    local base = path:match("([^/]+)$") or path
-    local bare = text:match("^`(.*)`$") or text
-    if bare == base and base:match("%.md$") then
+    local base = textparts.last(path, "/") or path
+    local bare = BARE:find(text)?.:get(1) or text
+    if bare == base and base:endswith(".md") then
         return title
     end
 
@@ -360,10 +379,11 @@ local function resolveRoutedLink(
     sourceDirectory: string?,
     file: string
 ): string?, string?
-    if target:match("^[%w+.-]+:") or target:match("^[/#]") or target:find("%s") then
+    if REWRITE:test(target) or RESOLVE_ROUTED_LINK:test(target) or RESOLVE_ROUTED_LINK_PATTERN:test(target) then
         return nil
     end
-    local path, fragment = target:match("^([^#]+)(#.*)$")
+    local pathMatch = PATH:find(target)
+    local path, fragment = pathMatch?.:get(1), pathMatch?.:get(2) as string
     path, fragment = path or target, fragment or ""
     local destination = (sourceDirectory and routes[resolveDots(normalize(join(sourceDirectory, path)))] or nil)
         or routes[resolveDots(normalize(path))]
@@ -390,7 +410,7 @@ export function rewriteConfiguredPageLinks(markdown: string, candidate: Page, pa
             if not href then
                 return written
             end
-            local path = target:match("^([^#]+)") or target
+            local path = PATH_PATTERN:find(target)?.:get(1) or target
 
             return "[" .. linkText(text, path, title) .. "](" .. href .. ")"
         end))

@@ -40,6 +40,7 @@ local state = require("nupp.compiler.check.state")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local S = require("nupp.compiler.check.syntaxreads")
+const textparts = require("nupp.util.internal.textparts")
 
 local type View = syntaxview.View
 
@@ -104,8 +105,8 @@ local globalNamed = syntax.globalNamed
 --- The non-negative integer a decimal literal writes, or nil.
 local function literal(view: View, node: any): integer?
     local token = S.kind(view, node) == "number" and S.field(view, node, "token") or nil
-    local digits = token and token.text:gsub("_", "") or nil
-    if digits and digits:match("^%d+$") and #digits < 16 then
+    local digits = token and token.text:replace("_", "") or nil
+    if digits and textparts.isdigits(digits) and #digits < 16 then
         return tonumber(digits) as integer
     end
 

@@ -4,6 +4,10 @@ local bytecode = require("nupp.compiler.vm.corebytecode")
 local typedtable = require("nupp.core.bytecode.opcodes")
 local typedpool = require("nupp.core.bytecode.pool")
 local objectrules = require("nupp.core.bytecode.objectrules")
+const regex = require("regex")
+
+const SPACED = regex.compile("([a-z])([A-Z])")
+const SPACED_PATTERN = regex.compile("([A-Z])([A-Z][a-z])")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -33,7 +37,7 @@ const REGISTER_LIMIT = 8
 
 -- `NewClosure` as `NEW_CLOSURE`, `XPHandle` as `XP_HANDLE`.
 local function constantName(name: string): string
-    local spaced = name:gsub("(%l)(%u)", "%1_%2"):gsub("(%u)(%u%l)", "%1_%2")
+    local spaced = SPACED_PATTERN:replace((SPACED:replace(name, "${1}_${2}")), "${1}_${2}")
 
     return spaced:upper()
 end
@@ -171,7 +175,7 @@ local function described(): {any}
         -- A typed opcode is named by a constant only where the runtime reads
         -- one; the rest are matched by id, since a module's top level holds
         -- at most 200 locals.
-        local constant = "TYPED_" .. name:gsub("%.", "_")
+        local constant = "TYPED_" .. name:replace(".", "_")
         rows[
             #rows + 1
         ] = {

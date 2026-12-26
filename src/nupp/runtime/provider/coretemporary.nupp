@@ -29,18 +29,14 @@ local function rootDirectory(): string?
     if template == nil then
         return nil
     end
-    local path = tostring(template):gsub("\\", "/")
+    local path = tostring(template):replace("\\", "/")
 
     return path:match("^(.*[/])[^/]+$")
 end
 
 local function candidate(directory: boolean, prefix: string, suffix: string, within: string): (string?, string?)
     local _ = directory
-    if prefix:find("/", 1, true)
-        or suffix:find("/", 1, true)
-        or prefix:find("\0", 1, true)
-        or suffix:find("\0", 1, true)
-    then
+    if prefix:has("/") or suffix:has("/") or prefix:has("\0") or suffix:has("\0") then
         return nil, "temporary name fragments must not contain a path separator or NUL (os error 22)"
     end
     local root = within ~= "" and within or rootDirectory()
@@ -59,7 +55,7 @@ end
 -- The caller has published an inactive affine path owner before this call.
 -- Successful admission returns an immediate status, without allocating.
 export function admitfile(path: string, restricted: boolean): integer
-    if path:find("\0", 1, true) then
+    if path:has("\0") then
         return INVALID
     end
     local flags = FILE_FLAGS + (restricted and descriptors.PRIVATE or 0)

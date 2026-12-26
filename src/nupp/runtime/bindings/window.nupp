@@ -19,7 +19,7 @@ export const provider: contracts.Provider? = do
         -- A runner that does not carry the module has no native provider. Any
         -- other failure, including a module it requires that is missing, is the
         -- module's own, and is not hidden.
-        if not tostring(native):find("module 'nupp.runtime.provider.nativewindow' not found", 1, true) then
+        if not tostring(native):has("module 'nupp.runtime.provider.nativewindow' not found") then
             error(native, 0)
         end
     end

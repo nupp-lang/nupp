@@ -21,6 +21,11 @@ local comptime = require(
 ) as {evaluateDeriveProviderDirect: function(any, any, any, any, string?): (any, any)}
 local standardSurface = require("nupp.compiler.standardsurface")
 local state = require("nupp.compiler.check.state")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const FIELD_INDEX = regex.compile("^field:([0-9]+)$")
+
 local hostOs: any = rawget(_G, "os")
 local getenv = hostOs and hostOs.getenv or function(): nil
     return nil
@@ -195,11 +200,11 @@ export function install(c: state.Checker): Ops
     local function resolveProvider(arg)
         local spelling = expressionPath(argExpr(arg))
         local path = apiidentity.sourceExpression(c, argExpr(arg)) or spelling
-        if not path or not path:find(".", 1, true) then
+        if not path or not path:has(".") then
             return nil
         end
         local parts = {}
-        for part in path:gmatch("[^.]+") do
+        for _, part in ipairs(textparts.pieces(path, ".")) do
             parts[#parts + 1] = part
         end
         local member = table.remove(parts)
@@ -301,7 +306,7 @@ export function install(c: state.Checker): Ops
                     end
                     stat.deriveInterfaceRuntimeNames = stat.deriveInterfaceRuntimeNames or {}
                     if contract then
-                        local base = spelling and spelling:match("^(.*)%.[^.]+$") or nil
+                        local base = spelling and textparts.parent(spelling, ".") or nil
                         stat.deriveInterfaceRuntimeNames[contract] = base and (base .. "." .. contract.name)
                             or contract.name
                     end
@@ -780,7 +785,7 @@ export function install(c: state.Checker): Ops
             end
             local reference = envelope.payload and envelope.payload.reference
             local at = reference == "owner" and item.stat or nil
-            local fieldIndex = reference and tonumber(reference:match("^field:(%d+)$")) or nil
+            local fieldIndex = reference and tonumber(FIELD_INDEX:find(reference)?.:get(1)) or nil
             if fieldIndex then
                 at = nodes[(n.fieldOrder or {})[fieldIndex]]
             end
@@ -908,7 +913,7 @@ export function install(c: state.Checker): Ops
                         return T.unknown, false
                     end
                     local origin = subject.origin or subject
-                    local simple = (origin.name or ""):match("[^.]+$") or origin.name
+                    local simple = textparts.last((origin.name or ""), ".") or origin.name
                     local runtimePath
                     if origin.moduleName and origin.moduleName ~= c.result.moduleName then
                         if c.env and c.env.resolveModule then

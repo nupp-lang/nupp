@@ -96,7 +96,7 @@ local CODE_RESERVE = 44
 
 local function split(source: string): {string}
     local lines: {string} = {}
-    for line in (source .. "\n"):gmatch("(.-)\n") do
+    for _, line in ipairs(source:split("\n")) do
         lines[#lines + 1] = line
     end
 
@@ -186,7 +186,7 @@ export function render(functions: {any}, source: string, opts: Options?): string
     -- A file ending in a newline splits into a last line that is empty and
     -- compiled to nothing. It is a line of the file, but it is not a row anyone
     -- reads a listing for.
-    while last > 1 and #(byLine[last] or {}) == 0 and not (sourceLines[last] or ""):match("%S") do
+    while last > 1 and #(byLine[last] or {}) == 0 and not ((sourceLines[last] or ""):trim() ~= "") do
         last = last - 1
     end
 
@@ -221,7 +221,7 @@ export function render(functions: {any}, source: string, opts: Options?): string
     local function gutter(at: integer?, trailing: boolean): string
         local label = at ~= nil and ("%" .. tostring(numbers) .. "d"):format(at) or (" "):rep(numbers)
 
-        return palette.gutter(label .. (trailing and DIVIDER or (DIVIDER:gsub("%s+$", ""))))
+        return palette.gutter(label .. (trailing and DIVIDER or (DIVIDER:trimend())))
     end
 
     local function code(ins: any?): string
@@ -232,7 +232,7 @@ export function render(functions: {any}, source: string, opts: Options?): string
         -- those columns is often empty. Trailing space is invisible until it is
         -- selected, copied or diffed.
 
-        return palette.instruction((ins.text:gsub("%s+$", "")))
+        return palette.instruction((ins.text:trimend()))
     end
 
     --- A row: a line of the file on the left, an instruction on the right.
@@ -307,7 +307,7 @@ export function aligned(functions: {any}, source: string): string, {Mapping}
             last = at
         end
     end
-    while last > 1 and #(byLine[last] or {}) == 0 and not (sourceLines[last] or ""):match("%S") do
+    while last > 1 and #(byLine[last] or {}) == 0 and not ((sourceLines[last] or ""):trim() ~= "") do
         last = last - 1
     end
 

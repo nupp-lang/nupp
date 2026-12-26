@@ -39,6 +39,34 @@ local markdownhost = require("nupp.tools.doc.markdownhost")
 local utf8 = require("utf8")
 const regex = require("regex")
 
+const CLASS = regex.compile([[[^0-9A-Za-z_\-]+]])
+const NAME = regex.compile("[`*_]")
+const EXPLICIT = regex.compile([[^<a id="([^"]+)"></a>$]])
+const READ_CONTAINER = regex.compile([=[^:::[[:space:]]+[0-9A-Za-z\-]+]=])
+const PATH = regex.compile("(?s)^::: api-item (.+)$")
+const BODY = regex.compile([[^<a id="[^"]+"></a>\n]])
+const HEADING_ID = regex.compile([[^<h[2-6] id="([^"]+)">]])
+const CONTENT = regex.compile([[^<h([2-6]) id="[^"]+">]])
+const CONTENT_PATTERN = regex.compile([[href="\#([^"]+)"]])
+const REMAINING = regex.compile("(?s)<code>@.*?</code>")
+const SPACES = regex.compile("[[:space:]]+")
+const NAME_PATTERN = regex.compile("^@([0-9A-Za-z_]+)")
+const CONTENT_PATTERN2 = regex.compile("(?s)<code>(@.*?)</code>")
+const CONTENT_PATTERN3 = regex.compile("(?s)<p>(.*?)</p>")
+const CONTENT_PATTERN4 = regex.compile(
+    [=[(<div class="nuppdoc-annotations"><span class="nuppdoc-annotation" data-annotation="binding">Read-only binding</span>)</div>[[:space:]]*<div class="nuppdoc-annotations">]=]
+)
+const EXTRACT_BLOCKS = regex.compile([=[^\#\#[[:space:]]]=])
+const HASHES = regex.compile([=[(?s)^(\#+)[[:space:]]+(.+)$]=])
+const NAMED = regex.compile("(?s)^<code>.*?</code> - ")
+const HIGHLIGHTED = regex.compile("(?s)<code>(.*?)</code>")
+const API_DEFINITION_HTML = regex.compile("(?s)<dt>(.*?)</dt>")
+const TEXT = regex.compile([[\r\n?]])
+const ID = regex.compile([[ id="([^"]+)"]])
+const TITLE = regex.compile("<h([1-6]) ")
+const OUT = regex.compile([=[(<h[1-6][^>]*>[^\n]*?</h[1-6]>)[[:space:]]*<section class="nuppdoc-overview-section">]=])
+const INNER = regex.compile("(?s)^<p>(.*)</p>$")
+
 const BADGE = regex.compile([=[^(.*?`[^`]+`)[[:space:]]+(?:_([a-z][a-z ]*)_|\*([a-z][a-z ]*)\*)$]=])
 const RENDERED_HEADING = regex.compile("(?s)<h([1-6])>(.*?)</h[1-6]>")
 const HELD_BLOCK = regex.compile("<!--nuppdoc-block-([0-9]+)-->")
@@ -75,7 +103,7 @@ export function tableHtml(headers: {string}, rows: {{string}}): string
 end
 
 local function kindClass(kind: string): string
-    local class = kind:gsub("[^%w_-]+", "-")
+    local class = CLASS:replace(kind, "-")
     return (htmlEscape(class))
 end
 
@@ -95,7 +123,7 @@ end
 -- The shape is what the generated pages write and what nothing else does: a code span,
 -- then emphasis holding lowercase words and nothing after it.
 local function headingBadge(heading: string): string, string?, boolean?
-    local lua = heading:match(" _Lua_$") ~= nil
+    local lua = heading:endswith(" _Lua_")
     if lua then
         heading = heading:sub(1, -7)
     end
@@ -132,13 +160,13 @@ export function markdownOutline(text: string?): {Heading}
                 namedAnchor = nil
                 if #hashes <= 3 then
                     local name = headingBadge(heading)
-                    out[#out + 1] = {path = id, name = name:gsub("[`*_]", ""), level = #hashes}
+                    out[#out + 1] = {path = id, name = NAME:replace(name, ""), level = #hashes}
                 end
             else
-                local explicit = line:match("^<a id=\"([^\"]+)\"></a>$")
+                local explicit = (EXPLICIT:find(line)?.:get(1))
                 if explicit then
                     namedAnchor = explicit
-                elseif line:match("%S") then
+                elseif line:trim() ~= "" then
                     namedAnchor = nil
                 end
             end
@@ -179,7 +207,7 @@ end
 -- span lines, and splitting the markup to number each one would cut it in half.
 local function lineNumbersHtml(source, start)
     local out, number = {"<span class=\"nuppdoc-line-numbers\" aria-hidden=\"true\">"}, start
-    for _ in (source .. "\n"):gmatch("(.-)\n") do
+    for _, _ in ipairs(source:split("\n")) do
         out[#out + 1] = "<span>" .. tostring(number) .. "</span>"
         number = number + 1
     end
@@ -322,7 +350,7 @@ local function readContainer(lines: {string}, index: integer): (string?, integer
                 if depth == 0 then
                     return table.concat(body, "\n"), index + 1
                 end
-            elseif marker:match("^:::%s+[%w-]+") then
+            elseif READ_CONTAINER:test(marker) then
                 depth = depth + 1
             end
         end
@@ -365,32 +393,38 @@ local function extractBlocks(text, links, rendered)
                 end
             end
             placeholder(codeGroupHtml(blocks))
-        elseif marker:match("^::: api%-item ") then
-            local path = marker:match("^::: api%-item (.+)$") or ""
+        elseif marker:startswith("::: api-item ") then
+            local path = PATH:find(marker)?.:get(1) or ""
             local body, after = readContainer(lines, index)
             if body then
                 index = after - 1
-                body = body:gsub("^<a id=\"[^\"]+\"></a>\n", "", 1)
+                body = BODY:replace(body, "", 1)
                 local content = renderMarkdown(body, links, 0, path)
-                local headingId = content:match("^<h[2-6] id=\"([^\"]+)\">")
-                content = content:gsub("^<h([2-6]) id=\"[^\"]+\">", "<h%1>", 1)
-                content = content:gsub("href=\"#([^\"]+)\"", function(target: string): string
+                local headingId = (HEADING_ID:find(content)?.:get(1))
+                content = CONTENT:replace(content, "<h${1}>", 1)
+                content = CONTENT_PATTERN:replace(content, function(groups: regex.Match): string
+                    local target = groups:get(1) as string
+
                     return "href=\"#" .. (target == headingId and htmlEscape(path) or target) .. "\""
                 end)
-                content = content:gsub(
-                    "<p><strong>Read%-only binding%.</strong></p>",
+                content = content:replace(
+                    "<p><strong>Read-only binding.</strong></p>",
                     "<div class=\"nuppdoc-annotations\"><span class=\"nuppdoc-annotation\" data-annotation=\"binding\">Read-only binding</span></div>"
                 )
-                content = content:gsub("<p>(.-)</p>", function(value: string): string
-                    local remaining = value:gsub("<code>@.-</code>", ""):gsub("%s+", "")
-                    if remaining ~= "" or not value:find("<code>@", 1, true) then
+                content = CONTENT_PATTERN3:replace(content, function(groups: regex.Match): string
+                    local value = groups:get(1) as string
+
+                    local remaining = SPACES:replace((REMAINING:replace(value, "")), "")
+                    if remaining ~= "" or not value:has("<code>@") then
                         return "<p>" .. value .. "</p>"
                     end
 
-                    return "<div class=\"nuppdoc-annotations\">" .. value:gsub("<code>(@.-)</code>", function(
-                        label: string
+                    return "<div class=\"nuppdoc-annotations\">" .. CONTENT_PATTERN2:replace(value, function(
+                        groups: regex.Match
                     ): string
-                        local name = label:match("^@([%w_]+)") or "other"
+                        local label = groups:get(1) as string
+
+                        local name = NAME_PATTERN:find(label)?.:get(1) or "other"
                         return "<span class=\"nuppdoc-annotation\" data-annotation=\""
                             .. name
                             .. "\">"
@@ -398,10 +432,7 @@ local function extractBlocks(text, links, rendered)
                             .. "</span>"
                     end) .. "</div>"
                 end)
-                content = content:gsub(
-                    "(<div class=\"nuppdoc%-annotations\"><span class=\"nuppdoc%-annotation\" data%-annotation=\"binding\">Read%-only binding</span>)</div>%s*<div class=\"nuppdoc%-annotations\">",
-                    "%1 "
-                )
+                content = CONTENT_PATTERN4:replace(content, "${1} ")
                 placeholder(
                     "<section class=\"nuppdoc-api-item\" id=\"" .. htmlEscape(path) .. "\">" .. content .. "</section>"
                 )
@@ -422,7 +453,7 @@ local function extractBlocks(text, links, rendered)
                 index = after - 1
                 local count = 0
                 for _, bodyLine in ipairs(syntax.lines:match(body) or {}) do
-                    if bodyLine:match("^%- ") then
+                    if bodyLine:startswith("- ") then
                         count = count + 1
                     end
                 end
@@ -447,7 +478,7 @@ local function extractBlocks(text, links, rendered)
 
                 local groups: {{string}} = {}
                 for _, bodyLine in ipairs(syntax.lines:match(body) or {}) do
-                    if bodyLine:match("^##%s") then
+                    if EXTRACT_BLOCKS:test(bodyLine) then
                         groups[#groups + 1] = {}
                     end
                     if #groups > 0 then
@@ -509,8 +540,9 @@ local function headingSlugs(text, headingScope: string?)
     local used: {[string]: boolean} = {}
     local namedAnchor, anchorAt = nil, nil
     local activeScope = headingScope
-    for line in (text .. "\n"):gmatch("(.-)\n") do
-        local hashes, heading = line:match("^(#+)%s+(.+)$")
+    for _, line in ipairs(text:split("\n")) do
+        local hashesMatch = HASHES:find(line)
+        local hashes, heading = hashesMatch?.:get(1), hashesMatch?.:get(2) as string
         if hashes then
             local name, badge, lua = headingBadge(heading)
             local base = headingId(heading)
@@ -536,14 +568,14 @@ local function headingSlugs(text, headingScope: string?)
             -- the heading as it reads rather than as it was written.
             slugs[
                 #slugs + 1
-            ] = {id = id, base = base, anchor = explicit, text = name:gsub("[`*_]", ""), badge = badge, lua = lua}
+            ] = {id = id, base = base, anchor = explicit, text = NAME:replace(name, ""), badge = badge, lua = lua}
             out[#out + 1] = (badge or lua) and hashes .. " " .. name or line
         else
             out[#out + 1] = line
-            local explicit = line:match("^<a id=\"([^\"]+)\"></a>$")
+            local explicit = (EXPLICIT:find(line)?.:get(1))
             if explicit then
                 namedAnchor, anchorAt = explicit, #out
-            elseif line:match("%S") then
+            elseif line:trim() ~= "" then
                 namedAnchor, anchorAt = nil, nil
             end
         end
@@ -580,12 +612,16 @@ end
 -- An API page's definition lists: the class that styles them, and each term's
 -- code spans after a leading name, its types, marked as type tokens.
 local function apiDefinitionHtml(rendered: string): string
-    local styled = rendered:gsub("<dl>", "<dl class=\"nuppdoc-api-details\">")
+    local styled = rendered:replace("<dl>", "<dl class=\"nuppdoc-api-details\">")
 
-    return (styled:gsub("<dt>(.-)</dt>", function(term: string): string
-        local named = term:match("^<code>.-</code> %- ") ~= nil
+    return (API_DEFINITION_HTML:replace(styled, function(groups: regex.Match): string
+        local term = groups:get(1) as string
+
+        local named = NAMED:test(term)
         local index = 0
-        local highlighted = term:gsub("<code>(.-)</code>", function(value: string): string
+        local highlighted = HIGHLIGHTED:replace(term, function(groups: regex.Match): string
+            local value = groups:get(1) as string
+
             index = index + 1
             if named and index == 1 then
                 return "<code>" .. value .. "</code>"
@@ -602,7 +638,7 @@ renderMarkdown = function(text: string?, links: Links?, headingShift: integer?, 
     -- A Windows checkout hands the page to us with CRLF endings. The fenced-block
     -- pass is line-oriented and rebuilds its input with LF, so normalize before it
     -- sees a stray carriage return.
-    text = tostring(text or ""):gsub("\r\n?", "\n")
+    text = TEXT:replace(tostring(text or ""), "\n")
     if text == "" then
         return ""
     end
@@ -633,7 +669,9 @@ renderMarkdown = function(text: string?, links: Links?, headingShift: integer?, 
                 targets[slug.anchor] = targets[slug.anchor] or slug.id
             end
         end
-        out = out:gsub("href=\"#([^\"]+)\"", function(target: string): string
+        out = CONTENT_PATTERN:replace(out, function(groups: regex.Match): string
+            local target = groups:get(1) as string
+
             local scoped = targets[target]
             return "href=\"#" .. (scoped and htmlEscape(scoped) or target) .. "\""
         end)
@@ -646,11 +684,11 @@ renderMarkdown = function(text: string?, links: Links?, headingShift: integer?, 
 
     -- Keep the Markdown heading and its scoped anchor, inside the overview it
     -- names. A heading cannot consume intervening paragraphs or other headings.
-    out = out:gsub("(<h[1-6][^>]*>[^\n]-</h[1-6]>)%s*<section class=\"nuppdoc%-overview%-section\">", function(
-        title: string
-    ): string
-        local id = title:match(" id=\"([^\"]+)\"")
-        title = title:gsub("<h([1-6]) ", "<h%1 class=\"nuppdoc-overview-title\" ", 1)
+    out = OUT:replace(out, function(groups: regex.Match): string
+        local title = groups:get(1) as string
+
+        local id = (ID:find(title)?.:get(1))
+        title = TITLE:replace(title, "<h${1} class=\"nuppdoc-overview-title\" ", 1)
         return "<section class=\"nuppdoc-overview-section\"" .. (
             id and " aria-labelledby=\"" .. id .. "\"" or ""
         ) .. ">" .. title
@@ -664,8 +702,8 @@ end
 -- so anything longer keeps its structure.
 export function inlineHtml(text: string?, links: Links?): string
     local out = renderMarkdown(text, links)
-    local inner = out:match("^<p>(.*)</p>$")
-    if inner and not inner:find("<p>", 1, true) then
+    local inner = (INNER:find(out)?.:get(1))
+    if inner and not inner:has("<p>") then
         return inner
     end
 

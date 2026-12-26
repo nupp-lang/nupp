@@ -36,6 +36,7 @@ keeps its sign. A NaN's payload is not kept.
 const storage = require("nupp.runtime.storage")
 const metatable = require("nupp.internal.metatable")
 const protocol = require("nupp.runtime.tableprotocol")
+const textparts = require("nupp.util.internal.textparts")
 
 const VERSION = 1
 
@@ -124,7 +125,7 @@ end
 
 -- One step of the path a refusal names.
 local function step(key: any): string
-    if type(key) == "string" and (key as string):match("^[%a_][%w_]*$") ~= nil then
+    if type(key) == "string" and textparts.isname((key as string)) then
         return "." .. (key as string)
     elseif type(key) == "string" then
         return ("[%q]"):format(key as string)
@@ -142,7 +143,7 @@ local function pathOf(objects: {Met}, index: integer?, key: any): string
         index, key = met.parent, met.key
     end
 
-    return #steps == 0 and "at the root" or "at " .. (table.concat(steps):gsub("^%.", ""))
+    return #steps == 0 and "at the root" or "at " .. (table.concat(steps):cutprefix("."))
 end
 
 -- The keys of `value` that `wanted` wants, in the order they are written. `at`

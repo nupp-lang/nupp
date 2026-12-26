@@ -26,6 +26,7 @@ local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local repeated = require("nupp.compiler.check.repeated")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
+const textparts = require("nupp.util.internal.textparts")
 
 const RUNTIME = "\"nupp.runtime.protocol\""
 const PUBLIC = "\"nupp.protocol\""
@@ -463,12 +464,12 @@ local function ownerNode(c: state.Checker, at: any, n: any): any
     local origin = n.origin or n
     local path: string, made: any
     if origin.moduleName and origin.moduleName ~= c.result.moduleName then
-        path = origin.name:match("[^.]+$") or origin.name
+        path = textparts.last(origin.name, ".") or origin.name
         made = syntax.libraryMember(at, ("%q"):format(origin.moduleName), path)
         return made
     end
     path = origin.runtimePath or origin.name
-    for part in path:gmatch("[^.]+") do
+    for _, part in ipairs(textparts.pieces(path, ".")) do
         if made == nil then
             made = nameNode(at, part)
         else
@@ -508,7 +509,7 @@ local function settle(value: any, wanted: T.Type): nil
         return
     end
     local digits = value.token.text
-    if not digits:match("^%d+$") then
+    if not textparts.isdigits(digits) then
         return
     end
     local suffix = bare == T.float and ".0" or bare.tag == "uint64" and "ULL" or bare.tag == "int64" and "LL" or nil

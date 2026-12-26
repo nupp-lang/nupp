@@ -88,7 +88,7 @@ export function index(s: string, x: string, init: integer?): integer?
     if #x == 0 then
         return from
     end
-    local at = string.find(s, x, from, true)
+    local at = s:index(x, from)
 
     return at
 end

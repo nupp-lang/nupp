@@ -197,7 +197,7 @@ export function build(c: Cursor): Element
                     localname = c.alocals[index]
                     space = c.aspaces[index]
                 else
-                    local colon = string.find(name, ":", 1, true)
+                    local colon = name:index(":")
                     if colon ~= nil then
                         localname = string.sub(name, colon + 1)
                     end
@@ -210,7 +210,7 @@ export function build(c: Cursor): Element
             if resolved then
                 localname = c.tlocal
             else
-                local colon = string.find(localname, ":", 1, true)
+                local colon = localname:index(":")
                 if colon ~= nil then
                     localname = string.sub(localname, colon + 1)
                 end

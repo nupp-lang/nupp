@@ -49,7 +49,7 @@ local function sourceFiles(paths, fs)
     end
     local found = {}
     for _, path in ipairs(fs.listFiles("src")) do
-        if path:match("%.nupp$") then
+        if path:endswith(".nupp") then
             found[#found + 1] = path
         end
     end

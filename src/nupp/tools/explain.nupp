@@ -17,6 +17,11 @@ result states what is known instead of inventing a program to fit a code.
 ]]
 module nupp.tools.explain
 
+const regex = require("regex")
+
+const FAMILY_FOR = regex.compile("^NUPP[0-9][0-9][0-9][0-9]$")
+const FAMILY_FOR_PATTERN = regex.compile("^OPT-[0-9]+$")
+
 --- What is known about one diagnostic code.
 export record Entry
     code: string
@@ -2803,7 +2808,7 @@ for _, entry in ipairs(ENTRIES) do
 end
 
 local function familyFor(code: string): any
-    if not code:match("^NUPP%d%d%d%d$") and not code:match("^OPT%-%d+$") then
+    if not FAMILY_FOR:test(code) and not FAMILY_FOR_PATTERN:test(code) then
         return nil
     end
     for _, family in ipairs(FAMILIES) do

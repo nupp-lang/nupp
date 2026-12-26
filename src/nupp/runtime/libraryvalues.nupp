@@ -836,7 +836,7 @@ hostcalls.stringmeta({__index = stringmembers})
 -- `_G`: the library functions above by their global names, and itself.
 local globals: {[string]: any} = {}
 for name, value in pairs(functions) do
-    if string.find(name, ".", 1, true) == nil then
+    if not name:has(".") then
         globals[name] = value
     end
 end

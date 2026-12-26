@@ -13,6 +13,14 @@ module nupp.tools.lsp.text
 const {type Token} = require("nupp.compiler.syntax.lexer")
 const regex = require("regex")
 
+const REST = regex.compile("(?s)^[Ff][Ii][Ll][Ee]:(.*)$")
+const AUTHORITY = regex.compile("(?s)^//([^/]*)(.*)$")
+const URI_TO_PATH = regex.compile([=[^/[A-Za-z]:[/\\]]=])
+const URI_TO_PATH_PATTERN = regex.compile("^/[A-Za-z]:$")
+const DRIVE = regex.compile([=[^[A-Za-z]:[/\\]]=])
+const DRIVE_PATTERN = regex.compile("^[A-Za-z]:/")
+const HOST = regex.compile("(?s)^//([^/]+)(/.*)$")
+
 const ESCAPED = regex.compile("%([0-9A-Fa-f]{2})")
 const UNSAFE = regex.compile([=[[^0-9A-Za-z\-._~/:]]=], {unicode = false})
 
@@ -48,10 +56,11 @@ export type Hunk = {
 --- Anything that is not a `file:` URI is returned percent-decoded, as the name a
 --- client gave a buffer with no file behind it.
 export function uriToPath(uri: string): string
-    local rest = uri:match("^[Ff][Ii][Ll][Ee]:(.*)$")
+    local rest = (REST:find(uri)?.:get(1))
     local path = rest or uri
     if rest then
-        local authority, after = rest:match("^//([^/]*)(.*)$")
+        local authorityMatch = AUTHORITY:find(rest)
+        local authority, after = authorityMatch?.:get(1), authorityMatch?.:get(2) as string
         if authority then
             local host = authority:lower()
             path = (host == "" or host == "localhost") and after or "//" .. authority .. after
@@ -60,7 +69,7 @@ export function uriToPath(uri: string): string
     path = ESCAPED:replace(path, function(found: regex.Match): string
         return string.char((tonumber(found:get(1) as string, 16) or 0) as integer)
     end)
-    if path:match("^/[A-Za-z]:[/\\]") or path:match("^/[A-Za-z]:$") then
+    if URI_TO_PATH:test(path) or URI_TO_PATH_PATTERN:test(path) then
         path = path:sub(2)
     end
 
@@ -76,11 +85,12 @@ end
 --- `file:src/main.nupp`, which `uriToPath` reads back unchanged: behind `//` its
 --- first segment would read as a host.
 export function pathToUri(path: string): string
-    if path:match("^[A-Za-z]:[/\\]") or path:match("^\\\\") then
-        path = path:gsub("\\", "/")
+    if DRIVE:test(path) or path:startswith("\\\\") then
+        path = path:replace("\\", "/")
     end
-    local prefix = path:match("^[A-Za-z]:/") and "/" or ""
-    local host, rest = path:match("^//([^/]+)(/.*)$")
+    local prefix = DRIVE_PATTERN:find(path)?.text and "/" or ""
+    local hostMatch = HOST:find(path)
+    local host, rest = hostMatch?.:get(1), hostMatch?.:get(2) as string
     if host then
         prefix, path = "//" .. host, rest
     end

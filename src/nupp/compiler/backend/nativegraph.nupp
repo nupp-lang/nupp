@@ -9,6 +9,10 @@ local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
 local finalframe = require("nupp.compiler.vm.nativeframecontract")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const LOWER = regex.compile("^[0-9A-Za-z_.]+$")
+
 local issuedResults: any = metatable.weak("k")
 -- Where the context holds the dispatch table, for each bound input
 -- `sink.derivedHandler` made: only that entry lowers a derived handler.
@@ -280,7 +284,7 @@ local function lower(
         )
     end
     assert(bound.body ~= nil, "S0 graph: retained body owner required")
-    assert(name:match("^[%w_%.]+$") ~= nil, "S0 graph: invalid name")
+    assert(LOWER:test(name), "S0 graph: invalid name")
     assert(
         g.native
         and (

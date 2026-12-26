@@ -13,6 +13,11 @@ local ffi = require("ffi")
 local span = require("bytes.span")
 local spanImplementation = require("nupp.mem.span")
 local utf8 = require("utf8")
+const regex = require("regex")
+
+const ACCEPTED = regex.compile([=[^unsigned char[ *\[]]=])
+const ACCEPTED_PATTERN = regex.compile([=[^char[ *\[]]=])
+const ACCEPTED_PATTERN2 = regex.compile([=[^signed char[ *\[]]=])
 
 --- The largest string value, which travels inside the request's text envelope.
 export const MAX_STRING_BYTES = 64 * 1024
@@ -37,10 +42,8 @@ local function isByteType(pointer: any): boolean
     if known ~= nil then
         return known
     end
-    local name = tostring(ctype):gsub("^ctype<", ""):gsub(">$", ""):gsub("const ", "")
-    local accepted = name:match("^unsigned char[ %*%[]") ~= nil
-        or name:match("^char[ %*%[]") ~= nil
-        or name:match("^signed char[ %*%[]") ~= nil
+    local name = tostring(ctype):cutprefix("ctype<"):cutsuffix(">"):replace("const ", "")
+    local accepted = ACCEPTED:test(name) or ACCEPTED_PATTERN:test(name) or ACCEPTED_PATTERN2:test(name)
     byteTypes[id] = accepted
 
     return accepted

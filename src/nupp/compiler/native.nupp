@@ -885,11 +885,11 @@ local FEATURES: {[string]: Feature} = {
 -- Facades can load their backend by a computed name. This relation is a
 -- prerequisite for optional source discovery, separate from feature effects.
 local function modulename(name: string): boolean
-    if name == "" or name:sub(1, 1) == "." or name:sub(-1) == "." or name:find("..", 1, true) then
+    if name == "" or name:sub(1, 1) == "." or name:sub(-1) == "." or name:has("..") then
         return false
     end
-    for part in name:gmatch("[^.]+") do
-        if not part:match("^[%a_][%w_]*$") then
+    for _, part in ipairs(textparts.pieces(name, ".")) do
+        if not textparts.isname(part) then
             return false
         end
     end
@@ -958,7 +958,7 @@ export function decorateGlobals(globals: {[string]: any}, globalTypes: {[string]
 
     for path, effect in pairs(byGlobal) do
         local parts = {}
-        for part in path:gmatch("[^.]+") do
+        for _, part in ipairs(textparts.pieces(path, ".")) do
             parts[#parts + 1] = part
         end
         local entry = globals[parts[1]]

@@ -1,5 +1,10 @@
 module nupp.compiler.vm.specializationcontract
 
+const regex = require("regex")
+
+const ENDPOINT = regex.compile("^-?[0-9]+$")
+const DIGITS = regex.compile("^0+")
+
 local operations = {
     assertConstant = true,
     specializeValue = true,
@@ -37,10 +42,10 @@ end
 -- Decimal strings preserve all int64 endpoints on every compiler host. Domain
 -- arithmetic is capped before accumulation, never performed in an int64 word.
 local function endpoint(text: string): (boolean, string)
-    assert(type(text) == "string" and text:match("^%-?%d+$"), "specialization bounds require decimal integers")
+    assert(type(text) == "string" and ENDPOINT:find(text)?.text, "specialization bounds require decimal integers")
     local negative = text:sub(1, 1) == "-"
     local digits = negative and text:sub(2) or text
-    digits = digits:gsub("^0+", "")
+    digits = DIGITS:replace(digits, "")
     if digits == "" then
         return false, "0"
     end

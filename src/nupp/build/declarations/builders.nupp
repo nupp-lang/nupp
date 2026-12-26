@@ -26,6 +26,15 @@ const oracle = require("nupp.compiler.backend.oracle")
 const ir = require("nupp.compiler.backend.ir")
 const regex = require("regex")
 
+const DIGITS = regex.compile("[uU]?[lL][lL]$")
+const HEX = regex.compile("^0[xX]([0-9A-Fa-f]+)$")
+const DIGIT = regex.compile("[0-9A-Fa-f]")
+const NUMBER_OF = regex.compile("[uU][lL][lL]$")
+const NUMBER_OF_PATTERN = regex.compile("^0[xX]")
+const NUMBER_OF_PATTERN2 = regex.compile("[.eE]")
+const KIND = regex.compile("[0-9A-Za-z_]+[[:space:]]*:[[:space:]]*([0-9A-Za-z_]+)")
+const CONSTANT = regex.compile("([0-9A-Za-z_]+)$")
+
 const LITERAL = regex.compile([=[^(?:([0-9A-Za-z_]+)[[:space:]]*=[[:space:]]*)?([0-9A-Za-z.]+)\n$]=])
 const SIGNATURE = regex.compile([=[^(\([^()]*(?:\([^()]*\)[^()]*)*\))[[:space:]]*:[[:space:]]*([0-9A-Za-z_]+)]=])
 
@@ -152,13 +161,14 @@ end
 
 -- The integer `text` spells, a `uint64` as the bits it has.
 local function integerOf(text: string): integer
-    local digits = text:gsub("[uU]?[lL][lL]$", "")
-    local hex = digits:match("^0[xX](%x+)$")
+    local digits = DIGITS:replace(text, "")
+    local hex = (HEX:find(digits)?.:get(1))
     if hex == nil then
         return math.tointeger(tonumber(digits)) as integer
     end
     local value: integer = 0
-    for digit in (hex as string):gmatch("%x") do
+    for digitMatch in DIGIT:each((hex as string)) do
+        local digit = digitMatch.text
         value = value << 4 | (tonumber(digit, 16) as integer)
     end
 
@@ -176,9 +186,9 @@ end
 
 -- The kind and the text of number literal `text`: a float as its bits.
 local function numberOf(text: string): Constant
-    if text:match("[uU][lL][lL]$") ~= nil then
+    if NUMBER_OF:test(text) then
         return {kind = "uint64", text = integerText(integerOf(text))}
-    elseif text:match("^0[xX]") == nil and text:match("[%.eE]") ~= nil then
+    elseif not NUMBER_OF_PATTERN:test(text) and NUMBER_OF_PATTERN2:test(text) then
         return {kind = "float64", text = integerText(oracle.encode(tonumber(text) as float64, ir.F64))}
     end
 
@@ -233,7 +243,8 @@ end
 -- The kinds of a parameter list's text.
 local function parameterKinds(text: string): {string}
     local kinds: {string} = {}
-    for kind in text:gmatch("[%w_]+%s*:%s*([%w_]+)") do
+    for kindMatch in KIND:each(text) do
+        local kind = kindMatch:get(1) as string
         kinds[#kinds + 1] = kind
     end
 
@@ -274,7 +285,7 @@ local function declaration(unit: Unit, node: any, name: string, field: string): 
     for index, kind in ipairs(signature.params) do
         params[index] = ("%q"):format(kind)
     end
-    local constant = ((name:match("([%w_]+)$") as string) .. "_" .. field):upper()
+    local constant = ((CONSTANT:find(name)?.:get(1) as string) .. "_" .. field):upper()
     module.declared[key] = constant
     module.declarations[
         #module.declarations + 1
@@ -775,7 +786,7 @@ end
 -- The calls whose result the instruction decides when it decides their
 -- arguments.
 local function pureCall(callee: string): boolean
-    return callee:match("^program%.") ~= nil
+    return callee:startswith("program.")
         or callee == "native.offset"
         or callee == "native.word"
         or callee == "native.index"

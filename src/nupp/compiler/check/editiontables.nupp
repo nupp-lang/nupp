@@ -19,6 +19,9 @@ local T = require("nupp.compiler.types")
 local editiontypes = require("nupp.compiler.check.editiontypes")
 local S = require("nupp.compiler.check.syntaxreads")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
+const regex = require("regex")
+
+const TYPE_NAME = regex.compile([[(?-u:\b{start})([0-9A-Za-z_]+)(?-u:\b{end})]])
 
 local type View = syntaxview.View
 
@@ -61,7 +64,9 @@ local function typeName(t: T.Type?): string
     end
     local text = T.tostring(base)
 
-    return (text:gsub("%f[%w_]([%w_]+)%f[^%w_]", function(word: string): string
+    return (TYPE_NAME:replace(text, function(groups: regex.Match): string
+        local word = groups:get(1) as string
+
         return editiontypes.shortName(word) or word
     end))
 end

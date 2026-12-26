@@ -24,6 +24,15 @@ const {type Arena} = require("nupp.compiler.syntax.triviaarena")
 
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local tokenarena = require("nupp.compiler.syntax.tokenarena")
+const regex = require("regex")
+
+const QUOTED = regex.compile([[(?s)(\\?)(.)]])
+const EQUALS = regex.compile([[^\[(=*)\[]])
+const MARGIN = regex.compile([[\n([ \t]*)$]])
+const LINE = regex.compile([=[[^ \t]]=])
+const INDENT = regex.compile([[^[ \t]*]])
+const FIRST = regex.compile([[^[^\n]*]])
+const BODY = regex.compile([[\n([^\n]+)]])
 
 ----------------------------------------------------------------------------
 -- Trivia
@@ -268,17 +277,19 @@ export type LexError = {
 }
 
 export const KEYWORDS: {[string]: boolean} = {}
-for word in (
-    "and break do else elseif end false for function goto if in local "
-    .. "nil not or repeat return then true until while"
-):gmatch("%S+") do
+for _, word in ipairs(
+    (
+        "and break do else elseif end false for function goto if in local "
+        .. "nil not or repeat return then true until while"
+    ):fields()
+) do
     KEYWORDS[word] = true
 end
 
 -- Words a `.nupp` file reserves on top of Lua's. A `.lua` file keeps them as names, so
 -- plain Lua that uses one as a variable or a field still reads as it always did.
 export const RESERVED: {[string]: boolean} = {}
-for word in ("continue export global interface sealed struct switch"):gmatch("%S+") do
+for _, word in ipairs(("continue export global interface sealed struct switch"):fields()) do
     RESERVED[word] = true
 end
 
@@ -291,15 +302,15 @@ end
 -- Longest-match operator table, grouped by length.
 local OPS4: {[string]: boolean} = {["~>>="] = true}
 local OPS3: {[string]: boolean} = {}
-for op in ("~>> ... <<= >>= //= ..= ??="):gmatch("%S+") do
+for _, op in ipairs(("~>> ... <<= >>= //= ..= ??="):fields()) do
     OPS3[op] = true
 end
 local OPS2: {[string]: boolean} = {}
-for op in ("<< >> == ~= <= >= ?. :: // .. -> ?? += -= *= /= %= &= |= " .. "&& || !="):gmatch("%S+") do
+for _, op in ipairs(("<< >> == ~= <= >= ?. :: // .. -> ?? += -= *= /= %= &= |= " .. "&& || !="):fields()) do
     OPS2[op] = true
 end
 local OPS1: {[string]: boolean} = {}
-for op in ("+ - * / % ^ # & ~ | < > = ( ) { } [ ] ; : , . ? @ !"):gmatch("%S+") do
+for _, op in ipairs(("+ - * / % ^ # & ~ | < > = ( ) { } [ ] ; : , . ? @ !"):fields()) do
     OPS1[op] = true
 end
 
@@ -1231,7 +1242,10 @@ end
 --- becomes `\n`. Every escape is stepped over as a pair, so a `\"` in the body is
 --- already the one escape it needs and a `\\` before a quote does not hide it.
 export function quoteBacktickBody(body: string): string
-    local quoted = body:gsub("(\\?)(.)", function(backslash: string, char: string): string
+    local quoted = QUOTED:replace(body, function(found: regex.Match): string
+        local backslash = found:get(1) as string
+        local char = found:get(2) as string
+
         if backslash ~= "" then
             if char == "`" or char == "$" then
                 return char
@@ -1311,25 +1325,25 @@ end
 --- first newline after a long-string opener; this mirrors that rule before stripping
 --- the margin and renders the result as a normal quoted Lua literal.
 export function dedentLongString(text: string): string
-    local equals = text:match("^%[(=*)%[")
+    local equals = (EQUALS:find(text)?.:get(1))
     if equals == nil then
         return text
     end
     local delimiterLength = #equals + 2
     local body = text:sub(delimiterLength + 1, #text - delimiterLength)
-    body = body:gsub("\r\n", "\n"):gsub("\r", "\n")
+    body = body:replace("\13\n", "\n"):replace("\13", "\n")
     if body:sub(1, 1) == "\n" then
         body = body:sub(2)
     end
-    local margin = body:match("\n([ \t]*)$")
+    local margin = (MARGIN:find(body)?.:get(1))
     if margin then
         body = body:sub(1, #body - #margin)
     else
         --- The common byte prefix keeps mixed tabs and spaces unambiguous: only the
         --- indentation text every nonblank line actually shares is removed.
-        for line in (body .. "\n"):gmatch("([^\n]*)\n") do
-            if line:find("[^ \t]") then
-                local indent = line:match("^[ \t]*") or ""
+        for _, line in ipairs(body:split("\n")) do
+            if LINE:test(line) then
+                local indent = INDENT:find(line)?.text or ""
                 if margin == nil then
                     margin = indent
                 else
@@ -1352,8 +1366,10 @@ export function dedentLongString(text: string): string
             return line
         end
 
-        local first = body:match("^[^\n]*") or ""
-        body = strip(first) .. body:sub(#first + 1):gsub("\n([^\n]+)", function(line: string): string
+        local first = FIRST:find(body)?.text or ""
+        body = strip(first) .. BODY:replace(body:sub(#first + 1), function(found: regex.Match): string
+            local line = found:get(1) as string
+
             return "\n" .. strip(line)
         end)
     end
@@ -1368,19 +1384,19 @@ export function literalstring(text: string, dedent: boolean?): string?
     if decoded ~= nil then
         return decoded
     end
-    local equals = text:match("^%[(=*)%[")
+    local equals = (EQUALS:find(text)?.:get(1))
     if equals == nil then
         return nil
     end
     local closing = "]" .. equals .. "]"
-    local at = text:find(closing, #equals + 3, true)
+    local at = text:index(closing, #equals + 3)
     if at == nil or at + #closing - 1 ~= #text then
         return nil
     end
     if dedent then
         return dedentLongString(text)
     end
-    local body = text:sub(#equals + 3, -#equals - 3):gsub("\r\n", "\n"):gsub("\n\r", "\n"):gsub("\r", "\n")
+    local body = text:sub(#equals + 3, -#equals - 3):replace("\13\n", "\n"):replace("\n\13", "\n"):replace("\13", "\n")
 
-    return (body:gsub("^\n", ""))
+    return ((body:cutprefix("\n")))
 end

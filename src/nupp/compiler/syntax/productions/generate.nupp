@@ -13,6 +13,9 @@ module nupp.compiler.syntax.productions.generate
 
 local declare = require("nupp.compiler.syntax.productions.declare")
 local productions = require("nupp.compiler.syntax.productions")
+const regex = require("regex")
+
+const UPPER = regex.compile("([a-z])([A-Z])")
 
 --- Where the generated module is checked in, from the repository root.
 export const PATH: string = "src/nupp/compiler/syntax/syntaxtree.nupp"
@@ -25,7 +28,7 @@ const WIDTH = 88
 
 local function comment(lines: {string}, indent: string, text: string)
     local line = indent .. "---"
-    for word in text:gmatch("%S+") do
+    for _, word in ipairs(text:fields()) do
         if #line + 1 + #word > WIDTH and line ~= indent .. "---" then
             lines[#lines + 1] = line
             line = indent .. "---"
@@ -36,7 +39,7 @@ local function comment(lines: {string}, indent: string, text: string)
 end
 
 local function upper(name: string): string
-    return (name:gsub("(%l)(%u)", "%1_%2"):upper())
+    return (UPPER:replace(name, "${1}_${2}"):upper())
 end
 
 local function accessor(item: declare.Field): (string, string)

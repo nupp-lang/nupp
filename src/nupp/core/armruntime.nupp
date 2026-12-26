@@ -11,6 +11,9 @@ local runner = require("nupp.core.unitrunner")
 local context = require("nupp.runtime.core.context")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local targetlayout = require("nupp.compiler.targetlayout")
+const regex = require("regex")
+
+const SUFFIX = regex.compile([[([^.]+\.[^.]+)$]])
 
 const DARWIN = "aarch64-apple-darwin"
 const LINUX = "aarch64-unknown-linux-gnu"
@@ -152,10 +155,10 @@ export function emit(
     local used: {[string]: boolean} = {}
     for _, name in ipairs(names) do
         if public[name] then
-            local suffix = assert(name:match("([^.]+%.[^.]+)$"))
-            symbols[name] = prefix .. (suffix:gsub("%.", "_"))
+            local suffix = assert(SUFFIX:find(name)?.:get(1))
+            symbols[name] = prefix .. (suffix:replace(".", "_"))
         else
-            symbols[name] = prefix .. "unit_" .. (name:gsub("^nupp%.runtime%.", ""):gsub("%.", "_"))
+            symbols[name] = prefix .. "unit_" .. (name:cutprefix("nupp.runtime."):replace(".", "_"))
         end
         local symbol = assert(symbols[name])
         assert(not used[symbol], "duplicate ARM64 assembler symbol: " .. symbol)

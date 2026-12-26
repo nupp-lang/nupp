@@ -3,12 +3,14 @@ module nupp.compiler.apiidentity
 -- Public identities are independent of the source path carrying their declarations.
 -- Keep the preceding surface accepted until its compiler can bootstrap the move.
 
+const textparts = require("nupp.util.internal.textparts")
+
 local ROOTS: {
     [string]: string
 } = {["nupp.simd"] = "simd", ["nupp.events"] = "events", ["nupp.gpu"] = "io.gpu", ["nupp.math"] = "math",}
 local PUBLIC_ROOTS: {[string]: boolean} = {own = true, types = true, debug = true}
 for _, path in pairs(ROOTS) do
-    local root = path:match("^[^.]+")
+    local root = textparts.first(path, ".")
     if root then
         PUBLIC_ROOTS[root] = true
     end
@@ -80,7 +82,7 @@ end
 
 -- A written path has intrinsic meaning only through the binding that owns its root.
 export function sourcePath(c: any, written: string): string?
-    local root = written:match("^[^.]+")
+    local root = textparts.first(written, ".")
     if not root then
         return nil
     end
@@ -104,7 +106,7 @@ export function sourcePath(c: any, written: string): string?
     end
     -- Environment-free fragment checks still resolve compiler type constructors.
     -- A lexical declaration always takes precedence over this intrinsic surface.
-    if not entry and not c.env and c.opts and c.opts.strict == false and written:match("^types%.") then
+    if not entry and not c.env and c.opts and c.opts.strict == false and written:startswith("types.") then
         return written
     end
     if not entry and PUBLIC_ROOTS[root] and c.env then

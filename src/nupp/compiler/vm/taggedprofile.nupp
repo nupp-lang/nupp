@@ -31,6 +31,7 @@ local recordfacts = require("nupp.compiler.vm.recordfacts")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordscalars = require("nupp.compiler.vm.recordscalars")
 local coverage = require("nupp.compiler.coverage")
+const textparts = require("nupp.util.internal.textparts")
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
 local cleanupProfile = taggedstatements.cleanupProfile
@@ -519,7 +520,7 @@ materialized = function(ctx: any, node: any, item: any): integer?
         return ctx.emit(node, "GetIdx", {module, stringConstant(ctx, node, "keyedFieldCodec")}, "tagged")
     elseif tag == "typeobject" then
         local value: integer? = nil
-        for member in (item.path as string):gmatch("[^.]+") do
+        for _, member in ipairs(textparts.pieces((item.path as string), ".")) do
             if value == nil then
                 local token = need(made.tokens[member], "a materialized type object has no reference")
                 value = ctx.expression({kind = "name", token = token, token}, "tagged")

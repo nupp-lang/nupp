@@ -20,6 +20,10 @@ module nupp.core.stitch
 const cache = require("nupp.core.stitch.cache")
 const patch = require("nupp.core.stitch.patch")
 const variants = require("nupp.core.stencils.variants")
+const regex = require("regex")
+
+const KIND = regex.compile("^NUPP_HOLE_([A-Z]+)_?([A-Z]?)_?([A-Z]?)$")
+
 const {type Cache} = require("nupp.core.stitch.cache")
 const {type Piece} = require("nupp.core.stencils.format")
 const {type Stencil} = require("nupp.core.stencils.format")
@@ -439,7 +443,7 @@ local function place(state: State, outside: {string}, stubs: {[string]: integer}
 
     local function reach(piece: Piece, at: Chunk): nil
         for _, hole in ipairs(piece.holes) do
-            local open = at.pieces[hole.to] == nil and hole.to ~= "data" and not hole.to:find("^NUPP_HOLE_")
+            local open = at.pieces[hole.to] == nil and hole.to ~= "data" and not hole.to:startswith("NUPP_HOLE_")
             if (open or hole.to == "NUPP_HOLE_EXIT") and stubs[hole.to] == nil then
                 stubs[hole.to] = 0
                 outside[#outside + 1] = hole.to
@@ -497,7 +501,8 @@ local function valueOf(state: State, at: Chunk, stubs: {[string]: integer}, data
         if piece ~= nil then
             return piece as integer
         end
-        local kind, class, field = name:match("^NUPP_HOLE_(%u+)_?(%u?)_?(%u?)$")
+        local kindMatch = KIND:find(name)
+        local kind, class, field = kindMatch?.:get(1), kindMatch?.:get(2) as string, kindMatch?.:get(3) as string
 
         return switch kind or "" do
             case "NEXT" -> at.nextLands == nil and at.offset + #at.code or landing(at.nextLands)

@@ -295,7 +295,7 @@ export function tlsWrap(
     protocols: string,
     verify: boolean
 ): (integer?, string?)
-    if hostname:find("\n", 1, true) ~= nil or hostname:find("\0", 1, true) ~= nil then
+    if hostname:has("\n") or hostname:has("\0") then
         close(stream)
 
         return nil, "invalid TLS hostname"

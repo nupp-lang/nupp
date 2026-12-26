@@ -9,6 +9,9 @@ rather than resolved.
 module nupp.tools.cli.build
 
 local cliModule = require("io.cli")
+const regex = require("regex")
+
+const NAME = regex.compile("[^,[:space:]]+")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -266,7 +269,8 @@ local function run(options: any): integer
     local without: {string}? = nil
     if values.without ~= nil then
         local names: {string} = {}
-        for name in (values.without as string):gmatch("[^,%s]+") do
+        for nameMatch in NAME:each((values.without as string)) do
+            local name = nameMatch.text
             names[#names + 1] = name
         end
         without = names

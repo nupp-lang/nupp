@@ -20,6 +20,10 @@ vocabulary for the same thing.
 module nupp.compiler.aot.target
 
 local targetLayout = require("nupp.compiler.targetlayout")
+const regex = require("regex")
+
+const TRIPLE_ARCHITECTURE = regex.compile([[^([^\-]+)]])
+const SYMBOL = regex.compile("[^0-9A-Za-z_]")
 
 --- The widest vector each CPU feature tier has a register class for.
 ---
@@ -74,7 +78,7 @@ end
 
 --- The architecture one triple names.
 local function tripleArchitecture(triple: string): string
-    return triple:match("^([^-]+)") or triple
+    return TRIPLE_ARCHITECTURE:find(triple)?.:get(1) or triple
 end
 
 --- The triple this machine is, or nothing when it is not a modeled target.
@@ -92,11 +96,11 @@ end
 --- what it decides is how a shared library is produced and what it is called,
 --- which belong to where the artifact will run.
 export function system(triple: string): string
-    if triple:find("emscripten", 1, true) ~= nil then
+    if triple:has("emscripten") then
         return "emscripten"
-    elseif triple:find("darwin", 1, true) ~= nil then
+    elseif triple:has("darwin") then
         return "darwin"
-    elseif triple:find("windows", 1, true) ~= nil then
+    elseif triple:has("windows") then
         return "windows"
     end
 
@@ -251,7 +255,7 @@ end
 
 --- A tier's stable symbol suffix.
 export function symbol(symbol: string, tier: string): string
-    return symbol .. "__" .. tier:gsub("[^%w_]", "_")
+    return symbol .. "__" .. SYMBOL:replace(tier, "_")
 end
 
 --- The detector value one x86-64 tier corresponds to.

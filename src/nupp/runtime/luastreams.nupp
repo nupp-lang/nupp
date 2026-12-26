@@ -286,7 +286,7 @@ local function readline(s: Stream, chop: boolean): string?
     local parts: {string} = {}
     local newline = false
     while fill(s) do
-        local stop = string.find(s.input, "\n", s.at, true)
+        local stop = s.input:index("\n", s.at)
         if stop ~= nil then
             parts[#parts + 1] = string.sub(s.input, s.at, chop and stop - 1 or stop)
             s.at = stop + 1

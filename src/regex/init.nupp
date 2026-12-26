@@ -220,7 +220,7 @@ local function template(source: string): {Piece}
     local at = 1
     local count = #source
     while at <= count do
-        local dollar = string.find(source, "$", at, true)
+        local dollar = source:index("$", at)
         if dollar == nil then
             literal[#literal + 1] = string.sub(source, at)
             break
@@ -231,7 +231,7 @@ local function template(source: string): {Piece}
             literal[#literal + 1] = "$"
             at = dollar + 2
         elseif after == 123 then
-            local close = string.find(source, "}", dollar + 2, true)
+            local close = source:index("}", dollar + 2)
             local name = close and string.sub(source, dollar + 2, close - 1) or ""
             if close == nil or name == "" then
                 literal[#literal + 1] = "$"

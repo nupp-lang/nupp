@@ -5,6 +5,12 @@ local targetLayout = require("nupp.compiler.targetlayout")
 local metatable = require("nupp.internal.metatable")
 const regex = require("regex")
 
+const ROOTED = regex.compile([=[^[/\\]]=])
+const DRIVE = regex.compile([=[^[A-Za-z]:[/\\]]=])
+const NAME = regex.compile([[(NUPP_[0-9A-Za-z_]+_LIBRARY)=([^\r\n]+)]])
+const FOUND = regex.compile([=[([^\r\n]+)[[:space:]]*$]=])
+const LINE = regex.compile([[[^\r\n]+]])
+
 export type Binding = {
     name: string,
     reference: string,
@@ -18,7 +24,7 @@ export type Binding = {
 export type Plan = {bindings: {[string]: Binding}}
 
 local function rooted(root: string, path: string): string
-    if path:match("^[/\\]") or path:match("^%a:[/\\]") then
+    if ROOTED:test(path) or DRIVE:test(path) then
         return fs.absolute(path)
     end
     return fs.absolute(fs.join(root, path))
@@ -27,9 +33,9 @@ end
 --- Returns the shared-library filename for a target triple or the current host.
 export function filename(name: string, target: string?): string
     local platform = (target or targetLayout.hostKey() or ""):lower()
-    if platform:find("windows", 1, true) then
+    if platform:has("windows") then
         return name .. ".dll"
-    elseif platform:find("darwin", 1, true) or platform == "osx" then
+    elseif platform:has("darwin") or platform == "osx" then
         return "lib" .. name .. ".dylib"
     end
 
@@ -39,7 +45,7 @@ end
 -- Pinned Windows libraries can use the toolchain's "lib" prefix.
 export function installedFilenames(name: string, target: string?): {string}
     local file = filename(name, target)
-    if file:match("%.dll$") then
+    if file:endswith(".dll") then
         return {file, "lib" .. file}
     end
 
@@ -110,7 +116,8 @@ end
 -- Records what `scripts/c-library-paths` answered for `variable`.
 local function settle(script: string, variable: string, code: integer, text: string): Provisioned
     local path: string? = nil
-    for name, value in text:gmatch("(NUPP_[%w_]+_LIBRARY)=([^\r\n]+)") do
+    for nameMatch in NAME:each(text) do
+        local name, value = nameMatch:get(1) as string, nameMatch:get(2) as string
         if name == variable then
             path = value
         end
@@ -229,7 +236,7 @@ local function opensslLibraries(root: string, capture: any): string?
     -- Asked without a shell, which on Windows is cmd.
     local status, output = capture({"sh", root .. "/scripts/toolchain", "openssl"}, {cwd = root})
     local ok = status == 0
-    local found = tostring(output or ""):match("([^\r\n]+)%s*$")
+    local found = (FOUND:find(tostring(output or ""))?.:get(1))
     if not ok or found == nil then
         return nil
     end
@@ -464,7 +471,7 @@ export function resolve(root: string, config: any, options: any?): Plan
             ):format(name)
         else
             local base = dependency.library or name
-            base = base:gsub("%-", "_")
+            base = base:replace("-", "_")
             local produced = dependency.output or fs.join(outDir, "lib/" .. filename(base, target))
             local at = rooted(root, produced)
             if regularFile(at) then
@@ -524,7 +531,8 @@ export function resolve(root: string, config: any, options: any?): Plan
             end
         end
         local inputs: {string} = {}
-        for line in pins:gmatch("[^\r\n]+") do
+        for lineMatch in LINE:each(pins) do
+            local line = lineMatch.text
             for _, prefix in ipairs(prefixes) do
                 if line:sub(1, #prefix) == prefix then
                     inputs[#inputs + 1] = line

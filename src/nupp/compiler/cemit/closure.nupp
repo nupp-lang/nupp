@@ -11,6 +11,9 @@ local guestlayout = require("nupp.core.guestlayout")
 local names = require("nupp.compiler.cemit.names")
 local handlers = require("nupp.compiler.pe.handlers")
 local types = require("nupp.compiler.cemit.types")
+const regex = require("regex")
+
+const NAME = regex.compile([[require\("(nupp\.runtime\.[0-9A-Za-z.]+)"\)]])
 
 const HANDLER_PARAMETERS = 6
 
@@ -49,7 +52,8 @@ local function requiredModules(state: any, start: {string}): {string}
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
+        for nameMatch in NAME:each(text) do
+            local name = nameMatch:get(1) as string
             if not seen[name] then
                 seen[name] = true
                 if pcall(state.session.module, name) then

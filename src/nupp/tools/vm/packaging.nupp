@@ -4,6 +4,11 @@ module nupp.tools.vm.packaging
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 local hash = require("nupp.compiler.hash")
+const regex = require("regex")
+
+const CORE_SEED = regex.compile([[^[0-9A-Za-z._\-]+$]])
+const HOST = regex.compile("^([^[:space:]]+)")
+const NAME = regex.compile([[\.so\.[0-9]+$]])
 
 --- What a packaged core seed is.
 export type CoreSeed = {
@@ -79,7 +84,7 @@ export function coreSeed(
     directory: string
 ): (CoreSeed?, string?)
     local fixpoint = require("nupp.tools.vm.fixpoint")
-    if not revision:match("^[%w._-]+$") then
+    if not CORE_SEED:test(revision) then
         return nil, "the source revision must be a plain name: " .. revision
     end
     if not fixpoint.coreRuntime(runtime) then
@@ -89,7 +94,7 @@ export function coreSeed(
         return nil, compiler .. " is not a core compiler"
     end
     local hostStatus, hostOutput = process.capture({"sh", fs.join(root, "scripts/stage0-runtime"), "--host"})
-    local host = hostStatus == 0 and tostring(hostOutput):match("^(%S+)") or nil
+    local host = hostStatus == 0 and HOST:find(tostring(hostOutput))?.:get(1) or nil
     if host == nil or host == "unsupported" then
         return nil, "the core runs on no host this machine is"
     end
@@ -137,7 +142,7 @@ export function coreSeed(
     end
     local runtimeLibraries = fs.join(transport, "lib")
     local runtimeNotices = fs.join(transport, "notices")
-    local macos = host:match("%-apple%-darwin$") ~= nil
+    local macos = host:endswith("-apple-darwin")
     if fs.exists(runtimeLibraries) then
         if not fs.exists(fs.join(staging, "lib")) then
             fs.mkdir(fs.join(staging, "lib"))
@@ -145,7 +150,7 @@ export function coreSeed(
         for name, kind in fs.children(runtimeLibraries) do
             -- dylib IDs name the actual file. ELF SONAMEs may be symlinks,
             -- which the seed records as ordinary files under the SONAME.
-            if (macos and kind == "file" and name:match("%.dylib$")) or (not macos and name:match("%.so%.%d+$")) then
+            if (macos and kind == "file" and name:endswith(".dylib")) or (not macos and NAME:test(name)) then
                 copies["lib/" .. name] = fs.join(runtimeLibraries, name)
             end
         end
@@ -153,7 +158,7 @@ export function coreSeed(
     if fs.exists(runtimeNotices) then
         fs.mkdir(fs.join(staging, "notices"))
         for name, kind in fs.children(runtimeNotices) do
-            if kind == "file" and name:match("%.txt$") then
+            if kind == "file" and name:endswith(".txt") then
                 copies["notices/" .. name] = fs.join(runtimeNotices, name)
             end
         end

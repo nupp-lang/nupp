@@ -1,12 +1,15 @@
 module nupp.tools.cli.error
 
 const terminal = require("io.cli")
+const regex = require("regex")
+
+const MESSAGE = regex.compile([[^[^\n]*?:[0-9]+: nupp:]])
 
 --- Wraps prose without breaking long words such as option names and paths.
 export function wrap(text: string, width: integer): {string}
     local lines: {string} = {}
     local line = ""
-    for word in text:gmatch("%S+") do
+    for _, word in ipairs(text:fields()) do
         if line == "" then
             line = word
         elseif #line + #word + 1 <= width then
@@ -29,7 +32,7 @@ end
 --- two tools reporting one failure.
 export function message(text: unknown): string
     local rendered = tostring(text)
-    if rendered:find("^nupp:") or rendered:find("^[^\n]-:%d+: nupp:") then
+    if rendered:startswith("nupp:") or MESSAGE:test(rendered) then
         return rendered
     end
 

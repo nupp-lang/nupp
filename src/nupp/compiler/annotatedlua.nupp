@@ -12,6 +12,33 @@ local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const NAME = regex.compile([=[(?s)^([A-Za-z_][0-9A-Za-z_\-]*)[[:space:]]*(.*)$]=])
+const BODY = regex.compile("(?s)^---[[:space:]]*@(.+)$")
+const BODY_PATTERN = regex.compile("(?s)^--[[:space:]]+@(.+)$")
+const MEMBER = regex.compile([=[(?s)^---[[:space:]]*\|[[:space:]]*(.+)$]=])
+const OPENER = regex.compile([[^(--\[=*\[)]])
+const CONTENTS = regex.compile([[\]=*\]$]])
+const PREFIX = regex.compile([=[(?s)^([[:space:]]*\*?[[:space:]]*)@(.+)$]=])
+const PREFIX_PATTERN = regex.compile("(?s)^([[:space:]]*---?[[:space:]]*)@(.+)$")
+const SAFE = regex.compile("[^0-9A-Za-z_]")
+const SAFE_SEGMENT = regex.compile("^[0-9]")
+const DECLARED_NAME = regex.compile("^([^[:space:]:]+)")
+const TEXT = regex.compile("^async[[:space:]]+")
+const TEXT_PATTERN = regex.compile([=[([A-Za-z_][0-9A-Za-z_]*)\?[[:space:]]*:[[:space:]]*]=])
+const TEXT_PATTERN2 = regex.compile([=[([0-9A-Za-z_.]+)\[\]]=])
+const TEXT_PATTERN3 = regex.compile(
+    "table[[:space:]]*<[[:space:]]*([^<>,]+)[[:space:]]*,[[:space:]]*([^<>]+)[[:space:]]*>"
+)
+const HASH = regex.compile([=[[[:space:]]+\#[[:space:]]+]=])
+const PARSED_TYPE = regex.compile("[[:space:]]")
+const NAME_PATTERN = regex.compile("(?s)^([^[:space:]]+)[[:space:]]+(.+)$")
+const DECLARATION_SOURCE = regex.compile([=[(?s)[[:space:]]+\#.*$]=])
+const FOREIGN = regex.compile("(?s)^([^[:space:]:]+)[[:space:]]*:?[[:space:]]*(.*)$")
+const KEY_TYPE = regex.compile([[(?s)^\[(.+)\]$]])
+const OPERATION = regex.compile("(?s)^([A-Za-z_][0-9A-Za-z_]*)[[:space:]]*:[[:space:]]*(.+)$")
+const NAME_PATTERN2 = regex.compile("^([A-Za-z_][0-9A-Za-z_]*)")
 
 const FUN = regex.compile([[\bfun\b]], {unicode = false})
 const PARENTHESIZED_ARRAY = regex.compile([=[(\([^()]*(?:\([^()]*(?:\([^()]*\)[^()]*)*\)[^()]*)*\))\[\]]=])
@@ -47,7 +74,7 @@ export record Tag
 end
 
 local function trim(text: string): string
-    return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+    return (text:trimstart():trimend())
 end
 
 local function appendTag(
@@ -62,7 +89,8 @@ local function appendTag(
     if not body then
         return
     end
-    local name, value = body:match("^([%a_][%w_-]*)%s*(.*)$")
+    local nameMatch = NAME:find(body)
+    local name, value = nameMatch?.:get(1), nameMatch?.:get(2) as string
     if name then
         out[
             #out + 1
@@ -90,8 +118,8 @@ local function readTags(source: string, parsedTokens: {lexer.Token}?): {Tag}
         for index = 1, token.triviaCount do
             local kind, text, offset, line, col = lexer.triviaFields(token, index)
             if kind == "comment" then
-                local body = text:match("^%-%-%-%s*@(.+)$") or text:match("^%-%-%s+@(.+)$")
-                local member = not body and text:match("^%-%-%-%s*|%s*(.+)$") or nil
+                local body = BODY:find(text)?.:get(1) or BODY_PATTERN:find(text)?.:get(1)
+                local member = not body and MEMBER:find(text)?.:get(1) or nil
                 if body then
                     local at = text:index("@") as integer
                     appendTag(out, body, line, col + at - 1, offset + at - 1, text:sub(at), offset + #text)
@@ -109,14 +137,16 @@ local function readTags(source: string, parsedTokens: {lexer.Token}?): {Tag}
                         triviaEnd = offset + #text
                     )
                 else
-                    local opener = text:match("^(%-%-%[=*%[)")
+                    local opener = (OPENER:find(text)?.:get(1))
                     if opener then
-                        local contents = text:sub(#opener + 1):gsub("%]=*%]$", "")
+                        local contents = CONTENTS:replace(text:sub(#opener + 1), "")
                         local cursor, currentLine = 0, line
-                        for written in (contents .. "\n"):gmatch("(.-)\n") do
-                            local prefix, blockBody = written:match("^(%s*%*?%s*)@(.+)$")
+                        for _, written in ipairs(contents:split("\n")) do
+                            local prefixMatch = PREFIX:find(written)
+                            local prefix, blockBody = prefixMatch?.:get(1), prefixMatch?.:get(2) as string
                             if not blockBody then
-                                prefix, blockBody = written:match("^(%s*%-%-%-?%s*)@(.+)$")
+                                local foundMatch = PREFIX_PATTERN:find(written)
+                                prefix, blockBody = foundMatch?.:get(1), foundMatch?.:get(2) as string
                             end
                             if blockBody then
                                 local matchedPrefix = prefix or ""
@@ -138,8 +168,8 @@ local function readTags(source: string, parsedTokens: {lexer.Token}?): {Tag}
 end
 
 local function safeSegment(name: string): string
-    local safe = name:gsub("[^%w_]", "_")
-    if safe == "" or safe:match("^%d") then
+    local safe = SAFE:replace(name, "_")
+    if safe == "" or SAFE_SEGMENT:test(safe) then
         safe = "_" .. safe
     end
 
@@ -148,7 +178,7 @@ end
 
 local function safeName(name: string): string
     local parts = {}
-    for part in name:gmatch("[^.]+") do
+    for _, part in ipairs(textparts.pieces(name, ".")) do
         parts[#parts + 1] = safeSegment(part)
     end
 
@@ -156,7 +186,7 @@ local function safeName(name: string): string
 end
 
 local function declaredName(value: string): string?
-    return value:match("^([^%s:]+)")
+    return DECLARED_NAME:find(value)?.:get(1)
 end
 
 local function nameMapOf(tags: {Tag}): {[string]: string}
@@ -191,10 +221,10 @@ end
 --- parser, which is the authority on the common subset.
 local function translateType(text: string, names: {[string]: string}): string
     text = trim(text)
-    text = text:gsub("^async%s+", "")
+    text = TEXT:replace(text, "")
     text = FUN:replace(text, "function")
     -- LuaCATS permits an optional marker on a function parameter name.
-    text = text:gsub("([%a_][%w_]*)%?%s*:%s*", "%1: ")
+    text = TEXT_PATTERN:replace(text, "${1}: ")
     for foreign, safe in pairs(names) do
         text = replaceWord(text, foreign, safe)
         if NOT_A_WORD:test(foreign) then
@@ -207,7 +237,7 @@ local function translateType(text: string, names: {[string]: string}): string
     local changed = true
     while changed do
         local before = text
-        text = text:gsub("([%w_%.]+)%[%]", "{%1}")
+        text = TEXT_PATTERN2:replace(text, "{${1}}")
         text = PARENTHESIZED_ARRAY:replace(text, "{${1}}")
         changed = text ~= before
     end
@@ -217,7 +247,7 @@ local function translateType(text: string, names: {[string]: string}): string
     changed = true
     while changed do
         local before = text
-        text = text:gsub("table%s*<%s*([^<>,]+)%s*,%s*([^<>]+)%s*>", "{[%1]: %2}")
+        text = TEXT_PATTERN3:replace(text, "{[${1}]: ${2}}")
         changed = text ~= before
     end
 
@@ -257,14 +287,14 @@ end
 --- is a LuaCATS description or a named return value. A `#` description delimiter is
 --- honored before probing whitespace boundaries.
 local function parsedType(written: string, names: {[string]: string}, tag: Tag): cst.Node?, string?
-    local hash = written:find("%s+#%s+")
+    local hash = HASH:find(written)?.start
     if hash then
         written = written:sub(1, hash - 1)
     end
     written = trim(written)
     local cuts = {#written}
     for at = #written, 1, -1 do
-        if written:sub(at, at):match("%s") then
+        if PARSED_TYPE:test(written:sub(at, at)) then
             cuts[#cuts + 1] = at - 1
         end
     end
@@ -301,7 +331,8 @@ local function anyType(tag: Tag): cst.Node
 end
 
 local function splitFirst(value: string): string?, string?
-    local name, rest = value:match("^(%S+)%s+(.+)$")
+    local nameMatchFound = NAME_PATTERN:find(value)
+    local name, rest = nameMatchFound?.:get(1), nameMatchFound?.:get(2) as string
     return name, rest
 end
 
@@ -392,14 +423,14 @@ local function declarationSource(
             local members = {}
             for _, member in ipairs(following) do
                 member.used = true
-                members[#members + 1] = trim((member.value:gsub("%s+#.*$", "")))
+                members[#members + 1] = trim((DECLARATION_SOURCE:replace(member.value, "")))
             end
             rest = table.concat(members, " | ")
         end
         if not foreign or rest == "" then
             warnings[#warnings + 1] = warning(tag, filename, "malformed annotated Lua @alias; using any")
             local name = foreign and (names[foreign] or safeName(foreign)) or "ForeignAlias"
-            return (name:find("%.", 1, false) and "type " or "local type ") .. name .. " = any\n"
+            return (name:index(".") and "type " or "local type ") .. name .. " = any\n"
         end
         local _, translated = parsedType(rest, names, tag)
         if not translated then
@@ -407,7 +438,7 @@ local function declarationSource(
             translated = "any"
         end
         local name = names[foreign] or safeName(foreign)
-        return (name:find("%.", 1, false) and "type " or "local type ") .. name .. " = " .. translated .. "\n"
+        return (name:index(".") and "type " or "local type ") .. name .. " = " .. translated .. "\n"
     end
     if tag.name == "enum" then
         tag.used = true
@@ -420,19 +451,20 @@ local function declarationSource(
             #warnings + 1
         ] = warning(tag, filename, "annotated Lua enum values require runtime table analysis; enum uses any")
         local name = names[foreign] or safeName(foreign)
-        return (name:find("%.", 1, false) and "type " or "local type ") .. name .. " = any\n"
+        return (name:index(".") and "type " or "local type ") .. name .. " = any\n"
     end
     if tag.name ~= "class" then
         return nil
     end
     tag.used = true
-    local foreign, parent = tag.value:match("^([^%s:]+)%s*:?%s*(.*)$")
+    local foreignMatch = FOREIGN:find(tag.value)
+    local foreign, parent = foreignMatch?.:get(1), foreignMatch?.:get(2) as string
     if not foreign then
         warnings[#warnings + 1] = warning(tag, filename, "malformed annotated Lua @class; declaration ignored")
         return nil
     end
     local name = names[foreign] or safeName(foreign)
-    local out = {(name:find("%.", 1, false) and "interface " or "local interface ") .. name}
+    local out = {(name:index(".") and "interface " or "local interface ") .. name}
     if parent and parent ~= "" then
         local _, translated = parsedType(parent, names, tag)
         if translated then
@@ -455,7 +487,7 @@ local function declarationSource(
                 if optional then
                     fieldName = fieldName:sub(1, -2)
                 end
-                local keyType = fieldName:match("^%[(.+)%]$")
+                local keyType = (KEY_TYPE:find(fieldName)?.:get(1))
                 local _, translated = parsedType(rest, names, field)
                 if not translated then
                     warnings[
@@ -489,7 +521,8 @@ local function declarationSource(
             local operator = BINARY_OPERATOR:find(field.value)
             local operation, arguments, returns = operator?.:get(1), operator?.:get(2), operator?.:get(3) as string
             if not operation then
-                operation, returns = field.value:match("^([%a_][%w_]*)%s*:%s*(.+)$")
+                local foundMatchFound = OPERATION:find(field.value)
+                operation, returns = foundMatchFound?.:get(1), foundMatchFound?.:get(2) as string
                 arguments = "()"
             end
             local metamethods = {
@@ -565,8 +598,8 @@ local function decorateFunction(
     end
     for _, tag in ipairs(tags) do
         if tag.name == "generic" then
-            for part in tag.value:gmatch("[^,]+") do
-                local name = trim(part):match("^([%a_][%w_]*)")
+            for _, part in ipairs(textparts.pieces(tag.value, ",")) do
+                local name = (NAME_PATTERN2:find(trim(part))?.:get(1))
                 if name then
                     functionNames[name] = "any"
                 end
@@ -658,7 +691,7 @@ local function decorateFunction(
         local source = "local function __foreign(): "
         local pieces = {}
         for _, node in ipairs(returns) do
-            pieces[#pieces + 1] = cst.textOf(node):gsub("^%s+", "")
+            pieces[#pieces + 1] = cst.textOf(node):trimstart()
         end
         local parsed = parser.parse(source .. table.concat(pieces, ", ") .. " end\n", "nupp:annotated-lua-return")
         if #parsed.errors == 0 then
@@ -709,7 +742,7 @@ local function decorateBlock(
             if tag.name == "cast" then
                 tag.used = true
                 local name, rest = splitFirst(tag.value)
-                if not name or not rest or rest:match("^%-") then
+                if not name or not rest or rest:startswith("-") then
                     warnings[
                         #warnings + 1
                     ] = warning(
@@ -717,7 +750,7 @@ local function decorateBlock(
                         filename,
                         "negative or malformed annotated Lua cast is not representable; cast ignored"
                     )
-                elseif not name:match("^[%a_][%w_]*$") then
+                elseif not textparts.isname(name) then
                     warnings[
                         #warnings + 1
                     ] = warning(tag, filename, "annotated Lua cast target is not a local name; cast ignored")
@@ -860,7 +893,7 @@ export function decorate(result: any, filename: string?, dialect: string?): {War
     local warnings: {Warning} = {}
     result.annotationWarnings = warnings
     local source = result.source
-    if type(source) ~= "string" or not filename or not filename:match("%.lua$") then
+    if type(source) ~= "string" or not filename or not filename:endswith(".lua") then
         return warnings
     end
     local tags = readTags(source, result.tokens)
@@ -899,7 +932,7 @@ export function decorate(result: any, filename: string?, dialect: string?): {War
                     end
                     local foreign = declaredName(tag.value)
                     local localName = foreign and (names[foreign] or safeName(foreign)) or nil
-                    if moduleLocal and localName and not localName:find("%.") then
+                    if moduleLocal and localName and not localName:has(".") then
                         local exported = parser.parse(
                             "type " .. moduleLocal .. "." .. localName .. " = " .. localName .. "\n",
                             "nupp:annotated-lua-export"

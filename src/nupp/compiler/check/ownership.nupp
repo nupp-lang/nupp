@@ -18,6 +18,10 @@ local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
 const textparts = require("nupp.util.internal.textparts")
+const regex = require("regex")
+
+const OWN_NAME = regex.compile([[(?s)^(.*)\.([^.]*)$]])
+const ROOT = regex.compile([[(?s)^([^.]+)\.(.+)$]])
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -374,7 +378,7 @@ export function install(c: state.Checker): Ops
     local function declaredFunctionEntry(name)
         local direct = c.lookupEntry(name) or c.qualifiedFunctionEntries[name]
         if not direct
-            and not name:find("%.")
+            and not name:has(".")
             and c.moduleExports
             and c.moduleExports.values
             and c.moduleExports.values[name]
@@ -390,7 +394,8 @@ export function install(c: state.Checker): Ops
             -- inside nupp.array and `arrays.destroyarray` through a require of it
             -- must mint one key, or the declaring module registers a terminal no
             -- other module's drop can find.
-            local ownName, ownMember = name:match("^(.*)%.([^.]*)$")
+            local ownNameMatch = OWN_NAME:find(name)
+            local ownName, ownMember = ownNameMatch?.:get(1), ownNameMatch?.:get(2) as string
             if ownName ~= nil and ownName == c.moduleLocal and direct.canonicalName == nil then
                 return {t = direct.t, definition = direct.definition, canonicalName = ownMember}
             end
@@ -399,13 +404,14 @@ export function install(c: state.Checker): Ops
         local publicPath = apiidentity.sourcePath(c, name)
         local root, suffix = nil, nil
         if publicPath then
-            root, suffix = publicPath:match("^([^.]+)%.(.+)$")
+            local foundMatch = ROOT:find(publicPath)
+            root, suffix = foundMatch?.:get(1), foundMatch?.:get(2) as string
         end
         local implementation = root and builtinExtensions.implementation(c.env, root) or nil
         if implementation and suffix and c.env and c.env.resolveModuleExports then
             local exports = c.env.resolveModuleExports(c.env, implementation)
             local value, definition = nil, nil
-            for part in suffix:gmatch("[^.]+") do
+            for _, part in ipairs(textparts.pieces(suffix, ".")) do
                 if exports then
                     value = exports.values and exports.values[part]
                     definition = exports.valueDefs and exports.valueDefs[part]
@@ -428,7 +434,8 @@ export function install(c: state.Checker): Ops
                 end
             end
         end
-        local ownerName, member = name:match("^(.*)%.([^.]*)$")
+        local ownerNameMatch = OWN_NAME:find(name)
+        local ownerName, member = ownerNameMatch?.:get(1), ownerNameMatch?.:get(2) as string
         local owner = ownerName and c.lookupType(ownerName) or nil
         if not owner or owner.tag ~= "nominal" then
             local moduleName, exportName = textparts.parent(name, "."), textparts.last(name, ".")
@@ -438,7 +445,7 @@ export function install(c: state.Checker): Ops
             -- `handles.release`. Substitute the binding's module before asking
             -- for exports, the same way a qualified type resolves.
             if moduleName then
-                local first = moduleName:match("^[^.]+")
+                local first = textparts.first(moduleName, ".")
                 local holder = first and c.lookupEntry(first) or nil
                 if holder and holder.requiredModule then
                     local firstName = first as string

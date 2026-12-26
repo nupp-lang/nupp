@@ -14,6 +14,9 @@ local fixed = require("nupp.compiler.types.fixedwidth")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local F = require("nupp.compiler.syntax.syntaxfields")
+const regex = require("regex")
+
+const VALUE = regex.compile("[Ll]+$")
 
 local isA = relations.isA
 
@@ -233,7 +236,7 @@ export function install(c: state.Checker): Ops
         local rawTarget = T.unwrapOwnership(target)
         local view = c.view
         if rawTarget == T.float and node and F.NumberLit.is(view, node) then
-            local value = tonumber((F.NumberLit.token(view, node).text:gsub("_", ""):gsub("[Ll]+$", "")))
+            local value = tonumber((VALUE:replace((F.NumberLit.token(view, node).text:replace("_", "")), "")))
             if value ~= nil then
                 node.wideIntegerLiteralTag = nil
                 node.wideIntegerLiteralText = nil

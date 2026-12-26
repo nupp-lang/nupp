@@ -18,6 +18,9 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")
 local semantic = require("nupp.tools.lsp.semantic")
 local types = require("nupp.compiler.types")
+const regex = require("regex")
+
+const TOKEN_STYLE = regex.compile("^[A-Z]")
 
 --- A run of source and the style it carries, in source order and covering
 --- every byte. `style` is absent for text that carries no colour of its own:
@@ -133,7 +136,7 @@ local function tokenStyle(tokens, index, syntaxKinds)
         if CONTEXTUAL_KEYWORDS[token.text] then
             return "keyword"
         end
-        if TYPE_NAMES[token.text] or token.text:match("^%u") then
+        if TYPE_NAMES[token.text] or TOKEN_STYLE:test(token.text) then
             return "type"
         end
         if previous and previous.text == "@" then

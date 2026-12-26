@@ -272,7 +272,7 @@ export function parse(source: string, filename: string?): ParseResult
 
     --- Reports a syntax error at a token, and keeps going.
     local function errAt(tok: Token, msg: string, code: string?, help: string?, fixes: any)
-        if msg:find("expected", 1, true) and not msg:find("found", 1, true) then
+        if msg:has("expected") and not msg:has("found") then
             msg = msg .. "; found " .. found(tok)
         elseif msg == "unexpected symbol" then
             msg = msg .. "; found " .. found(tok)
@@ -1655,7 +1655,7 @@ export function parse(source: string, filename: string?): ParseResult
                                                     length = final.offset + #final.text - openTok.offset,
                                                     newText = invalid.alias.text
                                                     .. " = "
-                                                    .. cst.textOf(pluck.value):gsub("^%s+", "")
+                                                    .. cst.textOf(pluck.value):trimstart()
                                                     .. "."
                                                     .. invalid.source.text,
                                                 },
@@ -1736,10 +1736,12 @@ export function parse(source: string, filename: string?): ParseResult
     --- declines a generic call that could have been written with a binding instead.
     local TYPE_ARGUMENT_TOKEN: {[string]: boolean} = {}
 
-    for kind in (
-        "name . , ? | & : < > >> ( ) { } [ ] @ number string nil true false function "
-        .. "... -> const borrows takes scoped"
-    ):gmatch("%S+") do
+    for _, kind in ipairs(
+        (
+            "name . , ? | & : < > >> ( ) { } [ ] @ number string nil true false function "
+            .. "... -> const borrows takes scoped"
+        ):fields()
+    ) do
         TYPE_ARGUMENT_TOKEN[kind] = true
     end
 
@@ -3900,7 +3902,7 @@ export function parse(source: string, filename: string?): ParseResult
         -- Too deep to parse, whether the limit said so or the Lua stack did first. The
         -- tree still holds every token exactly once, as one error statement, so the
         -- file round-trips and nothing downstream walks the depth that was refused.
-        if root ~= TOO_DEEP and not tostring(root):find("stack overflow", 1, true) then
+        if root ~= TOO_DEEP and not tostring(root):has("stack overflow") then
             error(tostring(root), 0)
         end
         local at = tooDeepAt or tokens[i] or tokens[#tokens]

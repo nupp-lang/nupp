@@ -26,6 +26,10 @@ rule every other command follows.
 module nupp.tools.terminalhighlight
 
 local syntaxstyle = require("nupp.tools.syntaxstyle")
+const regex = require("regex")
+
+const OPENS = regex.compile([["[^"]*"]])
+const BODY = regex.compile("(?s)^([^;]*)(;.*)$")
 
 --- Paints a run of text in a style.
 export type Paint = function(string): string
@@ -114,7 +118,7 @@ export function rows(source: string): {Row}
     local function append(text: string, style: string?): nil
         local start = 1
         while true do
-            local finish = text:find("\n", start, true)
+            local finish = text:index("\n", start)
             local piece = finish and text:sub(start, finish - 1) or text:sub(start)
             if piece ~= "" then
                 local row = rows[#rows]
@@ -187,7 +191,8 @@ local function hint(text: string, palette: Palette): string
     local out: {string} = {}
     local cursor: integer = 1
     while true do
-        local opens, closes = text:find("\"[^\"]*\"", cursor)
+        local opensMatch = OPENS:find(text, cursor)
+        local opens, closes = opensMatch?.start, opensMatch?.stop as integer
         if opens == nil then
             break
         end
@@ -213,7 +218,8 @@ end
 --- @return the instruction, coloured
 --- @raises never
 export function bytecode(text: string, palette: Palette): string
-    local body, comment = text:match("^([^;]*)(;.*)$")
+    local bodyMatch = BODY:find(text)
+    local body, comment = bodyMatch?.:get(1), bodyMatch?.:get(2) as string
     if body == nil then
         return paint(palette, "muted", text)
     end

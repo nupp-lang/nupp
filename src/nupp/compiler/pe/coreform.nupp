@@ -73,6 +73,13 @@ local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
 local namedarguments = require("nupp.compiler.vm.namedarguments")
 local programgraph = require("nupp.compiler.vm.programgraph")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const UNSIGNED = regex.compile("[Uu][Ll][Ll]$")
+const DIGITS = regex.compile("[Uu]?[Ll][Ll]$")
+const DIGITS_PATTERN = regex.compile("^0+([0-9])")
+const DIGIT = regex.compile("[0-9]")
 
 --- The number of the module initializer (`Module.initializer`), which owns
 --- the variables its top-level statements declare.
@@ -173,15 +180,16 @@ const UINT64_MAX = "18446744073709551615"
 -- as a host integer, wrapped past the int64 range when written in decimal,
 -- as the catalog's constant of it is (`programgraph`).
 local function number(node: any): any
-    local text = node.token.text:gsub("_", "")
-    local unsigned = text:match("[Uu][Ll][Ll]$") ~= nil
-    local digits, suffixed = text:gsub("[Uu]?[Ll][Ll]$", "")
+    local text = node.token.text:replace("_", "")
+    local unsigned = UNSIGNED:test(text)
+    local digits, suffixed = DIGITS:replace(text, "")
     local value = tonumber(digits)
-    if suffixed > 0 and math.type(value) ~= "integer" and digits:match("^%d+$") then
-        digits = digits:gsub("^0+(%d)", "%1")
+    if suffixed > 0 and math.type(value) ~= "integer" and textparts.isdigits(digits) then
+        digits = DIGITS_PATTERN:replace(digits, "${1}")
         if #digits < #UINT64_MAX or #digits == #UINT64_MAX and digits <= UINT64_MAX then
             local word = 0
-            for digit in digits:gmatch("%d") do
+            for digitMatch in DIGIT:each(digits) do
+                local digit = digitMatch.text
                 word = word * 10 + (tonumber(digit) as integer)
             end
             value = word
@@ -2799,9 +2807,9 @@ export function exportedConstants(root: any): {[string]: any}
             local stat = item.kind == "exportStmt" and item.stat or nil
             if stat and stat.kind == "localStmt" and stat.isConst and #stat.names == 1 and #stat.exprs == 1 then
                 local e = stat.exprs[1]
-                local value = e.kind == "number" and tonumber((e.token.text:gsub("_", ""):gsub("[Uu]?[Ll][Ll]$", "")))
+                local value = e.kind == "number" and tonumber((DIGITS:replace((e.token.text:replace("_", "")), "")))
                 if math.type(value) == "integer" then
-                    local unsigned = e.token.text:match("[Uu][Ll][Ll]$") ~= nil
+                    local unsigned = UNSIGNED:test(e.token.text)
                     local declared = stat.names[1].definition and stat.names[1].definition.type
                     if declared and declared.tag == "uint64" then
                         unsigned = true

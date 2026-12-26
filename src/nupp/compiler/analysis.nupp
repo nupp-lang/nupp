@@ -31,6 +31,10 @@ local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
 const {type Cleanup} = require("nupp.compiler.types")
 const textparts = require("nupp.util.internal.textparts")
+const regex = require("regex")
+
+const RESULT_INDEX = regex.compile("^([0-9]+)=([A-Za-z_][0-9A-Za-z_]*)$")
+const ROOT = regex.compile("^([A-Za-z_][0-9A-Za-z_]*)")
 
 ----------------------------------------------------------------------------
 -- What a summary is
@@ -705,7 +709,8 @@ local function inferFunction(info, byDefinition)
         end
         local args, roots = callArgs(expr), {}
         for value in pairs(known.summary.returns or {}) do
-            local resultIndex, root = value:match("^(%d+)=([%a_][%w_]*)$")
+            local resultIndexMatch = RESULT_INDEX:find(value)
+            local resultIndex, root = resultIndexMatch?.:get(1), resultIndexMatch?.:get(2) as string
             if resultIndex and root then
                 for j, name in ipairs(known.paramNames or {}) do
                     if name == root then
@@ -983,7 +988,7 @@ local function aliasClasses(body, byDefinition)
             local prefix = tostring(resultIndex or 1) .. "="
             for value in pairs(known.summary.returns or {}) do
                 if value:sub(1, #prefix) == prefix then
-                    local root = value:sub(#prefix + 1):match("^([%a_][%w_]*)")
+                    local root = (ROOT:find(value:sub(#prefix + 1))?.:get(1))
                     for j, name in ipairs(known.paramNames or {}) do
                         if name == root then
                             local actual = directName(args[j])
@@ -1319,7 +1324,7 @@ function questions.body(body: any, byDefinition: any): any
                         stable, reason, related = false, "a call may change a captured table's shape", value
                         return
                     end
-                    local root = path:match("^([%a_][%w_]*)")
+                    local root = (ROOT:find(path)?.:get(1))
                     local index
                     for j, name in ipairs(known.paramNames) do
                         if name == root then

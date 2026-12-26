@@ -5,6 +5,10 @@ module nupp.compiler.vm.graphsignatures
 --- classes every pass reads.
 local opcodes = require("nupp.compiler.vm.opcodes")
 
+const regex = require("regex")
+
+const BASE = regex.compile([[@([0-9]+)\+]])
+
 -- One signature per operation, its operands in order, a letter each:
 --   v i f x   a value, integer, float or vector register value, uppercase
 --             where the operation defines it
@@ -24,7 +28,7 @@ local function derive(name: string): string
     local described = assert(opcodes.describe(name), name)
     local bases = {}
     for i = 1, #described.windows do
-        local base = tonumber(described.windows[i]:match("@(%d+)%+"))
+        local base = tonumber(BASE:find(described.windows[i])?.:get(1))
         if base then
             bases[base] = true
         end

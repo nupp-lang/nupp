@@ -13,6 +13,7 @@ local machine = require("nupp.compiler.backend.nativegraph")
 local selector = require("nupp.compiler.backend.x64.win64stack")
 local x64select = require("nupp.compiler.backend.x64.select")
 local stepHandlers = require("nupp.compiler.pe.handlers")
+const textparts = require("nupp.util.internal.textparts")
 
 const LINUX = "x86_64-unknown-linux-gnu"
 const WINDOWS = "x86_64-pc-windows-msvc"
@@ -103,7 +104,7 @@ export function emit(root: string, target: string, write: function(string): nil)
     for _, entry in ipairs(entries) do
         local name = (entry[1] .. "." .. entry[2]) as string
         assert(symbols[name], "x64 runtime root is missing: " .. name)
-        symbols[name] = "nupp_x64_" .. assert(entry[1]:match("[^.]+$")) .. "_" .. entry[2]
+        symbols[name] = "nupp_x64_" .. assert(textparts.last(entry[1], ".")) .. "_" .. entry[2]
     end
 
     local imported: {[string]: string} = {}

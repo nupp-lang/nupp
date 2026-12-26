@@ -24,6 +24,9 @@ local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local editions = require("nupp.compiler.check.editions")
 local rangeloop = require("nupp.compiler.check.rangeloop")
 local S = require("nupp.compiler.check.syntaxreads")
+const regex = require("regex")
+
+const LITERAL_VALUE = regex.compile("[uUlL]+$")
 
 local type View = syntaxview.View
 
@@ -1922,7 +1925,7 @@ export function install(c: state.Checker): state.StatHandlers
                 local inner = literalValue(S.field(view, node, "operand"))
                 return inner and -inner or nil
             elseif S.kind(view, node) == "number" and S.field(view, node, "token") then
-                return tonumber((S.field(view, node, "token").text:gsub("[uUlL]+$", "")))
+                return tonumber((LITERAL_VALUE:replace(S.field(view, node, "token").text, "")))
             end
 
             return nil

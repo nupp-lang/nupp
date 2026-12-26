@@ -7,6 +7,10 @@ local values = require("nupp.compiler.vm.taggedvalues")
 local data = require("nupp.compiler.vm.derivedmembers")
 local calls = require("nupp.compiler.vm.graphcalls")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
+const regex = require("regex")
+
+const TAG = regex.compile("([0-9A-Za-z_]+)$")
+const MEMBER = regex.compile("[0-9A-Za-z_]+")
 
 export const MODULE = "nupp.runtime.provider.corerecord"
 local need = values.need
@@ -513,7 +517,7 @@ local function snapshotSlots(node: any): {any}
         local tag = kind == 1 and "num" or kind == 2 and "bool" or kind == 3 and "str" or "any"
         local key: string? = nil
         if declared ~= nil and declared.tag == "nominal" and declared.declKind == "record" then
-            tag = "rec:" .. (declared.name:match("([%w_]+)$") or declared.name)
+            tag = "rec:" .. (TAG:find(declared.name)?.:get(1) or declared.name)
             key = declared.declarationKey
         end
         slots[#slots + 1] = {name = name, tag = tag, key = key}
@@ -585,9 +589,10 @@ local function spec(plan: any): any
                         end
                         if witness.module then
                             row.module, row.path = witness.module, {}
-                            for member in (
-                                domain.nominal.runtimePath or witness.declaration.name.text
-                            ):gmatch("[%w_]+") do
+                            for memberMatch in MEMBER:each(
+                                (domain.nominal.runtimePath or witness.declaration.name.text)
+                            ) do
+                                local member = memberMatch.text
                                 row.path[#row.path + 1] = member
                             end
                         end

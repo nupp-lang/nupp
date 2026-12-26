@@ -28,6 +28,9 @@ local execute = require("nupp.compiler.comptime.execute")
 local metatable = require("nupp.internal.metatable")
 local stringhelpers = require("nupp.runtime.stringhelpers")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const WIDTH = regex.compile("%[^%]*?([0-9]+)")
 
 const COMPTIME_FUNCTION = regex.compile("comptime[[:space:]]+function[[:space:]]+[0-9A-Za-z_.]+")
 const PLAIN_FUNCTION = regex.compile("function[[:space:]]+[0-9A-Za-z_.]+")
@@ -165,7 +168,7 @@ local function closedHelperSource(node: any, filename: string?): (string, string
                 local text = cst.textOf(token)
                 source[#source + 1] = text:sub(1, #text - #token.text) .. path
                 local initial = true
-                for part in path:gmatch("[^.]+") do
+                for _, part in ipairs(textparts.pieces(path, ".")) do
                     if not initial then
                         canonical[#canonical + 1] = ".:1:."
                     end
@@ -377,7 +380,7 @@ local function quote(value, node, seen, state)
         if not skip then
             local keyText
             local keyKind = type(key)
-            if keyKind == "string" and key:find("^[%a_][%w_]*$") then
+            if keyKind == "string" and textparts.isname(key) then
                 keyText = key
             elseif keyKind == "string" or keyKind == "number" or keyKind == "boolean" then
                 keyText = "[" .. quote(key, node, seen, state) .. "]"
@@ -542,7 +545,8 @@ local function buildEnvironment(state)
         find = string.find,
         format = function(format, ...)
             if type(format) == "string" then
-                for width in format:gmatch("%%[^%%]-([0-9]+)") do
+                for widthMatch in WIDTH:each(format) do
+                    local width = widthMatch:get(1) as string
                     if tonumber(width) and tonumber(width) > MAX_RESULT_BYTES then
                         error("string.format width exceeds the comptime value limit", 0)
                     end

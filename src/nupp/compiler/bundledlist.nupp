@@ -42,14 +42,14 @@ export function list(prefix: string): {string}
     -- are none" made the templates disappear from a worker that ran inside it and
     -- not from a process that did not. `source` falls through the same way for
     -- the same reason.
-    local base = prefix:gsub("/$", "")
+    local base = prefix:cutsuffix("/")
     local found = carried and bundled.embeddedUnder(carried, prefix) or {}
     -- Not from beside the modules when they are the checkout's own: there a
     -- carried path names a file under `src`, as `source` reads it, so the
     -- compiler's directory listed as the carried root answered with its own
     -- modules under spellings that read nothing.
     local dir = bundled.moduleDir()
-    if #found == 0 and not dir:gsub("\\", "/"):match("/src/nupp/compiler$") then
+    if #found == 0 and not dir:replace("\\", "/"):endswith("/src/nupp/compiler") then
         found = walk(dir .. base, base)
     end
     -- Nothing beside the modules, as for a compiler running from an image or

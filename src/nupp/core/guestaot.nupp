@@ -5,6 +5,10 @@ module nupp.core.guestaot
 local graphstage = require("nupp.compiler.pe.graphstage")
 local hash = require("nupp.compiler.hash")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
+const regex = require("regex")
+
+const LINE = regex.compile([[[^\r\n]+]])
+const LINE_PATTERN = regex.compile([[^[0-9A-Za-z.]+\t[^\t]+$]])
 
 -- The version binds the entry map and its key to this backend's calling
 -- convention. Advance it when the cached native entry contract changes.
@@ -25,12 +29,13 @@ export function readProfile(text: string): {string}
     local names: {string} = {}
     local seen: {[string]: boolean} = {}
     local first = true
-    for line in text:gmatch("[^\r\n]+") do
+    for lineMatch in LINE:each(text) do
+        local line = lineMatch.text
         if first then
             assert(line == "nupp-aot-profile/1", "invalid ahead-of-time profile header")
             first = false
         else
-            assert(line:match("^[%w.]+\t[^\t]+$"), "invalid ahead-of-time profile entry")
+            assert(LINE_PATTERN:find(line)?.text, "invalid ahead-of-time profile entry")
             assert(not seen[line], "duplicate ahead-of-time profile entry " .. line)
             seen[line] = true
             names[#names + 1] = line

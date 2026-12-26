@@ -308,7 +308,7 @@ export function fileStrategy(path: string?, strategy: string?): nil
     if path == nil then
         writable = strategy as Strategy?
     else
-        assert(path ~= "" and not path:find("\0", 1, true), "snapshot: invalid path for file strategy")
+        assert(path ~= "" and not path:has("\0"), "snapshot: invalid path for file strategy")
         local key = systemPath(path)
         if strategy == nil then
             rawset(strategies, key, nil)
@@ -501,7 +501,7 @@ export function restoreFiles(saved: FileCheckpoint): nil
     local rules: {[string]: Strategy} = {}
     for path, strategy in pairs(saved.rules) do
         assert(
-            type(path) == "string" and path ~= "" and not path:find("\0", 1, true) and validStrategy(strategy),
+            type(path) == "string" and path ~= "" and not path:has("\0") and validStrategy(strategy),
             "snapshot: invalid file checkpoint rule"
         )
         rules[path] = strategy
@@ -521,7 +521,7 @@ export function restoreFiles(saved: FileCheckpoint): nil
                 and MODES[file.mode] ~= nil
                 and type(file.path) == "string"
                 and file.path ~= ""
-                and not file.path:find("\0", 1, true)
+                and not file.path:has("\0")
                 and checkpointNumber(file.position, 0, MAX_EXACT_INTEGER)
                 and (file.direct == nil or type(file.direct) == "boolean")
                 and (
@@ -683,7 +683,7 @@ local function prepare(parent: string, restricted: boolean): (affine(Temporary?)
 end
 
 export function writeatomic(path: string, bytes: string): (boolean, string?)
-    if path:find("\0", 1, true) then
+    if path:has("\0") then
         return false, errors.reason(INVALID)
     end
     local parent = path:match("^(.*)/[^/]*$")

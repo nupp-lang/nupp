@@ -35,6 +35,13 @@ local managedruntime = require("nupp.runtime.provider.coremanaged")
 local callableruntime = require("nupp.runtime.provider.corecallable")
 local fs = require("nupp.compiler.fs")
 local builtinextensions = require("nupp.compiler.builtinextensions")
+const regex = require("regex")
+
+const RECORD_OPENING = regex.compile([=[[\r\n]]=])
+const RELATIVE = regex.compile([[(?s)^src/(.+)\.nupp$]])
+const RELATIVE_PATTERN = regex.compile([[(?s)/src/(.+)\.nupp$]])
+const SHA256 = regex.compile("[0-9A-Fa-f][0-9A-Fa-f]")
+const MAC = regex.compile("(?s).")
 
 -- The module cache's parts, required on first use rather than with this module.
 -- The store reads plain data through a codec a core compiles from Lua source,
@@ -331,7 +338,7 @@ local function recordOpening(text: string): (string, string)
     -- The factory belongs to the compiler. A project's include roots need
     -- only cover that project's modules.
     local root = environment.compilerRoot()
-    local relative = "src/" .. recordcallables.MODULE:gsub("%.", "/") .. NUPP_SUFFIX
+    local relative = "src/" .. recordcallables.MODULE:replace(".", "/") .. NUPP_SUFFIX
     local path = root and fs.join(root, relative)
     local source = path and fs.readFile(path)
     if source == nil then
@@ -387,10 +394,10 @@ local function recordOpening(text: string): (string, string)
                 for _, token in ipairs(tokens) do
                     if token.offset >= first.offset and token.offset <= last.offset then
                         local value = token.text
-                        if value:find("[\r\n]") then
+                        if RECORD_OPENING:test(value) then
                             local literal = lexer.literalstring(value, token.kind == "dedentString")
                             assert(literal ~= nil, "record factory token cannot fit its opening")
-                            value = string.format("%q", literal):gsub("\\\n", "\\n")
+                            value = string.format("%q", literal):replace("\\\n", "\\n")
                         end
                         parts[#parts + 1] = value
                     end
@@ -582,11 +589,11 @@ export function describeModule(
     local name, statement = cst.declaredModule(plain.root)
     local opening = strict and STRICT_ENVIRONMENT_OPENING or ENVIRONMENT_OPENING
     local arguments: string? = nil
-    if commandLine and text:find("...", 1, true) ~= nil then
+    if commandLine and text:has("...") then
         -- The module initializer has no incoming parameters. Read argv from
         -- the running command and bind a copy in the core's vararg pack format.
         local name = "__nupp_script_arguments"
-        while text:find(name, 1, true) ~= nil do
+        while text:has(name) do
             name = name .. "_"
         end
         arguments = name
@@ -614,14 +621,14 @@ export function describeModule(
         openingAt = at + 2
         wrapped = string.sub(text, 1, at) .. " " .. opening .. string.sub(text, at + 1)
     else
-        local relative = string.match(path, "^src/(.+)%.nupp$") or string.match(path, "/src/(.+)%.nupp$")
+        local relative = RELATIVE:find(path)?.:get(1) or RELATIVE_PATTERN:find(path)?.:get(1)
         local first = plain.root.blocks
             and plain.root.blocks[1]
             and plain.root.blocks[1].stats
             and plain.root.blocks[1].stats[1]
         local token = first and cst.firstToken(first)
         if relative ~= nil and token ~= nil then
-            name = (string.gsub(string.gsub(relative as string, "/init$", ""), "/", "."))
+            name = ((relative as string):cutsuffix("/init"):replace("/", "."))
         elseif token ~= nil then
             name = named
         end
@@ -921,7 +928,9 @@ end
 local function sha256(text: string): string
     local hex = require("nupp.runtime.provider.coresha256").sha256(text)
 
-    return (hex:gsub("%x%x", function(pair: string): string
+    return (SHA256:replace(hex, function(groups: regex.Match): string
+        local pair = groups.text
+
         return string.char(tonumber(pair, 16) as integer)
     end))
 end
@@ -936,7 +945,9 @@ local function mac(key: string, message: string): string
     end
     local tag = sha256(table.concat(outer) .. sha256(table.concat(inner) .. message))
 
-    return (tag:gsub(".", function(c: string): string
+    return (MAC:replace(tag, function(groups: regex.Match): string
+        local c = groups.text
+
         return ("%02x"):format(c:byte())
     end))
 end
@@ -973,7 +984,7 @@ local function sweep(directory: string, records: any): nil
     if fs.exists(chunks) then
         for name in fs.children(chunks) do
             local file = chunks .. "/" .. (name as string)
-            if not (name as string):find("-", 1, true) then
+            if not (name as string):has("-") then
                 unnamed[#unnamed + 1] = file
             else
                 local value = cache().store.openValue(file, records.stamp).value

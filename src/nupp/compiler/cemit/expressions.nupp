@@ -11,6 +11,13 @@ local names = require("nupp.compiler.cemit.names")
 local types = require("nupp.compiler.cemit.types")
 local closure = require("nupp.compiler.cemit.closure")
 local writer = require("nupp.compiler.cemit.writer")
+const regex = require("regex")
+
+const BODY = regex.compile([[(?s)^"(.*)"$]])
+const BODY_PATTERN = regex.compile("(?s)^'(.*)'$")
+const DIGITS = regex.compile("[UuLl]+$")
+const NUMBER = regex.compile("^0[xX]")
+const NUMBER_PATTERN = regex.compile("[.eEpP]")
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -139,7 +146,7 @@ end
 local function stringValue(n: any): string
     assert(n.kind == "string", "cemit: string literal expected")
     local quoted = n.token.text as string
-    local body = quoted:match("^\"(.*)\"$") or quoted:match("^'(.*)'$")
+    local body = BODY:find(quoted)?.:get(1) or BODY_PATTERN:find(quoted)?.:get(1)
 
     return assert(body, "cemit: simple string literal expected") as string
 end
@@ -565,19 +572,19 @@ local function kindOf(n: any): string?
 end
 
 local function literalValue(textValue: string): integer?
-    local digits = textValue:gsub("[UuLl]+$", "")
+    local digits = DIGITS:replace(textValue, "")
     return math.tointeger(tonumber(digits))
 end
 
 local function number(n: any): any
     local raw = n.token.text as string
     local e = pure(E(raw))
-    if raw:match("^0[xX]") or not raw:match("[%.eEpP]") then
+    if NUMBER:test(raw) or not NUMBER_PATTERN:test(raw) then
         local value = literalValue(raw)
         if value ~= nil then
             e.literal = true
             if value >= 0 and value <= INT_MAX then
-                e.short = (raw:gsub("[UuLl]+$", ""))
+                e.short = (DIGITS:replace(raw, ""))
             end
         end
     end

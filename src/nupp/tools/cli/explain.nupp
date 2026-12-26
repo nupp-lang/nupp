@@ -124,7 +124,7 @@ local function run(options: any): integer
         out[#out + 1] = ""
         out[#out + 1] = heading
         out[#out + 1] = ""
-        for line in (source:gsub("\n$", "") .. "\n"):gmatch("([^\n]*)\n") do
+        for _, line in ipairs(source:cutsuffix("\n"):split("\n")) do
             out[#out + 1] = line == "" and "" or ("    " .. line)
         end
     end

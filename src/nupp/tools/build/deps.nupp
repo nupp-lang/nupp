@@ -26,6 +26,20 @@ local exists, mkdir = fs.exists, fs.mkdir
 local listFiles = fs.listFiles
 local stable = require("nupp.compiler.stable")
 local ccompiler = require("nupp.compiler.cinterop.ccompiler")
+const regex = require("regex")
+
+const EXPAND_GLOB = regex.compile("[*?]")
+const PREFIX = regex.compile("(?s)^(.*?)[*?]")
+const PREFIX_PATTERN = regex.compile("(?s)^(.*)/")
+const DRIVE = regex.compile([=[^[A-Za-z]:[/\\]]=])
+const ENTRY = regex.compile("([^;]*);")
+const PREFIX_PATTERN2 = regex.compile("(?s)^(.*)/lib/lua/")
+const SUFFIX = regex.compile([[\.([^.]+)$]])
+const LINE = regex.compile([[[^\r\n]+]])
+const ROCK = regex.compile([=[^([^[:space:]]+)\t([^[:space:]]+)\t]=])
+const SUFFIX_PATTERN = regex.compile([[\.([0-9A-Za-z]+)$]])
+const NAME = regex.compile("^([^/]+)/")
+
 local hashFiles = fingerprint.hashFiles
 
 -- Named by module path rather than required: the manifest's shape is all this needs
@@ -59,12 +73,12 @@ export type RockModule = {
 
 export function expandGlob(root: string, glob: string): {string}
     glob = normalize(glob)
-    if not glob:find("[*?]") then
+    if not EXPAND_GLOB:test(glob) then
         local path = join(root, glob)
         return exists(path) and {path} or {}
     end
-    local prefix = glob:match("^(.-)[*?]") or "."
-    prefix = prefix:match("^(.*)/") or "."
+    local prefix = PREFIX:find(glob)?.:get(1) or "."
+    prefix = PREFIX_PATTERN:find(prefix)?.:get(1) or "."
     local base = join(root, prefix)
     local isMatch = syntax.glob(join(root, glob))
     local matches = {}
@@ -84,7 +98,7 @@ local function hostOsName(): string
 end
 
 export function sharedLibraryName(name: string): string
-    name = name:gsub("%-", "_")
+    name = name:replace("-", "_")
     local osName = hostOsName()
     if osName == "windows" then
         return name .. ".dll"
@@ -97,7 +111,7 @@ export function sharedLibraryName(name: string): string
 end
 
 local function staticLibraryName(name)
-    return "lib" .. name:gsub("%-", "_") .. ".a"
+    return "lib" .. name:replace("-", "_") .. ".a"
 end
 
 --- How a generated binding names a library this build produced.
@@ -141,7 +155,7 @@ local function fetchGit(root, name, source)
         end
     end
     local code, head = process.capture({"git", "rev-parse", "HEAD"}, {cwd = checkout})
-    if code ~= 0 or normalize((head:gsub("%s+$", ""))) ~= source.rev then
+    if code ~= 0 or normalize((head:trimend())) ~= source.rev then
         if process.run({"git", "fetch", "--depth", "1", "origin", source.rev}, {cwd = checkout}) ~= 0 then
             return nil, "git fetch failed for " .. name
         end
@@ -316,7 +330,7 @@ local function buildC(root, outDir, name, dep, previous, childResults, target)
                     artifactTriple
                 )
             end
-            local absolute = record.path:sub(1, 1) == "/" or record.path:match("^%a:[/\\]") ~= nil
+            local absolute = record.path:sub(1, 1) == "/" or DRIVE:test(record.path)
             local source = absolute and record.path or join(base, record.path)
             local bytes, readErr = readFile(source)
             if not bytes then
@@ -412,7 +426,7 @@ local function buildC(root, outDir, name, dep, previous, childResults, target)
     local archiver, archiverIdentity = nil, ""
     if buildsStatic then
         local archiveProbe, found = process.capture({compiler, "-print-prog-name=ar"})
-        found = (found or ""):match("^%s*(.-)%s*$")
+        found = (found or ""):trim()
         archiver = archiveProbe == 0 and found ~= "" and found or "ar"
         local archiveVersionCode, archiveVersion = process.capture({archiver, "--version"})
         archiverIdentity = archiver .. "\0" .. tostring(archiveVersionCode) .. "\0" .. archiveVersion
@@ -423,7 +437,7 @@ local function buildC(root, outDir, name, dep, previous, childResults, target)
     if dep.pkgConfig then
         local packages = type(dep.pkgConfig) == "table" and dep.pkgConfig or {}
         if type(dep.pkgConfig) == "string" then
-            for packageName in dep.pkgConfig:gmatch("%S+") do
+            for _, packageName in ipairs(dep.pkgConfig:fields()) do
                 packages[#packages + 1] = packageName
             end
         end
@@ -666,7 +680,7 @@ local function buildTypes(root, _, name, dep)
     end
     local files = {}
     for _, path in ipairs(listFiles(typesRoot)) do
-        if path:match("%.lua$") then
+        if path:endswith(".lua") then
             files[#files + 1] = path
         end
     end
@@ -705,8 +719,9 @@ local function luaDirectory(dep)
     if named and named ~= "" then
         return named
     end
-    for entry in (package.cpath .. ";"):gmatch("([^;]*);") do
-        local prefix = entry:match("^(.*)/lib/lua/")
+    for entryMatch in ENTRY:each((package.cpath .. ";")) do
+        local entry = entryMatch:get(1) as string
+        local prefix = (PREFIX_PATTERN2:find(entry)?.:get(1))
         if prefix and (exists(join(prefix, "include/luajit-2.1/lua.h")) or exists(join(prefix, "include/lua.h"))) then
             return prefix
         end
@@ -722,8 +737,9 @@ end
 local function prepended(current, entries)
     current = current or ""
     local fresh = {}
-    for entry in (entries .. ";"):gmatch("([^;]*);") do
-        if entry ~= "" and not (";" .. current .. ";"):find(";" .. entry .. ";", 1, true) then
+    for entryMatch in ENTRY:each((entries .. ";")) do
+        local entry = entryMatch:get(1) as string
+        if entry ~= "" and not (";" .. current .. ";"):has(";" .. entry .. ";") then
             fresh[#fresh + 1] = entry
         end
     end
@@ -742,7 +758,7 @@ local toolVersions = {}
 local toolFailures = {}
 
 local function toolArgv(tool)
-    local suffix = tool:lower():match("%.([^.]+)$")
+    local suffix = (SUFFIX:find(tool:lower())?.:get(1))
     if windows and (suffix == "bat" or suffix == "cmd") then
         return {"cmd", "/d", "/c", "call", tool}
     end
@@ -778,8 +794,10 @@ local function installedRocks(argv, tree, luaVersion)
     local code, printed = process.capture(listArgv)
     local installed = {}
     if code == 0 then
-        for line in printed:gmatch("[^\r\n]+") do
-            local rock, version = line:match("^(%S+)\t(%S+)\t")
+        for lineMatch in LINE:each(printed) do
+            local line = lineMatch.text
+            local rockMatch = ROCK:find(line)
+            local rock, version = rockMatch?.:get(1), rockMatch?.:get(2) as string
             if rock then
                 installed[rock] = version
             end
@@ -798,7 +816,7 @@ local ROCK_ARTIFACTS = {o = true, a = true, so = true, dylib = true, dll = true}
 local function rockSourceFiles(dir)
     local files = {}
     for _, path in ipairs(listFiles(dir)) do
-        local suffix = path:match("%.([%w]+)$")
+        local suffix = (SUFFIX_PATTERN:find(path)?.:get(1))
         if not (suffix and ROCK_ARTIFACTS[suffix:lower()]) then
             files[#files + 1] = path
         end
@@ -934,7 +952,7 @@ export function runtimeModuleOwner(
     records: {[string]: cache.DependencyRecord}?,
     moduleName: string
 ): any?
-    local relative = moduleName:gsub("%.", "/")
+    local relative = moduleName:replace(".", "/")
     for _, name in ipairs(targetNames(config, target)) do
         local dep = (config.dependencies or {})[name] as manifest.Dependency
         local record = records and records[name] or nil
@@ -982,7 +1000,7 @@ export function rockModules(root: string, config: Config, target: Target?): {Roc
             for _, pattern in ipairs(dep.bundle) do
                 for _, path in ipairs(expandGlob(share, pattern)) do
                     local relative = path:sub(#share + 2)
-                    local module = relative:gsub("%.lua$", ""):gsub("/init$", ""):gsub("/", ".")
+                    local module = relative:cutsuffix(".lua"):cutsuffix("/init"):replace("/", ".")
                     if not seen[module] then
                         seen[module] = true
                         selected[#selected + 1] = {name = module, path = path}
@@ -1090,7 +1108,7 @@ local function buildDependencies(
     local toolNames: {[string]: boolean} = {}
     if selected.kind ~= "docs" then
         for _, generator in pairs(config.generators or {}) do
-            local name = generator.using:match("^([^/]+)/")
+            local name = (NAME:find(generator.using)?.:get(1))
             if name then
                 toolNames[name] = true
             end

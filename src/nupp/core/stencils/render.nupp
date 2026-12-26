@@ -13,6 +13,10 @@ deletes and the stencils outlive.
 ]]
 module nupp.core.stencils.render
 
+const regex = require("regex")
+
+const CALLEE_NAME = regex.compile("([0-9A-Za-z_]+)$")
+
 const TYPES: {
     [string]: string
 } = {
@@ -97,7 +101,7 @@ end
 
 local function calleeName(declaration: any): string
     local module = declaration.moduleName
-    return (module:match("([%w_]+)$") or module) .. "_" .. declaration.name
+    return (CALLEE_NAME:find(module)?.:get(1) or module) .. "_" .. declaration.name
 end
 
 local function cast(kind: any, expression: string): string

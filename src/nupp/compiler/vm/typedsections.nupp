@@ -104,7 +104,7 @@ end
 export function identify(held: Sections, digests: {[string]: string}): nil
     for _, entry in ipairs(held.pool) do
         local named = entry.type
-        local at = named ~= nil and named.symbol:find(RUNTIME_KEY, 1, true) or nil
+        local at = named ~= nil and named.symbol:index(RUNTIME_KEY) or nil
         if named ~= nil and at ~= nil then
             named.digest = digests[named.symbol:sub(1, at - 1)] or ""
         end

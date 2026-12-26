@@ -431,7 +431,7 @@ export const implementations: {
 -- record is checked like any module and stamped with the other library files.
 export const coreBindings = corelibrary.callmodules()
 for name in pairs(coreBindings) do
-    implementations[name] = "/" .. name:gsub("%.", "/") .. ".nupp"
+    implementations[name] = "/" .. name:replace(".", "/") .. ".nupp"
 end
 
 --- Returns every carried file the compiler can check, sorted.

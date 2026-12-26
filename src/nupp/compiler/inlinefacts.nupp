@@ -4,6 +4,9 @@ module nupp.compiler.inlinefacts
 -- identities, and are reconstructed only for an optimizer which asks for the body.
 local cst = require("nupp.compiler.syntax.cst")
 local T = require("nupp.compiler.types")
+const regex = require("regex")
+
+const ENCODE = regex.compile([=[[\r\n]]=])
 
 local SCALARS = {number = true, int64 = true, float32 = true, float64 = true, boolean = true, string = true}
 local OPERATORS = {
@@ -72,7 +75,7 @@ export function infer(body: any): any
             return text and tonumber(text) and {kind = kind, text = text} or nil
         elseif kind == "string" or kind == "nilExpr" or kind == "trueExpr" or kind == "falseExpr" then
             local text = node.token.text
-            if text:find("[\r\n]") then
+            if ENCODE:test(text) then
                 return nil
             end
             return {kind = kind, text = text}

@@ -13,6 +13,11 @@ local framecontract = require("nupp.compiler.vm.framecontract")
 
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
+const regex = require("regex")
+
+const TEXT = regex.compile("[Uu]?[Ll][Ll]$")
+const DIGITS = regex.compile("^[0-9]+$")
+const INTEGER_TEXT = regex.compile("^0[xX][0-9A-Fa-f]+$")
 
 local exactKinds = {voidptr = true, int64 = true, uint64 = true, boolean = true, float32 = true, float64 = true}
 local projectedKinds = {int32 = true, uint32 = true}
@@ -149,8 +154,8 @@ local function member(n: any): (string?, string?)
 end
 
 local function integerText(n: any): string
-    local text = n.token.text:gsub("[Uu]?[Ll][Ll]$", "")
-    need(text:match("^%d+$") or text:match("^0[xX]%x+$"), "exact integer literal required")
+    local text = TEXT:replace(n.token.text, "")
+    need(DIGITS:find(text)?.text or INTEGER_TEXT:find(text)?.text, "exact integer literal required")
     return text
 end
 
@@ -653,7 +658,7 @@ export function constant(ctx: any, n: any, expected: string?): integer
     local home = moduleName and options.modules and options.modules[moduleName]
     local text = home and home.exportedConstants and home.exportedConstants[name]
     need(
-        type(text) == "string" and (text:match("^%d+$") or text:match("^0[xX]%x+$")),
+        type(text) == "string" and (DIGITS:find(text)?.text or INTEGER_TEXT:find(text)?.text),
         "checked exact module constant required"
     )
     need(expected == "int64" or expected == "uint64", "module constant needs an exact integer kind")

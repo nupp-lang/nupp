@@ -51,7 +51,7 @@ export function counted(t: Type): boolean
 
     return kind ~= nil
         and kind.runtimePath == "table.Set"
-        and (kind.declarationKey or ""):match("^nupp:globals%.nupp%z") ~= nil
+        and (kind.declarationKey or ""):startswith("nupp:globals.nupp\0")
 end
 
 export function instance(base: Type?, element: Type): Type

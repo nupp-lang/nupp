@@ -10,6 +10,16 @@ module nupp.tools.cli.importc
 local usageError = require("nupp.tools.cli.error").forCommand("import-c")
 local cliModule = require("io.cli")
 local report = require("nupp.tools.cli.report")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const LINE = regex.compile("(?s)^[^:]+:([0-9]+): (.*)$")
+const BASE = regex.compile([[([^/\\]+)$]])
+const BASE_PATTERN = regex.compile([[\.[^.]*$]])
+const NAME = regex.compile("[^a-z0-9]")
+const HEADER_MODULE_NAME = regex.compile("^[a-z]")
+const DRIVE = regex.compile("^[A-Za-z]:/")
+const SEGMENT = regex.compile("^[a-z][a-z0-9]*$")
 
 local REPORT_SCHEMA = {
     type = "object",
@@ -38,16 +48,17 @@ local REPORT_SCHEMA = {
 --- An importer message as a diagnostic: a warning at the header line it names, when
 --- it names one.
 local function warningDiagnostic(header: string, warning: string): {[string]: any}
-    local line, message = warning:match("^[^:]+:(%d+): (.*)$")
+    local lineMatch = LINE:find(warning)
+    local line, message = lineMatch?.:get(1), lineMatch?.:get(2) as string
     return {filename = header, line = line and tonumber(line) or nil, severity = "warning", msg = message or warning,}
 end
 
 -- An inspection writes nothing, so a header outside every root still names a
 -- module: its basename in the lowercase luacase a module segment is held to.
 local function headerModuleName(header: string): string
-    local base = (header:match("([^/\\]+)$") or header):gsub("%.[^.]*$", "")
-    local name = base:lower():gsub("[^a-z0-9]", "")
-    if not name:match("^[a-z]") then
+    local base = BASE_PATTERN:replace((BASE:find(header)?.:get(1) or header), "")
+    local name = NAME:replace(base:lower(), "")
+    if not HEADER_MODULE_NAME:test(name) then
         name = "c" .. name
     end
 
@@ -63,12 +74,12 @@ end
 --- path that climbs out of the working directory keeps its leading `..`, which
 --- is what refuses it below.
 local function foldOutput(path: string): string
-    local normalized = (path:gsub("\\", "/"))
-    if normalized:sub(1, 1) == "/" or normalized:match("^[A-Za-z]:/") then
+    local normalized = (path:replace("\\", "/"))
+    if normalized:sub(1, 1) == "/" or DRIVE:test(normalized) then
         return path
     end
     local parts: {string} = {}
-    for part in normalized:gmatch("[^/]+") do
+    for _, part in ipairs(textparts.pieces(normalized, "/")) do
         if part == ".." and #parts > 0 and parts[#parts] ~= ".." then
             parts[#parts] = nil
         elseif part ~= "." then
@@ -104,8 +115,8 @@ local function run(options: any): integer
     -- The path names the module, and a module segment is lowercase luacase, so a path
     -- that spells anything else names a module no build accepts.
     if not options.inspect then
-        for segment in (moduleName as string):gmatch("[^.]+") do
-            if not segment:match("^[a-z][a-z0-9]*$") then
+        for _, segment in ipairs(textparts.pieces((moduleName as string), ".")) do
+            if not SEGMENT:test(segment) then
                 local stem, cut = out:cutsuffix(segment .. ".nupp")
                 local suggested = cut and stem .. headerModuleName(segment) .. ".nupp" or out
                 local problem = (

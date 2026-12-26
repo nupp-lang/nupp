@@ -2,6 +2,10 @@ module nupp.compiler.numbertext
 
 -- Exact numeric text for compiler constants and generated source.
 
+const regex = require("regex")
+
+const LITERAL = regex.compile("[.eE]")
+
 export function literal(value: number): string
     if math.type(value) == "integer" then
         if value == math.mininteger then
@@ -13,7 +17,7 @@ export function literal(value: number): string
         return "-0.0"
     end
     local text = string.format("%.17g", value)
-    if value == value and value ~= math.huge and value ~= -math.huge and not text:find("[.eE]") then
+    if value == value and value ~= math.huge and value ~= -math.huge and not LITERAL:test(text) then
         return text .. ".0"
     end
 

@@ -15,6 +15,12 @@ module nupp.compiler.project.views
 
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local query = require("nupp.compiler.project.query")
+const regex = require("regex")
+
+const REQUIRED = regex.compile([[(?s)^["'](.*)["']$]])
+const WORD = regex.compile("[A-Za-z_][0-9A-Za-z_]*")
+const PATH = regex.compile([[(?s)^(.*?)\x00(.+)$]])
+const PART = regex.compile([[[^\x00]+]])
 
 --- What a text names, and the modules it reads only by member.
 export record Names
@@ -38,7 +44,7 @@ local function required(tokens: {any}, at: integer): (string?, integer)
         and close
         and close.kind == ")"
     then
-        return name.text:match("^[\"'](.*)[\"']$"), at + 4
+        return REQUIRED:find(name.text)?.:get(1), at + 4
     end
 
     return nil, at
@@ -59,7 +65,8 @@ export function of(tokens: {any}): Names
             spelled[token.text] = true
         elseif #token.text > 1 then
             -- A string, of whatever kind, may spell a member too.
-            for word in token.text:gmatch("[%a_][%w_]*") do
+            for wordMatch in WORD:each(token.text) do
+                local word = wordMatch.text
                 spelled[word] = true
             end
         end
@@ -190,7 +197,8 @@ export function define(q: query.Q): nil
     end)
 
     q:define("moduleView", function(self, key)
-        local path, name = (key as string):match("^(.-)%z(.+)$")
+        local pathMatch = PATH:find((key as string))
+        local path, name = pathMatch?.:get(1), pathMatch?.:get(2) as string
         local exports = self:get("moduleExports", name)
         local seen = digest(name as string, self:get("moduleNames", path), function(module)
             return self:get("moduleDeclarations", module)
@@ -198,8 +206,9 @@ export function define(q: query.Q): nil
 
         -- What a construction leaves out is filled in from the declaration.
         local defaults: {string} = {}
-        for part in ((exports and exports.nominalEffectFingerprint or "") as string):gmatch("[^%z]+") do
-            if part:find(":default:", 1, true) then
+        for partMatch in PART:each(((exports and exports.nominalEffectFingerprint or "") as string)) do
+            local part = partMatch.text
+            if part:has(":default:") then
                 defaults[#defaults + 1] = part
             end
         end

@@ -34,6 +34,10 @@ local checkinputs = require("nupp.compiler.project.checkinputs")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local piececontracts = require("nupp.compiler.vm.piececontracts")
 local coretarget = require("nupp.compiler.vm.coretarget")
+const regex = require("regex")
+
+const LENGTH = regex.compile([[^([0-9]+)\n]])
+
 local persisted, persist = pcall(require, "nupp.vm.persist")
 
 -- Entries are the VM's durable data encoding where it has one, and otherwise
@@ -165,7 +169,7 @@ end
 -- What entry `text`, kept under `key`, holds, or nil when it is not whole:
 -- another format, another key's, or a body its digest does not seal.
 local function unsealed(key: string, text: string?): any
-    local length = text and tonumber(text:match("^(%d+)\n"))
+    local length = text and tonumber(LENGTH:find(text)?.:get(1))
     if not length then
         return nil
     end

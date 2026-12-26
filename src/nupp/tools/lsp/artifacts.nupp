@@ -21,6 +21,11 @@ module nupp.tools.lsp.artifacts
 local text = require("nupp.tools.lsp.text")
 local tree = require("nupp.tools.lsp.tree")
 local wire = require("nupp.tools.lsp.wire")
+const regex = require("regex")
+
+const SNAKE = regex.compile("([A-Z])([A-Z][a-z])")
+const SNAKE_PATTERN = regex.compile("([a-z])([A-Z])")
+const SNAKE_PATTERN2 = regex.compile("[^0-9A-Za-z_]")
 
 local uriToPath = text.uriToPath
 local offsetAtPosition = text.offsetAtPosition
@@ -29,8 +34,8 @@ local spanRange = text.spanRange
 --- A kernel's private symbol tail: the name in snake case, with everything
 --- outside `[%w_]` replaced, as the retired scalar IR spelled it.
 local function privateIdentifier(name: string): string
-    local snake = name:gsub("(%u)(%u%l)", "%1_%2"):gsub("(%l)(%u)", "%1_%2")
-    snake = snake:gsub("[^%w_]", "_"):lower()
+    local snake = SNAKE_PATTERN:replace((SNAKE:replace(name, "${1}_${2}")), "${1}_${2}")
+    snake = SNAKE_PATTERN2:replace(snake, "_"):lower()
 
     return snake
 end
@@ -167,7 +172,7 @@ export function install(s: Session): Api
             entries[#entries + 1] = mapping
         end
         local image = listing.image as string
-        local _, generated = image:gsub("\n", "\n")
+        local _, generated = image:replace("\n", "\n")
 
         return {
             kind = "image",

@@ -14,6 +14,10 @@ context holds is dynamic.
 ]]
 
 const cst = require("nupp.compiler.syntax.cst")
+const regex = require("regex")
+
+const MODULE_NAME = regex.compile([[^([0-9A-Za-z_]+)\.([0-9A-Za-z_]+)$]])
+const INDEX = regex.compile("^[0-9A-Za-z_.]*Static<")
 
 --- What a handler is checked against, across every family.
 export type Rules = {
@@ -233,7 +237,8 @@ end
 --- `body`, against `rules`; raises a `path:line:` refusal when it breaks one.
 export function check(path: string, name: string, body: any, rules: Rules): nil
     local isStatic = times(body, rules.statics[name] or {}, function(callee: string): boolean
-        local moduleName, field = callee:match("^([%w_]+)%.([%w_]+)$")
+        local moduleNameMatch = MODULE_NAME:find(callee)
+        local moduleName, field = moduleNameMatch?.:get(1), moduleNameMatch?.:get(2) as string
 
         return moduleName == "program"
             or moduleName == "native" and PURE_INTRINSICS[field or ""] == true
@@ -266,7 +271,8 @@ export function check(path: string, name: string, body: any, rules: Rules): nil
             end
             case "call" -> do
                 local callee = calleeName(node) or ""
-                local moduleName, field = callee:match("^([%w_]+)%.([%w_]+)$")
+                local moduleNameMatchFound = MODULE_NAME:find(callee)
+                local moduleName, field = moduleNameMatchFound?.:get(1), moduleNameMatchFound?.:get(2) as string
                 local reached = moduleName == nil and rules.handlers[callee]
                     or moduleName ~= nil and rules.families[moduleName] and rules.handlers[field]
                 if callee == "step" or reached then
@@ -315,7 +321,7 @@ export function staticPositions(source: string, body: any): {[integer]: boolean}
         local last = declared and cst.lastToken(declared)
         if first ~= nil and last ~= nil then
             local text = source:sub(first.offset as integer, (last.offset as integer) + #(last.text as string) - 1)
-            if text:match("^[%w_.]*Static<") ~= nil then
+            if INDEX:test(text) then
                 positions[index] = true
             end
         end

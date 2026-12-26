@@ -16,7 +16,7 @@ local DIGITS = "0123456789"
 local CONVERSIONS = "aAcdiouxXeEfgGpqs?"
 
 local function contains(haystack: string, byte: string): boolean
-    return byte ~= "" and haystack:find(byte, 1, true) ~= nil
+    return byte ~= "" and haystack:has(byte)
 end
 
 export function analyze(format: string): (Analysis?, string?)
@@ -55,7 +55,7 @@ export function analyze(format: string): (Analysis?, string?)
             end
             local conversion = format:sub(index, index)
             if not contains(CONVERSIONS, conversion) then
-                local ending = format:find("%", index + 1, true)
+                local ending = format:index("%", index + 1)
                 ending = ending and ending - 1 or #format
                 return nil, "invalid string.format directive starting at \"" .. format:sub(directive, ending) .. "\""
             end

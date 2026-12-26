@@ -2,6 +2,7 @@
 module nupp.workers.internal.valuecodec
 
 local metatables = require("nupp.internal.metatable")
+const textparts = require("nupp.util.internal.textparts")
 
 -- Copied values crossing isolated execution states.
 --
@@ -176,17 +177,17 @@ local function resolveRecord(address: string): any
         error("nupp: a worker value names an invalid record", 0)
     end
     for _, path in ipairs({moduleName, memberPath}) do
-        if path:sub(1, 1) == "." or path:sub(-1) == "." or path:find("..", 1, true) then
+        if path:sub(1, 1) == "." or path:sub(-1) == "." or path:has("..") then
             error("nupp: a worker value names an invalid record", 0)
         end
-        for member in path:gmatch("[^.]+") do
-            if not member:match("^[%a_][%w_]*$") then
+        for _, member in ipairs(textparts.pieces(path, ".")) do
+            if not textparts.isname(member) then
                 error("nupp: a worker value names an invalid record", 0)
             end
         end
     end
     local value: any = require(moduleName as string)
-    for member in (memberPath as string):gmatch("[^.]+") do
+    for _, member in ipairs(textparts.pieces((memberPath as string), ".")) do
         if type(value) ~= "table" then
             error("nupp: a worker value names an invalid record", 0)
         end

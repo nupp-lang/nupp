@@ -611,7 +611,7 @@ export function install(c: state.Checker): state.ExprHandlers
             -- case instead of protecting it.
             local declared = key and c.lookupEntry(key)
             if key and declared then
-                local rootName = key:match("^[^.]+")
+                local rootName = textparts.first(key, ".")
                 local globalRoot = rootName and c.env and c.env.globals and c.env.globals[rootName]
                 local localRoot = rootName and c.lookupEntry(rootName)
                 local declaredRoot = declared.definition and declared.definition.qualifiedRootDefinition

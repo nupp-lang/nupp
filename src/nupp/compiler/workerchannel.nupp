@@ -13,6 +13,10 @@ bounded, so a failure can be reported beside whatever the worker complained abou
 ]]
 module nupp.compiler.workerchannel
 
+const regex = require("regex")
+
+const DIGITS = regex.compile("^[0-9]+$")
+
 -- The longest header a frame may have: the digits of any length a caller accepts.
 local MAX_HEADER_BYTES = 20
 
@@ -110,12 +114,12 @@ end
 --- Moves a complete header out of `head`, answering a failure kind for a header
 --- that cannot be one.
 local function takeHeader(channel: any): string?
-    local newline = (channel.head as string):find("\n", 1, true)
+    local newline = (channel.head as string):index("\n")
     if newline == nil then
         return #channel.head > MAX_HEADER_BYTES and "invalid" or nil
     end
     local digits = (channel.head as string):sub(1, newline - 1)
-    local length = digits:match("^%d+$") and tonumber(digits) or nil
+    local length = DIGITS:find(digits)?.text and tonumber(digits) or nil
     if length == nil then
         return "invalid"
     end
@@ -235,7 +239,7 @@ export function serve(
         if header == nil then
             return
         end
-        local length = header:match("^%d+$") and tonumber(header) or nil
+        local length = DIGITS:find(header)?.text and tonumber(header) or nil
         local response: string? = nil
         if length == nil then
             if unframed == nil then

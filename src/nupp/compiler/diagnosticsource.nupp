@@ -14,10 +14,10 @@ export type Source = {
 
 local function indexed(text: string): Source
     local lineStarts: {integer} = {1}
-    local at = text:find("\n", 1, true)
+    local at = text:index("\n")
     while at do
         lineStarts[#lineStarts + 1] = at + 1
-        at = text:find("\n", at + 1, true)
+        at = text:index("\n", at + 1)
     end
 
     return {text = text, lineStarts = lineStarts}

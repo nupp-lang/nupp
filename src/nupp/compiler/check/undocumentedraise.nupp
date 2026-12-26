@@ -43,6 +43,10 @@ local docblock = require("nupp.compiler.syntax.docblock")
 local state = require("nupp.compiler.check.state")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
+const regex = require("regex")
+
+const PART = regex.compile([[([^.]*)\.]])
+const SPACES = regex.compile("[[:space:]]+")
 
 --- Defines the operations the walk uses for documented function bodies.
 export type Ops = {
@@ -129,7 +133,8 @@ export function install(c: state.Checker): Ops
         -- an empty segment here rather than a name silently shorter than what was
         -- written. A raise resolving to something its author did not spell is worse
         -- than one reported.
-        for part in (spelling .. "."):gmatch("([^%.]*)%.") do
+        for partMatch in PART:each((spelling .. ".")) do
+            local part = partMatch:get(1) as string
             if not cst.identifier(part) and part ~= "nil" then
                 return nil
             end
@@ -201,7 +206,7 @@ export function install(c: state.Checker): Ops
         for name in pairs(info.params) do
             if not parameters[name] then
                 local declared, last = named(stat)
-                local label = declared and (declared.text or syntaxview.textOf(view, declared):gsub("%s+", ""))
+                local label = declared and (declared.text or SPACES:replace(syntaxview.textOf(view, declared), ""))
                     or "this declaration"
                 c.diag(
                     "NUPP1007",
@@ -232,7 +237,7 @@ export function install(c: state.Checker): Ops
             return
         end
         local name, last = named(stat)
-        local label = name and (syntaxview.textOf(view, name):gsub("%s+", "")) or "this function"
+        local label = name and (SPACES:replace(syntaxview.textOf(view, name), "")) or "this function"
         -- The name it answers to, not the table it hangs off: `function query.Q:get` is
         -- reported at `get`, the way every other diagnostic about a member is.
         local at = name and last or stat
@@ -251,7 +256,7 @@ export function install(c: state.Checker): Ops
             local stat, raise = entry.stat, entry.raise
             local name, last = named(stat)
             local at = name and last or stat
-            local label = name and (syntaxview.textOf(view, name):gsub("%s+", "")) or "this declaration"
+            local label = name and (SPACES:replace(syntaxview.textOf(view, name), "")) or "this declaration"
             local spelling = raise.type
             local node = spelling ~= "" and typeNode(spelling, at) or nil
             local resolved = nil

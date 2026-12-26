@@ -30,6 +30,9 @@ local nativelayout = require("nupp.compiler.vm.nativelayout")
 local service = require("nupp.compiler.vm.nativeservice")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const NAME = regex.compile("([0-9A-Za-z_]+)=([0-9]+)")
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 const PROGRAM = "nupp.runtime.vm.program"
@@ -279,7 +282,8 @@ local function typedOpcodes(tree: any): {[string]: integer}
         for _, item in ipairs(block.stats) do
             local stat = item.kind == "exportStmt" and item.stat or nil
             if stat ~= nil and stat.kind == "localStmt" and stat.names[1].text == "OPCODES" then
-                for name, number in (stat.exprs[1].token.text as string):gmatch("([%w_]+)=(%d+)") do
+                for nameMatch in NAME:each((stat.exprs[1].token.text as string)) do
+                    local name, number = nameMatch:get(1) as string, nameMatch:get(2) as string
                     out[name] = math.tointeger(tonumber(number)) as integer
                 end
             end

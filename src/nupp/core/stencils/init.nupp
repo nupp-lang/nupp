@@ -26,6 +26,12 @@ local fs = require("nupp.compiler.fs")
 local handlers = require("nupp.compiler.pe.handlers")
 local hash = require("nupp.compiler.hash")
 local service = require("nupp.compiler.vm.nativeservice")
+const regex = require("regex")
+
+const VERSION = regex.compile([[\nBACKEND_CLANG_VERSION=([0-9.]+)]])
+const VERSION_PATTERN = regex.compile("clang version ([0-9.]+)")
+const LINE = regex.compile([[[^\n]*\n]])
+const OPCODE = regex.compile("^stencil ([^[:space:]]+)")
 
 const {type Piece} = require("nupp.core.stencils.format")
 const {type Table} = require("nupp.core.stencils.format")
@@ -172,7 +178,7 @@ end
 export function digest(root: string, machine: string, text: string): string
     local parts: {string} = {text, table.concat(FLAGS, " "), table.concat(MACHINE_FLAGS[machine] as {string}, " ")}
     for _, header in ipairs(HEADERS) do
-        parts[#parts + 1] = readAll(root .. "/" .. header):gsub("\r\n", "\n")
+        parts[#parts + 1] = readAll(root .. "/" .. header):replace("\13\n", "\n")
     end
 
     return hash.sha256(table.concat(parts, "\0"))
@@ -180,7 +186,7 @@ end
 
 --- The clang version the tables are made with.
 export function pinnedClang(root: string): string
-    local version = readAll(root .. "/" .. PINS):match("\nBACKEND_CLANG_VERSION=([%d.]+)")
+    local version = (VERSION:find(readAll(root .. "/" .. PINS))?.:get(1))
     if version == nil then
         fail(PINS .. " names no BACKEND_CLANG_VERSION")
     end
@@ -210,7 +216,7 @@ export function findClang(root: string): (string?, string?)
     if not ok then
         return nil, "the stencils need clang " .. pin .. " on PATH or in CLANG"
     end
-    local version = banner:match("clang version ([%d.]+)")
+    local version = (VERSION_PATTERN:find(banner)?.:get(1))
     if version ~= pin then
         return nil, "the stencils need clang " .. pin .. ", and " .. command .. " is " .. tostring(version)
     end
@@ -280,7 +286,7 @@ local function piece(object: elf.Object, name: string, as: string, owner: string
         local to = hole.to
         if to:sub(1, #owner + 1) == owner .. "_" then
             to = to:sub(#owner + 2)
-        elseif to ~= "data" and to:find("^NUPP_HOLE_") == nil and to:find("^nupp%.") == nil then
+        elseif to ~= "data" and not to:startswith("NUPP_HOLE_") and not to:startswith("nupp.") then
             fail(name .. " needs " .. to .. ", which is no hole and no function of the runtime")
         end
         holes[index] = {offset = hole.offset, kind = hole.kind, to = to, addend = hole.addend}
@@ -343,8 +349,9 @@ export function moduleText(contents: Table): string
         .. "export const TEXT: {\n    string\n} = {\n    [[\n"
     }
     local held = ""
-    for line in format.encode(contents, convention.ARGUMENTS):gmatch("[^\n]*\n") do
-        local opcode = line:match("^stencil (%S+)")
+    for lineMatch in LINE:each(format.encode(contents, convention.ARGUMENTS)) do
+        local line = lineMatch.text
+        local opcode = (OPCODE:find(line)?.:get(1))
         if opcode ~= nil and opcode ~= held then
             held = opcode
             out[#out + 1] = "]],\n    [[\n"

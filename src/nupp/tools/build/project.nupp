@@ -29,6 +29,10 @@ local libraryConfig = require("nupp.compiler.project.libraries")
 local materializeObserve = require("nupp.compiler.comptime.materialize.observe")
 local progressMod = require("nupp.tools.build.progress")
 local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
+const regex = require("regex")
+
+const MENTIONS_GPU_TARGET = regex.compile([[@gpu(?-u:\b{end})]])
+const SAFE_CLEAN_PATH = regex.compile("^[A-Za-z]:")
 
 --- What a build was asked for, over and above what the manifest says.
 ---
@@ -164,7 +168,7 @@ local loadBuildTool: function(string): any = require
 
 local function mentionsGpuTarget(path: string): boolean
     local source = fs.readFile(path)
-    return source ~= nil and (source as string):find("@gpu%f[^%w_]") ~= nil
+    return source ~= nil and MENTIONS_GPU_TARGET:test((source as string))
 end
 
 --- A check does not enter the AOT phase that normally stages this runtime before
@@ -178,7 +182,7 @@ local function checkedTargetNeedsGpu(root: string, config: any, paths: {string}?
     end
     for _, directory in ipairs(config.include or {}) do
         for _, path in ipairs(listFiles(join(root, directory))) do
-            if path:match("%.nupp$") ~= nil and mentionsGpuTarget(path) then
+            if path:endswith(".nupp") and mentionsGpuTarget(path) then
                 return true
             end
         end
@@ -211,7 +215,7 @@ local function say(opts: {diagnostics: {any}?}?, code: string, text: string): ni
         io.stderr:write(text)
         return
     end
-    local message = text:gsub("\n$", "")
+    local message = text:cutsuffix("\n")
     local diagnostics = (opts as {diagnostics: {any}?}).diagnostics as {any}
     diagnostics[
         #diagnostics + 1
@@ -1149,12 +1153,12 @@ local function safeCleanPath(path)
     if path == ""
         or path == "."
         or path:sub(1, 1) == "/"
-        or path:match("^%a:")
-        or path:find("%z")
+        or SAFE_CLEAN_PATH:test(path)
+        or path:has("\0")
         or path == ".."
-        or path:match("^%.%./")
-        or path:match("/%.%./")
-        or path:match("/%.%.$")
+        or path:startswith("../")
+        or path:has("/../")
+        or path:endswith("/..")
     then
         return nil, "unsafe build output path " .. tostring(path)
     end

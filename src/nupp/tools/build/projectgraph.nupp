@@ -44,7 +44,7 @@ local function missing<Config>(
         ] = fs.join(
             display(root, target),
             packagemanifest.named(target)
-        ) .. ": NUPP0002: " .. reason:gsub("^nupp: ", "")
+        ) .. ": NUPP0002: " .. reason:cutprefix("nupp: ")
     end
 
     return {

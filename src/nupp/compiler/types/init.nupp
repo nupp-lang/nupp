@@ -18,6 +18,10 @@ module nupp.compiler.types
 
 local numbertext = require("nupp.compiler.numbertext")
 local metatables = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const CONST_FUNCTION_CLEANUP = regex.compile([[(?s)\#(.*)$]])
+const XF = regex.compile("^(-?[0-9]+):(-?[0-9]+)$")
 
 -- These constructors refer to one another before their definitions.
 local constructors = {}
@@ -1173,12 +1177,12 @@ local MARKS = {MARK_TYPEVAR, MARK_PACKVAR, MARK_CONSTVAR, MARK_PROJECTION}
 --- The marks `key`'s parts carry, which is what the thing built from them inherits.
 local function inheritedMarks(key: string): string
     -- Every mark begins with `!`, so a key without one carries none.
-    if not key:find("!", 1, true) then
+    if not key:has("!") then
         return ""
     end
     local marks = ""
     for _, mark in ipairs(MARKS) do
-        if key:find(mark, 1, true) then
+        if key:has(mark) then
             marks = marks .. mark
         end
     end
@@ -2031,7 +2035,7 @@ export function constFunctionCleanup(term: ConstTerm, name: string?, functionTyp
         id = key and "function:" .. key or "functionconst:" .. term.id,
         kind = "function",
         key = key,
-        name = name or key and (key:match("#(.*)$") or key) or constructors.tostringConst(term),
+        name = name or key and (CONST_FUNCTION_CLEANUP:find(key)?.:get(1) or key) or constructors.tostringConst(term),
         functionType = functionType,
         constTerm = term
     )
@@ -2689,7 +2693,7 @@ local function regionSegments(path: string?): {{
             return {{kind = "U", value = ""}}
         else
             local kind = path:sub(at + 1, at + 1)
-            local colon = path:find(":", at + 2, true)
+            local colon = path:index(":", at + 2)
             if not colon then
                 return {{kind = "U", value = ""}}
             end
@@ -2715,8 +2719,10 @@ export function regionsOverlap(left: string?, right: string?): boolean
             return true
         end
         if x.kind == "R" and y.kind == "R" then
-            local xf, xl = x.value:match("^(-?%d+):(-?%d+)$")
-            local yf, yl = y.value:match("^(-?%d+):(-?%d+)$")
+            local xfMatch = XF:find(x.value)
+            local xf, xl = xfMatch?.:get(1), xfMatch?.:get(2) as string
+            local yfMatch = XF:find(y.value)
+            local yf, yl = yfMatch?.:get(1), yfMatch?.:get(2) as string
             if not xf or not yf then
                 return true
             end
@@ -2725,7 +2731,8 @@ export function regionsOverlap(left: string?, right: string?): boolean
             end
         elseif x.kind == "R" and y.kind == "I" or x.kind == "I" and y.kind == "R" then
             local range, index = x.kind == "R" and x or y, x.kind == "I" and x or y
-            local first, last = range.value:match("^(-?%d+):(-?%d+)$")
+            local firstMatch = XF:find(range.value)
+            local first, last = firstMatch?.:get(1), firstMatch?.:get(2) as string
             local at = tonumber(index.value)
             if not first or not at then
                 return true
@@ -3104,7 +3111,7 @@ function constructors.tostringConst(term: ConstTerm): string
         if term.domain == "function" then
             local value = term.value as string
 
-            return value:match("#(.*)$") or value
+            return CONST_FUNCTION_CLEANUP:find(value)?.:get(1) or value
         end
 
         return term.domain == "string" and quoteConstant(term.value) or tostring(term.value)
@@ -4100,15 +4107,12 @@ end
 --- Whether `t` has a projection anywhere inside it. Read off the id's marks, as
 --- `hasTypevar` is, so normalization can decline to walk what cannot contain one.
 export function hasProjection(t: Type): boolean
-    return t.id:find(MARK_PROJECTION, 1, true) ~= nil
+    return t.id:has(MARK_PROJECTION)
 end
 
 --- Whether a pack mentions a binder: in its head, its tail, or any alternative.
 local function packHasTypevar(pack: Pack): boolean
-    if pack.id:find(MARK_TYPEVAR, 1, true)
-        or pack.id:find(MARK_PACKVAR, 1, true)
-        or pack.id:find(MARK_CONSTVAR, 1, true)
-    then
+    if pack.id:has(MARK_TYPEVAR) or pack.id:has(MARK_PACKVAR) or pack.id:has(MARK_CONSTVAR) then
         return true
     end
     for _, member in ipairs(pack.head) do
@@ -4138,15 +4142,12 @@ function constructors.hasTypevar(t: Type): boolean
             end
         end
         for _, argument in ipairs(t.packArgs or {}) do
-            if argument.id:find(MARK_TYPEVAR, 1, true)
-                or argument.id:find(MARK_PACKVAR, 1, true)
-                or argument.id:find(MARK_CONSTVAR, 1, true)
-            then
+            if argument.id:has(MARK_TYPEVAR) or argument.id:has(MARK_PACKVAR) or argument.id:has(MARK_CONSTVAR) then
                 return true
             end
         end
         for _, argument in ipairs(t.constArgs or {}) do
-            if argument.id:find(MARK_CONSTVAR, 1, true) then
+            if argument.id:has(MARK_CONSTVAR) then
                 return true
             end
         end
@@ -4160,12 +4161,7 @@ function constructors.hasTypevar(t: Type): boolean
     -- parts only when the fast summary did not answer.
     local id = t.id
     -- Every mark begins with `!`, so an id without one carries none.
-    local marked = id:find("!", 1, true) ~= nil
-        and (
-            id:find(MARK_TYPEVAR, 1, true) ~= nil
-            or id:find(MARK_PACKVAR, 1, true) ~= nil
-            or id:find(MARK_CONSTVAR, 1, true) ~= nil
-        )
+    local marked = id:has("!") and (id:has(MARK_TYPEVAR) or id:has(MARK_PACKVAR) or id:has(MARK_CONSTVAR))
     if marked then
         return true
     end
@@ -4240,7 +4236,7 @@ function constructors.hasTypevar(t: Type): boolean
         then
             return true
         end
-        if t.constTerm and t.constTerm.id:find(MARK_CONSTVAR, 1, true) then
+        if t.constTerm and t.constTerm.id:has(MARK_CONSTVAR) then
             return true
         end
         for _, part in ipairs(t.templateParts or {}) do
@@ -4257,7 +4253,7 @@ function constructors.hasTypevar(t: Type): boolean
                 if packHasTypevar(argument.value) then
                     return true
                 end
-            elseif argument.value.id:find(MARK_CONSTVAR, 1, true) then
+            elseif argument.value.id:has(MARK_CONSTVAR) then
                 return true
             end
         end

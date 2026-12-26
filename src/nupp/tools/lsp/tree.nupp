@@ -20,6 +20,12 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local postorder = require("nupp.compiler.syntax.postorder")
 local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const TEXT = regex.compile([[^--\[=*\[]])
+const TEXT_PATTERN = regex.compile([[\]=*\]$]])
+const TEXT_PATTERN2 = regex.compile("^---?[[:space:]]?")
+const DOCUMENTATION_FROM = regex.compile([=[\n[[:space:]]*\n]=])
 
 local Chunk = syntaxtree.Chunk
 local ComptimeExpr = syntaxtree.ComptimeExpr
@@ -262,11 +268,11 @@ local function documentationFrom(
             local text = textAt(index)
             -- Long-bracket delimiters first: stripping the leading `--` first would
             -- leave `[[` behind, since the bracket pattern spells the `--` too.
-            text = text:gsub("^%-%-%[=*%[", "")
-            text = text:gsub("%]=*%]$", "")
-            text = text:gsub("^%-%-%-?%s?", "")
+            text = TEXT:replace(text, "")
+            text = TEXT_PATTERN:replace(text, "")
+            text = TEXT_PATTERN2:replace(text, "")
             lines[#lines + 1] = text
-        elseif kind == "whitespace" and textAt(index):find("\n%s*\n") then
+        elseif kind == "whitespace" and DOCUMENTATION_FROM:test(textAt(index)) then
             lines = {}
         end
     end
@@ -537,7 +543,7 @@ export function functionSignature(flat: Flat, stat: integer): string
     local source = syntax.flat.source
     local last = stop <= syntax.flat.count and syntax.flat.starts[stop] - 1 or #source
 
-    return (source:sub(syntax.flat.starts[from], last):gsub("%s+$", ""))
+    return (source:sub(syntax.flat.starts[from], last):trimend())
 end
 
 --- The module a name in `result` holds, or nil. A name bound to `require("m")` holds m;

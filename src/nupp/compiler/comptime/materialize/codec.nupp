@@ -17,7 +17,7 @@ end
 
 local function quoted(value: string): string
     local text = ("%q"):format(value)
-    text = text:gsub("\n", "n"):gsub("\r", "r")
+    text = text:replace("\n", "n"):replace("\13", "r")
 
     return text
 end

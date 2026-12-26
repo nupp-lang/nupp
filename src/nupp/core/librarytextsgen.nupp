@@ -1,6 +1,10 @@
 module nupp.core.librarytextsgen
 
 local coretexts = require("nupp.compiler.vm.coretexts")
+const regex = require("regex")
+
+const HEX = regex.compile("^0+")
+const INDEX = regex.compile([=[[[:cntrl:]"\\]]=])
 
 -- The widest line the formatter keeps whole.
 local WIDTH = 120
@@ -18,7 +22,7 @@ local function words(text: string, match: boolean?): {string}
         for index = #piece, 1, -1 do
             digits[#digits + 1] = string.format("%02x", piece:byte(index))
         end
-        local hex = table.concat(digits):gsub("^0+", "")
+        local hex = HEX:replace(table.concat(digits), "")
         if match then
             calls[
                 #calls + 1
@@ -56,7 +60,7 @@ export function source(): string
     lines[#lines + 1] = "-- Appends text `id` to `b`: nonzero when the builder refused it."
     lines[#lines + 1] = "export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64"
     for index, entry in ipairs(texts) do
-        assert(not entry.text:find("[%c\"\\]"), "core text needs no escapes: " .. entry.name)
+        assert(not INDEX:test(entry.text), "core text needs no escapes: " .. entry.name)
         -- Canonical ids avoid capturing every exported constant again when
         -- the VM initializer constructs append's closure.
         lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " id == " .. tostring(entry.id) .. "ULL then"

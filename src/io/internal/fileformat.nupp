@@ -27,7 +27,7 @@ local function textreader(child: any, input: any): any
         if count > 1 then
             history = {}
         end
-        local marker = string.find(raw, "\026", 1, true)
+        local marker = raw:index("\26")
         if marker ~= nil then
             input:unread(string.sub(raw, marker + 1))
             raw = string.sub(raw, 1, marker - 1)
@@ -46,7 +46,7 @@ local function textreader(child: any, input: any): any
             end
         end
         history[#history + 1] = raw
-        local translated = string.gsub(raw, "\r\n", "\n")
+        local translated = raw:replace("\13\n", "\n")
 
         return translated
     end
@@ -59,7 +59,7 @@ local function textreader(child: any, input: any): any
         local pieces: {string} = {}
         for index = #history, 1, -1 do
             local raw = history[index]
-            local logical = string.gsub(raw, "\r\n", "\n")
+            local logical = raw:replace("\13\n", "\n")
             if #logical <= remaining then
                 pieces[#pieces + 1] = raw
                 remaining = remaining - #logical
@@ -160,7 +160,7 @@ local function line(input: any, keepnewline: boolean): (string?, string?)
             end
             return table.concat(chunks)
         end
-        local newline = string.find(chunk, "\n", 1, true)
+        local newline = chunk:index("\n")
         if newline ~= nil then
             input:unread(string.sub(chunk, newline + 1))
             chunks[#chunks + 1] = string.sub(chunk, 1, keepnewline and newline or newline - 1)
@@ -358,7 +358,7 @@ export function write(child: any, ...: any): ...any
         end
         local bytes = tostring(value)
         if child.state.filetext then
-            bytes = string.gsub(bytes, "\n", "\r\n")
+            bytes = bytes:replace("\n", "\13\n")
         end
         local pending: string = (output.filepending or "") .. bytes
         output.filepending = pending
@@ -367,10 +367,10 @@ export function write(child: any, ...: any): ...any
         if mode == "no" then
             count = #pending
         elseif mode == "line" then
-            local at = string.find(pending, "\n", 1, true)
+            local at = pending:index("\n")
             while at ~= nil do
                 count = at as integer
-                at = string.find(pending, "\n", at + 1, true)
+                at = pending:index("\n", at + 1)
             end
         end
         if count == 0 and #pending >= (output.filesize or 8192) then

@@ -8,6 +8,9 @@ local annotated = require("nupp.compiler.annotatedlua")
 local cst = require("nupp.compiler.syntax.cst")
 const regex = require("regex")
 
+const OFFSET = regex.compile([[^\#![^\n]*\n]])
+const DESTINATION = regex.compile([[\.lua$]])
+
 const METAMETHOD = regex.compile("metamethod (__[A-Za-z]+):")
 
 export record Edit
@@ -26,7 +29,7 @@ export record Plan
 end
 
 local function typeText(node: cst.Node): string
-    return (cst.textOf(node):gsub("^%s+", ""):gsub("%s+$", ""))
+    return (cst.textOf(node):trimstart():trimend())
 end
 
 local function addEdit(edits: {Edit}, offset: integer, text: string)
@@ -104,7 +107,7 @@ local function collectSemantic(node: any, edits: {Edit})
     if node.kind == "block" then
         for _, stat in ipairs(node.stats or {}) do
             if stat.kind == "assignStmt" and stat.foreignAnnotation and stat.foreignInsertOffset then
-                addEdit(edits, stat.foreignInsertOffset, "\n" .. cst.textOf(stat):gsub("^%s+", ""))
+                addEdit(edits, stat.foreignInsertOffset, "\n" .. cst.textOf(stat):trimstart())
             end
         end
     end
@@ -578,7 +581,7 @@ local function serdePlan(source: string, path: string, given: table?): (Plan?, s
             .. "    return result as T, nil\nend"
     end
     if #imports > 0 then
-        local offset = source:match("^#![^\n]*\n") and ((source:index("\n") as integer) + 1) or 1
+        local offset = OFFSET:find(source)?.text and ((source:index("\n") as integer) + 1) or 1
         for _, node in ipairs(nodes) do
             if node.kind == "moduleStmt" then
                 local last = assert(cst.lastToken(node))
@@ -641,14 +644,14 @@ end
 --- @return the same reason as a diagnostic, with its code and, for a parse error,
 ---   its position
 export function plan(source: string, path: string, dialect: string?, env: table?): (Plan?, string?, any)
-    if path:match("%.nupp$") then
+    if path:endswith(".nupp") then
         if dialect ~= nil and dialect ~= "auto" and dialect ~= "serde" then
             local message = "a Nupp source migration requires the serde dialect"
             return nil, message, {filename = path, code = "NUPP0003", msg = message}
         end
         return serdePlan(source, path, env)
     end
-    if not path:match("%.lua$") then
+    if not path:endswith(".lua") then
         local message = "unsupported migration source extension in " .. path
         return nil, message, {filename = path, code = "NUPP0003", msg = message}
     end
@@ -667,17 +670,17 @@ export function plan(source: string, path: string, dialect: string?, env: table?
     local first = parsed.root.blocks and parsed.root.blocks[1]
     for _, stat in ipairs(first and first.stats or {}) do
         if stat.foreignAnnotation and (stat.kind == "typeAlias" or stat.kind == "recordDecl") then
-            local written = cst.textOf(stat):gsub("^%s+", "")
+            local written = cst.textOf(stat):trimstart()
             declarations[#declarations + 1] = asProtocol(written)
         end
     end
     if #declarations > 0 then
-        local offset = source:match("^#![^\n]*\n") and ((source:index("\n") as integer) + 1) or 1
+        local offset = OFFSET:find(source)?.text and ((source:index("\n") as integer) + 1) or 1
         addEdit(edits, offset, table.concat(declarations, "\n") .. "\n")
     end
     collectNode(parsed.root, edits)
     collectSemantic(parsed.root, edits)
-    local destination = path:gsub("%.lua$", ".nupp")
+    local destination = DESTINATION:replace(path, ".nupp")
 
     return Plan(
         source = path,

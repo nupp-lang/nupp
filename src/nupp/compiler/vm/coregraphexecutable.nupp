@@ -1701,7 +1701,7 @@ end
 -- by its constant at its id.
 local function runsTyped(target: coretarget.Snapshot): boolean
     for name, id in pairs(bytecode.typedIds()) do
-        if not coretarget.supports(target, (name:gsub("%.", "_")), id) then
+        if not coretarget.supports(target, (name:replace(".", "_")), id) then
             return false
         end
     end

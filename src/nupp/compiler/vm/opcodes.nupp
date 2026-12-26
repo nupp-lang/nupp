@@ -39,6 +39,11 @@ Flow is `next` (falls through), `branch` (may take its jump operand, else
 falls through), `jump` (always takes it) or `stop` (leaves the function).
 ]]
 
+const regex = require("regex")
+
+const CLASS = regex.compile("(?s)^([^:]+):(.+)$")
+const WORD = regex.compile([[^[vif]:[a-z]+@[0-9]+\+[0-9]+:[0-9]+:[0-9A-Za-z]+$]])
+
 --- One operand of an opcode as the table spells it.
 export record Operand
     class: string
@@ -106,7 +111,8 @@ local MODES: {[string]: boolean} = {def = true, use = true, check = true}
 local FLOWS: {[string]: boolean} = {next = true, branch = true, jump = true, stop = true}
 
 local function parseOperand(name: string, text: string): Operand
-    local class, mode = text:match("^([^:]+):(.+)$")
+    local classMatch = CLASS:find(text)
+    local class, mode = classMatch?.:get(1), classMatch?.:get(2) as string
     class = class or text
     if not REGISTER_CLASSES[class] then
         assert(OTHER_CLASSES[class], "opcode " .. name .. ": unknown operand class " .. class)
@@ -129,12 +135,12 @@ for _, row in ipairs(ROWS) do
     assert(not byName[name], "opcode " .. name .. " listed twice")
     assert(FLOWS[flow], "opcode " .. name .. ": unknown flow " .. flow)
     local operands: {Operand} = {}
-    for word in operandText:gmatch("%S+") do
+    for _, word in ipairs(operandText:fields()) do
         operands[#operands + 1] = parseOperand(name, word)
     end
     local windows: {string} = {}
-    for word in (windowText or ""):gmatch("%S+") do
-        assert(word:match("^[vif]:[a-z]+@%d+%+%d+:%d+:%w+$"), "opcode " .. name .. ": malformed window " .. word)
+    for _, word in ipairs((windowText or ""):fields()) do
+        assert(WORD:find(word)?.text, "opcode " .. name .. ": malformed window " .. word)
         windows[#windows + 1] = word
     end
     byName[name] = Opcode(name = name, flow = flow, operands = operands, windows = windows)

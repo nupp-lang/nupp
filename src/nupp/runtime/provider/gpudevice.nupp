@@ -1226,7 +1226,7 @@ end
 
 local function validateKernelDescriptor(context: any, descriptor: any): nil
     local limits = context.limits
-    if descriptor.entryPoint == "" or descriptor.entryPoint:find("\0", 1, true) then
+    if descriptor.entryPoint == "" or descriptor.entryPoint:has("\0") then
         fail("GPU entry point must be non-empty text without NUL bytes")
     end
     if descriptor.uniformSize < 0 then
@@ -2027,8 +2027,8 @@ local function settleTimestamps(context: any): nil
             gpuMs = measured ?? NULL,
             gpuTiming = measured ~= nil and "timestamp-query" or "unavailable",
             gpuTimingReason = reason ?? NULL,
-            gpuTicksBegin = (tostring(first):gsub("ULL$", "")),
-            gpuTicksEnd = (tostring(last):gsub("ULL$", "")),
+            gpuTicksBegin = (tostring(first):cutsuffix("ULL")),
+            gpuTicksEnd = (tostring(last):cutsuffix("ULL")),
             gpuTickPeriodNs = period,
             instrumentationHostMs = costs.elapsed(start),
         })

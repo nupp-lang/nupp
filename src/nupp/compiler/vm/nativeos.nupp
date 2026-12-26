@@ -4,6 +4,11 @@ local unit = require("nupp.compiler.vm.nativeunit")
 local physical = require("nupp.compiler.vm.nativephysical")
 local effects = require("nupp.compiler.vm.helpercontract")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const KIND = regex.compile([[(?s)^(.*?)\x00(.*?)\x00(.*)$]])
+const NAME = regex.compile("^[A-Za-z_][0-9A-Za-z_]*$")
+
 local issued: any = metatable.weak("k")
 local definitions = {
     -- The bridge's imports: the blocking-work pool (the workers' owner's),
@@ -252,8 +257,9 @@ export function foreign(owner: any, site: any, expected: string?): any
         unit.callee(owner, site) == nil and not (definition and definition.reassigned),
         "foreign callee is not its cdef"
     )
-    local kind, library, symbol = (identity as string):match("^(.-)\0(.-)\0(.*)$")
-    need(kind == "function" and symbol and symbol:match("^[%a_][%w_]*$"), "foreign symbol identity")
+    local kindMatch = KIND:find((identity as string))
+    local kind, library, symbol = kindMatch?.:get(1), kindMatch?.:get(2) as string, kindMatch?.:get(3) as string
+    need(kind == "function" and symbol and NAME:find(symbol)?.text, "foreign symbol identity")
     local signature = site.obj.inferredType
     need(
         signature

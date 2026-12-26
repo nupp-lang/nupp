@@ -32,6 +32,11 @@ local F = require("nupp.compiler.syntax.syntaxfields")
 local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const METHOD = regex.compile([[^self\.([A-Za-z_][0-9A-Za-z_]*)$]])
+const MEMBER = regex.compile([[^types\.([A-Za-z_][0-9A-Za-z_]*)$]])
 
 --- The ownership type constructors, by the name each is written with.
 -- The C status constructors. `Success<T, N>` says the call succeeded when it
@@ -145,7 +150,7 @@ end
 --- against an alias asks the declaration the alias names, not the alias.
 local function recordRuntimeName(t: any, currentModule: string?): string
     local origin = t.origin or t
-    local simple = (origin.name or ""):match("[^.]+$") or origin.name
+    local simple = textparts.last((origin.name or ""), ".") or origin.name
     if origin.moduleName and origin.moduleName ~= currentModule then
         return ("require(%q).%s"):format(origin.moduleName, simple)
     end
@@ -269,7 +274,7 @@ export function install(c: state.Checker): nil
                 if bound then
                     fixes[#fixes + 1] = fix(("use %s.%s"):format(bound, name), insertBefore(base, bound .. "."))
                 else
-                    local short = moduleName:match("([^.]+)$")
+                    local short = textparts.last(moduleName, ".")
                     local edit = short
                         and not c.lookupEntry(short)
                         and not requireBindsName(short)
@@ -329,7 +334,7 @@ export function install(c: state.Checker): nil
             -- Inside a generic declaration the name may be its symbolic const-function
             -- binder rather than a value declaration. Keep that term open so the same
             -- affine declaration can be applied with any function identity later.
-            local boundConst = not named:find("%.", 1, false) and constBinding(named) or nil
+            local boundConst = not named:has(".") and constBinding(named) or nil
             if boundConst and boundConst.tag == "constLiteral" and boundConst.domain == "function" then
                 -- A previously declared const function already carries its stable
                 -- identity, but naming it here still publishes its runtime provider.
@@ -511,11 +516,7 @@ export function install(c: state.Checker): nil
             local rebound = generics.materialize(t.body, map)
             local reduced, reductionError = generics.reduce(rebound, {}, c.reducerMemo, c.reductionControl)
             if reductionError then
-                c.diag(
-                    reductionError:find("recursive alias", 1, true) and "NUPP2133" or "NUPP2130",
-                    node,
-                    reductionError
-                )
+                c.diag(reductionError:index("recursive alias") and "NUPP2133" or "NUPP2130", node, reductionError)
             end
             if reduced.tag == "affine" and not reduced.transferOnly then
                 local cleanups = {}
@@ -621,7 +622,7 @@ export function install(c: state.Checker): nil
                     -- is not a free function binding while the parent list resolves.
                     -- Keep its name until the declaration's members are complete.
                     local named = intrinsicAffine and arg and writtenName(arg) or nil
-                    local method = named and named:match("^self%.([%a_][%w_]*)$") or nil
+                    local method = named and METHOD:find(named)?.:get(1) or nil
                     map[cv] = method and T.constLiteral("function", "self." .. method) or constArgument(arg, cv, node)
                 end
                 constAt = constAt + 1
@@ -982,7 +983,7 @@ export function install(c: state.Checker): nil
             local helper = name ~= "" and c.comptimeFunctions[name] or nil
             local helperLookupName = name
             if not helper then
-                local member = identity:match("^types%.([%a_][%w_]*)$")
+                local member = (MEMBER:find(identity)?.:get(1))
                 if member and member == member:lower() then
                     local implementationMember = member == "formatarguments" and "formatArguments" or member
                     local implementation = "__NuppTypes"
@@ -1623,7 +1624,7 @@ export function install(c: state.Checker): nil
                     -- provenance, so it stays uncompilable. The name written may be
                     -- an alias; the declaration it names is what is tested.
                     local origin = (namedType.origin or namedType) as any
-                    local simple = ((origin.name or "") as string):match("[^.]+$") or origin.name
+                    local simple = textparts.last(((origin.name or "") as string), ".") or origin.name
                     if simple ~= name then
                         node.recordName = recordRuntimeName(namedType, c.result.moduleName)
                     else

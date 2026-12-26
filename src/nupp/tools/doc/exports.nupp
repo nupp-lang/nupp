@@ -2,6 +2,10 @@
 -- constant exported directly.
 module nupp.tools.doc.exports
 
+const regex = require("regex")
+
+const MEMBER = regex.compile([[^["']([A-Za-z_][0-9A-Za-z_]*)["']$]])
+
 export type Bindings = {
     names: {[string]: boolean},
     aliases: {[string]: {string}},
@@ -49,11 +53,12 @@ export function collect(root: any, moduleLocal: string?, hidden: (function(any):
             return
         end
         for _, field in ipairs(value.fields or {}) do
-            local member = field.kind == "fieldNamed" and field.name.text
+            local member = field.kind == "fieldNamed"
+                and field.name.text
                 or field.kind == "fieldBracket"
                 and field.key
                 and field.key.kind == "string"
-                and field.key.token.text:match("^[\"']([%a_][%w_]*)[\"']$")
+                and MEMBER:find(field.key.token.text)?.:get(1)
                 or nil
             recordBinding(field.value, member)
         end

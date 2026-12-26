@@ -24,6 +24,12 @@ local envMod = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
 local moduleTargets = require("nupp.compiler.standardsurface")
 local protocol = require("nupp.tools.build.parallelcheckprotocol")
+const regex = require("regex")
+
+const LINE = regex.compile([[parallel worker checked [^\n]*]])
+const PATH = regex.compile("recursively checked ([^[:space:]]+)")
+const PATH_PATTERN = regex.compile("recursive check of ([^[:space:]]+)")
+const PATH_PATTERN2 = regex.compile([[unavailable declaration [^(]*\(([^\x00]+)\x00]])
 
 local join = fs.join
 
@@ -550,7 +556,7 @@ export function run(input: any): (any?, string?)
         -- LuaJIT delivers SIGINT as this error at the interrupted instruction.
         -- Protected worker scopes must not turn Ctrl-C into a successful serial
         -- retry after the user asked the whole command to stop.
-        if tasks.iscancelled(reason) or tostring(reason):match("interrupted!$") ~= nil then
+        if tasks.iscancelled(reason) or tostring(reason):endswith("interrupted!") then
             error(reason, 0)
         end
         report:parallelCounted({
@@ -659,7 +665,8 @@ export function run(input: any): (any?, string?)
                     index
                 ) .. " request=" .. tostring(request.requestId) .. " elapsedMs=" .. tostring(elapsed) .. "\n"
             )
-            for line in channel.said:gmatch("parallel worker checked [^\n]*") do
+            for lineMatch in LINE:each(channel.said) do
+                local line = lineMatch.text
                 io.stderr:write(line, "\n")
             end
         end
@@ -819,7 +826,7 @@ export function run(input: any): (any?, string?)
     -- is checked wherever a dependent needs it, as it is in a serial check.
     local projectPaths: {string} = {}
     for path in pairs(sources) do
-        if not path:match("%.lua$") then
+        if not path:endswith(".lua") then
             projectPaths[#projectPaths + 1] = path
         end
     end
@@ -1443,7 +1450,7 @@ export function run(input: any): (any?, string?)
     -- readers imported. The cold check is abandoned to the serial compiler.
     local function acceptRecords(worker: integer, component: integer, request: any): nil
         local answered, answer = pcall(requestWorker, worker, {kind = "records"})
-        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):endswith("interrupted!")) then
             error(answer, 0)
         end
         if not answered then
@@ -1541,9 +1548,7 @@ export function run(input: any): (any?, string?)
             return false
         end
         local text = tostring(answer.problem)
-        local path = text:match("recursively checked (%S+)")
-            or text:match("recursive check of (%S+)")
-            or text:match("unavailable declaration [^(]*%(([^%z]+)%z")
+        local path = PATH:find(text)?.:get(1) or PATH_PATTERN:find(text)?.:get(1) or PATH_PATTERN2:find(text)?.:get(1)
         local needed = path and componentOfPath[fs.normalize(path)]
         if needed == nil or needed == component or (waits[component] or 0) >= maxWaits then
             if tracing() then
@@ -1606,7 +1611,7 @@ export function run(input: any): (any?, string?)
         local began = critical ~= nil and os.monotonic() or 0.0
         local request = requestFor(worker, component)
         local answered, answer = pcall(requestWorker, worker, request)
-        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):endswith("interrupted!")) then
             error(answer, 0)
         end
         if not answered then
@@ -1815,7 +1820,7 @@ export function run(input: any): (any?, string?)
                 local path = coreRecords[name].path as string
                 local component = componentForPath[path]
                 local movable: {[integer]: boolean} = {}
-                if component ~= nil and #components[component] == 1 and not path:match("%.lua$") then
+                if component ~= nil and #components[component] == 1 and not path:endswith(".lua") then
                     for lane = 1, jobCount do
                         local reads = true
                         for _, dependency in ipairs(componentDependencies[component]) do

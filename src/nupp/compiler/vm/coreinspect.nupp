@@ -30,6 +30,9 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker: any = require("nupp.compiler.check")
 const regex = require("regex")
 
+const FLOAT_TEXT = regex.compile("[.eE]")
+const DESCRIBE_FUNCTION = regex.compile("[[:space:]]")
+
 const UNPRINTABLE = regex.compile([=[[\x00-\x1f"\\\x7f-\xff]]=], {unicode = false})
 
 -- What a listing reports as the backend that lowered it.
@@ -164,7 +167,7 @@ local function floatText(bytes: string): string
     for digits = 15, 16 do
         local text = string.format("%." .. tostring(digits) .. "g", value)
         if tonumber(text) == value then
-            return text:find("[.eE]") and text or text .. ".0"
+            return FLOAT_TEXT:find(text)?.start and text or text .. ".0"
         end
     end
 
@@ -299,7 +302,9 @@ local function describeFunction(fn: any, owner: any, module: string, rows: {stri
     if entry ~= nil and entry[1] == "ENTER" then
         slots = {value = fn.valueCount as integer, int = entry[2] as integer, float = entry[3] as integer}
     end
-    rows[#rows + 1] = ("function %s %d %d %d"):format((name:gsub("%s", "_")), fn.owner, fn.nparams, fn.valueCount)
+    rows[
+        #rows + 1
+    ] = ("function %s %d %d %d"):format((DESCRIBE_FUNCTION:replace(name, "_")), fn.owner, fn.nparams, fn.valueCount)
     local first = instructions[1]
     if first ~= nil and first.line ~= nil then
         mapping[#mapping + 1] = {generatedLine = #rows, sourceLine = first.line as integer, role = "derived"}

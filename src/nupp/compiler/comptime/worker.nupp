@@ -14,6 +14,8 @@ local process = require("nupp.compiler.process")
 local workerchannel = require("nupp.compiler.workerchannel")
 const regex = require("regex")
 
+const RESTORE_BYTES = regex.compile([[\\x([0-9A-Fa-f][0-9A-Fa-f])]])
+
 const ESCAPED_BYTES = regex.compile([=[[\x80-\xff\\]]=], {unicode = false})
 
 export type Failure = {
@@ -60,11 +62,13 @@ local function escapeBytes(text: string): string
 end
 
 local function restoreBytes(text: string): string
-    if not text:find("\\", 1, true) then
+    if not text:has("\\") then
         return text
     end
 
-    return (text:gsub("\\x(%x%x)", function(digits: string): string
+    return (RESTORE_BYTES:replace(text, function(groups: regex.Match): string
+        local digits = groups:get(1) as string
+
         return string.char(tonumber(digits, 16) as integer)
     end))
 end

@@ -154,20 +154,15 @@ end
 -- or Lua's error naming the whole rest, as Lua's checkoption.
 local function option(rest: string): string
     local first = string.sub(rest, 1, 1)
-    if #first == 1 and string.find(SINGLE, first, 1, true) ~= nil then
+    if #first == 1 and SINGLE:has(first) then
         return first
     end
     local second = string.sub(rest, 2, 2)
-    if #second == 1
-        and (
-            first == "E" and string.find(AFTERE, second, 1, true) ~= nil
-            or first == "O" and string.find(AFTERO, second, 1, true) ~= nil
-        )
-    then
+    if #second == 1 and (first == "E" and AFTERE:has(second) or first == "O" and AFTERO:has(second)) then
         return first .. second
     end
     -- Lua's message reads the rest as a C string, up to a NUL.
-    local stop = string.find(rest, "\0", 1, true)
+    local stop = rest:index("\0")
     local shown = stop == nil and rest or string.sub(rest, 1, (stop as integer) - 1)
     argerror(1, "date", "invalid conversion specifier '%" .. shown .. "'", 3)
 
@@ -212,7 +207,7 @@ export function date(...: any): any
     local pieces: {string} = {}
     local index: integer = 1
     while index <= #text do
-        local stop = string.find(text, "%", index, true)
+        local stop = text:index("%", index)
         if stop == nil then
             pieces[#pieces + 1] = string.sub(text, index)
             break

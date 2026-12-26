@@ -2,6 +2,18 @@ module nupp.compiler.syntax.docsyntax
 
 const regex = require("regex")
 
+const BOUNDARY = regex.compile([=[[A-Za-z0-9_\-]]=])
+const PREFIX = regex.compile("(?s)^([[:space:]]*)(```+)(.*)$")
+const PREFIX_PATTERN = regex.compile("^( ? ? ?)")
+const MARKER = regex.compile("(?s)^(```+)(.*)$")
+const MARKER_PATTERN = regex.compile("(?s)^(~~~+)(.*)$")
+const TEXT = regex.compile([=[^@([A-Za-z0-9_\-]+)[[:space:]]*]=])
+const COMMENT = regex.compile("(?s)^---* ?(.*)$")
+const INDENTED = regex.compile("^[[:space:]]")
+const CODE_INDENTED = regex.compile("^    [^[:space:]]")
+const CAPTION = regex.compile([=[\[([^\]]+)\]]=])
+const DIGITS = regex.compile("^=([0-9]+)")
+
 const TILDE_FENCE = regex.compile("^([[:space:]]*)(~~~+)(.*)$")
 const HEADING = regex.compile("^(#+)[[:space:]]+(.+)$")
 const DIRECTIVE = regex.compile([=[^[[:space:]]*:::[[:space:]]+([A-Za-z0-9_\-]+)[[:space:]]*(.*)$]=])
@@ -26,11 +38,12 @@ end
 
 local function boundary(subject: string, after: integer): boolean
     local byte = subject:sub(after, after)
-    return byte == "" or not byte:match("[A-Za-z0-9_-]")
+    return byte == "" or not BOUNDARY:test(byte)
 end
 
 export const fence = matcher(function(line: string): ...any
-    local prefix, marker, rest = line:match("^(%s*)(```+)(.*)$")
+    local prefixMatch = PREFIX:find(line)
+    local prefix, marker, rest = prefixMatch?.:get(1), prefixMatch?.:get(2) as string, prefixMatch?.:get(3) as string
     if marker then
         return prefix, marker, rest
     end
@@ -41,11 +54,13 @@ export const fence = matcher(function(line: string): ...any
     end
 end)
 export const markdownFence = matcher(function(line: string): ...any
-    local prefix = line:match("^( ? ? ?)") or ""
+    local prefix = PREFIX_PATTERN:find(line)?.:get(1) or ""
     local rest = line:sub(#prefix + 1)
-    local marker, trailing = rest:match("^(```+)(.*)$")
+    local markerMatch = MARKER:find(rest)
+    local marker, trailing = markerMatch?.:get(1), markerMatch?.:get(2) as string
     if not marker then
-        marker, trailing = rest:match("^(~~~+)(.*)$")
+        local foundMatch = MARKER_PATTERN:find(rest)
+        marker, trailing = foundMatch?.:get(1), foundMatch?.:get(2) as string
     end
     if marker then
         return prefix, marker, trailing
@@ -55,7 +70,8 @@ export const tag = matcher(function(line: string): ...any
     if line:byte(1) ~= 64 then
         return nil
     end
-    local _, last, name = line:find("^@([A-Za-z0-9_-]+)%s*")
+    local lastMatch = TEXT:find(line)
+    local _, last, name = lastMatch?.start, lastMatch?.stop as integer, lastMatch?.:get(1) as string
     if not last then
         return nil
     end
@@ -69,7 +85,7 @@ export const directive = matcher(function(line: string): ...any
     return pair(DIRECTIVE:find(line))
 end)
 export const comment = matcher(function(line: string): ...any
-    return line:match("^%-%-%-* ?(.*)$")
+    return COMMENT:find(line)?.:get(1)
 end)
 export const docComment = matcher(function(line: string): ...any
     if line:sub(1, 3) ~= "---" then
@@ -82,17 +98,17 @@ export const nameValue = matcher(function(line: string): ...any
     return pair(NAME_VALUE:find(line))
 end)
 export const blank = matcher(function(line: string): integer?
-    if line:match("^%s*$") then
+    if line:trim() == "" then
         return #line + 1
     end
 end)
 export const indented = matcher(function(line: string): integer?
-    if line:match("^%s") then
+    if INDENTED:test(line) then
         return 2
     end
 end)
 export const codeIndented = matcher(function(line: string): integer?
-    if line:match("^    %S") then
+    if CODE_INDENTED:test(line) then
         return 6
     end
 end)
@@ -100,17 +116,18 @@ export const fenceInfo = matcher(function(line: string): ...any
     return pair(INFO:find(line))
 end)
 export const caption = matcher(function(line: string): string?
-    return line:match("%[([^%]]+)%]")
+    return CAPTION:find(line)?.:get(1)
 end)
 export const lineNumber = matcher(function(line: string): string?
     local from = 1
     while true do
-        local first, last = line:find(":line-numbers", from, true)
+        local first = line:index(":line-numbers", from)
+        local last = first and first + 12
         if not first or not last then
             return nil
         end
         local suffix = line:sub(last + 1)
-        local digits = suffix:match("^=(%d+)")
+        local digits = (DIGITS:find(suffix)?.:get(1))
         if suffix:sub(1, 1) ~= "=" or digits ~= nil then
             local after = digits and last + #digits + 2 or last + 1
             if boundary(line, after) then
@@ -123,7 +140,7 @@ end)
 export const lines = matcher(function(value: string): {string}
     local lines, from = {}, 1
     while true do
-        local newline = value:find("\n", from, true)
+        local newline = value:index("\n", from)
         if not newline then
             lines[#lines + 1] = value:sub(from)
             return lines
@@ -143,7 +160,7 @@ end
 export function fenceState(line: string, opened: string?, markdown: boolean?): (string?, string?, string?)
     -- Prose cannot open or close either kind of fence without a run
     -- of at least three markers. Only then check indentation and info.
-    if not line:find("```", 1, true) and not line:find("~~~", 1, true) then
+    if not line:has("```") and not line:has("~~~") then
         return opened, nil, nil
     end
     local _, marker, rest = (markdown and markdownFence or fence):match(line)

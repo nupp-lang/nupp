@@ -23,6 +23,9 @@ local edition = require("nupp.compiler.edition")
 local fs = require("nupp.compiler.fs")
 local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")
+const regex = require("regex")
+
+const IS_MANIFEST = regex.compile([=[\n[[:space:]]*module[[:space:]]+[0-9A-Za-z_]]=])
 
 --- The manifest's file name.
 export const FILE = "package.nupp"
@@ -68,8 +71,7 @@ local type Raised = {refusal: Refusal}
 --- Whether the text of a file named `package.nupp` is a manifest. A module may
 --- have that name too, and this compiler has one.
 export function isManifest(source: string): boolean
-    return source:find("%f[%w_]return%s+" .. CONSTRUCTOR .. "%s*%(") ~= nil
-        and ("\n" .. source):find("\n%s*module%s+[%w_]") == nil
+    return source:find("%f[%w_]return%s+" .. CONSTRUCTOR .. "%s*%(") ~= nil and not IS_MANIFEST:test(("\n" .. source))
 end
 
 --- The manifest in `directory`, or nil when it is not a package root.
@@ -171,7 +173,7 @@ local function tableValue(reader: Reader, node: any, path: string): {[any]: any}
 end
 
 local function numberOf(node: any, path: string): number
-    local value = tonumber((node.token.text:gsub("_", "")))
+    local value = tonumber((node.token.text:replace("_", "")))
     if value == nil then
         refuse(node, path .. " is not a number a manifest can hold")
     end

@@ -5,6 +5,12 @@ local deps = require("nupp.tools.build.deps")
 local stable = require("nupp.compiler.stable")
 local buildLibraries = require("nupp.tools.build.libraries")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const ENDS_COMPONENT = regex.compile([=[[0-9A-Za-z._\-]]=])
+const ITEM = regex.compile([[([^\x00]+)]])
+const NAME = regex.compile("^([^=]+)=")
+const INPUT = regex.compile([=[[/\\]]=])
 
 --- Prefixes of variables a CI service sets for its own bookkeeping, which it
 --- changes from one step or job to the next: GitHub Actions names each step's
@@ -56,7 +62,7 @@ const ROOT_MARK = "<root>"
 --- so `/work/a` is not taken for the start of `/work/ab`.
 local function endsComponent(text: string, after: integer): boolean
     local byte = text:sub(after, after)
-    return byte == "" or not byte:match("[%w%._%-]")
+    return byte == "" or not ENDS_COMPONENT:test(byte)
 end
 
 --- `text` with every occurrence of the absolute `root` written as ROOT_MARK.
@@ -67,7 +73,8 @@ export function portableText(text: string, root: string): string
     local parts: {string} = {}
     local at = 1
     while true do
-        local first, last = text:find(root, at, true)
+        local first = text:index(root, at)
+        local last = first and first + #root - 1
         if first == nil or last == nil then
             break
         end
@@ -142,14 +149,15 @@ export function environment(): string?
     end
     local environment = pipe:read("*a") or ""
     local closed = pipe:close()
-    if not closed or not environment:find("\0", 1, true) then
+    if not closed or not environment:has("\0") then
         return nil
     end
     local values = {}
-    for item in environment:gmatch("([^%z]+)") do
+    for itemMatch in ITEM:each(environment) do
+        local item = itemMatch:get(1) as string
         -- Transport cannot affect source compilation; native drivers still
         -- validate their inputs.
-        local name = item:match("^([^=]+)=")
+        local name = (NAME:find(item)?.:get(1))
         if not (name and transport(name)) then
             values[#values + 1] = item
         end
@@ -265,7 +273,7 @@ export function input(
         tree(fs.join(root, directory))
     end
     for _, entry in ipairs(target.entries or {}) do
-        if entry:find("[/\\]") or entry:match("%.nupp$") or entry:match("%.lua$") then
+        if INPUT:test(entry) or entry:endswith(".nupp") or entry:endswith(".lua") then
             add(fs.join(root, entry))
         end
     end

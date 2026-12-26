@@ -21,6 +21,7 @@ module nupp.compiler.check.snapshotprepare
 local apiidentity = require("nupp.compiler.apiidentity")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+const textparts = require("nupp.util.internal.textparts")
 
 --- Library calls that read, allocate or compute and leave nothing outside.
 const QUIET_CALLS: {
@@ -213,14 +214,14 @@ libraryEffect = function(identity: string): string?
     elseif QUIET_CALLS[identity] then
         return nil
     end
-    local namespace = identity:match("^(.*)%.[^.]+$")
+    local namespace = textparts.parent(identity, ".")
     while namespace do
         if LASTING_NAMESPACES[namespace] then
             return LASTING_NAMESPACES[namespace]
         elseif QUIET_NAMESPACES[namespace] then
             return nil
         end
-        namespace = namespace:match("^(.*)%.[^.]+$")
+        namespace = textparts.parent(namespace, ".")
     end
 
     return ("calls %s, whose effects nothing proves"):format(identity)
@@ -234,7 +235,7 @@ local function knownLasting(identity: string): string?
     end
     local effect = libraryEffect(identity)
 
-    return effect and not effect:find("nothing proves", 1, true) and effect or nil
+    return effect and not effect:has("nothing proves") and effect or nil
 end
 
 --- The `prepare` function a policy's table names: its body, or nil and why the

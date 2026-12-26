@@ -2,6 +2,7 @@
 module nupp.runtime.fileglob
 
 const filesystem = require("nupp.runtime.filesystem")
+const textparts = require("nupp.util.internal.textparts")
 const MAX_WALK_DEPTH = 512
 
 local function classend(pattern: string, at: integer): integer?
@@ -79,14 +80,12 @@ local function matches(pattern: string, name: string): boolean
 end
 
 local function wildcard(component: string): boolean
-    return component:find("*", 1, true) ~= nil
-        or component:find("?", 1, true) ~= nil
-        or component:find("[", 1, true) ~= nil
+    return component:has("*") or component:has("?") or component:has("[")
 end
 
 local function components(pattern: string): ({string}?, string?)
     local parts: {string} = {}
-    for component in pattern:gmatch("[^/]+") do
+    for _, component in ipairs(textparts.pieces(pattern, "/")) do
         local at: integer = 1
         while at <= #component do
             if component:sub(at, at) == "[" then

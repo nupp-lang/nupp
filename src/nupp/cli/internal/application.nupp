@@ -7,6 +7,7 @@ local decoder = require("nupp.cli.internal.decode")
 local derive = require("nupp.derive")
 local terminal = require("nupp.cli.internal.terminal")
 local metatable = require("nupp.internal.metatable")
+const textparts = require("nupp.util.internal.textparts")
 
 --- Runtime-only settings for a CLI application.
 export type ApplicationOptions = {
@@ -557,8 +558,8 @@ export record Application
     function optionspellings(self, field: any): {string}
         local names: {string} = {}
         if field.pattern ~= nil then
-            for spelling in tostring(field.displayOverride):gmatch("[^,]+") do
-                names[#names + 1] = spelling:match("^%s*(.-)%s*$") as string
+            for _, spelling in ipairs(textparts.pieces(tostring(field.displayOverride), ",")) do
+                names[#names + 1] = spelling:trim() as string
             end
             return names
         end
@@ -640,7 +641,7 @@ export record Application
     function wrap(self, text: string, width: integer): {string}
         local lines: {string} = {}
         local line = ""
-        for word in text:gmatch("%S+") do
+        for _, word in ipairs(text:fields()) do
             if line == "" then
                 line = word
             elseif #line + 1 + #word <= width then
@@ -662,7 +663,7 @@ export record Application
         local style = terminal.style(stream)
         local inExamples = false
         local lines: {string} = {}
-        for raw in (text .. "\n"):gmatch("(.-)\n") do
+        for _, raw in ipairs(text:split("\n")) do
             -- Lua 5.5 holds a loop variable constant, so the coloured line is
             -- its own name.
             local line = raw
@@ -686,7 +687,7 @@ export record Application
                         end
                         command = nil
                     end
-                    if token:find("/", 1, true) or token:find(".", 1, true) then
+                    if token:has("/") or token:has(".") then
                         return style.blue(token)
                     end
 
@@ -750,7 +751,7 @@ export record Application
                 literal = true
             elseif not literal and word:sub(1, 1) == "-" then
                 local bare = word:gsub("^%-%-?", "")
-                local equals = bare:find("=", 1, true)
+                local equals = bare:index("=")
                 local field = byName[equals and bare:sub(1, equals - 1) or bare]
                 if field ~= nil and field.arity == "required" and equals == nil then
                     expecting = field

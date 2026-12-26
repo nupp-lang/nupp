@@ -25,6 +25,9 @@ const terminal = require("io.cli")
 const {type Source, positionAtByte, sourceReader} = require("nupp.compiler.diagnosticsource")
 
 local policy = require("nupp.compiler.diagnosticpolicy")
+const regex = require("regex")
+
+const PREFIX = regex.compile([=[[^\t]]=])
 
 export const isFatal = policy.isFatal
 
@@ -52,7 +55,7 @@ local function lineText(source: Source?, line: integer): string?
     local following = source.lineStarts[line + 1]
     local finish = following and following - 2 or #source.text
 
-    return (source.text:sub(start, finish):gsub("\r$", ""))
+    return ((source.text:sub(start, finish):cutsuffix("\13")))
 end
 
 --- The quoted source line and the caret run under it, appended to the report. Nothing
@@ -67,7 +70,7 @@ local function writeSourceMark(out, style, paint, source, line, column, width)
     local col = math.max(1, column)
     -- Tabs are copied through rather than counted as one column, so the carets land
     -- under the span however the line was indented.
-    local prefix = shown:sub(1, col - 1):gsub("[^\t]", " ")
+    local prefix = PREFIX:replace(shown:sub(1, col - 1), " ")
     local available = math.max(1, #shown - col + 1)
     local length = math.max(1, math.min(width or 1, available))
     local rail = style.gutter(" " .. number .. " |")

@@ -61,7 +61,7 @@ export function plain(text: string): boolean
     if text:match("^[-+]?%.?%d") or text:match("^[-+]?%.[iInN]") then
         return false
     end
-    if INDICATORS:find(text:sub(1, 1), 1, true) then
+    if INDICATORS:has(text:sub(1, 1)) then
         return false
     end
     if text:match("^%s") or text:match("%s$") then
@@ -72,7 +72,7 @@ export function plain(text: string): boolean
     if text:find("[^ -~]") then
         return false
     end
-    if text:find(": ", 1, true) or text:find(" #", 1, true) or text:sub(-1) == ":" then
+    if text:has(": ") or text:has(" #") or text:sub(-1) == ":" then
         return false
     end
     -- A flow indicator anywhere would end the scalar in a flow collection.
@@ -101,7 +101,7 @@ export function float(value: number): string
         end
     end
     -- A point before any exponent, so neither schema reads an integer.
-    if not text:find(".", 1, true) and not text:find("[iInN]") then
+    if not text:has(".") and not text:find("[iInN]") then
         local mantissa, exponent = text:match("^([^eE]*)([eE].*)$")
         if mantissa ~= nil then
             text = mantissa .. ".0" .. exponent

@@ -27,6 +27,12 @@ local T = require("nupp.compiler.types")
 local views = require("nupp.compiler.project.views")
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const MODULE = regex.compile([[(?s)^([^\x00]+)\x00(.+)$]])
+const MODULE_PATTERN = regex.compile([[^([^\x00]+)\x00([^\x00]+)\x00([^\x00]+)$]])
+const MODULE_PATTERN2 = regex.compile([[^([^\x00]+)\x00([^\x00]+)\x00([^\x00]+)\x00([^\x00]+)$]])
+const MODULE_PATTERN3 = regex.compile([[^([^\x00]+)]])
 
 -- A compiler session needs its host services; loading the query graph alone
 -- does not. Keep the native implementation outside an alternate runtime image.
@@ -1224,7 +1230,8 @@ export function new(rootDir: string, opts: table?): Inc
     q:define(
         "moduleCallGuarantees",
         function(self, key)
-            local module, member = key:match("^([^%z]+)%z(.+)$")
+            local moduleMatch = MODULE:find(key)
+            local module, member = moduleMatch?.:get(1), moduleMatch?.:get(2) as string
             local imported = module and self:get("importedModule", module) or nil
             if imported then
                 local importedExports = imported.exports
@@ -1249,15 +1256,22 @@ export function new(rootDir: string, opts: table?): Inc
     q:define(
         "moduleCallableFact",
         function(self, key)
-            local module, member, fact = key:match("^([^%z]+)%z([^%z]+)%z([^%z]+)$")
+            local moduleMatchFound = MODULE_PATTERN:find(key)
+            local module, member, fact = moduleMatchFound?.:get(
+                1
+            ), moduleMatchFound?.:get(2) as string, moduleMatchFound?.:get(3) as string
             local entry = module and self:get("moduleCallGuarantees", module .. "\0" .. member) or nil
+
             return entry and entry[fact] or nil
         end,
         sameStable
     )
 
     q:define("moduleCallGuarantee", function(self, key)
-        local module, member, identity, guarantee = key:match("^([^%z]+)%z([^%z]+)%z([^%z]+)%z([^%z]+)$")
+        local moduleMatchFound = MODULE_PATTERN2:find(key)
+        local module, member, identity, guarantee = moduleMatchFound?.:get(
+            1
+        ), moduleMatchFound?.:get(2) as string, moduleMatchFound?.:get(3) as string, moduleMatchFound?.:get(4) as string
         local entry = module and self:get("moduleCallGuarantees", module .. "\0" .. member) or nil
         local actualIdentity = entry and entry.identity or identity or ((module or "?") .. "." .. (member or "?"))
         local present = entry and entry[guarantee] == true
@@ -1363,10 +1377,10 @@ export function new(rootDir: string, opts: table?): Inc
     -- records. So when one appears or goes away, the names its path could answer are
     -- resolved again, and an answer that comes out the same stops there.
     local function resolveAgain(path: string): nil
-        local stem = path:gsub("\\", "/"):gsub("%.lua$", ""):gsub("/init$", "")
+        local stem = path:replace("\\", "/"):cutsuffix(".lua"):cutsuffix("/init")
         for _, query in ipairs({"moduleInterface", "moduleExports"}) do
             for name, memo in pairs(q.memo[query] or {}) do
-                local rel = "/" .. (name as string):gsub("%.", "/")
+                local rel = "/" .. (name as string):replace(".", "/")
                 if ("/" .. stem):sub(-#rel) == rel then
                     memo.stale = true
                 end
@@ -1388,7 +1402,7 @@ export function new(rootDir: string, opts: table?): Inc
         if existed ~= (diskPaths[path] and true or false) then
             updateProjectFiles()
         end
-        if changeType ~= 2 and path:match("%.lua$") then
+        if changeType ~= 2 and path:endswith(".lua") then
             resolveAgain(path)
         end
     end
@@ -1775,7 +1789,7 @@ export function new(rootDir: string, opts: table?): Inc
         end
 
         if name == "moduleCallGuarantees" or name == "moduleCallGuarantee" or name == "moduleCallableFact" then
-            local module = key:match("^([^%z]+)")
+            local module = (MODULE_PATTERN3:find(key)?.:get(1))
             add(module and modulePath(q, module) or nil)
         elseif name == "projectModulePath" then
             add(value)

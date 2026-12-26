@@ -19,6 +19,16 @@ line; a hole names it by NAME.
 ]]
 module nupp.core.stencils.format
 
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const DIGITS = regex.compile("(?s).")
+const UNHEX = regex.compile("[0-9A-Fa-f][0-9A-Fa-f]")
+const WORD = regex.compile("(?s)^([a-z]+) (.*)$")
+const NAME = regex.compile("^([0-9A-Za-z]+) ([0-9A-Za-z]+)$")
+const OPCODE = regex.compile("(?s)^([^[:space:]]+) ([^[:space:]]+)(.*)$")
+const OFFSET = regex.compile("^([0-9]+) ([0-9A-Za-z]+) ([^[:space:]]+) (-?[0-9]+)$")
+
 const {type Hole} = require("nupp.core.stencils.elf")
 
 --- The version of the text.
@@ -59,7 +69,9 @@ const LINE_BYTES: integer = 48
 
 local function hex(out: {string}, word: string, bytes: string): nil
     for at = 1, #bytes, LINE_BYTES do
-        local digits = bytes:sub(at, at + LINE_BYTES - 1):gsub(".", function(char: string): string
+        local digits = DIGITS:replace(bytes:sub(at, at + LINE_BYTES - 1), function(found: regex.Match): string
+            local char = found.text
+
             return ("%02x"):format(char:byte())
         end)
         out[#out + 1] = word .. " " .. digits
@@ -67,7 +79,9 @@ local function hex(out: {string}, word: string, bytes: string): nil
 end
 
 local function unhex(digits: string): string
-    return (digits:gsub("%x%x", function(pair: string): string
+    return (UNHEX:replace(digits, function(found: regex.Match): string
+        local pair = found.text
+
         return string.char(tonumber(pair, 16) as integer)
     end))
 end
@@ -129,9 +143,10 @@ export function decode(text: string): Table
         return piece as Piece
     end
 
-    for line in text:gmatch("[^\n]+") do
+    for _, line in ipairs(textparts.pieces(text, "\n")) do
         number += 1
-        local word, rest = line:match("^(%l+) (.*)$")
+        local wordMatch = WORD:find(line)
+        local word, rest = wordMatch?.:get(1), wordMatch?.:get(2) as string
         if word == nil then
             malformed()
         end
@@ -155,7 +170,8 @@ export function decode(text: string): Table
                 yield nil
             end
             case "register" -> do
-                local name, register = (rest as string):match("^(%w+) (%w+)$")
+                local nameMatch = NAME:find((rest as string))
+                local name, register = nameMatch?.:get(1), nameMatch?.:get(2) as string
                 if name == nil then
                     malformed()
                 end
@@ -163,7 +179,10 @@ export function decode(text: string): Table
                 yield nil
             end
             case "stencil" -> do
-                local opcode, variant, flags = (rest as string):match("^(%S+) (%S+)(.*)$")
+                local opcodeMatch = OPCODE:find((rest as string))
+                local opcode, variant, flags = opcodeMatch?.:get(
+                    1
+                ), opcodeMatch?.:get(2) as string, opcodeMatch?.:get(3) as string
                 if opcode == nil then
                     malformed()
                 end
@@ -171,8 +190,8 @@ export function decode(text: string): Table
                 local entry: Stencil = {
                     opcode = opcode as string,
                     variant = variant as string,
-                    falls = (flags as string):find(" falls", 1, true) ~= nil,
-                    clobbers = (flags as string):find(" clobbers", 1, true) ~= nil,
+                    falls = (flags as string):has(" falls"),
+                    clobbers = (flags as string):has(" clobbers"),
                     main = main,
                     cold = {}
                 }
@@ -202,7 +221,10 @@ export function decode(text: string): Table
                 yield nil
             end
             case "hole" -> do
-                local offset, kind, to, addend = (rest as string):match("^(%d+) (%w+) (%S+) (%-?%d+)$")
+                local offsetMatch = OFFSET:find((rest as string))
+                local offset, kind, to, addend = offsetMatch?.:get(
+                    1
+                ), offsetMatch?.:get(2) as string, offsetMatch?.:get(3) as string, offsetMatch?.:get(4) as string
                 if offset == nil then
                     malformed()
                 end

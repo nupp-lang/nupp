@@ -15,6 +15,10 @@ const terminal = require("io.cli")
 
 local cliModule = require("io.cli")
 local packagemanifest = require("nupp.compiler.packagemanifest")
+const regex = require("regex")
+
+const ASKED = regex.compile("(?s)^--color=(.*)$")
+
 local usageError = require("nupp.tools.cli.error").forCommand("test")
 
 --- What a
@@ -373,9 +377,11 @@ end
 local function applyTestColor(args: {string}): integer?
     local color: string? = nil
     for _, argument in ipairs(args) do
-        local asked = argument == "--color" and "always"
-            or argument == "--no-color" and "never"
-            or argument:match("^%-%-color=(.*)$")
+        local asked = argument == "--color"
+            and "always"
+            or argument == "--no-color"
+            and "never"
+            or ASKED:find(argument)?.:get(1)
         if asked ~= nil then
             if asked ~= "always" and asked ~= "never" and asked ~= "auto" then
                 io.stderr:write("nupp: --color must be always, never, or auto\n")

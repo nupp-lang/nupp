@@ -18,6 +18,7 @@ module nupp.compiler.project.plaincodec
 
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local metatableaccess = require("nupp.internal.metatable")
+const textparts = require("nupp.util.internal.textparts")
 
 -- The frame: magic, kind, payload length, payload checksum, payload.
 const MAGIC = "NUPPSAV1"
@@ -311,7 +312,7 @@ export type Options = {
 
 --- One step of a field path, as a refusal prints it.
 local function pathStep(key: any): string
-    if type(key) == "string" and (key as string):match("^[%a_][%w_]*$") then
+    if type(key) == "string" and textparts.isname((key as string)) then
         return "." .. (key as string)
     elseif math.type(key) == "integer" then
         return "[" .. tostring(key) .. "]"
@@ -377,7 +378,7 @@ local function refuse(root: any, item: any, message: string, callables: Callable
     if path == "" then
         error(message .. " at the root", 0)
     elseif path ~= nil then
-        error(message .. " at " .. (path:gsub("^%.", "")), 0)
+        error(message .. " at " .. (path:cutprefix(".")), 0)
     end
     error(message, 0)
 end

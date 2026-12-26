@@ -19,6 +19,9 @@ local generics = require("nupp.compiler.types.generics")
 local members = require("nupp.compiler.types.members")
 local reflection = require("nupp.compiler.reflection")
 local T = require("nupp.compiler.types")
+const regex = require("regex")
+
+const PROCESS_TOKEN = regex.compile("([0-9A-Fa-f]+)$")
 
 export const SCHEMA = 16
 
@@ -201,7 +204,7 @@ local processToken = ""
 local function arenaName(): string
     if processToken == "" then
         local pid = require("nupp.compiler.fs").processId()
-        processToken = pid ~= nil and tostring(pid) or tostring({}):match("(%x+)$") or "0"
+        processToken = pid ~= nil and tostring(pid) or PROCESS_TOKEN:find(tostring({}))?.:get(1) or "0"
     end
     nextArena = nextArena + 1
 

@@ -78,7 +78,7 @@ end
 const RULES: {[string]: Rule} = {}
 
 local function each(names: string, made: Rule): nil
-    for name in names:gmatch("%S+") do
+    for _, name in ipairs(names:fields()) do
         assert(RULES[name] == nil, "two object rules for " .. name)
         RULES[name] = made
     end

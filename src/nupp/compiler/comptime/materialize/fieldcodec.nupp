@@ -5,6 +5,7 @@ module nupp.compiler.comptime.materialize.fieldcodec
 local apiidentity = require("nupp.compiler.apiidentity")
 local hash = require("nupp.compiler.hash")
 local reflection = require("nupp.compiler.reflection")
+const textparts = require("nupp.util.internal.textparts")
 
 export type Failure = {
     @readonly code: string,
@@ -56,7 +57,7 @@ export function finalize(state: any, value: any): any, Failure?
     local seen = {}
     for _, field in ipairs(descriptor.fields) do
         local name = field and field.name
-        if type(name) ~= "string" or not name:find("^[%a_][%w_]*$") or seen[name] then
+        if type(name) ~= "string" or not textparts.isname(name) or seen[name] then
             return nil, failure("NUPP2418", "reflected codec fields must be unique identifiers")
         end
         seen[name], fields[#fields + 1] = true, name
@@ -117,7 +118,7 @@ export function lower(envelope: any, expected: any, env: any): any, Failure?, an
     local fields: {string} = {}
     local seen: {[string]: boolean} = {}
     for _, name in ipairs(envelope.payload.fields) do
-        if type(name) ~= "string" or not name:find("^[%a_][%w_]*$") or seen[name] then
+        if type(name) ~= "string" or not textparts.isname(name) or seen[name] then
             return nil, failure("NUPP2415", "field-codec blueprint has malformed fields")
         end
         seen[name], fields[#fields + 1] = true, name

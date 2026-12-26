@@ -199,7 +199,7 @@ local function checkedKind(kind: string): string
     if #kind > MAX_KIND_BYTES then
         error("nupp: host kind " .. kind:sub(1, 32) .. "... is longer than 128 bytes", 3)
     end
-    if not kind:match("^[%w_%-]+%.[%w_%-%.]*[%w_%-]$") or kind:find("..", 1, true) then
+    if not kind:match("^[%w_%-]+%.[%w_%-%.]*[%w_%-]$") or kind:has("..") then
         error("nupp: host kind " .. string.format("%q", kind) .. " must be dot-separated names", 3)
     end
     if kind:sub(1, 5) == "nupp." then

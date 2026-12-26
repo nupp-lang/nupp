@@ -295,7 +295,7 @@ export function exists(path: string | paths.Path): (boolean?, string?)
     end
     local text = tostring(reason)
     for _, absent in ipairs(ABSENT_REASONS) do
-        if text:find(absent, 1, true) then
+        if text:has(absent) then
             return false, nil
         end
     end
