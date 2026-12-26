@@ -297,8 +297,9 @@ const RECORD: {
     code: integer,
     instructions: integer,
     values: integer,
-    constants: integer
-} = {words = 15, code = 5, instructions = 6, values = 7, constants = 9}
+    constants: integer,
+    lands: integer
+} = {words = 15, code = 5, instructions = 6, values = 7, constants = 9, lands = 14}
 -- The typed block's header, C signature row, type row and function row, in
 -- words, and where in the last its pool's entry count is.
 const TYPED: {
@@ -357,14 +358,15 @@ local function repeats(chunk: string, at: integer, count: integer): integer
 end
 
 --- The function `runCode` writes its code over: where its instructions start
---- in the chunk, and how many instructions, value slots, constants and typed
---- pool entries it has.
+--- in the chunk, how many instructions, value slots, constants and typed
+--- pool entries it has, and where its record starts.
 export type Body = {
     start: integer,
     instructions: integer,
     values: integer,
     constants: integer,
-    pool: integer
+    pool: integer,
+    record: integer
 }
 
 -- How many entries function `id`'s typed pool has in `chunk`: none in one
@@ -407,7 +409,8 @@ local function bodyOf(chunk: string): Body
         instructions = count,
         values = wordAt(chunk, record + RECORD.values * WORD),
         constants = wordAt(chunk, record + RECORD.constants * WORD),
-        pool = poolCount(chunk, found)
+        pool = poolCount(chunk, found),
+        record = record
     }
 end
 
@@ -433,10 +436,11 @@ end
 --- the first is `ENTER` and the last returns. Value slot 1 holds the
 --- function's one argument, after the function in slot 0, which `BOX.I 0`
 --- and `Ret 0` may answer through once it is written. `carrying` is `objects` by
---- default for code that makes an object, which needs a type to name.
+--- default for code that makes an object, which needs a type to name. With `lands`,
+--- errors land in the function as in one that owns affine values.
 ---
 --- @raises string when the code does not fit the carrier or what it raises
-export function runCode(code: {{any}}, main: string?, carrying: Carrying?): any
+export function runCode(code: {{any}}, main: string?, carrying: Carrying?, lands: boolean?): any
     if recorded ~= nil then
         recorded.codes[#recorded.codes + 1] = code
         recorded.mains[#recorded.mains + 1] = main or CALL_BODY
@@ -459,6 +463,10 @@ export function runCode(code: {{any}}, main: string?, carrying: Carrying?): any
     end
     local text = table.concat(encoded)
     local patched = chunk:sub(1, start) .. text .. chunk:sub(start + count * INSTRUCTION + 1)
+    if lands then
+        local at = shape.record + RECORD.lands * WORD
+        patched = patched:sub(1, at) .. "\1" .. patched:sub(at + 2)
+    end
     local path = display()
     local loaded, failure = load(patched, "@" .. path, "b")
     if failure ~= nil then

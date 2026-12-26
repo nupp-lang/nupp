@@ -11,6 +11,7 @@ local loader: any = require
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
 local objectrules: any = loader("nupp.core.bytecode.objectrules")
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 
 local M = {}
 
@@ -570,6 +571,42 @@ function M.aChunksArrayNamesNoStackStorage(): nil
         {"Ret", 4}
     }
     accepted("a table's length", copied, 1)
+end
+
+-- Where errors land, `code` is refused, and it is accepted anywhere else.
+local function refusedWhereErrorsLand(name: string, code: Code, expected: any): nil
+    accepted(name .. " where no error lands", code, expected)
+    local ok, problem = pcall(conformance.runCode, code, nil, nil, true)
+    test(not ok, name .. " is admitted where errors land")
+    test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
+end
+
+-- An error goes on after the instruction that raised it when a check for one follows,
+-- past copies alone, and that instruction then left its slots as they were.
+function M.anErrorLeavesASlotWhatItHeld(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEW.FRAME", 2, 0, 1, 0},
+        {"KINT", 0, 7},
+        {"STOREF.I64.FRAME", 2, 0, 0},
+        {"LOADF.I64", 1, 2, 0},
+        {"Add", 3, 1, 1},
+        {"MOV.I", 0, 1},
+        {"Nil", 5},
+        {"LibCall", 4, corelibrary.id("LANDED"), 4, 1},
+        {"BOX.I", 1, 0},
+        {"Ret", 1}
+    }
+    accepted("a sum beside an object", code, 7)
+    test.eq(conformance.runCode(code, nil, nil, true), 7)
+    local over = changed(code, 6, {"Add", 2, 1, 1})
+    refusedWhereErrorsLand("a sum over an object, read", changed(over, 11, {"Ret", 2}), 2)
+    accepted("a sum over an object, not read", over, 7)
+    test.eq(conformance.runCode(over, nil, nil, true), 7)
+    refusedWhereErrorsLand("an object a check follows", changed(code, 6, {"NEW.FRAME", 3, 0, 1, 0}), 7)
+    local opened = changed(changed(code, 6, {"REGION.OPEN", 1}), 7, {"MOV.I", 0, 0})
+    refusedWhereErrorsLand("a region a check follows", opened, 7)
 end
 
 -- An opcode with a value operand states a rule, and a rule names an opcode.

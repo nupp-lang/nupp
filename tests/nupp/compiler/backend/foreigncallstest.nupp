@@ -1,0 +1,424 @@
+-- Calls to C from the arm64 backend's code: a C function of each signature class
+-- gets every argument as C sends it, and its result comes back, by the convention of
+-- the platform this runs on. Clang also builds the functions to Windows' own, so
+-- that one runs on any arm64 machine.
+module nupp.compiler.backend.foreigncallstest
+
+local suite: any = (require as any)("assert").suite
+-- The backend's modules come from the compiler running this, which holds them
+-- compiled. A static import would compile each from its source.
+local loader: any = require
+local allocate: any = loader("nupp.compiler.backend.allocate")
+local arm: any = loader("nupp.compiler.backend.arm64.encode")
+local backends: any = loader("nupp.compiler.backend.list")
+local reader: any = loader("nupp.compiler.backend.reader")
+local targetlayout: any = loader("nupp.compiler.targetlayout")
+local transport: any = loader("nupp.core.transportbundle")
+const {type Options} = require("nupp.compiler.backend.backend")
+
+const FIXTURE = "tests/nupp/compiler/backend/fixtures/foreigncalls.c"
+const WORD = 8
+const SP = 31
+const LR = 30
+const ARENA = 23
+const SAVED_BYTES = 160
+
+-- What a packet word holds past an argument narrower than a word: nothing a call
+-- may pass on.
+const NOISE = 0x5a5a5a5a5a5a5a5a
+
+-- Two values the code holds in registers across the call.
+const HELD_WORD = 0x0123456789abcdef
+const HELD_FLOAT = 2.75
+
+-- An argument's C type and value. `i32` is what C makes of a narrower integer it
+-- passes to a variadic function.
+local type Argument = {
+    type: string,
+    value: number
+}
+
+local type Call = {
+    name: string,
+    arguments: {Argument},
+
+    --- How many arguments a variadic function declares.
+    fixed: integer?,
+
+    --- The types of the variadic arguments, as the function reads them, and which
+    --- argument says so.
+    kinds: string?,
+    kindsAt: integer?,
+    result: Argument
+}
+
+local type Type = {
+    kind: string,
+    bits: integer,
+
+    --- The operation that extends it as C does.
+    extend: string?
+}
+
+-- Each C type, by its kind in the machine IR.
+local cTypes: {
+    [string]: Type
+} = {
+    i8 = {kind = "i8", bits = 8, extend = "sextend"},
+    u8 = {kind = "i8", bits = 8, extend = "uextend"},
+    i16 = {kind = "i16", bits = 16, extend = "sextend"},
+    u16 = {kind = "i16", bits = 16, extend = "uextend"},
+    i32 = {kind = "i32", bits = 32, extend = "sextend"},
+    u32 = {kind = "i32", bits = 32, extend = "uextend"},
+    i64 = {kind = "i64", bits = 64},
+    f32 = {kind = "f32", bits = 32},
+    f64 = {kind = "f64", bits = 64}
+}
+
+local function typeOf(name: string): Type
+    return (assert(cTypes[name], name))
+end
+
+-- What `text` lists: each argument's type, then its value.
+local function arguments(text: string): {Argument}
+    local out: {Argument} = {}
+    for type_, value in text:gmatch("(%w+) ([^%s,]+)") do
+        out[#out + 1] = {type = type_, value = assert(tonumber(value), value)}
+    end
+
+    return out
+end
+
+-- In the order the C file lists its functions.
+local calls: {
+    Call
+} = {
+    {
+        name = "words",
+        arguments = arguments(
+            "i64 -9223372036854775808, i64 -2, i64 3, i64 4, i64 5, i64 6, i64 7, i64 8, i64 -9, "
+            .. "i64 9223372036854775807, i64 11"
+        ),
+        result = {type = "i64", value = math.mininteger + 1}
+    },
+    {
+        name = "narrow",
+        arguments = arguments("i8 -128, u8 255, i16 -32768, u16 65535, i32 -2147483648, u32 4294967295"),
+        result = {type = "i8", value = -3}
+    },
+    {
+        name = "narrow arguments on the stack",
+        arguments = arguments(
+            "i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7, i64 8, i8 -9, u8 200, i16 -300, "
+            .. "u16 60000, u8 129, i32 -14, i8 -15, i64 -16"
+        ),
+        result = {type = "u8", value = 250}
+    },
+    {
+        name = "floats",
+        arguments = arguments(
+            "f32 0.5, f64 0.1, f32 -1.25, f64 1e300, f32 5.0, f64 -6.5, f32 7.75, f64 8.0, "
+            .. "f32 9.5, f32 -10.5, f64 0.3, f32 12.25"
+        ),
+        result = {type = "f32", value = -1.5}
+    },
+    {
+        name = "integers and floats",
+        arguments = arguments("i32 -1, f64 0.2, i8 -3, f32 4.5, i64 -5, f64 6.5, u16 50000, f32 -8.5"),
+        result = {type = "f64", value = 0.1}
+    },
+    {
+        name = "variadic",
+        arguments = arguments(
+            "i32 -1, f64 0.7, i64 -3, f64 4.5, i32 5, i32 -6, i64 7, f64 -8.5, f64 9.5, i32 -10, "
+            .. "f64 11.5, f64 12.5, f64 13.5, f64 14.5, i32 -15"
+        ),
+        fixed = 1,
+        kinds = "idldiilddiddddi",
+        kindsAt = 1,
+        result = {type = "i32", value = -7}
+    },
+    {
+        name = "variadic after floats",
+        arguments = arguments("f64 0.9, f32 -2.5, f64 3.5, i32 -4, f64 5.5"),
+        fixed = 3,
+        kinds = "did",
+        kindsAt = 3,
+        result = {type = "f64", value = -0.25}
+    },
+    {
+        name = "variadic past the registers",
+        arguments = arguments(
+            "i64 1, i64 -2, i64 3, i64 -4, i64 5, i64 -6, i64 7, i64 -8, i8 -9, i32 -10, "
+            .. "f64 11.5, i64 -12, f64 -13.5"
+        ),
+        fixed = 10,
+        kinds = "idld",
+        kindsAt = 10,
+        result = {type = "u16", value = 65000}
+    }
+}
+
+local type Library = {
+    address: function(index: integer): integer,
+    count: function(): integer,
+    kept: function(index: integer): integer,
+    put: function(index: integer, value: integer): nil,
+    get: function(index: integer): integer,
+
+    --- The bits of `value` as a float of `bytes`.
+    bits: function(value: number, bytes: integer): integer,
+    load: function(code: string): integer,
+    enter: function(code: integer): integer
+}
+
+const DECLARATIONS = [[
+cdef function foreigncalladdress(index: uint64): uint64 from "LIBRARY"
+cdef function foreigncallcount(): uint64 from "LIBRARY"
+cdef function foreigncallkept(index: uint64): uint64 from "LIBRARY"
+cdef function foreigncallput(index: uint64, value: uint64) from "LIBRARY"
+cdef function foreigncallget(index: uint64): uint64 from "LIBRARY"
+cdef function foreigncallbits(value: float64, bytes: uint64): uint64 from "LIBRARY"
+cdef function foreigncallload(code: cstring, bytes: uint64): uint64 from "LIBRARY"
+cdef function foreigncallenter(code: uint64): uint64 from "LIBRARY"
+return {
+    address = function(index: integer): integer
+        return foreigncalladdress(index as uint64) as integer
+    end,
+    count = function(): integer
+        return foreigncallcount() as integer
+    end,
+    kept = function(index: integer): integer
+        return foreigncallkept(index as uint64) as integer
+    end,
+    put = function(index: integer, value: integer): nil
+        foreigncallput(index as uint64, value as uint64)
+    end,
+    get = function(index: integer): integer
+        return foreigncallget(index as uint64) as integer
+    end,
+    bits = function(value: number, bytes: integer): integer
+        return foreigncallbits(value, bytes as uint64) as integer
+    end,
+    load = function(code: string): integer
+        return foreigncallload(code, #code as uint64) as integer
+    end,
+    enter = function(code: integer): integer
+        return foreigncallenter(code as uint64) as integer
+    end
+}
+]]
+
+-- The word C's own code keeps for `argument`: an integer extended by its sign, a
+-- float as a double.
+local function keptWord(library: Library, argument: Argument): integer
+    local float = typeOf(argument.type).kind:sub(1, 1) == "f"
+
+    return float and library.bits(argument.value, WORD) or argument.value as integer
+end
+
+-- The word the packet holds for `argument`, with nothing useful past its bits.
+local function packetWord(library: Library, argument: Argument): integer
+    local bits = typeOf(argument.type).bits
+    if argument.type == "f64" then
+        return library.bits(argument.value, WORD)
+    elseif bits == 64 then
+        return argument.value as integer
+    end
+    local mask = (1 << bits) - 1
+    local value = argument.type == "f32" and library.bits(argument.value, WORD // 2) or argument.value as integer
+
+    return NOISE & ~mask | value & mask
+end
+
+-- The machine IR of a function that loads its callee and arguments from the packet it
+-- is given, makes the call, writes what it held across it past the arguments and
+-- answers the result extended to a word. The packet is the callee, each
+-- argument, then the held word and float.
+local function text(call: Call): string
+    local lines: {string} = {}
+    local passed: {string}, kinds: {string} = {}, {}
+    local following: integer = 1
+
+    local function value(expression: string): string
+        local name = "v" .. following
+        following = following + 1
+        lines[#lines + 1] = ("    %s = %s"):format(name, expression)
+        return name
+    end
+
+    local callee = value("load.i64 v0")
+    local count: integer = 0
+
+    local function pass(type_: string): nil
+        count = count + 1
+        local described = typeOf(type_)
+        local loaded = value(("load.%s v0+%d"):format(described.kind, count * WORD))
+        if type_ == "i8" or type_ == "i16" then
+            loaded = value("sextend.i32 " .. loaded)
+        end
+        passed[count], kinds[count] = loaded, described.kind
+    end
+
+    for at, argument in ipairs(call.arguments) do
+        if at == call.kindsAt then
+            pass("i64")
+        end
+        pass(argument.type)
+    end
+    if (call.kindsAt or 0) > #call.arguments then
+        pass("i64")
+    end
+    local held = (count + 1) * WORD
+    local word = value("load.i64 v0+" .. held)
+    local float = value("load.f64 v0+" .. held + WORD)
+    local described = typeOf(call.result.type)
+    local result = value(("call_indirect sig0, %s(%s)"):format(callee, table.concat(passed, ", ")))
+    lines[#lines + 1] = ("    store %s, v0+%d"):format(word, held + 2 * WORD)
+    lines[#lines + 1] = ("    store %s, v0+%d"):format(float, held + 3 * WORD)
+    if described.kind == "f32" then
+        result = value("fpromote.f64 " .. result)
+    end
+    if described.kind:sub(1, 1) == "f" then
+        result = value("bitcast.i64 " .. result)
+    elseif described.extend ~= nil then
+        result = value(("%s.i64 %s"):format(described.extend, result))
+    end
+    lines[#lines + 1] = "    return " .. result
+
+    return (
+        "function %%calls(i64) -> i64 tail {\n    sig0 = (%s) -> %s\nblock0(v0: i64):\n%s\n}\n"
+    ):format(table.concat(kinds, ", "), described.kind, table.concat(lines, "\n"))
+end
+
+-- The code of `call`, behind the C function that calls it with the arena and the
+-- packet.
+local function compiled(call: Call, options: Options, spilled: boolean): string
+    local backend = assert(backends.find("aarch64"))
+    local f = reader.read(text(call))[1]
+    f.signatures[1].fixed = call.fixed
+    local registers = backend.allocate.target(options)
+    if spilled then
+        registers.integerRegisters, registers.floatRegisters = {}, {}
+    end
+    local made = backend.encode.run(f, allocate.run(f, registers), options)
+    local words: {integer} = {arm.sub_imm(64, SP, SP, SAVED_BYTES, 0)}
+    for register = 19, 29, 2 do
+        words[#words + 1] = arm.stp(64, register, register + 1, SP, (register - 19) * WORD, 0)
+    end
+    for register = 8, 14, 2 do
+        words[#words + 1] = arm.stp_fp(64, register, register + 1, SP, 96 + (register - 8) * WORD, 0)
+    end
+    words[#words + 1] = arm.mov_reg(64, ARENA, 0)
+    words[#words + 1] = arm.mov_reg(64, 0, 1)
+    local at = #words + 1
+    words[at] = 0
+    for register = 8, 14, 2 do
+        words[#words + 1] = arm.ldp_fp(64, register, register + 1, SP, 96 + (register - 8) * WORD, 0)
+    end
+    for register = 19, 29, 2 do
+        words[#words + 1] = arm.ldp(64, register, register + 1, SP, (register - 19) * WORD, 0)
+    end
+    words[#words + 1] = arm.add_imm(64, SP, SP, SAVED_BYTES, 0)
+    words[#words + 1] = arm.ret(LR)
+    words[at] = arm.bl((#words + 1 - at) * 4)
+    for _, word in ipairs(backend.write.place(made, 0, {})) do
+        words[#words + 1] = word
+    end
+
+    return transport.wordBytes(words)
+end
+
+local function run(library: Library, index: integer, call: Call, options: Options, spilled: boolean): nil
+    local label = call.name .. (spilled and ", spilled" or "")
+    local code = library.load(compiled(call, options, spilled))
+    assert(code ~= 0, label .. ": no pages for its code")
+    local count: integer = 0
+
+    local function put(word: integer): nil
+        library.put(count, word)
+        count = count + 1
+    end
+
+    put(library.address(index - 1))
+    local kinds = (call.kinds or "") .. "\0"
+    local kindsAddress = library.load(kinds)
+    for at, argument in ipairs(call.arguments) do
+        if at == call.kindsAt then
+            put(kindsAddress)
+        end
+        put(packetWord(library, argument))
+    end
+    if (call.kindsAt or 0) > #call.arguments then
+        put(kindsAddress)
+    end
+    put(HELD_WORD)
+    put(library.bits(HELD_FLOAT, WORD))
+    local answered = library.enter(code)
+    assert(library.count() == #call.arguments, label .. ": C read another number of arguments")
+    for at, argument in ipairs(call.arguments) do
+        local got, sent = library.kept(at - 1), keptWord(library, argument)
+        assert(got == sent, ("%s: argument %d arrived as %016x, not %016x"):format(label, at, got, sent))
+    end
+    local expected = keptWord(library, call.result)
+    assert(answered == expected, ("%s: answered %016x, not %016x"):format(label, answered, expected))
+    for at = count, count + 1 do
+        assert(library.get(at) == library.get(at - 2), label .. ": a value held across the call changed")
+    end
+end
+
+local host = targetlayout.hostKey() as string
+local windows = host:find("windows", 1, true) ~= nil
+local darwin = host:find("darwin", 1, true) ~= nil
+
+local function build(compiler: string, flags: string): Library?
+    local base = os.tmpname()
+    os.remove(base)
+    base = base:gsub("\\", "/")
+    local suffix = windows and ".dll" or darwin and ".dylib" or ".so"
+    local shared = darwin and "-dynamiclib" or windows and "-shared" or "-shared -fPIC -D_DEFAULT_SOURCE"
+    local output = base .. suffix
+    local built = os.execute(
+        ("%s -std=c11 -O2 -Wall -Wextra %s %s \"%s\" -o \"%s\""):format(compiler, shared, flags, FIXTURE, output)
+    )
+    if built ~= 0 and built ~= true then
+        return nil
+    end
+
+    return assert(load((DECLARATIONS:gsub("LIBRARY", output)), "foreigncalls.nupp"))() as Library
+end
+
+local function runs(library: Library, options: Options): nil
+    for index, call in ipairs(calls) do
+        run(library, index, call, options, false)
+        run(library, index, call, options, true)
+    end
+    assert(library.address(#calls) == 0, "a C function has no call")
+end
+
+local function needsArm64(): nil
+    if host:sub(1, 7) ~= "aarch64" then
+        suite.skip("arm64 code needs an arm64 machine")
+    end
+end
+
+export function cGetsEveryArgumentByThisPlatformsConvention(): string
+    needsArm64()
+    runs(assert(build(windows and "clang" or "cc", ""), FIXTURE .. " does not build"), {
+        windows = windows,
+        darwin = darwin
+    })
+
+    return host .. ": every argument and result arrives"
+end
+
+export function cGetsEveryArgumentByWindowsConvention(): string
+    needsArm64()
+    local library = build("clang", "-DWINDOWS_CONVENTION")
+    if library == nil then
+        suite.skip("clang, which builds a function to another platform's convention, is unavailable")
+    end
+    runs(library as Library, {windows = true})
+
+    return "every argument and result arrives by Windows' convention"
+end

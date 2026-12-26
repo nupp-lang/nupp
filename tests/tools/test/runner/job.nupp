@@ -34,11 +34,6 @@ export function run(
     os.getenv = function(name)
         if name == "NUPP_CACHE_DIR" then
             return cacheDir
-        elseif name == "NUPP_COMPTIME_WORKER_CHILD" then
-            -- This Lua state is already isolated on a Nupp worker lane. A
-            -- second long-lived compiler subprocess adds no isolation and can
-            -- outlive the task that opened it; evaluate directly in this state.
-            return "1"
         end
 
         return getenv(name)

@@ -234,6 +234,45 @@ local function constantClass(constant: any): string?
     return nil
 end
 
+-- The values of `g` whose definition an error may go on after: a function that owns
+-- affine values checks for one after each operation and call that can fail, in a
+-- `LANDED` that only copies come before (nupp.runtime.core.guestlanding). Such a value
+-- was never made, so an unbox of it before the check would raise an error of its own.
+local function unfinished(g: any): {[integer]: boolean}
+    local out: {[integer]: boolean} = {}
+    local opening: {[integer]: boolean} = {}
+    local landed = corelibrary.id("LANDED")
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "LibCall" and corelibrary.split(block.args[at][1]) == landed then
+                local before = at - 1
+                while before > 0 and (block.op[before] == "Move" or block.op[before] == "Nil") do
+                    out[block.dst[before]] = true
+                    before -= 1
+                end
+                local made = block.dst[before]
+                if before == 0 then
+                    opening[block.id] = true
+                elseif made ~= nil then
+                    out[made] = true
+                end
+            end
+        end
+    end
+    for _, block in ipairs(g.blocks) do
+        local term = block.term
+        if term.kind == "invoke" and opening[term.edges[1].target] then
+            local results = term.results and #term.results or term.result ~= nil and 1 or 0
+            local params = g.blocks[term.edges[1].target].params
+            for index = 1, results do
+                out[params[index]] = true
+            end
+        end
+    end
+
+    return out
+end
+
 --- The class of each typed value of graph `g`, by value id. `owner` is its
 --- checked owner (its `paramKinds`), `calleeOf(term)` the checked owner of
 --- the function invoke terminator `term` calls, when it is known,
@@ -248,12 +287,13 @@ export function classes(
     local class: {[integer]: string} = {}
     local kinds: {[integer]: string} = checked or {}
     local computed = next(kinds) ~= nil and computing(g, calleeOf) or {}
+    local unmade = unfinished(g)
 
     -- The class value `value`'s checked kind gives it, if any: only to one
     -- arithmetic reads, as unboxing what is only stored or passed on costs a
     -- box at each of those uses and saves nothing.
     local function seeded(value: integer): string?
-        return computed[value] and kindClass(kinds[value]) or nil
+        return computed[value] and not unmade[value] and kindClass(kinds[value]) or nil
     end
 
     -- A value's class once known: `i`, `f`, or `v` for a tagged one. A
@@ -382,8 +422,9 @@ export function classes(
                 -- An open call's one result is the pack of all of them.
                 local callee = not term.open and calleeOf(term) or nil
                 local single = callee and callee.resultKind or nil
+                local params = g.blocks[term.edges[1].target].params
                 for index = 1, count do
-                    results[index] = count == 1 and kindClass(single) or "v"
+                    results[index] = count == 1 and not unmade[params[1]] and kindClass(single) or "v"
                 end
                 edgeClasses(term.edges[1], results)
             end
