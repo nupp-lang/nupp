@@ -318,6 +318,12 @@ export function fileStrategy(path: string?, strategy: string?): nil
     end
 end
 
+--- The strategy a program gave for `path`, for a policy that opens files of its
+--- own, or nil when it gave none.
+export function strategyFor(path: string): string?
+    return strategies[systemPath(path)]
+end
+
 local function fingerprint(fd: integer, path: string): (integer, string)
     local info = filesystem.status(fd)
     if info == nil or info.kind ~= "file" then
@@ -390,6 +396,41 @@ local function fingerprintCursor(cursor: FileCursor, position: integer): (intege
     return size as integer, digest as string
 end
 
+local function describe(handle: integer, cursor: FileCursor): SavedFile
+    local path = cursor.systemPath
+    local strategy: string = strategies[path] or (cursor.mode == "r" and "verify" or writable or "refuse")
+    if strategy == "refuse" then
+        error(
+            "snapshot: "
+            .. path
+            .. " (mode "
+            .. cursor.mode
+            .. ") has a refuse strategy; close it or set snapshot.fileStrategy"
+        )
+    end
+    local position = cursor.direct and streamPosition(cursor) or cursor.position
+    local size: integer?
+    local digest: string?
+    if strategy == "verify" then
+        if assert(MODES[cursor.mode]) & descriptors.READING == 0 then
+            size, digest = fingerprintPath(path)
+        else
+            size, digest = fingerprintCursor(cursor, position)
+        end
+    end
+
+    return {
+        handle = handle,
+        path = path,
+        mode = cursor.mode,
+        position = position,
+        strategy = strategy as Strategy,
+        size = size,
+        digest = digest,
+        direct = cursor.direct or nil
+    }
+end
+
 export function checkpointFiles(): FileCheckpoint
     local saved: {SavedFile} = {}
     local rules: {[string]: Strategy} = {}
@@ -397,39 +438,7 @@ export function checkpointFiles(): FileCheckpoint
         rules[path] = strategy
     end
     for handle, cursor in pairs(cursors) do
-        local path = cursor.systemPath
-        local strategy: string = strategies[path] or (cursor.mode == "r" and "verify" or writable or "refuse")
-        if strategy == "refuse" then
-            error(
-                "snapshot: "
-                .. path
-                .. " (mode "
-                .. cursor.mode
-                .. ") has a refuse strategy; close it or set snapshot.fileStrategy"
-            )
-        end
-        local position = cursor.direct and streamPosition(cursor) or cursor.position
-        local size: integer?
-        local digest: string?
-        if strategy == "verify" then
-            if assert(MODES[cursor.mode]) & descriptors.READING == 0 then
-                size, digest = fingerprintPath(path)
-            else
-                size, digest = fingerprintCursor(cursor, position)
-            end
-        end
-        saved[
-            #saved + 1
-        ] = {
-            handle = handle,
-            path = path,
-            mode = cursor.mode,
-            position = position,
-            strategy = strategy as Strategy,
-            size = size,
-            digest = digest,
-            direct = cursor.direct or nil
-        }
+        saved[#saved + 1] = describe(handle, cursor)
     end
     table.sort(saved, function(left: SavedFile, right: SavedFile): boolean
         return left.handle < right.handle
@@ -440,6 +449,30 @@ end
 
 local function checkpointNumber(value: any, first: integer, last: integer): boolean
     return type(value) == "number" and value % 1 == 0 and value >= first and value <= last
+end
+
+local function checkFile(file: any, limit: integer): nil
+    assert(
+        type(file) == "table"
+        and checkpointNumber(file.handle, 1, limit)
+        and type(file.mode) == "string"
+        and MODES[file.mode] ~= nil
+        and type(file.path) == "string"
+        and file.path ~= ""
+        and not file.path:find("\0", 1, true)
+        and checkpointNumber(file.position, 0, MAX_EXACT_INTEGER)
+        and (file.direct == nil or type(file.direct) == "boolean")
+        and (
+            file.strategy == "reopen"
+            or (
+                file.strategy == "verify"
+                and checkpointNumber(file.size, 0, MAX_EXACT_INTEGER)
+                and type(file.digest) == "string"
+                and #(file.digest as string) == 32
+            )
+        ),
+        "snapshot: invalid saved file"
+    )
 end
 
 local function openCheckpoint(file: SavedFile, merged: {[integer]: FileCursor}, pending: {[integer]: FileCursor}): nil
@@ -513,28 +546,8 @@ export function restoreFiles(saved: FileCheckpoint): nil
     local pending: {[integer]: FileCursor} = {}
     local ok, failure = pcall(function(): nil
         for _, file in ipairs(saved.files) do
-            assert(
-                type(file) == "table"
-                and checkpointNumber(file.handle, 1, saved.nextHandle - 1)
-                and merged[file.handle] == nil
-                and type(file.mode) == "string"
-                and MODES[file.mode] ~= nil
-                and type(file.path) == "string"
-                and file.path ~= ""
-                and not file.path:find("\0", 1, true)
-                and checkpointNumber(file.position, 0, MAX_EXACT_INTEGER)
-                and (file.direct == nil or type(file.direct) == "boolean")
-                and (
-                    file.strategy == "reopen"
-                    or (
-                        file.strategy == "verify"
-                        and checkpointNumber(file.size, 0, MAX_EXACT_INTEGER)
-                        and type(file.digest) == "string"
-                        and #(file.digest as string) == 32
-                    )
-                ),
-                "snapshot: invalid saved file"
-            )
+            checkFile(file, saved.nextHandle - 1)
+            assert(merged[file.handle] == nil, "snapshot: invalid saved file")
             openCheckpoint(file, merged, pending)
         end
     end)
@@ -552,6 +565,47 @@ export function restoreFiles(saved: FileCheckpoint): nil
     if nextHandle < saved.nextHandle then
         nextHandle = saved.nextHandle
     end
+end
+
+-- Whether the capture or restore under way moves the whole table of handles
+-- (checkpointFiles), so a file value needs only its handle.
+local wholeTable = false
+
+export function carryWholeTable(carry: boolean): nil
+    wholeTable = carry
+end
+
+--- What the restore policy of a file value saves for `handle`: how to open the
+--- same file at the same place, or only the handle when the table travels too.
+--- @raises string when the file's strategy refuses it
+export function describeFile(handle: integer): any
+    if wholeTable then
+        return {handle = handle}
+    end
+
+    local cursor = assert(cursors[handle], "snapshot: the file is closed")
+
+    return describe(handle, cursor)
+end
+
+--- Opens what `describeFile` saved, without creating or truncating it, and
+--- answers its handle.
+--- @raises string when the file is missing or changed since a verified capture
+export function reopenFile(saved: any): integer
+    assert(type(saved) == "table", "snapshot: invalid saved file")
+    if saved.path == nil then
+        assert(checkpointNumber(saved.handle, 1, MAX_EXACT_INTEGER), "snapshot: invalid saved file")
+        return saved.handle as integer
+    end
+    checkFile(saved, MAX_EXACT_INTEGER)
+    assert(nextHandle < MAX_EXACT_INTEGER, "the file handle range is exhausted")
+    local opened: {[integer]: FileCursor} = {}
+    openCheckpoint(saved as SavedFile, opened, {})
+    local handle = nextHandle
+    nextHandle = nextHandle + 1
+    cursors[handle] = assert(opened[saved.handle as integer])
+
+    return handle
 end
 
 local function writeall(borrows owner: descriptors.Descriptor, bytes: string): (boolean, string?)

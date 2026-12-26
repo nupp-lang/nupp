@@ -1509,7 +1509,7 @@ return use
         rule = "The checker finds a type's restore policy by the type, among the constants "
         .. "its package exports, so `nupp.snapshot.policy<T, D>(...)` is the initializer "
         .. "of an exported module constant, calls `policy` by that name and writes both its "
-        .. "type and its descriptor.",
+        .. "type, under the name it was declared with, and its descriptor.",
         wrong = "module demo.channel\n\nlocal snapshot = require(\"nupp.snapshot\")\n\n"
         .. "export record Channel\n    name: string\nend\n\n"
         .. "local function make()\n    return snapshot.policy<Channel, string>({\n"

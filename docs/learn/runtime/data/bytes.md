@@ -112,6 +112,7 @@ indexes, and span slices include both endpoints.
 | `region:slice(0, 3)` | Region offset zero | Three bytes |
 | `view:slice(1, 3)` | First element | Through the third element |
 | `writable:splitat(3)` | Boundary after three elements | Left has three elements |
+| `writable:chunks(3)` | Regions of three elements | `chunks[1]` has the first three |
 
 A buffer's typed reads and writes address its physical storage extent.
 Consuming bytes changes the read cursor, so `buffer:span()[1]` can refer to a
