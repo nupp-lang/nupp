@@ -984,6 +984,9 @@ export function run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bool
         -- its registers. Its paths that call nothing touch no save slot.
         lazy = false,
         stored = {} as {[integer]: boolean},
+        -- The values no instruction makes, each folded into its readers
+        -- (prepare). Liveness still counts them across calls.
+        folded = {} as {[integer]: boolean},
         -- Each value's uses (prepare).
         uses = {} as {integer},
         -- The blocks selected, in order, and which those are (emittedBlocks).
@@ -1762,7 +1765,7 @@ export function run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bool
         -- Saving lazily, what is live across the call goes to its slot first,
         -- while its register still holds it: the argument moves may not.
         for _, value in ipairs(track.lazy and not tail and a.callLive[at] or {}) do
-            if a.saveSlot[value] ~= 0 and not track.stored[value] then
+            if a.saveSlot[value] ~= 0 and not track.stored[value] and not track.folded[value] then
                 assert(track.current[value], "S0 select: a lazily saved value is stale before its store")
                 memory(a.location[value], spillOffset(-a.saveSlot[value]), true)
                 track.stored[value] = true
@@ -1993,6 +1996,11 @@ export function run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bool
     track.emitted, track.reached = helpers.emittedBlocks(f, a)
     local uses, immediates, immediateArgs, omitted, recipes = prepare(f, a.used, a.location, track.reached, a)
     track.uses = uses
+    for at in pairs(omitted) do
+        if f.result[at] ~= 0 then
+            track.folded[f.result[at]] = true
+        end
+    end
     track.named, track.sources = helpers.namedPredecessors(f, track.reached)
     if #track.saved > 0 and not track.lazy then
         track.loops = helpers.callFreeLoops(f, track.emitted, track.sources)

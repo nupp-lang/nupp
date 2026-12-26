@@ -200,6 +200,50 @@ block0(v0: i64, v1: i64, v2: i64):
         "S0 select: a literal index is an offset"
     )
     assert(#indexed.words == 6, "S0 select: a literal index is made or added")
+    -- Saving lazily (the function dispatches by a tail call), a literal every
+    -- reader takes as an immediate is live across a call and is made by no
+    -- instruction, so no call stores it. There are more than the registers a
+    -- call preserves, so some have a save slot.
+    local literal = compile(
+        [[
+function %literal(i64, i64) -> i64 tail {
+    sig0 = (i64) -> i64 tail
+    fn0 = %callee sig0
+block0(v0: i64, v1: i64):
+    v2 = call fn0(v1)
+    v3 = iconst.i64 1
+    v4 = iconst.i64 2
+    v5 = iconst.i64 3
+    v6 = iconst.i64 4
+    v7 = iconst.i64 5
+    v8 = iconst.i64 6
+    v9 = iconst.i64 7
+    v10 = iconst.i64 8
+    v11 = iadd v2, v3
+    v12 = iadd v11, v4
+    v13 = iadd v12, v5
+    v14 = iadd v13, v6
+    v15 = iadd v14, v7
+    v16 = iadd v15, v8
+    v17 = iadd v16, v9
+    v18 = iadd v17, v10
+    v19 = call fn0(v18)
+    v20 = iadd v19, v3
+    v21 = iadd v20, v4
+    v22 = iadd v21, v5
+    v23 = iadd v22, v6
+    v24 = iadd v23, v7
+    v25 = iadd v24, v8
+    v26 = iadd v25, v9
+    v27 = iadd v26, v10
+    return_call fn0(v27)
+}
+]],
+        false
+    )
+    assert(literal.opWords[ir.opcode("iconst")] == 0, "S0 select: a folded literal is made in a register")
+    assert(literal.opCounts[ir.opcode("call")] == 2, "S0 select: both calls are selected")
+
     local masks: {integer} = {255, 0xffff0000, 0x5555555555555555, 0xffffffffffff}
     local n: {integer} = {1, 1, 0, 1}
     local r: {integer} = {0, 48, 0, 0}
