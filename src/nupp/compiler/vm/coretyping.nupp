@@ -31,6 +31,8 @@ local corelibrary = require("nupp.compiler.vm.corelibrary")
 const DIVIDE = 6
 const FLOOR_DIVIDE = 7
 const UNM = 33
+-- `math.u32.popcount`, which takes a 32-bit word.
+const U32_POPCOUNT = 180
 
 -- The class a checked kind's values take, if any.
 const KIND_CLASSES: {[string]: string} = {int64 = "i", integer = "i", float64 = "f", float = "f"}
@@ -96,6 +98,8 @@ export function rule(op: string, args: {integer}, classes: {string?}): (string?,
                 return "IDIV.I64", "i", false
             elseif id == UNM and count == 1 and x ~= nil then
                 return x == "i" and "NEG.I64" or "NEG.F64", x, false
+            elseif id == U32_POPCOUNT and count == 1 and x == "i" then
+                return "POPCNT.I32", "i", false
             end
             yield nil
         end
@@ -112,6 +116,21 @@ const ARITHMETIC_CALLS: {[integer]: boolean} = {[DIVIDE] = true, [FLOOR_DIVIDE] 
 -- not a number as `UNBOX` does. Equality is left out: it answers false of a
 -- nil the checker wrongly typed a number, where an unbox would raise.
 const ARITHMETIC: {[string]: boolean} = {Add = true, Sub = true, Mul = true, Mod = true, Lt = true, Le = true}
+
+-- The values of `g` a count of a 32-bit word's bits reads.
+local function counted(g: any): {[integer]: boolean}
+    local read: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local args = block.args[at]
+            if op == "LibCall" and corelibrary.split(args[1]) == U32_POPCOUNT then
+                read[args[2]] = true
+            end
+        end
+    end
+
+    return read
+end
 
 -- The values of `g` arithmetic reads, or a call whose callee types the parameter: an
 -- operand of an operation `rule` may type, and what a move or an edge passes into one.
@@ -287,12 +306,18 @@ export function classes(
     local class: {[integer]: string} = {}
     local kinds: {[integer]: string} = checked or {}
     local computed = next(kinds) ~= nil and computing(g, calleeOf) or {}
+    local words = counted(g)
     local unmade = unfinished(g)
 
     -- The class value `value`'s checked kind gives it, if any: only to one
     -- arithmetic reads, as unboxing what is only stored or passed on costs a
     -- box at each of those uses and saves nothing.
     local function seeded(value: integer): string?
+        -- The checker takes only a `uint32` there, and `UNBOX` checks it.
+        if words[value] and not unmade[value] then
+            return "i"
+        end
+
         return computed[value] and not unmade[value] and kindClass(kinds[value]) or nil
     end
 
