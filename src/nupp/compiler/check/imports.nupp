@@ -72,13 +72,10 @@ export function find(c: state.Checker, root: any): nil
         end
         local related = {c.related(earlier.token, "it is first imported here")}
         if earlier.path == path and earlier.isType == isType then
-            c.diag(
-                "NUPP2166",
-                token,
-                ("`%s` is already imported from `%s`"):format(name, path),
-                nil,
-                {help = "delete the second one", related = related}
-            )
+            c.diag("NUPP2166", token, ("`%s` is already imported from `%s`"):format(name, path), nil, {
+                help = "delete the second one",
+                related = related
+            })
             return false
         end
         c.diag("NUPP2166", token, ("`%s` is already imported from `%s`"):format(name, earlier.path), nil, {

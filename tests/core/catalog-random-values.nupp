@@ -2,12 +2,15 @@
 -- The Lua55 sequence oracle remains in catalog-numbers-random.
 local namespace: any = math
 local stored: any = math.randomseed
+
 local function direct(...: any): ...any
     return (math.randomseed as any)(...)
 end
+
 local function throughNamespace(...: any): ...any
     return namespace.randomseed(...)
 end
+
 local forms = {direct, stored, throughNamespace}
 
 local function refusal(call: any, value: any, detail: string): nil

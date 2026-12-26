@@ -43,9 +43,11 @@ end
 show("nested", compose(adder(1), adder(10))(100), 111)
 
 local a, b, c, d, e = "a", "b", "c", "d", "e"
+
 local function five(): string
     return a .. b .. c .. d .. e
 end
+
 show("many", five(), "abcde")
 
 local label = string.rep("w", 50)

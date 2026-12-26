@@ -7,9 +7,11 @@ local function makeClock(): function(): number
     if available then
         return host.wallTime
     end
+
     local function coarse(): number
         return os.clock() * 1000
     end
+
     local loaded, ffi = pcall(require, "ffi")
     if not loaded then
         return coarse

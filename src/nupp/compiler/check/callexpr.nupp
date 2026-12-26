@@ -1405,11 +1405,13 @@ export function install(c: state.Checker): state.ExprHandlers
             local base = F.DotIndex.obj(c.view, callee)
             local baseTok = base and F.NameExpr.is(c.view, base) and F.NameExpr.token(c.view, base) or nil
             local globals = c.env and c.env.globals or {}
+
             local function isPrelude(name)
                 local entry = globals[name]
 
                 return baseTok ~= nil and entry ~= nil and baseTok.definition == entry.definition
             end
+
             if memberName == "sort" and isPrelude("table") then
                 c.nosuspend.callback(bodyOfArgument(2), "`table.sort`")
             elseif memberName == "gsub" and isPrelude("string") then

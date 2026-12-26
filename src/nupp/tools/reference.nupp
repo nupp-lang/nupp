@@ -2335,16 +2335,7 @@ return m
 
     Section(
         title = "Modules",
-        codes = {
-            "NUPP1002",
-            "NUPP2004",
-            "NUPP2101",
-            "NUPP2164",
-            "NUPP2165",
-            "NUPP2166",
-            "NUPP2167",
-            "NUPP2168"
-        },
+        codes = {"NUPP1002", "NUPP2004", "NUPP2101", "NUPP2164", "NUPP2165", "NUPP2166", "NUPP2167", "NUPP2168"},
         body = [=[
 A file is the module its path names. Declarations are private unless marked
 `export`; the compiler creates the module's stable export table, publishes it

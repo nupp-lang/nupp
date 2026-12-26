@@ -675,6 +675,7 @@ export record Connection is own.Closeable
         local statement = single(self.handle, sql, "rowsas", 2)
         bindall(statement, 2, ...)
         local names = namesOf(statement, true, 2)
+
         local function step(exclusive rows: Rows, _previous: T?): T?
             if not rows:advance() then
                 return nil

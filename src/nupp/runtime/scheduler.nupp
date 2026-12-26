@@ -1446,9 +1446,11 @@ local function run(...: any): ...any
     local scope = open(limit, timeoutms)
     -- The body's raw coroutines wait with it, and are cancelled when it leaves.
     local parkOutward = suspensionHost.delegatedPark()
+
     local function outward(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
         parkOutward(waiting, cancel)
     end
+
     local handling = suspensionHost.installDriver(frameDriver(rawFrame(), outward, suspensionHost.delegatedCanPark()))
     local installation: any = @unsafe own.release(handling)
     local answer = packed(pcall(body, scope))

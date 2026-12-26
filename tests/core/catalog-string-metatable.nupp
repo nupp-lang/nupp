@@ -19,10 +19,12 @@ local missing = pcall(function(): any
     return text:missingStringMethod()
 end)
 assert(not missing)
+
 local function replacement(value: any, first: any): string
     assert(value == text and first == 2)
     return "replaced"
 end
+
 library.sub = replacement
 assert(use(text, "sub") == replacement and call(text, 2) == "replaced")
 assert(sub(text, 2, 4) == "bcd")

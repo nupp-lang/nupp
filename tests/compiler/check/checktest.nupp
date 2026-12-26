@@ -312,12 +312,7 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
-                {
-                    "local record fired",
-                    "    n: integer",
-                    "end",
-                    "export function fired(): integer return 1 end",
-                },
+                {"local record fired", "    n: integer", "end", "export function fired(): integer return 1 end",},
                 "\n"
             )
         ),
@@ -326,10 +321,7 @@ function M.anExportedFunctionMayNotRedeclareAnEarlierName(): nil
     testAssert.eq(
         diagsOf(
             table.concat(
-                {
-                    "export function fired(): integer return 1 end",
-                    "export function fired(): integer return 2 end",
-                },
+                {"export function fired(): integer return 1 end", "export function fired(): integer return 2 end",},
                 "\n"
             )
         ),

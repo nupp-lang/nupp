@@ -348,9 +348,11 @@ local function writeAll(
     -- Built once. The wait does not vary with the piece being sent, and a
     -- closure built per iteration is what stops this loop compiling.
     local waitingBelow = highWater
+
     const function hasRoom(): boolean
         return chosen:pending(handle) < waitingBelow
     end
+
     local length: integer
     if valueType(bytes) == "string" then
         length = #(bytes as string)

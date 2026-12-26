@@ -20,6 +20,7 @@ function M.facadesRetainSelectedRepresentationMembers(): nil
     local function allocateBytes(): string
         return "allocated"
     end
+
     local structs = {}
     local storage: any = {representation = "native", structs = structs, allocbytes = allocateBytes}
     local load = runtime(storage)

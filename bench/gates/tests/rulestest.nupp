@@ -109,6 +109,7 @@ function suite.tailLatencyHoldsEachGatedPercentile(): nil
     local function fixtures(frame: integer): {[string]: any}
         return {frame = latencyFixture(frame, 1000), server = latencyFixture(1000, 1000)}
     end
+
     expect(status("tail-latency", fixtures(1100), nil), "passed", "at")
     expect(status("tail-latency", fixtures(1090), nil), "passed", "under")
     expect(status("tail-latency", fixtures(1110), nil), "failed", "over")
@@ -179,6 +180,7 @@ function suite.rebuildsHoldToTheOwnersBudgets(): nil
     local function compile(seconds: number): {[string]: any}
         return {compile = {measures = {{name = "edit-body", value = seconds, unit = "s"}}}}
     end
+
     local budgets = {["edit-body"] = 0.5}
     expect(status("rebuild", compile(0.5), budgets), "passed", "at")
     expect(status("rebuild", compile(0.49), budgets), "passed", "under")

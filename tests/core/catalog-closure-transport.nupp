@@ -39,10 +39,12 @@ end
 -- reaching its maker's capture, each written and read across collections.
 local function counterPair(start: integer): (function(): integer, function(): function(): integer)
     local count = start
+
     local function increment(): integer
         count = count + 1
         return count
     end
+
     local function nested(): function(): integer
         return function(): integer
             count = count * 2
@@ -140,6 +142,7 @@ end
 local function moved(): integer
     local first = Resource(value = 1)
     local second = Resource(value = 2)
+
     local function body(): integer takes (first, second)
         full()
         return first.value * 10 + second.value
@@ -159,10 +162,12 @@ local ran: boolean = false
 local function dropped(): nil
     local third = Resource(value = 3)
     local fourth = Resource(value = 4)
+
     local function body(): integer takes (third, fourth)
         ran = true
         return third.value + fourth.value
     end
+
     full()
     own.drop(body)
 end
@@ -180,11 +185,13 @@ local marker = {}
 
 local function failingShared(): (boolean, any, integer)
     local state = {writes = 0}
+
     local function raise(): nil
         state.writes = state.writes + 1
         full()
         error(marker, 0)
     end
+
     local okay, problem = pcall(raise)
     full()
 
@@ -193,6 +200,7 @@ end
 
 local function failingMoved(): integer
     local resource = Resource(value = 5)
+
     local function body(): integer takes (resource)
         full()
         if resource.value == 5 then
@@ -225,11 +233,13 @@ local function suspendedCells(): boolean
     local outer: integer = 100
     local co = coroutine.create(function(): integer
         local inner: integer = 1
+
         local function bump(by: integer): integer
             inner = inner + by
             outer = outer + by
             return inner
         end
+
         coroutine.yield(bump)
         full()
 
@@ -313,9 +323,11 @@ end
 local function suspendedOwned(): boolean
     local finishes = coroutine.create(function(): integer
         local resource = Resource(value = 6)
+
         local function body(): integer takes (resource)
             return resource.value * 7
         end
+
         @unsafe coroutine.yield()
         full()
 
@@ -329,10 +341,12 @@ local function suspendedOwned(): boolean
 
     local closing = coroutine.create(function(): integer
         local resource = Resource(value = 7)
+
         local function body(): integer takes (resource)
             ran = true
             return resource.value
         end
+
         @unsafe coroutine.yield()
 
         return body()
@@ -357,13 +371,16 @@ local function suspendedFailure(): boolean
     local state = {writes = 0}
     local co = coroutine.create(function(): nil
         local resource = Resource(value = 8)
+
         local function body(): integer takes (resource)
             return resource.value
         end
+
         local function raise(): nil
             state.writes = state.writes + 1
             error(marker, 0)
         end
+
         @unsafe coroutine.yield()
         full()
         raise()

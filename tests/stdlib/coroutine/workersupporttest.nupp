@@ -21,6 +21,7 @@ end
 function M.callableAddressesPreferDescriptorsThenDeterministicLoadedAliases(): nil
     local function fn()
     end
+
     local descriptors, scanned, loaded = {}, legacy.set({}, {__mode = "k"}), {}
     check.eq(support.callableAddress(fn, descriptors, scanned, loaded), nil)
     check.eq(scanned[fn], nil)

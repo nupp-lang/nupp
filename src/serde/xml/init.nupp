@@ -446,6 +446,7 @@ export record Codec<T is own.Copyable>
         -- The reader is closed here once the document is read, so its
         -- obligation is taken over rather than borrowed into the window.
         local stream: any = @unsafe own.release(source)
+
         local function pull(): string?
             local data, why = stream:read(CHUNK_BYTES)
             if data == nil and why ~= nil then
@@ -454,6 +455,7 @@ export record Codec<T is own.Copyable>
 
             return data
         end
+
         local ok, result = pcall(plans.decode, self.plan, pull, self.anyroot, self.settings)
         stream:close()
         if not ok then

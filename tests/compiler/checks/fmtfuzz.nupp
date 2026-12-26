@@ -90,6 +90,7 @@ local function build(next_: any): any
     local function pick(list)
         return list[next_(#list)]
     end
+
     local expression
 
     local function arguments(depth: any): any

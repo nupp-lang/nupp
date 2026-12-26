@@ -1002,9 +1002,11 @@ local function frameHandler(owner: ScopeState): suspensionHost.Handler
                 if registered ~= nil then
                     removeWaker(owner, registered)
                 end
+
                 const function waker(_: boolean): nil
                     wake()
                 end
+
                 registered = waker
                 owner.wakers[#owner.wakers + 1] = waker
                 const deadline = owner.deadline

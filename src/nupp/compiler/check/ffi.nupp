@@ -179,6 +179,7 @@ export function install(c: state.Checker): Intrinsic
 
                     return nil
                 end
+
                 local header = optionalHeader(c)
                 local t, err = nil, nil
                 if header ~= nil then

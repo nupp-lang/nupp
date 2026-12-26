@@ -140,9 +140,7 @@ function M.nativeFeaturesAreResolvedEffects(): nil
     local process = effectsOf("local process = require(\"io\")\nlocal child = process.popen({\"true\"})")
     assert(process["runtime.process"], "structured popen records its process dependency")
     assert(not process["native.process"], "provider choice follows target catalog resolution")
-    local workers = effectsOf(
-        "local scope = coroutine.scope()\nscope:work(function(): integer return 42 end)"
-    )
+    local workers = effectsOf("local scope = coroutine.scope()\nscope:work(function(): integer return 42 end)")
     assert(workers["runtime.workers"], "worker submission records its runtime dependency")
     local http = effectsOf("local http = require(\"io.http\")")
     assert(http["runtime.http"], "the HTTP module records its facade dependency")

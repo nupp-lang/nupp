@@ -222,14 +222,11 @@ export function install(c: state.Checker): state.StatHandlers
                     c.bindType(localName, fieldType, nameTok)
                 elseif nameTok then
                     -- An import binds a record as the type and as what constructs it.
-                    local importedType = importedExports
-                        and importedExports.types
-                        and importedExports.types[fieldName]
+                    local importedType = importedExports and importedExports.types and importedExports.types[fieldName]
                         or nil
                     if importedType then
                         c.bindType(localName, importedType, nil)
-                        c.scope.typeDefs[localName] = importedExports.typeDefs
-                            and importedExports.typeDefs[fieldName]
+                        c.scope.typeDefs[localName] = importedExports.typeDefs and importedExports.typeDefs[fieldName]
                             or nil
                     end
                     c.bindVar(localName, bound, annotation ~= nil, nameTok, nil, stat.isConst)

@@ -509,9 +509,7 @@ function M.qualifiedNamespacesSelectOneHiddenDirectRequire(): nil
     -- case's image declared, even after package.loaded forgets it.
     withProject(
         {
-            [
-                "src/tecs/world/query.nupp"
-            ] = [[
+            ["src/tecs/world/query.nupp"] = [[
 export function each(value: integer): integer
    return value + 1
 end
@@ -628,14 +626,11 @@ end
 ]],
         "sample.nupp"
     )
-    local after = parser.parse(
-        [[
+    local after = parser.parse([[
 export function answer(value: integer): integer
    return value + 2
 end
-]],
-        "sample.nupp"
-    )
+]], "sample.nupp")
     local left = header.of("sample.nupp", "sample", before)
     local right = header.of("sample.nupp", "sample", after)
     testAssert.eq(
@@ -703,14 +698,10 @@ function M.internalModulesEnforcePackageBoundaries(): nil
             [
                 "src/library/hidden.nupp"
             ] = "@!internal\nexport record Token\n value: integer\nend\nexport const answer: integer = 42\n",
-            [
-                "src/library/internal/helper.nupp"
-            ] = "export const answer: integer = 42\n",
+            ["src/library/internal/helper.nupp"] = "export const answer: integer = 42\n",
             ["src/library/engine/init.nupp"] = "@!internal\n",
             ["src/library/engine/child.nupp"] = "export const answer: integer = 42\n",
-            [
-                "src/library/client.nupp"
-            ] = "export const answer: integer = require(\"library.hidden\").answer\n",
+            ["src/library/client.nupp"] = "export const answer: integer = require(\"library.hidden\").answer\n",
             ["src/app/main.nupp"] = "",
         },
         function(dir)
@@ -724,10 +715,7 @@ function M.internalModulesEnforcePackageBoundaries(): nil
 
             local client = dir .. "/src/app/main.nupp"
             for _, name in ipairs({"library.hidden", "library.internal.helper", "library.engine.child"}) do
-                local diags = inspect(
-                    "local x = require(" .. string.format("%q", name) .. ")\n",
-                    client
-                )
+                local diags = inspect("local x = require(" .. string.format("%q", name) .. ")\n", client)
                 local denied = diagnosticContaining(diags, "is internal to package namespace")
                 assert(denied and denied.code == "NUPP2144", "static import must reject " .. name)
                 diags = inspect("local x = " .. name .. ".answer\n", client)
@@ -1523,6 +1511,7 @@ end
             testAssert.eq(#facadeErrors, 0, facadeErrors[1] and facadeErrors[1].msg)
             local oldSpan, preloadSpan = package.loaded["bytes.span"], package.preload["bytes.span"]
             local oldMain, preloadMain = package.loaded.main, package.preload.main
+
             -- On the native core each module is an instance compiled from its
             -- source, checked in the project's environment.
             local function removeLoader()

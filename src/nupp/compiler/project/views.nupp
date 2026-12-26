@@ -20,7 +20,8 @@ export record Names
     --- Every identifier the text spells, inside strings too.
     spelled: {[string]: boolean}
 
-    --- The modules imported, or required to a name, that is only ever indexed by member.
+    --- The modules imported, or required to a name, that is only ever indexed by
+    --- member.
     byMember: {[string]: boolean}
 end
 

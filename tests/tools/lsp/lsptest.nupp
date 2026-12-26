@@ -4436,10 +4436,7 @@ function M.codeActionImportsInlineModulePaths(): nil
     local projectDir = tempProject()
     writeFile(projectDir .. "/nupp.lua", "return {include = {\".\"}}\n")
     assert(loader("nupp.compiler.fs").mkdir(projectDir .. "/app"))
-    writeFile(
-        projectDir .. "/app/files.nupp",
-        "export function read(path: string): string\n    return path\nend\n"
-    )
+    writeFile(projectDir .. "/app/files.nupp", "export function read(path: string): string\n    return path\nend\n")
     local source = "local first = app.files.read(\"a\")\n\nreturn first .. app.files.read(\"b\")\n"
     local actions, _, rewritten, diagnostics = codeActionSession(
         projectDir,
@@ -4905,6 +4902,7 @@ local function playRecording(recording: any, mode: any): (any, any)
         writeInto(projectDir, name, text)
     end
     local final = recording.states[#recording.states]
+
     local function uriFor(name)
         return fileUri(projectDir .. "/" .. name)
     end

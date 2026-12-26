@@ -5521,14 +5521,7 @@ function M.aCapturedTakingClosureCannotBeInvokedThroughABorrow(): nil
     )
     assertClean(
         taking .. table.concat(
-            {
-                "",
-                "   local function wrapper(): nil takes (finish)",
-                "      finish()",
-                "   end",
-                "   wrapper()",
-                "end",
-            },
+            {"", "   local function wrapper(): nil takes (finish)", "      finish()", "   end", "   wrapper()", "end",},
             "\n"
         )
     )

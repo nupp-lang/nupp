@@ -670,9 +670,7 @@ interface package.Resource
     end
 end
 ]],
-        [
-            "src/package/internal/contract.nupp"
-        ] = [[
+        ["src/package/internal/contract.nupp"] = [[
 @!internal
 export interface Message
     text: string
@@ -711,13 +709,11 @@ end
 end
 
 function M.moduleGroupsAndMemberSummariesKeepDistinctAnchors(): nil
-    local module = assert(
-        doc.extract([[
+    local module = assert(doc.extract([[
 export record Node
     members: {string}
 end
-]], "src/types.nupp", "types")
-    )
+]], "src/types.nupp", "types"))
     local rendered = loader("nupp.tools.doc.html").markdownHtml(doc.markdown({module}), {}, 0)
     local seen = {}
     for id in rendered:gmatch(" id=\"([^\"]+)\"") do
@@ -3791,8 +3787,7 @@ function M.includePrivateCoversUnexportedDeclarationsAndInternalModules(): nil
         ["nupp.lua"] = "return {include = {\"src\"}}\n",
         [
             "src/shown.nupp"
-        ] = "export function visible(): number return 1 end\n"
-        .. "local function unexported(): number return 2 end\n",
+        ] = "export function visible(): number return 1 end\n" .. "local function unexported(): number return 2 end\n",
         ["src/internal/secret.nupp"] = "function secret(): number return 3 end\n",
     })
     local public = nupp(dir, "doc --kind markdown -o public.md src")
@@ -4150,15 +4145,11 @@ end
 
 function M.directRequireMemberAliasesKeepFunctionContracts(): nil
     local modules = aliasModel({
-        [
-            "src/encoding.nupp"
-        ] = [[
+        ["src/encoding.nupp"] = [[
 --- Encodes bytes as text.
 export const encode = require("internal.encoding").encode
 ]],
-        [
-            "src/internal/encoding.nupp"
-        ] = [[
+        ["src/internal/encoding.nupp"] = [[
 @!internal
 export function encode(bytes: string): string
     return bytes
@@ -4321,9 +4312,7 @@ end
 -- copied.
 function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments(): nil
     local byName = aliasModel({
-        [
-            "src/game/phasevalues.nupp"
-        ] = ALIASED_PHASES,
+        ["src/game/phasevalues.nupp"] = ALIASED_PHASES,
         [
             "src/game/init.nupp"
         ] = table.concat(
@@ -6383,9 +6372,7 @@ return io
 --[[Measures a workload.]]
 export const ready = true
 ]=],
-        [
-            "src/string/extension.nupp"
-        ] = [=[
+        ["src/string/extension.nupp"] = [=[
 --[[Extends text handling.]]
 export const ready = true
 ]=],
@@ -6777,9 +6764,7 @@ export type Other = model.Envelope
 export const read = model.read
 export const submitted = model.Submitted
 ]],
-        [
-            "src/client.nupp"
-        ] = [[
+        ["src/client.nupp"] = [[
 const model = require("package.internal.model")
 export const fetch = model.read
 ]],
@@ -6809,9 +6794,7 @@ end
     error("documentation fixture")
 end
 ]],
-        [
-            "src/package/internal/messages.nupp"
-        ] = [[
+        ["src/package/internal/messages.nupp"] = [[
 export record Reader<T>
     value: T
     next: Reader<T>?
@@ -6882,9 +6865,7 @@ const source = require("api.internal.contract")
 export type Provider = source.Provider
 export type Resource = source.Resource
 ]],
-        [
-            "src/api/internal/selected.nupp"
-        ] = [[
+        ["src/api/internal/selected.nupp"] = [[
 export type Available = function(): boolean
 ]],
         [
@@ -7462,9 +7443,7 @@ function M.generatedConstructorsUsePublicAliasPaths(): nil
 const model = require("package.internal.model")
 export type Options = model.Settings
 ]],
-        [
-            "src/package/internal/model.nupp"
-        ] = [[
+        ["src/package/internal/model.nupp"] = [[
 export record Settings
     name: string
     attempts: integer = 3
@@ -7566,9 +7545,7 @@ export interface Client is Base
     pump: function(exclusive self: Client): nil
 end
 ]],
-        [
-            "src/resource.nupp"
-        ] = [[
+        ["src/resource.nupp"] = [[
 export interface Closeable
     close: function(takes self: Closeable): nil
 end

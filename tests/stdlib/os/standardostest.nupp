@@ -64,9 +64,11 @@ function M.preservesTheHostTableAndCachesImmutableSystemInfo(): nil
         calls7 += 1
         return valid7
     end
+
     local function randombytes(count: any)
         return ("r"):rep(count)
     end
+
     local load = providerstate.instance(
         {["nupp.runtime.standardos"] = true, ["nupp.runtime.systeminfo"] = true, ["nupp.util.internal.uuid"] = true},
         {

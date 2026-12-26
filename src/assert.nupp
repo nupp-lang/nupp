@@ -573,9 +573,11 @@ function suite.cases(rows: {any}, name: function(any, integer): string, run: fun
         end
         local row = item
         local rowIndex = index
+
         local function expandedCase(): any
             return run(row, rowIndex)
         end
+
         expanded[caseName] = expandedCase
         local definitions = rawget(_G, "__NUPP_TEST_CASE_DEFINITIONS")
         local hostDebug: any = debug

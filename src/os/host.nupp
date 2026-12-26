@@ -241,6 +241,7 @@ end
 export function bind<F>(kind: string, late: contracts.Late?): F
     local checked = checkedKind(kind)
     local callop = provider.call
+
     local function bound(...: any): ...any
         return callop(checked, late, ...)
     end
@@ -265,6 +266,7 @@ end
 export function bindpost<F>(kind: string): F
     local checked = checkedKind(kind)
     local postop = provider.post
+
     local function bound(...: any): nil
         postop(checked, ...)
     end

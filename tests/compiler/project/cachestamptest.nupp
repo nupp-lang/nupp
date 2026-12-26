@@ -593,9 +593,7 @@ end
 function M.aCheckThatReadAnIncompleteCycleIsNotShared(): nil
     local dir = tempProject({
         ["nupp.lua"] = "return { include = { \"src\" } }\n",
-        [
-            "src/cyclea.nupp"
-        ] = [[
+        ["src/cyclea.nupp"] = [[
 local b = require("cycleb")
 export function value(): number return b.value() end
 ]],

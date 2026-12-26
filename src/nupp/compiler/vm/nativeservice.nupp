@@ -2318,9 +2318,11 @@ local function verifyManagedRecipe(g: any, recipe: any, value: integer): nil
         end
         rows[row.args] = row
     end
+
     local function formal(index: integer): any
         return {block = {dst = {index}}, at = 1}
     end
+
     local resultRow
     local acquisitions = {}
     local initialization = {}

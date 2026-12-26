@@ -240,9 +240,7 @@ function M.bracesHoldOnlyTypes(): nil
         reported(
             {
                 ["src/geom/shapes.nupp"] = SHAPES,
-                [
-                    "src/app.nupp"
-                ] = "import geom.shapes.{" .. (use:gsub("%(%)", "")) .. "}\n"
+                ["src/app.nupp"] = "import geom.shapes.{" .. (use:gsub("%(%)", "")) .. "}\n"
             },
             "app",
             "NUPP2165",
@@ -277,10 +275,7 @@ function M.importsPrintAsWrittenAndFormatInPlace(): nil
     local parsed = parser.parse(source, "x.nupp")
     testAssert.eq(#parsed.errors, 0)
     testAssert.eq(cst.textOf(parsed.root), source)
-    testAssert.eq(
-        (fmt.format("import a . b\nimport a.b.{ X,Y }\nexport a.internal.b.{ Z }\n", "x.nupp")),
-        source
-    )
+    testAssert.eq((fmt.format("import a . b\nimport a.b.{ X,Y }\nexport a.internal.b.{ Z }\n", "x.nupp")), source)
 end
 
 function M.aHeaderListsWhatImportsAndExportsRead(): nil

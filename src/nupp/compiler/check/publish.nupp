@@ -55,8 +55,7 @@ local function forwarded(c: state.Checker, node: any): (string?, string?)
         local exports = env.resolveModuleExports(env, module)
         if exports
             and (
-                exports.values and exports.values[member as string]
-                or exports.types and exports.types[member as string]
+                exports.values and exports.values[member as string] or exports.types and exports.types[member as string]
             )
         then
             return module, member
@@ -73,14 +72,7 @@ end
 -- its own rather than another name for one.
 local function copied(t: T.Type?): boolean
     return t ~= nil
-        and (
-            t.tag == "literal"
-            or t == T.number
-            or t == T.integer
-            or t == T.string
-            or t == T.boolean
-            or t == T.nil_
-        )
+        and (t.tag == "literal" or t == T.number or t == T.integer or t == T.string or t == T.boolean or t == T.nil_)
 end
 
 --- Remembers which exported declaration a `const` or `local` only names.
@@ -117,13 +109,10 @@ local function second(c: state.Checker, at: any, name: string, module: string, m
     end
     local mine = here .. "." .. name
     if not member then
-        c.diag(
-            "NUPP2168",
-            at,
-            ("`%s` would be a second name for the module `%s`"):format(mine, module),
-            nil,
-            {help = ("callers import `%s`"):format(module), severity = c.edition == 2 and "error" or "warning"}
-        )
+        c.diag("NUPP2168", at, ("`%s` would be a second name for the module `%s`"):format(mine, module), nil, {
+            help = ("callers import `%s`"):format(module),
+            severity = c.edition == 2 and "error" or "warning"
+        })
         return
     end
     local theirs = module .. "." .. member
@@ -135,13 +124,10 @@ local function second(c: state.Checker, at: any, name: string, module: string, m
     else
         help = ("rename it to `%s` in `%s`, then write `export %s.{%s}`"):format(name, module, module, name)
     end
-    c.diag(
-        "NUPP2168",
-        at,
-        ("`%s` would be a second name for `%s`"):format(mine, theirs),
-        nil,
-        {help = help, severity = c.edition == 2 and "error" or "warning"}
-    )
+    c.diag("NUPP2168", at, ("`%s` would be a second name for `%s`"):format(mine, theirs), nil, {
+        help = help,
+        severity = c.edition == 2 and "error" or "warning"
+    })
 end
 
 --- Reports an `export const` that only names another module's declaration.
@@ -234,13 +220,9 @@ export function publish(c: state.Checker, wrapper: any, publishValue: function(a
     end
     local here = c.result.moduleName or c.result.declaredModuleName
     if isPublic(c, path) and here and isPublic(c, here) then
-        c.diag(
-            "NUPP2168",
-            first,
-            ("`%s` is public, so its declarations already have public names"):format(path),
-            nil,
-            {help = ("callers import `%s`; an export publishes only an internal module's declarations"):format(path)}
-        )
+        c.diag("NUPP2168", first, ("`%s` is public, so its declarations already have public names"):format(path), nil, {
+            help = ("callers import `%s`; an export publishes only an internal module's declarations"):format(path)
+        })
     end
     local seen: {[string]: boolean} = {}
     for index, name in ipairs(wrapper.publishedNames) do
