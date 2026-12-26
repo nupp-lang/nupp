@@ -523,9 +523,8 @@ export function environment(state: any): (any, any)
 
     env.string = {
         byte = function(subject, first, last)
-            first = first or 1
-            last = last or first
-            if last - first + 1 > MAX_RESULT_ITEMS then
+            local from = first or 1
+            if (last or from) - from + 1 > MAX_RESULT_ITEMS then
                 error("string.byte exceeds the 10000-value comptime result limit", 0)
             end
 

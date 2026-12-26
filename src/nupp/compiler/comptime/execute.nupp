@@ -580,7 +580,10 @@ local function operation(
     return function(node: any, left: any, right: any): any
         if admits(left) and admits(right) then
             state.at = node
-            return numeric.established(node.compoundOperation or node, apply(left, right))
+            local made = node.compoundOperation or node
+            local a, b = numeric.widened(made, op, left, right)
+
+            return numeric.established(made, apply(a, b))
         elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
             return operated(state, op, left, right, node)
         end

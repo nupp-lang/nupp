@@ -591,6 +591,29 @@ function M.aCallTooLongToFoldIsLeftToTheProgram(): nil
     testAssert.eq(answers[4], true, "a call that raises does so in the program")
 end
 
+const SHIFTS: string = [[
+local function answers(): {any}
+    local a: int32 = -7
+    local b: int32 = 33
+    local c: int32 = 1
+    local d: uint32 = 4294967289
+    local e: uint32 = 33
+
+    return {a << b, a >> c, a ~>> b, d << e, d >> e}
+end
+return answers()
+]]
+
+-- A 32-bit shift of known operands is made as it is of unknown ones.
+function M.aShiftOfKnownWordsCountsByFiveBits(): nil
+    local answers = program.run(checked(SHIFTS, "foldshifts"), "foldshifts")
+    testAssert.eq(answers[1], -14)
+    testAssert.eq(answers[2], 2147483644)
+    testAssert.eq(answers[3], -4)
+    testAssert.eq(answers[4], 4294967282)
+    testAssert.eq(answers[5], 2147483644)
+end
+
 const SEVERAL: string = [[
 local function swapped(s: string): (string, integer)
     return s:gsub("a", "b")

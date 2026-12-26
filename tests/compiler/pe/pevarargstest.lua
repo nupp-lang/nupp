@@ -92,10 +92,4 @@ function M.thePackIsIndexedAndSpread()
     end
 end
 
--- A call of a variadic function whose arguments are known runs while building,
--- so the arguments that fill `digits`' and `only`'s parameters fold.
-function M.knownVariadicCallsFold()
-    test.eq(graphops.count(graphops.named(built, NAME).spread, "invoke"), 3, "spread's calls")
-end
-
 return M

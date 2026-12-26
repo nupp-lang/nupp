@@ -624,8 +624,10 @@ export function render(params: {any}, body: any, at: any): Rendered
         write(", ")
         expression(stat.stop)
         if stat.step then
-            write(", ")
+            -- The checker took it as a number, which nothing in the chunk says.
+            write(", (")
             expression(stat.step)
+            write(" as number)")
         end
         write(" do ")
         charge(stat)
