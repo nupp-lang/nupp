@@ -637,14 +637,14 @@ local function codes(src: string): string
 end
 
 function M.aBodyCannotAddAYieldToAPublishedSignature(): nil
-    testAssert.eq(codes("export function f(): nil\n    coroutine.yield(\"x\")\nend\n"), "NUPP2160")
-    testAssert.eq(codes("local M = {}\nfunction M.f(): nil\n    coroutine.yield(\"x\")\nend\nreturn M\n"), "NUPP2160")
+    testAssert.eq(codes("export function f(): nil\n    coroutine.yield(\"x\")\nend\n"), "NUPP2163")
+    testAssert.eq(codes("local M = {}\nfunction M.f(): nil\n    coroutine.yield(\"x\")\nend\nreturn M\n"), "NUPP2163")
     testAssert.eq(
         codes(
             "export record R\n    x: integer\n    function f(self): nil\n"
             .. "        coroutine.yield(self.x)\n    end\nend\n"
         ),
-        "NUPP2160"
+        "NUPP2163"
     )
 end
 
@@ -653,7 +653,7 @@ function M.aPublishedYieldThroughALocalFunctionIsReportedOnce(): nil
         codes(
             "local function g(): nil\n    coroutine.yield(\"x\")\nend\n" .. "export function f(): nil\n    g()\nend\n"
         ),
-        "NUPP2160"
+        "NUPP2163"
     )
 end
 

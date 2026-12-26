@@ -835,7 +835,7 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
-        code = "NUPP2160",
+        code = "NUPP2163",
         summary = "A function yields values its signature does not say",
         rule = "Callers of an exported function, a module function or a method are checked against "
         .. "the signature it writes, before and apart from its body. A body cannot add a coroutine "

@@ -1951,7 +1951,7 @@ export function install(c: state.Checker): state.StatHandlers
                 -- this body has been checked yet, so what it yields is not the body's
                 -- to add.
                 c.diag(
-                    "NUPP2160",
+                    "NUPP2163",
                     body,
                     ("this function yields %s, which its signature does not say"):format(T.tostringPack(yieldPack)),
                     nil,
