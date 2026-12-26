@@ -625,4 +625,41 @@ function M.aNominalMethodThatStartsYieldingInvalidatesDependents(): nil
     end
 end
 
+-- Codes the checker reports for a source, in order.
+local function codes(src: string): string
+    local result = parser.parse(src, "published.nupp")
+    testAssert.eq(#result.errors, 0, "syntax errors in test source")
+    local found: {string} = {}
+    for _, diag in ipairs(check.check(result, "published.nupp", sharedEnv)) do
+        found[#found + 1] = diag.code
+    end
+
+    return table.concat(found, " ")
+end
+
+function M.aBodyCannotAddAYieldToAPublishedSignature(): nil
+    testAssert.eq(codes("export function f(): nil\n    coroutine.yield(\"x\")\nend\n"), "NUPP2160")
+    testAssert.eq(codes("local M = {}\nfunction M.f(): nil\n    coroutine.yield(\"x\")\nend\nreturn M\n"), "NUPP2160")
+    testAssert.eq(
+        codes(
+            "export record R\n    x: integer\n    function f(self): nil\n"
+            .. "        coroutine.yield(self.x)\n    end\nend\n"
+        ),
+        "NUPP2160"
+    )
+end
+
+function M.aPublishedYieldThroughALocalFunctionIsReportedOnce(): nil
+    testAssert.eq(
+        codes(
+            "local function g(): nil\n    coroutine.yield(\"x\")\nend\n" .. "export function f(): nil\n    g()\nend\n"
+        ),
+        "NUPP2160"
+    )
+end
+
+function M.aWrittenYieldIsAccepted(): nil
+    testAssert.eq(codes("export function f() yields(string) resumes(any): nil\n    coroutine.yield(\"x\")\nend\n"), "")
+end
+
 return M

@@ -1928,6 +1928,18 @@ export function install(c: state.Checker): state.StatHandlers
         end
         if not yieldPack and #protocolContext.yieldPacks > 0 then
             yieldPack = T.packUnion(protocolContext.yieldPacks)
+            if body.publishesSignature then
+                -- Its callers are checked against what is written here, whether or not
+                -- this body has been checked yet, so what it yields is not the body's
+                -- to add.
+                c.diag(
+                    "NUPP2160",
+                    body,
+                    ("this function yields %s, which its signature does not say"):format(T.tostringPack(yieldPack)),
+                    nil,
+                    {help = "write yields(...) and resumes(...) after its parameters"}
+                )
+            end
         end
         if not resumePack and yieldPack then
             resumePack = T.pack({}, {kind = "unknown", type = T.any})
@@ -2110,6 +2122,8 @@ export function install(c: state.Checker): state.StatHandlers
     -- to publish a method before its own statement is reached, so two methods may call
     -- each other.
     c.signatureOf = function(body, selfType)
+        -- Callers read this one, so the body is held to it.
+        body.publishesSignature = true
         local params, modes, paramNames = {}, {}, {}
         local inferredModes, declaredModes = inferredParameterModes(body or {})
         local scopedCandidates = scopedCallbackParameters(body or {}, false)
@@ -2351,6 +2365,7 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         local diagnosticsBefore = #c.diags
+        body.publishesSignature = stat.exported == true
         local ft = c.checkFuncbody(body)
         local checkedBody: any = body
         local borrowed = checkedBody.borrowCaptures or {}
@@ -2495,6 +2510,7 @@ export function install(c: state.Checker): state.StatHandlers
             c.nosuspend.region({body = (body as cst.Funcbody).body})
             c.noSuspendDepth = c.noSuspendDepth + 1
         end
+        body.publishesSignature = stat.exported == true or owner ~= nil or ownerKey == c.moduleLocal
         local ft = c.checkFuncbody(body, selfType)
         if noSuspendContract then
             c.noSuspendDepth = c.noSuspendDepth - 1

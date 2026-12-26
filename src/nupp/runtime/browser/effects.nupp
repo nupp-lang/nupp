@@ -278,7 +278,7 @@ end
 --- @raises string where the running coroutine is not the application's root, where
 ---     the host answers malformed or cancels the application, or where a
 ---     dispatched callback raises
-function effects.park(operation: string, turn: boolean?): nil
+function effects.park(operation: string, turn: boolean?) yields(string) resumes(any): nil
     if not effects.canPark() then
         error("nupp: " .. operation .. " cannot suspend here: only the browser application's root can wait", 0)
     end
