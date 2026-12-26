@@ -15,9 +15,15 @@ export struct FunctionInfo
     code: uint64
     instructionCount: uint64
     nparams: uint64
+    -- A typed entry's parameters: how many are values, integers, floats and
+    -- vectors, a byte each from the lowest. 0 for a function without one.
     parameterClass: uint64
+    -- Its results in order: their number in the low four bits, then two bits
+    -- each, 0 for a value, 1 an integer, 2 a float and 3 a vector.
     resultClass: uint64
-    flags: uint64
+    -- The address of the function's compiled typed entry, or 0 for none.
+    -- The interpreter leaves it 0; the code tiers publish through it.
+    compiledEntry: uint64
     valueCount: uint64
     integerCount: uint64
     floatCount: uint64
@@ -270,6 +276,17 @@ export function fixedBytes(nv: uint64, ni: uint64, nf: uint64, nx: uint64): uint
     if nv == 0ULL or nv > 256ULL or ni > 256ULL or nf > 256ULL or nx > 256ULL then
         return 0ULL
     end
+    -- Every typed parameter has a slot in its class's window.
+    local typed = native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass"))
+    if typed > 0xffffffffULL
+        or (typed & 0xffULL) > nv
+        or ((typed >> 8ULL) & 0xffULL) > ni
+        or ((typed >> 16ULL) & 0xffULL) > nf
+        or (typed >> 24ULL) > nx
+        or native.load64(info, native.fieldOffset<FunctionInfo>("resultClass")) > 0xffffffffULL
+    then
+        return 0ULL
+    end
     local valuesOffset = (native.sizeOf<Frame>() + 15ULL) & 0xfffffffffffffff0ULL
     local vectorOffset = (valuesOffset + (nv + ni + nf) * 8ULL + 15ULL) & 0xfffffffffffffff0ULL
 
@@ -309,14 +326,7 @@ local function describe(info: voidptr, plan: voidptr, write: uint64): uint64
     if native.load64(info, native.fieldOffset<FunctionInfo>("bodyOwner")) == 0ULL then
         return 0ULL
     end
-    -- Class zero is a tagged value. Varargs, cleanups, protected calls,
-    -- result packs, frame objects and compiled callee spills remain refused.
-    if native.load64(info, native.fieldOffset<FunctionInfo>("parameterClass")) ~= 0ULL
-        or native.load64(info, native.fieldOffset<FunctionInfo>("resultClass")) ~= 0ULL
-        or native.load64(info, native.fieldOffset<FunctionInfo>("flags")) ~= 0ULL
-    then
-        return 0ULL
-    end
+    -- Frame objects and compiled callee spills remain refused.
     if native.load64(info, native.fieldOffset<FunctionInfo>("objectBytes")) ~= 0ULL
         or native.load64(info, native.fieldOffset<FunctionInfo>("spillBytes")) ~= 0ULL
     then

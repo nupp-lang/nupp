@@ -26,7 +26,7 @@ local metatable = require("nupp.internal.metatable")
 const recorded: {[any]: function(): {[integer]: string}} = metatable.weak("k")
 
 -- By graph, the function that answers which of its values wrap.
-const wrapping: {[any]: function(): {[integer]: boolean}} = setmetatable({}, {__mode = "k"})
+const wrapping: {[any]: function(): {[integer]: boolean}} = metatable.weak("k")
 
 -- By graph, the kinds once worked out.
 const answered: {[any]: {[integer]: string}} = metatable.weak("k")

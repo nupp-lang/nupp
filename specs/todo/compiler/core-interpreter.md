@@ -271,6 +271,11 @@ place. A reload gives a function a new body under another id
 (`guestreload.body`), so a call reads the body's id first, and a caller that
 keeps an address drops it when the program reloads.
 
+`FunctionInfo.compiledEntry` holds the address of the function's compiled typed
+entry, or 0 when it has none. A code tier publishes it in the catalog's current
+row, so a replacement body, which has a row of its own, starts at 0. An address
+kept from before the array grew names a row nothing publishes to.
+
 **Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names,
 `RET.0` returns nothing, and `RET.N` returns several: `a`, `b`, `c` and the low
 byte of `d` are its first value, integer, float and vector result slots, and
