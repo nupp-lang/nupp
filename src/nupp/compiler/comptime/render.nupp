@@ -316,6 +316,10 @@ export function render(params: {any}, body: any, at: any): Rendered
             end
             write("case ")
             list(arm.values)
+            if arm.guard then
+                write(" where ")
+                expression(arm.guard.expr)
+            end
             write(" -> ")
             if arm.body then
                 refuse(arm, "a block switch arm at comptime")
@@ -652,9 +656,12 @@ export function render(params: {any}, body: any, at: any): Rendered
         for index, clause in ipairs(stat.clauses or {}) do
             sync(cst.firstToken(clause))
             write(index == 1 and "if " or " elseif ")
+            if clause.binding then
+                write(clause.binding.text .. " = ")
+            end
             expression(clause.cond)
             write(" then ")
-            nested(clause.body)
+            nested(clause.body, {clause.binding})
         end
         if stat.elseClause then
             write(" else ")
