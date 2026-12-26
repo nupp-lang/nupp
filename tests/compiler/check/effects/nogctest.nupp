@@ -37,7 +37,7 @@ local function reports(source: string): string
     test.eq(#parsed.errors, 0, "syntax errors")
 
     local function lineOf(place: any): integer
-        local line = lineAndColumn(text, place.span.offset)
+        local line: integer = lineAndColumn(text, place.span.offset)
 
         return line - FIRST
     end
