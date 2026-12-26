@@ -1,0 +1,527 @@
+-- The first compiled tier in a running program (nupp.core.stitch.service): a
+-- typed function is stitched when it is first entered, one that was running
+-- already goes on in stitched code from its loop's header, and both answer
+-- what the interpreter does.
+local loader: any = require
+local test = require("assert")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local coretarget: any = loader("nupp.compiler.vm.coretarget")
+local legacy: any = loader("tests.helpers.legacymetatables")
+local perf: any = loader("nupp.core.stitch.perf")
+local service: any = loader("nupp.core.stitch.service")
+
+const JIT = "NUPP_CORE_JIT"
+const PERF = "NUPP_CORE_PERF"
+
+local M = {}
+
+local serial = 0
+
+-- Sets the variable `name`. The suite has its process to itself
+-- (PROCESS_ISOLATED in tests/run.lua).
+local function set(name: string, value: string): nil
+    local calls = legacy.rawget(_G, "__NUPP_TEST_HOST_CALLS")
+    if calls.setenv ~= nil then
+        calls.setenv(name, value, 1)
+    else
+        calls._putenv_s(name, value)
+    end
+end
+
+-- Sets the variable the bridge reads each time it is asked for code.
+local function allow(value: string): nil
+    set(JIT, value)
+end
+
+-- Whether this process's runtime dispatches every typed opcode: one built by
+-- an older compiler sends them to its invalid handler.
+local function runtimeRunsTyped(): any
+    local snapshot = coretarget.capture()
+    for name, id in pairs(bytecode.typedIds()) do
+        if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Runs `source` as a typed program and answers what it returns.
+local function run(source: string): any
+    serial = serial + 1
+    local display = ("firstcall%d.nupp"):format(serial)
+    executable.useTyped(true)
+    local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
+    executable.useTyped(false)
+    assert(ok, bytes)
+    assert(bytes, problem)
+    local value, failure = load(bytes, "@" .. display, "b")
+    if failure ~= nil then
+        error(failure, 0)
+    end
+
+    return value
+end
+
+-- What `source` answers, and how many functions were stitched for it, with the
+-- stitcher installed. Nil when this runtime runs no stitched code.
+local function stitching(source: string, leaves: any?): (any, integer?)
+    allow("1")
+    if not service.start(leaves) then
+        allow("0")
+        return nil, nil
+    end
+    local before = service.report().stitched as integer
+    local ok, value = pcall(run, source)
+    service.stop()
+    local made = (service.report().stitched as integer) - before
+    if not ok then
+        error(value, 0)
+    end
+
+    return value, made
+end
+
+-- Stitched, `source` answers `expected`, as it does interpreted, and at least
+-- `functions` of its functions were stitched.
+local function same(source: string, expected: any, functions: integer): nil
+    test.eq(run(source), expected, "the interpreter")
+    local value, made = stitching(source)
+    if made == nil then
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    test.eq(value, expected, "stitched")
+    assert(
+        (made as integer) >= functions,
+        (
+            "%d of %d functions were stitched: %s"
+        ):format(made as integer, functions, table.concat(service.report().refused, "; "))
+    )
+end
+
+function M.aFunctionIsStitchedOnItsFirstCall(): nil
+    same([[
+local function twice(n: integer): integer
+    return n * 2
+end
+
+return twice(21)
+]], 42, 2)
+end
+
+function M.callsAndReturnsGoOnInStitchedCode(): nil
+    same(
+        [[
+local function fib(n: integer): integer
+    if n < 2 then
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+
+return fib(20)
+]],
+        6765,
+        2
+    )
+end
+
+-- Each class of argument and result crosses typed calls between stitched
+-- functions, today's calls enter the same functions, and an error and a
+-- coroutine leave them.
+function M.typedCallsGoOnInStitchedCode(): nil
+    same(
+        [[
+local function mixed(name: string, n: integer, x: float64, m: integer): float64
+    if n == 0 then
+        error("stopped " .. name)
+    end
+    return x * (n - m)
+end
+
+local function pause(n: integer): integer
+    local got: any = coroutine.yield(n * 2)
+    return n + (got as integer)
+end
+
+local function direct(k: integer): string
+    local total: float64 = 0.0
+    for i = 1, k do
+        total = total + mixed("a", i, 0.5, i - 2)
+    end
+    return tostring(total)
+end
+
+local function failing(k: integer): float64
+    return mixed("typed", k, 1.0, 1) + 1.0
+end
+
+local value: any = mixed
+local ok, answer = pcall(value, "a", 4, 2.0, 1)
+local bad, why = pcall(failing, 0)
+local thread = coroutine.create(function(): integer
+    return pause(20) + pause(1)
+end)
+local _, first = coroutine.resume(thread)
+local _, second = coroutine.resume(thread, 5)
+local _, last = coroutine.resume(thread, 7)
+return table.concat(
+    {direct(40), tostring(ok), tostring(answer), tostring(bad), tostring(why):match("stopped.*"), tostring(first), tostring(second), tostring(last)},
+    " "
+)
+]],
+        "4e1 true 6.0 false stopped typed 40 2 33",
+        5
+    )
+end
+
+function M.recursionOverflowsAsTheInterpretersDoes(): nil
+    same(
+        [[
+local function forever(n: integer): integer
+    return forever(n + 1) + 1
+end
+
+local ok, why = pcall(function(): integer
+    return forever(0)
+end)
+return tostring(ok) .. " " .. tostring(tostring(why):match("stack overflow"))
+]],
+        "false stack overflow",
+        2
+    )
+end
+
+function M.loopsRunInStitchedCode(): nil
+    same(
+        [[
+local function sum(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        total = total + i * 2 - 1
+    end
+    return total
+end
+
+local function mean(n: integer): float64
+    local x: float64 = 0.0
+    for i = 1, n do
+        x = x + i / 2
+    end
+    return x / n
+end
+
+return tostring(sum(1000)) .. " " .. tostring(mean(1000))
+]],
+        "1000000 250.25",
+        3
+    )
+end
+
+-- Each comparison jumps when it holds and when it doesn't, with NaN on either
+-- side, and one whose operands change before the jump keeps its first answer.
+function M.comparisonsJumpAsTheInterpretersDo(): nil
+    local source = [[
+local function integers(a: integer, b: integer): integer
+    local seen: integer = 0
+    if a < b then seen = seen + 1 end
+    if a <= b then seen = seen + 2 end
+    if a == b then seen = seen + 4 end
+    if a ~= b then seen = seen + 8 end
+    if not (a < b) then seen = seen + 16 end
+    if a > b or a == 2 then seen = seen + 32 end
+    local before = a < b
+    a = a + 2
+    if before then seen = seen + 64 end
+    return seen + a
+end
+
+local function floats(a: float64, b: float64): integer
+    local seen: integer = 0
+    if a < b then seen = seen + 1 end
+    if a <= b then seen = seen + 2 end
+    if a == b then seen = seen + 4 end
+    if a ~= b then seen = seen + 8 end
+    if not (a < b) then seen = seen + 16 end
+    if not (a <= b) then seen = seen + 32 end
+    repeat a = a + 1.5 until a >= b or a ~= a or b ~= b
+    if a > b then seen = seen + 64 end
+    return seen
+end
+
+local nan: float64 = 0.0 / 0.0
+local out: {string} = {}
+for a = 1, 3 do
+    out[#out + 1] = tostring(integers(a, 2))
+    out[#out + 1] = tostring(floats(a + 0.5, 2.5))
+end
+out[#out + 1] = tostring(floats(nan, 1.0))
+out[#out + 1] = tostring(floats(1.0, nan))
+return table.concat(out, " ")
+]]
+    same(source, "78 75 58 86 61 120 56 56", 3)
+end
+
+-- The function was entered before the stitcher was installed, so only its back
+-- edges can find it hot.
+function M.aLoopAlreadyRunningGoesOnInStitchedCode(): nil
+    allow("1")
+    local source = [[
+local function work(begin: function(): boolean): integer
+    local installed = begin()
+    local total: integer = 0
+    for i = 1, 5000 do
+        total = total + i
+    end
+    if installed then
+        return total
+    end
+    return -1
+end
+
+return work
+]]
+    local work = run(source)
+    local before = service.report().stitched as integer
+    local answer = work(function(): boolean
+        return service.start()
+    end)
+    local made = (service.report().stitched as integer) - before
+    service.stop()
+    allow("0")
+    if answer == -1 then
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    test.eq(answer, 12502500)
+    assert(made >= 1, "the loop was found hot: " .. table.concat(service.report().refused, "; "))
+end
+
+function M.failuresAreTheInterpretersOwn(): nil
+    local source = [[
+local function grow(n: integer): integer
+    local value: integer = math.maxinteger - 40
+    for _ = 1, n do
+        value = value + 1
+    end
+    return value
+end
+
+local ok, problem = pcall(grow, 100)
+
+-- Each run names its own chunk; the message after it is the same.
+return tostring(ok) .. " " .. (tostring(problem):match(":%d+: .*$") or "") .. " " .. tostring(grow(40) == math.maxinteger)
+]]
+    same(source, run(source), 2)
+end
+
+-- Every local of `mix` is live across its loops and is in what it returns, so
+-- the answer holds what the frame does wherever the code left it.
+local MOVING = [[
+local function twice(n: integer): integer
+    return n * 2
+end
+
+local function mix(n: integer): string
+    local a: integer = 1
+    local b: integer = -7
+    local x: float64 = 0.5
+    local narrow: int32 = 3
+    local text = "s"
+    local trace: {string} = {}
+    for i = 1, n do
+        a = a * 3 + i
+        b = b ~ (a >> 2)
+        for j = 1, 3 do
+            x = x * 1.25 + j
+            b = b + twice(j)
+        end
+        if a % 2 == 0 then
+            narrow = narrow + 1
+            text = text .. "e"
+        else
+            x = x - 2.0
+        end
+        trace[#trace + 1] = tostring(a) .. " " .. tostring(b) .. " " .. tostring(x) .. " " .. tostring(narrow)
+    end
+    return text .. table.concat(trace, "|")
+end
+
+return mix(5)
+]]
+
+function M.stitchedCodeLeavesAnywhereAndComesBackAtALoopsHeader(): nil
+    local expected = run(MOVING)
+    local longest = 0
+    local value, made = stitching(MOVING, function(_: integer, count: integer): boolean
+        longest = math.max(longest, count)
+        return false
+    end)
+    if made == nil then
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    test.eq(value, expected, "never leaving")
+    assert(longest > 0, "a function was stitched")
+    for at = 1, longest do
+        value, made = stitching(MOVING, function(index: integer, _: integer): boolean
+            return index == at
+        end)
+        test.eq(value, expected, "leaving at instruction " .. at)
+        assert((made as integer) >= 2, "leaving at instruction " .. at .. " stitches both functions")
+    end
+    value = stitching(MOVING, function(_: integer, _: integer): boolean
+        return true
+    end)
+    test.eq(value, expected, "leaving at every instruction")
+end
+
+-- A function without branches, so it runs its instructions in order.
+local STRAIGHT = [[
+local function straight(a: integer, b: integer): integer
+    local c: integer = a - 4
+    local d: integer = c - b
+    c = d - c
+    return c - a
+end
+
+return straight
+]]
+
+-- What `fn(5, 3)` answers, and the instructions it stopped before, with a
+-- breakpoint at each one it has.
+local function stopping(fn: any): (any, {integer})
+    local seen: {integer} = {}
+    local count: integer = 0
+    while service.setBreakpoint(
+        fn,
+        count + 1,
+        (function(at: integer): any
+            return function(): nil
+                seen[#seen + 1] = at
+            end
+        end)(count + 1)
+    ) do
+        count = count + 1
+    end
+    local answer = fn(5, 3)
+    for at = 1, count do
+        service.clearBreakpoint(fn, at)
+    end
+    assert(count > 0, "a breakpoint was set")
+    test.eq(#seen, count, "a stop at each instruction")
+
+    return answer, seen
+end
+
+function M.aBreakpointStopsBeforeEachInstructionInOrder(): nil
+    allow("1")
+    if not service.start() then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    -- With the stitcher and without it, before the function has code and
+    -- after.
+    for _, stitched in ipairs({true, false}) do
+        if not stitched then
+            service.stop()
+        end
+        local fn = run(STRAIGHT)
+        for _ = 1, 2 do
+            local answer, seen = stopping(fn)
+            test.eq(answer, -8)
+            for at, index in ipairs(seen) do
+                test.eq(index, at)
+            end
+            test.eq(service.report().failed, nil)
+            test.eq(fn(5, 3), -8, "with no breakpoint left")
+        end
+    end
+    service.stop()
+    allow("0")
+end
+
+local function little(text: string, offset: integer, count: integer): integer
+    local value: integer = 0
+    for at = count, 1, -1 do
+        value = value << 8 | (text:byte(offset + at) as integer)
+    end
+
+    return value
+end
+
+local function contents(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    os.remove(path)
+
+    return text
+end
+
+-- How many functions were stitched for two calls with NUPP_CORE_PERF set to
+-- `kind`, and what was written: nil when this process writes nothing.
+local function published(kind: string): (integer, string?)
+    set(PERF, kind)
+    perf.reset()
+    local path = perf.path()
+    local _, made = stitching("local function one(): integer return 1 end\nreturn one() + one()")
+    set(PERF, "")
+    if path == nil or made == nil then
+        return 0, nil
+    end
+
+    return made as integer, contents(path as string)
+end
+
+function M.perfReadsEachStitchedFunction(): nil
+    local made, map = published("map")
+    if map == nil then
+        test.suite.skip("this process writes nothing for perf")
+        return
+    end
+    local lines = 0
+    for start, bytes, name in (map as string):gmatch("(%x+) (%x+) ([^\n]+)\n") do
+        lines = lines + 1
+        assert(tonumber(start, 16) > 0 and tonumber(bytes, 16) > 0, "where the code is")
+        assert(name:find("firstcall%d+%.nupp:%d+"), name)
+    end
+    test.eq(lines, made)
+    local count, dump = published("jitdump")
+    local text = dump as string
+    test.eq(text:sub(1, 4), "DTiJ", "the magic, in this machine's order")
+    local at, records = little(text, 8, 4), 0
+    while at < #text do
+        records = records + 1
+        test.eq(little(text, at, 4), 0, "a function's code")
+        local size = little(text, at + 4, 4)
+        test.eq(little(text, at + 48, 8), records)
+        local name = text:match("^[^\0]*", at + 57) as string
+        test.eq(size, 56 + #name + 1 + little(text, at + 40, 8), name)
+        at = at + size
+    end
+    test.eq(at, #text, "the last record ends the file")
+    test.eq(records, count)
+end
+
+function M.withoutTheVariableTheInterpreterRunsEverything(): nil
+    allow("0")
+    local before = service.report().stitched
+    test.eq(service.start(), false, "nothing is installed")
+    test.eq(run("local function one(): integer return 1 end\nreturn one()"), 1)
+    test.eq(service.report().stitched, before, "and nothing is stitched")
+end
+
+if not runtimeRunsTyped() then
+    for name in pairs(M) do
+        M[name] = function(): nil
+            test.suite.skip("the runtime was built without the typed opcodes")
+        end
+    end
+end
+
+return M
