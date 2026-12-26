@@ -155,8 +155,10 @@ local function giveBack(stack: voidptr, cursor: uint64): nil
     end
 end
 
-local function popTo(stack: voidptr, used: uint64): nil
-    local cursor = native.load64(stack, native.fieldOffset<DataStack>("base")) + used
+--- Moves the cursor of `stack`, one of a task's data stacks (a DataStack),
+--- down to the address `cursor`: every pop goes through here, so that deep
+--- frames give their pages back however their objects leave the stack.
+export function popStack(stack: voidptr, cursor: uint64): nil
     if cursor == native.load64(stack, native.fieldOffset<DataStack>("cursor")) then
         return
     end
@@ -179,8 +181,8 @@ export function restoreData(state: voidptr, mark: uint64): uint64
     if mark & DATA_LOW > depth(tagged) or mark >> DATA_SHIFT > depth(raw) then
         return 0ULL
     end
-    popTo(tagged, mark & DATA_LOW)
-    popTo(raw, mark >> DATA_SHIFT)
+    popStack(tagged, native.load64(tagged, native.fieldOffset<DataStack>("base")) + (mark & DATA_LOW))
+    popStack(raw, native.load64(raw, native.fieldOffset<DataStack>("base")) + (mark >> DATA_SHIFT))
 
     return 1ULL
 end

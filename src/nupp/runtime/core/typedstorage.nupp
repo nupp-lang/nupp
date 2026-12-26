@@ -211,7 +211,7 @@ export function closeRegionIn(state: voidptr, start: uint64): uint64
             at = cursor
         end
     end
-    native.store64(native.pointer(stack), native.fieldOffset<frames.DataStack>("cursor"), keep)
+    frames.popStack(native.pointer(stack), keep)
 
     return 1ULL
 end

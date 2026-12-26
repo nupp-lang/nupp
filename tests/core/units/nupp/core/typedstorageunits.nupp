@@ -10,6 +10,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
+const dataarrays = require("nupp.runtime.core.dataarrayaccess")
 const frames = require("nupp.runtime.core.frames")
 const stacks = require("nupp.runtime.core.stacks")
 const typedstorage = require("nupp.runtime.core.typedstorage")
@@ -131,6 +132,37 @@ local function committed(state: voidptr): uint64
     ) - native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
 end
 
+-- The ways storage leaves a stack before its frame returns, each after
+-- `count` of its kind took many pages: a region's close (bits 1 and 2) and
+-- the pops of long arrays (bits 4 and 8) give the pages back too.
+local function popped(state: voidptr, count: uint64, arrays: voidptr): uint64
+    local answer: uint64 = 0ULL
+    local start = typedstorage.openRegionIn(state)
+    local index: uint64 = 0ULL
+    while index < count do
+        answer = answer | bit(typedstorage.regionObjectIn(state, 1ULL, 100ULL) == 0ULL, 1ULL)
+        index = index + 1ULL
+    end
+    answer = answer | bit(committed(state) <= frames.DATA_KEPT * 2ULL, 1ULL)
+    answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 1ULL)
+    answer = answer | bit(committed(state) > frames.DATA_KEPT, 2ULL)
+    index = 0ULL
+    while index < count do
+        local array = dataarrays.reserve(state, 100ULL)
+        answer = answer | bit(array == 0ULL, 4ULL)
+        native.store64(arrays, native.index(index * 8ULL), array)
+        index = index + 1ULL
+    end
+    answer = answer | bit(committed(state) <= frames.DATA_KEPT * 2ULL, 4ULL)
+    while index > 0ULL do
+        index = index - 1ULL
+        dataarrays.pop(state, native.load64(arrays, native.index(index * 8ULL)))
+    end
+    answer = answer | bit(cursor(state) ~= start or committed(state) > frames.DATA_KEPT * 2ULL, 8ULL)
+
+    return answer
+end
+
 -- `calls` calls of a function whose `objects` frame objects take many pages:
 -- each object keeps its address and its fields while the ones after it are
 -- made, and the return gives the pages back, so the stack holds as many pages
@@ -172,6 +204,7 @@ export function pages(objects: uint64, calls: uint64): uint64
             answer = answer | bit(committed(state) ~= settled, 32ULL)
             call = call + 1ULL
         end
+        answer = answer | popped(state, objects, native.pointer(addresses)) << 6ULL
         heap.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
     end
 
