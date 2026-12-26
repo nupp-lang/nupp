@@ -325,7 +325,7 @@ function M.aRequireChainDeeperThanTheStackIsChecked(): nil
     end
 
     local function module(index: any, body: any): any
-        local lines = {"module m" .. index, ""}
+        local lines = {}
         if index > 0 then
             lines[#lines + 1] = ("const below = require(\"m%d\")"):format(index - 1)
         end
@@ -884,7 +884,7 @@ function M.aReaderFollowsAnAliasToAnotherModulesRecord(): nil
     end
 
     local function record(name: any, field: any): any
-        return "module " .. name .. "\n\nexport record P\n    " .. field .. ": integer\nend\n"
+        return "export record P\n    " .. field .. ": integer\nend\n"
     end
 
     local function alias(target: any): any
@@ -1207,7 +1207,7 @@ function M.stagingAGeneratedModuleRechecksNothingElse(): nil
     local rounds = 4
     for i = 1, rounds do
         local staged = dir .. "/staged" .. i .. ".nupp"
-        inc.openGeneratedDocument(staged, "module staged" .. i .. "\n\nexport const value = " .. i .. "\n")
+        inc.openGeneratedDocument(staged, "export const value = " .. i .. "\n")
         testAssert.eq(#inc.checkFile(staged).diags, 0, "the staged module checks clean")
         inc.closeDocument(staged)
         testAssert.eq(#inc.checkFile(mainPath).diags, 0, "and the project still checks clean")

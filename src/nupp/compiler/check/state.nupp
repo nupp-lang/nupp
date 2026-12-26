@@ -124,7 +124,7 @@ export type Definition = {
     mutatesCapturedPaths: {[any]: {[string]: boolean}}?,
     mutatesSelf: boolean?,
     mutatesSelfPaths: {[string]: boolean}?,
-    cdef: boolean?,
+    foreign: boolean?,
     cdefIdentity: string?,
     -- The narrow C result a cdef function's checked result widens.
     cdefResult: any,

@@ -1,6 +1,6 @@
 local jobs = require("jobs")
 local ffi = require("ffi")
-ffi.cdef([[int getpid(void); int usleep(unsigned int usec);]])
+ffi.declare([[int getpid(void); int usleep(unsigned int usec);]])
 local pid = tonumber(ffi.C.getpid()) as integer
 
 local function snapshot(phase: string): nil

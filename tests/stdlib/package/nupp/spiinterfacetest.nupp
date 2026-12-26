@@ -168,7 +168,7 @@ function M.modulesKeepDistinctNominalMethodSlots(): nil
     assert(fs.mkdir(dir))
     assert(fs.writeFile(dir .. "/nupp.lua", "return {include = {\".\"}}"))
     for _, name in ipairs({"left", "right"}) do
-        assert(fs.writeFile(dir .. "/" .. name .. ".nupp", "module " .. name .. "\nexport record Value\nend\n"))
+        assert(fs.writeFile(dir .. "/" .. name .. ".nupp", "export record Value\nend\n"))
     end
     local main = dir .. "/main.nupp"
     assert(

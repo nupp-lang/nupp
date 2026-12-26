@@ -1881,9 +1881,7 @@ export const value: table = {Reader = Reader}
         for _, name in ipairs({"math", "table"}) do
             local member = name == "math" and "Random" or "Array"
             local extension = checked(
-                'module nupp.runtime.standard'
-                .. name
-                .. '\nexport const '
+                'export const '
                 .. member
                 .. ' = {}\nexport const value: table = {'
                 .. member
@@ -1980,7 +1978,7 @@ end
 
 function M.checkedBuiltinAliasesRetainTheirSourceAndMappedTarget()
     local name = "nupp.runtime.luacoroutine"
-    local extension = checked("module " .. name .. "\nexport const value: table = {}", name)
+    local extension = checked("export const value: table = {}", name)
     local base = checked(
         "export const functions = {coroutine = {}}",
         "nupp.runtime.libraryvalues"

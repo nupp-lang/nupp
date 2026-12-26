@@ -114,7 +114,7 @@ local function positional(node: any): nil
 end
 
 -- Gives `any` to the call arguments checking left untyped (those of a call
--- the checker reads itself, `ffi.cdef [[...]]`): a chunk passes them as values.
+-- the checker reads itself, `ffi.declare [[...]]`): a chunk passes them as values.
 local function untyped(node: any): nil
     for _, argument in ipairs(node.exprs or {}) do
         if argument.inferredType == nil then
@@ -663,7 +663,7 @@ export function describeModule(
     if pinLibraries ~= nil then
         pinLibraries(tree.root)
     end
-    -- A raw `ffi.cdef(...)` is read by the checker, which leaves its argument
+    -- A raw `ffi.declare(...)` is read by the checker, which leaves its argument
     -- untyped; the call still passes it as a value.
     eachArguments(tree.root, untyped)
     requiresThroughEnvironment(tree.root, path)

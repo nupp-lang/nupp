@@ -15,14 +15,13 @@ local function convert(source: any, recordNamespace: any): any
 end
 
 function M.moduleNameAndExplicitConstantsConvert(): nil
-    local result = convert("module api\nlocal api = {}\nconst api.answer = 42\nexport = api\n")
-    test.matches(result, "module api")
+    local result = convert("local api = {}\nconst api.answer = 42\nreturn api\n")
     test.matches(result, "export const answer = 42")
 end
 
 function M.functionsTypesAndConstantsKeepTheirNamesAndComments(): nil
     local result = convert(
-        [=[module sample
+        [=[
 local api = {}
 --- A point.
 record api.Point
@@ -33,7 +32,7 @@ api.answer = 42
 function api.make(): api.Point
     return api.Point(x = api.answer)
 end
-export = api
+return api
 ]=]
     )
     test.matches(result, "export record Point")
@@ -48,13 +47,13 @@ end
 
 function M.stringsCommentsAndOtherObjectsKeepTheirText(): nil
     local result = convert(
-        [=[module sample
+        [=[
 local api = {}
 -- api.get is documented here.
 function api.get(value: any): any
     return {text = "api.get", other = value.api}
 end
-export = api
+return api
 ]=]
     )
     test.matches(result, "%-%- api%.get is documented here%.")
@@ -64,36 +63,36 @@ end
 
 function M.refusesChangesToIdentityMutationOrBindings(): nil
     local fixtures = {
-        "local api = {}\nfunction api.get(): any return api end\nexport = api",
-        "local api = {}\nfunction api.get(): nil end\nexport = setmetatable(api, {})",
-        "local api = {}\nfunction api.get(): nil end\napi.get = nil\nexport = api",
-        "local api = {}\nfunction api.get(get: any): any return api.get(get) end\nexport = api",
-        "local api = {}\nfunction api.get(): any return get() end\nexport = api",
-        "local api = {}\nfunction api.get(api: any): any return api.get end\nexport = api",
-        "local api = {}\nfunction api.get(key: string): any return api[key] end\nexport = api",
-        "local api = {}\nfunction api.get(): nil for get = 1, 2 do api.get() end end\nexport = api",
-        "local api = {}\nfunction api.get<get>(): nil end\nexport = api",
-        "local api = {}\nfunction api.get(x) return x end\nexport = api",
-        "local api = {}\nfunction api.get(): nil end\nfunction api.reset(): nil function api.get(): nil end end\nexport = api",
-        "local api = require(\"other\")\nexport = api",
-        "local api = {answer = 42}\nexport = api",
+        "local api = {}\nfunction api.get(): any return api end\nreturn api",
+        "local api = {}\nfunction api.get(): nil end\nreturn setmetatable(api, {})",
+        "local api = {}\nfunction api.get(): nil end\napi.get = nil\nreturn api",
+        "local api = {}\nfunction api.get(get: any): any return api.get(get) end\nreturn api",
+        "local api = {}\nfunction api.get(): any return get() end\nreturn api",
+        "local api = {}\nfunction api.get(api: any): any return api.get end\nreturn api",
+        "local api = {}\nfunction api.get(key: string): any return api[key] end\nreturn api",
+        "local api = {}\nfunction api.get(): nil for get = 1, 2 do api.get() end end\nreturn api",
+        "local api = {}\nfunction api.get<get>(): nil end\nreturn api",
+        "local api = {}\nfunction api.get(x) return x end\nreturn api",
+        "local api = {}\nfunction api.get(): nil end\nfunction api.reset(): nil function api.get(): nil end end\nreturn api",
+        "local api = require(\"other\")\nreturn api",
+        "local api = {answer = 42}\nreturn api",
     }
     for _, fixture in ipairs(fixtures) do
-        local result = refactor.plan("module sample\n" .. fixture .. "\n")
+        local result = refactor.plan(fixture .. "\n")
         assert(result.reason and not result.edits, fixture)
     end
 end
 
 function M.qualifiedTypeMethodsRemainMethods(): nil
     local result = convert(
-        [=[module sample
+        [=[
 local api = {}
 record api.Point
     x: number
 end
 
 function api.Point:twice(): number return self.x * 2 end
-export = api
+return api
 ]=]
     )
     test.matches(result, "export record Point")
@@ -101,7 +100,7 @@ export = api
 end
 
 function M.promotesLocalFunctionsWithoutChangingTheirBindings(): nil
-    local source = [=[module sample
+    local source = [=[
 local api = {}
 --- Count down recursively.
 local function countdown(n: number): number
@@ -114,7 +113,7 @@ end
 api.countdown = countdown
 api.same = same
 function api.run(n: number): number return api.countdown(n) end
-export = api
+return api
 ]=]
     local converted = convert(source)
     test.matches(converted, "export function countdown")
@@ -148,18 +147,18 @@ function M.refusesUnsafeLocalFunctionPublication(): nil
         "local function get(value): any return value end\napi.get = get",
     }
     for _, fixture in ipairs(fixtures) do
-        local result = refactor.plan("module sample\nlocal api = {}\n" .. fixture .. "\nexport = api\n")
+        local result = refactor.plan("local api = {}\n" .. fixture .. "\nreturn api\n")
         assert(result.reason and not result.edits, fixture)
     end
 end
 
 function M.moduleAliasCanAlsoBeAnExportedMemberName(): nil
     local result = convert(
-        [=[module sample
+        [=[
 local api = {}
 function api.api(): integer return 42 end
 function api.get(): integer return api.api() end
-export = api
+return api
 ]=]
     )
     test.matches(result, "export function api%(%)")
@@ -167,7 +166,7 @@ export = api
 end
 
 function M.auditedRecordNamespacePreservesThePublicConstructor(): nil
-    local source = [=[module sample
+    local source = [=[
 local record api
     answer: integer
     make: function(): api.Point
@@ -183,7 +182,7 @@ end
 function api.readPoint(instance: api.Point): integer
     return instance.x
 end
-export = api
+return api
 ]=]
     test.eq(refactor.plan(source).reason, "exported record needs a caller identity audit")
     local converted = convert(source, true)
@@ -213,9 +212,9 @@ function M.recordNamespaceRefusesBehaviorAndEscapingIdentity(): nil
         {"-- Describe the field.\n    answer: integer", "", "record namespace has field comments to preserve"},
     }
     for _, fixture in ipairs(fixtures) do
-        local source = "module sample\nlocal record api\n    " .. fixture[
+        local source = "local record api\n    " .. fixture[
             1
-        ] .. "\nend\napi.answer = 42\n" .. fixture[2] .. "\nexport = api\n"
+        ] .. "\nend\napi.answer = 42\n" .. fixture[2] .. "\nreturn api\n"
         local result = refactor.plan(source, true)
         test.eq(result.edits, nil)
         test.eq(result.reason, fixture[3])
@@ -224,14 +223,14 @@ end
 
 -- base-passes: protects the existing nested generic collision check.
 function M.identifiesNestedGenericBindingCollision(): nil
-    local source = [=[module sample
+    local source = [=[
 local api = {}
 function api.item(): integer return 42 end
 function api.invoke(): integer
     local function call<item>(value: item): item return value end
     return call(api.item())
 end
-export = api
+return api
 ]=]
     local result = refactor.plan(source)
     test.eq(result.edits, nil)
@@ -239,7 +238,7 @@ export = api
 end
 
 function M.convertedExportsExecuteWithRecursionAndTypeMethods(): nil
-    local source = [=[module sample
+    local source = [=[
 local api = {}
 local closed: integer = 0
 record api.Point
@@ -261,7 +260,7 @@ function api.discard(): integer
     do local value = api.make() end
     return closed
 end
-export = api
+return api
 ]=]
     local saved = package.loaded.sample
     for _, text in ipairs({source, convert(source)}) do

@@ -467,7 +467,7 @@ function generate.program(seed, size)
         "return (" .. table.concat(sum, " + ") .. ") % 1000000007"
     )
 
-    return "module nupp.core.generated" .. seed .. "\n\n" .. table.concat(
+    return table.concat(
         lines,
         "\n"
     ) .. "\n", NUPPTEXT .. " -- Generated twin of generated" .. seed .. ".nupp.\n" .. table.concat(lua, "\n") .. "\n"

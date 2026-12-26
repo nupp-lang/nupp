@@ -1780,8 +1780,6 @@ export function import(headerPath: string, opts: Options): string?, {string}, De
     emit("-- committed and hand-editable: fix or extend freely, re-import")
     emit("-- only when the header changes.")
     emit("")
-    emit("module " .. opts.module)
-    emit("")
 
     -- What the parser would not take, said in the file that is missing it and again on
     -- the way out. The count is the part that carries: one skipped declaration out of

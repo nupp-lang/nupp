@@ -948,7 +948,7 @@ local function loadModules(root, config, settings, requested)
 
     local declarationWords = {
         affine = true,
-        cdef = true,
+        ["cdef"] = true,
         comptime = true,
         const = true,
         ["function"] = true,

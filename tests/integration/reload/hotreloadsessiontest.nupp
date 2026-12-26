@@ -437,7 +437,7 @@ function M.sessionKeepsRawFfiDeclarationsOnTheConservativeFallback(): nil
         {
             "local ffi = require(\"ffi\")",
             "local function declare(): nil",
-            "   ffi.cdef(\"int hot_raw(int value);\")",
+            "   ffi.declare(\"int hot_raw(int value);\")",
             "end",
             "return declare",
         },

@@ -116,8 +116,6 @@ function M.parsesChecksAndRunsDeclaredExports(): nil
             [
                 "src/mathbox.nupp"
             ] = [[
-module mathbox
-
 export const answer: integer = 42
 
 export record Box
@@ -162,19 +160,19 @@ end
 -- is `export =`: the named value is the module, and the compiler builds no table for
 -- it. It used to compile to a write into the export table before the assignment
 -- established it, so the module raised on its first require and checking said nothing.
-function M.aValueCarryingExportIsRefusedBesideAnExportAssignment(): nil
+function M.aValueCarryingExportIsRefusedBesideAModuleValue(): nil
     for _, form in ipairs({
         "export record Thing\n   value: integer\nend",
         "export function make(): integer\n   return 1\nend",
         "export const ANSWER = 42",
     }) do
-        withProject({["src/m.nupp"] = "module m\n\nlocal api = {}\n\n" .. form .. "\n\nexport = api\n",}, function(dir)
+        withProject({["src/m.nupp"] = "local api = {}\n\n" .. form .. "\n\nreturn api\n",}, function(dir)
             local path = dir .. "/src/m.nupp"
             local parsed = parser.parse(readFile(path), path)
             testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
             local diags = check.check(parsed, path, projectEnv(dir))
             testAssert.eq(#diags, 1, "one diagnostic for " .. form)
-            testAssert.eq(diags[1].code, "NUPP2143", form .. " is refused beside export =")
+            testAssert.eq(diags[1].code, "NUPP2143", form .. " is refused beside a returned value")
             assert(
                 diags[1].help and diags[1].help:find("api.", 1, true),
                 "the help names the module value: " .. tostring(diags[1].help)
@@ -188,14 +186,12 @@ end
 -- this compiler are written that way. The module is required rather than only
 -- checked, because a write into an unassigned export table is a load-time fault that
 -- checking never sees.
-function M.anErasedExportComposesWithAnExportAssignment(): nil
+function M.anErasedExportComposesWithAModuleValue(): nil
     withProject(
         {
             [
                 "src/erased.nupp"
             ] = [[
-module erased
-
 local api = {answer = 42}
 
 export interface Reader
@@ -208,7 +204,7 @@ function api.read(): integer
    return api.answer
 end
 
-export = api
+return api
 ]],
         },
         function(dir)
@@ -232,14 +228,12 @@ export = api
     )
 end
 
-function M.exportAssignmentMigratesAnExistingModuleTable(): nil
+function M.aReturnedTableStaysTheModulesValue(): nil
     withProject(
         {
             [
                 "src/legacy.nupp"
             ] = [[
-module legacy
-
 local legacy = {answer = 40}
 
 type legacy.Count = integer
@@ -248,7 +242,7 @@ function legacy.add(value: legacy.Count): number
    return legacy.answer + value
 end
 
-export = legacy
+return legacy
 ]],
         },
         function(dir)
@@ -274,12 +268,36 @@ export = legacy
     )
 end
 
-function M.rejectsWrongCanonicalNameAndEarlyReturn(): nil
-    withProject({["src/right.nupp"] = "module wrong\nif ... then\n    return {}\nend\n",}, function(dir)
+-- Applies the only fix of a source's only syntax error.
+local function repaired(source: string): string
+    local parsed = parser.parse(source, "sample.nupp")
+    testAssert.eq(#parsed.errors, 1, source)
+    testAssert.eq(parsed.errors[1].code, "NUPP1005")
+    local edit = parsed.errors[1].fixes[1].edits[1]
+    local fixed = source:sub(1, edit.offset - 1) .. edit.newText .. source:sub(edit.offset + edit.length)
+    testAssert.eq(#parser.parse(fixed, "sample.nupp").errors, 0, fixed)
+
+    return fixed
+end
+
+function M.aModuleLineIsRefusedWithItsDeletion(): nil
+    testAssert.eq(repaired("module a.b\n\nexport const x = 1\n"), "export const x = 1\n")
+    testAssert.eq(
+        repaired("--- About the file.\nmodule a\n\nexport const x = 1\n"),
+        "--- About the file.\n\nexport const x = 1\n"
+    )
+    testAssert.eq(repaired("@!internal\nmodule a\n"), "@!internal\n")
+end
+
+function M.anExportAssignmentIsRefusedWithAReturn(): nil
+    testAssert.eq(repaired("local api = {}\nexport = api\n"), "local api = {}\nreturn api\n")
+end
+
+function M.rejectsAnEarlyReturn(): nil
+    withProject({["src/right.nupp"] = "export const x = 1\nif ... then\n    return {}\nend\n",}, function(dir)
         local path = dir .. "/src/right.nupp"
         local parsed = parser.parse(readFile(path), path)
         local diags = check.check(parsed, path, projectEnv(dir))
-        assert(diags[1] and diags[1].msg:find("canonical module name", 1, true))
         local sawReturn = false
         for _, diag in ipairs(diags) do
             sawReturn = sawReturn or diag.msg:find("at the end of the file", 1, true) ~= nil
@@ -332,7 +350,7 @@ end
 end
 
 function M.aReturnedValueIsTheDeclaredModulesValue(): nil
-    for name, opening in pairs({namedholder = "module namedholder\n", bareholder = ""}) do
+    for name, opening in pairs({namedholder = "", bareholder = ""}) do
         withProject(
             {
                 [
@@ -423,7 +441,6 @@ function M.recursiveChecksUsePublishedInterfacesInsteadOfAny(): nil
             [
                 "src/a.nupp"
             ] = [[
-module a
 const b = require("b")
 export function fromA(value: integer): integer
    return b.fromB(value)
@@ -432,7 +449,6 @@ end
             [
                 "src/b.nupp"
             ] = [[
-module b
 const a = require("a")
 export function fromB(value: integer): integer
    return value + 1
@@ -465,7 +481,6 @@ function M.typeSelectionsAreErasedButStillResolveTheInterface(): nil
     withProject(
         {
             ["src/model.nupp"] = [[
-module model
 export record Point
    x: number
 end
@@ -473,7 +488,6 @@ end
             [
                 "src/use.nupp"
             ] = [[
-module use
 const {type Point as LocalPoint} = require("model")
 export function accept(value: LocalPoint): nil
 end
@@ -497,7 +511,6 @@ function M.qualifiedNamespacesSelectOneHiddenDirectRequire(): nil
             [
                 "src/tecs/world/query.nupp"
             ] = [[
-module tecs.world.query
 export function each(value: integer): integer
    return value + 1
 end
@@ -505,7 +518,6 @@ end
             [
                 "src/usequery.nupp"
             ] = [[
-module usequery
 export function answer(): integer
    return tecs.world.query.each(41) + tecs.world.query.each(0)
 end
@@ -549,7 +561,6 @@ function M.aRecordConstructedThroughAQualifiedPathIsTheModulesRecord(): nil
             [
                 "src/tecs/world/shape.nupp"
             ] = [[
-module tecs.world.shape
 export record Box
    side: integer
    function area(self): integer
@@ -560,7 +571,6 @@ end
             [
                 "src/use.nupp"
             ] = [[
-module use
 export function answer(): integer
    local box = tecs.world.shape.Box(side = 6)
    return box:area() + 6
@@ -592,9 +602,9 @@ end
 function M.registryRejectsReservedAndChildExportCollisions(): nil
     withProject(
         {
-            ["src/nupp/pin.nupp"] = "module own.pin\nexport const value: integer = 1\n",
-            ["src/pkg.nupp"] = "module pkg\nexport const child: integer = 1\n",
-            ["src/pkg/child.nupp"] = "module pkg.child\nexport const value: integer = 2\n",
+            ["src/nupp/pin.nupp"] = "export const value: integer = 1\n",
+            ["src/pkg.nupp"] = "export const child: integer = 1\n",
+            ["src/pkg/child.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
@@ -611,7 +621,6 @@ end
 function M.exportedFunctionHeadersIgnorePrivateBodies(): nil
     local before = parser.parse(
         [[
-module sample
 export function answer(value: integer): integer
    return value + 1
 end
@@ -620,7 +629,6 @@ end
     )
     local after = parser.parse(
         [[
-module sample
 export function answer(value: integer): integer
    return value + 2
 end
@@ -639,7 +647,6 @@ end
 function M.exportedComptimeAliasesKeepTheirBoundaryInTheHeader(): nil
     local parsed = parser.parse(
         [[
-module sample
 @comptime export type Field = {@readonly name: string, @readonly read: type?}
 ]],
         "sample.nupp"
@@ -664,7 +671,6 @@ function M.eagerCallsIntoAnInitializingModuleAreRejected(): nil
             [
                 "src/a.nupp"
             ] = [[
-module a
 const b = require("b")
 export function fromA(value: integer): integer
    return value + 1
@@ -673,7 +679,6 @@ end
             [
                 "src/b.nupp"
             ] = [[
-module b
 const a = require("a")
 const tooEarly: integer = a.fromA(1)
 export function fromB(value: integer): integer
@@ -693,19 +698,19 @@ end
 function M.internalModulesEnforcePackageBoundaries(): nil
     withProject(
         {
-            ["src/library/init.nupp"] = "module library\nexport const answer: integer = 42\n",
+            ["src/library/init.nupp"] = "export const answer: integer = 42\n",
             [
                 "src/library/hidden.nupp"
-            ] = "@!internal\nmodule library.hidden\nexport record Token\n value: integer\nend\nexport const answer: integer = 42\n",
+            ] = "@!internal\nexport record Token\n value: integer\nend\nexport const answer: integer = 42\n",
             [
                 "src/library/internal/helper.nupp"
-            ] = "module library.internal.helper\nexport const answer: integer = 42\n",
-            ["src/library/engine/init.nupp"] = "@!internal\nmodule library.engine\n",
-            ["src/library/engine/child.nupp"] = "module library.engine.child\nexport const answer: integer = 42\n",
+            ] = "export const answer: integer = 42\n",
+            ["src/library/engine/init.nupp"] = "@!internal\n",
+            ["src/library/engine/child.nupp"] = "export const answer: integer = 42\n",
             [
                 "src/library/client.nupp"
-            ] = "module library.client\nexport const answer: integer = require(\"library.hidden\").answer\n",
-            ["src/app/main.nupp"] = "module app.main\n",
+            ] = "export const answer: integer = require(\"library.hidden\").answer\n",
+            ["src/app/main.nupp"] = "",
         },
         function(dir)
             local env = projectEnv(dir)
@@ -719,27 +724,27 @@ function M.internalModulesEnforcePackageBoundaries(): nil
             local client = dir .. "/src/app/main.nupp"
             for _, name in ipairs({"library.hidden", "library.internal.helper", "library.engine.child"}) do
                 local diags = inspect(
-                    "module app.main\nlocal x = require(" .. string.format("%q", name) .. ")\n",
+                    "local x = require(" .. string.format("%q", name) .. ")\n",
                     client
                 )
                 local denied = diagnosticContaining(diags, "is internal to package namespace")
                 assert(denied and denied.code == "NUPP2144", "static import must reject " .. name)
-                diags = inspect("module app.main\nlocal x = " .. name .. ".answer\n", client)
+                diags = inspect("local x = " .. name .. ".answer\n", client)
                 denied = diagnosticContaining(diags, "is internal to package namespace")
                 assert(denied and denied.code == "NUPP2144", "qualified import must reject " .. name)
             end
-            local diags = inspect("module app.main\nlocal value: library.hidden.Token = nil as any\n", client)
+            local diags = inspect("local value: library.hidden.Token = nil as any\n", client)
             assert(diagnosticContaining(diags, "is internal to package namespace"), "qualified type must be private")
             diags = inspect(readFile(dir .. "/src/library/client.nupp"), dir .. "/src/library/client.nupp")
             testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
-            diags = inspect("module app.main\nlocal value = library.answer\n", client)
+            diags = inspect("local value = library.answer\n", client)
             testAssert.eq(#diags, 0, diags[1] and diags[1].msg)
         end
     )
 end
 
 function M.standardLibraryRootsSharePrivateImplementationOnlyWithEachOther(): nil
-    withProject({["src/app/main.nupp"] = "module app.main\n"}, function(dir)
+    withProject({["src/app/main.nupp"] = ""}, function(dir)
         local env = projectEnv(dir)
         for _, consumer in ipairs({
             "nupp.tools.consumer",
@@ -771,7 +776,7 @@ function M.standardLibraryRootsSharePrivateImplementationOnlyWithEachOther(): ni
 end
 
 function M.theNuppImplementationRootIsInternalAcrossStandardRoots(): nil
-    withProject({["src/app.nupp"] = "module app\n"}, function(dir)
+    withProject({["src/app.nupp"] = ""}, function(dir)
         local env = projectEnv(dir)
         for _, name in ipairs({
             "nupp",
@@ -790,7 +795,6 @@ function M.theNuppImplementationRootIsInternalAcrossStandardRoots(): nil
         end
         local filename = dir .. "/src/app.nupp"
         local source = [[
-module app
 local function consume(...: unpackof nupp.workers.contracts.Submitted(function(string): nil)): nil end
 ]]
         local diags = check.check(parser.parse(source, filename), filename, env)
@@ -800,7 +804,7 @@ local function consume(...: unpackof nupp.workers.contracts.Submitted(function(s
 end
 
 function M.bareBundledModuleRootsKeepCanonicalCachedIdentity(): nil
-    withProject({["src/app.nupp"] = "module app\nexport const api = serde\n"}, function(dir)
+    withProject({["src/app.nupp"] = "export const api = serde\n"}, function(dir)
         local env = projectEnv(dir)
         assert(not env.ensureProjectIndex(env).declaredModules.serde, "fixture must use the bundled serde root")
         local source = readFile(dir .. "/src/app.nupp")
@@ -820,7 +824,7 @@ end
 function M.targetOutputSourcesStayOutsideTheProjectIndex(): nil
     withProject(
         {
-            ["main.nupp"] = "module main\nexport const value: integer = 1\n",
+            ["main.nupp"] = "export const value: integer = 1\n",
             ["out/cache/runtime-source/generated.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
@@ -847,9 +851,9 @@ end
 function M.anotherProjectsStagedSourcesStayOutsideTheProjectIndex(): nil
     withProject(
         {
-            ["src/lib/thing.nupp"] = "module lib.thing\nexport const value: integer = 1\n",
+            ["src/lib/thing.nupp"] = "export const value: integer = 1\n",
             ["bench/nupp.lua"] = "return {include = {\"src\"}}\n",
-            ["bench/build/cache/runtime-source/lib/thing.nupp"] = "module lib.thing\nexport const value: integer = 2\n",
+            ["bench/build/cache/runtime-source/lib/thing.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
             local env = envMod.new(dir, {config = qualifiedPaths(), cache = false})
@@ -867,9 +871,9 @@ end
 function M.nestedManifestsBoundTheSourceWalk(): nil
     withProject(
         {
-            ["main.nupp"] = "module main\nexport const value: integer = 1\n",
+            ["main.nupp"] = "export const value: integer = 1\n",
             ["spike/nupp.lua"] = "return {}\n",
-            ["spike/spike.nupp"] = "module spike\nexport const value: integer = 2\n",
+            ["spike/spike.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
             local env = envMod.new(dir, {config = {}, cache = false})
@@ -880,9 +884,9 @@ function M.nestedManifestsBoundTheSourceWalk(): nil
     )
     withProject(
         {
-            ["src/lib/thing.nupp"] = "module lib.thing\nexport const value: integer = 1\n",
+            ["src/lib/thing.nupp"] = "export const value: integer = 1\n",
             ["src/lib/spike/nupp.lua"] = "return {}\n",
-            ["src/lib/spike/spike.nupp"] = "module lib.spike.spike\nexport const value: integer = 2\n",
+            ["src/lib/spike/spike.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
             local env = envMod.new(dir, {config = qualifiedPaths(), cache = false})
@@ -901,9 +905,9 @@ function M.anIncludeRootInsideAnotherProjectIsStillWalked(): nil
     withProject(
         {
             ["model/nupp.lua"] = "return {include = {\"src\"}}\n",
-            ["model/src/shape.nupp"] = "module shape\nexport const value: integer = 1\n",
+            ["model/src/shape.nupp"] = "export const value: integer = 1\n",
             ["app/nupp.lua"] = "return {include = {\"../model/src\"}}\n",
-            ["app/main.nupp"] = "module main\nexport const value: integer = 2\n",
+            ["app/main.nupp"] = "export const value: integer = 2\n",
         },
         function(dir)
             local env = envMod.new(dir .. "/app", {config = {include = {"../model/src"}}, cache = false})
@@ -919,8 +923,8 @@ end
 function M.moduleWithChildrenRequiresInitSource(): nil
     withProject(
         {
-            ["src/package.nupp"] = "module package\nexport const answer: integer = 1\n",
-            ["src/package/child.nupp"] = "module package.child\nexport const answer: integer = 2\n",
+            ["src/package.nupp"] = "export const answer: integer = 1\n",
+            ["src/package/child.nupp"] = "export const answer: integer = 2\n",
         },
         function(dir)
             local index = projectEnv(dir):ensureProjectIndex()
@@ -932,12 +936,11 @@ end
 function M.privateParentFilesKeepPublicChildrenAndCanonicalTypeOwners(): nil
     withProject(
         {
-            ["src/library/model.nupp"] = "@!internal\nmodule library.model\nexport record Token value: integer end\n",
-            ["src/library/model/child.nupp"] = "module library.model.child\nexport const answer: integer = 29\n",
+            ["src/library/model.nupp"] = "@!internal\nexport record Token value: integer end\n",
+            ["src/library/model/child.nupp"] = "export const answer: integer = 29\n",
             [
                 "src/library/facade.nupp"
             ] = [[
-module library.facade
 local implementation = require("library.model")
 export type Token = implementation.Token
 export const Token = implementation.Token
@@ -945,7 +948,6 @@ export const Token = implementation.Token
             [
                 "src/app.nupp"
             ] = [[
-module app
 local facade = require("library.facade")
 local process = require("library.model.child")
 export const token: facade.Token = facade.Token(value = process.answer)
@@ -962,8 +964,8 @@ export const token: facade.Token = facade.Token(value = process.answer)
             testAssert.eq(facade.types.Token, origin.types.Token)
             testAssert.eq(origin.types.Token.moduleName, "library.model")
             for _, source in ipairs({
-                "module app\nlocal old = require(\"library.model\")\n",
-                "module app\nlocal old = library.model.Token\n",
+                "local old = require(\"library.model\")\n",
+                "local old = library.model.Token\n",
             }) do
                 local parsed = parser.parse(source, dir .. "/src/app.nupp")
                 local diags = check.check(parsed, dir .. "/src/app.nupp", env)
@@ -982,9 +984,9 @@ end
 -- says so, whether or not the files spell a `module` line.
 function M.twoFilesProvidingOneModuleAreEachRefused(): nil
     local variants = {
-        declared = {"module util\nexport const v: integer = 1\n", "module util\nexport const v: string = \"s\"\n"},
+        declared = {"export const v: integer = 1\n", "export const v: string = \"s\"\n"},
         undeclared = {"export const v: integer = 1\n", "export const v: string = \"s\"\n"},
-        mixed = {"module util\nexport const v: integer = 1\n", "export const v: string = \"s\"\n"},
+        mixed = {"export const v: integer = 1\n", "export const v: string = \"s\"\n"},
     }
     for label, sources in pairs(variants) do
         withProject({["lib/util.nupp"] = sources[1], ["src/util.nupp"] = sources[2]}, function(dir)
@@ -1004,26 +1006,26 @@ end
 function M.privacyChangesInvalidateImporters(): nil
     withProject(
         {
-            ["src/library/init.nupp"] = "module library\nexport const value: integer = 1\n",
-            ["src/app.nupp"] = "module app\nexport const value: integer = library.value\n",
+            ["src/library/init.nupp"] = "export const value: integer = 1\n",
+            ["src/app.nupp"] = "export const value: integer = library.value\n",
         },
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local app, library = dir .. "/src/app.nupp", dir .. "/src/library/init.nupp"
             testAssert.eq(#inc.checkFile(app).diags, 0, "initial public import")
-            inc.changeDocument(library, "@!internal\nmodule library\nexport const value: integer = 1\n")
+            inc.changeDocument(library, "@!internal\nexport const value: integer = 1\n")
             assert(
                 diagnosticContaining(inc.checkFile(app).diags, "is internal to package namespace"),
                 "changing only module privacy must invalidate the importer"
             )
-            inc.changeDocument(library, "module library\nexport const value: integer = 1\n")
+            inc.changeDocument(library, "export const value: integer = 1\n")
             testAssert.eq(#inc.checkFile(app).diags, 0, "making a module public restores access")
         end
     )
 end
 
 function M.shippedImplementationModulesAreNotApplicationImports(): nil
-    withProject({["src/app.nupp"] = "module app\n"}, function(dir)
+    withProject({["src/app.nupp"] = ""}, function(dir)
         local env = projectEnv(dir)
         for _, name in ipairs({
             "bytes._representation",
@@ -1039,7 +1041,7 @@ function M.shippedImplementationModulesAreNotApplicationImports(): nil
         }) do
             local filename = dir .. "/src/app.nupp"
             local parsed = parser.parse(
-                "module app\nlocal implementation = require(" .. string.format("%q", name) .. ")\n",
+                "local implementation = require(" .. string.format("%q", name) .. ")\n",
                 filename
             )
             local diags = check.check(parsed, filename, env)
@@ -1051,13 +1053,13 @@ end
 function M.generatedImportPermissionDoesNotSurviveAnOrdinaryOverlay(): nil
     withProject(
         {
-            ["src/library/internal.nupp"] = "module library.internal\nexport const value: integer = 1\n",
-            ["src/app.nupp"] = "module app\n",
+            ["src/library/internal.nupp"] = "export const value: integer = 1\n",
+            ["src/app.nupp"] = "",
         },
         function(dir)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local app = dir .. "/src/app.nupp"
-            local text = "module app\nlocal implementation = require(\"library.internal\")\nexport const value: integer = implementation.value\n"
+            local text = "local implementation = require(\"library.internal\")\nexport const value: integer = implementation.value\n"
             inc.openGeneratedDocument(app, text)
             testAssert.eq(#inc.checkFile(app).diags, 0, "compiler-owned replacement")
             inc.openDocument(app, text)
@@ -1074,7 +1076,7 @@ function M.stagedDeclarationsReuseTheirRegisteredNominalIdentity(): nil
         {
             [
                 "src/app.nupp"
-            ] = [[module app
+            ] = [[
 const schema = require("schema")
 export const message: schema.Message = schema.Message(value = 42)
 ]]
@@ -1083,7 +1085,7 @@ export const message: schema.Message = schema.Message(value = 42)
             local inc = incremental.new(dir, {config = qualifiedPaths()})
             local staged = dir .. "/build/cache/runtime-source"
             inc.env.roots[#inc.env.roots + 1] = staged
-            inc.openDocument(staged .. "/schema.nupp", [[module schema
+            inc.openDocument(staged .. "/schema.nupp", [[
 export record Message
     value: integer
 end
@@ -1104,8 +1106,6 @@ function M.nestedTypesResolveThroughARequiredModuleBinding(): nil
             [
                 "src/shapes.nupp"
             ] = [[
-module shapes
-
 export record Canvas
     record Layer
         type Name = string
@@ -1118,8 +1118,6 @@ end
             [
                 "src/draw.nupp"
             ] = [[
-module draw
-
 const shapes = require("shapes")
 
 export function labelOf(layer: shapes.Canvas.Layer): string
@@ -1156,8 +1154,6 @@ function M.nestedTypesKeepTheirIdentityAcrossACircularRequire(): nil
             [
                 "src/first.nupp"
             ] = [[
-module first
-
 export record Holder
     record Kind
         tag: string
@@ -1172,8 +1168,6 @@ end
             [
                 "src/second.nupp"
             ] = [[
-module second
-
 const one = require("first")
 const other = require("first")
 
@@ -1202,8 +1196,6 @@ function M.aCallableModuleForwardsTheBuiltinAssertContract(): nil
             [
                 "src/callableprobe.nupp"
             ] = [[
-module callableprobe
-
 local type BuiltinAssert = function<A...>(A...): A...
 local original = assert as BuiltinAssert
 local record Callable
@@ -1220,7 +1212,7 @@ end
 
 local helper = require("assert")
 
-export = Callable(
+return Callable(
     equal = helper.eq,
     suite = {skip = helper.suite.skip, isSkip = helper.suite.isskip, skipReason = helper.suite.skipreason}
 )
@@ -1228,8 +1220,6 @@ export = Callable(
             [
                 "src/callableconsumer.nupp"
             ] = [[
-module callableconsumer
-
 local callable = require("callableprobe")
 local first: string, second: nil, third: integer = callable("truthy", nil, 42)
 callable.equal(first, "truthy")
@@ -1295,8 +1285,6 @@ function M.anArrayModuleKeepsMethodsInItsMetatable(): nil
             [
                 "src/nupp/fixtures/argvprobe.nupp"
             ] = [[
-module nupp.fixtures.argvprobe
-
 export type TokenKind = string
 local methods = {parse = function(value: string): string return value end}
 record methods.Candidate
@@ -1306,13 +1294,11 @@ export type Candidate = methods.Candidate
 local type Methods = {parse: function(string): string, Candidate: Type<methods.Candidate>}
 local argv = {"one", "two"} as {string} & Methods
 
-export = setmetatable(argv, {__index = methods})
+return setmetatable(argv, {__index = methods})
 ]],
             [
                 "src/nupp/fixtures/argvconsumer.nupp"
             ] = [[
-module nupp.fixtures.argvconsumer
-
 local argv = require("nupp.fixtures.argvprobe")
 const {type TokenKind, type Candidate} = require("nupp.fixtures.argvprobe")
 local chosen: Candidate = argv.Candidate(value = "choice")
@@ -1360,8 +1346,6 @@ export const result = true
 end
 
 local ARRAY_PROVIDER = [[
-module nupp.fixtures.arrayprovider
-
 local methods = {}
 interface methods.Named
     name: function(self): string
@@ -1373,7 +1357,7 @@ function methods.derivedName(): string return "derived" end
     })}})
 end
 local argv: {string} = {"one", "two"}
-export = setmetatable(argv, {__index = methods})
+return setmetatable(argv, {__index = methods})
 ]]
 
 function M.anArrayExportPublishesItsMethodTableProviders(): nil
@@ -1383,7 +1367,6 @@ function M.anArrayExportPublishesItsMethodTableProviders(): nil
             [
                 "src/nupp/fixtures/arrayconsumer.nupp"
             ] = [[
-module nupp.fixtures.arrayconsumer
 local api = require("nupp.fixtures.arrayprovider")
 const {type Named} = require("nupp.fixtures.arrayprovider")
 @derive(api.NamedRecord)
@@ -1442,8 +1425,8 @@ function M.arbitraryMetatablesDoNotPublishAnotherLocalNamespace(): nil
         {"local argv: {string}", "local argv"},
         {"local argv: {string}", "local argv: table"},
         {
-            "export = setmetatable(argv, {__index = methods})",
-            "local mt = {__index = methods}\nexport = setmetatable(argv, mt)"
+            "return setmetatable(argv, {__index = methods})",
+            "local mt = {__index = methods}\nreturn setmetatable(argv, mt)"
         },
         {"{__index = methods})", "{__index = methods, __len = function(): integer return 2 end})"},
         {
@@ -1480,7 +1463,6 @@ function M.mergedSpanFacadeKeepsTrustedRangeProofsAndRefusals(): nil
             [
                 "src/bytes/span.nupp"
             ] = [[
-module bytes.span
 local spans = require("nupp.mem.span")
 local indexed = require("nupp.mem.indexed")
 export type Span<T> = spans.Span<T>
@@ -1492,7 +1474,6 @@ export const writecarray = spans.writeCarray
             [
                 "src/main.nupp"
             ] = [[
-module main
 local span = require("bytes.span")
 export struct Cell value: int32 end
 export function work(exclusive output: span.WriteSpan<Cell>): nil

@@ -273,7 +273,7 @@ return Globals
         for _, name in ipairs({"atomic", "frames", "intrinsics", "os", "program", "slots"}) do
             write(
                 dir .. "/src/nupp/runtime/vm/" .. name .. ".nupp",
-                "module nupp.runtime.vm." .. name .. "\nlocal record Native end\nreturn Native\n"
+                "local record Native end\nreturn Native\n"
             )
         end
     end

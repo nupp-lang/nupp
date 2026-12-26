@@ -631,12 +631,8 @@ function M.fromClauseBindsNamedLibrary(): nil
     end
 end
 
-function M.levelZeroCdefNameUntouched(): nil
-    -- 'cdef' stays an ordinary identifier when not followed by a
-    -- declaration form
-    assertClean("local cdef = 5\nlocal x: number = cdef")
+function M.levelZeroFromStaysAName(): nil
     assertClean("local from = 1\nlocal x: number = from")
-    assertClean("local t = { cdef = 1 }\nprint(t.cdef)")
 end
 
 function M.luaStringCannotBeStoredInACstringField(): nil

@@ -912,7 +912,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             return
         end
         local name = def and def.name or tok.text
-        local prefix = def and def.cdef and "cdef " or def and def.constant and "const " or ""
+        local prefix = def and def.foreign and "cdef " or def and def.constant and "const " or ""
         local capability = capabilityDetail(t)
         local displayed = capability and T.tostring(T.unwrapOwnership(t)) or T.tostring(t)
         local value = "```nupp\n" .. prefix .. name .. ": " .. displayed .. "\n```"

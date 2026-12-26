@@ -145,7 +145,6 @@ export function parse(source: string, filename: string?): ParseResult
     -- grammar.
     local nuppRules = lexer.nuppRules(filename)
     local i: integer = 1
-    local hasDeclaredModule = false
     -- Depth counter for the ternary second arm: while > 0, a ":" method-call suffix is
     -- not consumed (grammar note [CS-2]). Reset inside any parenthesized/bracketed
     -- context.
@@ -3197,7 +3196,7 @@ export function parse(source: string, filename: string?): ParseResult
         end
     end
 
-    -- cdef declarations [CS-10]: "cdef" is contextual; the forms cdef struct Name
+    -- cdef declarations [CS-10], in the forms cdef struct Name
     -- <fields> end   cdef function name(params): ret            declare C ABI
     -- entities: a named C struct, or a C function bound from the default namespace. C
     -- varargs are written "...".
@@ -3278,7 +3277,12 @@ export function parse(source: string, filename: string?): ParseResult
     parseStatement = function(): Node
         local kind = cur().kind
 
-        if kind == "name" and cur().text == "module" and tokens[i + 1] and tokens[i + 1].kind == "name" then
+        if nuppRules
+            and kind == "name"
+            and cur().text == "module"
+            and tokens[i + 1]
+            and tokens[i + 1].kind == "name"
+        then
             local n = cst.ModuleStmt(kind = "moduleStmt", names = {})
             n.keyword = add(n, advance())
             n.keyword.contextualOp = true
@@ -3287,15 +3291,53 @@ export function parse(source: string, filename: string?): ParseResult
                 add(n, advance())
                 n.names[#n.names + 1] = add(n, expectName("after '.' in module name"))
             end
-            hasDeclaredModule = true
+            -- The deletion takes the line, and the blank ones under it when it
+            -- opens the file. Under a comment they keep the comment apart from
+            -- the declaration that follows.
+            local keyword = n.keyword as Token
+            local last = n.names[#n.names] as Token
+            local stop = last.offset + #last.text
+            local blank = source:match(keyword.offset == 1 and "^%s*" or "^[ \t\r]*\n?", stop) or ""
+            errAt(
+                keyword,
+                "a file is the module its path names, so it has no 'module' line",
+                "NUPP1005",
+                "delete the line",
+                {
+                    {
+                        title = "delete the 'module' line",
+                        edits = {
+                            {offset = keyword.offset, length = stop + #blank - keyword.offset, newText = ""}
+                        }
+                    }
+                }
+            )
             return n
         end
 
-        if isWord(cur(), "export") and hasDeclaredModule and tokens[i + 1] and tokens[i + 1].kind == "=" then
+        if nuppRules and isWord(cur(), "export") and tokens[i + 1] and tokens[i + 1].kind == "=" then
             local n = cst.ExportStmt(kind = "exportStmt")
             n.keyword = add(n, advance())
             n.keyword.contextualOp = true
             n.equal = add(n, advance())
+            errAt(
+                n.keyword as Token,
+                "a module's value is written 'return value' at the end of the file",
+                "NUPP1005",
+                "write 'return'",
+                {
+                    {
+                        title = "use 'return'",
+                        edits = {
+                            {
+                                offset = (n.keyword as Token).offset,
+                                length = (n.equal as Token).offset + 1 - (n.keyword as Token).offset,
+                                newText = "return"
+                            }
+                        }
+                    }
+                }
+            )
             n.value = add(n, parseExp())
             return n
         end

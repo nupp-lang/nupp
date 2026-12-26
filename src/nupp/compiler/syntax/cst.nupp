@@ -534,7 +534,7 @@ export interface Hints
     --- Header declarations a cheader call brought in.
     cheaderCdef: any
 
-    --- A literal ffi.cdef/pcall declaration block. It has no keyed Nupp cdef node,
+    --- A literal ffi.declare/pcall declaration block. It has no keyed Nupp cdef node,
     --- so hot reload retains it through the conservative module-wide C fallback.
     cdefDeclarationBlock: boolean?
 

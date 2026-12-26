@@ -17,7 +17,7 @@ local function checked(source: any): (any, any, any)
     local parsed, diagnostics, _, exports = environment.checkModuleSource(
         env,
         path,
-        "module " .. name .. "\n" .. source,
+        source,
         {moduleName = name}
     )
     testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg or "syntax")

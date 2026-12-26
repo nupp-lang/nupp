@@ -18,7 +18,7 @@ local function pid(): number?
     if not ok then
         return nil
     end
-    local declared = pcall(ffi.cdef, "int getpid(void);")
+    local declared = pcall(ffi.declare, "int getpid(void);")
     local read, value = pcall(function(): integer
         return ffi.C.getpid() as integer
     end)

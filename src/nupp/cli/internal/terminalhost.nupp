@@ -7,7 +7,7 @@ export function isTerminal(fd: integer): boolean
     if not loaded then
         return false
     end
-    pcall(ffi.cdef, "int isatty(int);")
+    pcall(ffi.declare, "int isatty(int);")
     local ok, result = pcall(function()
         local C: any = ffi.C
         return C.isatty(fd)
@@ -15,7 +15,7 @@ export function isTerminal(fd: integer): boolean
     if ok then
         return result ~= 0
     end
-    pcall(ffi.cdef, "int _isatty(int);")
+    pcall(ffi.declare, "int _isatty(int);")
     local retried, retriedResult = pcall(function()
         local C: any = ffi.C
         return C._isatty(fd)
@@ -37,8 +37,8 @@ export function columns(fd: integer): integer?
     if request == nil then
         return nil
     end
-    pcall(ffi.cdef, "struct nupp_winsize { unsigned short ws_row, ws_col, ws_x, ws_y; };")
-    pcall(ffi.cdef, "int ioctl(int, unsigned long, ...);")
+    pcall(ffi.declare, "struct nupp_winsize { unsigned short ws_row, ws_col, ws_x, ws_y; };")
+    pcall(ffi.declare, "int ioctl(int, unsigned long, ...);")
     local ok, answer = pcall(function(): number?
         local C: any = library.C
         local size: any = library.new("struct nupp_winsize")

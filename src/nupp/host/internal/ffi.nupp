@@ -36,9 +36,6 @@ local record ffi
     --- Adds C declarations to the global C namespace.
     declare: function(def: string)
 
-    --- The older name of `declare`, until `cdef` is reserved.
-    cdef: function(def: string)
-
     --- Loads a shared library and returns its namespace.
     load: function(name: string, globalValue: boolean?): any
 

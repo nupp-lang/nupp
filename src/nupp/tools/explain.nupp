@@ -2355,10 +2355,10 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2303",
-    summary = "A literal ffi.cdef block does not parse as C",
-    rule = "A literal string given directly to ffi.cdef declares to the checker, so it has to be declarations the checker's C parser accepts. A string built at runtime, or reached only through a guard, is not read this way and so cannot be checked.",
-    wrong = "local ffi = require(\"ffi\")\nffi.cdef([[ this is not C ]])\nreturn 0\n",
-    right = "local ffi = require(\"ffi\")\nffi.cdef([[ int mini_add(int a, int b); ]])\nreturn 0\n",
+    summary = "A literal ffi.declare block does not parse as C",
+    rule = "A literal string given directly to ffi.declare declares to the checker, so it has to be declarations the checker's C parser accepts. A string built at runtime, or reached only through a guard, is not read this way and so cannot be checked.",
+    wrong = "local ffi = require(\"ffi\")\nffi.declare([[ this is not C ]])\nreturn 0\n",
+    right = "local ffi = require(\"ffi\")\nffi.declare([[ int mini_add(int a, int b); ]])\nreturn 0\n",
     related = {"NUPP2301", "NUPP2304"},
     docs = "docs/learn/runtime/c-interop/index.md#hand-write-a-small-binding",
 }
@@ -2369,8 +2369,8 @@ ENTRIES[
     code = "NUPP2304",
     summary = "A typed FFI operation's type string does not name a C type",
     rule = "ffi.new, ffi.cast, ffi.typeof, ffi.istype, ffi.sizeof, and ffi.alignof read a literal string argument through the checker's C type parser when one is given, so that string has to name a type already declared, through a cdef or cheader the checker has already seen.",
-    wrong = "local ffi = require(\"ffi\")\nffi.cdef([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstNoSuch\")\nreturn p\n",
-    right = "local ffi = require(\"ffi\")\nffi.cdef([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstA\")\nreturn p\n",
+    wrong = "local ffi = require(\"ffi\")\nffi.declare([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstNoSuch\")\nreturn p\n",
+    right = "local ffi = require(\"ffi\")\nffi.declare([[ struct CstA { int x; }; ]])\nlocal p = ffi.new(\"struct CstA\")\nreturn p\n",
     related = {"NUPP2303", "NUPP2203"},
     docs = "docs/learn/runtime/c-interop/index.md#typed-ffi-operations",
 }

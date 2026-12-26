@@ -1,7 +1,7 @@
 --[[
 Typing a C header at compile time, with no import step.
 
-The header is handed to the compiler's own `ffi.cdef`, and the resulting
+The header is handed to the compiler's own `ffi.declare`, and the resulting
 declarations are read back out through `ffi.typeinfo`. LuaJIT's C parser is
 therefore the source of truth for what a header declares rather than a separate
 pattern matcher. The sizes it reports are the ones that hold on the machine
@@ -49,14 +49,14 @@ export type Header = {
 
     --- The value of each enum member among the exports.
     constants: {[string]: number}?,
-    cdef: string,
+    declarations: string,
     sourcePath: string,
     dependencies: {string},
     semanticFingerprint: string
 }
 
 export type Provenance = {
-    cdef: string,
+    declarations: string,
     sourcePath: string,
     dependencies: {string},
     semanticFingerprint: string,
@@ -552,7 +552,7 @@ export function provenance(path: string, opts: Options?): (Provenance?, string?,
     )
 
     return {
-        cdef = text,
+        declarations = text,
         sourcePath = path,
         dependencies = dependencies,
         semanticFingerprint = semanticFingerprint,
@@ -561,7 +561,7 @@ export function provenance(path: string, opts: Options?): (Provenance?, string?,
     }
 end
 
--- Declarations a program makes with a literal ffi.cdef block are given to the
+-- Declarations a program makes with a literal ffi.declare block are given to the
 -- compiler's own FFI as well, so the type strings that follow mean something here too.
 -- Keyed by content: declaring the same block twice is an error in the FFI rather than a
 -- no-op.
@@ -645,7 +645,7 @@ export function declaredFunctions(resolver: Resolver?, only: {[string]: boolean}
     return out
 end
 
--- Returns { exports = {name -> type}, cdef = string } or nil plus a reason.
+-- Returns { exports = {name -> type}, declarations = string } or nil plus a reason.
 -- `opts.preprocess` runs the system compiler first, for headers whose declarations are
 -- written in a vocabulary their includes define.
 
@@ -658,7 +658,7 @@ export function load(path: string, opts: Options?): (Header?, string?, boolean?)
     if not observed then
         return nil, problem, missing
     end
-    local text = observed.cdef
+    local text = observed.declarations
     local dependencies = observed.dependencies
     local semanticFingerprint = observed.semanticFingerprint
     -- Key after preprocessing: an included header is part of the declarations even
@@ -669,7 +669,7 @@ export function load(path: string, opts: Options?): (Header?, string?, boolean?)
         return {
             exports = hit.exports,
             constants = hit.constants,
-            cdef = hit.cdef,
+            declarations = hit.declarations,
             sourcePath = observed.sourcePath,
             dependencies = dependencies,
             semanticFingerprint = semanticFingerprint,
@@ -741,7 +741,7 @@ export function load(path: string, opts: Options?): (Header?, string?, boolean?)
     local result = {
         exports = exports,
         constants = constants,
-        cdef = text,
+        declarations = text,
         sourcePath = observed.sourcePath,
         dependencies = dependencies,
         semanticFingerprint = semanticFingerprint,

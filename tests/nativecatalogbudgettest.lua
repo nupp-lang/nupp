@@ -8,7 +8,6 @@ function M.checkedCatalogKeepsItsFiniteOwnerLimit()
     local name = "nupp.core.catalogbudgetfixture"
     local path = directory .. "/nupp/core/catalogbudgetfixture.nupp"
     local file = assert(io.open(path, "wb"))
-    file:write("module " .. name .. "\n")
     for index = 1, service.MAX_OWNERS do
         file:write(("export function f%d(): uint64\n    return 0ULL\nend\n"):format(index))
     end

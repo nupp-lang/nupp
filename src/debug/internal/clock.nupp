@@ -11,7 +11,7 @@ local hasffi, ffi = pcall(function(): any
     return require("ffi")
 end)
 if hasffi then
-    pcall(ffi.cdef, "typedef int64_t nupp_time_t; nupp_time_t time(nupp_time_t *t);")
+    pcall(ffi.declare, "typedef int64_t nupp_time_t; nupp_time_t time(nupp_time_t *t);")
     local resolved, fn = pcall(function(): any
         return ffi.C.time
     end)

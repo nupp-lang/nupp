@@ -47,7 +47,7 @@ end
 -- held here as the build holds them, with no members the graphs read.
 local function stub(name, text)
     local path = "=" .. name .. ".nupp"
-    local parsed = parser.parse("module " .. name .. "\n" .. text, path)
+    local parsed = parser.parse(text, path)
     test.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     local diagnostics = checker.check(parsed, path, env, {moduleName = name, strict = false})

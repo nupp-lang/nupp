@@ -4296,7 +4296,7 @@ function M.aModuleAliasNamesATargetTheSiteAlreadyDocuments(): nil
     local byName = aliasModel({
         [
             "src/game/phasevalues.nupp"
-        ] = ALIASED_PHASES:gsub("module game%.internal%.phases", "module game.phasevalues", 1),
+        ] = ALIASED_PHASES,
         [
             "src/game/init.nupp"
         ] = table.concat(
@@ -6224,7 +6224,7 @@ end
 function M.builtinNavigationMergesOwnedRootsAndOpensCurrentBranch(): nil
     local function library(name: any, members: any): ...any
         local binding = name:match("([^.]+)$")
-        local lines = {"module " .. name, "--[[Public operations.]]", "local " .. binding .. " = {}"}
+        local lines = {"--[[Public operations.]]", "local " .. binding .. " = {}"}
         for _, member in ipairs(members) do
             lines[#lines + 1] = "--- Performs the operation."
             lines[#lines + 1] = "function " .. binding .. "." .. member .. "(): nil end"

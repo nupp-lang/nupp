@@ -44,7 +44,7 @@ end
 
 local function fixture(body)
     local name = "nupp.runtime.scalartypeoffixture"
-    return checked("module " .. name .. "\n" .. body, "=scalar-typeof-fixture.nupp", name)
+    return checked(body, "=scalar-typeof-fixture.nupp", name)
 end
 
 local function catalog(module)

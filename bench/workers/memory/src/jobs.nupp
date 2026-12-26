@@ -1,5 +1,5 @@
 local ffi = require("ffi")
-ffi.cdef([[int usleep(unsigned int usec);]])
+ffi.declare([[int usleep(unsigned int usec);]])
 
 export function identity(value: integer): integer
     return value

@@ -1681,8 +1681,6 @@ local function modulesmany()
     local names = guestbuild.modules("modulesmany")
     for index, name in ipairs(names) do
         local lines = {
-            "module nupp.core.catalog" .. name,
-            "",
             ("-- Generated module %d of %d, a chain of sixteen calls."):format(index, #names),
             "-- Each passes its argument on: a call of known answer is no call at all.",
             "local function f1(answer: boolean): boolean",

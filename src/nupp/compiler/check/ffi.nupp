@@ -28,9 +28,9 @@ local isA = relations.isA
 local subtract = narrowing.subtract
 local rawType = T.unwrapOwnership
 
--- The names of the call that declares C: `ffi.declare`, and `ffi.cdef` until
--- `cdef` is reserved.
-const DECLARES: {[string]: boolean} = {declare = true, cdef = true}
+-- The names of the call that declares C: `ffi.declare`, and `ffi.cdef` in a
+-- `.lua` file, where `cdef` stays an ordinary name.
+const DECLARES: {[string]: boolean} = {declare = true, ["cdef"] = true}
 
 -- C declaration parsing is a native-only compiler service. Keep the import
 -- dynamic so an in-memory compiler that disables cinterop never packages it.
@@ -523,7 +523,7 @@ export function install(c: state.Checker): Intrinsic
                     break
                 end
                 if loaded then
-                    node.cheaderCdef = loaded.cdef
+                    node.cheaderCdef = loaded.declarations
                     node.cheaderLib = lib
                     node.cheaderExports = loaded.exports
                     node.cheaderConstants = loaded.constants

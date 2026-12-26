@@ -692,7 +692,6 @@ local function scalarFixture(fixture, module, names, cases, target)
     local original = assert(read(SCALAR_CORPUS .. "scalar.nupp"))
     local definitions = assert(original:match("^(.*)\nreturn {\n"))
     local source = {
-        "module " .. module,
         definitions,
         'local result = switch assert(os.getenv("NUPP_PE_SCALAR_CASE")) do'
     }

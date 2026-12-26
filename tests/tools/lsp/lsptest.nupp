@@ -1465,8 +1465,8 @@ function M.languageFeaturesAndCdefTooling(): nil
             "end",
             "local pair: Pair = Pair()",
             "local result = sum(pair, 2)",
-            "local cdef = 1",
-            "local own = cdef",
+            "local from = 1",
+            "local own = from",
             "local type Result = int32",
         },
         "\n"
@@ -1569,7 +1569,7 @@ function M.languageFeaturesAndCdefTooling(): nil
     end
     assert(labels.cAdd, "C function completion")
     assert(labels.Pair, "C struct completion")
-    assert(labels.cdef, "cdef keyword completion")
+    assert(labels["cdef"], "cdef keyword completion")
     assert(labels.const, "const keyword completion")
     assert(not labels.new, "new is no longer a keyword completion")
     assert(labels["continue"], "continue keyword completion")

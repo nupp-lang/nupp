@@ -751,7 +751,7 @@ end
 
     local function emit(name: any, source: any): ...any
         local path = name .. ".nupp"
-        local parsed = parser.parse("module " .. name .. "\n" .. source, path)
+        local parsed = parser.parse(source, path)
         assert(#parsed.errors == 0)
 
         return moduleobject.emit(path, parsed, header.of(path, name, parsed), {})

@@ -52,8 +52,6 @@ end
 local function declaring(name: string, point: any): string
     return table.concat(
         {
-            "module " .. name,
-            "",
             "export record Point",
             "    " .. point.field .. ": " .. point.type,
             "    y: integer",
@@ -77,8 +75,6 @@ end
 local function link(project: any, name: string, target: string, held: string): string
     return table.concat(
         {
-            "module " .. name,
-            "",
             import(project, name, target),
             "",
             "export record Holder",

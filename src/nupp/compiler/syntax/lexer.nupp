@@ -277,7 +277,7 @@ end
 -- Words a `.nupp` file reserves on top of Lua's. A `.lua` file keeps them as names, so
 -- plain Lua that uses one as a variable or a field still reads as it always did.
 export const RESERVED: {[string]: boolean} = {}
-for word in ("continue export global interface sealed struct switch"):gmatch("%S+") do
+for word in ("cdef continue export global interface sealed struct switch"):gmatch("%S+") do
     RESERVED[word] = true
 end
 

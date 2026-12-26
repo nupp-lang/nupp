@@ -34,7 +34,7 @@ local function checked(case: any, moduleName: any, binding: any)
     local name = "nupp.runtime.librarycallfixture"
     local path = "=library-call-fixture.nupp"
     moduleName = moduleName or "nupp.runtime." .. (case[6] or "filesystemcalls")
-    local source = "module " .. name .. "\n" .. (
+    local source = (
         binding or "local calls = require(\"" .. moduleName .. "\")"
     ) .. "\n" .. "export function entry(" .. case[2] .. ")\n return calls." .. case[1] .. "(" .. case[3] .. ")\nend\n"
     local parsed = parser.parse(source, path)

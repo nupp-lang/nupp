@@ -15,7 +15,7 @@ local function makeClock(): function(): number
         return coarse
     end
     -- The platform writes seconds and microseconds into these two words.
-    pcall(ffi.cdef, "int gettimeofday(void *, void *);")
+    pcall(ffi.declare, "int gettimeofday(void *, void *);")
     local holder = ffi.new("int64_t[2]") as int64[2]
     local buffer = ffi.cast("void *", holder)
 

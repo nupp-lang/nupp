@@ -10,7 +10,7 @@ is packaged only for native targets and owns no persistent native resources.
 
 const ffi = require("ffi")
 const native = require("nupp.runtime.native")
-native.ffi.cdef([[
+native.ffi.declare([[
 size_t nuppNativeAvailableParallelism(void);
 ]])
 

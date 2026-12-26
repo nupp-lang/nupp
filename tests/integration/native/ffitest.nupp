@@ -119,7 +119,7 @@ function M.theCNamespaceHoldsWhatThisFileDeclared(): nil
             table.concat(
                 {
                     "local ffi = require(\"ffi\")",
-                    "ffi.cdef([[int nuppProbeDeclared(int);]])",
+                    "ffi.declare([[int nuppProbeDeclared(int);]])",
                     "local n: integer = ffi.C.nuppProbeDeclared(1)",
                 },
                 "\n"
@@ -146,7 +146,7 @@ function M.anotherProgramsDeclarationsAreNotVisible(): nil
             table.concat(
                 {
                     "local ffi = require(\"ffi\")",
-                    "ffi.cdef([[int nuppLeakProbe(int);]])",
+                    "ffi.declare([[int nuppLeakProbe(int);]])",
                     "local n: integer = ffi.C.nuppLeakProbe(1)",
                 },
                 "\n"
@@ -169,7 +169,7 @@ function M.checkingTheSameSourceTwiceKeepsItsDeclarations(): nil
     local source = table.concat(
         {
             "local ffi = require(\"ffi\")",
-            "ffi.cdef([[int nuppRepeatProbe(int);]])",
+            "ffi.declare([[int nuppRepeatProbe(int);]])",
             "local n: integer = ffi.C.nuppRepeatProbe(1)",
         },
         "\n"
@@ -179,14 +179,14 @@ function M.checkingTheSameSourceTwiceKeepsItsDeclarations(): nil
 end
 
 function M.aGuardedCdefStillDeclares(): nil
-    -- `pcall(ffi.cdef, ...)` is how a program tolerates redeclaring a name the
+    -- `pcall(ffi.declare, ...)` is how a program tolerates redeclaring a name the
     -- process already holds, and it is what the compiler's own ansi module does.
     testAssert.eq(
         diagsOf(
             table.concat(
                 {
                     "local ffi = require(\"ffi\")",
-                    "pcall(ffi.cdef, \"int nuppGuardedProbe(int);\")",
+                    "pcall(ffi.declare, \"int nuppGuardedProbe(int);\")",
                     "local n: integer = ffi.C.nuppGuardedProbe(1)",
                 },
                 "\n"
@@ -197,7 +197,7 @@ function M.aGuardedCdefStillDeclares(): nil
     )
 end
 
--- `ffi.declare` is the name `ffi.cdef` has once `cdef` is a keyword.
+-- `ffi.declare` is the name `ffi.declare` has once `cdef` is a keyword.
 function M.declareReadsABlockAsCdefDoes(): nil
     const use = "local ffi = require(\"ffi\")\n%s\nlocal n: integer = ffi.C.%s(1)"
     testAssert.eq(
@@ -223,7 +223,7 @@ function M.ffiLoadCarriesTheSameNamespace(): nil
             table.concat(
                 {
                     "local ffi = require(\"ffi\")",
-                    "ffi.cdef([[int nuppLoadProbe(int);]])",
+                    "ffi.declare([[int nuppLoadProbe(int);]])",
                     "local lib = ffi.load(\"probe\")",
                     "local n: integer = lib.nuppLoadProbe(1)",
                 },

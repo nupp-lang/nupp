@@ -1045,7 +1045,7 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local calleeEntry = calleeName ~= "" and c.lookupEntry(calleeName) or nil
         if calleeName ~= "" then
-            node.cdefCall = calleeEntry and calleeEntry.definition and calleeEntry.definition.cdef or false
+            node.cdefCall = calleeEntry and calleeEntry.definition and calleeEntry.definition.foreign or false
             local definition = calleeEntry and calleeEntry.definition
             local callMetadata = node as any
             callMetadata.nativeLibraryProblem = node.cdefCall and definition and definition.nativeLibraryProblem or nil
@@ -1059,7 +1059,7 @@ export function install(c: state.Checker): state.ExprHandlers
             node.cdefIdentity = node.cdefCall
                 and calleeEntry
                 and calleeEntry.definition
-                and calleeEntry.definition.cdefIdentity
+                and calleeEntry.definition.foreignIdentity
                 or nil
         end
         -- require("mod") resolves to the module's type when the module can be found. An

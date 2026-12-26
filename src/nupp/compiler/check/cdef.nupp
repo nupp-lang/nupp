@@ -144,7 +144,7 @@ export function install(
         n.cdefIdentity = stat.cdefIdentity
         c.bindType(structName.text, n, structName)
         if structName.definition then
-            structName.definition.cdef = true
+            structName.definition.foreign = true
         end
         n.fieldOrder = {}
         n.fieldDefs = {}
@@ -170,7 +170,7 @@ export function install(
                 n.writeFieldDefs[text] = fieldDef
                 fieldDef.type = ft
                 fieldDef.bitWidth = bitWidth and tonumber(bitWidth.text) or nil
-                fieldDef.cdef = true
+                fieldDef.foreign = true
                 c.markToken(fieldName, fieldDef, ft, "property")
                 n.fieldOrder[#n.fieldOrder + 1] = text
                 semanticFields[
@@ -615,7 +615,7 @@ export function install(
         end
         c.bindVar(cdefName.text, cdefType, true, cdefName, "function")
         if cdefName.definition then
-            cdefName.definition.cdef = true
+            cdefName.definition.foreign = true
             cdefName.definition.cdefResult = narrowResult
             cdefName.definition.nativeLibraryName = stat.nativeLibraryName
             cdefName.definition.nativeLibraryProblem = stat.nativeLibraryProblem
