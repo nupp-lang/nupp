@@ -5,12 +5,12 @@ local cliModule = require("io.cli")
 
 --- Serve this project's debugger and compiler to an agent, over MCP.
 ---
---- A client starts this and talks to it on standard input and output. Its tools run a
---- program or test and show where it failed (run, overview, state), and give what
---- `nupp check`, `explain`, `reference` and `lsp` print.
+--- A client starts this and talks to it on standard input and output. Its tools
+--- run a program or test and show where it failed (run, overview, state), and give
+--- what `nupp check`, `explain`, `reference` and `lsp` print.
 ---
---- What a program an agent starts held is shown to it, and only the structure of what
---- a person ran. `--disclose=structure` shows no program's values.
+--- An agent sees the values of programs it starts, and only the structure of what
+--- a person ran. `--disclose=structure` hides every program's values.
 ---
 --- Examples:
 ---

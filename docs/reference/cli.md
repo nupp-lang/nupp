@@ -1490,6 +1490,7 @@ Arguments:
 Options:
   --root DIR          Project directory, overriding manifest discovery.
   --coverage          Run against a separately instrumented build.
+  --debug             Save each failure's stack and variables for `nupp debug`.
   --coverage-out DIR  Directory for coverage HTML, JSON, and LCOV files.
   --report-json       Print an existing coverage report without running tests.
   --schema            Print the JSON Schema of JSON output and exit.
@@ -1759,6 +1760,9 @@ loaded chunk. Use `--` before a program path beginning with a dash.
 `--watch` is development-only and applies valid changed-body patches at
 cooperative poll boundaries.
 
+With `--debug`, an error nothing takes is saved with its stack, variables and
+objects, for `nupp debug` to show.
+
 Examples:
 
     nupp run src/main.nupp
@@ -1774,6 +1778,7 @@ Arguments:
 Options:
   --root DIR          Project directory, overriding manifest discovery.
   --watch             Keep named function identities patchable at poll points.
+  --debug             Save each failure's stack and variables for `nupp debug`.
   --gpu-costs PATH    Write GPU operation costs and device timestamps to this
                       JSONL file.
   --core INTERPRETER  The interpreter to run on: `typed` holds the numbers the
@@ -1800,6 +1805,227 @@ Hello, world
 - [hot-reload.md](../learn/projects/hot-reload.md) for `--watch` and the poll points a
   program has to reach
 :::
+
+### `debug`
+
+```text [nupp debug --help]
+Run a program and look at why it failed.
+
+Examples:
+
+    nupp debug run src/main.nupp
+    nupp debug overview k7f2
+    nupp debug state k7f2@1 state.score
+
+Usage:
+  nupp debug
+
+Commands:
+  run       Run a program or a test, and say how it ended and where it failed.
+  overview  Say what a saved run did and where it failed.
+  state     Show the stack, variables and objects of a failure.
+  list      List the project's saved runs, newest first.
+  keep      Keep a saved run past the 7 days, or stop keeping it.
+  delete    Delete a saved run, with its reports and output.
+
+Options:
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+[Debugging with an agent](../learn/tooling/debugger.md) covers what a run saves,
+where it is kept, and what an answer shows of a program's values.
+
+```text [nupp debug run --help]
+Run a program or a test, and say how it ended and where it failed.
+
+It runs in a process of its own until it ends or its time is up, with a report
+saved of each error nothing took. `state` shows the stack and variables of one.
+The exit status is 0 when the run was made, however the program did.
+
+Examples:
+
+    nupp debug run src/main.nupp first second
+    nupp debug run --test=scoretest/combos
+
+Usage:
+  nupp debug run [options] [FILE] [ARG...]
+
+Arguments:
+  FILE  Program to run, a file in the project.
+  ARG   Arguments passed to the program.
+
+Options:
+  --root DIR         Project directory, overriding manifest discovery.
+  --test SUITE/CASE  A test to run in place of a program, as SUITE/CASE.
+  --timeout SECONDS  How many seconds it may run, 60 by default.
+  --disclose LEVEL   Show values or structure alone, whoever started the run.
+  --format FORMAT, --json, --text
+                     Select the report representation.
+  --schema           Print the JSON Schema of JSON output and exit.
+  -h, --help         Show this help
+  --color[=WHEN]     When to color output: always, never, or auto
+  --no-color         Never color output
+```
+
+```text [nupp debug overview --help]
+Say what a saved run did and where it failed.
+
+Each failure has a name such as k7f2@1, which `state` takes.
+
+Examples:
+
+    nupp debug overview k7f2
+    nupp debug overview k7f2 --json
+
+Usage:
+  nupp debug overview [options] RUN
+
+Arguments:
+  RUN  The run's name, as `run` gave it.
+
+Options:
+  --root DIR        Project directory, overriding manifest discovery.
+  --disclose LEVEL  Show values or structure alone, whoever started the run.
+  --format FORMAT, --json, --text
+                    Select the report representation.
+  --schema          Print the JSON Schema of JSON output and exit.
+  -h, --help        Show this help
+  --color[=WHEN]    When to color output: always, never, or auto
+  --no-color        Never color output
+```
+
+```text [nupp debug state --help]
+Show the stack, variables and objects of a failure.
+
+With no path, it shows each frame's position, source and variables. A path
+names a variable and what it holds, as source does. It is read in the innermost
+frame that has the variable, unless --frame says another.
+
+Examples:
+
+    nupp debug state k7f2@1
+    nupp debug state k7f2@1 state.players[3].name
+    nupp debug state k7f2@1 items --after=64
+
+Usage:
+  nupp debug state [options] MOMENT [PATH]
+
+Arguments:
+  MOMENT  The moment to look at, such as k7f2@1 for a run's first failure.
+  PATH    What to show: a variable, then its fields, indexes and keys.
+
+Options:
+  --root DIR        Project directory, overriding manifest discovery.
+  --frame N         The one frame to show or read the path in, 0 for the
+                    innermost.
+  --first N         How many of a collection's entries to show.
+  --after N         How many of its entries to pass over first.
+  --disclose LEVEL  Show values or structure alone, whoever started the run.
+  --format FORMAT, --json, --text
+                    Select the report representation.
+  --schema          Print the JSON Schema of JSON output and exit.
+  -h, --help        Show this help
+  --color[=WHEN]    When to color output: always, never, or auto
+  --no-color        Never color output
+```
+
+```text [nupp debug list --help]
+List the project's saved runs, newest first.
+
+A run goes after 7 days, or when the project's runs pass 2 GiB, unless `keep`
+marks it.
+
+Example:
+
+    nupp debug list
+
+Usage:
+  nupp debug list [options]
+
+Options:
+  --root DIR      Project directory, overriding manifest discovery.
+  --format FORMAT, --json, --text
+                  Select the report representation.
+  --schema        Print the JSON Schema of JSON output and exit.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+```text [nupp debug keep --help]
+Keep a saved run past the 7 days, or stop keeping it.
+
+Examples:
+
+    nupp debug keep k7f2
+    nupp debug keep k7f2 --off
+
+Usage:
+  nupp debug keep [options] RUN
+
+Arguments:
+  RUN  The run's name.
+
+Options:
+  --root DIR      Project directory, overriding manifest discovery.
+  --off           Let the run go when its time comes.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+```text [nupp debug delete --help]
+Delete a saved run, with its reports and output.
+
+Example:
+
+    nupp debug delete k7f2
+
+Usage:
+  nupp debug delete [options] RUN
+
+Arguments:
+  RUN  The run's name.
+
+Options:
+  --root DIR      Project directory, overriding manifest discovery.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+### `mcp`
+
+```text [nupp mcp --help]
+Serve this project's debugger and compiler to an agent, over MCP.
+
+A client starts this and talks to it on standard input and output. Its tools
+run a program or test and show where it failed (run, overview, state), and give
+what `nupp check`, `explain`, `reference` and `lsp` print.
+
+An agent sees the values of programs it starts, and only the structure of what
+a person ran. `--disclose=structure` hides every program's values.
+
+Examples:
+
+    nupp mcp
+    nupp mcp --disclose=structure
+
+Usage:
+  nupp mcp [options]
+
+Options:
+  --root DIR        Project directory, overriding manifest discovery.
+  --disclose LEVEL  Show `values` or `structure` alone, whoever started a run.
+  -h, --help        Show this help
+  --color[=WHEN]    When to color output: always, never, or auto
+  --no-color        Never color output
+```
+
+[Setting up a client](../learn/tooling/debugger.md#setting-up-a-client) shows
+how an agent starts it.
 
 ### `import-c`
 
@@ -2268,6 +2494,9 @@ Commands:
   doc              Generate API documentation from source comments.
   fixpoint         Verify a byte-identical self-hosting rebuild.
   run              Compile and run a Nupp or Lua program.
+  debug            Run a program and look at why it failed.
+  mcp              Serve this project's debugger and compiler to an agent, over
+                   MCP.
   import-c         Generate typed Nupp bindings from a C header.
   migrate          Migrates annotated Lua, retired serialization APIs, or a
                    package's edition.

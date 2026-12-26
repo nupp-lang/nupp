@@ -182,9 +182,9 @@ end
 
 --- Show the stack, variables and objects of a failure.
 ---
---- With no path, it shows each frame's position, source and variables. A path names a
---- variable and what it holds, as source does, and is read in the innermost frame that
---- has the variable unless --frame says another.
+--- With no path, it shows each frame's position, source and variables. A path
+--- names a variable and what it holds, as source does. It is read in the innermost
+--- frame that has the variable, unless --frame says another.
 ---
 --- Examples:
 ---
