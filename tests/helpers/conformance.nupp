@@ -413,10 +413,11 @@ end
 --- the first is `ENTER` and the last returns. Value slot 1 holds the
 --- function's one argument, after the function in slot 0, which `BOX.I 0`
 --- and `Ret 0` may answer through once it is written. With `lands`, errors land in
---- the function as in one that owns affine values.
+--- the function as in one that owns affine values. With `values`, its frame holds
+--- that many value slots.
 ---
 --- @raises string when the code does not fit the carrier or what it raises
-export function runCode(code: {{any}}, main: string?, lands: boolean?): any
+export function runCode(code: {{any}}, main: string?, lands: boolean?, values: integer?): any
     if recorded ~= nil then
         recorded.codes[#recorded.codes + 1] = code
         recorded.mains[#recorded.mains + 1] = main or CALL_BODY
@@ -446,6 +447,10 @@ export function runCode(code: {{any}}, main: string?, lands: boolean?): any
     if lands then
         local at = record + RECORD.lands * WORD
         patched = patched:sub(1, at) .. "\1" .. patched:sub(at + 2)
+    end
+    if values ~= nil then
+        local at = record + RECORD.values * WORD
+        patched = patched:sub(1, at) .. string.char(values) .. patched:sub(at + 2)
     end
     local path = display()
     local loaded, failure = load(patched, "@" .. path, "b")

@@ -274,6 +274,24 @@ function M.aCallOfAValueStaysInItsFrame(): nil
             op == "CALLI" and {op, slots - 1, 0, 0, 0} or {op, slots - 1, 0, 0},
             {"Ret", 1}
         })
+
+        -- A frame wide enough that only the limits refuse it.
+        local function wide(arguments: integer, wanted: integer): (boolean, any)
+            return pcall(conformance.runCode, calling(3, arguments, wanted, 2), MAIN, nil, 100)
+        end
+
+        for _, most in ipairs({{bytecode.CALL_ARGUMENTS, 1}, {1, bytecode.CALL_RESULTS}} as {{integer}}) do
+            local name = ("%s of %d arguments and %d results"):format(op, most[1], most[2])
+            ok, value = wide(most[1], most[2])
+            test(ok, name .. ": " .. tostring(value))
+            test.eq(value, 7, name)
+        end
+        for _, over in ipairs({{bytecode.CALL_ARGUMENTS + 1, 1}, {1, bytecode.CALL_RESULTS + 1}} as {{integer}}) do
+            local name = ("%s of %d arguments and %d results"):format(op, over[1], over[2])
+            ok, value = wide(over[1], over[2])
+            test(not ok, name .. " is admitted")
+            test(tostring(value):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(value))
+        end
     end
 end
 
