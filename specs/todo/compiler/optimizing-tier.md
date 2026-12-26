@@ -280,8 +280,13 @@ code generates no code at run time.
 Both store their code in the image's
 [native code section](../../design/planning/rewrite-core/typed-bytecode.md#image-format),
 keyed by function identity and backend version, with each function's
-relocations, safepoint maps and exit maps. A loader finding another backend
-version ignores the entry and runs the bytecode. Where executable mappings
+relocations, safepoint maps, source positions and the offsets it can be
+entered at. Code leaves by filling the exit record its caller passed, so there
+is no exit map. The section also names its machine and its runtime's digest,
+and each function the digest of the body it was compiled from and the other
+bodies and types it relies on. A loader that finds any of these to be another
+ignores the entry and runs the bytecode, and it never runs the section of a
+chunk `load` read, which nothing can check. Where executable mappings
 are allowed, the loader maps the section and enters it like code compiled at
 run time. Where they are denied, as on consoles and iOS, the backend's object
 writer emits the section as assembler data for the platform linker, and the
@@ -309,9 +314,9 @@ specialized at run time are text matching's `text-regex-specialized`.
 ### Debugging and profiling
 
 A tier 2 frame being debugged deoptimizes to tier 1 first, so stepping and
-breakpoints keep tier 1's one-to-one map to bytecode. With `NUPP_PERF=map`
+breakpoints keep tier 1's one-to-one map to bytecode. With `NUPP_CORE_PERF=map`
 the runtime appends each function it publishes to `/tmp/perf-PID.map`, and
-with `NUPP_PERF=jitdump` it writes a jitdump file with code bytes and line
+with `NUPP_CORE_PERF=jitdump` it writes a jitdump file with code bytes and line
 tables. Neither is written by default.
 
 ### Vectorization and register allocation
@@ -397,6 +402,7 @@ graph TD
   subgraph phase_opt_tier_up["opt-tier-up Tier up at run time"]
     opt_background_compile["opt-background-compile Compile hot functions on a background worker (R5)"]
     opt_osr["opt-osr Enter tier 2 at a loop header (R5)"]
+    opt_perf_lines["opt-perf-lines Write source lines into the jitdump file (R9)"]
     opt_perf["opt-perf Publish compiled code to perf and deoptimize for the debugger (R9)"]
   end
   subgraph phase_opt_scalar_passes["opt-scalar-passes Number values, hoist and remove range checks"]
@@ -415,6 +421,7 @@ graph TD
     opt_retarget_specs["opt-retarget-specs Rewrite the vectorization and register allocation specs against tier 2's graph"]
   end
   subgraph phase_opt_aot["opt-aot Build ahead of time"]
+    opt_native_format["opt-native-format Define and load the native code section (R6)"]
     opt_native_section["opt-native-section Store release code in the image's native code section (R6)"]
     opt_profile_guided["opt-profile-guided Build ahead of time from recorded profiles (R6)"]
     opt_jit_free["opt-jit-free Run release code with executable mappings denied (R6)"]
@@ -445,6 +452,7 @@ graph TD
   opt_result_destinations --> opt_background_compile
   opt_background_compile --> opt_osr
   opt_osr --> opt_perf
+  opt_perf_lines --> opt_perf
   opt_perf --> opt_pass_check
   opt_perf --> opt_gvn
   opt_perf --> opt_licm
@@ -461,6 +469,7 @@ graph TD
   opt_slp --> opt_native_section
   opt_loop_vectorize --> opt_native_section
   opt_retarget_specs --> opt_native_section
+  opt_native_format --> opt_native_section
   opt_native_section --> opt_profile_guided
   opt_profile_guided --> opt_jit_free
   opt_jit_free --> opt_static_parameters
@@ -517,9 +526,10 @@ graph TD
     - A function past its entry threshold runs on in tier 0 or 1 while the background worker compiles it by linear scan, and its next call enters the published tier 2 code, shown by an in-process test.
   - [ ] `opt-osr` Enter tier 2 at a loop header (R5)
     - A loop past its threshold moves from a tier 1 frame and from an interpreter frame into tier 2 at its header and finishes with the interpreter's result, each in an in-process test.
+  - [x] `opt-perf-lines` Write source lines into the jitdump file (R9)
+    - With `NUPP_CORE_PERF=jitdump` each function the first compiled tier publishes has a record of its code's source lines before its code, read back by an in-process test.
   - [ ] `opt-perf` Publish compiled code to `perf` and deoptimize for the debugger (R9)
-    - Door: one-way: `NUPP_PERF` is a new environment variable that profiling scripts will set.
-    - With `NUPP_PERF=map` each published function appears in the perf map with its address and size, and with `NUPP_PERF=jitdump` in a jitdump file with its line table, each read back by an in-process test.
+    - With `NUPP_CORE_PERF=map` each function tier 2 publishes appears in the perf map with its address and size, and with `NUPP_CORE_PERF=jitdump` in a jitdump file with its line table, each read back by an in-process test.
     - A breakpoint set in a function running in tier 2 deoptimizes its frame to tier 1 before stopping, and stepping from there follows tier 1's bytecode map.
 - [ ] `opt-scalar-passes` Number values, hoist and remove range checks (**PHASE**) (**PARALLEL**)
   - [x] `opt-pass-check` Check each pass on random graphs (R4)
@@ -547,9 +557,14 @@ graph TD
   - [ ] `opt-retarget-specs` Rewrite the vectorization and register allocation specs against tier 2's graph
     - Vectorization's `vector-loop-shapes` and `simd-native-route` and every open phase of x64-register-allocation name tier 2's graph operations and the `Backend` record's selection files, x64-register-allocation is re-scoped as the release allocator on both architectures, compared with `clang -O2` on the same graph, and the graph lint passes on both specs.
 - [ ] `opt-aot` Build ahead of time (**PHASE**)
-  - [ ] `opt-native-section` Store release code in the image's native code section (R6)
+  - [x] `opt-native-format` Define and load the native code section (R6)
     - Door: one-way: images persist the section's layout, and the runtime keeps decoding it until the pin moves past it.
-    - A release build's tier 2 code has no guard, is stored keyed by function identity and backend version with its relocations, safepoint maps and exit maps, and is entered on load, and a loader given another backend version's entry runs the bytecode instead, each in an in-process test.
+    - The runtime admits an image with a native code section and still reads one without. Compiled code in it is found by its module's digest and its symbol, takes its relocations, and is entered where the first compiled tier's code is.
+    - The section's code runs its bytecode instead where it was compiled for another machine, runtime or backend version, from another body, or on a body or type nothing has checked, and a chunk `load` reads never runs its own section, each in an in-process test.
+    - No build writes a section.
+  - [ ] `opt-native-section` Store release code in the image's native code section (R6)
+    - A release build's tier 2 code has no guard, is stored keyed by function identity and backend version with its relocations and safepoint maps, and is entered on load, in an in-process test.
+    - The loader checks the bodies and types an entry was built on, so code with inlined calls runs.
     - In-process tests cover code identity, source positions and plugin loading at the loader's boundary, and the loader still reads the pinned image's format.
   - [ ] `opt-profile-guided` Build ahead of time from recorded profiles (R6)
     - Door: one-way: `nupp run --write-profile`, `nupp build --profile` and the profile file's layout are new public surfaces.

@@ -13,7 +13,10 @@ local record stitchcalls
     --- first instruction, 1 for how many it has, 2 for its frame's value
     --- slots and 3 for its integer slots. 4 asks for the address of the
     --- instruction the running call was made from, and 5 for a closure of the
-    --- function.
+    --- function. 6 asks for the address of its lines, a word for each
+    --- instruction, and 7 for that of its image's native code section, each 0
+    --- when there is none. 8 asks for its module's digest and 9 for its symbol,
+    --- nil where that is empty.
     request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an

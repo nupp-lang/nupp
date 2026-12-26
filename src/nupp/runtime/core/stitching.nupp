@@ -659,10 +659,31 @@ local function mark(ctx: voidptr, fn: uint64, index: uint64, set: boolean): uint
     return ints.make(guestvalues.guestheap(ctx), address)
 end
 
+-- What `request` is asked for the first of an identity's two strings; the
+-- other follows it.
+const IDENTITY: uint64 = 8ULL
+
+-- String `part` of function `id`'s identity (catalog.identityWord): nil for the
+-- empty one.
+local function identity(ctx: voidptr, c: voidptr, id: uint64, part: uint64): uint64
+    local word = catalog.identityWord(c, id, part)
+    if word == 0ULL then
+        return values.NIL
+    end
+    local text = guestscope.stringConstant(ctx, id, word)
+    if text == 0ULL then
+        error("not enough memory")
+    end
+
+    return values.TAG_OBJ | text
+end
+
 -- What the stitcher asks of the function it was called for: `which` is 0 for
 -- the address of its first instruction, 1 for how many it has, 2 and 3 for
 -- its frame's value and integer slots, and 5 for a closure of it. 4 is the
--- address of the instruction the call is from. Nil when none is running.
+-- address of the instruction the call is from. 6 is the address of its line
+-- table and 7 of its image's native code section, each 0 for none, and 8 and 9
+-- are its identity's two strings, nil for an empty one. Nil when none is running.
 local function request(ctx: voidptr, which: uint64): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     local address = field(services, native.fieldOffset<guestscope.Services>("stitchframe"))
@@ -678,10 +699,12 @@ local function request(ctx: voidptr, which: uint64): uint64
 
         return native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
     end
-    local info = infoOf(
-        native.loadPointer(ctx, context.CATALOG),
-        field(services, native.fieldOffset<guestscope.Services>("stitchtarget"))
-    )
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local target = field(services, native.fieldOffset<guestscope.Services>("stitchtarget"))
+    if which == IDENTITY or which == IDENTITY + catalog.IDENTITY_SYMBOL then
+        return identity(ctx, c, target, which - IDENTITY)
+    end
+    local info = infoOf(c, target)
     local answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code"))
     if which == 1ULL then
         answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
@@ -691,6 +714,10 @@ local function request(ctx: voidptr, which: uint64): uint64
         answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("integerCount"))
     elseif which == 4ULL then
         answer = native.address(pc)
+    elseif which == 6ULL then
+        answer = catalog.lines(c, target)
+    elseif which == 7ULL then
+        answer = catalog.nativeSection(c, target)
     end
 
     return ints.make(guestvalues.guestheap(ctx), answer)

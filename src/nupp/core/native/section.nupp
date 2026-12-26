@@ -1,0 +1,514 @@
+--[[
+The image's native code section: functions of the image compiled ahead of time
+for one machine (specs/todo/compiler/optimizing-tier.md, "Ahead of time").
+Everything is a word of eight bytes, the lowest first, and every offset is a
+multiple of eight from the section's start, so a reader takes only the words
+of the function it looks for from an image in memory. A string is its length
+and its bytes, zeros after them to a whole word.
+
+    header   MAGIC, VERSION, the section's bytes, the target, the backend's
+             version, the runtime's digest, how many functions, their index
+    index    a function's key and its entry, by key
+    entry    its module's digest, its symbol, its body's digest, how many
+             instructions it has, where each can be entered, its code's bytes
+             and code, then the offset and count of each list
+
+An entry's lists are its relocations, its positions, its safepoints, and what
+it was built on besides its own body: other functions, and receiver types.
+
+The digest of the runtime stands for what is built into code and says nothing
+of the backend: the offsets of its frame's and context's fields. Code is for
+one of each, so a section that names another is not read at all.
+]]
+module nupp.core.native.section
+
+const patch = require("nupp.core.stitch.patch")
+const {type Hole} = require("nupp.core.stencils.elf")
+
+--- The section's first word, "nuppcode", and the version of this layout.
+export const MAGIC: integer = 0x65646f637070756e
+
+export const VERSION: integer = 1
+
+--- The version of the code the backends write. It goes up with any change to
+--- how compiled code is entered, left or calls the runtime.
+export const BACKEND: integer = 1
+
+const WORD: integer = 8
+const HALF: integer = 4
+const HALF_BITS: integer = 32
+const HALF_MASK: integer = 0xffffffff
+
+-- The words of the header, an index row and an entry, by their place. An
+-- identity's row starts with the same two words an entry does.
+const HEADER_WORDS: integer = 8
+
+const MAGIC_AT: integer = 0
+const VERSION_AT: integer = 1
+const BYTES_AT: integer = 2
+const TARGET_AT: integer = 3
+const BACKEND_AT: integer = 4
+const RUNTIME_AT: integer = 5
+const COUNT_AT: integer = 6
+const INDEX_AT: integer = 7
+
+const INDEX_WORDS: integer = 2
+
+const DIGEST_AT: integer = 0
+const SYMBOL_AT: integer = 1
+const BODY_AT: integer = 2
+const INSTRUCTIONS_AT: integer = 3
+const ENTRIES_AT: integer = 4
+const SIZE_AT: integer = 5
+const CODE_AT: integer = 6
+
+-- Each list's offset, and its count after it.
+const RELOCATIONS_AT: integer = 7
+const POSITIONS_AT: integer = 9
+const SAFEPOINTS_AT: integer = 11
+const BODIES_AT: integer = 13
+const TYPES_AT: integer = 15
+
+const RELOCATION_WORDS: integer = 4
+const SAFEPOINT_WORDS: integer = 3
+const BODY_WORDS: integer = 3
+const TYPE_WORDS: integer = 2
+
+-- The offset of an instruction the code has no way in at.
+const NOWHERE: integer = 0xffffffff
+
+--- The kinds of hole a relocation fills, as nupp.core.stitch.patch has them.
+--- A kind's place here is its number in the section, so new ones go last.
+export const KINDS: {
+    string
+} = {
+    "abs64",
+    "abs32",
+    "rel32",
+    "branch26",
+    "branch19",
+    "branch14",
+    "literal19",
+    "adr21",
+    "mov0",
+    "mov1",
+    "mov2",
+    "mov3"
+}
+
+--- The two names a relocation can have that are no function of the runtime's:
+--- the function's first bytecode instruction, and its code.
+export const BYTECODE: string = "@bytecode"
+
+export const CODE: string = "@code"
+
+--- Which function, in every build that has it: its module's digest and its
+--- symbol.
+export type Identity = {
+    digest: string,
+    symbol: string
+}
+
+--- That the code from `offset` on is instruction `instruction`'s, from 1.
+export type Position = {
+    offset: integer,
+    instruction: integer
+}
+
+--- A place in the code where the program can stop, and the frame's spill
+--- slots that hold a reference there.
+export type Safepoint = {
+    offset: integer,
+    slots: {integer}
+}
+
+--- A function whose body is part of the code, and that body's digest.
+export type Body = {
+    identity: Identity,
+    body: integer
+}
+
+--- One function's compiled code.
+export type Entry = {
+    identity: Identity,
+
+    --- The digest of the bytecode it was compiled from (`body`).
+    body: integer,
+
+    --- Where the code can be entered for each instruction, or false.
+    entries: {integer | false},
+
+    code: string,
+
+    --- The bytes of the code that take an address once it is known, in order:
+    --- of BYTECODE, CODE or a function of the runtime's.
+    relocations: {Hole},
+    positions: {Position},
+    safepoints: {Safepoint},
+
+    --- The other functions and the receiver types the code is right for.
+    bodies: {Body},
+    types: {Identity}
+}
+
+--- What a section's code is for: the machine and its C convention, and the
+--- digest of the runtime.
+export type Target = {
+    name: string,
+    runtime: string
+}
+
+--- The word at a byte offset of a section, or of anything else.
+export type Reader = function(offset: integer): integer
+
+--- An open section: where its index is, and how many functions it has.
+export type Section = {
+    read: Reader,
+    bytes: integer,
+    count: integer,
+    index: integer
+}
+
+-- FNV-1a's numbers for 64 bits. Its low bits depend on little of a word, so
+-- `mix` folds the high half in as well.
+const SEED: integer = 0xcbf29ce484222325
+
+const PRIME: integer = 0x100000001b3
+
+local function mix(hash: integer, word: integer): integer
+    local mixed = (hash ~ word) * PRIME
+
+    return mixed ~ mixed >> HALF_BITS
+end
+
+--- The digest of a function's body: its instructions, whose words `read`
+--- answers, and the value and integer slots of its frame. It covers no
+--- constant, so it tells bodies of one image apart, whose constants are that
+--- image's.
+export function body(read: Reader, instructions: integer, values: integer, integers: integer): integer
+    local hash = mix(mix(mix(SEED, instructions), values), integers)
+    for at = 0, instructions * 2 - 1 do
+        hash = mix(hash, read(at * WORD))
+    end
+
+    return hash
+end
+
+-- What the index is sorted by: never negative, so that every reader compares
+-- keys alike.
+local function key(identity: Identity): integer
+    local hash = SEED
+    for _, text in ipairs({identity.digest, identity.symbol}) do
+        hash = mix(hash, #text)
+        for at = 1, #text do
+            hash = mix(hash, text:byte(at) as integer)
+        end
+    end
+
+    return hash & math.maxinteger
+end
+
+-- What `encode` has written: whole words, and where each string is.
+local type Writer = {
+    pieces: {string},
+    bytes: integer,
+    strings: {[string]: integer}
+}
+
+local function words(list: {integer}): string
+    local out: {string} = {}
+    for index, value in ipairs(list) do
+        out[index] = patch.bytes(value, WORD)
+    end
+
+    return table.concat(out)
+end
+
+-- Adds `text` and the zeros after it, and answers where it is.
+local function add(writer: Writer, text: string): integer
+    local at = writer.bytes
+    local padded = text .. ("\0"):rep(-#text % WORD)
+    writer.pieces[#writer.pieces + 1] = padded
+    writer.bytes += #padded
+
+    return at
+end
+
+local function pooled(writer: Writer, text: string): integer
+    local at = writer.strings[text]
+    if at == nil then
+        at = add(writer, patch.bytes(#text, WORD) .. text)
+        writer.strings[text] = at
+    end
+
+    return at as integer
+end
+
+local function kindNumber(kind: string): integer
+    for number, name in ipairs(KINDS) do
+        if name == kind then
+            return number
+        end
+    end
+    error("native code section: no relocation is " .. kind, 0)
+end
+
+-- Adds a list whose rows are `rows`' words, and answers where it is and how
+-- many rows it has.
+local function list(writer: Writer, rows: {{integer}}): (integer, integer)
+    local out: {string} = {}
+    for index, row in ipairs(rows) do
+        out[index] = words(row)
+    end
+
+    return add(writer, table.concat(out)), #rows
+end
+
+-- Adds `entry`, and answers where it is.
+local function encodeEntry(writer: Writer, entry: Entry): integer
+    local entries: {string} = {}
+    for index, offset in ipairs(entry.entries) do
+        entries[index] = patch.bytes(offset == false and NOWHERE or offset as integer, HALF)
+    end
+    local relocations: {{integer}} = {}
+    for index, relocation in ipairs(entry.relocations) do
+        relocations[
+            index
+        ] = {relocation.offset, kindNumber(relocation.kind), pooled(writer, relocation.to), relocation.addend}
+    end
+    local positions: {{integer}} = {}
+    for index, position in ipairs(entry.positions) do
+        positions[index] = {position.offset | position.instruction << HALF_BITS}
+    end
+    local safepoints: {{integer}} = {}
+    for index, safepoint in ipairs(entry.safepoints) do
+        safepoints[index] = {safepoint.offset, add(writer, words(safepoint.slots)), #safepoint.slots}
+    end
+    local bodies: {{integer}} = {}
+    for index, other in ipairs(entry.bodies) do
+        bodies[index] = {pooled(writer, other.identity.digest), pooled(writer, other.identity.symbol), other.body}
+    end
+    local types: {{integer}} = {}
+    for index, identity in ipairs(entry.types) do
+        types[index] = {pooled(writer, identity.digest), pooled(writer, identity.symbol)}
+    end
+    local row: {
+        integer
+    } = {
+        pooled(writer, entry.identity.digest),
+        pooled(writer, entry.identity.symbol),
+        entry.body,
+        #entry.entries,
+        add(writer, table.concat(entries)),
+        #entry.code,
+        add(writer, entry.code)
+    }
+    for _, rows in ipairs({relocations, positions, safepoints, bodies, types}) do
+        local at, count = list(writer, rows)
+        row[#row + 1] = at
+        row[#row + 1] = count
+    end
+
+    return add(writer, words(row))
+end
+
+--- The section that holds `entries`, compiled for `target`.
+--- @raises string when two entries are of one function
+export function encode(target: Target, entries: {Entry}): string
+    local start = HEADER_WORDS * WORD
+    local writer: Writer = {pieces = {}, bytes = start, strings = {}}
+    local name, runtime = pooled(writer, target.name), pooled(writer, target.runtime)
+    local rows: {{integer}} = {}
+    local seen: {[integer]: string} = {}
+    for index, entry in ipairs(entries) do
+        local found = key(entry.identity)
+        if seen[found] ~= nil then
+            error(("native code section: %s and %s have one key"):format(seen[found], entry.identity.symbol), 0)
+        end
+        seen[found] = entry.identity.symbol
+        rows[index] = {found, encodeEntry(writer, entry)}
+    end
+    table.sort(rows, function(a: {integer}, b: {integer}): boolean
+        return a[1] < b[1]
+    end)
+    local index = list(writer, rows)
+    local header = words({MAGIC, VERSION, writer.bytes, name, BACKEND, runtime, #entries, index})
+
+    return header .. table.concat(writer.pieces)
+end
+
+-- The word at `at` of a section of `bytes` bytes.
+-- @raises string when it is outside
+local function word(read: Reader, bytes: integer, at: integer): integer
+    if at < 0 or at > bytes - WORD or at % WORD ~= 0 then
+        error("native code section: an offset leaves it", 0)
+    end
+
+    return read(at)
+end
+
+-- The `count` bytes at `at`.
+local function text(read: Reader, bytes: integer, at: integer, count: integer): string
+    if count < 0 or count > bytes then
+        error("native code section: a length leaves it", 0)
+    end
+    local out: {string} = {}
+    for offset = 0, count - 1, WORD do
+        out[#out + 1] = patch.bytes(word(read, bytes, at + offset), WORD)
+    end
+
+    return table.concat(out):sub(1, count)
+end
+
+local function stringAt(read: Reader, bytes: integer, at: integer): string
+    return text(read, bytes, at + WORD, word(read, bytes, at))
+end
+
+--- The section whose words `read` answers, or nil when its code is not for
+--- `target` as this version of the backends has it.
+export function open(read: Reader, target: Target): Section?
+    if read(MAGIC_AT * WORD) ~= MAGIC or read(VERSION_AT * WORD) ~= VERSION or read(BACKEND_AT * WORD) ~= BACKEND then
+        return nil
+    end
+    local bytes = read(BYTES_AT * WORD)
+    if stringAt(read, bytes, read(TARGET_AT * WORD)) ~= target.name
+        or stringAt(read, bytes, read(RUNTIME_AT * WORD)) ~= target.runtime
+    then
+        return nil
+    end
+
+    return {read = read, bytes = bytes, count = read(COUNT_AT * WORD), index = read(INDEX_AT * WORD)}
+end
+
+-- The identity whose two strings the words at `at` name.
+local function identityAt(section: Section, at: integer): Identity
+    local read, bytes = section.read, section.bytes
+
+    return {
+        digest = stringAt(read, bytes, word(read, bytes, at + DIGEST_AT * WORD)),
+        symbol = stringAt(read, bytes, word(read, bytes, at + SYMBOL_AT * WORD))
+    }
+end
+
+-- The rows of `width` words the list at `at` of an entry has, each made what
+-- `make` answers for the offset of its first word.
+local function rowsOf<T>(section: Section, entry: integer, at: integer, width: integer, make: function(integer): T): {T}
+    local first = word(section.read, section.bytes, entry + at * WORD)
+    local count = word(section.read, section.bytes, entry + (at + 1) * WORD)
+    if count < 0 or count > section.bytes // WORD then
+        error("native code section: a count leaves it", 0)
+    end
+    local out: {T} = {}
+    for index = 1, count do
+        out[index] = make(first + (index - 1) * width * WORD)
+    end
+
+    return out
+end
+
+-- The entry at `at`, which is `identity`'s.
+local function decode(section: Section, at: integer, identity: Identity): Entry
+    local read, bytes = section.read, section.bytes
+
+    local function field(place: integer): integer
+        return word(read, bytes, at + place * WORD)
+    end
+
+    local entries: {integer | false} = {}
+    for index = 0, field(INSTRUCTIONS_AT) - 1 do
+        local pair = word(read, bytes, field(ENTRIES_AT) + index // 2 * WORD)
+        local offset = pair >> index % 2 * HALF_BITS & HALF_MASK
+        entries[index + 1] = offset ~= NOWHERE and offset
+    end
+
+    return {
+        identity = identity,
+        body = field(BODY_AT),
+        entries = entries,
+        code = text(read, bytes, field(CODE_AT), field(SIZE_AT)),
+        relocations = rowsOf(
+            section,
+            at,
+            RELOCATIONS_AT,
+            RELOCATION_WORDS,
+            function(row: integer): Hole
+                local kind = KINDS[word(read, bytes, row + WORD)]
+                if kind == nil then
+                    error("native code section: a relocation of no known kind", 0)
+                end
+
+                return {
+                    offset = word(read, bytes, row),
+                    kind = kind as string,
+                    to = stringAt(read, bytes, word(read, bytes, row + 2 * WORD)),
+                    addend = word(read, bytes, row + 3 * WORD)
+                }
+            end
+        ),
+        positions = rowsOf(section, at, POSITIONS_AT, 1, function(row: integer): Position
+            local packed = word(read, bytes, row)
+
+            return {offset = packed & HALF_MASK, instruction = packed >> HALF_BITS & HALF_MASK}
+        end),
+        safepoints = rowsOf(section, at, SAFEPOINTS_AT, SAFEPOINT_WORDS, function(row: integer): Safepoint
+            local first = word(read, bytes, row + WORD)
+            local slots: {integer} = {}
+            for index = 1, word(read, bytes, row + 2 * WORD) do
+                slots[index] = word(read, bytes, first + (index - 1) * WORD)
+            end
+
+            return {offset = word(read, bytes, row), slots = slots}
+        end),
+        bodies = rowsOf(section, at, BODIES_AT, BODY_WORDS, function(row: integer): Body
+            return {identity = identityAt(section, row), body = word(read, bytes, row + 2 * WORD)}
+        end),
+        types = rowsOf(section, at, TYPES_AT, TYPE_WORDS, function(row: integer): Identity
+            return identityAt(section, row)
+        end)
+    }
+end
+
+--- The entry of the function `identity`, or nil when the section has none.
+--- @raises string when the section is damaged
+export function find(section: Section, identity: Identity): Entry?
+    local wanted = key(identity)
+    local low: integer, high: integer = 0, section.count
+    while low < high do
+        local middle = (low + high) // 2
+        local row = section.index + middle * INDEX_WORDS * WORD
+        local found = word(section.read, section.bytes, row)
+        if found == wanted then
+            local at = word(section.read, section.bytes, row + WORD)
+            local named = identityAt(section, at)
+            if named.digest ~= identity.digest or named.symbol ~= identity.symbol then
+                return nil
+            end
+
+            return decode(section, at, identity)
+        elseif found < wanted then
+            low = middle + 1
+        else
+            high = middle
+        end
+    end
+
+    return nil
+end
+
+--- Whether `entry` can run in place of a function whose body's digest is
+--- `digest` and that has `instructions` instructions. Code built on another
+--- function's body or on the types a call reaches is refused, since nothing
+--- here can tell whether they are what they were.
+export function matches(entry: Entry, digest: integer, instructions: integer): boolean
+    return entry.body == digest and #entry.entries == instructions and #entry.bodies == 0 and #entry.types == 0
+end
+
+--- `entry`'s code as it runs at address `at`, with every relocation filled:
+--- `bytecode` is the address of the function's first instruction, and `resolve`
+--- answers that of a function of the runtime's.
+--- @raises string when an address does not fit its place
+export function relocate(entry: Entry, at: integer, bytecode: integer, resolve: function(string): integer): string
+    return patch.fill(entry.code, entry.relocations, at, function(name: string): integer
+        return name == BYTECODE and bytecode or name == CODE and at or resolve(name)
+    end)
+end
