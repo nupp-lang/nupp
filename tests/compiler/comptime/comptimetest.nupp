@@ -977,9 +977,22 @@ function M.boundsAnEndlessLoop(): nil
         end
     end
     assert(
-        found and (found:find("steps", 1, true) or found:find("timeout", 1, true)),
+        found and found:find("exceeded 100000 steps", 1, true),
         "the diagnostic names the bound: " .. tostring(found)
     )
+end
+
+-- The bound counts loop iterations and calls, never time, so the last iteration
+-- it allows is the same one on every machine.
+function M.aLoopReachesItsBoundAtTheSameCountEverywhere(): nil
+    local function counting(limit: integer): string
+        return "return comptime do local n = 0 for i = 1, " .. tostring(limit) .. " do n = i end return n end"
+    end
+    local codes = errorsOf(counting(100000))
+    testAssert.eq(#codes, 0, "the last iteration the bound allows")
+    local past, diags = errorsOf(counting(100001))
+    testAssert.eq(past[1], "NUPP2412", "the first iteration past the bound")
+    assert(diags[1].msg:find("exceeded 100000 steps", 1, true), diags[1].msg)
 end
 
 function M.aTypeFunctionArgumentCarriesBytesNoEncodingWouldRead(): nil
