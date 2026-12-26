@@ -11,8 +11,12 @@
 -- `link1` holds the `Point` of one of them, `link2` holds what `link1` holds, and
 -- `reader` reads a field through the end of the chain, one, two or three modules
 -- from the declaration, requiring only the module next to it. An edit renames a
--- field, changes a field's type, swaps one `Point` for the other module's, or adds
--- or drops an import.
+-- field, changes a field's type, swaps one `Point` for the other module's, adds or
+-- drops an import, or rewrites a function's body and leaves its signature.
+--
+-- The warm session keeps each function's check and walks only those an edit can
+-- change. After a project's last edit, a new session is offered what the warm one
+-- kept, as a later process is.
 --
 -- `warmcheck.json` beside this is the check: `.github/scripts/run-compiler-check.lua`
 -- runs it within 60 s and holds it to its floor of projects, and each project is a
@@ -86,7 +90,8 @@ local function link(project: any, name: string, target: string, held: string): s
             "end",
             "",
             "export function make(): Holder",
-            "    return Holder(inner = source.make())",
+            project.rewritten[name] and "    local held = Holder(inner = source.make())\n    return held"
+            or "    return Holder(inner = source.make())",
             "end",
             "",
         },
@@ -107,8 +112,13 @@ local function sources(project: any): {[string]: string}
             {
                 import(project, "reader", nearest),
                 "",
-                "local read: " .. project.reads.type .. " = source.make()." .. path .. project.reads.field,
-                "print(read)",
+                "local function read(): " .. project.reads.type,
+                project.rewritten.reader
+                and "    local made = source.make()\n    return made." .. path .. project.reads.field
+                or "    return source.make()." .. path .. project.reads.field,
+                "end",
+                "",
+                "print(read())",
                 "",
             },
             "\n"
@@ -116,8 +126,8 @@ local function sources(project: any): {[string]: string}
     }
 end
 
-local function open(texts: {[string]: string}): any
-    local session = incremental.new(ROOT, {memoryOnly = true, cache = false, config = {}})
+local function open(texts: {[string]: string}, bodies: boolean?): any
+    local session = incremental.new(ROOT, {memoryOnly = true, cache = false, bodies = bodies, config = {}})
     for _, file in ipairs(FILES) do
         session.openDocument(ROOT .. "/" .. file .. ".nupp", texts[file])
     end
@@ -195,7 +205,7 @@ end
 local function edit(project: any, next_: any): string
     local owner = next_(2) == 1 and "shapes" or "twin"
     local point = project[owner]
-    local kind = next_(4)
+    local kind = next_(5)
     if kind == 1 then
         point.field = FIELDS[next_(#FIELDS)]
         return "name " .. owner .. ".Point's field " .. point.field
@@ -207,6 +217,10 @@ local function edit(project: any, next_: any): string
         return "take Point from " .. project.origin
     end
     local file = ({"link1", "link2", "reader"})[next_(3)] as string
+    if kind == 4 then
+        project.rewritten[file] = not project.rewritten[file]
+        return "rewrite the body in " .. file
+    end
     project.dropped[file] = not project.dropped[file]
 
     return (project.dropped[file] and "drop" or "add") .. " the import in " .. file
@@ -221,9 +235,10 @@ local function run(program: integer): nil
         twin = {field = FIELDS[next_(#FIELDS)], type = TYPES[next_(#TYPES)]},
         reads = {field = "x", type = "integer"},
         dropped = {},
+        rewritten = {},
     }
     local texts = sources(project)
-    local warm = open(texts)
+    local warm = open(texts, true)
     local previous = open(texts)
     local wanted, kept = verdicts(previous), records(previous)
     local history: {string} = {}
@@ -261,6 +276,15 @@ local function run(program: integer): nil
             end
         end
         texts, wanted, kept = edited, want, now
+    end
+    local later = open(texts, true)
+    for _, file in ipairs(FILES) do
+        local path = ROOT .. "/" .. file .. ".nupp"
+        later.bodies.offer(path, warm.bodies.text(path))
+    end
+    local got = verdicts(later)
+    for _, file in ipairs(FILES) do
+        hold(file, "a later process's check", got[file] as string, wanted[file] as string)
     end
 end
 

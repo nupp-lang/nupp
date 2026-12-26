@@ -102,13 +102,13 @@ way this spec adds its own:
 
 ### Query kinds
 
-A query kind is declared once, in `src/nupp/compiler/queries/<kind>.nupp`:
-its key struct, its result type, the function that computes it, the
-equality that decides cutoff, the content key it is written out under, and
-its record codec. A generator collects the declarations at build time and
-writes the kind numbering, the engine's dispatch `switch` over kinds, and the
-record codec table. Its output is closed, with no registration or lookup by
-name at run time, and is not checked in.
+A query kind is declared once, in
+`src/nupp/compiler/queries/kinds/<kind>.nupp`: the function that computes it,
+the equality that decides cutoff, the content key it is asked for and written
+out under, and its record codec. A generator reads the declarations and writes
+the kind numbering, the engine's dispatch over kinds, and the record codec
+table. Its output is closed, with no registration or lookup by name at run
+time. It is checked in, and a test fails when it is stale.
 
 A checked-in list, `src/nupp/compiler/queries/kinds.list`, fixes each kind's
 number, because records on disk carry it. A new kind appends to the list, and
@@ -214,9 +214,7 @@ the compiler runs on the new core, and no phase here waits on them.
 
 The engine, the queries and the flat data are compiler sources, so they use
 only what the pinned image understands, as
-[the stage-zero rules](../../../AGENTS.md#the-stage-zero-compiler) say. They
-are written in the new edition, which is why the first phase waits on
-editions-and-migration. Arrays of structs and fixed-width integers exist in
+[the stage-zero rules](../../../AGENTS.md#the-stage-zero-compiler) say. Arrays of structs and fixed-width integers exist in
 the language today, and the scratch arrays need no language region.
 
 ### Deletions
@@ -275,7 +273,6 @@ graph TD
     incr_delete_module_graph["incr-delete-module-graph Delete the module graph and its records (R8)"]
     incr_delete_record_syntax["incr-delete-record-syntax Delete the record-tree syntax (R8)"]
   end
-  spec_editions_and_migration[["spec editions-and-migration"]]
   incr_query_kinds --> incr_engine_core
   incr_engine_core --> incr_timing
   incr_timing --> incr_intern
@@ -291,16 +288,14 @@ graph TD
   incr_mapped_file --> incr_disk_cache
   incr_disk_cache --> incr_delete_module_graph
   incr_delete_module_graph --> incr_delete_record_syntax
-  spec_editions_and_migration --> incr_query_kinds
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `incr-engine` Build the query engine (**PHASE**)
-  - [ ] `incr-query-kinds` Declare query kinds in their own files (R6)
-    - Depends on spec: `editions-and-migration`
-    - Each kind is one file under `src/nupp/compiler/queries/`, and the generator writes the kind numbering, the engine's dispatch `switch` and the record codec table from them, with no lookup by name at run time.
+  - [x] `incr-query-kinds` Declare query kinds in their own files (R6)
+    - Each kind is one file under `src/nupp/compiler/queries/kinds/`, and the generator writes the kind numbering, the engine's dispatch and the record codec table from them, with no lookup by name at run time.
     - A test fixture kind is added by a diff that touches only its file, `kinds.list` and its test, and the completeness test fails when a kind lacks a codec, a content key or an engine case.
   - [x] `incr-engine-core` Validate, recompute and cut off per entry (R1, R3)
     - In-process tests show that an unchanged input reruns nothing, that a result equal to its last value stops invalidation at that entry, and that a recursive group reaches one fixed point.
