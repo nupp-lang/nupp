@@ -1,0 +1,109 @@
+--[[
+The names a search is asked for, and which declarations each one names.
+
+A name matches from its end, one dotted part at a time, so `File.close` names the
+`close` of every type called `File`. A `*` stands for any run of characters in one
+part.
+]]
+module nupp.tools.search.names
+
+local fixits = require("nupp.compiler.check.fixits")
+
+--- What was asked for.
+export type Query = {
+    text: string,
+    parts: {string},
+
+    --- The last part, which a declaration's own name has to match.
+    last: string,
+
+    --- Set when a part holds a `*`.
+    pattern: boolean,
+
+    --- Text that every file declaring a match holds, or "" when there is none.
+    needle: string
+}
+
+--- Reads a name as it was typed. `File:close` is `File.close`.
+---
+--- @return the query, or nil and what is wrong with the name
+export function parse(text: string): (Query?, string?)
+    local name = text:gsub(":", ".")
+    local parts: {string} = {}
+    for part in (name .. "."):gmatch("(.-)%.") do
+        if not part:match("^[%w_*]+$") then
+            return nil, ("%q is not a name; write one such as close, File.close or 'file*'"):format(text)
+        end
+        parts[#parts + 1] = part
+    end
+    local last = parts[#parts] as string
+    local needle = ""
+    for run in last:gmatch("[^*]+") do
+        if #run > #needle then
+            needle = run
+        end
+    end
+
+    return {text = name, parts = parts, last = last, pattern = name:find("*", 1, true) ~= nil, needle = needle}, nil
+end
+
+local function partMatches(wanted: string, part: string): boolean
+    if not wanted:find("*", 1, true) then
+        return wanted == part
+    end
+
+    -- A name part holds only word characters, so nothing else needs escaping.
+
+    return part:match("^" .. wanted:gsub("%*", ".*") .. "$") ~= nil
+end
+
+--- Whether `full`, a dotted name, ends in what `query` names.
+export function matches(query: Query, full: string): boolean
+    local parts: {string} = {}
+    for part in full:gmatch("[^.]+") do
+        parts[#parts + 1] = part
+    end
+    local skipped = #parts - #query.parts
+    if skipped < 0 then
+        return false
+    end
+    for index = #query.parts, 1, -1 do
+        if not partMatches(query.parts[index] as string, parts[skipped + index] as string) then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- The last part of a dotted name.
+export function lastPart(name: string): string
+    return name:match("([^.]+)$") or name
+end
+
+-- The keywords a declaration's name follows.
+const INTRODUCERS = {"function", "record", "interface", "struct", "type", "const"}
+
+--- Adds to `into` every name that `source` seems to declare. It reads text alone, so
+--- it can be asked of a whole project, and what it finds is only ever suggested.
+export function gather(source: string, into: {[string]: boolean}): nil
+    for _, introducer in ipairs(INTRODUCERS) do
+        for name in source:gmatch("%f[%w_]" .. introducer .. "%s+([%a_][%w_.:]*)") do
+            into[lastPart((name:gsub(":", ".")))] = true
+        end
+    end
+end
+
+--- The candidate nearest to `name`, when one is near enough to have been meant.
+export function nearest(name: string, candidates: {[string]: boolean}): string?
+    local listed: {string} = {}
+    for candidate in pairs(candidates) do
+        -- The distance between two names is at least the difference in their lengths.
+        if math.abs(#candidate - #name) <= 2 then
+            listed[#listed + 1] = candidate
+        end
+    end
+    table.sort(listed)
+
+    return fixits.nearest(name, listed)
+end

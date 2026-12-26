@@ -12,6 +12,7 @@ module nupp.tools.build.manifest
 
 local aotTargets = require("nupp.compiler.aot.target")
 local check = require("nupp.compiler.check")
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local fs = require("nupp.compiler.fs")
 local native = require("nupp.compiler.native")
 local packagemanifest = require("nupp.compiler.packagemanifest")
@@ -1610,7 +1611,7 @@ end
 
 --- What is wrong with a `package.nupp`'s text, as diagnostics at the keys it
 --- concerns: what an editor shows in the file, and a check of it reports.
-export function diagnose(source: string, path: string): {any}
+export function diagnose(source: string, path: string): {diagnosticMod.Diagnostic}
     local loaded, refused = packagemanifest.parse(source, path)
     local message, at = refused and refused.message, refused and refused.at
     if loaded ~= nil then
@@ -1621,19 +1622,8 @@ export function diagnose(source: string, path: string): {any}
         end
         message, at = tostring(err), writtenAt(tostring(err), filename, loaded.positions)
     end
-    at = at or {offset = 1, length = 0, line = 1, col = 1}
 
-    return {
-        {
-            filename = path,
-            code = "NUPP0002",
-            msg = message,
-            offset = at.offset,
-            length = at.length,
-            line = at.line,
-            col = at.col
-        }
-    }
+    return {diagnosticMod.at(path, at and at.offset or 1, at and at.length or 0, "NUPP0002", message or "")}
 end
 
 --- Reads the manifest in `root` and validates the whole of it.
@@ -1651,7 +1641,9 @@ local function read(root: string): (Config?, string?)
     local valid, err = validateManifest(config, fs.basename(path))
     if not valid then
         local where = writtenAt(tostring(err), fs.basename(path), loaded.positions)
-        return nil, "nupp: " .. (where and packagemanifest.described(path, tostring(err), where) or tostring(err))
+        return nil, "nupp: " .. (
+            where and packagemanifest.described(path, tostring(err), loaded.source, where) or tostring(err)
+        )
     end
 
     return config

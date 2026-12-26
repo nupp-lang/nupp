@@ -113,6 +113,26 @@ local function encodeForStore(path: string, value: any): string?
     return nil
 end
 
+--- Encodes one entry's value, or nil when the codec refuses it.
+---
+--- Opening a store decodes every entry in it. A store that holds many large entries,
+--- of which one command reads a few, keeps them packed and unpacks what it reads.
+export function pack(value: any): string?
+    local ok, text = pcall(buffer.encode, value)
+
+    return ok and text or nil
+end
+
+--- The value `pack` encoded, or nil when `text` is not one.
+export function unpack(text: any): any
+    if type(text) ~= "string" then
+        return nil
+    end
+    local ok, value = pcall(buffer.decode, text)
+
+    return ok and value or nil
+end
+
 --- Seals an encoded body, preserving the file's other compiler stamps.
 ---
 --- Failed writes are reported and leave the store dirty for a later retry.

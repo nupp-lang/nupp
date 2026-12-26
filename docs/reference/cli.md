@@ -22,6 +22,7 @@ The commands, in the order `nupp help` lists them:
 - [`check`](#check): type-check source without building it
 - [`duplicates`](#duplicates): find repeated statements across project sources
 - [`fmt`](#fmt): format Nupp source
+- [`grep`](#grep): find a definition by name, and every use of it
 - [`build`](#build): build a configured project target
 - [`clean`](#clean): remove build outputs configured in the manifest
 - [`bench`](#bench): run isolated benchmark programs
@@ -848,6 +849,138 @@ src/messy.nupp
 
 See [fmt.md](../learn/tooling/formatter.md) for the rules the formatter applies and for the
 `fmt` table in the manifest.
+
+### `grep`
+
+```text [nupp grep --help]
+Finds what a name declares and every use of it.
+
+A name can be bare or qualified by its type, its module or both. Uses come from
+the types the compiler knows, so another type's method of the same name is
+never listed. A * matches any part of a name and lists the definitions alone.
+
+Examples:
+
+    nupp grep File.close
+    nupp grep --callers app.file.File.close
+    nupp grep --show close
+    nupp grep '*lower*'
+
+Usage:
+  nupp grep [options] NAME
+
+Arguments:
+  NAME  The name to find.
+
+Options:
+  --show          Prints each whole definition with its doc comment, and no
+                  uses.
+  --outline       Prints a type's members or a module's exports, and no uses.
+  --callers       Lists each function that calls the name, with its number of
+                  calls.
+  --any           Lists the calls on values of unknown type instead of counting
+                  them.
+  --deps          Searches the standard library and the packages the project
+                  uses, too.
+  --root DIR      Project root.
+  --format FORMAT, --json, --text
+                  Output format.
+  --json-lines    Writes each result as a line of JSON as soon as it is found.
+  --schema        Prints the JSON schema of the output.
+  -h, --help      Show this help
+  --color[=WHEN]  When to color output: always, never, or auto
+  --no-color      Never color output
+```
+
+The definition comes first, then a blank line and the uses. Each line is a path,
+a line number and the source line:
+
+```text [nupp grep greet.greet]
+src/greet.nupp:2    local function greet(name: string): string
+
+src/greet.nupp:6    return {greet = greet}
+src/main.nupp:3    print(greet.greet("world"))
+```
+
+Uses come from the types the checker knows, so `File.close` never lists another
+type's `close`, and a bare `install()` inside `foo.gpu` is listed under
+`foo.gpu.install`.
+
+A name matches from its end. `close`, `File.close` and `app.file.File.close` all
+find the same method, and `close` does not find `closeAll`. A name that several
+declarations share prints each one with its own uses, and more than ten print the
+definitions alone. Quote a pattern so the shell does not expand it:
+
+```bash
+nupp grep '*lower*'
+```
+
+A use that reaches the declaration some other way says so:
+
+- A call through a local is followed by `through` and the local's name, when that
+  local is a `const` or is never assigned again.
+- A call through an interface the method implements is listed under
+  `through an interface:`, because it may reach another implementation.
+- A call on a value of type `any` is only counted. `--any` lists those calls.
+
+Finding a definition, a pattern, `--show` and `--outline` read the parsed source
+and check nothing. Uses need a check, which is kept, so a second search checks
+only the modules an edit reached. A file with errors is still searched, and the
+output names it because its uses may be incomplete.
+
+`--json` prints one document when the search ends, and `--json-lines` prints each
+result as it is found. A use's `relation` is `call`, `reference`, `local`,
+`interface` or `any`:
+
+```json [nupp grep --json greet.greet]
+{
+  "definitions": [
+    {
+      "file": "src/greet.nupp",
+      "kind": "function",
+      "module": "greet",
+      "name": "greet.greet",
+      "range": {
+        "end": {"column": 21, "line": 2, "offset": 49},
+        "start": {"column": 16, "line": 2, "offset": 44}
+      },
+      "text": "local function greet(name: string): string",
+      "uses": [
+        {
+          "file": "src/greet.nupp",
+          "kind": "function",
+          "module": "greet",
+          "name": "greet.greet",
+          "range": {
+            "end": {"column": 22, "line": 6, "offset": 127},
+            "start": {"column": 17, "line": 6, "offset": 122}
+          },
+          "relation": "reference",
+          "text": "return {greet = greet}"
+        },
+        {
+          "file": "src/main.nupp",
+          "kind": "function",
+          "module": "main",
+          "name": "greet.greet",
+          "range": {
+            "end": {"column": 18, "line": 3, "offset": 50},
+            "start": {"column": 13, "line": 3, "offset": 45}
+          },
+          "relation": "call",
+          "text": "print(greet.greet(\"world\"))"
+        }
+      ]
+    }
+  ],
+  "incomplete": [],
+  "ok": true,
+  "query": "greet.greet"
+}
+```
+
+A name with no match exits with status `1` and suggests the nearest names.
+[`nupp lsp references --symbol`](#lsp) gives the same answer.
 
 ### `build`
 
@@ -2038,9 +2171,9 @@ operations are `nupp lsp inspect`, `nupp lsp definition`,
 `nupp lsp actions`.
 Artifact operations are `nupp lsp artifacts` and `nupp lsp artifact`.
 
-Operation-only options: references only: `--include-declaration`;
-symbols only: `--file`; rename only: `--write`; actions only: `--only`;
-artifact only: `--kind`.
+Operation-only options: references only: `--include-declaration` and
+`--symbol`; symbols only: `--file`; rename only: `--write`; actions only:
+`--only`; artifact only: `--kind`.
 Ask `nupp lsp <operation> --schema` for an operation's JSON schema.
 Source positions are one-based byte line and column numbers. Rename
 previews by default and changes files only with `--write`.
@@ -2059,7 +2192,8 @@ Commands:
   serve       Run the language server over stdio.
   inspect     Describe the symbol at a position.
   definition  Find where the symbol at a position is defined.
-  references  Find semantic references to the symbol at a position.
+  references  Find semantic references to the symbol at a position, or to a
+              name.
   symbols     Search workspace or document symbols.
   rename      Rename a symbol and every semantic reference to it.
   actions     List code actions available at a position.
@@ -2119,6 +2253,15 @@ the declaration with `--include-declaration`:
 }
 ```
 
+A method's references include the calls that reach it through an interface it
+implements. Each carries an `interface` field, such as `Closeable.close`. With
+`--symbol NAME` in place of a position, `references` gives the answer
+[`nupp grep`](#grep) does:
+
+```bash
+nupp lsp references --json --symbol greet.greet
+```
+
 `rename` previews as a diff and changes files only with `--write`:
 
 ```text [nupp lsp rename src/greet.nupp 2 16 hello]
@@ -2148,7 +2291,7 @@ function greet src/greet.nupp:2:16
 ```
 
 `nupp help lsp` shows a merged option list; each of `--include-declaration`,
-`--file`, `--only` and `--write` belongs to exactly one operation. Every
+`--symbol`, `--file`, `--only` and `--write` belongs to exactly one operation. Every
 operation prints its own schema for `--schema`.
 
 ::: seealso
@@ -2255,6 +2398,7 @@ Commands:
   duplicates       Finds repeated statements across project sources, including
                    function sections.
   fmt              Format Nupp source.
+  grep             Finds what a name declares and every use of it.
   build            Build a configured project target.
   clean            Remove build outputs configured in the manifest.
   bench            Run isolated benchmark programs.

@@ -348,7 +348,7 @@ function M.aRequireChainDeeperThanTheStackIsChecked(): nil
     local top = ("%s/m%d.nupp"):format(dir, count - 1)
     local ok, r = pcall(inc.checkFile, top)
     assert(ok, "the chain is checked rather than overflowing: " .. tostring(r))
-    testAssert.eq(#r.diags, 0, r.diags[1] and r.diags[1].msg or "clean")
+    testAssert.eq(#r.diags, 0, r.diags[1] and r.diags[1].message or "clean")
 
     -- An interface edit at the bottom rechecks the whole chain above it.
     inc.changeDocument(
@@ -425,7 +425,7 @@ function M.recursiveDerivedGraphRechecksAcrossThreeModules(): nil
         #cold.diags,
         0,
         "three-module recursive derive checks cold: " .. (
-            cold.diags[1] and (cold.diags[1].code .. " " .. cold.diags[1].msg) or "clean"
+            cold.diags[1] and (cold.diags[1].code .. " " .. cold.diags[1].message) or "clean"
         )
     )
     local coldChecks = inc.q.stats.checkModule
@@ -1060,7 +1060,7 @@ function M.reflectionDependsOnlyOnTheExportedTypeItReads(): nil
     local initial = inc.checkFile(mainPath)
     local initialCodes = {}
     for _, diagnostic in ipairs(initial.diags) do
-        initialCodes[#initialCodes + 1] = diagnostic.code .. ": " .. diagnostic.msg
+        initialCodes[#initialCodes + 1] = diagnostic.code .. ": " .. diagnostic.message
     end
     testAssert.eq(
         #initial.diags,
@@ -1333,7 +1333,7 @@ function M.aCycleMemberCheckedThroughAnUnfinishedInterfaceIsCheckedAgain(): nil
     local inc = incremental.new(dir, {cache = false})
     testAssert.eq(#inc.checkFile(dir .. "/calls.nupp").diags, 0, "the cycle's root checks clean")
     local graph = inc.checkFile(dir .. "/graph.nupp").diags
-    testAssert.eq(#graph, 0, graph[1] and graph[1].msg or "the member reads the root's finished constants")
+    testAssert.eq(#graph, 0, graph[1] and graph[1].message or "the member reads the root's finished constants")
     testAssert.eq(#inc.checkFile(dir .. "/native.nupp").diags, 0, "and so does the module between them")
     local user = inc.checkFile(dir .. "/user.nupp").diags
     testAssert.eq(user[1] and user[1].code, "NUPP2001", "a dependent sees the constant's real type")
@@ -1444,7 +1444,7 @@ function M.aMethodSignatureNamesWhatItsLocalsRequire(): nil
 
     local inc = incremental.new(dir, {cache = false})
     local diags = inc.checkFile(dir .. "/pkg/b.nupp").diags
-    testAssert.eq(#diags, 0, "the methods take pkg.dep's types: " .. tostring(diags[1] and diags[1].msg))
+    testAssert.eq(#diags, 0, "the methods take pkg.dep's types: " .. tostring(diags[1] and diags[1].message))
 
     loader("helpers.scratchdir").remove(dir)
 end
@@ -1489,7 +1489,7 @@ function M.aRecordClaimNamesWhatItsLocalsRequire(): nil
 
     local inc = incremental.new(dir, {cache = false})
     local diags = inc.checkFile(dir .. "/main.nupp").diags
-    testAssert.eq(#diags, 0, "pkg.b's exports are whole: " .. tostring(diags[1] and diags[1].msg))
+    testAssert.eq(#diags, 0, "pkg.b's exports are whole: " .. tostring(diags[1] and diags[1].message))
 
     loader("helpers.scratchdir").remove(dir)
 end
@@ -1523,7 +1523,7 @@ function M.anAliasASignatureNamesReadsWhatItsLocalsRequire(): nil
 
     local inc = incremental.new(dir, {cache = false})
     local diags = inc.checkFile(dir .. "/pkg/b.nupp").diags
-    testAssert.eq(#diags, 0, "the alias names pkg.dep's type: " .. tostring(diags[1] and diags[1].msg))
+    testAssert.eq(#diags, 0, "the alias names pkg.dep's type: " .. tostring(diags[1] and diags[1].message))
     for path in pairs(inc.q.memo.checkModule) do
         assert(not path:find("/alias.nupp", 1, true), "a local's name loads no module")
     end

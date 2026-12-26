@@ -1,0 +1,785 @@
+--[[
+Search by name: what a name declares, and every use of it.
+
+`find` is the one search. `nupp grep` prints what it returns, `nupp lsp references
+--symbol` returns it as it is, and an editor asks the language server for the same.
+
+What declares a name comes from parsed source, so a definition is known before
+anything is checked. Uses come from the checker, module by module, starting with the
+one that holds the definition.
+]]
+module nupp.tools.search
+
+local declarations = require("nupp.tools.search.declarations")
+local index = require("nupp.tools.search.index")
+local keptMod = require("nupp.tools.search.kept")
+local names = require("nupp.tools.search.names")
+local resolve = require("nupp.tools.search.resolve")
+
+--- A 1-based byte position.
+export type Position = {
+    line: integer,
+    column: integer,
+    offset: integer
+}
+
+export type Range = {
+    start: Position,
+    ["end"]: Position
+}
+
+--- How a use names what it uses.
+export type Relation = "any" | "call" | "interface" | "local" | "reference"
+
+--- One use.
+export type Use = {
+    --- The full name of the declaration used. For an `interface` use that is the
+    --- interface's method.
+    name: string,
+    kind: string,
+
+    --- The module the use is in.
+    module: string,
+    file: string,
+    range: Range,
+
+    --- The source line.
+    text: string,
+    relation: Relation,
+
+    --- The local a `local` use goes through.
+    through: string?,
+
+    --- The full name of the function the use is in.
+    caller: string?
+}
+
+--- One function that calls what was searched for.
+export type Caller = {
+    name: string,
+    kind: string,
+    module: string,
+    file: string,
+    range: Range,
+    text: string,
+
+    --- How many calls it makes.
+    calls: integer,
+
+    --- The interface's method, when it calls through one.
+    interface: string?
+}
+
+--- One place a thing is declared.
+export type Site = {
+    file: string,
+    range: Range,
+    text: string,
+
+    --- The whole declaration from its doc comment to its end, when asked for.
+    source: string?
+}
+
+--- One member of an outline.
+export type Member = {
+    name: string,
+    kind: string,
+    range: Range,
+    text: string,
+
+    --- Whether it is an interface method with a body.
+    default: boolean?
+}
+
+--- A method that implements an interface's.
+export type Implementation = {
+    name: string,
+    kind: string,
+    module: string,
+    file: string,
+    range: Range,
+    text: string
+}
+
+--- One declaration that has the name.
+export type Definition = {
+    name: string,
+    kind: string,
+    module: string,
+    file: string,
+    range: Range,
+    text: string,
+    source: string?,
+
+    --- The public names it is published under, when another module publishes it.
+    public: {string}?,
+
+    --- Where else it is declared, as an overloaded function is.
+    also: {Site}?,
+    members: {Member}?,
+    uses: {Use}?,
+    callers: {Caller}?,
+
+    --- The methods that implement it, when it is an interface's.
+    implementations: {Implementation}?
+}
+
+--- What a search found.
+export type Result = {
+    query: string,
+    definitions: {Definition},
+
+    --- Whether so many definitions have the name that their uses were left out.
+    truncated: boolean?,
+
+    --- The calls of a method of this name on a value whose type isn't known, which
+    --- may or may not reach a definition.
+    unresolved: {
+        count: integer,
+        uses: {Use}?
+    }?,
+
+    --- The files with errors, whose uses may be missing.
+    incomplete: {string},
+
+    --- Names that may have been meant, when nothing has this one.
+    suggestions: {string}?
+}
+
+--- What to look for besides the definitions.
+export type Options = {
+    --- Leaves the uses out, so nothing is checked.
+    definitionsOnly: boolean?,
+
+    --- Adds the source of each definition, and leaves the uses out.
+    show: boolean?,
+
+    --- Adds the members of each definition, and leaves the uses out.
+    outline: boolean?,
+
+    --- Lists the functions that call each definition in place of its uses.
+    callers: boolean?,
+
+    --- Lists the calls on values whose type isn't known, and doesn't only count them.
+    any: boolean?,
+
+    --- Searches the library and the packages the project uses, too.
+    dependencies: boolean?
+}
+
+--- Told of each result as soon as it is known. Every definition comes first, before
+--- anything is checked.
+export type Listener = {
+    definition: function(definition: Definition): nil,
+    use: function(definition: Definition, use: Use): nil,
+    unresolved: function(use: Use): nil
+}
+
+--- One project's search.
+export type Search = {
+    --- Finds what `name` declares and uses.
+    ---
+    --- @return the result, or nil and what is wrong with `name`
+    find: function(name: string, options: Options, listener: Listener?): (Result?, string?),
+
+    --- How many modules were checked and how many files parsed, for tests.
+    checked: function(): integer,
+    parsed: function(): integer,
+
+    --- Keeps what was worked out for the next command.
+    save: function(): nil
+}
+
+--- The most definitions whose uses are listed.
+export const MAX_DEFINITIONS: integer = 10
+
+const MAX_SUGGESTIONS: integer = 5
+
+-- A file's text with where its lines start, so that a byte becomes a line.
+local type Source = {
+    text: string,
+    starts: {integer}
+}
+
+--- Opens a search of the project `inc` reads.
+---
+--- @param inc the project's query graph
+--- @param checkpoint called before each file is read for its uses, for a caller that
+---     can be asked to stop
+export function new(inc: any, checkpoint: (function(): nil)?): Search
+    local project = index.new(inc)
+    local kept = keptMod.new(project)
+    local forwards = resolve.publisher(project)
+    local sources: {[string]: Source} = {}
+
+    local function sourceOf(path: string): Source
+        local known = sources[path]
+        if known == nil then
+            local text = project.text(path) or ""
+            local starts: {integer} = {1}
+            for at in text:gmatch("\n()") do
+                starts[#starts + 1] = at as any
+            end
+            known = {text = text, starts = starts}
+            sources[path] = known
+        end
+
+        return known
+    end
+
+    local function positionAt(source: Source, offset: integer): Position
+        local low: integer, high: integer = 1, #source.starts
+        while low < high do
+            local middle = (low + high + 1) // 2
+            if (source.starts[middle] as integer) <= offset then
+                low = middle
+            else
+                high = middle - 1
+            end
+        end
+
+        return {line = low, column = offset - (source.starts[low] as integer) + 1, offset = offset}
+    end
+
+    local function rangeOf(path: string, offset: integer, length: integer): Range
+        local source = sourceOf(path)
+
+        return {start = positionAt(source, offset), ["end"] = positionAt(source, offset + length)}
+    end
+
+    local function lineAt(path: string, line: integer): string
+        local source = sourceOf(path)
+        local from = source.starts[line] or #source.text + 1
+        local text = source.text:sub(from, (source.starts[line + 1] or #source.text + 2) - 1)
+
+        return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+    end
+
+    local function siteOf(path: string, declaration: declarations.Declaration, show: boolean): Site
+        local source: string? = nil
+        if show then
+            local text = sourceOf(path).text
+            local from = declaration.doc or declaration.from
+            -- Start at the line's indentation, so the lines under it keep theirs.
+            local indentation = text:sub(1, from - 1):match("\n([ \t]*)$") or ""
+            source = indentation .. text:sub(from, declaration.to - 1)
+        end
+
+        return {
+            file = project.shown(path),
+            range = rangeOf(path, declaration.offset, #declaration.name),
+            text = declaration.signature,
+            source = source,
+        }
+    end
+
+    local function describe(thing: resolve.Thing, options: Options): Definition
+        local show = options.show == true
+        local file = project.shown(thing.path)
+        if #thing.sites == 0 then
+            return {
+                name = thing.name,
+                kind = "module",
+                module = thing.module,
+                file = file,
+                range = rangeOf(thing.path, 1, 0),
+                text = "module " .. thing.name,
+                source = show and sourceOf(thing.path).text or nil,
+            }
+        end
+        local sites: {Site} = {}
+        for _, declaration in ipairs(thing.sites) do
+            sites[#sites + 1] = siteOf(thing.path, declaration, show)
+        end
+        local first = table.remove(sites, 1) as Site
+
+        return {
+            name = thing.name,
+            kind = thing.kind,
+            module = thing.module,
+            file = file,
+            range = first.range,
+            text = first.text,
+            source = first.source,
+            also = #sites > 0 and sites or nil,
+        }
+    end
+
+    -- A type's members, or a module's exports with the members of none of them.
+    local function outline(thing: resolve.Thing): {Member}
+        local found: {Member} = {}
+        local file = project.declared(thing.path)
+        local holder = thing.key ~= "" and names.lastPart(thing.name) or nil
+        local owner = holder and (thing.sites[1] as declarations.Declaration).path or nil
+        for _, declaration in ipairs(file and file.declarations or {}) do
+            local listed = declaration.owner == owner
+                and (owner ~= nil or declaration.exported and not declaration.path:find(".", 1, true))
+            if listed then
+                found[
+                    #found + 1
+                ] = {
+                    name = declaration.name,
+                    kind = declaration.kind,
+                    range = rangeOf(thing.path, declaration.offset, #declaration.name),
+                    text = declaration.signature,
+                    default = declaration.default,
+                }
+            end
+        end
+
+        return found
+    end
+
+    -- What the files at `paths` declare under the name.
+    local function declaring(query: names.Query, paths: {string}, into: {resolve.Thing}): nil
+        for _, path in ipairs(paths) do
+            local file = project.declared(path)
+            for _, thing in ipairs(file and resolve.things(file, function(declaration)
+                return (query.pattern or declaration.name == query.last)
+                    and names.matches(query, index.fullName(file.module, declaration.path))
+            end) or {}) do
+                into[#into + 1] = thing
+            end
+        end
+    end
+
+    local function modulesNamed(query: names.Query, paths: {string}, into: {resolve.Thing}): nil
+        for _, path in ipairs(paths) do
+            local module = project.moduleOf(path)
+            if module ~= path and module ~= index.GLOBALS and names.matches(query, module) then
+                into[#into + 1] = resolve.moduleThing(project, path)
+            end
+        end
+    end
+
+    local function amongDependencies(query: names.Query, into: {resolve.Thing}): nil
+        local holding: {string} = {}
+        for _, path in ipairs(project.dependencies()) do
+            local text = project.text(path)
+            if text and text:find(query.needle, 1, true) then
+                holding[#holding + 1] = path
+            end
+        end
+        modulesNamed(query, project.dependencies(), into)
+        declaring(query, holding, into)
+    end
+
+    -- Everything `query` could name, before names that stand for others are followed.
+    local function candidates(query: names.Query, options: Options): {resolve.Thing}
+        if not query.pattern and #query.parts > 1 then
+            -- A full name finds that declaration and nothing that only ends like it.
+            local exact = resolve.named(project, query.text)
+            if #exact > 0 then
+                return exact
+            end
+        end
+        local found: {resolve.Thing} = {}
+        modulesNamed(query, project.files(), found)
+        declaring(query, project.containing(query.needle), found)
+        if options.dependencies or #found == 0 then
+            amongDependencies(query, found)
+        end
+        -- `Buffer.close` where only a type `Buffer` stands for has the method.
+        for split = #query.parts - 1, 1, -1 do
+            if #found > 0 or query.pattern then
+                break
+            end
+            local holder = names.parse(table.concat(query.parts, ".", 1, split)) as names.Query
+            local rest = table.concat(query.parts, ".", split + 1)
+            local holders: {resolve.Thing} = {}
+            declaring(holder, project.containing(holder.needle), holders)
+            for _, thing in ipairs(holders) do
+                for _, member in ipairs(resolve.named(project, thing.name .. "." .. rest)) do
+                    found[#found + 1] = member
+                end
+            end
+        end
+
+        return found
+    end
+
+    -- The things the name declares. A name that only stands for another is followed to
+    -- it when it is exported, and is itself an answer only when nothing else is.
+    --
+    -- The exported names followed on the way go in `published`, by what they reached.
+    local function matching(
+        query: names.Query,
+        options: Options,
+        published: {[string]: {resolve.Thing}}
+    ): {resolve.Thing}
+        local found: {resolve.Thing} = {}
+        local locals: {resolve.Thing} = {}
+        local seen: {[string]: boolean} = {}
+
+        local function add(into: {resolve.Thing}, thing: resolve.Thing): nil
+            if not seen[resolve.id(thing)] then
+                seen[resolve.id(thing)] = true
+                into[#into + 1] = thing
+            end
+        end
+
+        for _, thing in ipairs(candidates(query, options)) do
+            local reached, passed = resolve.behind(project, thing)
+            local exported = false
+            for _, site in ipairs(thing.sites) do
+                exported = exported or site.exported
+            end
+            if resolve.id(reached) ~= resolve.id(thing) and not exported then
+                add(locals, thing)
+            else
+                if #passed > 0 then
+                    published[resolve.id(reached)] = passed
+                end
+                add(found, reached)
+            end
+        end
+
+        return #found > 0 and found or locals
+    end
+
+    local function suggestionsFor(query: names.Query): {string}
+        local found: {string} = {}
+        if query.pattern then
+            return found
+        end
+        if #query.parts > 1 then
+            -- The last part may be right and what qualifies it wrong.
+            local bare = names.parse(query.last) as names.Query
+            for _, thing in ipairs(matching(bare, {}, {})) do
+                if #found < MAX_SUGGESTIONS then
+                    found[#found + 1] = thing.name
+                end
+            end
+        end
+        if #found == 0 then
+            local written: {[string]: boolean} = {}
+            for _, path in ipairs(project.files()) do
+                names.gather(project.text(path) or "", written)
+            end
+            local nearest = names.nearest(query.last, written)
+            if nearest then
+                found[1] = nearest
+            end
+        end
+
+        return found
+    end
+
+    -- What a use can name, and how that relates to a definition.
+    local type Goal = {
+        thing: resolve.Thing,
+        definition: Definition,
+
+        --- The interface method it is, for a use that only may reach the definition.
+        interface: resolve.Thing?,
+
+        --- Set for a local name, whose uses are the ones that go through it.
+        through: string?
+    }
+
+    local type Goals = {
+        byId: {[string]: {Goal}},
+
+        --- The names a file has to hold to use any of them.
+        needles: {[string]: boolean},
+
+        --- The names of the functions, which a call on an unknown type may mean.
+        called: {[string]: boolean}
+    }
+
+    local function goalsFor(things: {resolve.Thing}, definitions: {Definition}): Goals
+        local goals: Goals = {byId = {}, needles = {}, called = {}}
+
+        local function add(as_: resolve.Thing, goal: Goal): nil
+            local id = resolve.id(as_)
+            local those = goals.byId[id] or {}
+            goals.byId[id] = those
+            those[#those + 1] = goal
+            goals.needles[names.lastPart(as_.name)] = true
+        end
+
+        for position, thing in ipairs(things) do
+            local definition = definitions[position] as Definition
+            local reached = resolve.behind(project, thing)
+            if resolve.id(reached) ~= resolve.id(thing) then
+                add(reached, {thing = reached, definition = definition, through = names.lastPart(thing.name)})
+                continue
+            end
+            add(thing, {thing = thing, definition = definition})
+            for _, forward in ipairs(forwards(thing)) do
+                add(forward, {thing = thing, definition = definition})
+            end
+            if declarations.isCallable(thing.kind) then
+                goals.called[names.lastPart(thing.name)] = true
+            end
+            for _, method in ipairs(resolve.interfaceMethods(project, thing)) do
+                add(method, {thing = method, definition = definition, interface = method})
+            end
+        end
+
+        return goals
+    end
+
+    -- The files that can hold a use, starting with the ones that hold a definition.
+    local function filesFor(things: {resolve.Thing}, goals: Goals, options: Options): {string}
+        local ordered: {string} = {}
+        local seen: {[string]: boolean} = {}
+        local holding: {[string]: boolean} = {}
+
+        local function add(path: string): nil
+            if not seen[path] then
+                seen[path] = true
+                ordered[#ordered + 1] = path
+            end
+        end
+
+        for needle in pairs(goals.needles) do
+            for _, path in ipairs(project.containing(needle)) do
+                holding[path] = true
+            end
+        end
+        for _, thing in ipairs(things) do
+            if holding[thing.path] then
+                add(thing.path)
+            end
+        end
+        for _, path in ipairs(project.files()) do
+            if holding[path] then
+                add(path)
+            end
+        end
+        if options.dependencies then
+            for _, path in ipairs(project.dependencies()) do
+                local text = project.text(path) or ""
+                for needle in pairs(goals.needles) do
+                    if text:find(needle, 1, true) then
+                        add(path)
+                        break
+                    end
+                end
+            end
+        end
+
+        return ordered
+    end
+
+    -- The methods that implement an interface's.
+    local function implementations(thing: resolve.Thing): {Implementation}?
+        local owner = resolve.ownerOf(project, thing)
+        if owner == nil or owner.kind ~= "interface" then
+            return nil
+        end
+        local name = names.lastPart(thing.name)
+        local found: {Implementation} = {}
+        for _, path in ipairs(project.containing(name)) do
+            local file = project.declared(path)
+            for _, method in ipairs(file and resolve.things(file, function(declaration)
+                return declaration.name == name and declaration.owner ~= nil
+            end) or {}) do
+                local holder = resolve.ownerOf(project, method)
+                for _, interface in ipairs(holder and resolve.interfacesOf(project, holder) or {}) do
+                    if resolve.id(interface) == resolve.id(owner) then
+                        local described = describe(method, {})
+                        found[
+                            #found + 1
+                        ] = {
+                            name = described.name,
+                            kind = described.kind,
+                            module = described.module,
+                            file = described.file,
+                            range = described.range,
+                            text = described.text,
+                        }
+                    end
+                end
+            end
+        end
+
+        return found
+    end
+
+    local function callersOf(uses: {Use}, called: {[Use]: string}): {Caller}
+        local found: {Caller} = {}
+        local byKey: {[string]: Caller} = {}
+        for _, use in ipairs(uses) do
+            local callerKey = called[use]
+            if callerKey then
+                local interface = use.relation == "interface" and use.name or nil
+                local key = use.file .. "\0" .. callerKey .. "\0" .. (interface or "")
+                local caller = byKey[key]
+                if caller == nil then
+                    local file = project.declared(callerKey:match("^[^%z]*") as string)
+                    local thing = file and resolve.things(file, function(declaration)
+                        return declaration.key == callerKey:match("%z(.*)$")
+                    end)[1] or nil
+                    local described = thing and describe(thing, {}) or nil
+                    caller = {
+                        name = described and described.name or use.module,
+                        kind = described and described.kind or "module",
+                        module = use.module,
+                        file = use.file,
+                        range = described and described.range or use.range,
+                        text = described and described.text or "module " .. use.module,
+                        calls = 0,
+                        interface = interface,
+                    }
+                    byKey[key] = caller
+                    found[#found + 1] = caller
+                end
+                caller.calls = caller.calls + 1
+            end
+        end
+
+        return found
+    end
+
+    -- Reads the uses of every goal, file by file.
+    local function readUses(
+        result: Result,
+        things: {resolve.Thing},
+        goals: Goals,
+        options: Options,
+        listener: Listener?
+    ): nil
+        local unresolved: {Use} = {}
+        -- The function each call is in, by file and key.
+        local called: {[Use]: string} = {}
+        for _, path in ipairs(filesFor(things, goals, options)) do
+            if checkpoint then
+                checkpoint()
+            end
+            local entry = kept.of(path)
+            local module = project.moduleOf(path)
+            if entry.broken then
+                result.incomplete[#result.incomplete + 1] = project.shown(path)
+            end
+            for _, use in ipairs(entry.uses) do
+                local relation: Relation = use.relation
+
+                local function made(name: string, kind: string): Use
+                    local range = rangeOf(path, use.offset, use.length)
+
+                    return {
+                        name = name,
+                        kind = kind,
+                        module = module,
+                        file = project.shown(path),
+                        range = range,
+                        text = lineAt(path, range.start.line),
+                        relation = relation,
+                        through = use.through,
+                        caller = use.caller and index.fullName(module, (use.caller:gsub("#%d+$", ""))) or nil,
+                    }
+                end
+
+                if use.module == nil then
+                    if goals.called[use.name as string] then
+                        local value = made(use.name as string, "method")
+                        unresolved[#unresolved + 1] = value
+                        if listener and options.any then
+                            listener.unresolved(value)
+                        end
+                    end
+                    continue
+                end
+                local those = goals.byId[resolve.idOf(use.module as string, use.key as string)] or {}
+                for _, goal in ipairs(those) do
+                    if goal.through and (goal.through ~= use.through or path ~= things[1].path) then
+                        continue
+                    end
+                    if goal.interface then
+                        relation = "interface"
+                    else
+                        relation = use.relation
+                    end
+                    local value = made(goal.thing.name, goal.thing.kind)
+                    local uses = goal.definition.uses as {Use}
+                    uses[#uses + 1] = value
+                    if use.call then
+                        called[value] = path .. "\0" .. (use.caller or "")
+                    end
+                    if listener and not options.callers then
+                        listener.use(goal.definition, value)
+                    end
+                end
+            end
+        end
+        if #unresolved > 0 then
+            result.unresolved = {count = #unresolved, uses = options.any and unresolved or nil}
+        end
+        if options.callers then
+            for _, definition in ipairs(result.definitions) do
+                definition.callers = callersOf(definition.uses as {Use}, called)
+                definition.uses = nil
+            end
+        end
+    end
+
+    local function find(name: string, options: Options, listener: Listener?): (Result?, string?)
+        local query, problem = names.parse(name)
+        if query == nil then
+            return nil, problem
+        end
+        local result: Result = {query = name, definitions = {}, incomplete = {}}
+        local published: {[string]: {resolve.Thing}} = {}
+        local things = matching(query as names.Query, options, published)
+        if #things == 0 then
+            result.suggestions = suggestionsFor(query as names.Query)
+
+            return result, nil
+        end
+        local parsedOnly = query.pattern or options.definitionsOnly or options.show or options.outline
+        result.truncated = not parsedOnly and #things > MAX_DEFINITIONS or nil
+        parsedOnly = parsedOnly or result.truncated
+        for _, thing in ipairs(things) do
+            local definition = describe(thing, options)
+            local file = project.declared(thing.path)
+            if file and file.broken and parsedOnly then
+                result.incomplete[#result.incomplete + 1] = project.shown(thing.path)
+            end
+            if options.outline then
+                definition.members = outline(thing)
+            end
+            if not query.pattern and not result.truncated then
+                local public: {string} = {}
+                local listed: {[string]: boolean} = {}
+                for _, among in ipairs({published[resolve.id(thing)] or {}, forwards(thing)}) do
+                    for _, forward in ipairs(among) do
+                        if not listed[forward.name] then
+                            listed[forward.name] = true
+                            public[#public + 1] = forward.name
+                        end
+                    end
+                end
+                definition.public = #public > 0 and public or nil
+            end
+            if not parsedOnly then
+                definition.uses = {}
+                definition.implementations = implementations(thing)
+            end
+            result.definitions[#result.definitions + 1] = definition
+            if listener then
+                listener.definition(definition)
+            end
+        end
+        if not parsedOnly then
+            readUses(result, things, goalsFor(things, result.definitions), options, listener)
+        end
+
+        return result, nil
+    end
+
+    return {
+        find = find,
+        checked = function(): integer
+            return kept.checked()
+        end,
+        parsed = function(): integer
+            return project.parsed()
+        end,
+        save = function(): nil
+            project.save()
+            kept.save()
+        end,
+    }
+end

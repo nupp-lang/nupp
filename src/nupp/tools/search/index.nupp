@@ -1,0 +1,290 @@
+--[[
+What a project declares, read file by file and only as far as a search asks.
+
+A file is parsed only when its text holds a name being looked for, and what it
+declares is kept between commands under a digest of its text. The library the
+compiler carries and the packages a project uses are read the same way, but are kept
+apart, since a search covers them only when it has to.
+]]
+module nupp.tools.search.index
+
+local bundled = require("nupp.compiler.bundled")
+local carried = require("nupp.compiler.project.carried")
+local envMod = require("nupp.compiler.project.env")
+local fs = require("nupp.compiler.fs")
+local incremental = require("nupp.compiler.project.incremental")
+local parser = require("nupp.compiler.syntax.parser")
+local preludecontracts = require("nupp.compiler.preludecontracts")
+local storeMod = require("nupp.compiler.project.store")
+local declarations = require("nupp.tools.search.declarations")
+
+--- What a search reads of a project.
+export type Index = {
+    inc: incremental.Inc,
+
+    --- Every source file of the project, and every one a dependency brings.
+    files: function(): {string},
+    dependencies: function(): {string},
+
+    --- The project's files whose text holds `needle`, or all of them for "".
+    containing: function(needle: string): {string},
+
+    --- Whether `path` belongs to a dependency.
+    isDependency: function(path: string): boolean,
+
+    --- The text of a file of either kind.
+    text: function(path: string): string?,
+
+    --- The module a file is, or its path when it is none.
+    moduleOf: function(path: string): string,
+
+    --- The file a module is, in the project or a dependency.
+    fileOf: function(module: string): string?,
+
+    --- What a file declares, or nil when it can't be read.
+    declared: function(path: string): declarations.File?,
+
+    --- The path a result shows: from the project root, or `nupp:` and the module path
+    --- of a file the compiler carries.
+    shown: function(path: string): string,
+
+    --- Keeps what was parsed for the next command.
+    save: function(): nil,
+
+    --- How many files were parsed, for tests.
+    parsed: function(): integer
+}
+
+--- The module under which the global libraries are declared. It has no name, so that
+--- `string.format` is a full name.
+export const GLOBALS = ""
+
+const CARRIED = "nupp:"
+
+--- The dotted name of what `path` names in `module`.
+export function fullName(module: string, path: string): string
+    if module == GLOBALS then
+        return path
+    end
+
+    return path == "" and module or module .. "." .. path
+end
+
+-- The globals are declared as the fields of one record in each prelude file, which
+-- is no part of their names.
+local function withoutContainer(file: declarations.File, container: string): declarations.File
+    local prefix = container .. "."
+    local kept: {declarations.Declaration} = {}
+
+    local function strip(name: string): string
+        return name:sub(1, #prefix) == prefix and name:sub(#prefix + 1) or name
+    end
+
+    for _, declaration in ipairs(file.declarations) do
+        if declaration.path ~= container then
+            declaration.path = strip(declaration.path)
+            declaration.key = strip(declaration.key)
+            declaration.exported = true
+            if declaration.owner == container then
+                declaration.owner = nil
+            elseif declaration.owner then
+                declaration.owner = strip(declaration.owner as string)
+            end
+            kept[#kept + 1] = declaration
+        end
+    end
+
+    return {path = file.path, module = GLOBALS, broken = file.broken, declarations = kept}
+end
+
+--- The query graph of the project at `root`, for a search with no session of its own.
+---
+--- @param root the project root
+--- @param config the project's manifest, when it has been read
+export function graph(root: string, config: any?): incremental.Inc
+    -- Settling a require cycle gives each of its modules a check of its own, which is
+    -- what lets their uses be kept.
+    --
+    -- Read through `any`: the query graph and the core chunk compiler require each
+    -- other, and a check that enters that cycle by the other side knows no exports yet.
+    local graphs: any = incremental
+
+    return graphs.new(root, {config = config, functionInspection = true, settleCycles = true})
+end
+
+--- Opens the index of the project `inc` reads.
+export function new(inc: incremental.Inc): Index
+    local env = inc.env
+    local files: {[string]: declarations.File | false} = {}
+    local parsedCount: integer = 0
+    local store: any = nil
+    local opened = false
+
+    -- The files the compiler carries: where each is read from, and its module.
+    local carriedText: {[string]: string} = {}
+    local carriedModule: {[string]: string} = {}
+    local containers: {[string]: string} = {}
+    local dependencyFiles: {string}? = nil
+    local dependencySet: {[string]: boolean} = {}
+    local holding: {[string]: {string}} = {}
+
+    for module, resource in pairs(carried.implementations) do
+        carriedText[resource] = resource
+        carriedModule[resource] = module
+    end
+    for _, resource in ipairs(preludecontracts.files) do
+        local path = CARRIED .. fs.basename(resource)
+        carriedText[path] = resource
+        carriedModule[path] = GLOBALS
+        containers[path] = assert(preludecontracts.records[preludecontracts.modules[resource] or ""])
+    end
+
+    local function declarationStore(): any
+        if not opened then
+            opened = true
+            store = envMod.openStore(env, "searchStore", "searchStoreOpened", "declarations.buf", {
+                "nupp.tools.search.declarations"
+            })
+        end
+
+        return store
+    end
+
+    local function text(path: string): string?
+        local resource = carriedText[path]
+        if resource then
+            return bundled.source(resource)
+        end
+
+        return inc.fileText(path)
+    end
+
+    local function moduleOf(path: string): string
+        return carriedModule[path]
+            or envMod.moduleNameForPath(env, path)
+            or envMod.moduleNameInRoots(env.typeRoots or {}, path)
+            or path
+    end
+
+    -- A package's module can shadow one the compiler carries, and a project's can
+    -- shadow both.
+    local function dependencies(): {string}
+        if dependencyFiles == nil then
+            local found: {string} = {}
+            for _, root in ipairs(env.typeRoots or {}) do
+                for _, path in ipairs(fs.exists(root) and fs.listFiles(root) or {}) do
+                    if path:match("%.nupp$") then
+                        found[#found + 1] = path
+                    end
+                end
+            end
+            for path, module in pairs(carriedModule) do
+                if module == GLOBALS or inc.modulePath(module) == nil then
+                    found[#found + 1] = path
+                end
+            end
+            table.sort(found)
+            for _, path in ipairs(found) do
+                dependencySet[path] = true
+            end
+            dependencyFiles = found
+        end
+
+        return dependencyFiles as {string}
+    end
+
+    local function declared(path: string): declarations.File?
+        local known = files[path]
+        if known ~= nil then
+            return known or nil
+        end
+        local source = text(path)
+        if source == nil then
+            files[path] = false
+
+            return nil
+        end
+        local kept = declarationStore()
+        local key = kept and envMod.headerKey(env, path, source) or ""
+        local file: declarations.File? = kept and storeMod.unpack(kept.get(key)) or nil
+        if file == nil then
+            parsedCount = parsedCount + 1
+            local parsed = carriedText[path] and parser.parse(source, path) or inc.q:get("parse", path)
+            file = declarations.of(path, moduleOf(path), parsed)
+            local container = containers[path]
+            if container then
+                file = withoutContainer(file as declarations.File, container)
+            end
+            local packed = kept and storeMod.pack(file)
+            if packed then
+                kept.put(key, packed)
+            end
+        end
+        files[path] = file as declarations.File
+
+        return file
+    end
+
+    local root = fs.normalize(env.rootDir or ".")
+
+    return {
+        inc = inc,
+        text = text,
+        dependencies = dependencies,
+        moduleOf = moduleOf,
+        declared = declared,
+        files = function(): {string}
+            return inc.projectFiles()
+        end,
+        containing = function(needle: string): {string}
+            if needle == "" then
+                return inc.projectFiles()
+            end
+            local found = holding[needle]
+            if found == nil then
+                found = {}
+                for _, path in ipairs(inc.projectFiles()) do
+                    local source = text(path)
+                    if source and source:find(needle, 1, true) then
+                        found[#found + 1] = path
+                    end
+                end
+                holding[needle] = found
+            end
+
+            return found as {string}
+        end,
+        isDependency = function(path: string): boolean
+            dependencies()
+
+            return dependencySet[path] == true
+        end,
+        fileOf = function(module: string): string?
+            local path = inc.modulePath(module)
+            if path and not path:match("%.nupp$") then
+                return nil
+            end
+
+            return path or carried.implementations[module]
+        end,
+        shown = function(path: string): string
+            if carriedText[path] then
+                return path:sub(1, #CARRIED) == CARRIED and path or CARRIED .. path:sub(2)
+            end
+            local plain = fs.normalize(path)
+            if root ~= "." and root ~= "" and plain:sub(1, #root + 1) == root .. "/" then
+                return plain:sub(#root + 2)
+            end
+
+            return plain
+        end,
+        save = function(): nil
+            if store and not env.cacheReadOnly then
+                store.save()
+            end
+        end,
+        parsed = function(): integer
+            return parsedCount
+        end,
+    }
+end

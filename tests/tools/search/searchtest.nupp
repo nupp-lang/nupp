@@ -1,0 +1,466 @@
+-- Search by name (`nupp.tools.search`): what a name declares, its uses told apart by
+-- how each reaches it, and how much has to be parsed or checked to answer.
+local loader: any = require
+local searchMod: any = loader("nupp.tools.search")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local report: any = loader("nupp.tools.search.report")
+local json: any = loader("testjson")
+local scratchdir: any = loader("helpers.scratchdir")
+local fs: any = loader("nupp.compiler.fs")
+local test = require("assert")
+
+local M = {}
+
+local INSTALL = [==[
+module foo.gpu
+--- Installs the driver.
+export function install(): nil
+end
+local function boot()
+    install()
+end
+export const started = boot
+]==]
+
+local OTHER = [==[
+module bar.gpu
+export function install(): nil
+end
+export function boot(): nil
+    install()
+end
+]==]
+
+local APP = [==[
+module app
+local gpu = require("foo.gpu")
+local {install as setup} = require("foo.gpu")
+export function direct(): nil
+    gpu.install()
+    gpu.install()
+end
+export function bound(): nil
+    const onReady = gpu.install
+    onReady()
+    local again = gpu.install
+    again()
+    setup()
+end
+export function moved(): nil
+    local changing = gpu.install
+    changing = function(): nil
+    end
+    changing()
+end
+export function handed(run: function(function(): nil): nil): nil
+    run(gpu.install)
+    local handlers = {ready = gpu.install}
+    handlers.ready()
+end
+]==]
+
+local SHAPES = [==[
+module shapes
+export interface Closeable
+    close: function(self)
+end
+export record File is Closeable
+    name: string
+    limits: {low: integer}
+
+    --- Closes it.
+    function close(self)
+        print(self.name)
+    end
+end
+local record Hidden
+    size: integer
+end
+export record Other
+    n: integer
+end
+function Other:close()
+    self.n = 0
+end
+function File.open(name: string): File
+    return File(name = name, limits = {low = 1})
+end
+export const LIMIT = 4
+]==]
+
+local POOL = [==[
+module pool
+local shapes = require("shapes")
+export function drain(item: shapes.Closeable, file: shapes.File, other: shapes.Other, loose: any): nil
+    item:close()
+    file:close()
+    other:close()
+    loose:close()
+end
+]==]
+
+local PUBLIC = [==[
+module public
+local shapes = require("shapes")
+export type Document = shapes.File
+export const LIMIT = shapes.LIMIT
+]==]
+
+local FILES: {
+    [string]: string
+} = {
+    ["foo/gpu.nupp"] = INSTALL,
+    ["bar/gpu.nupp"] = OTHER,
+    ["app.nupp"] = APP,
+    ["shapes.nupp"] = SHAPES,
+    ["pool.nupp"] = POOL,
+    ["public.nupp"] = PUBLIC,
+}
+
+-- One project serves every case that changes no file, since each new project checks the
+-- prelude again.
+local shared: any = nil
+
+local function projectOf(files: {[string]: string}): string
+    local dir = scratchdir.make()
+    for name, text in pairs(files) do
+        assert(fs.mkdir(fs.dirname(dir .. "/" .. name)))
+        assert(fs.writeFile(dir .. "/" .. name, text))
+    end
+
+    return dir
+end
+
+local function opened(dir: string): any
+    return searchMod.new(incremental.new(dir, {config = {include = {"."}}, settleCycles = true}))
+end
+
+local function project(): any
+    shared = shared or opened(projectOf(FILES))
+
+    return shared
+end
+
+local function find(name: string, options: any?): any
+    local result, problem = project().find(name, options or {})
+    assert(result, problem)
+
+    return result
+end
+
+-- The one definition a name has.
+local function only(name: string, options: any?): (any, any)
+    local result = find(name, options)
+    assert(#result.definitions == 1, ("%s has %d definitions"):format(name, #result.definitions))
+
+    return result.definitions[1], result
+end
+
+-- Each use as `relation file:line text`, with the local it goes through.
+local function listed(definition: any): {string}
+    local lines: {string} = {}
+    for _, use in ipairs(definition.uses) do
+        lines[
+            #lines + 1
+        ] = (
+            "%s %s:%d %s%s"
+        ):format(
+            use.relation,
+            use.file,
+            use.range.start.line,
+            use.text,
+            use.through and " through " .. use.through or ""
+        )
+    end
+
+    return lines
+end
+
+local function namesOf(definitions: {any}): {string}
+    local found: {string} = {}
+    for _, definition in ipairs(definitions) do
+        found[#found + 1] = definition.name
+    end
+    table.sort(found)
+
+    return found
+end
+
+function M.aQualifiedNameFindsItsUsesAndNoOthers(): nil
+    local definition = only("foo.gpu.install")
+    test.eq(definition.file, "foo/gpu.nupp")
+    test.eq(definition.kind, "function")
+    test.eq(definition.range.start.line, 3)
+    test.eq(definition.range.start.column, 17)
+    test.eq(definition.text, "export function install(): nil")
+    test.deepeq(listed(definition), {
+        "call foo/gpu.nupp:6 install()",
+        "reference app.nupp:3 local {install as setup} = require(\"foo.gpu\")",
+        "call app.nupp:5 gpu.install()",
+        "call app.nupp:6 gpu.install()",
+        "reference app.nupp:9 const onReady = gpu.install",
+        "local app.nupp:10 onReady() through onReady",
+        "reference app.nupp:11 local again = gpu.install",
+        "local app.nupp:12 again() through again",
+        "local app.nupp:13 setup() through setup",
+        -- `changing` is assigned again, so only what it first holds is listed. So is a
+        -- function passed on or stored in a table.
+        "reference app.nupp:16 local changing = gpu.install",
+        "reference app.nupp:22 run(gpu.install)",
+        "reference app.nupp:23 local handlers = {ready = gpu.install}",
+    })
+end
+
+function M.aNameMatchesFromItsEnd(): nil
+    test.deepeq(namesOf(find("install").definitions), {"bar.gpu.install", "foo.gpu.install"})
+    test.deepeq(namesOf(find("gpu.install").definitions), {"bar.gpu.install", "foo.gpu.install"})
+    test.deepeq(namesOf(find("bar.gpu.install").definitions), {"bar.gpu.install"})
+    test.eq(#find("Install").definitions, 0, "case matters")
+    test.eq(#find("nstall").definitions, 0, "a part has to match whole")
+end
+
+function M.typesOfOneMethodNameShareNoUse(): nil
+    local file = only("File.close")
+    test.deepeq(listed(file), {"interface pool.nupp:4 item:close()", "call pool.nupp:5 file:close()",})
+    test.eq(file.uses[1].name, "shapes.Closeable.close")
+    test.deepeq(listed((only("Other.close"))), {"call pool.nupp:6 other:close()"})
+end
+
+function M.anInterfaceMethodListsWhatImplementsIt(): nil
+    local definition = only("Closeable.close")
+    test.deepeq(listed(definition), {"call pool.nupp:4 item:close()"})
+    test.deepeq(namesOf(definition.implementations), {"shapes.File.close"})
+end
+
+function M.callsOnUnknownTypesAreCountedAndListedOnRequest(): nil
+    local _, counted = only("File.close")
+    test.eq(counted.unresolved.count, 1)
+    test.isnil(counted.unresolved.uses)
+    local _, result = only("File.close", {any = true})
+    test.eq(result.unresolved.uses[1].text, "loose:close()")
+    test.eq(result.unresolved.uses[1].relation, "any")
+end
+
+function M.membersAndLocalsAreFoundByEitherName(): nil
+    for name, kind in pairs({
+        ["File.name"] = "field",
+        ["limits.low"] = "field",
+        ["File.open"] = "function",
+        ["Other.close"] = "method",
+        ["shapes.File.close"] = "method",
+        ["File:close"] = "method",
+        Hidden = "record",
+        ["shapes.Hidden.size"] = "field",
+        Closeable = "interface",
+        boot = "function",
+        ["shapes.LIMIT"] = "constant",
+        shapes = "module",
+        ["foo.gpu"] = "module",
+    }) do
+        local result = find(name, {definitionsOnly = true})
+        assert(#result.definitions > 0, name .. " is found")
+        test.eq(result.definitions[1].kind, kind, name)
+    end
+end
+
+function M.aPublishedNameLeadsToTheDeclaration(): nil
+    local definition = only("public.Document")
+    test.eq(definition.name, "shapes.File")
+    test.deepeq(definition.public, {"public.Document"})
+    test.deepeq((only("shapes.File")).public, {"public.Document"})
+    test.eq((only("public.Document.close")).name, "shapes.File.close")
+    -- A constant set to a number has a value of its own.
+    test.eq((only("public.LIMIT")).name, "public.LIMIT")
+end
+
+function M.callersAreListedOnceWithTheirCalls(): nil
+    local definition = only("foo.gpu.install", {callers = true})
+    test.isnil(definition.uses)
+    local lines: {string} = {}
+    for _, caller in ipairs(definition.callers) do
+        lines[#lines + 1] = caller.name .. " " .. caller.calls
+    end
+    test.deepeq(lines, {"foo.gpu.boot 1", "app.direct 2", "app.bound 3"})
+    local through = (only("File.close", {callers = true})).callers
+    test.eq(through[1]["interface"], "shapes.Closeable.close")
+    test.isnil(through[2]["interface"])
+end
+
+function M.showAndOutlineReadTheSource(): nil
+    local shown = only("File.close", {show = true})
+    test.eq(
+        shown.source,
+        table.concat({"    --- Closes it.", "    function close(self)", "        print(self.name)", "    end",}, "\n")
+    )
+    local lines: {string} = {}
+    for _, member in ipairs((only("shapes.File", {outline = true})).members) do
+        lines[#lines + 1] = member.kind .. " " .. member.name
+    end
+    test.deepeq(lines, {"field name", "field limits", "method close", "function open"})
+    local exports: {string} = {}
+    for _, member in ipairs((only("shapes", {outline = true})).members) do
+        exports[#exports + 1] = member.name
+    end
+    test.deepeq(exports, {"Closeable", "File", "Other", "LIMIT"})
+end
+
+function M.aPatternListsDefinitionsWithoutUses(): nil
+    local result = find("*inst*")
+    test.deepeq(namesOf(result.definitions), {"bar.gpu.install", "foo.gpu.install"})
+    test.isnil(result.definitions[1].uses)
+    test.deepeq(namesOf(find("File.*").definitions), {
+        "shapes.File.close",
+        "shapes.File.limits",
+        "shapes.File.name",
+        "shapes.File.open",
+    })
+end
+
+function M.definitionsNeedNoCheck(): nil
+    local search = opened(projectOf(FILES))
+    for _, asked in ipairs({
+        {"foo.gpu.install", {definitionsOnly = true}},
+        {"*close*", {}},
+        {"File.close", {show = true}},
+        {"File", {outline = true}},
+    }) do
+        local result = assert(search.find(asked[1], asked[2]))
+        assert(#result.definitions > 0, tostring(asked[1]))
+    end
+    test.eq(search.checked(), 0)
+    local before: any = nil
+    search.find("foo.gpu.install", {}, {
+        definition = function(): nil
+            before = search.checked()
+        end,
+        use = function(): nil
+        end,
+        unresolved = function(): nil
+        end,
+    })
+    test.eq(before, 0, "the definition comes before any check")
+    assert(search.checked() > 0)
+end
+
+function M.aBrokenFileIsNamedAndTheRestAnswered(): nil
+    local files = {["shapes.nupp"] = SHAPES, ["pool.nupp"] = POOL}
+    files[
+        "bad.nupp"
+    ] = "module bad\nlocal shapes = require(\"shapes\")\n"
+        .. "export function f(x: shapes.File): nil\n    x:close()\n    local y: integer = \"no\"\nend\n"
+    files["torn.nupp"] = "module torn\nexport function close(\n"
+    local result = assert(opened(projectOf(files)).find("File.close", {}))
+    table.sort(result.incomplete)
+    test.deepeq(result.incomplete, {"bad.nupp", "torn.nupp"})
+    test.deepeq(listed(result.definitions[1]), {
+        "call bad.nupp:4 x:close()",
+        "interface pool.nupp:4 item:close()",
+        "call pool.nupp:5 file:close()",
+    })
+end
+
+function M.manyDefinitionsLeaveTheirUsesOut(): nil
+    local files: {[string]: string} = {}
+    for index = 1, 11 do
+        files["m" .. index .. ".nupp"] = "module m" .. index .. "\nexport function same(): nil\nend\n"
+    end
+    local search = opened(projectOf(files))
+    local result = assert(search.find("same", {}))
+    test.eq(#result.definitions, 11)
+    test.eq(result.truncated, true)
+    test.isnil(result.definitions[1].uses)
+    test.eq(search.checked(), 0)
+end
+
+function M.aMissSuggestsWhatWasMeant(): nil
+    test.deepeq(find("instal").suggestions, {"install"})
+    test.deepeq(find("Fil.open").suggestions, {"shapes.File.open"})
+    local document = report.document(find("instal"))
+    test.eq(document.ok, false)
+    test.eq(document.diagnostics[1].code, "NUPP0003")
+    local none, problem = project().find("a b", {})
+    test.isnil(none)
+    assert(tostring(problem):find("is not a name", 1, true), problem)
+end
+
+function M.theLibraryIsSearchedWhenTheProjectHasNothing(): nil
+    local encode = only("serde.json.encodevalue", {definitionsOnly = true})
+    test.eq(encode.file:sub(1, 5), "nupp:")
+    local format = only("string.format", {definitionsOnly = true})
+    test.eq(format.name, "string.format")
+    test.eq(format.file, "nupp:libraries.nupp")
+end
+
+function M.usesAreKeptUntilAnEditReachesThem(): nil
+    local dir = projectOf(FILES)
+
+    local function ask(): (any, integer)
+        local search = opened(dir)
+        local result = assert(search.find("foo.gpu.install", {}))
+        search.save()
+
+        return result, search.checked()
+    end
+
+    local first, cold = ask()
+    assert(cold >= 2, "the first search checks")
+    local second, warm = ask()
+    test.eq(warm, 0, "an unchanged project")
+    test.deepeq(listed(second.definitions[1]), listed(first.definitions[1]))
+    local edited = INSTALL:gsub("    install%(%)\n", "    install()\n    install()\n")
+    assert(fs.writeFile(dir .. "/foo/gpu.nupp", edited))
+    local third, body = ask()
+    test.eq(body, 1, "one function body")
+    test.eq(#third.definitions[1].uses, #first.definitions[1].uses + 1)
+    assert(fs.writeFile(dir .. "/foo/gpu.nupp", (edited:gsub("install%(%): nil", "install(): integer"))))
+    local _, interface = ask()
+    assert(interface >= 2, "a changed interface reaches its readers")
+end
+
+function M.jsonLinesSayTheSameAsTheDocument(): nil
+    local lines: {any} = {}
+
+    local function write(line: string): nil
+        lines[#lines + 1] = json.decode(line)
+    end
+
+    local result = assert(project().find("File.close", {}, report.lineListener(write)))
+    report.finishLines(result, write)
+    local uses = result.definitions[1].uses
+    test.eq(#lines, #uses + 2)
+    test.deepeq(lines[1].type, "definition")
+    test.isnil(lines[1].uses)
+    for index, use in ipairs(uses) do
+        test.deepeq(lines[index + 1].type, "use")
+        test.deepeq(lines[index + 1].definition, "shapes.File.close")
+        test.deepeq(lines[index + 1].range.start.offset, use.range.start.offset)
+    end
+    test.deepeq(lines[#lines].type, "end")
+    test.deepeq(lines[#lines].unresolved.count, 1)
+end
+
+function M.textGroupsUsesByHowTheyReachIt(): nil
+    local parts: {string} = {}
+    report.writeText(find("File.close"), {}, function(text: string): nil
+        parts[#parts + 1] = text
+    end)
+    test.eq(
+        table.concat(parts),
+        table.concat(
+            {
+                "shapes.nupp:10    function close(self)",
+                "",
+                "pool.nupp:5    file:close()",
+                "",
+                "through an interface:",
+                "pool.nupp:4    item:close()    Closeable.close",
+                "",
+                "1 call of this name on values of unknown type. --any lists them.",
+                "",
+            },
+            "\n"
+        )
+    )
+end
+
+return M

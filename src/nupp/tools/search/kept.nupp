@@ -1,0 +1,292 @@
+--[[
+What each module uses, kept from one command to the next.
+
+Knowing what a module uses takes a check of it, which is nearly all a search costs.
+So the uses are kept beside a record of what the check read
+(`nupp.compiler.project.edges`) and the digest of each interface it read. They hold
+while the module's own inputs are what they were and every interface it read still
+has its digest. A module whose own text changed is checked again, and the modules
+that read it only when its interface came out different.
+
+Everything here is plain data in the project's cache directory. Losing it costs a
+check and changes no answer.
+]]
+module nupp.tools.search.kept
+
+local diagnosticpolicy = require("nupp.compiler.diagnosticpolicy")
+local edges = require("nupp.compiler.project.edges")
+local envMod = require("nupp.compiler.project.env")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+local interfacehash = require("nupp.compiler.project.interfacehash")
+local storeMod = require("nupp.compiler.project.store")
+local views = require("nupp.compiler.project.views")
+local stable = require("nupp.compiler.stable")
+local index = require("nupp.tools.search.index")
+local uses = require("nupp.tools.search.uses")
+
+--- What one module uses.
+export type Entry = {
+    format: string,
+    path: string,
+    uses: {uses.Use},
+
+    --- Whether the module has errors, in which case a use may be missing.
+    broken: boolean,
+
+    --- The digest of its own interface, and of each interface its check read, by file.
+    interface: string,
+    read: {[string]: string},
+
+    --- What its check read besides, or nil when that can't be recorded.
+    record: edges.Record?
+}
+
+--- The uses of a project's modules.
+export type Kept = {
+    --- What the module at `path` uses, checking it when nothing kept still holds.
+    of: function(path: string): Entry,
+
+    --- How many modules had to be checked.
+    checked: function(): integer,
+
+    --- Keeps what was worked out for the next command.
+    save: function(): nil
+}
+
+-- Bumped when an entry's shape or meaning changes.
+const FORMAT = "uses/1"
+
+local type Surface = {
+    hash: string,
+    modules: {string}
+}
+
+--- Opens the uses kept for the project that `project` reads.
+export function new(project: index.Index): Kept
+    local inc = project.inc
+    local env = inc.env
+    local digest = edges.contentDigest
+    -- The entries known to hold, those read from the cache, and those made here.
+    local current: {[string]: Entry} = {}
+    local stored: {[string]: Entry | false} = {}
+    local made: {Entry} = {}
+    local checkedCount: integer = 0
+    local surfaces: {[string]: Surface} = {}
+    local stampMemo: string? = nil
+    local directory = (env.cacheDir or envMod.outDirFor(env) .. "/cache") .. "/uses"
+
+    -- Everything besides a module's recorded inputs that what it uses depends on:
+    -- this compiler and the project's settings.
+    local function stamp(): string
+        if stampMemo == nil then
+            stampMemo = digest(
+                table.concat(
+                    {
+                        fingerprint.subsystemFingerprint(
+                            {"nupp.tools.search.uses", "nupp.compiler.project.incremental"},
+                            env.cacheDir,
+                            nil,
+                            env.cacheReadOnly
+                        ),
+                        fingerprint.declarationFingerprint(),
+                        stable(env.config),
+                        env.nativeLibraryFingerprint or "",
+                    },
+                    "\0"
+                )
+            )
+        end
+
+        return stampMemo as string
+    end
+
+    local function fileFor(path: string): string
+        return directory .. "/" .. digest(path) .. ".buf"
+    end
+
+    local function lookup(path: string): Entry?
+        if env.cacheDisabled then
+            return nil
+        end
+        local known = stored[path]
+        if known == nil then
+            local value = storeMod.openValue(fileFor(path), stamp()).value
+            local usable = type(value) == "table" and value.format == FORMAT and value.path == path
+            known = usable and value as Entry or false
+            stored[path] = known
+        end
+
+        return known or nil
+    end
+
+    -- Whether what a module's check read of anything but an interface still reads the
+    -- same.
+    local function fresh(entry: Entry): boolean
+        local record = entry.record
+        local text = project.text(entry.path)
+        if record == nil or text == nil or digest(text) ~= record.source then
+            return false
+        end
+        for _, read in ipairs(record.reads) do
+            if inc.dependencyFingerprint(read.name, read.key, digest) ~= read.value then
+                return false
+            end
+        end
+        for name, path in pairs(record.modules) do
+            if (inc.modulePath(name) or false) ~= path then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    -- The interface of the module at `path`, which the check that asks has already
+    -- read.
+    local function surfaceOf(path: string): Surface
+        local known = surfaces[path]
+        if known == nil then
+            local result = inc.checkFile(path)
+            known = interfacehash.moduleInterface(
+                result.moduleType,
+                result.exports,
+                nil,
+                digest,
+                project.moduleOf(path)
+            )
+            surfaces[path] = known as Surface
+        end
+
+        return known as Surface
+    end
+
+    -- The interfaces a check read: those of the modules it names, and those of the
+    -- modules whose types they reach.
+    local function interfacesRead(record: edges.Record): {[string]: string}
+        local read: {[string]: string} = {}
+
+        local function add(path: string): nil
+            if read[path] then
+                return
+            end
+            local surface = surfaceOf(path)
+            read[path] = surface.hash
+            for _, name in ipairs(surface.modules) do
+                local reached = inc.modulePath(name)
+                if reached then
+                    add(reached)
+                end
+            end
+        end
+
+        for _, path in pairs(record.modules) do
+            if type(path) == "string" and path ~= record.path then
+                add(path as string)
+            end
+        end
+
+        return read
+    end
+
+    local function check(path: string): Entry
+        checkedCount = checkedCount + 1
+        local result = inc.checkFile(path)
+        local broken = result.missing == true or result.syntax == true
+        for _, diagnostic in ipairs(result.diags or {}) do
+            broken = broken or diagnosticpolicy.isFatal(diagnostic)
+        end
+        local text = project.text(path) or ""
+        local record = edges.recordOf(inc, path, digest(text), views.checkDeps(inc.q, path))
+        -- A check inside a require cycle can read an interface that was still
+        -- growing, which says nothing about the finished one.
+        local whole = result.moduleType ~= nil and not result.partial
+        local entry: Entry = {
+            format = FORMAT,
+            path = path,
+            uses = result.result and uses.of(path, result.result, project.declared) or {},
+            broken = broken,
+            interface = surfaceOf(path).hash,
+            read = record and interfacesRead(record) or {},
+            record = whole and record or nil,
+        }
+        current[path] = entry
+        made[#made + 1] = entry
+
+        return entry
+    end
+
+    -- Works out which entries hold among everything `path` reaches, and checks the
+    -- modules whose don't.
+    local function settle(path: string): nil
+        local holding: {[string]: Entry} = {}
+        local pending: {string} = {path}
+        local seen: {[string]: boolean} = {}
+        while #pending > 0 do
+            while #pending > 0 do
+                local reached = table.remove(pending) as string
+                if not seen[reached] and not current[reached] then
+                    seen[reached] = true
+                    local entry = lookup(reached)
+                    if entry and fresh(entry as Entry) then
+                        holding[reached] = entry as Entry
+                    else
+                        entry = check(reached)
+                    end
+                    for dependency in pairs((entry as Entry).read) do
+                        pending[#pending + 1] = dependency
+                    end
+                end
+            end
+            -- An interface that changed since an entry read it undoes the entry.
+            local undone: {string} = {}
+            for reader, entry in pairs(holding) do
+                for dependency, hash in pairs(entry.read) do
+                    local answer = current[dependency] or holding[dependency]
+                    if answer and answer.interface ~= hash then
+                        undone[#undone + 1] = reader
+                        break
+                    end
+                end
+            end
+            table.sort(undone)
+            for _, reader in ipairs(undone) do
+                holding[reader] = nil
+                for dependency in pairs(check(reader).read) do
+                    pending[#pending + 1] = dependency
+                end
+            end
+            if #pending == 0 and #undone > 0 then
+                pending[1] = path
+            end
+        end
+        for held, entry in pairs(holding) do
+            current[held] = entry
+        end
+    end
+
+    return {
+        of = function(path: string): Entry
+            if not current[path] then
+                settle(path)
+            end
+
+            return current[path] as Entry
+        end,
+        checked = function(): integer
+            return checkedCount
+        end,
+        save = function(): nil
+            if env.cacheDisabled or env.cacheReadOnly then
+                return
+            end
+            for _, entry in ipairs(made) do
+                if entry.record then
+                    local value = storeMod.openValue(fileFor(entry.path), stamp())
+                    value.set(entry)
+                    value.save()
+                end
+            end
+            made = {}
+        end,
+    }
+end

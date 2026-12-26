@@ -44,6 +44,7 @@ function Root.subcommands(): {cliModule.CommandType}
         require("nupp.tools.cli.check").commandType,
         require("nupp.tools.cli.duplicates").commandType,
         require("nupp.tools.cli.fmt").commandType,
+        require("nupp.tools.cli.grep").commandType,
         require("nupp.tools.cli.build").commandType,
         require("nupp.tools.cli.clean").commandType,
         require("nupp.tools.cli.bench").commandType,

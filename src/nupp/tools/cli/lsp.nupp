@@ -221,7 +221,24 @@ local OPERATION_SCHEMAS: {
         type = "object",
         properties = {
             declarationIncluded = {type = "boolean"},
-            references = {type = "array", items = reportMod.LOCATION},
+            references = {
+                type = "array",
+                items = {
+                    type = "object",
+                    properties = {
+                        file = {type = "string"},
+                        range = reportMod.RANGE,
+                        [
+                            "interface"
+                        ] = {
+                            type = "string",
+                            description = "The interface's method the call goes through, for one that "
+                            .. "may reach the symbol."
+                        },
+                    },
+                    required = {"file", "range"},
+                },
+            },
         },
         required = {"declarationIncluded", "references"},
     },
@@ -678,7 +695,33 @@ local function runDefinition(client, opts)
     return true
 end
 
+-- What `nupp grep` finds for a name. The document is the one it writes.
+local function runSymbolReferences(client, opts): (any, any)
+    if #opts.positional > 0 then
+        return nil, usage("--symbol cannot be combined with a file and position")
+    end
+    local found, requestErr = client.request("nupp/search", {name = opts.symbol})
+    if requestErr then
+        return nil, usage(requestErr)
+    end
+    local report = require("nupp.tools.search.report")
+    if opts.format == "json" then
+        reportMod.write(found)
+    elseif not found.ok then
+        io.stderr:write(require("nupp.tools.cli.error").message(report.missing(found)) .. "\n")
+    else
+        report.writeText(found, {}, function(text: string): nil
+            io.write(text)
+        end)
+    end
+
+    return true, found.ok and 0 or 1
+end
+
 local function runReferences(client, opts)
+    if opts.symbol then
+        return runSymbolReferences(client, opts)
+    end
     local path, _, position, err = target(client, opts)
     if not path then
         return nil, err
@@ -695,7 +738,8 @@ local function runReferences(client, opts)
         result = {}
     end
     for _, location in ipairs(result) do
-        local value = locationValue(client, location)
+        local value: any = locationValue(client, location)
+        value["interface"] = location["interface"]
         local start, finish = value.range.start, value.range["end"]
         local key = value.file .. ":" .. start.offset .. ":" .. finish.offset
         if not seen[key] then
@@ -707,7 +751,8 @@ local function runReferences(client, opts)
         jsonOutput({declarationIncluded = opts.includeDeclaration or false, references = values})
     else
         for _, value in ipairs(values) do
-            io.write(locationText(value) .. "\n")
+            local interface = (value as any)["interface"]
+            io.write(locationText(value) .. (interface and "    through " .. interface or "") .. "\n")
         end
     end
 
@@ -1107,6 +1152,7 @@ local function typedOperation(name: string, self: any, positional: {string}): in
     opts.write = self.write
     opts.only = self.only
     opts.kind = self.kind
+    opts.symbol = self.symbol
 
     -- A failure is a problem with a code, or a message the language service gave,
     -- which is its own failure. Under `--json` it is the one document the reader was
@@ -1148,7 +1194,9 @@ local function typedOperation(name: string, self: any, positional: {string}): in
         return fail(runErr, reportMod.TOOL_FAILED)
     end
 
-    return 0
+    -- An operation that wrote its own answer to a failure says so with a status.
+
+    return type(runErr) == "number" and runErr as integer or 0
 end
 
 --- Language-server and semantic source operations.
@@ -1159,9 +1207,9 @@ end
 --- `nupp lsp actions`.
 --- Artifact operations are `nupp lsp artifacts` and `nupp lsp artifact`.
 ---
---- Operation-only options: references only: `--include-declaration`;
---- symbols only: `--file`; rename only: `--write`; actions only: `--only`;
---- artifact only: `--kind`.
+--- Operation-only options: references only: `--include-declaration` and
+--- `--symbol`; symbols only: `--file`; rename only: `--write`; actions only:
+--- `--only`; artifact only: `--kind`.
 --- Ask `nupp lsp <operation> --schema` for an operation's JSON schema.
 --- Source positions are one-based byte line and column numbers. Rename
 --- previews by default and changes files only with `--write`.
@@ -1269,11 +1317,14 @@ local record Definition
     end
 end
 
---- Find semantic references to the symbol at a position.
+--- Find semantic references to the symbol at a position, or to a name.
+---
+--- With --symbol, the answer is the one nupp grep gives.
 ---
 --- Examples:
 ---
 ---     nupp lsp references src/main.nupp 12 8
+---     nupp lsp references --symbol File.close
 ---     nupp lsp references --include-declaration src/main.nupp 12 8
 @cli("references")
 @derive(cliModule.command)
@@ -1292,20 +1343,31 @@ local record References
     --- Print the JSON Schema of JSON output and exit.
     schema: boolean = false
 
+    --- Find what this name declares and its uses, in place of a position.
+    @cli(value = "NAME")
+    symbol: string?
+
     --- Source file.
     @cli(positional = "FILE")
-    file: string
+    file: string?
 
     --- One-based source line.
     @cli(positional = "LINE")
-    line: string
+    line: string?
 
     --- One-based byte column.
     @cli(positional = "COLUMN")
-    column: string
+    column: string?
 
     function run(self): integer
-        return typedOperation("references", self, {self.file, self.line, self.column})
+        local positional: {string} = {}
+        for _, argument in ipairs({self.file or "", self.line or "", self.column or ""}) do
+            if argument ~= "" then
+                positional[#positional + 1] = argument
+            end
+        end
+
+        return typedOperation("references", self, positional)
     end
 end
 
@@ -1512,7 +1574,7 @@ function Definition.reportSchema(): any
 end
 
 function References.reportSchema(): any
-    return OPERATION_SCHEMAS.references
+    return {oneOf = {OPERATION_SCHEMAS.references, require("nupp.tools.search.report").SCHEMA}}
 end
 
 function Symbols.reportSchema(): any

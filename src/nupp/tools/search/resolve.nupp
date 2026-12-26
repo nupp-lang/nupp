@@ -1,0 +1,324 @@
+--[[
+Which declaration a name stands for.
+
+A declaration can be reached by more than one name: a public module can publish what
+an internal one declares, a type alias can stand for another module's type, and a type
+gets the default methods of its interfaces. Everything here answers with the one
+declaration behind the name, read from parsed source alone.
+]]
+module nupp.tools.search.resolve
+
+local declarations = require("nupp.tools.search.declarations")
+local index = require("nupp.tools.search.index")
+local names = require("nupp.tools.search.names")
+
+--- One declared thing. An overloaded function has a site for each overload, and a
+--- method declared in its type's block and written outside it has one for each.
+export type Thing = {
+    path: string,
+    module: string,
+    key: string,
+
+    --- The dotted name, `foo.gpu.Buffer.close`.
+    name: string,
+    kind: declarations.Kind,
+    sites: {declarations.Declaration}
+}
+
+-- What a full dotted name declares. A name can lead to another, so the functions
+-- below and this one call each other.
+local find: function(project: index.Index, name: string, depth: integer): {Thing}
+
+-- How long a chain of names that each stand for the next is followed.
+const CHAIN: integer = 16
+
+--- What tells one thing from every other in the project.
+export function idOf(module: string, key: string): string
+    return module .. "\0" .. key
+end
+
+export function id(thing: Thing): string
+    return idOf(thing.module, thing.key)
+end
+
+--- The module at `path` as a thing of its own.
+export function moduleThing(project: index.Index, path: string): Thing
+    local module = project.moduleOf(path)
+
+    return {path = path, module = module, key = "", name = module, kind = "module", sites = {}}
+end
+
+--- Groups the declarations of `file` that `wanted` accepts into things, in the order
+--- they are written.
+export function things(file: declarations.File, wanted: function(declarations.Declaration): boolean): {Thing}
+    local found: {Thing} = {}
+    local byKey: {[string]: Thing} = {}
+    for _, declaration in ipairs(file.declarations) do
+        if wanted(declaration) then
+            local thing = byKey[declaration.key]
+            if thing == nil then
+                thing = {
+                    path = file.path,
+                    module = file.module,
+                    key = declaration.key,
+                    name = index.fullName(file.module, declaration.path),
+                    kind = declaration.kind,
+                    sites = {},
+                }
+                byKey[declaration.key] = thing
+                found[#found + 1] = thing
+            end
+            thing.sites[#thing.sites + 1] = declaration
+        end
+    end
+
+    return found
+end
+
+--- The dotted name `thing` is another name for, or nil when it is itself declared.
+export function targetOf(thing: Thing): string?
+    for _, site in ipairs(thing.sites) do
+        if site.target then
+            return site.target
+        end
+    end
+
+    return nil
+end
+
+--- The interfaces `thing` names after `is`, as written.
+export function supersOf(thing: Thing): {string}
+    for _, site in ipairs(thing.sites) do
+        if site.supers then
+            return site.supers as {string}
+        end
+    end
+
+    return {}
+end
+
+--- What `thing` is another name for, through every name between, and the things
+--- passed on the way. Answers `thing` itself when it is no other name.
+export function behind(project: index.Index, thing: Thing): (Thing, {Thing})
+    local passed: {Thing} = {}
+    local at = thing
+    while #passed < CHAIN do
+        local target = targetOf(at)
+        local reached = target and find(project, target as string, #passed + 1)[1] or nil
+        if reached == nil or id(reached) == id(at) then
+            break
+        end
+        -- A constant set to a number or a string holds a copy of it.
+        local copied = false
+        for _, site in ipairs(reached.sites) do
+            copied = copied or site.literal == true
+        end
+        if copied then
+            break
+        end
+        passed[#passed + 1] = at
+        at = reached
+    end
+
+    return at, passed
+end
+
+-- The members `path` names in `file`, or nothing.
+local function memberOf(project: index.Index, file: declarations.File, path: string, depth: integer): {Thing}
+    local found = things(file, function(declaration)
+        return declaration.path == path
+    end)
+    if #found > 0 or depth > CHAIN then
+        return found
+    end
+    -- A member of a type that stands for another, or that an interface gives.
+    local owner, rest = path:match("^(.*)%.([^.]+)$")
+    while owner do
+        local holder = things(file, function(declaration)
+            return declaration.path == owner
+        end)[1]
+        if holder then
+            local target = targetOf(holder)
+            if target then
+                return find(project, target .. "." .. rest, depth + 1)
+            end
+            for _, super in ipairs(supersOf(holder)) do
+                local inherited = find(project, super .. "." .. rest, depth + 1)
+                if #inherited > 0 then
+                    return inherited
+                end
+            end
+
+            return found
+        end
+        local outer, last = (owner as string):match("^(.*)%.([^.]+)$")
+        owner, rest = outer, last and last .. "." .. rest or rest
+    end
+
+    return found
+end
+
+find = function(project: index.Index, name: string, depth: integer): {Thing}
+    local module: string? = name
+    while module do
+        local path = project.fileOf(module as string)
+        if path then
+            if module == name then
+                return {moduleThing(project, path)}
+            end
+            local file = project.declared(path)
+
+            return file and memberOf(project, file, name:sub(#module + 2), depth) or {}
+        end
+        module = (module as string):match("^(.*)%.[^.]+$")
+    end
+    for _, path in ipairs(project.dependencies()) do
+        if project.moduleOf(path) == index.GLOBALS then
+            local file = project.declared(path)
+            local found = file and memberOf(project, file, name, depth) or {}
+            if #found > 0 then
+                return found
+            end
+        end
+    end
+
+    return {}
+end
+
+--- What the full dotted name `name` declares, or nothing. More than one thing comes
+--- back only for local functions that share a name.
+export function named(project: index.Index, name: string): {Thing}
+    return find(project, name, 0)
+end
+
+--- The type a member belongs to.
+export function ownerOf(project: index.Index, thing: Thing): Thing?
+    for _, site in ipairs(thing.sites) do
+        if site.owner then
+            local file = project.declared(thing.path)
+
+            return file and things(file, function(declaration)
+                return declaration.path == site.owner
+            end)[1] or nil
+        end
+    end
+
+    return nil
+end
+
+--- Every interface a type implements, through the interfaces those extend.
+export function interfacesOf(project: index.Index, owner: Thing): {Thing}
+    local found: {Thing} = {}
+    local seen: {[string]: boolean} = {[id(owner)] = true}
+
+    local function visit(from: Thing): nil
+        for _, super in ipairs(supersOf(from)) do
+            local written = named(project, super)[1]
+            local interface = written and behind(project, written) or nil
+            if interface and not seen[id(interface)] then
+                seen[id(interface)] = true
+                found[#found + 1] = interface
+                visit(interface)
+            end
+        end
+    end
+
+    visit(owner)
+
+    return found
+end
+
+--- The methods of the interfaces a method's type names, which a call through one of
+--- them may reach the method by.
+export function interfaceMethods(project: index.Index, thing: Thing): {Thing}
+    local found: {Thing} = {}
+    local owner = ownerOf(project, thing)
+    for _, interface in ipairs(owner and interfacesOf(project, owner) or {}) do
+        for _, method in ipairs(named(project, interface.name .. "." .. names.lastPart(thing.name))) do
+            if id(method) ~= id(thing) then
+                found[#found + 1] = method
+            end
+        end
+    end
+
+    return found
+end
+
+--- What is declared at byte `offset` of the file at `path`.
+export function declaredAt(project: index.Index, path: string, offset: integer): Thing?
+    local file = project.declared(path)
+    local key: string? = nil
+    for _, declaration in ipairs(file and file.declarations or {}) do
+        if declaration.offset == offset then
+            key = declaration.key
+        end
+    end
+
+    return file and key and things(file, function(declaration)
+        return declaration.key == key
+    end)[1] or nil
+end
+
+--- Finds the other public names of a thing: every exported name that stands for it,
+--- and the member of every one that stands for the type it belongs to.
+---
+--- The function it returns remembers what each name leads to, because a search of a
+--- common name asks once for every declaration that has it.
+export function publisher(project: index.Index): function(thing: Thing): {Thing}
+    local leading: {[string]: {{
+        candidate: Thing,
+        reached: string
+    }}} = {}
+
+    -- The exported names written as standing for something called `name`.
+    local function candidatesFor(name: string): {{
+        candidate: Thing,
+        reached: string
+    }}
+        local known = leading[name]
+        if known ~= nil then
+            return known
+        end
+        local found: {{
+            candidate: Thing,
+            reached: string
+        }} = {}
+        for _, path in ipairs(project.containing(name)) do
+            local file = project.declared(path)
+            local candidates = file and things(file, function(declaration)
+                local target = declaration.target
+
+                return declaration.exported and target ~= nil and names.lastPart(target) == name
+            end) or {}
+            for _, candidate in ipairs(candidates) do
+                found[#found + 1] = {candidate = candidate, reached = id((behind(project, candidate)))}
+            end
+        end
+        leading[name] = found
+
+        return found
+    end
+
+    return function(thing: Thing): {Thing}
+        local found: {Thing} = {}
+        local seen: {[string]: boolean} = {[id(thing)] = true}
+        local wanted: {string} = {names.lastPart(thing.name)}
+        local asked: {[string]: boolean} = {}
+        while #wanted > 0 do
+            local name = table.remove(wanted) as string
+            if not asked[name] then
+                asked[name] = true
+                for _, forward in ipairs(candidatesFor(name)) do
+                    local candidate = forward.candidate
+                    if not seen[id(candidate)] and forward.reached == id(thing) then
+                        seen[id(candidate)] = true
+                        found[#found + 1] = candidate
+                        wanted[#wanted + 1] = names.lastPart(candidate.name)
+                    end
+                end
+            end
+        end
+
+        return found
+    end
+end

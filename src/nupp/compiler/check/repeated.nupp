@@ -112,8 +112,11 @@ export function again(c: state.Checker, node: Node, moves: Moves): (T.Type, Move
     local reported: {[string]: boolean} = {}
     local kept: integer = 0
     for index = 1, #c.diags do
-        local diagnostic: any = c.diags[index]
-        local key = ("%s:%s:%s"):format(diagnostic.code, tostring(diagnostic.offset), diagnostic.msg)
+        local diagnostic = c.diags[index]
+        local span = diagnostic.span
+        local key = (
+            "%s:%s:%s:%s"
+        ):format(diagnostic.code, span and span.anchor or "", tostring(span and span.start), diagnostic.message)
         if index <= count or not reported[key] then
             kept += 1
             c.diags[kept] = diagnostic

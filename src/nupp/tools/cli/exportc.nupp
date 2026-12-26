@@ -2,6 +2,7 @@ module nupp.tools.cli.exportc
 
 -- `nupp export-c`: canonical C declarations for ordinary Nupp structs.
 
+local diagnosticMod = require("nupp.compiler.diagnostic")
 local usageError = require("nupp.tools.cli.error").forCommand("export-c")
 local cliModule = require("io.cli")
 local packagemanifest = require("nupp.compiler.packagemanifest")
@@ -34,17 +35,9 @@ end
 
 local function diagnostic(path: string, node: any, code: string, message: string, help: string?): any
     local token = node and (node.name or node[1]) or nil
-    return {
-        filename = path,
-        line = token and token.line or 1,
-        col = token and token.col or 1,
-        offset = token and token.offset or 0,
-        length = token and #(token.text or "") or 1,
-        severity = "error",
-        code = code,
-        msg = message,
-        help = help,
-    }
+    return diagnosticMod.at(path, token and token.offset or 1, token and #(token.text or "") or 1, code, message, {
+        help = help
+    })
 end
 
 local function run(options: any): integer

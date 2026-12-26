@@ -105,6 +105,7 @@ usable from a script or an agent:
 nupp lsp inspect --json FILE LINE COLUMN
 nupp lsp definition --json FILE LINE COLUMN
 nupp lsp references --json --include-declaration FILE LINE COLUMN
+nupp grep --json NAME                        # a definition and its uses, by name
 nupp lsp symbols --json [--file FILE] [PATTERN]
 nupp lsp rename FILE LINE COLUMN NEW_NAME    # previews; --write applies
 nupp lsp actions --json --only quickfix FILE LINE COLUMN
