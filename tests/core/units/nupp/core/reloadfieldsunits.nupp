@@ -1,9 +1,9 @@
 module nupp.core.reloadfieldsunits
 
--- What a reload compares of two functions that answer objects: the fields their
--- first typed pool entries name, over a program's typed block written by hand
--- (nupp.runtime.core.guestcatalog). A signature gives only the object's size, so
--- two records of one size differ here alone.
+-- What a reload compares of two functions that give or take objects: the fields and
+-- size each pair of entries at the start of their typed pools gives, over a program's
+-- typed block written by hand (nupp.runtime.core.guestcatalog). A signature says only
+-- which values are objects, so two records differ here alone.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const values = require("nupp.runtime.vm.values")
@@ -23,6 +23,7 @@ const STRINGS: uint64 = 2048ULL
 const STRING_BYTES: uint64 = 64ULL
 const FUNCTIONS: uint64 = 2ULL
 const FIELD_COUNT: uint64 = 2ULL
+const SIZE: uint64 = 512ULL
 const LEFT: uint64 = 108ULL
 const RIGHT: uint64 = 114ULL
 
@@ -64,8 +65,8 @@ local function text(data: uint64, id: uint64, count: uint64, first: uint64, seco
 end
 
 --- Whether functions 0 and 1 answer the same fields: equal ones when `how` is 0,
---- ones that trade places, one more of them, none named, or an entry of another
---- kind.
+--- ones that trade places, one more of them, none named, an entry of another kind,
+--- another size, or no size.
 export function fields(how: uint64): uint64
     local answer: uint64 = 0ULL
     do
@@ -91,7 +92,8 @@ export function fields(how: uint64): uint64
             local count = FIELD_COUNT
             local first, second = LEFT, RIGHT
             local kind = catalog.POOL_TYPE
-            local entries: uint64 = 1ULL
+            local entries: uint64 = 2ULL
+            local size = SIZE
             if id == 1ULL then
                 if how == 1ULL then
                     first, second = RIGHT, LEFT
@@ -101,6 +103,10 @@ export function fields(how: uint64): uint64
                     entries = 0ULL
                 elseif how == 4ULL then
                     kind = catalog.POOL_I64
+                elseif how == 5ULL then
+                    size = size + 1ULL
+                elseif how == 6ULL then
+                    entries = 1ULL
                 end
             end
             local symbol = values.TAG_OBJ | text(data, id, count, first, second)
@@ -110,10 +116,12 @@ export function fields(how: uint64): uint64
             put(rows + id * catalog.TYPED_ROW_WORDS * WORD, catalog.TYPED_POOL_COUNT, entries)
             put(data + pool, 0ULL, kind)
             put(data + pool, 1ULL, id)
+            put(data + pool, 2ULL, catalog.POOL_I64)
+            put(data + pool, 3ULL, size)
             id = id + 1ULL
         end
         @unsafe do
-            if guestreload.sameFields(native.pointer(c), 0ULL, 1ULL) then
+            if guestreload.sameFields(native.pointer(c), 0ULL, 1ULL, 1ULL) then
                 answer = 1ULL
             end
         end

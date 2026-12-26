@@ -18,12 +18,19 @@ methods, which a typed object does without. A call, a return, a store of it
 anywhere, a comparison or any other operation keeps the table. So does a
 field the construction's own block does not write before anything reads the
 object, since a typed object's words start as zeros, which are no value,
-and an owned or unboxed placement, which the lowering does not write yet.
+and an unboxed placement, which the lowering does not write yet.
 
-A call to a function that builds its result (nupp.compiler.vm.resultobjects) makes
-one too, held to the same uses, in the storage the call asks for. In the body such
-a function runs for a typed call, an object may also be returned, and goes where
-the call asked.
+Some functions give a typed call objects or take them from one
+(nupp.compiler.vm.objectsignatures). A call to one that builds its result makes an
+object too, held to the same uses, in the storage the call asks for. An object may
+also be an argument where the callee takes one, which keeps nothing it is lent, so
+an object only field accesses and such calls see goes in its frame whatever
+placement gave it. In the body such a function runs for a typed call, the parameters
+its signature names are objects, wherever their caller has them, and an object may
+be returned where the signature says so, and goes where the call asked.
+
+A call takes objects only when it has one for each its callee asks for, so a plan
+first takes every such call to, and drops the ones that lack one until none does.
 
 A frame object built in a loop goes in a region the loop closes each pass
 (nupp.compiler.vm.loopregions), or on the collected heap when a pass can see
@@ -35,11 +42,13 @@ const constructionsites = require("nupp.compiler.vm.constructionsites")
 const loopregions = require("nupp.compiler.vm.loopregions")
 const placement = require("nupp.compiler.placement")
 
---- An object the typed interpreter builds: its record's declaration key, the
---- `NEW` opcode and class that place it, and its reference and raw word
---- counts.
+--- An object the typed interpreter builds: its record's declaration key, the text
+--- that names its fields and where each is (`describe`), the `NEW` opcode and class
+--- that place it, and its reference and raw word counts. A parameter's class is
+--- `param`, and nothing builds it.
 export record Object
     type: string
+    fields: string
     opcode: string
     class: string
     refs: integer
@@ -58,19 +67,54 @@ export record Access
     word: string
 end
 
+--- The objects a typed call gives a function and gets from it: the one it answers,
+--- and by parameter the ones it takes.
+export record Signature
+    result: Object?
+    params: {[integer]: Object}
+end
+
+--- Whether `signature` has no object.
+export function plain(signature: Signature): boolean
+    return signature.result == nil and next(signature.params) == nil
+end
+
+--- What a call of a function that gives or takes objects has for it, when every such
+--- call has all it needs: whether it can use the object answered, and by parameter
+--- whether it passes one.
+export record Offer
+    result: boolean
+    params: {[integer]: boolean}
+end
+
 --- A graph's typed objects: by block id and operation index, what each
 --- operation that touches one becomes, by block id the object the call that ends it
---- answers, and the regions loops keep them in.
+--- answers, the calls whose callee gets and gives its objects, what each call offered,
+--- the parameters that are objects, the values an object is in, and the regions loops
+--- keep them in.
 export record Plan
     count: integer
     at: {[integer]: {[integer]: Access}}
     calls: {[integer]: Object}
+    taken: {[integer]: boolean}
+    offers: {[integer]: Offer}
+    params: {[integer]: Object}
+    held: {[integer]: Traced}
     regions: loopregions.Regions
 end
 
 --- A plan that builds no typed object.
 export function none(): Plan
-    return Plan(count = 0, at = {}, calls = {}, regions = loopregions.Regions(count = 0, edges = {}))
+    return Plan(
+        count = 0,
+        at = {},
+        calls = {},
+        taken = {},
+        offers = {},
+        params = {},
+        held = {},
+        regions = loopregions.Regions(count = 0, edges = {})
+    )
 end
 
 -- The opcode that builds an object where its function's caller asked for it.
@@ -99,8 +143,28 @@ export function collect(plan: Plan): nil
     plan.regions = loopregions.Regions(count = 0, edges = {})
 end
 
--- The classes the lowering builds typed objects in.
-const LOWERED: {[string]: boolean} = {frame = true, region = true, gc = true}
+-- The placement classes the lowering builds typed objects for. An owned one leaves its
+-- body only by being returned, so it goes where its function's caller asks, and one
+-- whose cleanup runs keeps its table, since that call sees it.
+const LOWERED: {[string]: boolean} = {frame = true, region = true, gc = true, owned = true}
+
+-- What a typed caller knows of the record declared as `type`: its run-time key, then
+-- each field's name, word and offset. Two functions pass the same object only when
+-- these are equal, which a reload checks (nupp.runtime.core.guestreload).
+local function describe(type: string, offsets: {[string]: integer}, words: {[string]: string}): string
+    local names: {string} = {}
+    for name in pairs(offsets) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    local parts: {string} = {type, "\0fields"}
+    for _, name in ipairs(names) do
+        local word = assert(words[name])
+        parts[#parts + 1] = "\0" .. tostring(#name) .. ":" .. name .. " " .. word .. " " .. tostring(offsets[name])
+    end
+
+    return table.concat(parts)
+end
 
 --- The object construction `made` lays out, or nil when its class is not
 --- one the lowering writes.
@@ -127,6 +191,7 @@ export function layout(made: constructionsites.Construction): Object?
 
     return Object(
         type = made.key,
+        fields = describe(made.key, offsets, words),
         opcode = proof.opcode as string,
         class = proof.class,
         refs = refs,
@@ -231,25 +296,57 @@ end
 
 --- An object traced through a graph: what each operation that touches it becomes,
 --- as `{block id, operation index, access}`, the values that hold it, the block
---- that makes it, and whether a return gives it back.
+--- that makes it, whether a return gives it back, and whether a call borrows it.
 export record Traced
     object: Object
     accesses: {{any}}
     held: {[integer]: boolean}
     block: integer
     returned: boolean
+    lent: boolean
+end
+
+--- What an object may do besides have its fields read and written: be returned, and
+--- be argument `index` of the call that ends block `block` when `lends` says so.
+export record Uses
+    returning: boolean
+    lends: function(block: integer, index: integer, object: Object): boolean
+end
+
+-- Whether terminator `term` of block `block` uses `traced` only as `uses` allows.
+local function ends(traced: Traced, block: integer, term: any, uses: Uses): boolean
+    local held = traced.held
+    for _, value in ipairs({term.callee, term.spread}) do
+        if held[value] then
+            return false
+        end
+    end
+    for index, value in ipairs(term.args or {}) do
+        if held[value] then
+            if term.kind ~= "invoke" or not uses.lends(block, index, traced.object) then
+                return false
+            end
+            traced.lent = true
+        end
+    end
+    local gives = held[term.value or 0] == true
+    for _, value in ipairs(term.values or {}) do
+        gives = gives or held[value] == true
+    end
+    if gives then
+        if not uses.returning or term.kind ~= "return" or term.spread or term.values and #term.values ~= 1 then
+            return false
+        end
+        traced.returned = true
+    end
+
+    return true
 end
 
 -- Traces `object`, made in block `block` and held by `held`; nil when anything but
--- a field access sees it, or a return of it alone when `returning`.
-local function trace(
-    read: Reader,
-    object: Object,
-    held: {[integer]: boolean},
-    block: integer,
-    returning: boolean
-): Traced?
-    local traced = Traced(object = object, accesses = {}, held = held, block = block, returned = false)
+-- a field access or what `uses` allows sees it.
+local function trace(read: Reader, object: Object, held: {[integer]: boolean}, block: integer, uses: Uses): Traced?
+    local traced = Traced(object = object, accesses = {}, held = held, block = block, returned = false, lent = false)
     local skipped: {[integer]: boolean} = {}
     local used: {[integer]: boolean} = {}
     for _, each in ipairs(read.g.blocks) do
@@ -283,17 +380,10 @@ local function trace(
             end
         end
         local term = each.term
-        local alone = returning
-            and term.kind == "return"
-            and not term.spread
-            and (term.values == nil or #term.values == 1)
+        if not ends(traced, each.id as integer, term, uses) then
+            return nil
+        end
         for _, value in ipairs(termValues(term)) do
-            if held[value] then
-                if not alone then
-                    return nil
-                end
-                traced.returned = true
-            end
             used[value] = true
         end
         for _, edge in ipairs(term.edges or {}) do
@@ -337,9 +427,9 @@ local function writesAll(read: Reader, object: Object, held: {[integer]: boolean
     return missing == 0
 end
 
---- The object construction `made` of value `value` builds, traced, or nil when it
---- keeps its table. It may be returned when `returning`.
-export function built(read: Reader, value: integer, made: constructionsites.Construction, returning: boolean): Traced?
+-- The object construction `made` of value `value` builds, traced, or nil when it
+-- keeps its table.
+local function built(read: Reader, value: integer, made: constructionsites.Construction, uses: Uses): Traced?
     local object = layout(made)
     local site: {integer} = read.where[value] or {0, 0}
     local start = read.g.blocks[site[1]]
@@ -350,7 +440,7 @@ export function built(read: Reader, value: integer, made: constructionsites.Cons
     if held == nil then
         return nil
     end
-    local traced = trace(read, object, held, site[1], returning)
+    local traced = trace(read, object, held, site[1], uses)
     if traced == nil or not writesAll(read, object, held, start, site[2]) then
         return nil
     end
@@ -375,11 +465,24 @@ export function answerOf(g: any, block: integer): (integer?, any?)
     return g.blocks[edge.target].params[1], edge
 end
 
---- The object laid out as `answer` that the call ending block `block` answers,
---- traced, or nil when its caller needs a table. It may be returned when
---- `returning`.
-export function answered(read: Reader, block: any, answer: Object, returning: boolean): Traced?
-    local value, edge = answerOf(read.g, block.id)
+-- An object laid out as `like`, of class `class`.
+local function another(like: Object, class: string): Object
+    return Object(
+        type = like.type,
+        fields = like.fields,
+        opcode = like.opcode,
+        class = class,
+        refs = like.refs,
+        raws = like.raws,
+        offsets = like.offsets,
+        words = like.words
+    )
+end
+
+-- The object laid out as `answer` that the call ending block `block` answers,
+-- traced, or nil when its caller needs a table.
+local function answered(read: Reader, block: integer, answer: Object, uses: Uses): Traced?
+    local value, edge = answerOf(read.g, block)
     if value == nil then
         return nil
     end
@@ -387,32 +490,143 @@ export function answered(read: Reader, block: any, answer: Object, returning: bo
     if held == nil then
         return nil
     end
-    local object = Object(
-        type = answer.type,
-        opcode = answer.opcode,
-        class = answer.class,
-        refs = answer.refs,
-        raws = answer.raws,
-        offsets = answer.offsets,
-        words = answer.words
-    )
 
-    return trace(read, object, held, block.id, returning)
+    return trace(read, another(answer, answer.class), held, block, uses)
+end
+
+-- The class of an object a caller has lent.
+const LENT = "param"
+
+-- The object laid out as `taken` that parameter `index` holds, traced, or nil when
+-- the graph needs a table there. It is its caller's, so nothing may return it.
+local function lent(read: Reader, index: integer, taken: Object, uses: Uses): Traced?
+    local held = aliasesOf(read.g, index)
+    if held == nil then
+        return nil
+    end
+
+    return trace(read, another(taken, LENT), held, 1, Uses(returning = false, lends = uses.lends))
+end
+
+-- Every object of a graph, traced: what its constructions build, by block id what
+-- its calls answer, and what its parameters hold.
+local record Objects
+    built: {Traced}
+    answers: {[integer]: Traced}
+    params: {[integer]: Traced}
+    held: {[integer]: Traced}
+end
+
+-- Traces the objects of the graph `read` reads when the calls that end the blocks
+-- `taken` give their callees, `callees`, objects and get them.
+local function objectsOf(
+    read: Reader,
+    constructions: {[integer]: constructionsites.Construction},
+    callees: {[integer]: Signature},
+    own: Signature?,
+    taken: {[integer]: boolean}
+): Objects
+    local uses = Uses(returning = own ~= nil and own.result ~= nil, lends = |block, index, object| -> do
+        local wanted = taken[block] and assert(callees[block]).params[index] or nil
+        return wanted ~= nil and (wanted as Object).fields == object.fields
+    end)
+    local out = Objects(built = {}, answers = {}, params = {}, held = {})
+
+    local function keep(traced: Traced): nil
+        for value in pairs(traced.held) do
+            out.held[value] = traced
+        end
+    end
+
+    for value, made in pairs(constructions) do
+        local traced = built(read, value, made, uses)
+        if traced ~= nil then
+            out.built[#out.built + 1] = traced
+            keep(traced)
+        end
+    end
+    for block in pairs(taken) do
+        local answer = assert(callees[block]).result
+        local traced = answer ~= nil and answered(read, block, answer as Object, uses) or nil
+        if traced ~= nil then
+            out.answers[block] = traced
+            keep(traced)
+        end
+    end
+    for index, object in pairs(own ~= nil and own.params or {}) do
+        local traced = lent(read, index, object, uses)
+        if traced ~= nil then
+            out.params[index] = traced
+            keep(traced)
+        end
+    end
+
+    return out
+end
+
+-- What the call that ends block `block` has for its callee `callee`, of `objects`,
+-- and whether that is all it needs.
+local function offered(read: Reader, block: integer, callee: Signature, objects: Objects): (Offer, boolean)
+    local offer = Offer(result = objects.answers[block] ~= nil, params = {})
+    local all = callee.result == nil or offer.result
+    local args = read.g.blocks[block].term.args
+    for index in pairs(callee.params) do
+        offer.params[index] = objects.held[args[index]] ~= nil
+        all = all and offer.params[index] == true
+    end
+
+    return offer, all
+end
+
+-- The calls of `callees` that can take objects, and what every call offered when all
+-- of them were to.
+local function takenBy(
+    read: Reader,
+    constructions: {[integer]: constructionsites.Construction},
+    callees: {[integer]: Signature},
+    own: Signature?
+): (Objects, {[integer]: boolean}, {[integer]: Offer})
+    local taken: {[integer]: boolean} = {}
+    for block in pairs(callees) do
+        taken[block] = true
+    end
+    local offers: {[integer]: Offer} = {}
+    while true do
+        local objects = objectsOf(read, constructions, callees, own, taken)
+        local kept: {[integer]: boolean} = {}
+        local dropped = false
+        for block in pairs(taken) do
+            local offer, all = offered(read, block, assert(callees[block]), objects)
+            offers[block] = offers[block] or offer
+            if all then
+                kept[block] = true
+            else
+                dropped = true
+            end
+        end
+        if not dropped then
+            return objects, taken, offers
+        end
+        taken = kept
+    end
 end
 
 --- The plan for the graph `read` reads, given its constructions and, by block id,
---- the object each call that may be typed answers. With `returning`, the plan of the
---- body a typed call runs, which returns its objects.
+--- the objects the callee of each call that may be typed gives and takes. With `own`,
+--- the plan of the body a typed call runs, whose signature it is.
 export function plan(
     read: Reader,
     constructions: {[integer]: constructionsites.Construction},
-    answers: {[integer]: Object},
-    returning: boolean
+    callees: {[integer]: Signature},
+    own: Signature?
 ): Plan
     local out = none()
-    if next(constructions) == nil and next(answers) == nil then
+    if next(constructions) == nil and next(callees) == nil and own == nil then
         return out
     end
+    local objects: Objects
+    objects, out.taken, out.offers = takenBy(read, constructions, callees, own)
+    out.held = objects.held
     -- What frame storage would hold, to place against the graph's loops.
     local framed: {Object} = {}
     local placing: {{
@@ -438,19 +652,20 @@ export function plan(
         end
     end
 
-    for value, made in pairs(constructions) do
-        local traced = built(read, value, made, returning)
-        if traced ~= nil then
-            take(traced)
-        end
-    end
-    for id, answer in pairs(answers) do
-        local traced = answered(read, read.g.blocks[id], answer, returning)
-        if traced ~= nil then
+    for _, traced in ipairs(objects.built) do
+        if traced.lent or traced.object.class == "owned" then
             move(traced.object, "frame")
-            take(traced)
-            out.calls[id] = traced.object
         end
+        take(traced)
+    end
+    for block, traced in pairs(objects.answers) do
+        move(traced.object, "frame")
+        take(traced)
+        out.calls[block] = traced.object
+    end
+    for index, traced in pairs(objects.params) do
+        take(traced)
+        out.params[index] = traced.object
     end
     local placed, regions = loopregions.plan(read.g, placing)
     for index, object in ipairs(framed) do

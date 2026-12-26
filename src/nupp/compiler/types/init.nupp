@@ -465,6 +465,11 @@ export record Func
     --- whether calling this may suspend.
     noYield: boolean?
 
+    --- Whether calling it provably allocates nothing on the collected heap, written
+    --- `@nogc` (nupp.compiler.check.nogc). A positive guarantee like `noYield`. A
+    --- collection it is given may still grow, wherever its caller keeps that.
+    noGc: boolean?
+
     --- Whether another isolated Lua state can reproduce this callable.
     ---
     --- A positive guarantee like `noYield`: omitting it is the conservative answer, so
@@ -3132,7 +3137,8 @@ export function func(
     sendable: boolean?,
     borrowsResult: integer?,
     equalities: {TypeEquality}?,
-    unsafeCall: boolean?
+    unsafeCall: boolean?,
+    noGc: boolean?
 ): Type
     -- A single declared result of `never` is a promise the call never comes back, the
     -- same promise `noreturn` records; deriving it here means a signature only has to
@@ -3278,6 +3284,9 @@ export function func(
     if noYield then
         key = key .. "|noyield"
     end
+    if noGc then
+        key = key .. "|nogc"
+    end
     if foreign then
         key = key .. "|foreign"
     end
@@ -3360,7 +3369,8 @@ export function func(
             resumePack = resumePack,
             comptimeOnly = comptimeOnly or nil,
             sendable = sendable or nil,
-            unsafeCall = unsafeCall or nil
+            unsafeCall = unsafeCall or nil,
+            noGc = noGc or nil
         )
     )
 end
@@ -3402,6 +3412,7 @@ local FUNC_FIELDS: {
     "borrowsResult",
     "equalities",
     "unsafeCall",
+    "noGc",
 }
 
 --- The same names as a set, for refusing a misspelled override.
@@ -3476,7 +3487,8 @@ function constructors.funcWith(fn: Func, overrides: {[string]: any}): Type
         pick(overrides, "sendable", fn.sendable),
         pick(overrides, "borrowsResult", fn.borrowsResult),
         pick(overrides, "equalities", fn.equalities),
-        pick(overrides, "unsafeCall", fn.unsafeCall)
+        pick(overrides, "unsafeCall", fn.unsafeCall),
+        pick(overrides, "noGc", fn.noGc)
     )
 end
 
@@ -4413,7 +4425,9 @@ function constructors.tostring(t: Type): string
         -- Printed, where the suspension guarantee is not, because this one is the whole
         -- subject of the message that reports it: two functions of the same shape
         -- differ only in whether another state can reconstruct the value.
-        local sendable = (t.unsafeCall and "@unsafe " or "") .. (t.sendable and "sendable " or "")
+        local sendable = (
+            t.unsafeCall and "@unsafe " or ""
+        ) .. (t.noGc and "@nogc " or "") .. (t.sendable and "sendable " or "")
 
         local constraints = ""
         if t.equalities ~= nil and #t.equalities > 0 then

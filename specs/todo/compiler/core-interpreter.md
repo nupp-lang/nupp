@@ -40,8 +40,8 @@ checked module
 - R7. Comptime runs on the new interpreter in-process, and its results enter
   the program as frozen heap data in the image, with sharing, cycles and
   non-finite floats kept.
-- R8. The new interpreter runs Are We Fast Yet at or below today's guest
-  interpreter's time by geometric mean.
+- R8. The Are We Fast Yet fixture runs on the new interpreter, so its speed can
+  be measured against today's guest interpreter's.
 - R9. `src/nupp/compiler/pe/interpret.nupp`, the comptime evaluator built on
   it and the quoting of comptime results through source literals are deleted.
 - R10. The handlers and everything this spec adds to `src/` use only what the
@@ -287,10 +287,11 @@ result kind is `TYPED_DESTINATION`, and the results of each class land in the
 caller's window of that class, from the slot `CALLT` named for its arguments, so values
 land from `a + 1`. Entered by
 any other call, the instruction goes on to the next one, where the lowering
-boxes the same results and gives them to today's return. So only a
-function that answers a typed object is compiled twice
-([caller-chosen storage](nogc.md#caller-chosen-storage)), and only today's returns
-know every way a boxed result is taken (`pcall`, a coroutine's end, a required module, a metamethod). A vector has no
+boxes the same results and gives them to today's return. So only a function that
+takes or answers a typed object is compiled twice
+([objects in a signature](#objects-in-a-signature)), and only today's returns know
+every way a boxed result is taken (`pcall`, a coroutine's end, a required module, a
+metamethod). A vector has no
 boxed form, so a function with one in its signature is called by `CALLT` alone,
 and using it as a value is refused when it is lowered.
 
@@ -302,15 +303,63 @@ call made. A typed call has a call-site row, as today's calls do, so tracebacks
 and checkpoints read it the same way. The handlers then check nothing about the signature. `CALLT`
 checks that the closure in slot `a` is of function `w` or a reload of it, as
 today's calls check their hint, and a reload refuses a replacement whose
-parameter counts or result word differ (`guestreload.sameConvention`). An object
-result's word gives only its size. The function's first typed pool entry names its
-record and each field's word and offset, and a reload compares that text whole.
+parameter counts or result word differ, or whose objects do
+(`guestreload.sameConvention`).
 
 **What does not change.** `Frame`, the window order and the resume point stay
 as they are, so the collector, tracebacks, snapshots and suspension walk a
 frame a typed call made as they walk any other. Calls through a function value,
 an interface, `pcall` and a coroutine's start stay boxed: the callee is not
 known, so its signature is not either.
+
+### Objects in a signature
+
+A record is a table to everything but a field access, so a function that takes or
+answers one as a typed object has two bodies in one code array. Today's calls enter
+the first at the top, which takes and answers tables. Typed calls enter the second at
+the typed entry, and it ends in a typed return. Neither body jumps into the other.
+Both run in the frame `ENTER` describes, so its slot counts cover the larger window,
+and call sites stay in instruction order across both. A call is typed only when its
+function has an object for every parameter that takes one, and uses the result as
+one. Any other is one of today's calls.
+
+An object travels in an ordinary value slot. `ENTER`'s word says which slots hold
+one:
+
+| Bits | Holds |
+| --- | --- |
+| 0 to 31 | How many parameters are values, integers, floats and vectors, a byte each |
+| 32 to 35 | The number of results |
+| 36 to 63 | With two results or more, the class of each, two bits apiece |
+| 36 to 37 | With one, its class |
+| 40 | The one result is an object |
+| 41 to 45, 46 to 50 | That object's references and raw words |
+| 51 to 63 | With one result or none, a flag for each of the first 13 value parameters that is an object |
+
+The function's typed pool starts with a pair of entries for each object the word
+names, the result's first and then each parameter's in order:
+
+1. A `type` entry whose symbol is the record's run-time key and each field's name,
+   word and offset. A reload compares it whole, since a caller left as it was reads
+   each field at the word it had.
+2. An `i64` entry with the object's size: its references in bits 0 to 7 and its raw
+   words in bits 8 to 15. Bit 16 is for a value whose ownership moves with it, which
+   `load` refuses until owned storage lands.
+
+**A parameter that is an object.** The callee reads and writes the caller's object
+where it is, in any storage, and may pass it to another typed call. It never returns
+it or stores it, so the caller may keep it in its frame or a loop's region. The
+callee can't know which, so its stores of references take the collected heap's
+barrier. Two parameters may be the same object. The promise covers the object alone:
+a reference the callee loads from a field may be stored anywhere, so an object stored
+in a field of an argument counts as escaping at the call.
+
+**An object result** is built where the call asks
+([caller-chosen storage](nogc.md#caller-chosen-storage)).
+
+The compiler works out which functions have objects over the whole program
+(`objectsignatures.nupp`), and only where the allocations that saves are worth more
+than the calls that lose their typed form.
 
 ### Typed sections in today's catalog
 
@@ -406,8 +455,8 @@ bytecode` shows it when the file is built with the new core.
 ### Checking objects
 
 `LOADF` and `STOREF` trust the object they are given, so `load` admits a chunk
-only when each one reaches an object made in the same function, inside its
-words. `runtime/core/objectadmission.nupp` follows what every value slot holds
+only when each one reaches an object made in the same function or lent to it by a
+typed call, inside its words. `runtime/core/objectadmission.nupp` follows what every value slot holds
 through each function that uses one: a plain value, an object of one layout
 and class, or either, which nothing may read. It follows branches until what
 they keep stops changing. Nothing is trusted for where it came from: a program
@@ -425,17 +474,27 @@ object:
 3. Add a program that keeps the rule, and the one change that breaks it, to
    `tests/core/typed/objectadmissiontest.nupp`.
 
-A function whose signature says it answers an object has a table body, for today's
-calls, and a typed one. `load` holds both sides to that signature:
+`load` holds both sides to a signature that [names objects](#objects-in-a-signature):
 
-- **The callee:** its typed return gives an object `NEW.RESULT` made, of the
-  signature's size. No path from its typed entry reaches one of today's returns
-  first, so a typed call never gets the table.
-- **The caller:** the object a `CALLT` answers has the callee's size and the class
-  of the storage the call names. Both functions are in the chunk, so the caller has
-  no second account of the size that could differ.
-- **The pool:** a function without the entry that names the fields is refused, so a
-  reload always has both texts to compare.
+- **The callee:** its typed entry starts with an object of the pool's size in each
+  slot the signature flags. Its typed return gives an object `NEW.RESULT` made, of
+  the signature's size, and never one it was lent. No path from its typed entry
+  reaches one of today's returns first, so a typed call never gets the table.
+- **The caller:** a `CALLT` passes an object of the callee's size, of any class, for
+  each flagged parameter, and a plain value for every other. What it answers has the
+  callee's size and the class of the storage the call names. Both functions are in
+  the chunk, so the caller has no second account of a size that could differ.
+- **The pool:** a function without a pair for each object is refused, so a reload
+  always has both to compare. A signature with a flag past its value parameters is
+  refused too.
+
+Only the size is checked at a call, not the record, so two parameters of different
+records may still be one object.
+
+An opcode that reads value slots its operands don't name, as `RET.*` and
+`NEW.RESULT` do, must be declared allocating or be added to `reachesFrame` in
+`core/stencils/variants.nupp`. The first compiled tier otherwise keeps those slots in
+registers across it.
 
 A close frees every region object made since its region opened, so the check
 numbers the open regions from the outermost. It keeps, for each value slot, how
@@ -485,10 +544,10 @@ says.
 ### Measurement
 
 `bench/gates/fixtures/awfy/run` takes `AWFY_NUPP_CORE=typed`, which builds the
-Nupp side with `--core typed`. The phase PR that lands the interpreter
-reports the ratio of the new interpreter to today's guest interpreter, with
-`NUPP_CORE_JIT` unset on both, from `bench/gates/run --report` on both
-machines.
+Nupp side with `--core typed`. The ratio of the new interpreter to today's guest
+interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
+[performance tuning](../performance/performance-tuning.md#tasks)'s
+`interp-measured`. No task here waits on it.
 
 ### Deleted
 
@@ -552,7 +611,6 @@ graph TD
     interp_specialized["interp-specialized Rewrite monomorphic sites to specialized opcodes"]
     interp_random_programs["interp-random-programs Check the interpreter on generated programs (R6)"]
     interp_hostile_images["interp-hostile-images Check the verifier on altered images (R5)"]
-    interp_measured["interp-measured Measure the interpreter against today's (R8)"]
   end
   subgraph phase_interp_comptime["interp-comptime Run comptime on the new interpreter"]
     interp_frozen_encoding["interp-frozen-encoding Write comptime results into the frozen region (R7)"]
@@ -588,8 +646,7 @@ graph TD
   interp_conformance_run --> interp_specialized
   interp_specialized --> interp_random_programs
   interp_random_programs --> interp_hostile_images
-  interp_hostile_images --> interp_measured
-  interp_measured --> interp_frozen_encoding
+  interp_hostile_images --> interp_frozen_encoding
   interp_frozen_encoding --> interp_comptime_entry
   interp_comptime_entry --> interp_queries
   interp_queries --> interp_delete_interpret
@@ -648,8 +705,6 @@ graph TD
     - The check reads the admitted opcodes from the generated tables, loads images that between them hold every one, and fails by name on an opcode no image holds.
     - One past each bound the verifier checks is refused before execution, and an image at the bound loads and finishes, raises or ends as an invalid program, with the guard patterns around its stacks and arrays unchanged, on Linux.
     - It is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [test-suite-reset](../testing/test-suite-reset.md#review-checks) says, and the PR body gives its time and case count in three CI runs, each at most 60 s.
-  - [ ] `interp-measured` Measure the interpreter against today's (R8)
-    - `bench/gates/run --report throughput-checkpoint` with `AWFY_NUPP_CORE=typed` on both machines shows the new interpreter at or below today's guest interpreter by geometric mean, and the phase PR records both reports.
 - [ ] `interp-comptime` Run comptime on the new interpreter (**PHASE**)
   - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.

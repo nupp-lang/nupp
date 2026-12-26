@@ -19,6 +19,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local relations = require("nupp.compiler.types.relations")
 local state = require("nupp.compiler.check.state")
 local annotationMod = require("nupp.compiler.annotations")
+local nogc = require("nupp.compiler.check.nogc")
 
 local isA = relations.isA
 
@@ -428,6 +429,12 @@ export function install(c: state.Checker): Ops
         end
 
         local valid = true
+        if annotation.builtin and annotation.name == "nogc" and not nogc.available() then
+            c.diag("NUPP2112", nameOf(application), "@nogc isn't available yet", nil, {
+                help = "remove it; the compiler doesn't yet keep every allocation where `@nogc` says"
+            })
+            valid = false
+        end
         local accepts = target and c.annotationRegistry:accepts(annotation, target)
         if application.typeAttachment then
             accepts = annotation.builtin and annotation.targetSet.type

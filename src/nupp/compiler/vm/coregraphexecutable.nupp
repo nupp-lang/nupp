@@ -5,12 +5,12 @@ local semantic = require("nupp.compiler.vm.coregraphverify")
 local extents = require("nupp.compiler.vm.coregraphextent")
 local copies = require("nupp.compiler.vm.graphcopies")
 local bytecode = require("nupp.compiler.vm.corebytecode")
-local schema = require("nupp.compiler.vm.coregraphschema")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local coretyping = require("nupp.compiler.vm.coretyping")
-local resultobjects = require("nupp.compiler.vm.resultobjects")
+const {type Entry as TypedEntry} = require("nupp.compiler.vm.typedentries")
+local typedentries = require("nupp.compiler.vm.typedentries")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
@@ -21,7 +21,6 @@ local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
 local definitionkeys = require("nupp.compiler.vm.definitionkeys")
 local issued = metatable.weak("k")
-local bounds = schema.limits()
 local frameGet = assert(bytecode.coreOnly().FrameGet)
 -- The instructions of an array on the running task's data stack.
 local DATA_ARRAY_OPS: {string} = {"DataNew", "DataPut", "DataGet"}
@@ -552,121 +551,15 @@ local function typedRegisters(g: any, class: {[integer]: string}): Registers?
     return out
 end
 
--- What a function's typed entry takes and gives, a class each: `i`, `f` or
--- `v` (specs/todo/compiler/core-interpreter.md#typed-calls-and-returns). `object`
--- is the layout of the object it answers, when it builds one
--- (nupp.compiler.vm.resultobjects).
-local type TypedEntry = {
-    params: {string},
-    result: string,
-    object: typedrecords.Object?
-}
-
--- Whether `g` lands its calls' errors, which keeps it untyped (`derive`).
-local function landsErrors(g: any): boolean
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            if op == "Destroy"
-                or op == "LibCall" and corelibrary.split(block.args[at][1]) == corelibrary.id("LANDED")
-            then
-                return true
-            end
-        end
-    end
-
-    return false
-end
-
--- The typed entry of `g`, whose typed values are `class` and whose signature takes
--- parameters of `kinds`, or nil when only today's calls enter it: it lands errors
--- (`derive`), returns other than one value, or takes a value whose kind each of
--- today's calls checks. One that types nothing takes and gives values alone.
-local function typedEntry(g: any, kinds: {string}, class: {[integer]: string}): TypedEntry?
-    if #kinds ~= g.nparams or landsErrors(g) then
-        return nil
-    end
-    local result: string? = nil
-    for _, block in ipairs(g.blocks) do
-        local term = block.term
-        if term.kind == "return" then
-            if term.spread or term.value == nil or term.values and #term.values ~= 1 then
-                return nil
-            end
-            local returned = class[term.value] or "v"
-            result = (result == nil or result == returned) and returned or "v"
-        end
-    end
-    if result == nil then
-        return nil
-    end
-    local params: {string} = {}
-    for index = 1, g.nparams as integer do
-        params[index] = class[index] or "v"
-        if params[index] == "v" and kinds[index] ~= "value" then
-            return nil
-        end
-    end
-
-    return {params = params, result = result as string}
-end
-
--- The word ENTER gives `entry` in: a byte for how many parameters are values,
--- integers, floats and vectors, then one result and its class
--- (nupp.runtime.core.frames.FunctionInfo). An object result adds a flag and its
--- reference and raw words (nupp.runtime.core.objectadmission.resultLayout); the
--- function's pool names its fields.
-local function signatureWord(entry: TypedEntry): integer
-    local result: integer = entry.result == "i" and 1 or entry.result == "f" and 2 or 0
-    local word: integer = (1 | result << 4) << 32
-    for _, class in ipairs(entry.params) do
-        word += class == "i" and 1 << 8 or class == "f" and 1 << 16 or 1
-    end
-    local object = entry.object
-    if object ~= nil then
-        word |= 1 << 40 | object.refs << 41 | object.raws << 46
-    end
-
-    return word
-end
-
--- The typed entry invoke `term` calls from a function whose typed values are
--- `class`, when its callee has one of `entries` its arguments fit as they are; any
--- other call is today's.
-local function calleeEntry(
-    catalog: any,
-    entries: {[integer]: TypedEntry},
-    class: {[integer]: string},
-    term: any
-): TypedEntry?
-    local contract = catalog.contracts[term.contract + 1]
-    if term.spread
-        or term.open
-        or term.results and #term.results ~= 1
-        or contract.protected
-        or contract.handled
-        or contract.target == catalog.schema.absent
-    then
-        return nil
-    end
-    local entry = entries[contract.target as integer]
-    if entry == nil or #entry.params ~= #term.args then
-        return nil
-    end
-    for index, wanted in ipairs(entry.params) do
-        if wanted ~= "v" and class[term.args[index]] ~= wanted then
-            return nil
-        end
-    end
-
-    return entry
-end
-
 -- Where a call puts an object result, by the class its caller holds it in, as
 -- `CALLT` names it (nupp.runtime.core.frames.RESULT_HEAP and on).
 const DESTINATIONS: {[string]: integer} = {gc = 0, frame = 1, region = 2, result = 3}
 -- The bit of `CALLT`'s signed operand the destination starts at.
 const DESTINATION_SHIFT = 8
--- The registers of a class a function that takes or gives object results may use,
+-- What the stores into an object name, by the class its function holds it in. Any
+-- other is where some caller put it.
+const STORED: {[string]: string} = {frame = ".FRAME", region = ".REGION", gc = ".GC"}
+-- The registers of a class a function that takes or gives typed objects may use,
 -- which leaves the calls' windows and its loops' regions room.
 const OBJECT_REGISTERS = 120
 
@@ -683,19 +576,22 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- The record constructions it builds as typed objects
     -- (nupp.compiler.vm.typedrecords), which make a function typed too.
     local entries: {[integer]: TypedEntry} = typing and typing.entries or {}
-    -- A function that builds its result where its caller asks has two bodies: the
-    -- one today's calls enter, whose returns give tables, and the one typed calls do.
-    local answering = entries[g.programOwner as integer]
-    local doubled = answering ~= nil and (answering as TypedEntry).object ~= nil
+    -- A function that gives or takes objects has two bodies: the one today's calls
+    -- enter, which gives and takes tables, and the one typed calls do.
+    local entry = entries[g.programOwner as integer]
+    local signature: typedrecords.Signature? = entry ~= nil and (entry as TypedEntry).objects or nil
+    local doubled = signature ~= nil
     local typedPlan = typedrecords.none()
     local bodies: {typedrecords.Plan} = {typedPlan}
     if typing ~= nil then
         for body = 1, doubled and 2 or 1 do
-            bodies[body] = typedrecords.plan(typing.read, typing.constructions, typing.answers, body == 2)
+            bodies[
+                body
+            ] = typedrecords.plan(typing.read, typing.constructions, typing.callees, body == 2 and signature or nil)
         end
         typedPlan = bodies[1]
     end
-    local takesObjects = doubled or next(typedPlan.calls) ~= nil
+    local takesObjects = doubled or next(typedPlan.taken) ~= nil
     local registers = typedRegisters(g, typedClass)
     if registers == nil then
         typedClass, registers = {}, Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
@@ -875,14 +771,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- the few copies after the failing call (guestlanding.selfLanding), which
     -- typed copies would hide, so it stays untyped.
     if typedValues and (lands or checks) then
-        need(not takesObjects, "a function that lands errors takes no object result")
+        need(not takesObjects, "a function that lands errors takes no typed object")
         typedClass, intReg, floatReg, intCount, floatCount, typedValues = {}, {}, {}, 0, 0, false
         typedPlan = typedrecords.none()
         bodies = {typedPlan}
     end
     -- A frame array's table is a table, whatever else might build it.
-    -- The callers of a function that answers objects, and what it calls for one,
-    -- count on its plan, so there the array gives way.
+    -- The callers of a function that gives or takes objects, and what it calls with
+    -- them, count on its plan, so there the array gives way.
     local contested = false
 
     local function contest(held: FrameArrayLayout?): nil
@@ -927,11 +823,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
-    -- The typed entry the call that ends `block` takes, if any: one that answers an
-    -- object only where this body's plan reads it as one.
+    -- The typed entry the call that ends `block` takes, if any: one that gives or takes
+    -- objects only where this body's plan has them all.
     local function typedCallee(block: any): TypedEntry?
-        local entry = typedValues and calleeEntry(catalog, entries, typedClass, block.term) or nil
-        if entry ~= nil and (entry as TypedEntry).object ~= nil and typedPlan.calls[block.id] == nil then
+        local entry = typedValues and typedentries.called(catalog, entries, typedClass, block.term) or nil
+        if entry ~= nil and (entry as TypedEntry).objects ~= nil and not typedPlan.taken[block.id] then
             return nil
         end
 
@@ -945,7 +841,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     for _, block in ipairs(g.blocks) do
         local entry = typedValues
             and block.term.kind == "invoke"
-            and calleeEntry(catalog, entries, typedClass, block.term)
+            and typedentries.called(catalog, entries, typedClass, block.term)
             or nil
         if entry ~= nil then
             local ints: integer, floats: integer = 0, 0
@@ -962,14 +858,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     if callsTyped then
         intCount, floatCount = intCount + intRoom, floatCount + floatRoom
     end
-    need(callsTyped or not takesObjects, "a function that takes object results has no room for its calls")
+    need(callsTyped or not takesObjects, "a function that passes typed objects has no room for its calls")
     local staged = stagedSlots(g, catalog, callBase, typedClass)
     local instructions, positions, starts, patches, calls = {}, {}, {}, {}, {}
     local constants = copy(g.constants)
     -- What its typed instructions name, beside today's constants.
     local pool: {sections.Entry} = {}
-    if own ~= nil and (own as TypedEntry).object ~= nil then
-        sections.resultType(pool, resultobjects.describe((own as TypedEntry).object as typedrecords.Object))
+    if signature ~= nil then
+        typedentries.name(pool, signature, g.nparams as integer)
     end
 
     local function integerConstant(value: integer): integer
@@ -1090,8 +986,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local type = sections.recordType(pool, object.type)
             emit({object.opcode, physical(dst as integer), object.refs, object.raws, type}, position)
         elseif access.kind == "store" then
-            -- A result takes a collected object's stores, wherever it is.
-            local class = object.class == "result" and ".GC" or "." .. object.class:upper()
+            -- An object some caller placed takes a collected one's stores, wherever it
+            -- is.
+            local class = STORED[object.class] or ".GC"
             local from = args[3]
             if access.word == "V" then
                 emit({"STOREF.V" .. class, physical(args[1]), valueIn(from, position), access.offset}, position)
@@ -1317,21 +1214,21 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     end
 
     -- `following` is the block emitted next when these copies end the block:
-    -- an edge into it falls through rather than jumping. An object result moved out of
-    -- the call window, as `clears` says, leaves its slot there empty.
+    -- an edge into it falls through rather than jumping. `passed` are the slots of the
+    -- call window that held objects, which nothing may leave there.
     local function edgeCopies(
         edge: any,
         position: integer,
         results: integer,
         following: integer?,
         resultClass: string?,
-        clears: boolean?
+        passed: {integer}?
     ): nil
         for _, instruction in ipairs(edgeMoves(edge, results, resultClass)) do
             emit(instruction, position)
         end
-        if clears then
-            emit({"Nil", callBase + 1}, position)
+        for _, slot in ipairs(passed or {}) do
+            emit({"Nil", slot}, position)
         end
         if edge.target ~= following then
             jump(edge.target, position)
@@ -1364,8 +1261,18 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- Where each block of the first body starts.
     local firstStarts: {[integer]: integer} = starts
 
+    -- Emits the return of `value` to a typed call.
+    local function typedReturn(value: integer, position: integer): nil
+        local class = (own as TypedEntry).result
+        if class == "v" then
+            emit({"RET.V", valueIn(value, position)}, position)
+        else
+            emit({class == "i" and "RET.I" or "RET.F", register(value)}, position)
+        end
+    end
+
     -- Emits the graph's blocks as `typedPlan` has them. `returning` when it is the
-    -- body typed calls enter for an object.
+    -- body typed calls enter with objects.
     local function emitBody(returning: boolean): nil
         starts, patches = {}, {}
         findForwards()
@@ -1573,18 +1480,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     elseif returning then
                         -- Only typed calls enter this body, so nothing gets past the
                         -- return.
-                        emit({"RET.V", physical(term.value)}, position)
+                        typedReturn(term.value, position)
                         emit({"Nil", callBase}, position)
                         emit({"Ret", callBase}, position)
                     else
                         if own ~= nil and not doubled then
                             -- To a typed call; any other goes on to today's return.
-                            local class = (own as TypedEntry).result
-                            if class == "v" then
-                                emit({"RET.V", valueIn(term.value, position)}, position)
-                            else
-                                emit({class == "i" and "RET.I" or "RET.F", register(term.value)}, position)
-                            end
+                            typedReturn(term.value, position)
                         end
                         emit({"Ret", valueIn(term.value, position)}, position)
                     end
@@ -1628,7 +1530,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     emit({"Move", callBase, physical(term.callee)}, position)
                     local nargs = contract.handled and #term.args - 1 or #term.args
                     local typedCall: TypedEntry? = callsTyped and typedCallee(block) or nil
+                    -- The slots of the call window that hold objects.
+                    local passed: {integer} = {}
                     if typedCall ~= nil then
+                        local takes = (typedCall as TypedEntry).objects
+                        if takes ~= nil and takes.result ~= nil then
+                            passed[1] = callBase + 1
+                        end
                         local toValue: integer, toInt: integer, toFloat: integer = callBase + 1, intCall, floatCall
                         for index, class in ipairs((typedCall as TypedEntry).params) do
                             local value = term.args[index]
@@ -1640,6 +1548,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                                 toFloat += 1
                             else
                                 moveInto(toValue, value, position)
+                                if takes ~= nil and takes.params[index] ~= nil then
+                                    passed[#passed + 1] = toValue
+                                end
                                 toValue += 1
                             end
                         end
@@ -1733,7 +1644,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         term.results and #term.results or term.result ~= nil and 1 or 0,
                         following,
                         typedCall ~= nil and (typedCall as TypedEntry).result or nil,
-                        typedCall ~= nil and (typedCall as TypedEntry).object ~= nil
+                        passed
                     )
                     yield nil
                 end
@@ -1757,7 +1668,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     if frameAt ~= nil then
         instructions[
             frameAt as integer
-        ] = {"ENTER", intCount, floatCount, 0, entryAt, own ~= nil and signatureWord(own as TypedEntry) or 0}
+        ] = {"ENTER", intCount, floatCount, 0, entryAt, own ~= nil and typedentries.word(own as TypedEntry) or 0}
     end
     -- The encoder checks the final operands after the branch fixups.
     local encoded = {}
@@ -1860,82 +1771,6 @@ export function typedRequested(): boolean
     return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
 end
 
--- Gives each function of `entries` that builds its result the object it answers, and
--- each of `typings` the objects its calls answer. An entry that types nothing goes,
--- unless it answers one.
-local function placeResults(normalized: any, typings: {any}, entries: {[integer]: TypedEntry}): nil
-    local candidates: {[integer]: resultobjects.Candidate} = {}
-    for index, g in ipairs(normalized.graphs) do
-        local typing = typings[index]
-        local calls: {[integer]: integer} = {}
-        if typing.objects then
-            for _, block in ipairs(g.blocks) do
-                local entry = block.term.kind == "invoke"
-                    and calleeEntry(normalized, entries, typing.classes, block.term)
-                    or nil
-                if entry ~= nil and (entry as TypedEntry).result == "v" then
-                    calls[block.id] = normalized.contracts[block.term.contract + 1].target
-                end
-            end
-        end
-        candidates[
-            g.programOwner as integer
-        ] = resultobjects.Candidate(
-            read = typing.read,
-            constructions = typing.constructions,
-            entered = typing.objects and entries[g.programOwner as integer] ~= nil,
-            calls = calls
-        )
-    end
-    local built = resultobjects.find(candidates)
-    for index, g in ipairs(normalized.graphs) do
-        local owner = g.programOwner as integer
-        local entry = entries[owner]
-        if entry ~= nil then
-            entry.object = built[owner]
-            if entry.object == nil and next(typings[index].classes) == nil then
-                entries[owner] = nil
-            end
-        end
-        for block, callee in pairs(assert(candidates[owner]).calls) do
-            typings[index].answers[block] = built[callee]
-        end
-    end
-end
-
--- Numbers the calls of `functions` in order, as a program's call sites are. One whose
--- function has two bodies is in both. Answers what each was numbered in the graphs,
--- or nil when none moved.
-local function renumberCalls(functions: {any}): {integer}?
-    local origins: {integer} = {}
-    local moved = false
-    for _, fn in ipairs(functions) do
-        for _, call in ipairs(fn.calls) do
-            local id = #origins
-            origins[id + 1] = call.contract
-            moved = moved or call.contract ~= id
-            call.contract = id
-        end
-    end
-    need(#origins <= bounds.calls, "program call budget exceeded")
-
-    return moved and origins or nil
-end
-
--- The rows of `diagnostics`, one for each call the graphs hold, as `origins` numbers
--- the calls emitted.
-local function renumbered(diagnostics: {any}, origins: {integer}?): {any}
-    if origins == nil then
-        return diagnostics
-    end
-    local rows: {any} = {}
-    for index, origin in ipairs(origins as {integer}) do
-        rows[index] = diagnostics[origin + 1]
-    end
-
-    return rows
-end
-
 local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owners: {any}?, listed: boolean?): any
     semantic.semantic(normalized)
     local functions = {}
@@ -1943,7 +1778,7 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
     -- takes it only from a runtime whose dispatch names every typed opcode.
     local typed = owners ~= nil and normalized.schema.version == 8 and (listed == true or runsTyped(target))
     -- Every function's classes come first, since a typed call needs its
-    -- callee's typed entry, then which functions build their results.
+    -- callee's typed entry, then which functions pass objects.
     local typings: {any} = {}
     local entries: {[integer]: TypedEntry} = {}
     if typed then
@@ -1982,10 +1817,10 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 classes = classes,
                 entries = entries,
                 read = typedrecords.reader(g, immediateOperands),
-                answers = {},
-                objects = fits and not landsErrors(g)
+                callees = {},
+                objects = fits and not typedentries.landsErrors(g)
             }
-            local entry = typedEntry(
+            local entry = typedentries.entryOf(
                 g,
                 normalized.signatures[normalized.catalog[(g.programOwner as integer) + 1].signature + 1].params,
                 classes
@@ -1994,13 +1829,13 @@ local function deriveCatalog(normalized: any, target: coretarget.Snapshot, owner
                 entries[g.programOwner as integer] = entry as TypedEntry
             end
         end
-        placeResults(normalized, typings, entries)
+        typedentries.place(normalized, typings, entries)
     end
     for index, g in ipairs(normalized.graphs) do
         functions[index] = derive(g, normalized, target, typings[index])
     end
     local result = assemble(normalized, functions)
-    result.callOrigins = renumberCalls(functions)
+    result.callOrigins = extents.numberCalls(functions)
 
     return result
 end
@@ -2087,7 +1922,7 @@ export function fromChecked(compiled: any, version: integer?, chunk: boolean?, l
     -- debug.getinfo the names calls give the functions they call.
     if chunk == true or diagnosed(diagnostics, normalized.graphs) then
         need(normalized.schema.version == 8, "argument diagnostics require checked source profile 8")
-        result.diagnostics = renumbered(diagnostics, result.callOrigins)
+        result.diagnostics = extents.renumbered(diagnostics, result.callOrigins)
     end
     issued[result] = {compiled = compiled, version = version, snapshot = copy(result)}
 
@@ -2118,7 +1953,7 @@ export function validate(result: any): nil
     need(same(normalized, state.snapshot.semantic), "checked catalog changed")
     if state.snapshot.diagnostics then
         need(
-            same(renumbered(diagnostics, result.callOrigins), state.snapshot.diagnostics),
+            same(extents.renumbered(diagnostics, result.callOrigins), state.snapshot.diagnostics),
             "checked call diagnostics changed"
         )
     end

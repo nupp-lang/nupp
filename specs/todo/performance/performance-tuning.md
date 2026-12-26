@@ -1,0 +1,176 @@
+---
+category: Performance
+---
+
+# Performance tuning
+
+The new core is made correct first. This spec then improves its speed one
+measured step at a time, with agents making the changes and the
+[performance gates](performance-gates.md#targets) showing how far each step
+moved. Nothing waits on this spec: a missed target is the next step's work, not
+a reason to hold a merge, a phase or a deletion.
+
+```sh
+bench/gates/run --gate throughput build/gates   # what is slow, and by how much
+bench/optimize/judge BASE                       # keep or reject one change
+```
+
+## Requirements
+
+- R1. A tier is tuned only once it is correct: its member spec has landed with
+  its tests, the conformance suite and fixpoint passing.
+- R2. No spec depends on this one, and no other spec's task waits on a number
+  from it.
+- R3. Every kept change passes the correctness checks first and is then judged
+  by measurement against the commit before it, on the same machine.
+- R4. Each measurement is recorded with its host, commit and settings, met or
+  missed.
+
+## Design
+
+### The loop
+
+Tuning repeats from the largest gap to a
+[target](performance-gates.md#targets). An agent profiles the gate fixtures,
+changes one pass, selection rule or runtime routine, and runs
+`bench/optimize/judge BASE`, which prints keep or reject with the reason. It
+keeps a change only when all of these hold:
+
+- the graph differential, `opt-pass-check` and the conformance suite pass, and
+  the checker refuses no function it accepted on BASE;
+- the change edits none of the tests, checkers, fixtures or `judge` itself;
+- the target benchmark runs fewer instructions, its time is no worse, and
+  neither gets worse on any other fixture or in tier 2's compile time, beyond
+  the noise of BASE measured against itself.
+
+Instruction counts pick out small changes that time cannot, and time stops a
+change that runs fewer but slower instructions. Where the machine has no
+instruction counter, time decides alone. Each kept change is one commit with
+its numbers, and a run lands as one PR.
+
+[Doppio](https://leanprover.github.io/doppio/) worked this way: its agents
+kept a change only when its proof checked and it ran fewer instructions, which
+cut the count by 43.9% in 40 hours.
+
+That is why correctness comes first: the loop needs checks it can trust before
+it can change code quickly.
+
+### What is measured
+
+| Tier | Measured against | Task |
+| --- | --- | --- |
+| Interpreter | Today's guest interpreter | `interp-measured` |
+| Stencils | The interpreter, and the dev-binary budget | `stencil-measured`, `stencil-dev-measured` |
+| Compiler on the new core | The rebuild budgets | `core-rebuild-measured` |
+| Owned backends | `clang -O2` on the same graph | `arm64-clang-comparison`, `arm64-compile-latency`, `opt-backend-quality` |
+| Optimizing tier | HotSpot C1, then the managed runtimes and Rust, and the old route's baseline | `opt-checkpoint-measured`, `opt-route-speed`, `core-throughput-measured` |
+| Collector | Its budgets, and Rust's tail latency | `collector-budgets-measured`, `core-latency-measured` |
+
+A measuring task is done when its numbers are recorded, whether or not they meet
+the target. Its phase PR lists the largest gaps, which the loop takes next.
+
+### Limits
+
+- Timed runs use the two gate machines, one at a time, with nothing else
+  running on them.
+- A target changes only when the owner changes it.
+
+<!-- task-graph -->
+```mermaid
+graph TD
+  subgraph phase_tune_interpreter["tune-interpreter Measure the interpreter"]
+    interp_measured["interp-measured Measure the interpreter against today's"]
+  end
+  subgraph phase_tune_stencils["tune-stencils Measure stitched code and rebuilds"]
+    stencil_measured["stencil-measured Measure the stencil speedup on both machines"]
+    stencil_dev_measured["stencil-dev-measured Measure the dev-binary rebuild on both machines"]
+    core_rebuild_measured["core-rebuild-measured Measure the rebuild gate"]
+  end
+  subgraph phase_tune_optimizer["tune-optimizer Tune the backends and the optimizing tier"]
+    arm64_clang_comparison["arm64-clang-comparison Measure arm64 against clang -O2 on the same graph"]
+    arm64_compile_latency["arm64-compile-latency Report compile latency by pass on both backends"]
+    opt_checkpoint_measured["opt-checkpoint-measured Measure tier 2 against HotSpot limited to C1"]
+    opt_route_speed["opt-route-speed Compare tier 2 with the route it replaced"]
+    opt_graph_optimizations["opt-graph-optimizations Measure frame write-back, typed calls and grouped exits"]
+    opt_backend_quality["opt-backend-quality Measure tier 2 code against clang -O2 on the same graph"]
+    opt_agent_loop["opt-agent-loop Tune tier 2 in an agent loop"]
+    core_throughput_measured["core-throughput-measured Measure the throughput gates"]
+  end
+  subgraph phase_tune_collector["tune-collector Measure the collector and tail latency"]
+    collector_budgets_measured["collector-budgets-measured Measure the collector against its budgets"]
+    core_latency_measured["core-latency-measured Measure the tail-latency gate"]
+  end
+  spec_core_interpreter[["spec core-interpreter"]]
+  spec_stencil_tier[["spec stencil-tier"]]
+  spec_incremental_core[["spec incremental-core"]]
+  spec_owned_backend_arm64[["spec owned-backend-arm64"]]
+  spec_optimizing_tier[["spec optimizing-tier"]]
+  spec_collector_and_barrier[["spec collector-and-barrier"]]
+  spec_regions[["spec regions"]]
+  interp_measured --> stencil_measured
+  stencil_measured --> stencil_dev_measured
+  stencil_dev_measured --> core_rebuild_measured
+  core_rebuild_measured --> arm64_clang_comparison
+  arm64_clang_comparison --> arm64_compile_latency
+  arm64_compile_latency --> opt_checkpoint_measured
+  opt_checkpoint_measured --> opt_route_speed
+  opt_route_speed --> opt_graph_optimizations
+  opt_graph_optimizations --> opt_backend_quality
+  opt_backend_quality --> opt_agent_loop
+  opt_agent_loop --> core_throughput_measured
+  core_throughput_measured --> collector_budgets_measured
+  collector_budgets_measured --> core_latency_measured
+  spec_core_interpreter --> interp_measured
+  spec_stencil_tier --> stencil_measured
+  spec_incremental_core --> core_rebuild_measured
+  spec_owned_backend_arm64 --> arm64_clang_comparison
+  spec_optimizing_tier --> opt_checkpoint_measured
+  spec_collector_and_barrier --> collector_budgets_measured
+  spec_regions --> collector_budgets_measured
+```
+<!-- /task-graph -->
+
+## Tasks
+
+- [ ] `tune-interpreter` Measure the interpreter (**PHASE**)
+  - [ ] `interp-measured` Measure the interpreter against today's
+    - Depends on spec: `core-interpreter`
+    - `bench/gates/run --report throughput-checkpoint` with `AWFY_NUPP_CORE=typed` on both machines gives the ratio of the new interpreter to today's guest interpreter by geometric mean, and the phase PR records both reports.
+- [ ] `tune-stencils` Measure stitched code and rebuilds (**PHASE**)
+  - [ ] `stencil-measured` Measure the stencil speedup on both machines
+    - Depends on spec: `stencil-tier`
+    - `bench/gates/run --gate stencil-speedup` runs on both gate machines, and the phase PR records both reports against the 2x target.
+  - [ ] `stencil-dev-measured` Measure the dev-binary rebuild on both machines
+    - `bench/gates/run --gate rebuild` on both gate machines reports the time to a runnable dev binary after a private body edit, and the phase PR records both reports against the target.
+  - [ ] `core-rebuild-measured` Measure the rebuild gate
+    - Depends on spec: `incremental-core`
+    - The rebuild gate's report on both machines is recorded with the compiler running on the new core.
+- [ ] `tune-optimizer` Tune the backends and the optimizing tier (**PHASE**)
+  - [ ] `arm64-clang-comparison` Measure arm64 against `clang -O2` on the same graph
+    - Depends on spec: `owned-backend-arm64`
+    - `docs/evidence/backend-quality/` records `pegraphstagetest`'s `toggle`, `moves`, `branchy`, `sum`, `sums`, `cells` and `wsum` on arm64 beside the pinned `clang -O2` on the same graph, on the M1 Mac mini and on Linux arm64.
+  - [ ] `arm64-compile-latency` Report compile latency by pass on both backends
+    - The measurement reports compile latency per function and per machine instruction, split by pass, for both backends, against a target of 6 µs per machine instruction.
+  - [ ] `opt-checkpoint-measured` Measure tier 2 against HotSpot limited to C1
+    - Depends on spec: `optimizing-tier`
+    - `bench/gates/run --gate throughput-checkpoint` with tier 2 enabled runs on both machines, and the phase PR records both reports with compile latency per machine instruction.
+  - [ ] `opt-route-speed` Compare tier 2 with the route it replaced
+    - The phase PR gives tier 2's `throughput` and `native-throughput` reports on both machines beside the baselines under `bench/gates/results/`.
+  - [ ] `opt-graph-optimizations` Measure frame write-back, typed calls and grouped exits
+    - Paired runs with each optimization on and off, in code built ahead of time and at run time, are recorded with host and settings under `docs/evidence/graph-optimizations/`, and the recovery tests pass with each one on.
+  - [ ] `opt-backend-quality` Measure tier 2 code against `clang -O2` on the same graph
+    - The hot functions of the Are We Fast Yet and Benchmarks Game fixtures, rendered through `clang-comparison` and compiled by the pinned `clang -O2`, are timed against the owned backends' code on both architectures, with compile time per function, under `docs/evidence/backend-quality/`, and each function slower than clang's is listed with its cause.
+  - [ ] `opt-agent-loop` Tune tier 2 in an agent loop
+    - `bench/optimize/judge BASE` applies the rules in [The loop](#the-loop). It rejects a planted wrong removed check, a change that runs fewer instructions in more time, a slower compile and an edit to a test, each shown once in the PR body.
+    - One run of at most 8 hours, on a machine and at a time no gate is running, records every change tried under `docs/evidence/agent-loop/` with its counts, times and verdict, and lands the kept ones.
+  - [ ] `core-throughput-measured` Measure the throughput gates
+    - The throughput and native throughput gates' reports on both machines are recorded after the loop's run.
+- [ ] `tune-collector` Measure the collector and tail latency (**PHASE**)
+  - [ ] `collector-budgets-measured` Measure the collector against its budgets
+    - Depends on spec: `collector-and-barrier`
+    - Depends on spec: `regions`
+    - `bench/collector/run` on both machines records barrier cost with history off and on, minor collection latency and promotion, slice overrun and resident memory.
+    - Card size, slice length and the discard page keep their defaults unless a measured value makes no workload worse on pause, throughput or resident memory, and the record says why for each.
+    - `bench/gates/run --gate collector-fallbacks` runs on both machines, and the phase PR lists each fallback on a hot path.
+  - [ ] `core-latency-measured` Measure the tail-latency gate
+    - The tail-latency gate's report on both machines is recorded, with a request's time at one and at 256 parked tasks.

@@ -9,7 +9,7 @@ export const TEXT: {
 format 1
 machine arm64
 clang 23.1.1
-source 47af3d1662725b5c2906f43d1ab9f98875fb66d9a8662d915cb32f745c81a9f2
+source 5043a418c034cd49d58bec8427912f58d2c4fa0f6966d3b5af59c0e902863e62
 register frame x20
 register regs x21
 register ctx x22
@@ -2765,50 +2765,50 @@ hole 20 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
 stencil STOREF.V.GC generic clobbers
-code fe0f1ff8d33e40f9a80240f9a30240f909008052e203092a01bd4092e00316aae40313aa00000094680640f9e80000b5
-code f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014
+code fe0f1ff8d33e40f9a10240f9a30240f908008052e203082ae00316aae40313aa00000094680640f9e80000b5f80317aa
+code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014
 hole 8 slot NUPP_HOLE_SLOT_V_A 0
 hole 12 slot NUPP_HOLE_SLOT_V_B 0
 hole 16 mov0 NUPP_HOLE_OPERAND_C 0
-hole 36 branch26 nupp.runtime.core.guestscope.store 0
-hole 68 branch26 NUPP_HOLE_NEXT 0
-hole 76 branch26 cold2 0
+hole 32 branch26 nupp.runtime.core.typedstorage.storeReference 0
+hole 64 branch26 NUPP_HOLE_NEXT 0
+hole 72 branch26 cold2 0
 cold cold2
 code e0031faac0035fd6
 stencil STOREF.V.GC s,r0 clobbers
-code fe0f1ff8d33e40f9e30317aaa80240f909008052e203092a01bd4092e00316aae40313aa00000094680640f9e80000b5
-code f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014
-hole 12 slot NUPP_HOLE_SLOT_V_A 0
+code fe0f1ff8d33e40f9a10240f9e30317aa08008052e203082ae00316aae40313aa00000094680640f9e80000b5f80317aa
+code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
 hole 16 mov0 NUPP_HOLE_OPERAND_C 0
-hole 36 branch26 nupp.runtime.core.guestscope.store 0
-hole 68 branch26 NUPP_HOLE_NEXT 0
-hole 76 branch26 cold2 0
+hole 32 branch26 nupp.runtime.core.typedstorage.storeReference 0
+hole 64 branch26 NUPP_HOLE_NEXT 0
+hole 72 branch26 cold2 0
 cold cold2
 code e0031faac0035fd6
 stencil STOREF.V.GC r0,s clobbers
-code fe0f1ff8d33e40f9a30240f908008052e203082ae1be4092e00316aae40313aa00000094680640f9e80000b5f80317aa
+code fe0f1ff8d33e40f9a30240f9e10317aa08008052e203082ae00316aae40313aa00000094680640f9e80000b5f80317aa
 code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014
 hole 8 slot NUPP_HOLE_SLOT_V_B 0
-hole 12 mov0 NUPP_HOLE_OPERAND_C 0
-hole 32 branch26 nupp.runtime.core.guestscope.store 0
+hole 16 mov0 NUPP_HOLE_OPERAND_C 0
+hole 32 branch26 nupp.runtime.core.typedstorage.storeReference 0
 hole 64 branch26 NUPP_HOLE_NEXT 0
 hole 72 branch26 cold2 0
 cold cold2
 code e0031faac0035fd6
 stencil STOREF.V.GC r0,r1 clobbers
-code fe0f1ff8d33e40f9e30318aa08008052e203082ae1be4092e00316aae40313aa00000094680640f9e80000b5f80317aa
+code fe0f1ff8d33e40f9e30318aae10317aa08008052e203082ae00316aae40313aa00000094680640f9e80000b5f80317aa
 code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014
-hole 12 mov0 NUPP_HOLE_OPERAND_C 0
-hole 32 branch26 nupp.runtime.core.guestscope.store 0
+hole 16 mov0 NUPP_HOLE_OPERAND_C 0
+hole 32 branch26 nupp.runtime.core.typedstorage.storeReference 0
 hole 64 branch26 NUPP_HOLE_NEXT 0
 hole 72 branch26 cold2 0
 cold cold2
 code e0031faac0035fd6
 stencil STOREF.V.GC r1,r0 clobbers
-code fe0f1ff8d33e40f9e30317aa08008052e203082a01bf4092e00316aae40313aa00000094680640f9e80000b5f80317aa
+code fe0f1ff8d33e40f9e10318aae30317aa08008052e203082ae00316aae40313aa00000094680640f9e80000b5f80317aa
 code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014
-hole 12 mov0 NUPP_HOLE_OPERAND_C 0
-hole 32 branch26 nupp.runtime.core.guestscope.store 0
+hole 16 mov0 NUPP_HOLE_OPERAND_C 0
+hole 32 branch26 nupp.runtime.core.typedstorage.storeReference 0
 hole 64 branch26 NUPP_HOLE_NEXT 0
 hole 72 branch26 cold2 0
 cold cold2
@@ -5364,5 +5364,41 @@ hole 212 branch26 cold4 0
 cold cold4
 code fe0f1ff8e00316aa8100805200000094e0031faafe0741f8c0035fd6
 hole 12 branch26 nupp.runtime.core.guestops.failure 0
+]],
+    [[
+stencil NEW.RESULT generic clobbers
+code fe0f1ff8d73e40f90800805209008052e103082ae203092ae00316aae30317aa00000094e80640f9280100b5400100b4
+code a00200f9f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014fe0741f800000014
+hole 8 mov0 NUPP_HOLE_OPERAND_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_C 0
+hole 32 branch26 nupp.runtime.core.typedstorage.resultObject 0
+hole 48 slot NUPP_HOLE_SLOT_V_A 0
+hole 72 branch26 NUPP_HOLE_NEXT 0
+hole 80 branch26 cold2 0
+hole 88 branch26 cold4 0
+cold cold2
+code e0031faac0035fd6
+cold cold4
+code fe0f1ff8e00316aa0102805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
+code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
+hole 20 mov0 NUPP_HOLE_PC 0
+hole 24 mov1 NUPP_HOLE_PC 0
+hole 28 mov2 NUPP_HOLE_PC 0
+hole 32 mov3 NUPP_HOLE_PC 0
+hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
+hole 60 branch26 nupp.runtime.core.guestops.fail 0
+]],
+    [[
+stencil LEAVE generic
+code 080080520800a072090080520900a072b842288bb942298b170080d21700a0f21700c0f21700e0f200000014
+hole 0 mov0 NUPP_HOLE_INTEGERS 0
+hole 4 mov1 NUPP_HOLE_INTEGERS 0
+hole 8 mov0 NUPP_HOLE_FLOATS 0
+hole 12 mov1 NUPP_HOLE_FLOATS 0
+hole 24 mov0 NUPP_HOLE_PC 0
+hole 28 mov1 NUPP_HOLE_PC 0
+hole 32 mov2 NUPP_HOLE_PC 0
+hole 36 mov3 NUPP_HOLE_PC 0
+hole 40 branch26 NUPP_HOLE_EXIT 0
 ]]
 }

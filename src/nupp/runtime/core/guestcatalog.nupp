@@ -163,7 +163,7 @@ end
 export const TYPED_HEADER_WORDS: uint64 = 3ULL
 const TYPED_BYTES: uint64 = 0ULL
 const TYPED_CSIGS: uint64 = 1ULL
-const TYPED_TYPES: uint64 = 2ULL
+export const TYPED_TYPES: uint64 = 2ULL
 const CSIG_WORDS: uint64 = 4ULL
 const CSIG_DESCRIPTOR: uint64 = 0ULL
 const CSIG_PARAMETERS: uint64 = 1ULL
@@ -183,6 +183,7 @@ export const POOL_ENTRY_WORDS: uint64 = 2ULL
 const CLASS_LAST: uint64 = 4ULL
 -- A pool entry's kind (nupp.core.bytecode.pool.KINDS), from 1: i64, f64,
 -- string, type, function, csig. The ones checked by name are here.
+export const POOL_I64: uint64 = 1ULL
 const POOL_STRING: uint64 = 3ULL
 export const POOL_TYPE: uint64 = 4ULL
 const POOL_FUNCTION: uint64 = 5ULL
@@ -195,7 +196,7 @@ export const TYPE_RECORD: uint64 = 6ULL
 const TYPE_STRUCT: uint64 = 7ULL
 -- A layout's slot kinds (nupp.core.bytecode.layout.KINDS) and cleanup kinds
 -- (CLEANUPS), by code; the kinds pack four to a word, a byte each.
-const LAYOUT_KIND_LAST: uint64 = 7ULL
+const LAYOUT_KIND_LAST: uint64 = 9ULL
 const LAYOUT_KINDS_PER_WORD: uint64 = 4ULL
 const LAYOUT_BITS_PER_WORD: uint64 = 32ULL
 const CLEANUP_DEFER: uint64 = 1ULL
@@ -1220,6 +1221,21 @@ export function descriptorTypedRows(d: voidptr): uint64
     return block + (TYPED_HEADER_WORDS + csigs * CSIG_WORDS + types * TYPE_WORDS) * 8ULL
 end
 
+-- The offset of entry `index` of function `owner`'s typed pool in the artifact at `d`,
+-- whose words are its kind and its value, or zero past the pool's end.
+export function descriptorPoolEntry(d: voidptr, owner: uint64, index: uint64): uint64
+    local rows = descriptorTypedRows(d)
+    if rows == 0ULL then
+        return 0ULL
+    end
+    local row = native.offset(native.pointer(rows), native.index(owner * TYPED_ROW_WORDS * 8ULL))
+    if index >= native.load64(row, native.index(TYPED_POOL_COUNT * 8ULL)) then
+        return 0ULL
+    end
+
+    return native.load64(row, native.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
+end
+
 -- The program's typed rows by function id, or zero when it carries none.
 export function typedRows(c: voidptr): uint64
     local rows = native.load64(c, native.fieldOffset<Catalog>("typed"))
@@ -1230,30 +1246,24 @@ export function typedRows(c: voidptr): uint64
     return descriptorTypedRows(native.loadPointer(c, native.fieldOffset<Catalog>("data")))
 end
 
--- Word `part` (TYPED_POOL, TYPED_POOL_COUNT or TYPED_LAYOUT) of function
--- `id`'s typed row, its offsets from `base(c, id)`. 0 when the program
--- carries no typed rows.
-export function typedWord(c: voidptr, id: uint64, part: uint64): uint64
+-- The address of entry `index` of function `id`'s typed pool, whose words
+-- are its kind and its value, or zero past the pool's end.
+export function poolEntry(c: voidptr, id: uint64, index: uint64): uint64
     local rows = typedRows(c)
     if rows == 0ULL then
         return 0ULL
     end
-
-    return native.load64(native.pointer(rows), native.index((id * TYPED_ROW_WORDS + part) * 8ULL))
-end
-
--- The address of entry `index` of function `id`'s typed pool, whose words
--- are its kind and its value, or zero past the pool's end.
-export function poolEntry(c: voidptr, id: uint64, index: uint64): uint64
-    if index >= typedWord(c, id, TYPED_POOL_COUNT) then
+    local row = native.offset(native.pointer(rows), native.index(id * TYPED_ROW_WORDS * 8ULL))
+    if index >= native.load64(row, native.index(TYPED_POOL_COUNT * 8ULL)) then
         return 0ULL
     end
 
-    return base(c, id) + typedWord(c, id, TYPED_POOL) + index * POOL_ENTRY_WORDS * 8ULL
+    return base(c, id) + native.load64(row, native.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
 end
 
 -- The address of the type row a typed pool entry of function `id` names by
--- `typeId`, in the same artifact's table.
+-- `typeId`. Its table is the one of the artifact that holds the function, so a
+-- loaded chunk's ids are its own.
 export function typeRow(c: voidptr, id: uint64, typeId: uint64): uint64
     local block = descriptorTyped(native.pointer(base(c, id)))
     local csigs = native.load64(native.pointer(block), native.index(TYPED_CSIGS * 8ULL))

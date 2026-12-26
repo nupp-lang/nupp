@@ -272,8 +272,9 @@ that does not arise.
 ### Order
 
 These are language features, which
-[rewrite-core](../planning/rewrite-core.md#gates) holds until its
-throughput gate passes, so the first task waits on that gate. Retiring the
+[rewrite-core](../planning/rewrite-core.md#correct-first) holds until the
+conformance suite passes on the new interpreter, so the first task waits on
+[core-interpreter](../compiler/core-interpreter.md#tasks). Retiring the
 Lua vocabulary also waits for edition 2 to be the only edition, since edition
 1 modules still use tables and metatables.
 
@@ -281,7 +282,6 @@ Lua vocabulary also waits for edition 2 to be the only edition, since edition
 ```mermaid
 graph TD
   subgraph phase_effect_bounds_calls["effect-bounds-calls Keep effects across indirect calls"]
-    effect_bounds_gate["effect-bounds-gate Wait for the throughput gate"]
     effect_bounds_callbacks["effect-bounds-callbacks Substitute callback effects at call sites (R1)"]
     effect_bounds_interfaces["effect-bounds-interfaces Bound private and sealed interfaces (R2)"]
     effect_bounds_image["effect-bounds-image Carry summaries and bounds in images (R3)"]
@@ -293,13 +293,14 @@ graph TD
   subgraph phase_effect_bounds_vocabulary["effect-bounds-vocabulary Retire the Lua effect vocabulary"]
     effect_bounds_vocabulary_retired["effect-bounds-vocabulary-retired Describe only the language core's effects (R6, R7)"]
   end
+  spec_core_interpreter[["spec core-interpreter"]]
   spec_editions_and_migration[["spec editions-and-migration"]]
-  effect_bounds_gate --> effect_bounds_callbacks
   effect_bounds_callbacks --> effect_bounds_interfaces
   effect_bounds_interfaces --> effect_bounds_image
   effect_bounds_image --> effect_bounds_docs
   effect_bounds_docs --> effect_bounds_pure_guards
   effect_bounds_pure_guards --> effect_bounds_vocabulary_retired
+  spec_core_interpreter --> effect_bounds_callbacks
   spec_editions_and_migration --> effect_bounds_vocabulary_retired
 ```
 <!-- /task-graph -->
@@ -307,11 +308,8 @@ graph TD
 ## Tasks
 
 - [ ] `effect-bounds-calls` Keep effects across indirect calls (**PHASE**)
-  - [ ] `effect-bounds-gate` Wait for the throughput gate (**MANUAL**)
-    - `core-throughput-measured` is ticked in
-      `specs/todo/planning/rewrite-core.md` on `main`, or that spec is
-      under `specs/done/`.
   - [ ] `effect-bounds-callbacks` Substitute callback effects at call sites (R1)
+    - Depends on spec: `core-interpreter`
     - A direct call through a parameter records a symbolic callee instead
       of widening, and each argument kind in the design's table
       substitutes what the table says, in in-process tests.

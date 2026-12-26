@@ -18,6 +18,9 @@ Builds the Nupp version (`nupp.internal.framefixture`) and the Rust version
 and twice, unless the other `FRAME_*` settings say otherwise. The programs
 read the `FRAME_*` sizes themselves.
 
+Each configuration's `instructions` holds each run's counts, as
+bench/gates/fixtures/counters.py reads them.
+
 Each run's own output and log are kept in `frame/` beside RESULT.
 """
 
@@ -29,6 +32,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
+sys.path.insert(0, str(HERE.parent))
+
+import counters  # noqa: E402
+
 BUILD = HERE / "build"
 CONFIGURATIONS = [("update", True), ("snapshot", False)]
 
@@ -84,6 +91,7 @@ def main():
     checksums = set()
     for name, gated in CONFIGURATIONS:
         sides = {"nupp": [], "rust": []}
+        instructions = {"nupp": [], "rust": []}
         unavailable = None
         for run in range(1, runs + 1):
             for side, program in programs.items():
@@ -91,8 +99,10 @@ def main():
                     continue
                 out = work / f"{name}-{side}-{run}.json"
                 log = work / f"{name}-{side}-{run}.log"
+                counts = work / f"{name}-{side}-{run}.counts"
+                command = [*counters.prefix(counts), str(program), name, str(out)]
                 with log.open("w") as stderr:
-                    code = subprocess.run([str(program), name, str(out)], env=env, stderr=stderr).returncode
+                    code = subprocess.run(command, env=env, stderr=stderr).returncode
                 sys.stderr.write(log.read_text())
                 if code != 0:
                     if not gated and side == "nupp":
@@ -104,7 +114,13 @@ def main():
                 if report["checksum"] is not None:
                     checksums.add(report["checksum"])
                 sides[side].append(report["rows"])
-        configuration = {"name": name, "gated": gated, "runs": {side: rows for side, rows in sides.items() if rows}}
+                instructions[side].append(counters.read(counts))
+        configuration = {
+            "name": name,
+            "gated": gated,
+            "runs": {side: rows for side, rows in sides.items() if rows},
+            "instructions": {side: counts for side, counts in instructions.items() if counts},
+        }
         if unavailable is not None:
             configuration["unavailable"] = unavailable
         configurations.append(configuration)

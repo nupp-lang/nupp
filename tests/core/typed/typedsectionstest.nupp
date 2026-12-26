@@ -8,7 +8,8 @@ local test = require("assert")
 -- by name when it runs.
 local loader: any = require
 local sections: any = loader("nupp.compiler.vm.typedsections")
-local resultobjects: any = loader("nupp.compiler.vm.resultobjects")
+local typedrecords: any = loader("nupp.compiler.vm.typedrecords")
+local placement: any = loader("nupp.compiler.placement")
 local layouts: any = loader("nupp.core.bytecode.layout")
 
 local M = {}
@@ -43,28 +44,36 @@ function M.aPoolNamesEachTypeOnce(): nil
     test.eq(#pool, 2)
 end
 
--- An object result's fields are the pool's first entry. Two records of one size
--- whose fields trade places have different ones.
-function M.anObjectResultNamesItsFieldsFirst(): nil
-    local function described(left: integer, right: integer): string
-        return resultobjects.describe({
-            type = COUNTER,
-            opcode = "NEW.RESULT",
-            class = "result",
-            refs = 0,
-            raws = 2,
-            offsets = {left = left, right = right},
-            words = {left = "I64", right = "I64"}
-        })
+-- Each object of a typed signature has a pair of entries at the pool's start. Two
+-- records of one size whose fields trade places have different ones.
+function M.aSignaturesObjectsNameTheirFieldsFirst(): nil
+    local function laidOut(names: {string}): any
+        local fields: {any} = {}
+        for _, name in ipairs(names) do
+            fields[#fields + 1] = {name = name, kind = name == "label" and "V" or "I64"}
+        end
+        local proof = {class = "gc", opcode = placement.OPCODES["gc"], reason = "the test says so", refused = {}}
+
+        return typedrecords.layout({name = "Pair", key = COUNTER, fields = fields, proof = proof})
     end
 
-    test.eq(described(0, 1), described(0, 1))
-    test(described(0, 1) ~= described(1, 0), "fields that trade places")
+    local pair = laidOut({"left", "right", "label"})
+    test.eq(pair.fields, laidOut({"left", "right", "label"}).fields)
+    test(pair.fields ~= laidOut({"right", "left", "label"}).fields, "fields that trade places")
     local pool: any = {}
-    sections.resultType(pool, described(0, 1))
-    test.eq(sections.recordType(pool, COUNTER), 1, "the record itself is another entry")
-    test.eq(pool[1].type.symbol, described(0, 1))
-    test(not pcall(sections.resultType, pool, described(1, 0)), "named after another entry")
+    sections.passed(pool, pair.fields, pair.refs, pair.raws)
+    sections.passed(pool, pair.fields, pair.refs, pair.raws)
+    test.eq(#pool, 4, "two parameters of one record have a pair each")
+    test.eq(pool[1].type.symbol, pair.fields)
+    test.eq(pool[4].value, 1 | 2 << 8, "one reference and two raw words")
+    test.eq(sections.recordType(pool, COUNTER), 4, "the record itself is another entry")
+    local held = {pool = pool, layout = sections.layout(1, 0, 0)}
+    sections.identify(held, {main = "digest"})
+    test.eq(pool[1].type.digest, "digest")
+    local block = sections.block({{typed = held}})
+    test.eq(block.words[3], 2, "the pairs share a type row")
+    local entries = block.words[3 + 2 * 3 + 1] // WORD
+    test.eq(table.concat(block.words, " ", entries + 1, entries + 10), "4 0 1 513 4 0 1 513 4 1")
 end
 
 function M.functionsShareOneTypeTable(): nil

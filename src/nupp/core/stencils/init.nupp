@@ -20,8 +20,7 @@ const render = require("nupp.core.stencils.render")
 const specialize = require("nupp.core.stencils.specialize")
 const variants = require("nupp.core.stencils.variants")
 const opcodes = require("nupp.core.bytecode.opcodes")
-const arm64 = require("nupp.core.stencils.tables.arm64")
-const x64 = require("nupp.core.stencils.tables.x64")
+const tables = require("nupp.core.stencils.tables")
 local declarations = require("nupp.build.declarations")
 local fs = require("nupp.compiler.fs")
 local handlers = require("nupp.compiler.pe.handlers")
@@ -69,10 +68,11 @@ const MACHINE_FLAGS: {
 }
 
 --- One stencil before it is compiled: its C function's name, and the graph
---- it is of.
+--- it is of. One with `text` is that C, and its graph is empty.
 export type Source = {
     name: string,
-    stencil: any
+    stencil: any,
+    text: string?
 }
 
 local function fail(message: string): never
@@ -101,8 +101,32 @@ export function runtime(root: string): any
     return {catalog = units.catalog, session = units.session}
 end
 
+-- What stands for an instruction without a stencil: it goes out of stitched
+-- code to the interpreter, at that instruction.
+local function leave(): Source
+    local name = variants.LEAVE.constant .. "__0"
+
+    return {
+        name = name,
+        stencil = {
+            opcode = variants.LEAVE.name,
+            variant = variants.GENERIC,
+            clobbers = false,
+            graph = {blocks = {}},
+            cold = {}
+        },
+        text = "NUPP_STENCIL "
+        .. name
+        .. " (NUPP_STENCIL_PARAMS) {\n"
+        .. "  uint64_t window = (uint64_t)(uintptr_t)regs;\n"
+        .. "  NUPP_MUSTTAIL return NUPP_HOLE_EXIT(frame, regs, ctx, NUPP_WORD64(NUPP_HOLE_PC),\n"
+        .. "      window + NUPP_WORD32(NUPP_HOLE_INTEGERS), window + NUPP_WORD32(NUPP_HOLE_FLOATS), i3, f0, f1);\n"
+        .. "}\n"
+    }
+end
+
 --- Every stencil of `from` (`runtime`), in opcode order, each opcode's
---- generic one first.
+--- generic one first, then the one that leaves.
 --- @raises string at the position of a handler a stencil cannot be made of
 export function sources(from: any): {Source}
     local out: {Source} = {}
@@ -113,10 +137,12 @@ export function sources(from: any): {Source}
                 #out + 1
             ] = {
                 name = opcode.constant .. "__" .. tostring(index - 1),
-                stencil = specialize.specialize(graph, opcode, variant)
+                stencil = specialize.specialize(graph, opcode, variant),
+                text = nil
             }
         end
     end
+    out[#out + 1] = leave()
 
     return out
 end
@@ -125,7 +151,7 @@ end
 export function source(stencils: {Source}): string
     local out: {string} = {"#include \"nuppstencil.h\"\n", convention.source()}
     for _, item in ipairs(stencils) do
-        out[#out + 1] = render.stencil(item.stencil, item.name)
+        out[#out + 1] = item.text or render.stencil(item.stencil, item.name)
     end
 
     return table.concat(out, "\n")
@@ -332,9 +358,5 @@ end
 
 --- The checked-in table of `machine`.
 export function shipped(machine: string): Table
-    return switch machine do
-        case "arm64" -> format.decode(table.concat(arm64.TEXT))
-        case "x64" -> format.decode(table.concat(x64.TEXT))
-        else -> fail("there is no table for " .. machine)
-    end
+    return tables.of(machine)
 end

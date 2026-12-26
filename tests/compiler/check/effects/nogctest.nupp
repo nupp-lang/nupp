@@ -1,0 +1,264 @@
+-- Functions that promise to stay off the collected heap, by an annotation of their own
+-- or the type a body is checked against (nupp.compiler.check.nogc).
+local loader: any = require
+local test = require("assert")
+local nogc: any = loader("nupp.compiler.check.nogc")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local environments: any = loader("nupp.compiler.project.env")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local HERE: string = loader("helpers.paths").tests
+
+local M = {}
+
+local environment: any
+
+local function env(): any
+    environment = environment or environments.new(HERE .. "/..", {cache = false, memoryOnly = true})
+
+    return environment
+end
+
+const PRELUDE = [[
+local record Cell
+    n: integer
+end
+]]
+-- The lines before a test's own source.
+const FIRST = 3
+
+-- What checking `source` reports, `line code: message` each, with the lines its notes
+-- are on after a report that has any.
+local function reports(source: string): string
+    local parsed = parser.parse(PRELUDE .. source, "nogc.nupp")
+    test.eq(#parsed.errors, 0, "syntax errors")
+    nogc.allow(true)
+    local ok, diagnostics = pcall(check.check, parsed, "nogc.nupp", env())
+    nogc.allow(false)
+    assert(ok, diagnostics)
+    local out: {string} = {}
+    for _, each in ipairs(diagnostics) do
+        if each.severity == "error" then
+            local line = ("%d %s: %s"):format(each.line - FIRST, each.code, each.msg)
+            for _, related in ipairs(each.related or {}) do
+                line = line .. (" [%d: %s]"):format(related.line - FIRST, related.msg)
+            end
+            out[#out + 1] = line
+        end
+    end
+
+    return table.concat(out, "\n")
+end
+
+local function says(source: string, expected: string): nil
+    test.eq(reports(source), expected)
+end
+
+-- `source` is checked clean.
+local function passes(source: string): nil
+    says(source, "")
+end
+
+function M.anAllocationThatLeavesIsRefusedWhereItIs(): nil
+    says(
+        [[
+@nogc
+local function make(n: integer): Cell
+    return Cell(n = n)
+end
+]],
+        "3 NUPP2712: `make` stays off the collected heap, but it builds a record and it is returned"
+    )
+end
+
+function M.aCalleeThatFallsBackIsRefusedAtTheCall(): nil
+    says(
+        [[
+local function make(n: integer): Cell
+    return Cell(n = n)
+end
+local function twice(n: integer): integer
+    return make(n).n * 2
+end
+@nogc
+local function use(n: integer): integer
+    return twice(n)
+end
+]],
+        "9 NUPP2712: `use` stays off the collected heap, but it calls twice, where it calls make, "
+        .. "where it builds a record and it is returned"
+        .. " [5: it calls make, where it builds a record and it is returned]"
+        .. " [2: it builds a record and it is returned]"
+    )
+end
+
+function M.frameStorageAndCallsThatKeepToItPass(): nil
+    passes(
+        [[
+@nogc
+local function square(n: integer): integer
+    local cell = Cell(n = n)
+    return cell.n * cell.n
+end
+@nogc
+local function sum(a: integer, b: integer): integer
+    return square(a) + square(b)
+end
+]]
+    )
+end
+
+-- A type is the only thing a call through a function value has to go by.
+function M.aFunctionTypeCarriesThePromise(): nil
+    passes(
+        [[
+@nogc
+local function apply(f: @nogc function(n: integer): integer, n: integer): integer
+    return f(n)
+end
+@nogc
+local function next(n: integer): integer
+    return n + 1
+end
+local function run(): integer
+    return apply(next, 1)
+end
+]]
+    )
+    says(
+        [[
+@nogc
+local function apply(f: function(n: integer): integer, n: integer): integer
+    return f(n)
+end
+]],
+        "3 NUPP2712: `apply` stays off the collected heap, but f has no body to read"
+    )
+    local problem = reports(
+        [[
+local function plain(n: integer): integer
+    return n
+end
+local f: @nogc function(n: integer): integer = plain
+]]
+    )
+    assert(problem:find("it may allocate on the collected heap", 1, true), problem)
+end
+
+function M.aFunctionGivenWhereTheTypePromisesIsHeldToIt(): nil
+    passes("local f: @nogc function(n: integer): integer = |n| -> n + 1\n")
+    says(
+        "local f: @nogc function(n: integer): Cell = |n| -> Cell(n = n)\n",
+        "1 NUPP2712: a function given here stays off the collected heap, but it builds a record and it is returned"
+    )
+end
+
+function M.anInterfaceMethodCarriesThePromise(): nil
+    const shape = [[
+local interface Shape
+    area: @nogc function(borrows self: Shape): integer
+end
+@nogc
+local function measure(shape: Shape): integer
+    return shape:area()
+end
+]]
+    passes(
+        shape
+        .. [[
+local record Square is Shape
+    side: integer
+    function area(borrows self): integer
+        return self.side * self.side
+    end
+end
+]]
+    )
+    local problem = reports(
+        shape
+        .. [[
+local kept: {Cell} = {}
+local record Hoard is Shape
+    side: integer
+    function area(borrows self): integer
+        kept[1] = Cell(n = self.side)
+        return self.side
+    end
+end
+]]
+    )
+    assert(problem:find("NUPP2712: Shape declares that \"area\" stays off the collected heap", 1, true), problem)
+end
+
+-- What a promised callee may still do is grow a collection it is given.
+function M.aPromisedCalleeMayGrowWhatItIsGiven(): nil
+    passes(
+        [[
+@nogc
+local function into(fill: @nogc function(out: {integer}): nil, out: {integer}): nil
+    fill(out)
+end
+@nogc
+local function own(fill: @nogc function(out: {integer}): nil): integer
+    local out: {integer} = {}
+    fill(out)
+    return #out
+end
+]]
+    )
+    says(
+        [[
+local shared: {integer} = {}
+@nogc
+local function given(fill: @nogc function(out: {integer}): nil): nil
+    fill(shared)
+end
+]],
+        "4 NUPP2712: `given` stays off the collected heap, but it may grow a collection the collected heap holds"
+    )
+end
+
+function M.thePromiseChangesNoCode(): nil
+    const body = [[
+local record Cell
+    n: integer
+end
+--
+local function square(n: integer): integer
+    local cell = Cell(n = n)
+    for _ = 1, 2 do
+        cell.n = cell.n + n
+    end
+    return cell.n * cell.n
+end
+
+return square(3)
+]]
+
+    local function compiled(source: string, typed: boolean): string
+        executable.useTyped(typed)
+        nogc.allow(true)
+        local ok, bytes, problem = pcall(corechunk.compileProgram, source, "nogc.nupp", "@nogc.nupp", "main")
+        nogc.allow(false)
+        executable.useTyped(false)
+        assert(ok, bytes)
+
+        return assert(bytes, problem) as string
+    end
+
+    local promised = body:gsub("%-%-\n", "@nogc\n", 1)
+    test(promised ~= body, "nothing promised")
+    for _, typed in ipairs({false, true}) do
+        test(compiled(body, typed) == compiled(promised, typed), "the code differs")
+    end
+end
+
+function M.programsCannotWriteItYet(): nil
+    local parsed = parser.parse("@nogc\nlocal function f(): nil\nend\nf()\n", "nogc.nupp")
+    local diagnostics = check.check(parsed, "nogc.nupp", env())
+    test.eq(diagnostics[1] and diagnostics[1].code, "NUPP2112")
+    test.eq(diagnostics[1].msg, "@nogc isn't available yet")
+end
+
+return M
