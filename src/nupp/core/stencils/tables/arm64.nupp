@@ -9,7 +9,7 @@ export const TEXT: {
 format 1
 machine arm64
 clang 23.1.1
-source 6f03ebddc07a0a5e461fefe877ef2451a48ab9deb6fef1a5c8cd569f778127be
+source 47534e63dbb06c456592ae720735ab76824dcc769c40c9fbad7d69fd6c03aea9
 register frame x20
 register regs x21
 register ctx x22
@@ -6025,6 +6025,44 @@ code e0031faac0035fd6
 cold cold6
 code e0031faac0035fd6
 cold cold8
+code e0031faac0035fd6
+]],
+    [[
+stencil NEWTABLE.FRAME generic clobbers
+code fe0f1ff8d33e40f9080080520800a072027d409309008052e103092ae00316aae40313aa030080d20300a0f20300c0f2
+code 0300e0f200000094680640f9080100b5a00200f9f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f8
+code 00000014
+hole 8 mov0 NUPP_HOLE_OPERAND_D 0
+hole 12 mov1 NUPP_HOLE_OPERAND_D 0
+hole 20 mov0 NUPP_HOLE_OPERAND_B 0
+hole 36 mov0 NUPP_HOLE_OPERAND_W 0
+hole 40 mov1 NUPP_HOLE_OPERAND_W 0
+hole 44 mov2 NUPP_HOLE_OPERAND_W 0
+hole 48 mov3 NUPP_HOLE_OPERAND_W 0
+hole 52 branch26 nupp.runtime.core.framedtables.frameTable 0
+hole 64 slot NUPP_HOLE_SLOT_V_A 0
+hole 88 branch26 NUPP_HOLE_NEXT 0
+hole 96 branch26 cold2 0
+cold cold2
+code e0031faac0035fd6
+]],
+    [[
+stencil NEWTABLE.REGION generic clobbers
+code fe0f1ff8d33e40f9080080520800a072027d409309008052e103092ae00316aae40313aa030080d20300a0f20300c0f2
+code 0300e0f200000094680640f9080100b5a00200f9f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f8
+code 00000014
+hole 8 mov0 NUPP_HOLE_OPERAND_D 0
+hole 12 mov1 NUPP_HOLE_OPERAND_D 0
+hole 20 mov0 NUPP_HOLE_OPERAND_B 0
+hole 36 mov0 NUPP_HOLE_OPERAND_W 0
+hole 40 mov1 NUPP_HOLE_OPERAND_W 0
+hole 44 mov2 NUPP_HOLE_OPERAND_W 0
+hole 48 mov3 NUPP_HOLE_OPERAND_W 0
+hole 52 branch26 nupp.runtime.core.framedtables.regionTable 0
+hole 64 slot NUPP_HOLE_SLOT_V_A 0
+hole 88 branch26 NUPP_HOLE_NEXT 0
+hole 96 branch26 cold2 0
+cold cold2
 code e0031faac0035fd6
 ]],
     [[
