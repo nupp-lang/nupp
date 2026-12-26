@@ -1,0 +1,300 @@
+-- Which functions can allocate on the collected heap, as their callers and
+-- importers read it (nupp.compiler.heapfacts).
+local M = {}
+
+local loader: any = require
+local parser = loader("nupp.compiler.syntax.parser")
+local check = loader("helpers.fragment")
+local testAssert = loader("assert")
+local HERE: string = loader("helpers.paths").tests
+
+local environment: any
+
+local function env(): any
+    environment = environment or loader("nupp.compiler.project.env").new(HERE .. "/..", {
+        cache = false,
+        memoryOnly = true
+    })
+
+    return environment
+end
+
+local function checked(name: string, source: string): any
+    local filename = "/project/" .. name .. ".nupp"
+    local parsed = parser.parse(source, filename)
+    testAssert.eq(#parsed.errors, 0, "syntax errors")
+    local diagnostics, moduleType, exports = check.check(parsed, filename, env(), {moduleName = name})
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+
+    return {["interface"] = {type = moduleType}, exports = exports, path = filename, result = parsed}
+end
+
+const PRELUDE = [[
+local record Cell
+    n: integer
+    inside: Cell?
+end
+local interface Shape
+    area: function(borrows self: Shape): integer
+end
+local kept: {[integer]: Cell} = {}
+]]
+
+-- The lines before the test's own source.
+const FIRST = 9
+
+-- Spells one function's fact: `clear`, the parameters it may grow, or the line of its
+-- own source and why.
+local function spell(fact: any): string
+    if fact.reach then
+        return ("%d: %s"):format(fact.reach.line - FIRST, fact.reach.reason)
+    elseif fact.grows == 0 then
+        return "clear"
+    end
+    local grown: {string} = {}
+    for index = 1, 30 do
+        if fact.grows & (1 << (index - 1)) ~= 0 then
+            grown[#grown + 1] = tostring(index)
+        end
+    end
+
+    return "grows " .. table.concat(grown, ",")
+end
+
+local function facts(name: string, source: string): {[string]: string}
+    local module = checked(name, PRELUDE .. "\n" .. source)
+    local out: {[string]: string} = {}
+    for _, info in ipairs(module.result.analysis.functions) do
+        local token = info.node.name
+        if info.body and token and token.text then
+            out[token.text] = spell(info.summary.heap)
+        end
+    end
+
+    return out
+end
+
+local function expect(name: string, source: string, wanted: {[string]: string}): nil
+    local found = facts(name, source)
+    for name, fact in pairs(wanted) do
+        testAssert.eq(found[name], fact, name)
+    end
+end
+
+function M.placementDecidesABodysOwnAllocations(): nil
+    expect(
+        "heapown",
+        [[
+local function stays(n: integer): integer
+    local cell = Cell(n = n)
+    return cell.n
+end
+local function leaves(n: integer): Cell
+    return Cell(n = n)
+end
+local function stores(n: integer): nil
+    kept[1] = Cell(n = n)
+end
+local function counts(a: integer, b: integer): integer
+    return a * b + 1
+end
+]],
+        {
+            stays = "clear",
+            leaves = "6: it builds a record and it is returned",
+            stores = "9: it builds a record and it is used as a value",
+            counts = "clear"
+        }
+    )
+end
+
+function M.aCallCarriesTheFact(): nil
+    expect(
+        "heapcalls",
+        [[
+local function clear(n: integer): integer
+    return n + 1
+end
+local function makes(n: integer): Cell
+    return Cell(n = n)
+end
+local function callsClear(n: integer): integer
+    return clear(clear(n))
+end
+local function callsMakes(n: integer): integer
+    return makes(n).n
+end
+local function twice(n: integer): integer
+    return callsMakes(n)
+end
+]],
+        {
+            callsClear = "clear",
+            callsMakes = "11: it calls makes, where it builds a record and it is returned",
+            twice = "14: it calls callsMakes, where it calls makes, where it builds a record and it is returned"
+        }
+    )
+end
+
+function M.recursionAloneReachesNothing(): nil
+    expect(
+        "heaprecursion",
+        [[
+local even: function(n: integer): boolean
+local function down(n: integer): integer
+    if n == 0 then
+        return 0
+    end
+    return down(n - 1)
+end
+local function builds(n: integer): Cell?
+    if n == 0 then
+        return nil
+    end
+    builds(n - 1)
+    return Cell(n = n)
+end
+]],
+        {down = "clear", builds = "13: it builds a record and it is returned"}
+    )
+end
+
+function M.aGenericCallCarriesTheFact(): nil
+    expect(
+        "heapgeneric",
+        [[
+local function same<T>(value: T): T
+    return value
+end
+local function wrap<T>(value: T): {T}
+    return {value}
+end
+local function callsSame(n: integer): integer
+    return same(n)
+end
+local function callsWrap(n: integer): integer
+    return #wrap(n)
+end
+]],
+        {callsSame = "clear", callsWrap = "11: it calls wrap, where it builds an array and it is returned"}
+    )
+end
+
+function M.growthIsTheCallersToAnswer(): nil
+    expect(
+        "heapgrowth",
+        [[
+local function fill(out: {integer}, n: integer): nil
+    out[#out + 1] = n
+end
+local function pass(n: integer, into: {integer}): nil
+    fill(into, n)
+end
+local function ownArray(n: integer): integer
+    local items: {integer} = {}
+    items[1] = n
+    fill(items, n)
+    return items[1]
+end
+local function given(cell: Cell, n: integer): nil
+    cell.n = n
+end
+]],
+        {fill = "grows 1", pass = "grows 2", ownArray = "clear", given = "clear"}
+    )
+end
+
+function M.whatNothingCanSeeMayAllocate(): nil
+    expect(
+        "heapunknown",
+        [[
+local function value(f: function(n: integer): integer): integer
+    return f(1)
+end
+local function dispatched(shape: Shape): integer
+    return shape:area()
+end
+local function printed(n: integer): string
+    return tostring(n)
+end
+local function packs(...: integer): integer
+    return select("#", ...)
+end
+]],
+        {
+            value = "2: f has no body to read",
+            dispatched = "5: area has no body to read",
+            packs = "11: extra arguments are packed into a table"
+        }
+    )
+    local printed = facts(
+        "heapprinted",
+        [[
+local function printed(n: integer): string
+    return tostring(n)
+end
+]]
+    ).printed
+    assert(printed ~= "clear", "a string built by the library is not clear")
+end
+
+function M.anInterfaceCarriesTheFact(): nil
+    local interfaceimage = loader("nupp.compiler.project.interfaceimage")
+    local library = checked("heaplibrary", [[
+module heaplibrary
+export record Item
+    n: integer
+end
+export function make(n: integer): Item
+    return Item(n = n)
+end
+export function add(a: integer, b: integer): integer
+    return a + b
+end
+export function push(out: {integer}, n: integer): nil
+    out[#out + 1] = n
+end
+]])
+    local image = assert(
+        interfaceimage.encode({heaplibrary = library}, {projectPaths = {"/project/heaplibrary.nupp"}})
+    )
+    local restored = assert(interfaceimage.decode(image)).heaplibrary
+    local worker = loader("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
+    worker.importModules({heaplibrary = restored})
+    local path = HERE .. "/fixtures/heapconsumer.nupp"
+    worker.openDocument(
+        path,
+        [[
+module heapconsumer
+local heaplibrary = require("heaplibrary")
+export function adds(n: integer): integer
+    return heaplibrary.add(n, 1)
+end
+export function makes(n: integer): integer
+    return heaplibrary.make(n).n
+end
+export function pushes(n: integer, out: {integer}): nil
+    heaplibrary.push(out, n)
+end
+]]
+    )
+    local consumer = worker.checkFile(path)
+    for _, diagnostic in ipairs(consumer.diags) do
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.msg)
+    end
+    local guarantees = consumer.exports.callGuarantees
+
+    local function fact(name: string): any
+        return guarantees[name].callableEffects.summary.heap
+    end
+
+    testAssert.eq(fact("adds").reach, nil)
+    testAssert.eq(fact("adds").grows, 0)
+    testAssert.eq(fact("makes").reach.line, 7)
+    testAssert.eq(fact("makes").reach.reason, "it calls make, where it builds a record and it is returned")
+    testAssert.eq(fact("pushes").grows, 2)
+end
+
+return M

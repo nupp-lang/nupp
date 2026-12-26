@@ -145,7 +145,11 @@ A declared budget is 1.6 times the suite's measured time, rounded up,
 so the slack is not spent on the runner's noise. A run reports each
 suite over budget, `--budgets` prints the table with each suite's last
 time, and a scheduled or dispatched run on the reference runner fails a
-suite the triage record keeps when it is more than 25% over its budget.
+suite the triage record keeps when it is more than 25% over the budget it
+declares. A suite over its lane's default budget is reported, the slowest
+first, and fails nothing: nobody measured that default for the suite, so
+going over it says the suite needs work or a declared budget, not that it
+got slower.
 A pull request or merge queue run only reports it: one suite's time on a
 hosted runner varies severalfold from run to run with the compile cache
 it starts from, and a failure there would drop the queue for that noise. A suite marked to port, merge
@@ -208,7 +212,7 @@ The deleted `compiler-checks` spec's open tasks go as follows:
 | `compiler-checks-passes` | optimizing-tier, `opt-pass-check`: random tier 2 graphs before and after each pass, and through each backend's lowering. |
 | `compiler-checks-warm` | incremental-core, `incr-warm-check`: a warm check against a fresh one after random edits. It holds the project model the query engine replaces. |
 | `compiler-checks-rows` | Here, `suite-reset-check-rows`, for the exports, deleted names and deleted cases rows. The processes row is not needed: `testprocesslinttest` holds every suite's process starts to its allowlist. |
-| `compiler-checks-reach` | Not needed. Its fit was to be measured on `pe/evaluate.nupp` and `s0/allocate.nupp`, which optimizing-tier and owned-backend-arm64 delete, `nupp test --coverage` records no file of this repository, and it served ending review, which has ended. |
+| `compiler-checks-reach` | Not needed. Its fit was to be measured on `pe/evaluate.nupp` and `backend/allocate.nupp`, which optimizing-tier and owned-backend-arm64 delete, `nupp test --coverage` records no file of this repository, and it served ending review, which has ended. |
 | `compiler-checks-old-bugs` | Not needed. Its patches put back bugs in the partial evaluator, the graph passes and chunk admission, which member specs delete, to prove the checks before review ended. `incr-warm-check` puts back #808's two stale checks. |
 | `compiler-checks-review-paths` | Not needed. [AGENTS.md](../../../AGENTS.md#work-loop-sessions) waives review for every PR into `main`, so no workflow decides which PRs need one. |
 

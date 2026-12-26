@@ -143,7 +143,7 @@ end
 function M.olderNativeSeedsStillFindBitwiseCallIds()
     local f = fixture()
     local previousOwner = f.scopes["nupp.runtime.core.librarycalls"]
-    local literal = require("nupp.compiler.s0.literal")
+    local literal = require("nupp.compiler.backend.literal")
     for _, entry in ipairs(f.subjects.bits.calls) do
         test.eq(literal.integer(assert(previousOwner.exportedConstants[entry.name])), entry.id, entry.name)
     end

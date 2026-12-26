@@ -1,6 +1,6 @@
 -- Emit the fixed x64 services from the reviewed startup snapshot.
 -- Run from the checkout root with NUPP_COMPILER_ROOT naming the staged sources.
-local nativegraph = require("nupp.compiler.s0.nativegraph")
+local nativegraph = require("nupp.compiler.backend.nativegraph")
 local json = require("serde.json")
 local out = assert(arg[1], "output directory required")
 local linux = arg[2] == "linux-x64"

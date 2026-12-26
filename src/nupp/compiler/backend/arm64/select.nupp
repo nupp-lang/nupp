@@ -1,0 +1,327 @@
+module nupp.compiler.backend.arm64.select
+
+--[[
+Instruction selection for arm64: machine IR under an allocation to the words
+of one function. Each family of operations has a selection function of its own
+(scalar, compare, convert, memory and calls), which selects through the
+operations of nupp.compiler.backend.arm64.state.
+]]
+
+const {type Family} = require("nupp.compiler.backend.backend")
+const ir = require("nupp.compiler.backend.ir")
+const allocate = require("nupp.compiler.backend.allocate")
+const arm = require("nupp.compiler.backend.arm64.encode")
+const shape = require("nupp.compiler.backend.arm64.shape")
+const state = require("nupp.compiler.backend.arm64.state")
+const flow = require("nupp.compiler.backend.arm64.flow")
+const memory = require("nupp.compiler.backend.arm64.memory")
+const calls = require("nupp.compiler.backend.arm64.calls")
+const compare = require("nupp.compiler.backend.arm64.compare")
+const convert = require("nupp.compiler.backend.arm64.convert")
+const scalar = require("nupp.compiler.backend.arm64.scalar")
+const planning = require("nupp.compiler.backend.arm64.plan")
+const family = require("nupp.compiler.backend.family")
+const arm64 = require("nupp.compiler.backend.arm64.target")
+
+const FAMILY_INTEGER: 1 = family.INTEGER as 1
+const FAMILY_FLOAT: 2 = family.FLOAT as 2
+const FAMILY_COMPARE: 3 = family.COMPARE as 3
+const FAMILY_BRANCH: 4 = family.BRANCH as 4
+const FAMILY_CONVERT: 5 = family.CONVERT as 5
+const FAMILY_MEMORY: 6 = family.MEMORY as 6
+const FAMILY_CALL: 7 = family.CALL as 7
+
+const ICONST: 1 = ir.OP_ICONST as 1
+const ICMP: 20 = ir.OP_ICMP as 20
+const SELECT: 22 = ir.OP_SELECT as 22
+const JUMP: 51 = ir.OP_JUMP as 51
+const BRIF: 52 = ir.OP_BRIF as 52
+
+-- Stores the preserved registers and moves the parameters to where they live,
+-- which may be one of those.
+local function enter(s: state.State): nil
+    local f = s.f
+    assert(state.abi(s, f.signature.params, nil) == 0, "S0 select: stack ABI parameters unsupported")
+    for p, physical in ipairs(s.abiRegisters) do
+        s.transportSources[p], s.transportKinds[p] = physical, f.signature.params[p]
+        s.transportDestinations[p] = s.a.location[f.params[f.firstParam[1] + p - 1]]
+    end
+    state.preserved(s, true)
+    state.transport(s, #s.abiRegisters)
+end
+
+-- What `block` is entered with: LR, and which saved values are current.
+local function enterBlock(s: state.State, block: integer): nil
+    local f, a = s.f, s.a
+    s.code.blockWord[block] = #s.code.words + 1
+    s.pairFloor = #s.code.words + 1
+    s.fusedCondition, s.fusedReaders, s.fusedValue = -1, 0, 0
+    -- A block entered one way only takes up LR as that way leaves it;
+    -- any other is entered with LR as it was (flow.joins).
+    local sources = s.sources[block]
+    local only = #sources == 1 and sources[1] or 0
+    s.lrSaved, s.lrStale = s.lrSavedExits[only] == true, s.lrStaleExits[only] == true
+    if #s.saved == 0 then
+        return
+    end
+    if s.lazy then
+        -- Every predecessor left what is live here in its registers. A
+        -- slot every one of them (all selected already) stored still
+        -- holds its value: each value has its own, and none changes.
+        s.current, s.stored = {}, {}
+        for _, value in ipairs(s.saved) do
+            s.current[value] = true
+        end
+        local known = #sources > 0
+        for _, source in ipairs(sources) do
+            known = known and s.storedExits[source] ~= nil
+        end
+        for _, value in ipairs(known and s.saved or {}) do
+            local everywhere = true
+            for _, source in ipairs(sources) do
+                local stored = s.storedExits[source]
+                everywhere = everywhere and stored ~= nil and stored[value] == true
+            end
+            s.stored[value] = everywhere or nil
+        end
+    else
+        -- Its predecessors are those a path reaches: a block threading or
+        -- merging passed by still names edges here, but is not selected.
+        -- A loop that calls nothing is entered with what its entries
+        -- leave current (each holds what it leaves live): nothing in it
+        -- makes a value stale on the way round.
+        s.current = flow.entryState(s.loops[block] or sources, s.exits)
+        for p = f.firstParam[block], f.firstParam[block] + f.nparams[block] - 1 do
+            if a.used[f.params[p]] ~= false then
+                state.hold(s, f.params[p], true)
+            end
+        end
+    end
+end
+
+-- How many selects read the flags of the comparison at `at` of the block
+-- ending at `last`, or 0 when anything else reads it or something between
+-- sets the flags: a select of flags sets none.
+local function flagReaders(s: state.State, at: integer, last: integer): integer
+    local f, plan = s.f, s.plan
+    local result = f.result[at]
+    local next = at + 1
+    local readers: integer = 0
+    local reading = true
+    while reading and next < last do
+        if f.op[next] == SELECT
+            and not plan.omitted[next]
+            and f.args[f.firstArg[next]] == result
+            and f.args[f.firstArg[next] + 1] ~= result
+            and f.args[f.firstArg[next] + 2] ~= result
+        then
+            readers = readers + 1
+        elseif not planning.keepsFlags(f, plan.omitted, plan.recipes, next) then
+            reading = false
+        end
+        next = next + 1
+    end
+
+    return readers == plan.uses[result] and readers or 0
+end
+
+-- Fills `i` with the instruction at `at`.
+local function describe(s: state.State, i: state.Instruction, at: integer): nil
+    local f, plan = s.f, s.plan
+    local op, result = f.op[at], f.result[at]
+    local recipe = plan.recipes[at]
+    local omitted = plan.omitted[at] == true
+    i.at, i.op, i.result, i.kind = at, omitted and ICONST or op, result, f.kind[at]
+    i.width = shape.machine(i.kind)
+    i.args = recipe or f.args
+    i.firstArg = recipe and 4 or f.firstArg[at]
+    i.nargs = omitted and 0 or recipe and #recipe - 3 or f.nargs[at]
+    i.recipe, i.omitted = recipe, omitted
+    i.immediate, i.immediateArg = plan.immediates[at], plan.immediateArgs[at] or 0
+    i.rd = 0
+    -- A comparison the next instruction branches on leaves its
+    -- flags for the branch, and is made a value too only when
+    -- something else reads it.
+    local last = f.blockEnd[i.block]
+    i.branched = op == ICMP
+        and not omitted
+        and at < last
+        and f.op[at + 1] == BRIF
+        and f.args[f.firstArg[at + 1]] == result
+    i.fused = i.branched and plan.uses[result] == 1
+    i.selected = false
+    if op == ICMP and not omitted and not i.branched then
+        local readers = flagReaders(s, at, last)
+        i.selected = readers > 0
+        if i.selected then
+            s.fusedReaders = readers
+        end
+    end
+end
+
+-- Marks the register `value` is in, which no temporary takes.
+local function occupy(s: state.State, value: integer): nil
+    local location = value ~= 0 and s.a.location[value] or 0
+    if location > 0 then
+        s.occupied[location] = s.occupiedStamp
+    end
+end
+
+-- Marks the registers of the values of `i`.
+local function occupyValues(s: state.State, i: state.Instruction): nil
+    s.borrowedCount, s.occupiedStamp, s.usedStamp = 0, s.occupiedStamp + 1, s.usedStamp + 1
+    for p = i.firstArg, i.firstArg + i.nargs - 1 do
+        occupy(s, i.args[p])
+    end
+    occupy(s, i.result)
+    occupy(s, s.f.result2[i.at])
+end
+
+-- Reads the operands of `i` into registers and picks its result's.
+local function operands(s: state.State, i: state.Instruction): nil
+    -- A select of a fused comparison reads flags, not a value.
+    local flagged = i.op == SELECT and s.fusedCondition >= 0 and i.args[i.firstArg] == s.fusedValue
+    local nargs = i.nargs
+    for p = 1, nargs do
+        local value = i.args[i.firstArg + p - 1]
+        s.regs[p] = (p == i.immediateArg or flagged and p == 1) and 0 or state.source(s, value)
+    end
+    if i.result ~= 0 and not i.fused and not i.selected and not i.omitted then
+        i.rd = state.destination(s, i.result)
+    end
+    i.x = nargs >= 1 and s.regs[1] or 0
+    i.y = nargs >= 2 and s.regs[2] or 0
+    i.z = nargs >= 3 and s.regs[3] or 0
+    s.extended = false
+end
+
+-- Selects one instruction through its family's function.
+local function selectInstruction(s: state.State, i: state.Instruction): nil
+    local kind = family.of[i.op]
+    occupyValues(s, i)
+    if kind == FAMILY_BRANCH then
+        compare.leave(s, i)
+        return
+    elseif kind == FAMILY_CALL then
+        calls.call(s, i)
+        return
+    end
+    operands(s, i)
+    local _ = switch kind do
+        case FAMILY_INTEGER -> scalar.integer(s, i)
+        case FAMILY_FLOAT -> scalar.float(s, i)
+        case FAMILY_COMPARE -> compare.compare(s, i)
+        case FAMILY_CONVERT -> convert.convert(s, i)
+        case FAMILY_MEMORY -> memory.access(s, i)
+        else -> memory.vector(s, i)
+    end
+    state.finish(s, (i.fused or i.selected or i.omitted) and 0 or i.result, i.rd, s.extended)
+end
+
+-- Selects the block at place `order` of the order selected.
+local function selectBlock(s: state.State, order: integer): nil
+    local f, code = s.f, s.code
+    local block = s.emitted[order]
+    enterBlock(s, block)
+    local i = s.instruction
+    i.block, i.order, i.nextBlock = block, order, s.emitted[order + 1] or 0
+    for at = f.blockStart[block], f.blockEnd[block] do
+        local before = #code.words
+        describe(s, i, at)
+        selectInstruction(s, i)
+        local op = f.op[at]
+        code.opCounts[op] = code.opCounts[op] + 1
+        code.opWords[op] = code.opWords[op] + #code.words - before
+    end
+    s.exits[block], s.storedExits[block] = s.current, s.stored
+    s.lrSavedExits[block], s.lrStaleExits[block] = s.lrSaved, s.lrStale
+end
+
+-- Selects the edges put off until after every block.
+local function selectLater(s: state.State): nil
+    local code = s.code
+    s.blocksEnd = #code.words + 1
+    for later, word in ipairs(s.laterWord) do
+        local distance: integer = #code.words + 1 - word
+        s.pairFloor = #code.words + 1
+        code.words[word] = arm.b_cond(s.laterCondition[later], distance * 4)
+        state.edge(s, s.laterEdge[later], 0)
+    end
+end
+
+-- Gives every local branch its displacement.
+local function bindBranches(s: state.State): nil
+    local f, a, code = s.f, s.a, s.code
+    local redirects: {[integer]: integer} = {}
+    -- A block that only jumps on, moving nothing, is skipped: branches to it
+    -- go where it goes. One that stores its parameters on entry is not.
+    for order = #s.emitted, 1, -1 do
+        local block = s.emitted[order]
+        local at = f.blockStart[block]
+        local edge = f.firstEdge[at]
+        local after = order < #s.emitted and code.blockWord[s.emitted[order + 1]] or s.blocksEnd
+        if at == f.blockEnd[block]
+            and f.op[at] == JUMP
+            and a.nmoves[edge] == 0
+            and (
+                after == code.blockWord[block]
+                or after == code.blockWord[block] + 1 and code.words[code.blockWord[block]] & 0xfc000000 == 0x14000000
+            )
+        then
+            local targetBlock = f.edgeTarget[edge]
+            redirects[block] = redirects[targetBlock] or targetBlock
+        end
+    end
+    for p, word in ipairs(s.localWord) do
+        local block, condition = s.localBlock[p] & 0xffffffff, (s.localBlock[p] >> 32) - 1
+        local offset = (code.blockWord[redirects[block] or block] - word) * 4
+        code.words[word] = condition < 0 and arm.b(offset) or arm.b_cond(condition, offset)
+    end
+    -- A block no branch reaches (merged, passed by) is not selected: its
+    -- first word is zero, so the table has no holes (the build caches it).
+    for block = 1, #f.blockStart do
+        code.blockWord[block] = code.blockWord[block] or 0
+    end
+end
+
+--- The selection function of each operation family.
+export const families: {
+    Family
+} = {
+    [family.INTEGER] = scalar.integer,
+    [family.FLOAT] = scalar.float,
+    [family.COMPARE] = compare.compare,
+    [family.BRANCH] = compare.leave,
+    [family.CONVERT] = convert.convert,
+    [family.MEMORY] = memory.access,
+    [family.CALL] = calls.call,
+    [family.VECTOR] = memory.vector
+}
+
+--- What callers of selection name: the code it answers, the relocations it
+--- leaves and the allocator's target it selects for.
+export type Code = state.Code
+
+export const B26 = state.B26
+
+export const BL26 = state.BL26
+
+export const IMPORT_LOAD = state.IMPORT_LOAD
+
+export const FOREIGN_CELL = state.FOREIGN_CELL
+
+export const target = arm64.allocator
+
+--- Selects `f` under allocation `a`. `eagerCallSaves` stores a value a call
+--- would clobber where it is defined, not at the call.
+export function run(f: ir.Function, a: allocate.Allocation, eagerCallSaves: boolean?): state.Code
+    local s = state.new(f, a, eagerCallSaves == true)
+    enter(s)
+    for order in ipairs(s.emitted) do
+        selectBlock(s, order)
+    end
+    selectLater(s)
+    bindBranches(s)
+
+    return s.code
+end

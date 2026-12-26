@@ -1,0 +1,70 @@
+--[[
+The operation families of the machine IR (nupp.compiler.backend.ir): what a
+backend has one selection function for each of.
+]]
+module nupp.compiler.backend.family
+
+const ir = require("nupp.compiler.backend.ir")
+
+--- Literals, slot addresses and integer arithmetic.
+export const INTEGER = 1
+
+--- Float arithmetic.
+export const FLOAT = 2
+
+--- Comparisons and selects.
+export const COMPARE = 3
+
+--- The ends of blocks: jumps, branches, returns and traps.
+export const BRANCH = 4
+
+--- Conversions between widths, banks and number kinds.
+export const CONVERT = 5
+
+--- Scalar loads and stores.
+export const MEMORY = 6
+
+--- Calls and tail calls.
+export const CALL = 7
+
+--- Operations on whole vectors.
+export const VECTOR = 8
+
+--- Each family's name.
+export const names = {"integer", "float", "compare", "branch", "convert", "memory", "call", "vector"}
+
+local function classify(op: integer): integer
+    if op >= ir.OP_VLOAD then
+        return VECTOR
+    elseif op >= ir.OP_JUMP then
+        return BRANCH
+    elseif op >= ir.OP_CALL then
+        return CALL
+    elseif op == ir.OP_STACK_ADDR then
+        return INTEGER
+    elseif op >= ir.OP_FCVT_FROM_SINT then
+        return CONVERT
+    elseif op >= ir.OP_FADD then
+        return FLOAT
+    elseif op >= ir.OP_IREDUCE then
+        return CONVERT
+    elseif op >= ir.OP_LOAD then
+        return MEMORY
+    elseif op >= ir.OP_ICMP then
+        return COMPARE
+    end
+
+    return INTEGER
+end
+
+local function classified(): {integer}
+    local out: {integer} = {}
+    for op = 1, #ir.opNames do
+        out[op] = classify(op)
+    end
+
+    return out
+end
+
+--- The family of each opcode.
+export const of: {integer} = classified()

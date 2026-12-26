@@ -33,7 +33,7 @@ local writer = require("nupp.core.guestartifact")
 local transport = require("nupp.core.transportbundle")
 local service = require("nupp.compiler.vm.nativeservice")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
-local selector = require("nupp.compiler.s0.select")
+local selector = require("nupp.compiler.backend.arm64.select")
 local handlers = require("nupp.compiler.pe.handlers")
 local graphstage = require("nupp.compiler.pe.graphstage")
 local runtimegraphs = require("nupp.compiler.pe.runtimegraphs")
@@ -50,7 +50,7 @@ end
 
 function M.theGuestPrefixUsesTheMeasuredCallExtent()
     local link = require("nupp.core.link")
-    local arm = require("nupp.compiler.s0.arm64")
+    local arm = require("nupp.compiler.backend.arm64.encode")
     local root = {
         frameBytes = 16,
         words = {0},
@@ -770,6 +770,22 @@ function M.theScalarCorpusResumesAtEachBoundary()
     os.remove(paths.root .. "/" .. fixture .. ".nupp")
     os.remove(paths.root .. "/build/core-guest-programs/source/" .. module .. ".nupp")
     discard(dir, {"program.bundle", "in.bin", "out.bin"})
+end
+
+-- The owned backend's own cases, selected from this checkout's backend and
+-- run through the bridge: what a selection change breaks shows here by name.
+function M.theOwnedBackendsCasesAnswerAsTheySay()
+    if x64Target() or not supported() then
+        return
+    end
+    local root = fs.absolute(paths.root)
+    local status, text = shellRun(
+        (
+            "cd %s && NUPP_COMPILER_ROOT=%s %s run run.lua"
+        ):format(quote(root .. "/tests/core/s0"), quote(root), quote(root .. "/bin/nupp"))
+    )
+    test.eq(status, 0, text)
+    test(tonumber(text:match("(%d+) passed, 0 failed") or 0) > 0, text)
 end
 
 -- The compiler refuses what it cannot compile soundly, before it maps a
