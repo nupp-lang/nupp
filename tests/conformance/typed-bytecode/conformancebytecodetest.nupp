@@ -234,10 +234,10 @@ conformance.case("typed-bytecode#verification-and-trust", "the loader verifies e
         return out
     end
 
-    test.eq(#codesection.load(codes, section({{position = 3, live = {0}}})).functions, 1)
+    test.eq(#codesection.load(codes, section({{position = 6, live = {0}}})).functions, 1)
     local ok, problem = pcall(codesection.load, codes, section({}))
     test(
-        not ok and tostring(problem):find("verify: 0@3: BOX.I has no safepoint record", 1, true) ~= nil,
+        not ok and tostring(problem):find("verify: 0@6: BOX.I has no safepoint record", 1, true) ~= nil,
         tostring(problem)
     )
 end)

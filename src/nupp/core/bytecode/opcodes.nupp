@@ -2558,7 +2558,7 @@ export const LIST: {
             {class = "n", mode = "use", offset = 2, bytes = 1},
             {class = "n", mode = "use", offset = 3, bytes = 1},
             {class = "n", mode = "use", offset = 4, bytes = 4},
-            {class = "n", mode = "use", offset = 8, bytes = 8}
+            {class = "fn", mode = "use", offset = 8, bytes = 8}
         },
         allocates = true,
         suspends = false,

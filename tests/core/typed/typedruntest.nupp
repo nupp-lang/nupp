@@ -132,7 +132,7 @@ end
 local ok, why = pcall(function(): integer
     return down(50)
 end)
-return tostring(ok) .. " " .. tostring(why):match("bottom")
+return tostring(ok) .. " " .. tostring(tostring(why):match("bottom"))
 ]],
         "false bottom"
     )
