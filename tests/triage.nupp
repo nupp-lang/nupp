@@ -249,6 +249,7 @@ inlinemethodtest              | keep        | -                     | the checke
 inlinemodulestest             | port        | -                     | the program graph: no call of an `@inline` function is left in any file; its body is part of its module's interface
 inlinepathtest                | keep        | -                     | the checker: The `inline-module-path` lint and the import its fix writes
 instantiationstest            | keep        | -                     | generic instantiations lowered once per build, shared across same-layout arguments, cold ones through the dictionary variant
+interfacehashtest             | keep        | -                     | the project model: what an interface digest reads of a function, and what its facts carry
 interfaceimagetest            | keep        | -                     | the project model: round trips struct bit widths; vm layouts support unions and reject generic structs
 interntest                    | keep        | -                     | the compiler: sharded intern pools across worker lanes; no interned ID reaches a cache or an image
 intersectiontest              | keep        | -                     | the type system: parser gives intersection higher precedence than union; intersections canonicalize and render with precedence

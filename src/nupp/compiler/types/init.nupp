@@ -3101,6 +3101,15 @@ end
 --- Nothing, for iterating an absent list without making one.
 local EMPTY: {any} = {}
 
+-- `part`, or nil when it says nothing.
+local function stated<T>(part: T?): T?
+    if part == nil or next(part as any) == nil then
+        return nil
+    end
+
+    return part
+end
+
 export function func(
     params: {Type},
     rets: {Type},
@@ -3140,6 +3149,19 @@ export function func(
     if #rets == 1 and rets[1] == never then
         noreturn = true
     end
+    -- An empty part says what a missing one does, and the key reads both alike, so
+    -- each is spelled one way. Otherwise a process that made the empty spelling
+    -- first would write another interface image than one that made the missing one.
+    typeParams = stated(typeParams)
+    typeBounds = typeParams and stated(typeBounds) or nil
+    borrowsParams = stated(borrowsParams)
+    packParams = stated(packParams)
+    constParams = stated(constParams)
+    paramKinds = stated(paramKinds)
+    preservesResults = stated(preservesResults)
+    explicitPreserves = stated(explicitPreserves)
+    partitionResults = stated(partitionResults)
+    equalities = stated(equalities)
     -- What the function keeps of its modes and names is built when the key needs it
     -- or the arena misses, not on every call: most functions asked for exist.
     local modes: {string}? = nil
