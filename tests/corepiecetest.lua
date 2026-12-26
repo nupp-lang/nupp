@@ -869,6 +869,26 @@ local function typedSources(alpha)
     }
 end
 
+-- The piece of module `name` in `built`, whose record provider goes before what uses
+-- it, and its place.
+local function pieceOf(built, name)
+    for index, piece in ipairs(built) do
+        if piece.module.name == name then
+            return piece, index
+        end
+    end
+    error("no piece of " .. name)
+end
+
+-- `built` with the piece of alpha from `other`.
+local function withAlphaOf(built, other)
+    local copy = copyPieces(built)
+    local _, place = pieceOf(built, "pieces.alpha")
+    copy[place] = pieceOf(other, "pieces.alpha")
+
+    return copy
+end
+
 -- The entry `piece` calls function `key` of another module by.
 local function entryCalled(piece, key)
     for _, symbol in ipairs(piece.symbols) do
@@ -895,12 +915,13 @@ end
 function M.typedPiecesCallEachOtherByDeclaredEntries()
     withTyped(function()
         local built = corepiece.compile(checkedProgram(typedSources()))
-        test.eq(entryCalled(built[2], "double"), "i>i")
-        test.eq(entryCalled(built[2], "first"), "")
+        local alpha, beta = pieceOf(built, "pieces.alpha"), pieceOf(built, "pieces.beta")
+        test.eq(entryCalled(beta, "double"), "i>i")
+        test.eq(entryCalled(beta, "first"), "")
         local typedCalls = 0
-        for at, fn in ipairs(built[2].functions) do
+        for _, fn in ipairs(beta.functions) do
             for _, call in ipairs(fn.calls) do
-                if call.target >= #built[2].owners and fn.instructions[call.pc + 1][1] == "CALLT" then
+                if call.target >= #beta.owners and fn.instructions[call.pc + 1][1] == "CALLT" then
                     typedCalls = typedCalls + 1
                 end
             end
@@ -908,9 +929,9 @@ function M.typedPiecesCallEachOtherByDeclaredEntries()
         assert(typedCalls >= 3, "beta calls alpha's functions typed")
         -- What a module publishes beside its initializer's kind is only the entries its
         -- declarations don't give.
-        local published = corepiece.initializerResult(built[1])
+        local published = corepiece.initializerResult(alpha)
         assert(not published:find("double", 1, true), published)
-        assert(corepiece.initializerKind(published) == corepiece.initializerKind(corepiece.initializerResult(built[2])))
+        assert(corepiece.initializerKind(published) == corepiece.initializerKind(corepiece.initializerResult(beta)))
     end)
 end
 
@@ -925,10 +946,10 @@ function M.linkingHoldsTypedCallsToTheirCalleesEntries()
             )
         )
         local kept = corepiece.compile(checkedProgram(typedSources((TYPED_ALPHA:gsub("value %* 2", "value * 3")))))
-        same(corelink.link({kept[1], built[2], built[3]}, "pieces.main"), corelink.link(kept, "pieces.main"))
+        same(corelink.link(withAlphaOf(built, kept), "pieces.main"), corelink.link(kept, "pieces.main"))
         refuses(
             function()
-                corelink.link({changed[1], built[2], built[3]}, "pieces.main")
+                corelink.link(withAlphaOf(built, changed), "pieces.main")
             end,
             "has typed entry 'i>v', not the 'i>i'"
         )
