@@ -3306,9 +3306,7 @@ export function parse(source: string, filename: string?): ParseResult
                 {
                     {
                         title = "delete the 'module' line",
-                        edits = {
-                            {offset = keyword.offset, length = stop + #blank - keyword.offset, newText = ""}
-                        }
+                        edits = {{offset = keyword.offset, length = stop + #blank - keyword.offset, newText = ""}}
                     }
                 }
             )

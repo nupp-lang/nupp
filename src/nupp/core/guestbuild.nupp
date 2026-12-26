@@ -1281,7 +1281,9 @@ local function sourceKey(root: string, name: string): string
 end
 
 -- Fixtures whose program requires them by a name of its own.
-const FIXTURE_MODULES: {[string]: string} = {
+const FIXTURE_MODULES: {
+    [string]: string
+} = {
     ["catalog-atlas-geometry"] = "atlas.geometry",
     ["frame-contract-probe"] = "nupp.runtime.core.framecontractprobe",
     ["guest-lifecycle-audit"] = "nupp.runtime.core.guestaudit",

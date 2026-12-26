@@ -18,6 +18,7 @@ See [bytes.md](docs/learn/runtime/data/bytes.md) for ownership, spans, and copie
 --- @namespace table.Array
 
 local current = require("nupp.array")
+
 local layouts = require("nupp.array.internal.layout")
 
 --- Identifies array values accepted by the affine cleanup.

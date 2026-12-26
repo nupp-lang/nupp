@@ -1001,8 +1001,8 @@ export function new(rootDir: string, opts: table?): Inc
             if not finished then
                 error(diags, 0)
             end
-            -- Two files providing one module are refused, and the refusal has to surface
-            -- from whichever of them is checked.
+            -- Two files providing one module are refused, and the refusal has to
+            -- surface from whichever of them is checked.
             for _, diagnostic in ipairs(self:get("projectRegistrations", path)) do
                 local token = diagnostic.token or {}
                 diags[
