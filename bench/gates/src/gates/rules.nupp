@@ -8,6 +8,9 @@ result; otherwise it is unavailable, and an unavailable gate is not a pass.
 Every ratio is Nupp over the reference, so lower is better, and a measure
 passes when its point estimate is at or below its bar. The interval is
 reported beside it.
+
+Instruction and cycle counts are carried through for the report and never
+enter a verdict.
 ]]
 module gates.rules
 
@@ -58,6 +61,18 @@ export record Benchmark
     noSteadyState: integer
 end
 
+--- What one implementation's processes retired on one benchmark, as a mean per
+--- process. Nothing where the host had no counter for every process.
+export record Count
+    benchmark: string
+
+    implementation: string
+
+    instructions: number?
+
+    cycles: number?
+end
+
 --- What a gate concluded.
 export record Verdict
     gate: string
@@ -73,6 +88,8 @@ export record Verdict
     measures: {Measure}
 
     benchmarks: {Benchmark}
+
+    counts: {Count}
 end
 
 --- A gate's fixtures and how it decides.
@@ -145,7 +162,8 @@ local function verdict(
         reason = reason,
         fixtures = gate.fixtures,
         measures = measures,
-        benchmarks = benchmarks
+        benchmarks = benchmarks,
+        counts = {}
     )
 end
 
@@ -480,6 +498,55 @@ local function rebuild(gate: Gate, result: any, budgets: any): Verdict
     return decided(gate, measures, {})
 end
 
+--- The mean of `field` over one implementation's processes, or nothing when a
+--- process has no count.
+local function meanCount(processes: any, field: string): number?
+    if type(processes) ~= "table" or #processes == 0 then
+        return nil
+    end
+    local total: number = 0.0
+    for _, process in ipairs(processes) do
+        local value = type(process) == "table" and process[field] or nil
+        if type(value) ~= "number" then
+            return nil
+        end
+        total = total + (value as number)
+    end
+
+    return total / #processes
+end
+
+--- The counts of every implementation that ran, by benchmark and then by
+--- name, whether or not its fixture recorded any.
+local function countsOf(gate: Gate, results: {[string]: any}): {Count}
+    local counts: {Count} = {}
+    for _, fixture in ipairs(gate.fixtures) do
+        local result = results[fixture]
+        local entries: any = result.benchmarks or result.configurations or {}
+        for _, entry in ipairs(entries) do
+            local name: string = result.benchmarks and entry.name or fixture .. " " .. entry.name
+            local implementations: {string} = {}
+            for implementation in pairs(entry.runs or {}) do
+                implementations[#implementations + 1] = implementation as string
+            end
+            table.sort(implementations)
+            for _, implementation in ipairs(implementations) do
+                local processes = entry.instructions and entry.instructions[implementation]
+                counts[
+                    #counts + 1
+                ] = Count(
+                    benchmark = name,
+                    implementation = implementation,
+                    instructions = meanCount(processes, "instructions"),
+                    cycles = meanCount(processes, "cycles")
+                )
+            end
+        end
+    end
+
+    return counts
+end
+
 --- The verdict of `gate` on fixture `results`, keyed by fixture name.
 ---
 --- @param budgets the rebuild budgets by measure name, once the owner fixes them
@@ -490,7 +557,7 @@ export function evaluate(gate: Gate, results: {[string]: any}, budgets: any): Ve
         end
     end
 
-    return switch gate.name do
+    local concluded = switch gate.name do
         case "throughput-checkpoint" -> throughput(gate, results.awfy, {"hotspot-c1"}, 1.0)
         case "stencil-speedup" -> speedup(gate, results.awfy, 2.0)
         case "throughput" -> throughput(gate, results.awfy, {"hotspot", "graalvm"}, 1.0)
@@ -499,4 +566,7 @@ export function evaluate(gate: Gate, results: {[string]: any}, budgets: any): Ve
         case "collector-fallbacks" -> fallbacks(gate, results.fallbacks)
         else -> rebuild(gate, results.compile, budgets)
     end
+    concluded.counts = countsOf(gate, results)
+
+    return concluded
 end
