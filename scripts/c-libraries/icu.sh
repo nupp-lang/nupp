@@ -25,8 +25,10 @@ mkdir "$staged/build"
  bin/icupkg --list "$data" | tr -d '\r' | sed '/^$/d' > everything.txt
  grep -qx 'uts46\.nrm' everything.txt || die 'ICU data lacks uts46.nrm'
  grep -vx 'uts46\.nrm' everything.txt > unused.txt
- bin/icupkg --remove unused.txt "$data" trimmed.dat >&2
- mv trimmed.dat "$data"
+ # icupkg names every item after the file it writes, so the name is kept.
+ mkdir trimmed
+ bin/icupkg --remove unused.txt "$data" "trimmed/${data##*/}" >&2
+ mv "trimmed/${data##*/}" "$data"
  make -C data clean >&2
  make -C data >&2)
 mkdir -p "$install/lib" "$install/include/unicode"
