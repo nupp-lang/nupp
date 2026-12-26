@@ -67,8 +67,8 @@ local function evaluate(c: state.Checker, body: any): (string?, string?)
     local source = "comptime do\n" .. syntaxview.textOf(c.view, block) .. "\nend"
     local comptime = require(
         "nupp.compiler.comptime"
-    ) as {evaluateDirect: function(any, any, any, any, any): (string?, any, any, any)}
-    local quoted, _, failure, envelope = comptime.evaluateDirect(body, block, {}, {}, c.comptimeFunctions)
+    ) as {evaluate: function(any, any, any, any, any): (string?, any, any, any)}
+    local quoted, _, failure, envelope = comptime.evaluate(body, block, {}, {}, c.comptimeFunctions)
     if failure or envelope or not quoted or quoted:sub(1, 1) == "{" then
         return nil, source
     end

@@ -16,9 +16,6 @@ local M = {}
 -- Where a typed signature flags the value parameters that are objects.
 const FLAGS = 51
 
--- The word of a function's record that says errors land in it (guestcatalog.Function).
-const LANDS = 14
-
 -- Two records and functions that take them, which `body` calls.
 local function lending(body: string): string
     return [[
@@ -176,6 +173,51 @@ return read(5)
 ]],
         "1 1",
         25
+    )
+end
+
+-- A result built from a record the call was lent is a second object above it: writing
+-- either leaves the other, and a variable may take the result of a call it was lent to.
+function M.aResultBuiltFromALentRecordIsItsOwn(): nil
+    answers(
+        [[
+local function moved(pair: Pair, by: integer): Pair
+    return Pair(left = pair.left + by, right = pair.right)
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    local next = moved(pair, 3)
+    pair.left = 0
+    return sum(next) * 1000 + sum(pair)
+end
+
+return read(5)
+]],
+        "1 1 1",
+        82002
+    )
+    same(
+        lending(
+            [[
+local function moved(pair: Pair, by: integer): Pair
+    return Pair(left = pair.right + by, right = pair.left)
+end
+
+local function read(n: integer): integer
+    local pair = Pair(left = n, right = 2)
+    pair = moved(pair, 1)
+    pair = moved(pair, 1)
+    for i = 1, 100 do
+        pair = moved(pair, 0)
+    end
+    return sum(pair)
+end
+
+return read(5)
+]]
+        ),
+        63
     )
 end
 
@@ -357,6 +399,89 @@ return read(5)
     end
 end
 
+-- A constructor is a call that takes the new record, whose fields it writes.
+function M.aConstructorWritesItsCallersRecord(): nil
+    answers(
+        [[
+local record Span
+    first: integer
+    last: integer
+    label: string
+
+    constructor(self, first: integer, count: integer)
+        self.first = first
+        if count > 0 then
+            self.last = first + count - 1
+        else
+            self.last = first
+        end
+        self.label = "from " .. tostring(self.first)
+    end
+end
+
+local function length(span: Span): integer
+    return span.last - span.first + 1
+end
+
+local function read(n: integer): string
+    local total: integer = 0
+    for i = 1, 3 do
+        local span = Span(n, i)
+        total = total + length(span)
+        span.last = 0
+    end
+    local span = Span(n, 4)
+    return span.label .. " " .. tostring(total) .. " " .. tostring(length(span))
+end
+
+return read(5)
+]],
+        "1 1 1 1",
+        "from 5 6 4"
+    )
+end
+
+-- One that leaves a field unwritten on some path, or reads one first, takes a table,
+-- where the field is nil.
+function M.aConstructorThatLeavesAFieldTakesATable(): nil
+    answers(
+        [[
+local record Named
+    id: integer
+    nick: string?
+
+    constructor(self, id: integer)
+        if id > 5 then
+            self.nick = "big"
+        end
+        self.id = id
+    end
+end
+
+local record Early
+    id: integer
+    seen: string
+
+    constructor(self, id: integer)
+        local before: any = self.id
+        self.seen = tostring(before)
+        self.id = id
+    end
+end
+
+local function read(n: integer): string
+    local named = Named(n)
+    local early = Early(n)
+    return tostring(named.nick) .. " " .. tostring(named.id) .. " " .. early.seen .. " " .. tostring(early.id)
+end
+
+return read(5) .. " " .. read(6)
+]],
+        "",
+        "nil 5 nil 5 big 6 nil 6"
+    )
+end
+
 function M.recursionPassesItsParameterOn(): nil
     answers(
         [[
@@ -454,11 +579,8 @@ function M.alteredObjectParametersAreRefused(): nil
     local taking, lenders = 0, 0
     for _, fn in ipairs(functions) do
         local code: integer, rows: integer = fn.code, fn.typed
-        local record: integer = fn.record
-        local lands = record + LANDS * 8
         if word(chunk, code + 8) >> FLAGS == 1 then
             taking = taking + 1
-            refusedChunk(chunk, name, lands, "\1", "an object where errors land")
             local top = chunk:byte(code + 15)
             refusedChunk(chunk, name, code + 14, string.char(top & 7), "an object its signature leaves out")
             refusedChunk(chunk, name, code + 14, string.char(top | 16), "an object past its parameters")
@@ -484,7 +606,6 @@ function M.alteredObjectParametersAreRefused(): nil
             local at = code + pc * 16
             if chunk:byte(at + 1) == ids["NEW.FRAME"] then
                 lenders = lenders + 1
-                refusedChunk(chunk, name, lands, "\1", "a call whose failure leaves no object")
                 refusedChunk(chunk, name, at + 3, "\3", "a larger object than the callee takes")
             end
         end

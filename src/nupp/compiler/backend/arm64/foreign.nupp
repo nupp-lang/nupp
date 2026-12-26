@@ -63,7 +63,8 @@ const LINK: integer = 30
 -- Below the stack words, the block's address is kept across the call.
 const CALL_SAVED: integer = 16
 
--- A foreign symbol's cached address, at its table slot (`nupp.core.link`).
+-- A foreign symbol's cached address, at its table slot
+-- (`nupp.compiler.backend.arm64.runtimelink`).
 local function cell(s: state.State, word: integer, key: string): nil
     local code = s.code
     code.fixupWord[#code.fixupWord + 1], code.fixupKind[#code.fixupKind + 1] = #code.words + 1, state.FOREIGN_CELL
