@@ -270,8 +270,7 @@ end
 --- holds and calls nothing. An instance of the record `t` names was checked as it was
 --- made, so its fields are looked at only when the record has type arguments.
 ---
---- A function's signature is not looked at: a value does not show it. The unit reads
---- each import from `any` with a cast, which is where typed code compares it.
+--- A function's signature is not looked at, since a value does not show it.
 export function mismatch(value: any, t: any, where: string, seen: Seen?): string?
     local visited: Seen = seen or {types = {}, order = {}}
     t = T.unwrapOwnership(t)

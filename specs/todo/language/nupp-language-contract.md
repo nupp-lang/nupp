@@ -162,8 +162,8 @@ as it starts and raises an error naming the import, because a value can
 reach it through `any`. It looks at every field and entry. It doesn't walk
 an instance of the declared record, whose fields were checked when it was
 made. A function value doesn't show its signature, so `run` only checks
-that it is a function. The unit reads each import from `any` through a
-cast, and in typed code that cast compares the function's type id.
+that it is a function. What typed code must check about one is part of
+`interp-dispatch` in [core-interpreter](../compiler/core-interpreter.md).
 
 The type arguments are erased from the program, so the checker sends each
 call to an internal function that also takes them, as an encoded interface
