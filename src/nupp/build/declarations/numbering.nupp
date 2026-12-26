@@ -21,6 +21,14 @@ opcode appends a line after them. `digest -` goes with `sealed 0`.
 ]]
 
 local hash = require("nupp.compiler.hash")
+const regex = require("regex")
+
+const CONTENT = regex.compile([[(?s)\#.*$]])
+const VERSION = regex.compile("^format ([0-9]+) sealed ([0-9]+) digest ([^[:space:]]+)$")
+const RANGES = regex.compile("(?s)^reserved[[:space:]]+(.*)$")
+const LOW = regex.compile("^([0-9]+)-([0-9]+)$")
+const LOW_PATTERN = regex.compile("^([0-9]+)$")
+const LINE = regex.compile("^[A-Z][A-Z0-9]*[.A-Z0-9]*$")
 
 --- The opcode that selects the extended space.
 export const EXT_NAME = "EXT"
@@ -69,14 +77,17 @@ export function read(path: string, text: string): Numbering
     local extended: integer = 0
     local inExtended = false
     local lineNumber: integer = 0
-    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    for _, line in ipairs(text:split("\n")) do
         lineNumber = lineNumber + 1
-        local content = line:gsub("#.*$", ""):match("^%s*(.-)%s*$") or ""
+        local content = CONTENT:replace(line, ""):trim() or ""
         if content == "" then
             continue
         end
         if not header then
-            local version, count, sum = content:match("^format (%d+) sealed (%d+) digest (%S+)$")
+            local versionMatch = VERSION:find(content)
+            local version, count, sum = versionMatch?.:get(
+                1
+            ), versionMatch?.:get(2) as string, versionMatch?.:get(3) as string
             if version == nil then
                 fail(path, lineNumber, "the first line is `format VERSION sealed COUNT digest DIGEST`")
             end
@@ -86,14 +97,15 @@ export function read(path: string, text: string): Numbering
             header = true
             continue
         end
-        local ranges = content:match("^reserved%s+(.*)$")
+        local ranges = (RANGES:find(content)?.:get(1))
         if ranges ~= nil then
             if #numbering.entries > 0 then
                 fail(path, lineNumber, "the reserved numbers come before the first opcode")
             end
-            for range in ranges:gmatch("%S+") do
-                local low, high = range:match("^(%d+)%-(%d+)$")
-                low = low or range:match("^(%d+)$")
+            for _, range in ipairs(ranges:fields()) do
+                local lowMatch = LOW:find(range)
+                local low, high = lowMatch?.:get(1), lowMatch?.:get(2) as string
+                low = low or LOW_PATTERN:find(range)?.:get(1)
                 high = high or low
                 local first = math.tointeger(tonumber(low))
                 local last = math.tointeger(tonumber(high))
@@ -106,7 +118,7 @@ export function read(path: string, text: string): Numbering
             end
             continue
         end
-        if not content:match("^[A-Z][A-Z0-9]*[%.A-Z0-9]*$") then
+        if not LINE:test(content) then
             fail(path, lineNumber, "an opcode name is upper case words joined by dots: " .. content)
         end
         if numbering.byName[content] ~= nil then

@@ -3,6 +3,10 @@ module nupp.tools.vm.fixpoint
 local fs = require("nupp.compiler.fs")
 local hash = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
+const regex = require("regex")
+
+const FORMAT = regex.compile([=["format"[[:space:]]*:[[:space:]]*"([^"]+)"]=])
+const LINE = regex.compile([[[^\r\n]+]])
 
 --- The seed formats, by the runtime each executes on.
 const SEED_FORMATS: {[string]: string} = {["nupp-core-seed-1"] = "core"}
@@ -16,7 +20,7 @@ export function seedRuntime(pair: string): string?
     if manifest == nil then
         return nil
     end
-    local format = (manifest as string):match("\"format\"%s*:%s*\"([^\"]+)\"")
+    local format = (FORMAT:find((manifest as string))?.:get(1))
 
     return format and SEED_FORMATS[format] or nil
 end
@@ -28,7 +32,7 @@ end
 --- @return the pair's directory, or nil and why there is none
 export function stageZero(root: string, bootstrap: string): string?, string?
     local command: {string} = {}
-    for word in bootstrap:gmatch("%S+") do
+    for _, word in ipairs(bootstrap:fields()) do
         command[#command + 1] = word
     end
     if #command == 0 then
@@ -39,7 +43,8 @@ export function stageZero(root: string, bootstrap: string): string?, string?
         return nil, table.concat(command, " ") .. " failed: " .. tostring(output)
     end
     local path: string? = nil
-    for line in tostring(output):gmatch("[^\r\n]+") do
+    for lineMatch in LINE:each(tostring(output)) do
+        local line = lineMatch.text
         path = line
     end
     if path == nil or path == "" then
@@ -153,7 +158,7 @@ end
 export function coreRuntime(path: string): boolean
     local status, output = process.capture({path})
 
-    return status ~= 0 and tostring(output):find(CORE_USAGE, 1, true) ~= nil
+    return status ~= 0 and tostring(output):has(CORE_USAGE)
 end
 
 export function stageRuntime(directory: string, fallback: string): string
@@ -366,7 +371,7 @@ export function compilerRecipe(root: string, pair: string, runtime: string): Cor
         ready = function(): string?
             local status, output = process.capture({"sh", script, "--ready"}, {cwd = root})
             if status ~= 0 then
-                return (tostring(output):gsub("%s+$", ""))
+                return (tostring(output):trimend())
             end
 
             return nil
@@ -427,7 +432,8 @@ export function coldBootstrap(
         return coreFailed("the core seed did not install: " .. tostring(output), {})
     end
     local pair: string? = nil
-    for line in tostring(output):gmatch("[^\r\n]+") do
+    for lineMatch in LINE:each(tostring(output)) do
+        local line = lineMatch.text
         pair = line
     end
     if pair == nil or seedRuntime(pair as string) ~= "core" then

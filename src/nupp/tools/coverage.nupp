@@ -14,6 +14,7 @@ local cache = require("nupp.tools.build.cache")
 local highlight = require("nupp.tools.doc.internal.highlight")
 local report = require("nupp.tools.cli.report")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
 
 const UNSAFE = regex.compile([=[[^0-9A-Za-z._\-]]=], {unicode = false})
 
@@ -48,7 +49,7 @@ local function splitLines(source)
     if source == "" then
         return lines
     end
-    for line in (source .. "\n"):gmatch("(.-)\n") do
+    for _, line in ipairs(source:split("\n")) do
         lines[#lines + 1] = line
     end
     if source:sub(-1) == "\n" then
@@ -59,7 +60,7 @@ local function splitLines(source)
 end
 
 local function parent(path)
-    return normalize(path):match("^(.*)/[^/]+$") or ""
+    return textparts.parent(normalize(path), "/") or ""
 end
 
 local function fileStatus(file)
@@ -228,7 +229,7 @@ local function aggregate(files, prefix)
 end
 
 local function escape(text)
-    return tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub("\"", "&quot;")
+    return tostring(text):replace("&", "&amp;"):replace("<", "&lt;"):replace(">", "&gt;"):replace("\"", "&quot;")
 end
 
 local STYLE = [[
@@ -272,7 +273,7 @@ end
 
 local function safeSegment(segment)
     if segment == "." or segment == ".." then
-        return segment:gsub("%.", "~2E")
+        return segment:replace(".", "~2E")
     end
 
     return (UNSAFE:replace(segment, function(character: regex.Match): string
@@ -282,7 +283,7 @@ end
 
 local function safePath(path)
     local parts = {}
-    for part in path:gmatch("[^/]+") do
+    for _, part in ipairs(textparts.pieces(path, "/")) do
         parts[#parts + 1] = safeSegment(part)
     end
 
@@ -299,10 +300,10 @@ end
 
 local function relativeHref(fromPage, toPage)
     local from, to = {}, {}
-    for part in parent(fromPage):gmatch("[^/]+") do
+    for _, part in ipairs(textparts.pieces(parent(fromPage), "/")) do
         from[#from + 1] = part
     end
-    for part in toPage:gmatch("[^/]+") do
+    for _, part in ipairs(textparts.pieces(toPage, "/")) do
         to[#to + 1] = part
     end
     local common = 0
@@ -324,7 +325,7 @@ local function treeHtml(files, currentPage, currentPath)
     local root = {dirs = {}, files = {}}
     for _, file in ipairs(files) do
         local node, parts = root, {}
-        for part in file.path:gmatch("[^/]+") do
+        for _, part in ipairs(textparts.pieces(file.path, "/")) do
             parts[#parts + 1] = part
         end
         for index = 1, #parts - 1 do
@@ -370,7 +371,7 @@ local function treeHtml(files, currentPage, currentPath)
                 filePage(file.path)
             ) .. "'" .. (
                 currentPage == filePage(file.path) and " aria-current=page" or ""
-            ) .. ">" .. escape(file.path:match("([^/]+)$")) .. "</a></li>"
+            ) .. ">" .. escape(textparts.last(file.path, "/")) .. "</a></li>"
         end
         out[#out + 1] = "</ul>"
 
@@ -403,7 +404,7 @@ local function pageHeading(path, currentPage)
         ) .. "'>All files</a>"
     }, ""
     local parts: {string} = {}
-    for part in path:gmatch("[^/]+") do
+    for _, part in ipairs(textparts.pieces(path, "/")) do
         parts[#parts + 1] = part
     end
     for index, part in ipairs(parts) do

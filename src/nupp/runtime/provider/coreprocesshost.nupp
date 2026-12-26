@@ -1,4 +1,3 @@
-@!internal
 module nupp.runtime.provider.coreprocesshost
 
 const processes = require("nupp.runtime.processes")
@@ -67,19 +66,19 @@ end
 -- options and the process state machine remain in their shared modules.
 export function spawn(options: SpawnOptions): (any?, any?, any?, any?, integer, string?, integer?)
     for _, argument in ipairs(options.args) do
-        if argument:find("\0", 1, true) then
+        if argument:has("\0") then
             return nil, nil, nil, nil, 0, "process argument contains NUL", INVALID
         end
     end
     local directory: string? = options.cwd ~= nil and tostring(options.cwd) or nil
-    if directory ~= nil and directory:find("\0", 1, true) then
+    if directory ~= nil and directory:has("\0") then
         return nil, nil, nil, nil, 0, "process directory contains NUL", INVALID
     end
     local environment: {string}? = nil
     if options.env ~= nil or options.clearEnv == true then
         environment = {}
         for name, value in pairs(options.env or {}) do
-            if name:find("\0", 1, true) or value:find("\0", 1, true) then
+            if name:has("\0") or value:has("\0") then
                 return nil, nil, nil, nil, 0, "process environment contains NUL", INVALID
             end
             environment[#environment + 1] = name .. "=" .. value

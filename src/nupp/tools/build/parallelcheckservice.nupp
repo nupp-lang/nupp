@@ -1,5 +1,3 @@
-@!internal
-
 --[[
 The persistent child process for cold semantic checking.
 
@@ -14,6 +12,9 @@ local fs = require("nupp.compiler.fs")
 local modules = require("nupp.tools.build.modules")
 local protocol = require("nupp.tools.build.parallelcheckprotocol")
 local workerchannel = require("nupp.compiler.workerchannel")
+const regex = require("regex")
+
+const PATH = regex.compile([[^([^\x00]+)\x00]])
 
 local normalize, join = fs.normalize, fs.join
 local readFile = fs.readFile
@@ -520,7 +521,7 @@ local function checkBatch(request: any): any
             local key = node.nominal and node.external and node.declarationKey
             if type(key) == "string" then
                 local known = context.nominals[key]
-                local path = normalize(key:match("^([^%z]+)%z") or "")
+                local path = normalize(PATH:find(key)?.:get(1) or "")
                 local owner = (known == nil or known.selfType == nil) and (byPath[path] or recordImages[path]) or nil
                 if owner ~= nil then
                     importSaved(owner)
@@ -713,7 +714,7 @@ local function checkBatch(request: any): any
         local name = source.name as string?
         -- Plain Lua is checked wherever a dependent needs it rather than imported:
         -- its answers reach a dependent through more than its interface.
-        if name and not path:match("%.lua$") then
+        if name and not path:endswith(".lua") then
             local semantic = session.inc.moduleSemantic(name, path)
             semantic.path = path
             interfaces[name] = semantic

@@ -1,4 +1,3 @@
-@!internal
 module nupp.tools.doc.markdownhost
 
 --[[
@@ -14,6 +13,9 @@ const library = require("nupp.runtime.provider.markdownlibrary")
 const envMod = require("nupp.compiler.project.env")
 const fs = require("nupp.compiler.fs")
 const process = require("nupp.compiler.process")
+const regex = require("regex")
+
+const LINE = regex.compile([[[^\r\n]+]])
 
 const windows = package.config:sub(1, 1) == "\\"
 
@@ -33,8 +35,9 @@ local function provision(): string?
     -- Progress goes to standard error and the path to standard output; the
     -- capture merges them, so the path is the last line that says anything.
     local answer: string? = nil
-    for line in text:gmatch("[^\r\n]+") do
-        if line:match("%S") then
+    for lineMatch in LINE:each(text) do
+        local line = lineMatch.text
+        if line:trim() ~= "" then
             answer = line
         end
     end

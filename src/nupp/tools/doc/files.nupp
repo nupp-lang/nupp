@@ -7,6 +7,11 @@ same normalized, forward-slashed paths regardless of platform.
 module nupp.tools.doc.files
 
 local fs = require("nupp.compiler.fs")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const HIDDEN_BELOW = regex.compile([=[^\.[^/]]=])
+const HIDDEN_BELOW_PATTERN = regex.compile([=[/\.[^/]]=])
 
 export const normalize: function(path: string): string = fs.normalize
 export const join: function(left: string?, right: string): string = fs.join
@@ -40,7 +45,7 @@ local function hiddenBelow(root, candidate)
         relative = candidate:sub(#root + 2)
     end
 
-    return relative:match("^%.[^/]") ~= nil or relative:match("/%.[^/]") ~= nil
+    return HIDDEN_BELOW:test(relative) or HIDDEN_BELOW_PATTERN:test(relative)
 end
 
 -- Private source trees stay out of public API documentation by default. This is based
@@ -56,12 +61,12 @@ export function privateSource(root: string, candidate: string): boolean
     if candidate:sub(1, #root + 1) == root .. "/" then
         relative = candidate:sub(#root + 2)
     end
-    local filename = relative:match("([^/]+)$") or relative
+    local filename = textparts.last(relative, "/") or relative
 
     return filename:sub(1, 1) == "_"
         or filename == "internal.nupp"
-        or relative:match("^internal/") ~= nil
-        or relative:match("/internal/") ~= nil
+        or relative:startswith("internal/")
+        or relative:has("/internal/")
 end
 
 local function listDirectoryFiles(path)
@@ -80,7 +85,7 @@ end
 export function listFiles(path: string): {string}
     local paths = {}
     for _, candidate in ipairs(listDirectoryFiles(path)) do
-        if candidate:match("%.nupp$") then
+        if candidate:endswith(".nupp") then
             paths[#paths + 1] = candidate
         end
     end
@@ -93,7 +98,7 @@ end
 export function listMarkdown(path: string): {string}
     local paths = {}
     for _, candidate in ipairs(listDirectoryFiles(path)) do
-        if candidate:match("%.md$") then
+        if candidate:endswith(".md") then
             paths[#paths + 1] = candidate
         end
     end

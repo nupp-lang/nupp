@@ -13,6 +13,9 @@ local text = require("nupp.tools.lsp.text")
 local wire = require("nupp.tools.lsp.wire")
 local lexer = require("nupp.compiler.syntax.lexer")
 local T = require("nupp.compiler.types")
+const regex = require("regex")
+
+const NEWLINE = regex.compile([=[[\r\n]]=])
 
 local AnnotationApply = syntaxtree.AnnotationApply
 local BindingEntry = syntaxtree.BindingEntry
@@ -401,7 +404,7 @@ export function addSemanticSpan(
     local pos: integer = 1
     while pos <= #spanText do
         -- Split where the protocol ends a line: `\n`, `\r\n`, or a lone `\r`.
-        local newline = spanText:find("[\r\n]", pos)
+        local newline = NEWLINE:find(spanText, pos)?.start
         local finish = newline and newline - 1 or #spanText
         if finish >= pos then
             local startOffset = offset + pos - 1

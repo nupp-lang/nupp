@@ -12,6 +12,11 @@ local stringsMod = require("nupp.tools.doc.strings")
 local urlsMod = require("nupp.tools.doc.urls")
 local htmlMod = require("nupp.tools.doc.html")
 local assetsMod = require("nupp.tools.doc.assets")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const ASSET_HREF = regex.compile([[^[0-9A-Za-z+.\-]+:]])
+const LABEL = regex.compile([=[[\-_]]=])
 
 local htmlEscape = stringsMod.htmlEscape
 local moduleFile, pageLink = urlsMod.moduleFile, urlsMod.pageLink
@@ -89,7 +94,7 @@ end
 -- depth-dependent prefix; an absolute URL or an already-rooted path does not.
 local function assetHref(prefix, source)
     source = tostring(source)
-    if source:match("^[%w+.-]+:") or source:sub(1, 1) == "/" then
+    if ASSET_HREF:test(source) or source:sub(1, 1) == "/" then
         return source
     end
 
@@ -111,7 +116,7 @@ local function moduleTree(modules, pages)
     local function qualified(name)
         local node = root
         local path = ""
-        for segment in name:gmatch("[^.]+") do
+        for _, segment in ipairs(textparts.pieces(name, ".")) do
             path = path == "" and segment or path .. "." .. segment
             node = child(node, segment)
             node.qualified = path
@@ -230,10 +235,10 @@ local function pageTree(pages)
             -- names the page, so it opens a section only when another page sits
             -- under it, and every page in a directory is a link in one section
             -- rather than a section holding one link.
-            local parent = candidate.path:match("^(.*)/[^/]+$")
+            local parent = textparts.parent(candidate.path, "/")
             while parent do
                 sections[parent] = true
-                parent = parent:match("^(.*)/[^/]+$")
+                parent = textparts.parent(parent, "/")
             end
         end
     end
@@ -243,12 +248,12 @@ local function pageTree(pages)
         -- page belongs to the section its directory names, and a directory's own
         -- index opens that section from inside rather than sitting beside it.
         local path = candidate.path
-        local parent = path:match("^(.*)/[^/]+$")
+        local parent = textparts.parent(path, "/")
         if parent and not sections[path] then
             path = parent
         end
         local node = root
-        for segment in path:gmatch("[^/]+") do
+        for _, segment in ipairs(textparts.pieces(path, "/")) do
             if not node.children[segment] then
                 node.children[segment] = {key = segment, children = {}, order = {}, pages = {}}
                 node.order[#node.order + 1] = segment
@@ -301,7 +306,7 @@ local function pageTreeHtml(node, currentPath, prefix, path)
     for _, name in ipairs(node.order) do
         local child = node.children[name]
         local childPath = path == "" and name or path .. "/" .. name
-        local label = name:gsub("[-_]", " ")
+        local label = LABEL:replace(name, " ")
         label = label:sub(1, 1):upper() .. label:sub(2)
         local open = pageBranchContains(child, currentPath) and " open" or ""
         local own = sectionPage(child, childPath)
@@ -445,7 +450,7 @@ local function breadcrumbs(route, title, pages, prefix)
     }
     local path = ""
     local segments: {string} = {}
-    for segment in route:gmatch("[^/]+") do
+    for _, segment in ipairs(textparts.pieces(route, "/")) do
         segments[#segments + 1] = segment
     end
     for index, segment in ipairs(segments) do
@@ -457,7 +462,7 @@ local function breadcrumbs(route, title, pages, prefix)
                 #out + 1
             ] = "<li><a href=\"" .. pageLink(prefix, path) .. "\">" .. htmlEscape(byPath[path].title) .. "</a></li>"
         else
-            local label = segment:gsub("[-_]", " ")
+            local label = LABEL:replace(segment, " ")
             out[#out + 1] = "<li><span>" .. htmlEscape(label:sub(1, 1):upper() .. label:sub(2)) .. "</span></li>"
         end
     end

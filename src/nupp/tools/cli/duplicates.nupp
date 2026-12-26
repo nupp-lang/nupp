@@ -94,7 +94,7 @@ local function run(values: any): integer
     end
     for _, path in ipairs(paths) do
         local source, err
-        if path:match("%.nupp$") then
+        if path:endswith(".nupp") then
             source, err = fs.readFile(path)
         else
             err = "expected a .nupp source file"

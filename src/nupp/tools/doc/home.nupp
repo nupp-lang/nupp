@@ -16,6 +16,18 @@ module nupp.tools.doc.home
 local pageMod = require("nupp.tools.doc.page")
 const regex = require("regex")
 
+const BLOCK = regex.compile([=[(?s)(.*?)\n[[:space:]]*\n]=])
+const TEXT = regex.compile([=[\[([^\]]*)\]\(([^)]*)\)]=])
+const REMAINDER = regex.compile([=[\[[^\]]*\]\([^)]*\)]=])
+const FROM = regex.compile([[\n\#\#[ \t]+]])
+const TITLE = regex.compile([[(?s)^([^\n]*)\n?(.*)$]])
+const LANGUAGE = regex.compile([[(?s)\n?```([^\n]*)\n(.*?)\n```]])
+const INDEX = regex.compile([[(?s)\n?```[^\n]*\n.*?\n```]])
+const ALT = regex.compile([=[^!\[([^\]]*)\]\(([^)]*)\)$]=])
+const HEADING = regex.compile([=[(?s)^\#[[:space:]]+(.*)$]=])
+const PARSE = regex.compile([=[[[:space:]]*\n[[:space:]]*]=])
+const MARKDOWN = regex.compile([[^\n+]])
+
 const FENCED = regex.compile([[(?s)\n```[^\n]*\n.*?\n```]])
 const HELD = regex.compile([[\x00([0-9]+)\x00]])
 
@@ -41,11 +53,13 @@ export type Sections = {
 -- replacement is what the features region leaves behind, so the showcase renders where
 -- it was written rather than at whichever end of the page the renderer prefers.
 local function region(markdown: string, open: string, close: string, replacement: string): string?, string
-    local from, opened = markdown:find(open, 1, true)
+    local from = markdown:index(open)
+    local opened = from and from + #open - 1
     if not from or not opened then
         return nil, markdown
     end
-    local closed, to = markdown:find(close, opened, true)
+    local closed = markdown:index(close, opened)
+    local to = closed and closed + #close - 1
     if not closed or not to then
         return nil, markdown
     end
@@ -55,8 +69,9 @@ end
 
 local function paragraphs(text: string): {string}
     local out: {string} = {}
-    for block in (text .. "\n\n"):gmatch("(.-)\n%s*\n") do
-        local trimmed = block:match("^%s*(.-)%s*$") as string
+    for blockMatch in BLOCK:each((text .. "\n\n")) do
+        local block = blockMatch:get(1) as string
+        local trimmed = block:trim() as string
         if trimmed ~= "" then
             out[#out + 1] = trimmed
         end
@@ -71,12 +86,13 @@ end
 local function actions(block: string): {pageMod.HeroAction}?
     local found: {pageMod.HeroAction} = {}
     local remainder = block
-    for text, path in block:gmatch("%[([^%]]*)%]%(([^%)]*)%)") do
+    for textMatch in TEXT:each(block) do
+        local text, path = textMatch:get(1) as string, textMatch:get(2) as string
         local action: pageMod.HeroAction = {path = path, text = text, theme = #found == 0 and "brand" or nil}
         found[#found + 1] = action
-        remainder = remainder:gsub("%[[^%]]*%]%([^%)]*%)", "", 1)
+        remainder = REMAINDER:replace(remainder, "", 1)
     end
-    if #found == 0 or remainder:match("%S") then
+    if #found == 0 or (remainder:trim() ~= "") then
         return nil
     end
 
@@ -92,7 +108,7 @@ export function features(text: string): {pageMod.Feature}
     -- Git may check Markdown out with CRLF on Windows. Normalize the region before
     -- recognizing line-oriented fences so their language never retains a trailing
     -- carriage return.
-    text = text:gsub("\r\n", "\n"):gsub("\r", "\n")
+    text = text:replace("\13\n", "\n"):replace("\13", "\n")
     local found: {pageMod.Feature} = {}
     -- Split on headings rather than scanning line by line, so a `##` inside a fenced
     -- sample cannot open a card. The fences are stripped first for exactly that reason.
@@ -115,7 +131,8 @@ export function features(text: string): {pageMod.Feature}
     local opens: {integer}, titles: {integer} = {}, {}
     local position: integer = 1
     while true do
-        local from, to = stripped:find("\n##[ \t]+", position)
+        local fromMatch = FROM:find(stripped, position)
+        local from, to = fromMatch?.start, fromMatch?.stop as integer
         if not from or not to then
             break
         end
@@ -125,12 +142,15 @@ export function features(text: string): {pageMod.Feature}
     end
     for index, start in ipairs(titles) do
         local block = stripped:sub(start, (opens[index + 1] or #stripped + 1) - 1)
-        local title, body = block:match("^([^\n]*)\n?(.*)$")
+        local titleMatch = TITLE:find(block)
+        local title, body = titleMatch?.:get(1), titleMatch?.:get(2) as string
         local restored = (HELD:replace(body, release))
-        local language, code = restored:match("\n?```([^\n]*)\n(.-)\n```")
+        local languageMatch = LANGUAGE:find(restored)
+        local language, code = languageMatch?.:get(1), languageMatch?.:get(2) as string
         local details: {string} = {}
-        for _, paragraph in ipairs(paragraphs((restored:gsub("\n?```[^\n]*\n.-\n```", "")))) do
-            local alt, image = paragraph:match("^!%[([^%]]*)%]%(([^%)]*)%)$")
+        for _, paragraph in ipairs(paragraphs((INDEX:replace(restored, "")))) do
+            local altMatch = ALT:find(paragraph)
+            local alt, image = altMatch?.:get(1), altMatch?.:get(2) as string
             if image then
                 local illustrated: pageMod.Feature = {title = title as string, image = image, imageAlt = alt}
                 found[#found + 1] = illustrated
@@ -163,8 +183,9 @@ export function parse(markdown: string): Sections
     if hero then
         local copy: {string} = {}
         for _, block in ipairs(paragraphs(hero)) do
-            local heading = block:match("^#%s+(.*)$")
-            local alt, image = block:match("^!%[([^%]]*)%]%(([^%)]*)%)$")
+            local heading = (HEADING:find(block)?.:get(1))
+            local altMatchFound = ALT:find(block)
+            local alt, image = altMatchFound?.:get(1), altMatchFound?.:get(2) as string
             if heading then
                 sections.heroTitle = heading
             elseif image then
@@ -174,7 +195,7 @@ export function parse(markdown: string): Sections
                 if links then
                     sections.heroActions = links
                 else
-                    copy[#copy + 1] = (block:gsub("%s*\n%s*", " "))
+                    copy[#copy + 1] = (PARSE:replace(block, " "))
                 end
             end
         end
@@ -184,7 +205,7 @@ export function parse(markdown: string): Sections
         end
         -- The page's own prose starts where the hero stopped, not at the blank line
         -- left behind by lifting it out.
-        sections.markdown = (sections.markdown:gsub("^\n+", ""))
+        sections.markdown = (MARKDOWN:replace(sections.markdown, ""))
     end
     local featureText: string?
     featureText, sections.markdown = region(sections.markdown, FEATURES_OPEN, FEATURES_CLOSE, FEATURES_OPEN)
@@ -198,7 +219,7 @@ end
 --- Whether a page's markdown holds either region, which is what makes it a home page's
 --- markdown rather than an ordinary page's.
 export function decorated(markdown: string): boolean
-    return markdown:find(HERO_OPEN, 1, true) ~= nil or markdown:find(FEATURES_OPEN, 1, true) ~= nil
+    return markdown:has(HERO_OPEN) or markdown:has(FEATURES_OPEN)
 end
 
 export const FEATURES = FEATURES_OPEN

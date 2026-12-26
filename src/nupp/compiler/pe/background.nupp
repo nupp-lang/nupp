@@ -90,7 +90,7 @@ export function decode(text: string): any
     local at = 1
 
     local function upto(mark: string): string
-        local stop = assert(string.find(text, mark, at, true), "background: truncated data")
+        local stop = assert(text:index(mark, at), "background: truncated data")
         local piece = string.sub(text, at, stop - 1)
         at = stop + 1
 

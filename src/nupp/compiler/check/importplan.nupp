@@ -17,6 +17,10 @@ module nupp.compiler.check.importplan
 local lexer = require("nupp.compiler.syntax.lexer")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const BASE = regex.compile("[^0-9A-Za-z_]")
 
 local type View = syntaxview.View
 
@@ -219,7 +223,7 @@ end
 local function insertionPoint(view: View, source: string, tokens: {any}, root: any): (integer?, boolean)
     local function afterHeader(token: any): integer
         local ending = token.offset + #token.text
-        local newline = source:find("\n", ending, true) or #source + 1
+        local newline = source:index("\n", ending) or #source + 1
         for _, nextToken in ipairs(tokens) do
             if nextToken.offset >= ending and nextToken.kind ~= "eof" then
                 if nextToken.offset < newline then
@@ -325,7 +329,7 @@ export function plan(
     local occupied = occupiedNames(view, tokens, root, env, uses)
 
     local function allocate(preferred: string): string
-        local base = preferred:gsub("[^%w_]", "_")
+        local base = BASE:replace(preferred, "_")
         local lexed = lexer.lex(base)
         if not lexed[1] or lexed[1].kind ~= "name" then
             base = base .. "Module"
@@ -359,7 +363,7 @@ export function plan(
                 bindings[key] = existing[moduleName]
             end
             if not bindings[key] then
-                local preferred = use.member or moduleName:match("([^.]+)$") or moduleName
+                local preferred = use.member or textparts.last(moduleName, ".") or moduleName
                 local alias = allocate(preferred)
                 bindings[key] = alias
                 local declaration

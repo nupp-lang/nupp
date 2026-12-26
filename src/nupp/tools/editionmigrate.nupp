@@ -34,6 +34,12 @@ local editionindex = require("nupp.compiler.check.editionindex")
 local editiontypes = require("nupp.compiler.check.editiontypes")
 local migrate = require("nupp.tools.migrate")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const INDENT = regex.compile([[^[ \t]*$]])
+const SHORT_NAMES = regex.compile("[A-Za-z_][0-9A-Za-z_]*")
+const BEFORE = regex.compile([=[(?s)^(.*?(?-u:\b{start})return[[:space:]]*\{[ \t]*\n)([ \t]*)]=])
+const OPENED = regex.compile([=[(?s)^(.*?(?-u:\b{start})return[[:space:]]*\{)]=])
 
 const EDITION = regex.compile([=[(\bedition[[:space:]]*=[[:space:]]*)[0-9]+]=], {unicode = false})
 
@@ -139,8 +145,8 @@ end
 --- The non-negative integer a decimal literal writes, or nil.
 local function literal(node: any): integer?
     local token = node and node.kind == "number" and node.token or nil
-    local digits = token and token.text:gsub("_", "") or nil
-    if digits and digits:match("^%d+$") and #digits < 16 then
+    local digits = token and token.text:replace("_", "") or nil
+    if digits and textparts.isdigits(digits) and #digits < 16 then
         return tonumber(digits) as integer
     end
 
@@ -602,7 +608,7 @@ local function moveBytes(p: any, root: any, env: any, parents: {[any]: any}, sou
         while lineStart > 1 and source:byte(lineStart - 1) ~= 10 do
             lineStart -= 1
         end
-        local indent = source:sub(lineStart, start.offset - 1):match("^[ \t]*$") or ""
+        local indent = INDENT:find(source:sub(lineStart, start.offset - 1))?.text or ""
         local text = making(made, name.text, chosen as string, indent)
         if not text then
             return
@@ -977,11 +983,11 @@ end
 --- The line and column of a byte offset in `source`.
 local function lineAndColumn(source: string, offset: integer): (integer, integer)
     local line: integer, start: integer = 1, 1
-    local at = source:find("\n", 1, true)
+    local at = source:index("\n")
     while at and at < offset do
         line += 1
         start = whole(at + 1)
-        at = source:find("\n", start, true)
+        at = source:index("\n", start)
     end
 
     return line, offset - start + 1
@@ -1018,7 +1024,9 @@ end
 
 --- An annotation an edition 2 fix writes, with each long sized name short.
 local function shortNames(text: string): string
-    return (text:gsub("[%a_][%w_]*", function(word: string): string
+    return (SHORT_NAMES:replace(text, function(groups: regex.Match): string
+        local word = groups.text
+
         return editiontypes.shortName(word) or word
     end))
 end
@@ -1142,11 +1150,12 @@ export function manifestWithEdition(text: string): string?
     if count == 1 then
         return replaced
     end
-    local before, indent = text:match("^(.-%f[%w_]return%s*{[ \t]*\n)([ \t]*)")
+    local beforeMatch = BEFORE:find(text)
+    local before, indent = beforeMatch?.:get(1), beforeMatch?.:get(2) as string
     if before then
         return before .. indent .. ("edition = %d,\n"):format(TARGET) .. text:sub(#before + 1)
     end
-    local opened = text:match("^(.-%f[%w_]return%s*{)")
+    local opened = (OPENED:find(text)?.:get(1))
     if opened then
         return opened .. (" edition = %d,"):format(TARGET) .. text:sub(#opened + 1)
     end
@@ -1180,7 +1189,7 @@ export function planPackage(root: string): (PackagePlan?, string?, any)
     end
     local files: {FilePlan} = {}
     for _, path in ipairs(envMod.listSourceFiles(env)) do
-        if path:match("%.nupp$") and not path:match("%.d%.nupp$") then
+        if path:endswith(".nupp") and not path:endswith(".d.nupp") then
             local source, readErr = fs.readFile(path)
             if not source then
                 return nil, path .. ": " .. tostring(

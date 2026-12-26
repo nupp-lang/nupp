@@ -7,6 +7,15 @@ local physical = require("nupp.compiler.vm.nativephysical")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local service = require("nupp.compiler.vm.nativeservice")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
+const regex = require("regex")
+
+const NATIVE_INTEGER = regex.compile("^[0-9A-Fa-f]+$")
+const DIGITS = regex.compile("^[0-9]+$")
+const DECLARATION_SOURCE = regex.compile("^[A-Za-z_][0-9A-Za-z_.]*$")
+const NAME = regex.compile("^[A-Za-z_][0-9A-Za-z_]*$")
+const VERIFY_NATIVE_OPERATION = regex.compile([[^nupp\.runtime\.vm\.[0-9A-Za-z_]+$]])
+const VERIFY_NATIVE_OPERATION_PATTERN = regex.compile("^[0-9A-Za-z_.]+$")
+
 local classes = graphsignatures.classes
 local nativeArithmetic = graphsignatures.nativeArithmetic
 local nativeScalar = graphsignatures.nativeScalar
@@ -29,9 +38,9 @@ local function nativeInteger(text: any, kind: string): nil
     local base = 10
     if digits:sub(1, 2):lower() == "0x" then
         base, digits = 16, digits:sub(3)
-        assert(digits:match("^%x+$"), "invalid native integer constant")
+        assert(NATIVE_INTEGER:find(digits)?.text, "invalid native integer constant")
     else
-        assert(digits:match("^%d+$"), "invalid native integer constant")
+        assert(DIGITS:find(digits)?.text, "invalid native integer constant")
     end
     local limbs: {number} = {0, 0, 0, 0}
     for i = 1, #digits do
@@ -139,13 +148,10 @@ end
 
 local function declarationSource(declaration: any): nil
     assert(
-        type(declaration.moduleName) == "string" and declaration.moduleName:match("^[%a_][%w_%.]*$"),
+        type(declaration.moduleName) == "string" and DECLARATION_SOURCE:find(declaration.moduleName)?.text,
         "native checked declaration module"
     )
-    assert(
-        type(declaration.name) == "string" and declaration.name:match("^[%a_][%w_]*$"),
-        "native checked declaration name"
-    )
+    assert(type(declaration.name) == "string" and NAME:find(declaration.name)?.text, "native checked declaration name")
     local source = declaration.source
     nativeContract(source, {path = true, module = true, name = true})
     assert(
@@ -380,11 +386,11 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
             normalReturn = true
         })
         assert(
-            type(declaration.moduleName) == "string" and declaration.moduleName:match("^nupp%.runtime%.vm%.[%w_]+$"),
+            type(declaration.moduleName) == "string" and VERIFY_NATIVE_OPERATION:find(declaration.moduleName)?.text,
             "native helper requires its declared module"
         )
         assert(
-            type(declaration.name) == "string" and declaration.name:match("^[%a_][%w_]*$"),
+            type(declaration.name) == "string" and NAME:find(declaration.name)?.text,
             "native helper requires its declared name"
         )
         assert(type(declaration.params) == "table" and #declaration.params == #args - 1, "native helper argument count")
@@ -587,7 +593,10 @@ export function verifyNativeOperation(g: any, op: string, args: any, dst: intege
             assert(kind == memoryKind, "native load result kind")
         end
     elseif op == "NativeLayout" then
-        assert(kind == "int64" and type(args[1]) == "string" and args[1]:match("^[%w_%.]+$"), "native ABI layout name")
+        assert(
+            kind == "int64" and type(args[1]) == "string" and VERIFY_NATIVE_OPERATION_PATTERN:find(args[1])?.text,
+            "native ABI layout name"
+        )
     elseif op == "NativePointer" or op == "NativeAddress" or op == "NativeStackBytes" then
         if physicalValues and physicalValues[dst] then
             local descriptor = physicalValues[dst]

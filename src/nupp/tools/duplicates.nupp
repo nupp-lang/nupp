@@ -3,6 +3,9 @@ module nupp.tools.duplicates
 
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
+const regex = require("regex")
+
+const SPACES = regex.compile("[[:space:]]+")
 
 local function resolveOptions(given: any): (any, string?)
     if given == nil then
@@ -204,7 +207,7 @@ local function indexFile(file, checkpoint)
             if kind == "constructorDecl" then
                 name = "constructor"
             elseif node.name then
-                name = cst.isToken(node.name) and node.name.text or cst.textOf(node.name):gsub("%s+", "")
+                name = cst.isToken(node.name) and node.name.text or SPACES:replace(cst.textOf(node.name), "")
             end
             for _, child in ipairs(node) do
                 if not cst.isToken(child) then

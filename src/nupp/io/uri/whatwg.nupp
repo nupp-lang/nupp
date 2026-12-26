@@ -1,4 +1,3 @@
-@!internal
 --[[
 The WHATWG URL Standard's basic URL parser, for hosts without a URL parser of
 their own.
@@ -26,6 +25,7 @@ module nupp.io.uri.whatwg
 local utf8 = require("utf8")
 
 local contracts = require("io.internal.contracts")
+const textparts = require("nupp.util.internal.textparts")
 
 const DEFAULT_PORTS: {[string]: integer} = {http = 80, https = 443, ws = 80, wss = 443, ftp = 21,}
 
@@ -112,7 +112,7 @@ local function hexValue(byte: integer?): integer?
 end
 
 local function percentDecode(text: string): string
-    if text:find("%", 1, true) == nil then
+    if not text:has("%") then
         return text
     end
     local out: {string} = {}
@@ -182,7 +182,7 @@ local function endsInANumber(text: string): boolean
         parts[#parts] = nil
     end
     local last = parts[#parts]
-    if last ~= "" and last:match("^%d+$") ~= nil then
+    if last ~= "" and textparts.isdigits(last) then
         return true
     end
 
@@ -421,7 +421,7 @@ local function parseHost(
     local international = domain:find("[\128-\255]") ~= nil
     if not international then
         domain = domain:lower()
-        international = ("." .. domain):find(".xn--", 1, true) ~= nil
+        international = ("." .. domain):has(".xn--")
     end
     if international then
         if mapDomain ~= nil then
@@ -618,7 +618,7 @@ end
 --- @param text the input
 --- @return the reason, or nil when the text may be parsed
 export function refusal(text: string): string?
-    if text:find("\0", 1, true) ~= nil then
+    if text:has("\0") then
         return "URI contains a NUL byte"
     end
     if not utf8.isvalid(text) then

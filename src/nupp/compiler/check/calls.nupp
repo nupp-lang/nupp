@@ -706,7 +706,7 @@ export function install(c: state.Checker): Ops
         local gapOffset: integer? = nil
         for index = 1, open.triviaCount do
             local kind, text, offset = lexer.triviaFields(open, index)
-            if kind ~= "whitespace" or text:find("\n", 1, true) then
+            if kind ~= "whitespace" or text:has("\n") then
                 gapOffset = nil
                 break
             end
@@ -2694,7 +2694,7 @@ export function install(c: state.Checker): Ops
                 local choice, _, why = chooseFor(calleeT as T.Func)
                 selected = choice
                 if not selected then
-                    local code = why and why:find("several", 1, true) and "NUPP2126" or "NUPP2125"
+                    local code = why and why:index("several") and "NUPP2126" or "NUPP2125"
                     c.diag(code, node, why or "call arguments cannot be bound", nil, callDetails(node))
                     return T.any, nil, T.pack({}, {kind = "unknown", type = T.any})
                 end

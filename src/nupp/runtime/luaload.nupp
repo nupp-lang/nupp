@@ -1,5 +1,3 @@
-@!internal
-
 --[[
 Lua's `load`, `loadfile`, `dofile` and LuaJIT's `loadstring` on the native
 core. A binary chunk installs into the running program
@@ -20,6 +18,7 @@ const chunkfiles = require("nupp.runtime.chunkfiles")
 const files = require("nupp.runtime.files")
 const corecallvalues = require("nupp.runtime.corecallvalues")
 const scalarSimd = require("nupp.runtime.provider.coresimd")
+const textparts = require("nupp.util.internal.textparts")
 
 -- The environment (Lua's _ENV) `load` was given for the chunk now starting.
 local pending: table? = nil
@@ -167,7 +166,7 @@ local function longstring(body: string): string?
         return nil
     end
     local text = body:sub(open + 1, #body - #close)
-    if text:find(close, 1, true) ~= nil then
+    if text:has(close) then
         return nil
     end
     -- A newline straight after the opening bracket is not part of it.
@@ -489,9 +488,9 @@ local function loaded(chunk: any, name: string?, mode: string?, env: table?, pat
     local chunkname = name or (type(chunk) == "string" and text or READER_NAME)
     local allowed = mode or DEFAULT_MODE
     local binary = text:byte(1) == BINARY
-    if binary and not allowed:find("b", 1, true) then
+    if binary and not allowed:has("b") then
         return nil, "attempt to load a binary chunk (mode is '" .. allowed .. "')"
-    elseif not binary and not allowed:find("t", 1, true) then
+    elseif not binary and not allowed:has("t") then
         return nil, "attempt to load a text chunk (mode is '" .. allowed .. "')"
     end
     if not binary then
@@ -614,8 +613,8 @@ const SIMD = "simd"
 -- The first file `package.path`'s templates name for module `name` that
 -- opens, as Lua's package.searchpath finds it, or nil.
 local function searchpath(name: string, templates: string): string?
-    local file = name:gsub("%.", "/")
-    for template in templates:gmatch("[^;]+") do
+    local file = name:replace(".", "/")
+    for _, template in ipairs(textparts.pieces(templates, ";")) do
         local candidate = template:gsub("%?", file)
         local handle = io.open(candidate, "rb")
         if handle ~= nil then
@@ -638,7 +637,7 @@ const NUPP_SUFFIX = ".nupp"
 -- VM's loader looks; nil where neither holds it. The third result marks
 -- a candidate for the current project, separate from the compiler's checkout.
 local function sourcefile(name: string): (string?, string?, boolean)
-    local file = name:gsub("%.", "/")
+    local file = name:replace(".", "/")
     local root = checkout()
     for _, template in ipairs(SOURCE_TEMPLATES) do
         local relative = template:gsub("%?", file)
@@ -746,8 +745,8 @@ local function requirevalue(name: string): (any, any)
     end
     if name == SIMD
         and type(value) == "string"
-        and (value as string):find("module '" .. SIMD .. "' not found", 1, true) ~= nil
-        and (value as string):find(NOT_IN_IMAGE, 1, true) ~= nil
+        and (value as string):has("module '" .. SIMD .. "' not found")
+        and (value as string):has(NOT_IN_IMAGE)
     then
         -- A program whose image does not carry the SIMD library still
         -- answers its scalar capability guard: there are no vectors here.
@@ -756,7 +755,7 @@ local function requirevalue(name: string): (any, any)
     end
     local ambient: any = libraryvalues.functions.package
     local filename = type(value) == "string"
-        and (value as string):find(NOT_IN_IMAGE, 1, true) ~= nil
+        and (value as string):has(NOT_IN_IMAGE)
         and searchpath(name, tostring(ambient.path))
         or nil
     if filename ~= nil then
@@ -766,7 +765,7 @@ local function requirevalue(name: string): (any, any)
         end
         error("error loading module '" .. name .. "' from file '" .. filename .. "':\n\t" .. tostring(problem), 2)
     end
-    if type(value) == "string" and (value as string):find(NOT_IN_IMAGE, 1, true) ~= nil then
+    if type(value) == "string" and (value as string):has(NOT_IN_IMAGE) then
         local found, source = sourcemodule(name)
         if source ~= nil then
             return found, source

@@ -10,6 +10,10 @@ names are allocated here and therefore cannot collide with a source binding.
 module nupp.compiler.comptime.materialize.ir
 
 local numbertext = require("nupp.compiler.numbertext")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const RENDER = regex.compile([=[[\r\n]]=])
 
 local MAX_NODES = 20000
 local MAX_SOURCE_BYTES = 512 * 1024
@@ -55,7 +59,7 @@ local function quote(value)
         return tostring(value)
     elseif kind == "string" then
         local text = ("%q"):format(value)
-        text = text:gsub("\n", "n"):gsub("\r", "r")
+        text = text:replace("\n", "n"):replace("\13", "r")
 
         return text
     elseif kind == "number" and value == value and value ~= math.huge and value ~= -math.huge then
@@ -66,19 +70,14 @@ local function quote(value)
 end
 
 local function validName(name)
-    return type(name) == "string" and name:find("^[%a_][%w_]*$") ~= nil and not RESERVED[name]
+    return type(name) == "string" and textparts.isname(name) and not RESERVED[name]
 end
 
 local function validTypePath(path)
-    if type(path) ~= "string"
-        or path == ""
-        or path:sub(1, 1) == "."
-        or path:sub(-1) == "."
-        or path:find("..", 1, true)
-    then
+    if type(path) ~= "string" or path == "" or path:sub(1, 1) == "." or path:sub(-1) == "." or path:has("..") then
         return false
     end
-    for name in path:gmatch("[^.]+") do
+    for _, name in ipairs(textparts.pieces(path, ".")) do
         if not validName(name) then
             return false
         end
@@ -329,7 +328,7 @@ export function render(root: any): string?, Failure?
     if not rendered then
         return nil, {message = err as string}
     end
-    if rendered:find("[\r\n]") then
+    if RENDER:test(rendered) then
         return nil, {message = "runtime-expression IR rendered more than one logical line"}
     end
     if #rendered > MAX_SOURCE_BYTES then

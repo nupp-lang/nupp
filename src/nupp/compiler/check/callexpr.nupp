@@ -44,6 +44,10 @@ local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
 const textparts = require("nupp.util.internal.textparts")
+const regex = require("regex")
+
+const SPACES = regex.compile("[[:space:]]+")
+const OPERATION = regex.compile([[(?s)^horizontal\.(.+)$]])
 
 local isA = relations.isA
 local packIsA = relations.packIsA
@@ -421,12 +425,12 @@ export function install(c: state.Checker): state.ExprHandlers
     -- behavior.
     local function concreteTypePath(argument: Node?, typePosition: boolean?): string?, Type?
         if argument and typePosition then
-            local key = syntaxview.textOf(c.view, argument):gsub("%s+", "")
+            local key = SPACES:replace(syntaxview.textOf(c.view, argument), "")
             return key, c.resolveType(argument)
         end
         local key = argument and c.pathKey(argument) or nil
         local resolved = key and c.lookupType(key) or nil
-        if not resolved and key and not key:find(".", 1, true) then
+        if not resolved and key and not key:has(".") then
             local builtin = (T as any)[key]
             if type(builtin) == "table" and builtin.tag then
                 resolved = builtin
@@ -435,7 +439,7 @@ export function install(c: state.Checker): state.ExprHandlers
         if not resolved and key and c.env and c.env.resolveQualifiedType then
             local moduleName, typeName = textparts.parent(key, "."), textparts.last(key, ".")
             if moduleName and typeName then
-                local first = moduleName:match("^[^.]+")
+                local first = textparts.first(moduleName, ".")
                 local holder = first and c.lookupEntry(first) or nil
                 if holder and holder.requiredModule then
                     local firstName = first as string
@@ -711,7 +715,7 @@ export function install(c: state.Checker): state.ExprHandlers
             if positionalOnly(c.view, argExprs) and format and F.StringLit.is(c.view, format) then
                 node.logIntrinsic = severity
                 local sourceIdentity = apiidentity.sourceExpression(c, callee)
-                node.logModule = sourceIdentity and sourceIdentity:match("^(.*)%.[^.]+$") or "debug.log"
+                node.logModule = sourceIdentity and textparts.parent(sourceIdentity, ".") or "debug.log"
                 node.logFormatIntrinsic = debugFormatPlan(literalString(format) or "")
             end
         end
@@ -1527,7 +1531,7 @@ export function install(c: state.Checker): state.ExprHandlers
         forwardProtocol(node)
         if selectedExport
             and apiidentity.canonical(selectedExport.module) == "simd"
-            and selectedExport.member:match("^horizontal%.") ~= nil
+            and selectedExport.member:startswith("horizontal.")
         then
             local vector = argExprs[1] and rawType((argExprs[1] as any).inferredType or c.infer(argExprs[1])) or nil
             local nominal: T.Nominal? = nil
@@ -1548,14 +1552,14 @@ export function install(c: state.Checker): state.ExprHandlers
                 and nominal.typeArgs
                 and nominal.typeArgs[1]
                 or nil
-            local operation = selectedExport.member:match("^horizontal%.(.+)$")
+            local operation = (OPERATION:find(selectedExport.member)?.:get(1))
             -- An extremum selects a lane rather than combining lanes, so it
             -- rounds nothing and is defined at every element. The two that
             -- answer a lane index answer it at the declared `integer` and take
             -- their result from the declaration rather than from the element.
             local named = ((operation or "") as string):lower()
-            local extremum = named:match("^propagating") ~= nil or named:match("^number") ~= nil
-            local indexed = named:match("arg") ~= nil
+            local extremum = named:startswith("propagating") or named:startswith("number")
+            local indexed = named:has("arg")
             -- The wrapping, bitwise and integer extremum contracts take
             -- integer lanes only; the named floating orders exist because
             -- addition rounds, so they take floating lanes only.
@@ -1677,7 +1681,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 and (selectorText == "\"#\"" or selectorText == "'#'")
             local selected: integer? = nil
             if selector and F.NumberLit.is(c.view, selector) then
-                selected = tonumber((selectorText:gsub("_", ""))) as integer
+                selected = tonumber((selectorText:replace("_", ""))) as integer
             elseif selector
                 and F.Unop.is(c.view, selector)
                 and F.Unop.op(c.view, selector)
@@ -1689,7 +1693,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 selected = -(
                     assert(
                         tonumber(
-                            (syntaxview.read(c.view, F.Unop.operand(c.view, selector), "token").text:gsub("_", ""))
+                            (syntaxview.read(c.view, F.Unop.operand(c.view, selector), "token").text:replace("_", ""))
                         )
                     ) as integer
                 )
@@ -1780,7 +1784,7 @@ export function install(c: state.Checker): state.ExprHandlers
                         return nil
                     end
 
-                    return tonumber((tok.text:gsub("_", ""))) as integer
+                    return tonumber((tok.text:replace("_", ""))) as integer
                 end
 
                 local from = integerLiteral(argExprs[2]) or 1

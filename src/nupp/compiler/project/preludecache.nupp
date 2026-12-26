@@ -1,5 +1,3 @@
-@!internal
-
 --[[
 The checked prelude is stored as plain data a later command can read back.
 
@@ -103,6 +101,7 @@ local hash = require("nupp.compiler.hash")
 local triviaarena = require("nupp.compiler.syntax.triviaarena")
 local types = require("nupp.compiler.types")
 local metatables = require("nupp.internal.metatable")
+const textparts = require("nupp.util.internal.textparts")
 
 --- The roots `nupp.compiler.project.env` restores, in the order they are written.
 local ROOT_NAMES = {
@@ -244,7 +243,7 @@ local function ownedByModules(): {[any]: {string}}
     local owned: {[any]: {string}} = {}
     local moduleNames: {string} = {}
     for name in pairs(package.loaded) do
-        if type(name) == "string" and name:match("^nupp%.") then
+        if type(name) == "string" and name:startswith("nupp.") then
             moduleNames[#moduleNames + 1] = name
         end
     end
@@ -289,7 +288,7 @@ local function resolveOwned(entry: any): any
     end
     local value: any = loaded
     if entry[2] ~= "" then
-        for part in (entry[2] as string):gmatch("[^%.]+") do
+        for _, part in ipairs(textparts.pieces((entry[2] as string), ".")) do
             if type(value) ~= "table" then
                 return nil
             end
@@ -613,7 +612,7 @@ export function decode(image: any, origin: Origin?): any?
     for index, entry in ipairs(image.externs) do
         if arrayLength(entry) ~= 2
             or type(entry[1]) ~= "string"
-            or not (entry[1] as string):match("^nupp%.")
+            or not (entry[1] as string):startswith("nupp.")
             or type(entry[2]) ~= "string"
         then
             return nil

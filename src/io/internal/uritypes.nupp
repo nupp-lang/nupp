@@ -1,4 +1,3 @@
-@!internal
 module io.internal.uritypes
 
 local contracts = require("io.internal.contracts")
@@ -335,7 +334,7 @@ export record URI
             return self
         end
 
-        return self:withpath(self._path:gsub("/$", "") .. "/" .. value:gsub("^/", ""))
+        return self:withpath(self._path:cutsuffix("/") .. "/" .. value:cutprefix("/"))
     end
 
     --- Resolves a reference against this URI, as a browser resolves a link.

@@ -13,7 +13,7 @@ export type Lookup = function(name: string): T.ConstTerm?
 local function integer(text: string): integer?
     -- Separators are source syntax. Lua's numeric parser does not admit them, so
     -- remove them before evaluating the same token the checker accepted.
-    local value = tonumber((text:gsub("_", "")))
+    local value = tonumber((text:replace("_", "")))
     if not value or value ~= math.floor(value) or math.abs(value) > MAX_EXACT then
         return nil
     end

@@ -17,6 +17,15 @@ module nupp.compiler.project.fingerprint
 
 local hash = require("nupp.compiler.hash")
 local fs = require("nupp.compiler.fs")
+const regex = require("regex")
+
+const COMPILER_DIR = regex.compile([=[(?s)^@(.*)[/\\]]=])
+const BUNDLED = regex.compile([[[^/\\]*$]])
+const KEPT = regex.compile([[/\.nupp/core-cli/([0-9A-Fa-f]+)/compiler\.bundle$]])
+const KEPT_PATTERN = regex.compile([[/core-seed/([0-9A-Fa-f]+)/compiler\.bundle$]])
+const PATTERN = regex.compile([=[@requires-dynamically[[:space:]]+([0-9A-Za-z.*\-_]+)]=])
+const VALID_NAME = regex.compile([[^[0-9A-Za-z_.\-]+$]])
+const PREFIX = regex.compile([[(?s)^(.+)\.\*$]])
 
 local join = fs.join
 local dirname = fs.dirname
@@ -85,7 +94,7 @@ end
 --- below it.
 local function compilerDir(): string
     local source = chunkSource() or ""
-    return dirname(source:match("^@(.*)[/\\]") or ".")
+    return dirname(COMPILER_DIR:find(source)?.:get(1) or ".")
 end
 
 --- Whether the running compiler is one bundled file rather than a tree of modules.
@@ -99,7 +108,7 @@ end
 --- is kept is `scripts/toolchain`'s business and it has moved once already.
 local function bundled(): boolean
     local source = chunkSource() or ""
-    return (source:match("[^/\\]*$") or "") ~= "fingerprint.lua"
+    return (BUNDLED:find(source)?.text or "") ~= "fingerprint.lua"
 end
 
 -- The running compiler cannot change while it is running, so the answer is computed
@@ -120,7 +129,7 @@ local function treeFiles(dir: string): {string}
     if treeFilesMemo == nil then
         local files: {string} = {}
         for _, path in ipairs(listFiles(dir)) do
-            if path:match("%.lua$") then
+            if path:endswith(".lua") then
                 files[#files + 1] = path
             end
         end
@@ -160,8 +169,7 @@ end
 --- anywhere else is unidentified, which costs every store and no answer.
 local function coreBundleIdentity(): string?
     local bundle = os.getenv("NUPP_CORE_COMPILER") or ""
-    local kept = bundle:match("/%.nupp/core%-cli/(%x+)/compiler%.bundle$")
-        or bundle:match("/core%-seed/(%x+)/compiler%.bundle$")
+    local kept = KEPT:find(bundle)?.:get(1) or KEPT_PATTERN:find(bundle)?.:get(1)
     if kept == nil or #kept ~= 64 then
         return nil
     end
@@ -173,7 +181,7 @@ local function runtimeParts(root: string, files: {string}, digest: function(stri
     local parts = {}
     for _, path in ipairs(files) do
         local relative = relativeTo(root, path)
-        if not relative:match("^nupp/compiler/") and not relative:match("^nupp/tools/") then
+        if not relative:startswith("nupp/compiler/") and not relative:startswith("nupp/tools/") then
             parts[#parts + 1] = relative .. "\0" .. (hashFile(path, digest) or "missing")
         end
     end
@@ -205,11 +213,11 @@ export function toolFingerprint(contentDigest: (function(string): string)?): str
 
             return toolFingerprintMemo
         end
-        files = {(source:gsub("^@", ""))}
+        files = {((source:cutprefix("@")))}
     else
         for _, path in ipairs(treeFiles(dir)) do
             local relative = relativeTo(dir, path)
-            if relative:match("^compiler/") or relative:match("^tools/") then
+            if relative:startswith("compiler/") or relative:startswith("tools/") then
                 files[#files + 1] = path
             end
         end
@@ -414,9 +422,9 @@ local function moduleNameOf(root: string, path: string): string?
     if path:sub(1, #root + 1) ~= root .. "/" then
         return nil
     end
-    local relative = path:sub(#root + 2):gsub("%.lua$", "")
-    local name = relative:gsub("/", ".")
-    name = name:gsub("%.init$", "")
+    local relative = path:sub(#root + 2):cutsuffix(".lua")
+    local name = relative:replace("/", ".")
+    name = name:cutsuffix(".init")
 
     return name ~= "" and name or nil
 end
@@ -448,10 +456,10 @@ local function requiredBy(text: string, path: string): {string}, boolean, {strin
     -- This generated startup guard initializes a service; it is not an import
     -- from the compiler subsystem being fingerprinted. Authored imports remain.
     local guard = "if not package.loaded[\"debug.log\"] then require(\"debug.log\") end;"
-    local prelude = text:find("local __nupp=_G.nupp or ", 1, true)
+    local prelude = text:index("local __nupp=_G.nupp or ")
     if prelude then
-        local start = text:find(guard, prelude, true)
-        local newline = text:find("\n", 1, true)
+        local start = text:index(guard, prelude)
+        local newline = text:index("\n")
         if start and (not newline or start < newline) then
             text = text:sub(1, start - 1) .. text:sub(start + #guard)
         end
@@ -461,7 +469,8 @@ local function requiredBy(text: string, path: string): {string}, boolean, {strin
     local declared: {string} = {}
     local reflective = false
     local unknown = false
-    for pattern in text:gmatch("@requires%-dynamically%s+([%w%.%*%-_]+)") do
+    for patternMatch in PATTERN:each(text) do
+        local pattern = patternMatch:get(1) as string
         if pattern == "nothing" then
             reflective = true
         else
@@ -523,17 +532,14 @@ local function requiredBy(text: string, path: string): {string}, boolean, {strin
 end
 
 local function validName(name: string): boolean
-    return name:match("^[%w_%.%-]+$") ~= nil
-        and not name:find("..", 1, true)
-        and name:sub(1, 1) ~= "."
-        and name:sub(-1) ~= "."
+    return VALID_NAME:test(name) and not name:has("..") and name:sub(1, 1) ~= "." and name:sub(-1) ~= "."
 end
 
 local function resolveModule(root: string, name: string): (string?, string?)
     if not validName(name) then
         return nil
     end
-    local relative = name:gsub("%.", "/")
+    local relative = name:replace(".", "/")
     for _, suffix in ipairs({".lua", "/init.lua"}) do
         local path = join(root, relative .. suffix)
         local source = moduleSources[path] or readFile(path)
@@ -583,11 +589,11 @@ compiledFiles = function(dir: string): {string}
             add(name)
         end
         for _, pattern in ipairs(declared) do
-            local prefix = pattern:match("^(.+)%.%*$")
+            local prefix = (PREFIX:find(pattern)?.:get(1))
             if prefix and validName(prefix) then
-                local directory = join(root, (prefix:gsub("%.", "/")))
+                local directory = join(root, (prefix:replace(".", "/")))
                 for _, child in ipairs(listFiles(directory)) do
-                    if child:match("%.lua$") then
+                    if child:endswith(".lua") then
                         local name = moduleNameOf(root, child)
                         if name then
                             add(name)
@@ -631,11 +637,11 @@ local function currentGraph(graph: ModuleGraph, root: string, digest: function(s
             end
         end
         for _, pattern in ipairs(metadata.declared) do
-            local prefix = pattern:match("^(.+)%.%*$")
+            local prefix = (PREFIX:find(pattern)?.:get(1))
             if prefix and validName(prefix) then
-                local directory = join(root, (prefix:gsub("%.", "/")))
+                local directory = join(root, (prefix:replace(".", "/")))
                 for _, path in ipairs(listFiles(directory)) do
-                    if path:match("%.lua$") then
+                    if path:endswith(".lua") then
                         local name = moduleNameOf(root, path)
                         if name ~= nil and graph.files[name] == nil then
                             return false
@@ -674,7 +680,7 @@ local function treeModuleGraph(root: string, digest: function(string): string): 
     -- Public dependencies share this graph without making unrelated output trees
     -- part of the compiler. The same resolved closure stamps the kept graph.
     for _, path in ipairs(compiledFiles(join(root, "nupp"))) do
-        if path:match("%.lua$") then
+        if path:endswith(".lua") then
             local name = moduleNameOf(root, path)
             local text = name and moduleSources[path] or nil
             if name and text then
@@ -700,7 +706,7 @@ local function treeModuleGraph(root: string, digest: function(string): string): 
         -- What a module said it may load, resolved against the tree the same way a
         -- literal is. A pattern naming nothing that exists has no local dependencies.
         for _, pattern in ipairs(declared) do
-            local prefix = pattern:match("^(.+)%.%*$")
+            local prefix = (PREFIX:find(pattern)?.:get(1))
             if prefix then
                 for candidate in pairs(graph.files) do
                     if candidate:sub(1, #prefix + 1) == prefix .. "." and not added[candidate] then
@@ -920,14 +926,14 @@ export function declarationFingerprint(
     local parts = {}
     local stamped = {}
     for _, relative in ipairs(list("")) do
-        if checked[relative] or relative:match("%.nupp$") and not relative:match("^/templates/") then
+        if checked[relative] or relative:endswith(".nupp") and not relative:startswith("/templates/") then
             parts[#parts + 1] = relative .. "\0" .. (read(relative) or "missing")
             stamped[relative] = true
         end
     end
     -- In a checkout the compiler reads the bootstrap contracts outside src.
     for _, relative in ipairs(list("/prelude")) do
-        if not stamped[relative] and relative:match("%.nupp$") then
+        if not stamped[relative] and relative:endswith(".nupp") then
             parts[#parts + 1] = relative .. "\0" .. (read(relative) or "missing")
         end
     end

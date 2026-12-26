@@ -9,6 +9,15 @@ local formatter = require("nupp.tools.fmt")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const SPACES = regex.compile("[[:space:]]+")
+const NAME = regex.compile("^[0-9A-Za-z_.]+")
+const OMIT_NIL_RESULT = regex.compile(":[[:space:]]*nil[[:space:]]*$")
+const TYPED = regex.compile("(?s)^local[[:space:]]+[0-9A-Za-z_.]+:[[:space:]]*(.*)$")
+const TYPED_PATTERN = regex.compile("(?s)^const[[:space:]]+[0-9A-Za-z_.]+:[[:space:]]*(.*)$")
+const PREFIX = regex.compile("(?s)^(.*?function)[[:space:]]+[0-9A-Za-z_.:]+(.*)$")
+const SIGNATURE = regex.compile("(?s)^(.*?function)[[:space:]]+[0-9A-Za-z_.:]+")
 
 const BOUND_FUNCTION = regex.compile([=[\b(?:local|const)[[:space:]]+function[[:space:]]+]=], {unicode = false})
 
@@ -94,13 +103,13 @@ local function hasReceiver(params: {extractMod.Param}, path: string, typeargs: {
     if not node or node.kind ~= "tname" then
         return false
     end
-    local name = cst.textOf(node):gsub("%s+", ""):match("^[%w_%.]+")
+    local name = NAME:find((SPACES:replace(cst.textOf(node), "")))?.text
     for _, generic in ipairs(typeargs or {}) do
         if name == generic.name then
             return false
         end
     end
-    local owner = path:match("^(.*)%.[^.]+$")
+    local owner = textparts.parent(path, ".")
 
     return name == "self" or owner ~= nil and name ~= nil and (owner == name or owner:sub(-#name - 1) == "." .. name)
 end
@@ -123,8 +132,8 @@ export function hasReturns(returns: {extractMod.Result}): boolean
 end
 
 local function omitNilResult(signature, returns): string
-    if #returns == 1 and returns[1].type == "nil" and not signature:find(" & ", 1, true) then
-        return (signature:gsub(":%s*nil%s*$", ""))
+    if #returns == 1 and returns[1].type == "nil" and not signature:has(" & ") then
+        return (OMIT_NIL_RESULT:replace(signature, ""))
     end
     return signature
 end
@@ -139,7 +148,7 @@ local function formatType(source: string, prefix: string?, width: integer?): str
                 parts[#parts + 1] = token.line > line and "\n" .. string.rep(" ", token.col - 1) or " "
             end
             parts[#parts + 1] = token.text
-            local _, newlines = token.text:gsub("\n", "")
+            local _, newlines = token.text:replace("\n", "")
             line = token.line + newlines
         end
     end
@@ -147,7 +156,7 @@ local function formatType(source: string, prefix: string?, width: integer?): str
     prefix = prefix or ""
     local formatted = formatter.format(prefix .. table.concat(parts), nil, {width = width})
 
-    return (formatted:sub(#prefix + 1):gsub("\n$", ""))
+    return ((formatted:sub(#prefix + 1):cutsuffix("\n")))
 end
 
 local function callableSignature(signature, returns): string
@@ -167,12 +176,13 @@ export function displaySignature(item: extractMod.Item): string
     end
     if item.kind == "function" then
         local signature = item.signature
-        local typed = signature:match("^local%s+[%w_%.]+:%s*(.*)$") or signature:match("^const%s+[%w_%.]+:%s*(.*)$")
+        local typed = TYPED:find(signature)?.:get(1) or TYPED_PATTERN:find(signature)?.:get(1)
         if typed then
             return callableSignature(typed, item.returns)
         end
         signature = BOUND_FUNCTION:replace(signature, "function ", 1)
-        local prefix, suffix = signature:match("^(.-function)%s+[%w_%.:]+(.*)$")
+        local prefixMatch = PREFIX:find(signature)
+        local prefix, suffix = prefixMatch?.:get(1), prefixMatch?.:get(2) as string
         if prefix then
             return callableSignature(prefix .. suffix, item.returns)
         end
@@ -241,7 +251,7 @@ export function memberSpelling(member: extractMod.Member): string
     end
 
     if member.isFunction then
-        local signature = member.type:gsub("^(.-function)%s+[%w_%.:]+", "%1", 1)
+        local signature = SIGNATURE:replace(member.type, "${1}", 1)
         return callableSignature(signature, member.returns)
     end
 

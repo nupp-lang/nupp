@@ -443,12 +443,12 @@ local function render(message: string, ...: any): string
         return message
     end
     local values = {...}
-    if message:find("?", 1, true) then
+    if message:has("?") then
         local pieces = {}
         local index = 1
         local arg: integer = 0
         while index <= #message do
-            local percent = message:find("%", index, true)
+            local percent = message:index("%", index)
             if not percent then
                 pieces[#pieces + 1] = message:sub(index)
                 break
@@ -460,7 +460,7 @@ local function render(message: string, ...: any): string
             else
                 local finish = percent + 1
                 local current = message:sub(finish, finish)
-                while current ~= "" and ("-+ #0"):find(current, 1, true) do
+                while current ~= "" and ("-+ #0"):has(current) do
                     finish = finish + 1
                     current = message:sub(finish, finish)
                 end

@@ -91,7 +91,7 @@ local function run(options: any): integer
         require("nupp.compiler.vm.coregraphexecutable").useTyped(true)
     end
     local watching = values.watch == true
-    if watching and not path:find("%.nupp$") then
+    if watching and not path:endswith(".nupp") then
         return usageError("--watch requires a .nupp program")
     end
     local programArgs: {string} = {}
@@ -119,7 +119,7 @@ local function run(options: any): integer
             return 1
         end
         chunk = coreWatch.run
-    elseif path:find("%.nupp$") then
+    elseif path:endswith(".nupp") then
         chunk, err = coreProgram(path, nativeCompiler)
     else
         chunk, err = loadfile(path)

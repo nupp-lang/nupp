@@ -24,6 +24,10 @@ local envMod = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
 local cheader = require("nupp.compiler.cinterop.cheader")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const SPACES = regex.compile("[[:space:]]+")
+const NAME = regex.compile([[(?s)^function\x00(.*?)\x00]])
 
 local SessionMethods = {}
 SessionMethods.__index = SessionMethods
@@ -312,7 +316,7 @@ local function cDeclarations(parsed)
         local depth = functionDepth + (isFunction and 1 or 0)
         if (node.kind == "cdefStruct" or node.kind == "cdefFunc") and node.cdefIdentity then
             local prior = declarations[node.cdefIdentity]
-            local semantic = node.cdefSemantic or cst.textOf(node):gsub("%s+", "")
+            local semantic = node.cdefSemantic or SPACES:replace(cst.textOf(node), "")
             if prior and prior.semantic ~= semantic then
                 semantic = prior.semantic .. "\0duplicate\0" .. semantic
             end
@@ -570,9 +574,7 @@ local function rawFallbackRedeclared(live, module: string, values): any
     end
     for _, diagnostic in ipairs(values) do
         local message = tostring(diagnostic.msg or "")
-        if diagnostic.code == "NUPP2303"
-            and (message:find("conflicting", 1, true) or message:find("redefin", 1, true))
-        then
+        if diagnostic.code == "NUPP2303" and (message:has("conflicting") or message:has("redefin")) then
             return {
                 kind = "c-declaration",
                 dependencyKind = "C declarations",
@@ -933,7 +935,7 @@ local function pinLibraries(tree: any, libraryPaths: {[string]: string}): nil
         elseif node.cdefCall and node.cdefIdentity then
             -- A direct call lowers from its checked identity, independently
             -- of the declaration that supplies its function value.
-            local name = node.cdefIdentity:match("^function%z(.-)%z")
+            local name = (NAME:find(node.cdefIdentity)?.:get(1))
             if name ~= nil then
                 node.pinnedForeignLibrary = name == "<default>"
                     and node.cdefDeclaration ~= nil

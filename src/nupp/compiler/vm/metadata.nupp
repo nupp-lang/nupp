@@ -8,6 +8,10 @@ local numbertext = require("nupp.compiler.numbertext")
 local callable = require("nupp.compiler.vm.callable")
 local namedArguments = require("nupp.compiler.vm.namedarguments")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const UNSUPPORTED = regex.compile("^[^:]*:[0-9]+: ")
+const MODULE = regex.compile([[(?s)^require\("([^"]+)"\)\.(.+)$]])
 
 const UNPRINTABLE = regex.compile([=[[\x00-\x1f"\\\x7f-\xff]]=], {unicode = false})
 
@@ -325,7 +329,7 @@ export function headerNamespace(exports: any, constants: any): (any, any)
                 ] = {
                     unsupported = (
                         "C function %s cannot be called on the VM: %s"
-                    ):format(name, (tostring(signature):gsub("^[^:]*:%d+: ", "")))
+                    ):format(name, (UNSUPPORTED:replace(tostring(signature), "")))
                 }
             end
         elseif constants and constants[name] ~= nil then
@@ -609,11 +613,12 @@ end
 local function path(text)
     local result
     -- A declaration another module owns is spelled `require("module").Name`.
-    local module, rest = text:match("^require%(\"([^\"]+)\"%)%.(.+)$")
+    local moduleMatch = MODULE:find(text)
+    local module, rest = moduleMatch?.:get(1), moduleMatch?.:get(2) as string
     if module then
         result, text = required(module), rest
     end
-    for member in text:gmatch("[^.]+") do
+    for _, member in ipairs(textparts.pieces(text, ".")) do
         result = result and field(result, member) or name(member)
     end
 

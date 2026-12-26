@@ -15,6 +15,17 @@ local fs = require("nupp.compiler.fs")
 local native = require("nupp.compiler.native")
 local projectgraph = require("nupp.tools.build.projectgraph")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const INDEX = regex.compile([[^[A-Za-z_][0-9A-Za-z_.]*\.[A-Za-z_][0-9A-Za-z_]*$]])
+const NAME = regex.compile([=[[/\\]]=])
+const NAME_PATTERN = regex.compile([=[^[/\\]]=])
+const NAME_PATTERN2 = regex.compile("^[A-Za-z]:")
+const NAME_PATTERN3 = regex.compile("^[0-9a-fA-F]+$")
+const TRIPLE = regex.compile("^[0-9a-f][0-9a-f]+$")
+const NAME_PATTERN4 = regex.compile([[^[A-Za-z0-9][A-Za-z0-9_\-]*$]])
+const DEPENDENCY_NAME = regex.compile([[^([A-Za-z0-9_\-]+)/([A-Za-z0-9_\-]+)$]])
 
 local join = fs.join
 
@@ -529,7 +540,7 @@ local function validateKeys(value, known, label)
 end
 
 local function validSymbol(value)
-    return type(value) == "string" and value:match("^[A-Za-z_][A-Za-z0-9_]*$") ~= nil
+    return type(value) == "string" and textparts.isname(value)
 end
 
 local function validateOwnership(value, label)
@@ -879,7 +890,7 @@ local function validateTarget(target, label, dependencies)
     end
     local seenExports = {}
     for index, exported in ipairs(target.exports or {}) do
-        if not exported:match("^[%a_][%w_%.]*%.[%a_][%w_]*$") then
+        if not INDEX:test(exported) then
             return nil, label .. ".exports[" .. index .. "] must name a dotted module function"
         end
         if seenExports[exported] then
@@ -909,9 +920,7 @@ local function validateTarget(target, label, dependencies)
                 if valid then
                     valid, err = validateString(resource.output, label .. ".resources[" .. index .. "].output")
                 end
-                if valid
-                    and (resource.output:sub(1, 1) == "/" or ("/" .. resource.output .. "/"):find("/../", 1, true))
-                then
+                if valid and (resource.output:sub(1, 1) == "/" or ("/" .. resource.output .. "/"):has("/../")) then
                     valid, err = nil, label .. ".resources[" .. index .. "].output must stay inside the target"
                 end
             else
@@ -1083,7 +1092,7 @@ local function validateManifest(config: Config): boolean?, string?
             return nil, "libraries must be a table"
         end
         for name, library in pairs(config.libraries) do
-            if type(name) ~= "string" or not name:match("^[%a_][%w_]*$") then
+            if type(name) ~= "string" or not textparts.isname(name) then
                 return nil, "library names must be plain identifiers"
             end
             local label = "libraries." .. name
@@ -1104,14 +1113,14 @@ local function validateManifest(config: Config): boolean?, string?
                         return nil, err
                     end
                 end
-                if library[field] and library[field]:find("%z") then
+                if library[field] and library[field]:has("\0") then
                     return nil, label .. "." .. field .. " cannot contain a zero byte"
                 end
             end
-            if library.name and (library.name:find("[/\\]") or library.name == "." or library.name == "..") then
+            if library.name and (NAME:test(library.name) or library.name == "." or library.name == "..") then
                 return nil, label .. ".name must be a library base name without a directory"
             end
-            if library.env and not library.env:match("^[%a_][%w_]*$") then
+            if library.env and not textparts.isname(library.env) then
                 return nil, label .. ".env must be an environment variable name"
             end
             valid, err = validateArray(library.search, label .. ".search", "string")
@@ -1119,7 +1128,7 @@ local function validateManifest(config: Config): boolean?, string?
                 return nil, err
             end
             for _, directory in ipairs(library.search or {}) do
-                if directory == "" or directory:find("%z") then
+                if directory == "" or directory:has("\0") then
                     return nil, label .. ".search must contain non-empty paths without zero bytes"
                 end
             end
@@ -1154,9 +1163,9 @@ local function validateManifest(config: Config): boolean?, string?
             local value: any = dep.path
             if type(value) ~= "string"
                 or value == ""
-                or (value as string):find("%z")
-                or (value as string):match("^[/\\]")
-                or (value as string):match("^[A-Za-z]:")
+                or (value as string):has("\0")
+                or NAME_PATTERN:test((value as string))
+                or NAME_PATTERN2:test((value as string))
             then
                 return nil, "dependencies." .. name .. ".path must be a relative project directory"
             end
@@ -1219,10 +1228,7 @@ local function validateManifest(config: Config): boolean?, string?
             if type(dep.source) ~= "table" or type(dep.source.git) ~= "string" or dep.source.git == "" then
                 return nil, "dependencies." .. name .. ".source.git must be a non-empty string"
             end
-            if type(dep.source.rev) ~= "string"
-                or not dep.source.rev:match("^[0-9a-fA-F]+$")
-                or #dep.source.rev < 40
-            then
+            if type(dep.source.rev) ~= "string" or not NAME_PATTERN3:test(dep.source.rev) or #dep.source.rev < 40 then
                 return nil, "dependencies." .. name .. ".source.rev must be a full Git commit id"
             end
             if dep.path ~= nil and (type(dep.path) ~= "string" or dep.path == "") then
@@ -1306,7 +1312,7 @@ local function validateManifest(config: Config): boolean?, string?
                             return nil, oneLabel .. ".path must be a non-empty string"
                         end
                         if type(artifact.sha256) ~= "string"
-                            or not artifact.sha256:match("^[0-9a-f][0-9a-f]+$")
+                            or not TRIPLE:test(artifact.sha256)
                             or #artifact.sha256 ~= 64
                         then
                             return nil, oneLabel .. ".sha256 must be a lowercase SHA-256"
@@ -1357,7 +1363,7 @@ local function validateManifest(config: Config): boolean?, string?
     end
     for name, generator in pairs(generators) do
         local label = "generators." .. tostring(name)
-        if type(name) ~= "string" or not name:match("^[A-Za-z0-9][A-Za-z0-9_-]*$") then
+        if type(name) ~= "string" or not NAME_PATTERN4:test(name) then
             return nil, "generator names must contain only letters, digits, underscores, and hyphens"
         end
         if type(generator) ~= "table" then
@@ -1371,7 +1377,8 @@ local function validateManifest(config: Config): boolean?, string?
         if not valid then
             return nil, err
         end
-        local dependencyName, providerName = generator.using:match("^([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)$")
+        local dependencyNameMatch = DEPENDENCY_NAME:find(generator.using)
+        local dependencyName, providerName = dependencyNameMatch?.:get(1), dependencyNameMatch?.:get(2) as string
         if not dependencyName or not providerName then
             return nil, label .. ".using must be dependency/provider"
         end

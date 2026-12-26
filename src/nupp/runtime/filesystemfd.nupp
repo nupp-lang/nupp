@@ -1,4 +1,3 @@
-@!internal
 module nupp.runtime.filesystemfd
 
 const calls = require("nupp.runtime.filecalls")
@@ -29,7 +28,7 @@ end
 
 export function open(path: string, flags: integer): (affine(Descriptor?), string?)
     local owner: affine(Descriptor) = Descriptor(_value = -1, _closed = true)
-    if path:find("\0", 1, true) then
+    if path:has("\0") then
         return nil, errors.reason(INVALID)
     end
     local result = calls.open(path, flags)

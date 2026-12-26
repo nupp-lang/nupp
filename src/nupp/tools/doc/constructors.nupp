@@ -7,6 +7,15 @@ local extract = require("nupp.tools.doc.internal.extract")
 local api = require("nupp.tools.doc.api")
 local parser = require("nupp.compiler.syntax.parser")
 local cst = require("nupp.compiler.syntax.cst")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const FIRST = regex.compile([[(?s)^([0-9A-Za-z_]+)\.(.*)$]])
+const NAME = regex.compile("^[[:space:]]*([0-9A-Za-z_.]+)")
+const MARKER = regex.compile("^[[:space:]]*(```+)")
+const MARKER_PATTERN = regex.compile("^[[:space:]]*(~~~+)")
+const HASHES = regex.compile([=[(?s)^[[:space:]]*(\#+)[[:space:]]+(.+)[[:space:]]*$]=])
+const NAME_PATTERN = regex.compile([=[[[:space:]]+\#+[[:space:]]*$]=])
 
 local function typeNode(source): any
     local parsed = parser.parse("local value: " .. source, "documentation-construction.nupp")
@@ -93,10 +102,11 @@ local function resolve(index, name, context)
         if found then
             return found
         end
-        owner = owner:match("^(.*)%.[^.]+$") or ""
+        owner = textparts.parent(owner, ".") or ""
     end
     local module = context.module
-    local first, rest = name:match("^([%w_]+)%.(.*)$")
+    local firstMatch = FIRST:find(name)
+    local first, rest = firstMatch?.:get(1), firstMatch?.:get(2) as string
     first = first or name
     local imported = module.imports and module.imports[first]
     if imported then
@@ -116,7 +126,7 @@ local function application(index, source, context)
     if not node or node.kind ~= "tname" then
         return nil
     end
-    local name = source:match("^%s*([%w_.]+)")
+    local name = (NAME:find(source)?.:get(1))
     local target = name and resolve(index, name, context)
     if not target then
         return nil
@@ -125,7 +135,7 @@ local function application(index, source, context)
     for position, parameter in ipairs(target.owner.typeargs or {}) do
         local argument = node.typeArgs and node.typeArgs[position]
         if argument then
-            bindings[parameter.name] = cst.textOf(argument):match("^%s*(.-)%s*$")
+            bindings[parameter.name] = cst.textOf(argument):trim()
         end
     end
 
@@ -153,7 +163,7 @@ local function admitsNil(index, source, context, seen)
             end
         end
         if node.kind == "tname" then
-            local name = cst.textOf(node):match("^%s*(.-)%s*$")
+            local name = cst.textOf(node):trim()
             if name == "nil" or name == "any" or name == "unknown" then
                 return true
             end
@@ -282,15 +292,16 @@ end
 export function examples(text: string): (string?, string?)
     local body, examples = {}, {}
     local fence, inExamples, exampleDepth = nil, false, nil
-    for line in (text .. "\n"):gmatch("(.-)\n") do
-        local marker = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
+    for _, line in ipairs(text:split("\n")) do
+        local marker = MARKER:find(line)?.:get(1) or MARKER_PATTERN:find(line)?.:get(1)
         local closing = fence and marker and marker:sub(1, 1) == fence:sub(1, 1) and #marker >= #fence
         if not fence then
             -- Keep heading parsing outside fences, including examples which
             -- happen to contain a Markdown heading in a string literal.
-            local hashes, title = line:match("^%s*(#+)%s+(.+)%s*$")
+            local hashesMatch = HASHES:find(line)
+            local hashes, title = hashesMatch?.:get(1), hashesMatch?.:get(2) as string
             if hashes then
-                local name = title:gsub("%s+#+%s*$", ""):lower()
+                local name = NAME_PATTERN:replace(title, ""):lower()
                 if name == "examples" or name == "example" then
                     inExamples, exampleDepth = true, #hashes
                     goto continued
@@ -310,11 +321,11 @@ export function examples(text: string): (string?, string?)
         ::continued::
     end
 
-    return table.concat(body, "\n"):match("^%s*(.-)%s*$"), table.concat(examples, "\n"):match("^%s*(.-)%s*$")
+    return table.concat(body, "\n"):trim(), table.concat(examples, "\n"):trim()
 end
 
 export function example(member: any, module: any): string
-    local owner = member.path:gsub("%.constructor$", "")
+    local owner = member.path:cutsuffix(".constructor")
     local suffix = owner:sub(#module.name + 1)
     local call = owner
     if owner == module.name or suffix:sub(1, 1) == "." then

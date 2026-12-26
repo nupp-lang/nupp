@@ -36,6 +36,11 @@ local fs = require("nupp.compiler.fs")
 local corepiece = require("nupp.compiler.vm.corepiece")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local checkinputs = require("nupp.compiler.project.checkinputs")
+const regex = require("regex")
+
+const FACT_MODULE = regex.compile([[^([^\x00]+)]])
+const PART = regex.compile([[([^\x00]*)\x00]])
+const NAME = regex.compile([[^([^\x01]*)\x01]])
 
 -- Bumped when a record's shape or meaning changes.
 const FORMAT = "guest-catalog/11"
@@ -93,7 +98,7 @@ local sorted = kernelcompiler.sorted
 
 -- The module a callable-fact answer's key is about.
 local function factModule(key: any): string?
-    return type(key) == "string" and (key as string):match("^([^%z]+)") or nil
+    return type(key) == "string" and FACT_MODULE:find((key as string))?.:get(1) or nil
 end
 
 -- Whether recorded module `entry` may stand as it was, in `project`: its
@@ -584,8 +589,9 @@ local function closureWith(inputs: string?, changed: {[string]: string}): string
         return inputs
     end
     local parts: {string} = {}
-    for part in ((inputs as string) .. "\0"):gmatch("([^%z]*)%z") do
-        local name = part:match("^([^\1]*)\1")
+    for partMatch in PART:each(((inputs as string) .. "\0")) do
+        local part = partMatch:get(1) as string
+        local name = (NAME:find(part)?.:get(1))
         local digest = name and changed[name]
         parts[#parts + 1] = digest and (name as string) .. "\1" .. digest or part
     end

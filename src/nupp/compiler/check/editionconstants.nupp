@@ -14,6 +14,12 @@ module nupp.compiler.check.editionconstants
 
 local T = require("nupp.compiler.types")
 local editiontypes = require("nupp.compiler.check.editiontypes")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const LOWER = regex.compile("u?ll$")
+const HEX = regex.compile("^0x([0-9A-Fa-f]+)$")
+const INTEGER_DIGITS = regex.compile("^0+([0-9])")
 
 --- The inclusive range of each sized integer type, as decimal magnitudes: the
 --- largest negative value's magnitude and the largest positive value.
@@ -70,13 +76,13 @@ end
 
 --- A literal's integer magnitude in decimal, or nil when it is a float.
 local function integerDigits(text: string): string?
-    local lower = text:gsub("_", ""):lower():gsub("u?ll$", "")
-    local hex = lower:match("^0x(%x+)$")
+    local lower = LOWER:replace(text:replace("_", ""):lower(), "")
+    local hex = (HEX:find(lower)?.:get(1))
     if hex then
-        return (hexToDecimal(hex):gsub("^0+(%d)", "%1"))
+        return (INTEGER_DIGITS:replace(hexToDecimal(hex), "${1}"))
     end
-    if lower:match("^%d+$") then
-        return (lower:gsub("^0+(%d)", "%1"))
+    if textparts.isdigits(lower) then
+        return (INTEGER_DIGITS:replace(lower, "${1}"))
     end
 
     return nil
@@ -129,7 +135,7 @@ export function problem(literal: any, negative: boolean, expected: T.Type?): str
         end
         return nil
     end
-    local value = tonumber((token.text:gsub("_", "")))
+    local value = tonumber((token.text:replace("_", "")))
     if value == nil then
         return nil
     end

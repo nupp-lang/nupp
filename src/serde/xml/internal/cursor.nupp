@@ -289,7 +289,7 @@ export record Cursor
         end
         local src = self.src
         local dropped = sub(src, 1, drop)
-        local _, newlines = string.gsub(dropped, "\n", "")
+        local _, newlines = dropped:replace("\n", "")
         if newlines > 0 then
             local last = find(dropped, "\n[^\n]*$") as integer
             self.linestart = self.base + last + 1

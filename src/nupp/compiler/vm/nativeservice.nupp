@@ -5,6 +5,10 @@ local nativebindings = require("nupp.compiler.vm.nativebindings")
 local targetlayout = require("nupp.compiler.targetlayout")
 local nativeos = require("nupp.compiler.vm.nativeos")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const NAME = regex.compile([[require\("(nupp\.runtime\.[0-9A-Za-z.]+)"\)]])
+
 export const MAX_OWNERS: integer = 2048
 local scopedCalls: any = metatable.weak("k")
 local heapUses: any = metatable.weak("k")
@@ -3877,9 +3881,10 @@ local function requireClosure(root: string, requested: any, seen: any, found: an
             text = file:read("*a") or ""
             file:close()
         end
-        for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
+        for nameMatch in NAME:each(text) do
+            local name = nameMatch:get(1) as string
             if not seen[name] and not nativebindings.MODULES[name] then
-                local candidate = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+                local candidate = root .. "/src/" .. name:replace(".", "/") .. ".nupp"
                 if sourceExists(candidate) then
                     seen[name] = true
                     found(name, candidate, requested[cursor].moduleName)
@@ -4019,7 +4024,7 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.core.stacks",
         "nupp.runtime.core.foreignabi",
     }) do
-        local source = "src/" .. name:gsub("%.", "/") .. ".nupp"
+        local source = "src/" .. name:replace(".", "/") .. ".nupp"
         need(snapshot.sources[source] == read(root .. "/" .. source), "x64 startup source differs: " .. name)
         requested[#requested + 1] = {moduleName = name, path = root .. "/" .. source}
         permitted[name] = true

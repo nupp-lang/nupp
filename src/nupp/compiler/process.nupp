@@ -11,6 +11,15 @@ that will read it. Windows and POSIX disagree about how, so quoting is the whole
 of this module, and callers pass an argv and never build a command line.
 ]]
 const assert2 = require("assert")
+const regex = require("regex")
+
+const NATIVE_PATH = regex.compile("^/([A-Za-z])(/)")
+const QUOTE_ARGUMENT = regex.compile([=[[[:space:]"]]=])
+const QUOTE_ARGUMENT_PATTERN = regex.compile([[(\\*)"]])
+const QUOTE_ARGUMENT_PATTERN2 = regex.compile([[(\\+)$]])
+const LAUNCHER_CHECKOUT = regex.compile("(?s)^(.*)/bin/nupp$")
+const NAME = regex.compile("^[A-Za-z_][0-9A-Za-z_]*$")
+const NUMBER = regex.compile("[0-9]+")
 
 const {type Process as NativeProcess} = require("io.internal.process")
 
@@ -74,7 +83,7 @@ local windows = package.config:sub(1, 1) == "\\"
 -- so their redirection path must be returned to the native spelling first.
 local function nativePath(path)
     if windows then
-        return (path:gsub("^/([A-Za-z])(/)", "%1:%2"))
+        return (NATIVE_PATH:replace(path, "${1}:${2}"))
     end
     return path
 end
@@ -85,22 +94,25 @@ local function quoteArgument(arg)
         if arg == "" then
             return "\"\""
         end
-        if not arg:find("[%s\"]") then
+        if not QUOTE_ARGUMENT:test(arg) then
             return arg
         end
-        return "\"" .. arg:gsub("(\\*)\"", "%1%1\\\""):gsub("(\\+)$", "%1%1") .. "\""
+        return "\"" .. QUOTE_ARGUMENT_PATTERN2:replace(
+            (QUOTE_ARGUMENT_PATTERN:replace(arg, "${1}${1}\\\"")),
+            "${1}${1}"
+        ) .. "\""
     end
 
-    return "'" .. arg:gsub("'", "'\\''") .. "'"
+    return "'" .. arg:replace("'", "'\\''") .. "'"
 end
 
 local function launcherCheckout(executable: string): string?
-    local path = tostring(executable):gsub("\\", "/")
+    local path = tostring(executable):replace("\\", "/")
     if path == "bin/nupp" then
         return "."
     end
 
-    return path:match("^(.*)/bin/nupp$")
+    return LAUNCHER_CHECKOUT:find(path)?.:get(1)
 end
 
 -- A compiler on the native core was started by scripts/core-cli, which names
@@ -218,7 +230,7 @@ export function command(argv: {string}, opts: Options?): string
         end
         table.sort(names)
         for _, name in ipairs(names) do
-            assert2(name:match("^[%a_][%w_]*$"), "invalid environment name")
+            assert2(NAME:find(name)?.text, "invalid environment name")
             if windows then
                 -- The closing quote, rather than whitespace before `&&`, ends
                 -- the value. `set NAME=value &&` stores that space in NAME.
@@ -241,7 +253,7 @@ export function command(argv: {string}, opts: Options?): string
         -- arguments are the launched program's to parse, and where `launchArgs`
         -- put a shell in front, that shell reads the rest and wants them as they
         -- were written.
-        parts[#parts + 1] = quoteArgument(windows and index == 1 and (arg:gsub("/", "\\")) or arg)
+        parts[#parts + 1] = quoteArgument(windows and index == 1 and (arg:replace("/", "\\")) or arg)
     end
     local line = table.concat(parts, " ")
     -- An empty directory is the current one. `cd ""` keeps it in a POSIX shell,
@@ -279,7 +291,7 @@ export function mkdirCommand(path: string, forWindows: boolean?): {string}
     if forWindows then
         -- cmd.exe's mkdir does not accept normalized forward-slash paths and, unlike
         -- mkdir -p, reports an error when the directory already exists.
-        path = path:gsub("/", "\\")
+        path = path:replace("/", "\\")
         return {"cmd", "/d", "/c", "if", "not", "exist", path, "mkdir", path}
     end
 
@@ -362,7 +374,7 @@ export function captureAll(commands: {{string}}, opts: Options?): {{
         end
         local statusFile = io.open(tmp .. ".status", "rb")
         if statusFile then
-            status = tonumber((statusFile:read("*a") or ""):match("%d+"))
+            status = tonumber(NUMBER:find((statusFile:read("*a") or ""))?.text)
             statusFile:close()
         end
         os.remove(tmp)

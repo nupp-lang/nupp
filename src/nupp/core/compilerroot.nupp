@@ -13,7 +13,7 @@ const SIGNAL_MASK = 0x7f
 const FAILED = 1
 
 local function quote(value: string): string
-    return "'" .. value:gsub("'", "'\\''") .. "'"
+    return "'" .. value:replace("'", "'\\''") .. "'"
 end
 
 -- `path` as the shell's `pwd` spells it after entering it, or nil when it

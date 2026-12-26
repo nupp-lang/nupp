@@ -2,6 +2,10 @@ module nupp.compiler.constructors
 
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const DOMAINS = regex.compile("^u?int[0-9]+$")
 
 -- Runtime domains deliberately erase generic arguments and function signatures.
 -- Two overloads need a disjoint domain or arity; static differences alone cannot
@@ -35,7 +39,7 @@ local function domains(value: any): {any}
     if t.tag == "array" or t.tag == "map" or t.tag == "shape" or t.tag == "tuple" then
         return {{kind = "table"}}
     end
-    if t.tag == "integer" or t.tag == "float" or t.tag:match("^u?int%d+$") then
+    if t.tag == "integer" or t.tag == "float" or DOMAINS:test(t.tag) then
         return {{kind = (t.tag == "int64" or t.tag == "uint64") and "cdata" or "number"}}
     end
     if t.tag == "nil"
@@ -154,7 +158,7 @@ export function signatureAt(call: any): any
 end
 
 local function identity(nominal: any, moduleName: string?): string
-    local path = nominal.runtimePath or nominal.name:match("([^.]+)$")
+    local path = nominal.runtimePath or textparts.last(nominal.name, ".")
     if nominal.moduleName and nominal.moduleName ~= moduleName then
         return ("require(%q).%s"):format(nominal.moduleName, path)
     end

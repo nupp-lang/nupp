@@ -24,6 +24,15 @@ local operators = require("nupp.compiler.check.operators")
 local state = require("nupp.compiler.check.state")
 local capabilities = require("nupp.compiler.capabilities")
 local targetLayout = require("nupp.compiler.targetlayout")
+const regex = require("regex")
+
+const CDEF_BODY = regex.compile([[(?s)^\[\[(.*)\]\]$]])
+const CDEF_BODY_PATTERN = regex.compile([[(?s)^"(.*)"$]])
+const CDEF_BODY_PATTERN2 = regex.compile("(?s)^'(.*)'$")
+const CDEF_BODY_PATTERN3 = regex.compile([[(?s)^\[=+\[(.*)\]=+\]$]])
+const INSTALL = regex.compile([=[^[/\\]]=])
+const DRIVE = regex.compile([=[^[A-Za-z]:[/\\]]=])
+const DIR = regex.compile([[(?s)^(.*)[/\\][^/\\]*$]])
 
 local isA = relations.isA
 local subtract = narrowing.subtract
@@ -95,10 +104,10 @@ end
 
 --- The text inside a string literal, whichever way it was quoted.
 local function cdefBody(text: string): string?
-    return text:match("^%[%[(.*)%]%]$")
-        or text:match("^\"(.*)\"$")
-        or text:match("^'(.*)'$")
-        or text:match("^%[=+%[(.*)%]=+%]$")
+    return CDEF_BODY:find(text)?.:get(1)
+        or CDEF_BODY_PATTERN:find(text)?.:get(1)
+        or CDEF_BODY_PATTERN2:find(text)?.:get(1)
+        or CDEF_BODY_PATTERN3:find(text)?.:get(1)
 end
 
 --- Installs the FFI intrinsics on a run.
@@ -164,7 +173,9 @@ export function install(c: state.Checker): Intrinsic
             local specTok = stringToken(firstArg)
             if specTok then
                 local t = specTok.text
-                spec = t:match("^\"(.*)\"$") or t:match("^'(.*)'$") or t:match("^%[%[(.*)%]%]$")
+                spec = CDEF_BODY_PATTERN:find(t)?.:get(1)
+                    or CDEF_BODY_PATTERN2:find(t)?.:get(1)
+                    or CDEF_BODY:find(t)?.:get(1)
             end
             local resolved
             if spec then
@@ -466,7 +477,7 @@ export function install(c: state.Checker): Intrinsic
                 local tok = stringToken(e)
                 if tok then
                     local t = tok.text
-                    return t:match("^\"(.*)\"$") or t:match("^'(.*)'$")
+                    return CDEF_BODY_PATTERN:find(t)?.:get(1) or CDEF_BODY_PATTERN2:find(t)?.:get(1)
                 end
 
                 return nil
@@ -500,10 +511,10 @@ export function install(c: state.Checker): Intrinsic
             -- header: a later candidate that does not exist must not replace the reason
             -- an earlier one failed.
             local candidates: {string}
-            if headerPath:match("^[/\\]") or headerPath:match("^%a:[/\\]") then
+            if INSTALL:test(headerPath) or DRIVE:test(headerPath) then
                 candidates = {headerPath}
             else
-                local dir = (c.filename as string):match("^(.*)[/\\][^/\\]*$") or "."
+                local dir = DIR:find((c.filename as string))?.:get(1) or "."
                 candidates = {dir .. "/" .. headerPath, headerPath}
                 for _, root in ipairs(c.env and c.env.roots or {}) do
                     candidates[#candidates + 1] = root .. "/" .. headerPath

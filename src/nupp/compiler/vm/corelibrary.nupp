@@ -1154,7 +1154,7 @@ do
             if entry.scalar then
                 assert(scalars[entry.scalar] == nil, "core scalar identity answered twice: " .. entry.scalar)
                 assert(
-                    entry.call == "scalarcalls." .. entry.scalar:gsub("%.", ""):lower(),
+                    entry.call == "scalarcalls." .. entry.scalar:replace(".", ""):lower(),
                     "core scalar path differs: " .. entry.name
                 )
                 scalars[entry.scalar] = entry

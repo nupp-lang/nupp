@@ -21,6 +21,7 @@ local T = require("nupp.compiler.types")
 local members = require("nupp.compiler.types.members")
 local state = require("nupp.compiler.check.state")
 local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
+const textparts = require("nupp.util.internal.textparts")
 
 --- The API identity of the declaring call.
 export const IDENTITY = "nupp.snapshot.policy"
@@ -114,7 +115,7 @@ export function install(c: state.Checker): Ops
             return env.packageNamespace(moduleName)
         end
 
-        return moduleName:match("^[^.]+") or moduleName
+        return textparts.first(moduleName, ".") or moduleName
     end
 
     ops.packageOf = packageOf

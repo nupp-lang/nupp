@@ -18,6 +18,9 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local equalities = require("nupp.compiler.types.equalities")
 local metatable = require("nupp.internal.metatable")
 local flatTypes = require("nupp.compiler.types.flat")
+const regex = require("regex")
+
+const METHOD = regex.compile([[^self\.([A-Za-z_][0-9A-Za-z_]*)$]])
 
 local rigidBinders: {[T.Type]: boolean} = metatable.weak("k") as {[T.Type]: boolean}
 
@@ -357,7 +360,7 @@ local function affineTermCleanupId(term: T.ConstTerm?): string?
     end
     if term.tag == "constLiteral" and term.domain == "function" then
         local key = term.value as string
-        local method = key:match("^self%.([%a_][%w_]*)$")
+        local method = (METHOD:find(key)?.:get(1))
         return method and "method:" .. method or "function:" .. key
     end
 
@@ -1868,7 +1871,7 @@ local function check(a: Type, b: Type): boolean, string?
         local origin = a.origin or a
         if origin.tag == "nominal"
             and origin.runtimePath == "table.Set"
-            and (origin.declarationKey or ""):match("^nupp:globals%.nupp%z")
+            and (origin.declarationKey or ""):startswith("nupp:globals.nupp\0")
         then
             return isAssignable(T.indexer(a.indexReadKey, a.indexReadValue, a.indexWriteKey, a.indexWriteValue), b)
         end

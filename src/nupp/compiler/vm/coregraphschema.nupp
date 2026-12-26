@@ -2,6 +2,10 @@ module nupp.compiler.vm.coregraphschema
 
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local opcodes = require("nupp.compiler.vm.opcodes")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const FIELD = regex.compile("([0-9A-Za-z]+):([0-9A-Za-z]+)")
 
 -- Program-size bounds: the one source the contracts, codec, verifier, budget,
 -- executable and the generated native policies read. Each stays finite and
@@ -386,7 +390,8 @@ export function wire(): any
 
     local function descriptor(name: string, stride: integer, declaration: string): any
         local fields, offset = {}, 0
-        for field, kind in declaration:gmatch("(%w+):(%w+)") do
+        for fieldMatch in FIELD:each(declaration) do
+            local field, kind = fieldMatch:get(1) as string, fieldMatch:get(2) as string
             fields[#fields + 1] = {name = field, kind = kind, offset = offset}
             offset += kind == "u64" and 8 or 4
         end
@@ -428,9 +433,9 @@ export function wire(): any
         for _, field in ipairs(section.fields) do
             fields[field.name] = field
         end
-        for declaration in rule[3]:gmatch("%S+") do
+        for _, declaration in ipairs(rule[3]:fields()) do
             local parts = {}
-            for part in declaration:gmatch("[^:]+") do
+            for _, part in ipairs(textparts.pieces(declaration, ":")) do
                 parts[#parts + 1] = part
             end
             local field = assert(fields[parts[1]], "unknown wire shape field")

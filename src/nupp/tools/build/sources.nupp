@@ -4,6 +4,10 @@ module nupp.tools.build.sources
 const {type Target} = require("nupp.tools.build.manifest")
 local fs = require("nupp.compiler.fs")
 local deps = require("nupp.tools.build.deps")
+const regex = require("regex")
+
+const DRIVE = regex.compile("^[A-Za-z]:/")
+
 local normalize = fs.normalize
 local expandGlob = deps.expandGlob
 
@@ -28,8 +32,8 @@ export function selected(root: string, target: Target): ({string}?, string?)
         local normalized = normalize(source)
         if normalized == ""
             or normalized:sub(1, 1) == "/"
-            or normalized:match("^[A-Za-z]:/")
-            or ("/" .. normalized .. "/"):find("/../", 1, true)
+            or DRIVE:test(normalized)
+            or ("/" .. normalized .. "/"):has("/../")
         then
             return nil, "build.sources must stay inside the project: " .. source
         end
@@ -50,7 +54,7 @@ export function selected(root: string, target: Target): ({string}?, string?)
         local accepted = 0
         for _, path in ipairs(candidates) do
             path = normalize(path)
-            if path:match("%.nupp$") or path:match("%.lua$") then
+            if path:endswith(".nupp") or path:endswith(".lua") then
                 accepted = accepted + 1
                 if not seen[path] then
                     seen[path] = true

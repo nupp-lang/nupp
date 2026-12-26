@@ -86,6 +86,12 @@ local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
 local S = require("nupp.compiler.check.syntaxreads")
 const textparts = require("nupp.util.internal.textparts")
+const regex = require("regex")
+
+const SEGMENT = regex.compile("^[a-z][a-z0-9]*$")
+const REQUIRED_LITERAL = regex.compile([[(?s)^"(.*)"$]])
+const REQUIRED_LITERAL_PATTERN = regex.compile("(?s)^'(.*)'$")
+const MODULE = regex.compile([[(?s)^(.*)\#(.*)$]])
 
 local type View = syntaxview.View
 
@@ -264,7 +270,7 @@ export function strictByDefault(filename: string?): boolean
     if not filename then
         return true
     end
-    return not filename:match("%.lua$")
+    return not filename:endswith(".lua")
 end
 
 --- Whether the module `name` is the standard library's own, which the compiler
@@ -658,7 +664,7 @@ local function requirePublicCapabilityContracts(c: state.Checker): nil
     -- standard-library module fields pass through this one boundary check regardless
     -- of declaration spelling (`function M.f` or `M.f = function`).
     local moduleName = c.result.moduleName
-    if moduleName and (moduleName:match("^nupp%.compiler") or moduleName:match("^nupp%.tools")) then
+    if moduleName and (moduleName:startswith("nupp.compiler") or moduleName:startswith("nupp.tools")) then
         return
     end
     for name, exported in pairs(c.moduleFields or {}) do
@@ -1100,7 +1106,7 @@ export function check(
     checkpoint.withdrawSpecialized(checkedState)
     checkedState.optimizationSyntax = nil
     opts = opts or {} as state.Options
-    if filename and filename:match("%.lua$") then
+    if filename and filename:endswith(".lua") then
         require("nupp.compiler.annotatedlua").decorate(result, filename)
     end
     if opts.strict == nil then
@@ -1517,8 +1523,8 @@ export function check(
         if declarations > 1 then
             c.diag("NUPP1002", declaredModuleNode, "a source file declares exactly one module")
         end
-        for segment in declaredModuleName:gmatch("[^.]+") do
-            if not segment:match("^[a-z][a-z0-9]*$") then
+        for _, segment in ipairs(textparts.pieces(declaredModuleName, ".")) do
+            if not SEGMENT:test(segment) then
                 c.diag("NUPP1002", declaredModuleNode, ("module segment %q must use lowercase luacase"):format(segment))
                 break
             end
@@ -2942,7 +2948,7 @@ export function check(
             return nil
         end
 
-        return tok.text:match("^\"(.*)\"$") or tok.text:match("^'(.*)'$")
+        return REQUIRED_LITERAL:find(tok.text)?.:get(1) or REQUIRED_LITERAL_PATTERN:find(tok.text)?.:get(1)
     end
 
     -- A nominal can outlive the check that declared it: a project-index skeleton keeps
@@ -3535,7 +3541,7 @@ export function check(
 
     -- Said once, before anything is checked, so the answer does not depend on how far
     -- checking got.
-    if filename and filename:match("%.lua$") then
+    if filename and filename:endswith(".lua") then
         for _, block in ipairs(result.root.blocks) do
             reportTypedLayer(c, block)
         end
@@ -3747,9 +3753,10 @@ export function check(
             -- prove a terminal harmless without importing its complete effect summary.
             local module, qualified
             if S.field(view, cleanup, "key") then
-                module, qualified = S.field(view, cleanup, "key"):match("^(.*)#(.*)$")
+                local foundMatch = MODULE:find(S.field(view, cleanup, "key"))
+                module, qualified = foundMatch?.:get(1), foundMatch?.:get(2) as string
             end
-            local member = qualified and qualified:match("([^.]+)$") or nil
+            local member = qualified and textparts.last(qualified, ".") or nil
             local guarantee = module
                 and member
                 and c.env

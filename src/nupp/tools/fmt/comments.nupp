@@ -12,6 +12,9 @@ local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
 local docSyntax = require("nupp.compiler.syntax.docsyntax")
 const regex = require("regex")
 
+const IS_SAFE_PROSE = regex.compile("[^[:^space:] ]")
+const IS_PLAIN_COMMENT = regex.compile([[^--\[=*\[]])
+
 const MARKDOWN_BLOCK = regex.compile([=[^(?:[\-*+] |[0-9]+[.)] |[>#|]|=+[[:space:]]*$|--+[[:space:]]*$)]=])
 
 -- The width a comment block's prose is filled to, marker and indent included.
@@ -30,11 +33,11 @@ local function isSafeProse(text)
     if text:sub(1, 1) == " " or text:sub(-1) == " " then
         return false
     end
-    if text:find("  ") or text:find("[^%S ]") then
+    if text:has("  ") or IS_SAFE_PROSE:test(text) then
         return false
     end
 
-    return text:find(" ") ~= nil
+    return text:has(" ")
 end
 
 local function breakWordsToFit(text, firstWidth, restWidth)
@@ -44,7 +47,7 @@ local function breakWordsToFit(text, firstWidth, restWidth)
 
     local lines, line = {}, ""
     local width = firstWidth
-    for word in text:gmatch("%S+") do
+    for _, word in ipairs(text:fields()) do
         if line == "" then
             line = word
         elseif displayWidth(line) + 1 + displayWidth(word) <= width then
@@ -85,10 +88,10 @@ local function refillParagraph(texts, width)
         if displayWidth(text) > width then
             fits = false
         end
-        if text:sub(1, 1) == " " or text:sub(-1) == " " or text:find("  ") then
+        if text:sub(1, 1) == " " or text:sub(-1) == " " or text:has("  ") then
             return nil
         end
-        if text:find("[^%S ]") or opensMarkdownBlock(text) then
+        if IS_SAFE_PROSE:test(text) or opensMarkdownBlock(text) then
             return nil
         end
     end
@@ -148,13 +151,13 @@ export function renderComment(rawLines: {string}, indentStr: string, marker: str
             out[#out + 1] = prefix
             index = index + 1
         elseif block.kind == "verbatim" then
-            out[#out + 1] = (prefix .. " " .. block.text):gsub("%s+$", "")
+            out[#out + 1] = (prefix .. " " .. block.text):trimend()
             index = index + 1
         elseif block.kind == "annot" then
             local lines = breakWordsToFit(block.text, width, width - 4)
             for j, line in ipairs(lines) do
                 local pad = j == 1 and " " or "     "
-                out[#out + 1] = (prefix .. pad .. line):gsub("%s+$", "")
+                out[#out + 1] = (prefix .. pad .. line):trimend()
             end
             index = index + 1
         else
@@ -176,7 +179,7 @@ export function renderComment(rawLines: {string}, indentStr: string, marker: str
                 end
             end
             for _, line in ipairs(lines) do
-                out[#out + 1] = (prefix .. " " .. line):gsub("%s+$", "")
+                out[#out + 1] = (prefix .. " " .. line):trimend()
             end
         end
     end
@@ -195,5 +198,5 @@ end
 --- Whether a comment line is an ordinary `--` comment: not a doc comment and not a
 --- long comment.
 export function isPlainComment(text: string): boolean
-    return text:sub(1, 2) == "--" and text:sub(3, 3) ~= "-" and not text:match("^%-%-%[=*%[")
+    return text:sub(1, 2) == "--" and text:sub(3, 3) ~= "-" and not IS_PLAIN_COMMENT:test(text)
 end

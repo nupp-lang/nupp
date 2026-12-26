@@ -121,7 +121,7 @@ export function float(text: string): number?
         return nil
     end
     -- One point at most, and a digit before it or after it.
-    local _, points = mantissa:gsub("%.", "")
+    local _, points = mantissa:replace(".", "")
     if points > 1 or not (mantissa:match("^%d") or mantissa:match("^%.%d")) then
         return nil
     end

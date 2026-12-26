@@ -15,6 +15,11 @@ local T = require("nupp.compiler.types")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const MEMBER_NAME = regex.compile([[(?s)^"(.*)"$]])
+const MEMBER_NAME_PATTERN = regex.compile("(?s)^'(.*)'$")
 
 --- Checks a declaration around the ordinary function-statement handler.
 ---
@@ -146,9 +151,10 @@ local function check(c: state.Checker, helper: any, checkOrdinary: function(any)
                         and F.StringLit.token(view, arguments[2])
                         or nil
                     local memberText = memberToken and memberToken.text or nil
-                    local memberName = memberText and (memberText:match("^\"(.*)\"$") or memberText:match("^'(.*)'$"))
+                    local memberName = memberText
+                        and (MEMBER_NAME:find(memberText)?.:get(1) or MEMBER_NAME_PATTERN:find(memberText)?.:get(1))
                         or nil
-                    local first = modulePath and modulePath:match("^[^.]+") or nil
+                    local first = modulePath and textparts.first(modulePath, ".") or nil
                     local holder = first and c.lookupEntry(first) or nil
                     local moduleName = holder and holder.requiredModule
                         or (first ~= nil and first == c.moduleLocal and ownModule or nil)

@@ -10,6 +10,9 @@ local types = require("nupp.compiler.cemit.types")
 local closure = require("nupp.compiler.cemit.closure")
 local writer = require("nupp.compiler.cemit.writer")
 local statements = require("nupp.compiler.cemit.statements")
+const regex = require("regex")
+
+const BODY = regex.compile("(?s)^---?[[:space:]]?(.*)$")
 
 -- The C signature of `fn`, `static` when its module does not export it.
 export function signature(state: any, fn: any): string
@@ -36,11 +39,11 @@ local function docComment(m: any, at: integer): {string}
     local found: {string} = {}
     local index = at - 1
     while index > 0 do
-        local body = (m.lines[index] or ""):match("^%-%-%-?%s?(.*)$")
+        local body = (BODY:find((m.lines[index] or ""))?.:get(1))
         if body == nil then
             break
         end
-        table.insert(found, 1, ((body as string):gsub("%*/", "* /")))
+        table.insert(found, 1, ((body as string):replace("*/", "* /")))
         index = index - 1
     end
     if #found == 0 then
@@ -87,7 +90,7 @@ export function emit(state: any, m: any, fn: any): {string}
     if w.handler and state.scoped[fn] then
         local used = false
         for _, textLine in ipairs(w.out) do
-            if textLine:find("serviceScope", 1, true) then
+            if textLine:has("serviceScope") then
                 used = true
                 break
             end

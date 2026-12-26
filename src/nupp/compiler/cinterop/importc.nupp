@@ -23,6 +23,45 @@ local ccompiler = require("nupp.compiler.cinterop.ccompiler")
 local process = require("nupp.compiler.process")
 local hash = require("nupp.compiler.hash")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const FILE = regex.compile([=[\#[[:space:]]*[0-9]+[[:space:]]+"([^"]*)"]=])
+const NUMBER = regex.compile([=[^\#[[:space:]]*([0-9]+)[[:space:]]+"([^"]*)"]=])
+const NEWLINES_OF = regex.compile([=[[^\n]]=])
+const NAME = regex.compile("^[[:space:]]*([A-Za-z_][0-9A-Za-z_]*)")
+const SPACES = regex.compile("[[:space:]]+")
+const STATEMENTS = regex.compile("[[:space:]]")
+const COLLECT_TYPEDEFS = regex.compile("[{}()]")
+const BODY = regex.compile("^typedef[[:space:]]+")
+const BASE = regex.compile([=[(?s)^(.*?)[[:space:]]*(?-u:\b{start})([A-Za-z_][0-9A-Za-z_]*)$]=])
+const NAME_PATTERN = regex.compile("^[A-Za-z_][0-9A-Za-z_]*$")
+const NAME_PATTERN2 = regex.compile([=[\#[[:space:]]*define[[:space:]]+([A-Za-z_][0-9A-Za-z_]*)([^\n]?)]=])
+const NAME_PATTERN3 = regex.compile(
+    [=[(?s)^[[:space:]]*\#[[:space:]]*define[[:space:]]+([A-Za-z_][0-9A-Za-z_]*)(.*)$]=]
+)
+const C_TOKENS = regex.compile("[0-9]")
+const C_TOKENS_PATTERN = regex.compile("[eEpP]")
+const C_TOKENS_PATTERN2 = regex.compile([=[[+\-]]=])
+const C_TOKENS_PATTERN3 = regex.compile("[0-9A-Za-z_.]")
+const C_TOKENS_PATTERN4 = regex.compile("[A-Za-z_]")
+const C_TOKENS_PATTERN5 = regex.compile("[0-9A-Za-z_]")
+const C_TOKENS_PATTERN6 = regex.compile([=[['"]]=])
+const LITERAL_BYTES = regex.compile("[0-7]")
+const DIGITS = regex.compile("^0[xX]([0-9A-Fa-f]+)([uUlL]*)$")
+const DIGITS_PATTERN = regex.compile("^0[bB]([01]+)([uUlL]*)$")
+const DIGITS_PATTERN2 = regex.compile("^(0[0-7]*)([uUlL]*)$")
+const DIGITS_PATTERN3 = regex.compile("^([1-9][0-9]*)([uUlL]*)$")
+const HEX = regex.compile("^0[xX]")
+const BODY_PATTERN = regex.compile("(?s)^(.*?)([fFlL]?)$")
+const IS_FLOAT = regex.compile("[eE]")
+const IS_FLOAT_PATTERN = regex.compile("[pP]")
+const START_AT = regex.compile(
+    [=[(?s)(?-u:\b{start})static[[:space:]]+inline[[:space:]]+.*?(?-u:\b{start})([A-Za-z_][0-9A-Za-z_]*)[[:space:]]*\(]=]
+)
+const INK = regex.compile("[^[:space:]]")
+const SIGNATURE = regex.compile("^static[[:space:]]+inline[[:space:]]+")
+const COUNT = regex.compile("^[[:space:]]*$")
+const OPENING = regex.compile(",")
 
 const ATTRIBUTE = regex.compile([=[__attribute(?:__)?[[:space:]]*\(]=])
 const ASSEMBLY = regex.compile([=[__asm(?:__)?[[:space:]]*\(]=])
@@ -61,11 +100,11 @@ local function capture(argv)
 end
 
 local function normalizedPath(path)
-    return (path:gsub("\\", "/"))
+    return (path:replace("\\", "/"))
 end
 
 local function basename(path)
-    return normalizedPath(path):match("([^/]+)$") or path
+    return textparts.last(normalizedPath(path), "/") or path
 end
 
 -- cpp normally writes the input path back verbatim, but some drivers canonicalize it
@@ -75,7 +114,8 @@ end
 local function targetMarker(preprocessed, headerPath)
     local wanted = normalizedPath(headerPath)
     local fallback = nil
-    for file in preprocessed:gmatch("#%s*%d+%s+\"([^\"]*)\"") do
+    for fileMatch in FILE:each(preprocessed) do
+        local file = fileMatch:get(1) as string
         local normalized = normalizedPath(file)
         if normalized == wanted then
             return file
@@ -97,14 +137,15 @@ local function filterToHeader(preprocessed: string, headerPath: string): (string
     local lines: {integer} = {}
     local current = ""
     local lineNumber: integer = 0
-    for line in (preprocessed .. "\n"):gmatch("(.-)\n") do
-        local number, file = line:match("^#%s*(%d+)%s+\"([^\"]*)\"")
+    for _, line in ipairs(preprocessed:split("\n")) do
+        local numberMatch = NUMBER:find(line)
+        local number, file = numberMatch?.:get(1), numberMatch?.:get(2) as string
         if file then
             current = file
             lineNumber = ((tonumber(number) or 1) as integer) - 1
         else
             lineNumber = lineNumber + 1
-            if current == target and line:match("%S") then
+            if current == target and (line:trim() ~= "") then
                 keep[#keep + 1] = line
                 lines[#lines + 1] = lineNumber
             end
@@ -167,7 +208,7 @@ local REFUSED_MARKER = "__nupp_refused_attribute_"
 -- Every rewrite below keeps the newlines of what it replaces, so a statement's line
 -- in the rewritten text is still its line in the header.
 local function newlinesOf(text: string): string
-    return (text:gsub("[^\n]", ""))
+    return (NEWLINES_OF:replace(text, ""))
 end
 
 -- Where the parenthesis at `open` closes, or nil. What sits between is counted as
@@ -242,14 +283,14 @@ end
 local function rewriteAttribute(whole: string, parens: string, keepLayout: boolean?): string
     local kept: {string} = {}
     for _, item in ipairs(attributeItems(parens:sub(3, -3))) do
-        local name = item:match("^%s*([%a_][%w_]*)")
+        local name = (NAME:find(item)?.:get(1))
         if name then
-            local bare = name:gsub("^__", ""):gsub("__$", "")
+            local bare = name:cutprefix("__"):cutsuffix("__")
             if REFUSED_ATTRIBUTES[bare] then
                 return " " .. REFUSED_MARKER .. bare .. " " .. newlinesOf(whole)
             end
             if keepLayout and LUAJIT_ATTRIBUTES[bare] then
-                kept[#kept + 1] = (item:gsub("^%s+", ""):gsub("%s+$", ""))
+                kept[#kept + 1] = (item:trimstart():trimend())
             end
         end
     end
@@ -276,7 +317,7 @@ local function normalize(text: string, keepLayout: boolean?): string
     text = replaceCalls(text, ASSEMBLY, function(whole: string, _: string): string
         return newlinesOf(whole)
     end)
-    text = text:gsub("__inline__", "inline"):gsub("__inline", "inline")
+    text = text:replace("__inline__", "inline"):replace("__inline", "inline")
 
     return (DROPPED_WORDS:replace(text, ""))
 end
@@ -299,8 +340,8 @@ local function applyPack(directive: string, stack: {integer}): {integer}
     end
     local args = directive:sub(opening.stop, close)
     local parts: {string} = {}
-    for part in args:sub(2, -2):gmatch("[^,]+") do
-        parts[#parts + 1] = (part:gsub("^%s+", ""):gsub("%s+$", ""))
+    for _, part in ipairs(textparts.pieces(args:sub(2, -2), ",")) do
+        parts[#parts + 1] = (part:trimstart():trimend())
     end
     local current = stack[#stack] or 0
     if parts[1] == "push" then
@@ -344,7 +385,7 @@ local function statements(text: string, lineMap: {integer}?): {Statement}
     while index <= length do
         local ch = text:sub(index, index)
         if atLineStart and ch == "#" then
-            local eol = text:find("\n", index, true) or (length + 1)
+            local eol = text:index("\n", index) or (length + 1)
             pack = applyPack(text:sub(index, eol - 1), pack)
             index = eol
         else
@@ -355,7 +396,7 @@ local function statements(text: string, lineMap: {integer}?): {Statement}
             elseif ch == "}" then
                 depth = depth - 1
                 if depth == 0 then
-                    local prefix = table.concat(buf):gsub("^%s+", "")
+                    local prefix = table.concat(buf):trimstart()
                     local open = prefix:index("(")
                     if open and closing(prefix, open) and not AGGREGATE:test(prefix) then
                         -- A function definition has no declaration-ending semicolon.
@@ -370,7 +411,7 @@ local function statements(text: string, lineMap: {integer}?): {Statement}
             if discard then
                 -- The closing brace belongs to the discarded definition.
             elseif ch == ";" and depth == 0 then
-                local stmt = table.concat(buf):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+                local stmt = SPACES:replace(table.concat(buf), " "):trimstart():trimend()
                 if #stmt > 0 then
                     out[
                         #out + 1
@@ -382,7 +423,7 @@ local function statements(text: string, lineMap: {integer}?): {Statement}
                 end
                 reset()
             else
-                if not ch:match("%s") then
+                if not STATEMENTS:test(ch) then
                     startLine = startLine or line
                     local top = pack[#pack]
                     packed = packed or (top ~= nil and top > 0)
@@ -392,7 +433,7 @@ local function statements(text: string, lineMap: {integer}?): {Statement}
             if ch == "\n" then
                 line = line + 1
                 atLineStart = true
-            elseif not ch:match("%s") then
+            elseif not STATEMENTS:test(ch) then
                 atLineStart = false
             end
             index = index + 1
@@ -409,8 +450,8 @@ end
 -- follows when text is split into statements; drop them first.
 local function stripLinemarkers(text)
     local out = {}
-    for line in (text .. "\n"):gmatch("(.-)\n") do
-        if not line:match("^#") then
+    for _, line in ipairs(text:split("\n")) do
+        if not line:startswith("#") then
             out[#out + 1] = line
         end
     end
@@ -430,12 +471,13 @@ local function collectTypedefs(stmts: {Statement})
     local defs, seen = {}, {}
     for _, statement in ipairs(stmts) do
         local stmt = statement.text
-        if TYPEDEF:test(stmt) and not stmt:find("[{}()]") and not stmt:find(REFUSED_MARKER, 1, true) then
-            local body = stmt:gsub("^typedef%s+", "")
-            local base, name = body:match("^(.-)%s*%f[%w_]([%a_][%w_]*)$")
-            if base and name and base:match("%S") and not seen[name] then
+        if TYPEDEF:test(stmt) and not COLLECT_TYPEDEFS:test(stmt) and not stmt:has(REFUSED_MARKER) then
+            local body = BODY:replace(stmt, "")
+            local baseMatch = BASE:find(body)
+            local base, name = baseMatch?.:get(1), baseMatch?.:get(2) as string
+            if base and name and (base:trim() ~= "") and not seen[name] then
                 seen[name] = true
-                defs[#defs + 1] = {name = name, base = (base:gsub("^%s+", ""):gsub("%s+$", "")),}
+                defs[#defs + 1] = {name = name, base = (base:trimstart():trimend()),}
             end
         end
     end
@@ -480,7 +522,7 @@ local RESERVED = {
 }
 
 local function identifier(name)
-    return name and name:match("^[%a_][%w_]*$") and not RESERVED[name]
+    return name and NAME_PATTERN:find(name)?.text and not RESERVED[name]
 end
 
 local renderType
@@ -667,7 +709,8 @@ end
 -- Object-like #define names declared by the header itself.
 local function headerMacroNames(rawHeader)
     local names = {}
-    for name, after in rawHeader:gmatch("#%s*define%s+([%a_][%w_]*)([^\n]?)") do
+    for nameMatch in NAME_PATTERN2:each(rawHeader) do
+        local name, after = nameMatch:get(1) as string, nameMatch:get(2) as string
         if after ~= "(" then
             names[#names + 1] = name
         end
@@ -682,10 +725,11 @@ end
 -- lost that definition.
 local function macroValues(dmOutput: string): {[string]: string}
     local values: {[string]: string} = {}
-    for line in (dmOutput .. "\n"):gmatch("([^\n]*)\n") do
-        local name, rest = line:gsub("\r$", ""):match("^%s*#%s*define%s+([%a_][%w_]*)(.*)$")
+    for _, line in ipairs(dmOutput:split("\n")) do
+        local nameMatch = NAME_PATTERN3:find((line:cutsuffix("\13")))
+        local name, rest = nameMatch?.:get(1), nameMatch?.:get(2) as string
         if name and rest:sub(1, 1) ~= "(" then
-            values[name] = (rest:gsub("^%s+", ""):gsub("%s+$", ""))
+            values[name] = (rest:trimstart():trimend())
         end
     end
 
@@ -738,15 +782,15 @@ local function cTokens(text: string): ({CToken}?, string?)
     local length = #text
     while index <= length do
         local ch = text:sub(index, index)
-        if ch:match("%s") then
+        if STATEMENTS:test(ch) then
             index = index + 1
-        elseif ch:match("%d") or (ch == "." and text:sub(index + 1, index + 1):match("%d")) then
+        elseif C_TOKENS:test(ch) or (ch == "." and C_TOKENS:test(text:sub(index + 1, index + 1))) then
             local stop = index
             while stop <= length do
                 local d = text:sub(stop, stop)
-                if d:match("[eEpP]") and text:sub(stop + 1, stop + 1):match("[%+%-]") then
+                if C_TOKENS_PATTERN:test(d) and C_TOKENS_PATTERN2:test(text:sub(stop + 1, stop + 1)) then
                     stop = stop + 2
-                elseif d:match("[%w_%.]") then
+                elseif C_TOKENS_PATTERN3:test(d) then
                     stop = stop + 1
                 else
                     break
@@ -754,13 +798,13 @@ local function cTokens(text: string): ({CToken}?, string?)
             end
             tokens[#tokens + 1] = {kind = "number", text = text:sub(index, stop - 1)}
             index = stop
-        elseif ch:match("[%a_]") then
+        elseif C_TOKENS_PATTERN4:test(ch) then
             local stop = index + 1
-            while text:sub(stop, stop):match("[%w_]") do
+            while C_TOKENS_PATTERN5:test(text:sub(stop, stop)) do
                 stop += 1
             end
             local word = text:sub(index, stop - 1)
-            if text:sub(index + #word, index + #word):match("['\"]") then
+            if C_TOKENS_PATTERN6:test(text:sub(index + #word, index + #word)) then
                 return nil, "a wide or Unicode literal"
             end
             tokens[#tokens + 1] = {kind = "name", text = word}
@@ -781,7 +825,7 @@ local function cTokens(text: string): ({CToken}?, string?)
         elseif TWO_CHAR_OPERATORS[text:sub(index, index + 1)] then
             tokens[#tokens + 1] = {kind = "op", text = text:sub(index, index + 1)}
             index = index + 2
-        elseif ONE_CHAR_OPERATORS:find(ch, 1, true) then
+        elseif ONE_CHAR_OPERATORS:has(ch) then
             tokens[#tokens + 1] = {kind = "op", text = ch}
             index = index + 1
         else
@@ -812,7 +856,7 @@ local function literalBytes(body: string): ({integer}?, string?)
             if simple then
                 bytes[#bytes + 1] = simple
                 index = index + 2
-            elseif escape:match("[0-7]") then
+            elseif LITERAL_BYTES:test(escape) then
                 local digits = OCTAL_DIGITS:find(body:sub(index + 1, index + 3))?.text as string
                 local value = tonumber(digits, 8) as integer
                 if value > 255 then
@@ -855,18 +899,22 @@ end
 
 -- The C type an integer literal has: the first of its candidate types that holds it.
 local function integerLiteral(text: string): (CValue?, string?)
-    local digits, suffix, base = text:match("^0[xX](%x+)([uUlL]*)$")
+    local digitsMatch = DIGITS:find(text)
+    local digits, suffix, base = digitsMatch?.:get(1), digitsMatch?.:get(2) as string, digitsMatch?.:get(3) as string
     base = 16
     if not digits then
-        digits, suffix = text:match("^0[bB]([01]+)([uUlL]*)$")
+        local foundMatch = DIGITS_PATTERN:find(text)
+        digits, suffix = foundMatch?.:get(1), foundMatch?.:get(2) as string
         base = 2
     end
     if not digits then
-        digits, suffix = text:match("^(0[0-7]*)([uUlL]*)$")
+        local foundMatchFound = DIGITS_PATTERN2:find(text)
+        digits, suffix = foundMatchFound?.:get(1), foundMatchFound?.:get(2) as string
         base = 8
     end
     if not digits then
-        digits, suffix = text:match("^([1-9]%d*)([uUlL]*)$")
+        local foundMatchFound = DIGITS_PATTERN3:find(text)
+        digits, suffix = foundMatchFound?.:get(1), foundMatchFound?.:get(2) as string
         base = 10
     end
     if not digits or not suffix then
@@ -883,8 +931,8 @@ local function integerLiteral(text: string): (CValue?, string?)
         end
     end
     local lower = suffix:lower()
-    local unsigned = lower:find("u", 1, true) ~= nil
-    local _, longs = lower:gsub("l", "")
+    local unsigned = lower:has("u")
+    local _, longs = lower:replace("l", "")
     if #lower > 3 or longs > 2 then
         return nil
     end
@@ -907,10 +955,13 @@ local function numberLiteral(text: string): (CValue?, string?)
     if integer or why then
         return integer, why
     end
-    local hex = text:match("^0[xX]") ~= nil
-    local body, suffix = text:match("^(.-)([fFlL]?)$")
+    local hex = HEX:test(text)
+    local bodyMatch = BODY_PATTERN:find(text)
+    local body, suffix = bodyMatch?.:get(1), bodyMatch?.:get(2) as string
     local isFloat = body ~= nil
-        and (body:find(".", 1, true) or (not hex and body:find("[eE]")) or (hex and body:find("[pP]")))
+        and (
+            body:index(".") or (not hex and IS_FLOAT:find(body)?.start) or (hex and IS_FLOAT_PATTERN:find(body)?.start)
+        )
     local value = isFloat and tonumber(body) or nil
     if not value then
         return nil, text .. " is not a C number"
@@ -1535,20 +1586,21 @@ end
 -- of the function.
 local function staticInlineSignatures(text: string)
     local scan = replaceCalls(text, ATTRIBUTE, function(attribute: string, _: string): string
-        return (attribute:gsub("[^\n]", " "))
+        return (NEWLINES_OF:replace(attribute, " "))
     end)
     local found = {}
     local cursor: integer = 1
     while true do
-        local startAt, after, name = scan:find("%f[%w_]static%s+inline%s+.-%f[%w_]([%a_][%w_]*)%s*%(", cursor)
+        local startAtMatch = START_AT:find(scan, cursor)
+        local startAt, after, name = startAtMatch?.start, startAtMatch?.stop as integer, startAtMatch?.:get(1) as string
         if not startAt then
             break
         end
-        local open = scan:find("(", (after as integer) - 1, true)
+        local open = scan:index("(", (after as integer) - 1)
         local close = open and balancedEnd(scan, open, "(", ")") or nil
-        local body = close and scan:find("%S", close + 1) or nil
+        local body = close and INK:find(scan, close + 1)?.start or nil
         if body and scan:sub(body, body) == "{" then
-            local signature = text:sub(startAt, close):gsub("^static%s+inline%s+", ""):gsub("%s+", " ")
+            local signature = SPACES:replace((SIGNATURE:replace(text:sub(startAt, close), "")), " ")
             local bodyEnd = balancedEnd(scan, body, "{", "}")
             found[#found + 1] = {name = name, signature = signature, startAt = startAt, endAt = bodyEnd or close}
             cursor = ((bodyEnd or close) as integer) + 1
@@ -1593,7 +1645,7 @@ local function recipeCType(spec)
     if type(spec) ~= "string" then
         return nil
     end
-    spec = spec:gsub("%?", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    spec = spec:replace("?", ""):trimstart():trimend()
 
     return RECIPE_C_TYPE[spec]
 end
@@ -1605,8 +1657,8 @@ local function functionMacroArities(raw)
         local close = closing(raw, opening.stop)
         local name = opening:get(1) as string
         local body = close and raw:sub(opening.stop + 1, close - 1) or ""
-        local count = body:match("^%s*$") and 0 or 1
-        for _ in body:gmatch(",") do
+        local count = COUNT:find(body)?.text and 0 or 1
+        for _ in OPENING:each(body) do
             count = count + 1
         end
         if close then
@@ -1618,7 +1670,7 @@ local function functionMacroArities(raw)
 end
 
 local function cString(value)
-    return "\"" .. value:gsub("\\", "\\\\"):gsub("\"", "\\\"") .. "\""
+    return "\"" .. value:replace("\\", "\\\\"):replace("\"", "\\\"") .. "\""
 end
 
 --- An explicit owning return promises a non-null allocation. C pointers import as
@@ -1793,7 +1845,7 @@ export function import(headerPath: string, opts: Options): string?, {string}, De
     local unitStatements: {Statement} = {}
     local refusedStatements: {Statement} = {}
     for _, statement in ipairs(targetStatements) do
-        if statement.text:find(REFUSED_MARKER, 1, true) then
+        if statement.text:has(REFUSED_MARKER) then
             refusedStatements[#refusedStatements + 1] = statement
         else
             units[#units + 1] = statement.text .. ";"

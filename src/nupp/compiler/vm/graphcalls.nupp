@@ -18,6 +18,10 @@ local RAW_COROUTINE_MODULE = "nupp.runtime.rawcoroutine"
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 local graphnative = require("nupp.compiler.vm.graphnative")
 local metatables = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const FAMILY = regex.compile([[^([^.]+)\.]])
+
 local dense = graphsignatures.dense
 local nativeContract = graphnative.nativeContract
 
@@ -1205,7 +1209,7 @@ for _, subject in ipairs(corelibrary.subjects()) do
     for _, operation in ipairs(subject.calls) do
         if operation.scalar and operation.call then
             coreLibrary[operation.call] = true
-            local family = operation.scalar:match("^([^.]+)%.")
+            local family = (FAMILY:find(operation.scalar)?.:get(1))
             if family then
                 scalarNamespaces[family] = true
             end

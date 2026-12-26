@@ -12,6 +12,15 @@ has no business carrying one.
 ]]
 module nupp.tools.doc.frontmatter
 
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const SOURCE = regex.compile([[\r\n?]])
+const KEY = regex.compile([=[(?s)^([0-9A-Za-z_\-]+)[[:space:]]*:[[:space:]]*(.*?)[[:space:]]*$]=])
+const QUOTED = regex.compile([[(?s)^"(.*)"$]])
+const QUOTED_PATTERN = regex.compile("(?s)^'(.*)'$")
+const PARSE = regex.compile([[^\n+]])
+
 --- The fields a document opened with, and the body below them.
 ---
 --- A document with no frontmatter block returns an empty table and its whole
@@ -21,23 +30,24 @@ export function parse(source: string): {[string]: string}, string
     -- A Windows checkout hands markdown over with CRLF endings, and the block is
     -- recognized by exact `---\n` lines, so normalize before looking for either
     -- delimiter rather than losing every field to a stray carriage return.
-    source = source:gsub("\r\n?", "\n")
+    source = SOURCE:replace(source, "\n")
     if source:sub(1, 4) ~= "---\n" then
         return {}, source
     end
-    local ending = source:find("\n---\n", 5, true)
+    local ending = source:index("\n---\n", 5)
     if not ending then
         return {}, source
     end
     local fields: {[string]: string} = {}
-    for line in source:sub(5, ending):gmatch("[^\n]+") do
-        local key, value = line:match("^([%w_-]+)%s*:%s*(.-)%s*$")
+    for _, line in ipairs(textparts.pieces(source:sub(5, ending), "\n")) do
+        local keyMatch = KEY:find(line)
+        local key, value = keyMatch?.:get(1), keyMatch?.:get(2) as string
         if key and value then
             -- A value written with quotes is a value that had to be, because YAML would
             -- have read the colon in `ADR 0: Index` as a second key. Nothing here reads
             -- it as YAML, but the quotes are what an editor's highlighting expects, so
             -- they are accepted and dropped rather than rendered.
-            local quoted = value:match("^\"(.*)\"$") or value:match("^'(.*)'$")
+            local quoted = QUOTED:find(value)?.:get(1) or QUOTED_PATTERN:find(value)?.:get(1)
             fields[key] = quoted or value
         end
     end
@@ -45,7 +55,7 @@ export function parse(source: string): {[string]: string}, string
     -- The blank line under the block belongs to the block: a page's prose starts at
     -- its first line whether or not the file opened with fields.
 
-    return fields, (source:sub(ending + 5):gsub("^\n+", ""))
+    return fields, (PARSE:replace(source:sub(ending + 5), ""))
 end
 
 --- The body of a document, whatever it opened with.
@@ -64,8 +74,8 @@ export function list(value: string?): {string}?
         return nil
     end
     local items: {string} = {}
-    for item in value:gmatch("[^,]+") do
-        local trimmed = item:match("^%s*(.-)%s*$") as string
+    for _, item in ipairs(textparts.pieces(value, ",")) do
+        local trimmed = item:trim() as string
         if trimmed ~= "" then
             items[#items + 1] = trimmed
         end

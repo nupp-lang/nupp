@@ -19,6 +19,7 @@ checked against the vocabulary rather than trusted with it.
 module nupp.compiler.syntax.cst
 
 local lexer = require("nupp.compiler.syntax.lexer")
+const textparts = require("nupp.util.internal.textparts")
 
 ----------------------------------------------------------------------------
 -- What a pass leaves on a node
@@ -2984,7 +2985,7 @@ end
 ---
 --- @param name the field or key to write
 export function identifier(name: string): boolean
-    return not lexer.KEYWORDS[name] and name:match("^[%a_][%w_]*$") ~= nil
+    return not lexer.KEYWORDS[name] and textparts.isname(name)
 end
 
 --- The first token under `x`, which is where a diagnostic about it points. A node owns

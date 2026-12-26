@@ -17,6 +17,9 @@ local parser = require("nupp.compiler.syntax.parser")
 local fs = require("nupp.compiler.fs")
 local process = require("nupp.compiler.process")
 local deps = require("nupp.tools.build.deps")
+const regex = require("regex")
+
+const LINE = regex.compile([[[^\r\n]+]])
 
 local join = fs.join
 local windows = package.config:sub(1, 1) == "\\"
@@ -55,8 +58,9 @@ local function driven(compilerRoot: string, what: string, features: {string}, ex
         return nil, text
     end
     local answer = nil
-    for line in text:gmatch("[^\r\n]+") do
-        if line:match("%S") then
+    for lineMatch in LINE:each(text) do
+        local line = lineMatch.text
+        if line:trim() ~= "" then
             answer = line
         end
     end

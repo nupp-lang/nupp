@@ -11,6 +11,9 @@ const state = require("nupp.compiler.backend.arm64.state")
 const plan = require("nupp.compiler.backend.arm64.plan")
 const foreign = require("nupp.compiler.backend.arm64.foreign")
 const metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const INTEGERS = regex.compile([[^routine\x00call\x00([0-9]+)\x00([0-9]+)\x00([0-9]+)\x00([0-9A-Za-z]+)$]])
 
 const ICONST: 1 = ir.OP_ICONST as 1
 const STACK_ADDR: 46 = ir.OP_STACK_ADDR as 46
@@ -189,7 +192,10 @@ export function call(s: state.State, i: state.Instruction): nil
         assert(not tail and nargs == 1, "S0 select: a foreign call takes its block")
         foreign.foreignCall(s, foreign.CALL_REGISTERS, foreign.CALL_REGISTERS, foreign.CALL_STACK_WORDS, true)
     elseif name:sub(1, #foreign.ROUTINE_CALL + 1) == foreign.ROUTINE_CALL .. "\0" then
-        local integers, floats, words, answer = name:match("^routine\0call\0(%d+)\0(%d+)\0(%d+)\0(%w+)$")
+        local integersMatch = INTEGERS:find(name)
+        local integers, floats, words, answer = integersMatch?.:get(
+            1
+        ), integersMatch?.:get(2) as string, integersMatch?.:get(3) as string, integersMatch?.:get(4) as string
         assert(not tail and nargs <= 1 and answer ~= nil, "S0 select: a foreign call takes its block")
         local counted = {tonumber(integers) as integer, tonumber(floats) as integer, tonumber(words) as integer}
         assert(

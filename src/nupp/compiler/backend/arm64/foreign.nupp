@@ -7,6 +7,10 @@ const arm = require("nupp.compiler.backend.arm64.encode")
 const target = require("nupp.compiler.backend.arm64.target")
 const shape = require("nupp.compiler.backend.arm64.shape")
 const state = require("nupp.compiler.backend.arm64.state")
+const regex = require("regex")
+
+const RELATIVE = regex.compile("^/+")
+const TABLE_SLOT = regex.compile([[(?s)^foreign\x00([0-9]+)\x00([0-9]+)\x00([0-9]+)\x00(.*?)\x00(.*)$]])
 
 -- An import naming a foreign symbol to resolve, which the sink spells as
 -- "foreign", the table, dlopen and dlsym slots, the library and the symbol.
@@ -180,7 +184,7 @@ local function openArtifact(
     state.emit(s, arm.ldr(8, 9, 0, 0))
     local unset = #code.words + 1
     state.emit(s, arm.cbz(64, 9, 0))
-    local relative = library:sub(2):gsub("^/+", "")
+    local relative = RELATIVE:replace(library:sub(2), "")
     local bytes = pushText(s, relative)
     state.emit(s, arm.sub_imm(64, 31, 31, ARTIFACT_PATH_BYTES >> 12, 1))
     state.emit(s, arm.add_imm(64, 10, 31, 0, 0))
@@ -238,7 +242,12 @@ end
 -- there traps rather than being called.
 export function resolve(s: state.State, name: string): nil
     local code = s.code
-    local tableSlot, openSlot, symbolSlot, library, symbol = name:match("^foreign\0(%d+)\0(%d+)\0(%d+)\0(.-)\0(.*)$")
+    local tableSlotMatch = TABLE_SLOT:find(name)
+    local tableSlot, openSlot, symbolSlot, library, symbol = tableSlotMatch?.:get(
+        1
+    ), tableSlotMatch?.:get(
+        2
+    ) as string, tableSlotMatch?.:get(3) as string, tableSlotMatch?.:get(4) as string, tableSlotMatch?.:get(5) as string
     assert(symbol ~= nil, "S0 select: foreign import name")
     local tableAt = (tonumber(tableSlot) as integer) * 8
     local symbolKey, libraryKey = "symbol\0" .. library .. "\0" .. symbol, "library\0" .. library

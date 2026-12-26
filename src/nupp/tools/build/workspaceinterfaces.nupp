@@ -320,8 +320,8 @@ export function bindings(localBindings: {[string]: any}, producers: {[string]: I
             end
             if type(reference) == "string"
                 and type(path) == "string"
-                and reference:match("^@lib/")
-                and bytes:find(reference .. "\0", 1, true) ~= nil
+                and reference:startswith("@lib/")
+                and bytes:has(reference .. "\0")
             then
                 local canonical = fs.canonical(path)
                 local fileKey = windows and reference:lower() or reference

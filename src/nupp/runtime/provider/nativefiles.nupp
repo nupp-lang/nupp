@@ -1,4 +1,3 @@
-@!internal
 --[[
 The VM's native filesystem provider behind the `os` filesystem functions and
 `io.open`: the same contract and records as the LuaJIT provider, written over the VM's `nupp.vm.files` primitives
@@ -295,7 +294,7 @@ export function exists(path: string | paths.Path): (boolean?, string?)
     end
     local text = tostring(reason)
     for _, absent in ipairs(ABSENT_REASONS) do
-        if text:find(absent, 1, true) then
+        if text:has(absent) then
             return false, nil
         end
     end

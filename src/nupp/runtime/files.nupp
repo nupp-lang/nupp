@@ -1,5 +1,3 @@
-@!internal
-
 --[[
 The native core's file layer: files as descriptors, and every operation on
 one a `reactor.Operation` that is submitted and answered by a
@@ -136,7 +134,7 @@ export type RegularReadFailure = {
 -- Native core only. A successful call transfers the open descriptor and its
 -- size together. Check the descriptor itself in case the path was replaced.
 export function openRegularRead(path: string): (integer?, integer?, RegularReadFailure?)
-    if path:find("\0", 1, true) then
+    if path:has("\0") then
         return nil, nil, {kind = "open", reason = errors.reason(INVALID)}
     end
     local opened = open(path, READING | NONBLOCKING_READ)
@@ -221,7 +219,7 @@ local function empty(fd: integer, depth: integer): integer
     local names = listed as string
     local at: integer = 1
     while at <= #names do
-        local stop = string.find(names, "\0", at, true) as integer
+        local stop = names:index("\0", at) as integer
         local name = string.sub(names, at, stop - 1)
         at = stop + 1
         local child = filecalls.diropen(fd, name)

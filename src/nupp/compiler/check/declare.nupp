@@ -26,6 +26,10 @@ local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local predicate = require("nupp.compiler.types.predicate")
 local methodslots = require("nupp.compiler.check.methodslots")
 local state = require("nupp.compiler.check.state")
+const regex = require("regex")
+
+const METHOD = regex.compile([[^self\.([A-Za-z_][0-9A-Za-z_]*)$]])
+const CHECK_ENTRY = regex.compile("^__[A-Za-z0-9_]+$")
 
 -- Which reifiable primitives C admits as a bitfield base: the integer ones and
 -- `bool`. `number` and `float` lower to `double` and `float`, which have no bitfield
@@ -89,7 +93,7 @@ local function defaultValue(view: syntaxview.View, node: any): any, boolean
         return nil, false
     elseif kind == "number" then
         local token = F.NumberLit.token(view, node)
-        local text = (token and token.text or "0"):gsub("_", "")
+        local text = (token and token.text or "0"):replace("_", "")
         local chunk = loadstring("return " .. text)
         if chunk then
             local ok, value = pcall(chunk)
@@ -260,7 +264,7 @@ local function affineClaim(super: T.Nominal): (boolean, T.Cleanup?, string?, boo
     end
     local term = super.constArgs and super.constArgs[1] or nil
     local named = term and term.tag == "constLiteral" and term.value or nil
-    local method = named is string and named:match("^self%.([%a_][%w_]*)$") or nil
+    local method = named is string and METHOD:find(named)?.:get(1) or nil
     if method then
         return true, T.methodCleanup(method), method, false
     elseif term then
@@ -2765,7 +2769,7 @@ export function install(
                         )
                     elseif mt.tag ~= "func" then
                         c.diag("NUPP2118", e, "a metamethod contract must be a function type")
-                    elseif not entryName.text:match("^__[%a%d_]+$") then
+                    elseif not CHECK_ENTRY:test(entryName.text) then
                         c.diag(
                             "NUPP2118",
                             entryName,

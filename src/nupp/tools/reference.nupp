@@ -24,6 +24,20 @@ module nupp.tools.reference
 local bundled = require("nupp.compiler.bundled")
 local lints = require("nupp.compiler.lints")
 local explain = require("nupp.tools.explain")
+const regex = require("regex")
+
+const TEXT = regex.compile("[^0-9A-Za-z]+")
+const SLUG = regex.compile("^-+")
+const SLUG_PATTERN = regex.compile("-+$")
+const WANTED = regex.compile([[(?s)\#(.*)$]])
+const SOURCE = regex.compile([[(?s)^---\r?\n.*?\r?\n---\r?\n]])
+const MARKER = regex.compile("^[[:space:]]*(```+)")
+const MARKER_PATTERN = regex.compile("^[[:space:]]*(~~~+)")
+const HASHES = regex.compile([=[(?s)^(\#+)[[:space:]]+(.*?)[[:space:]]*$]=])
+const PATH = regex.compile([[(?s)^([^#]*)\#?(.*)$]])
+const POINTER_SECTIONS = regex.compile("^NUPP[0-9]+$")
+const SAFE = regex.compile([[^docs/[0-9A-Za-z\-._/]+\.md$]])
+const MARKDOWN = regex.compile([[\n+$]])
 
 --- A section: a construct, what it is for, and what catches it being misused.
 export record Section
@@ -2945,7 +2959,7 @@ committing.
 local function wrapped(text: string): {string}
     local out: {string} = {}
     local line = ""
-    for word in text:gmatch("%S+") do
+    for _, word in ipairs(text:fields()) do
         if line == "" then
             line = word
         elseif #line + 1 + #word <= 80 then
@@ -3179,9 +3193,9 @@ end
 --- The same rule GitHub and the documentation site slugify headings with, so a pointer
 --- copied out of a diagnostic, a doc page or this reference all name the same section.
 export function slug(title: string): string
-    local text = title:lower():gsub("[^%w]+", "-")
+    local text = TEXT:replace(title:lower(), "-")
 
-    return (text:gsub("^%-+", ""):gsub("%-+$", ""))
+    return (SLUG_PATTERN:replace((SLUG:replace(text, "")), ""))
 end
 
 --- The section a slug names, and the chapter holding it.
@@ -3192,7 +3206,7 @@ end
 --- reference does not have and does not need, since the anchor is what identifies
 --- the section.
 export function findSection(name: string): (Section?, Chapter?)
-    local wanted = slug((name:match("#(.*)$") or name))
+    local wanted = slug((WANTED:find(name)?.:get(1) or name))
     for _, chapter in ipairs(chapters) do
         for _, section in ipairs(chapter.sections) do
             if slug(section.title) == wanted then
@@ -3210,17 +3224,18 @@ end
 -- explicit `<a id>` names the heading after it.
 local function pageSection(source: string, anchor: string): (string?, string?)
     local headingId = require("nupp.tools.doc.strings").headingId
-    source = source:gsub("^%-%-%-\r?\n.-\r?\n%-%-%-\r?\n", "")
+    source = SOURCE:replace(source, "")
     local title: string? = nil
     local level: integer = 0
     local body: {string} = {}
     local fence: string? = nil
     local named = false
-    for line in (source .. "\n"):gmatch("([^\n]*)\n") do
-        local marker = line:match("^%s*(```+)") or line:match("^%s*(~~~+)")
+    for _, line in ipairs(source:split("\n")) do
+        local marker = MARKER:find(line)?.:get(1) or MARKER_PATTERN:find(line)?.:get(1)
         local hashes, text = nil, nil
         if not fence then
-            hashes, text = line:match("^(#+)%s+(.-)%s*$")
+            local foundMatch = HASHES:find(line)
+            hashes, text = foundMatch?.:get(1), foundMatch?.:get(2) as string
         end
         if marker then
             if not fence then
@@ -3235,8 +3250,8 @@ local function pageSection(source: string, anchor: string): (string?, string?)
             end
             body[#body + 1] = line
         elseif hashes and text and (named or anchor == "" or headingId(text) == anchor) then
-            title, level = text:gsub("`", ""), anchor == "" and 0 or #hashes
-        elseif not fence and anchor ~= "" and line:find("<a id=\"" .. anchor .. "\"", 1, true) then
+            title, level = text:replace("`", ""), anchor == "" and 0 or #hashes
+        elseif not fence and anchor ~= "" and line:has("<a id=\"" .. anchor .. "\"") then
             named = true
         end
     end
@@ -3244,20 +3259,20 @@ local function pageSection(source: string, anchor: string): (string?, string?)
         return nil, nil
     end
 
-    return title, (table.concat(body, "\n"):gsub("^%s+", ""):gsub("%s+$", ""))
+    return title, (table.concat(body, "\n"):trimstart():trimend())
 end
 
 -- The diagnostic index entry for one code, as the site renders it.
 local function indexEntry(entry: explain.Entry): string
     local out: {string} = {entry.summary .. ".", ""}
     if entry.wrong then
-        out[#out + 1] = "```nupp [Reported]\n" .. entry.wrong:gsub("%s+$", "") .. "\n```"
+        out[#out + 1] = "```nupp [Reported]\n" .. entry.wrong:trimend() .. "\n```"
         out[#out + 1] = ""
     end
     out[#out + 1] = entry.rule
     if entry.right then
         out[#out + 1] = ""
-        out[#out + 1] = "```nupp [Accepted]\n" .. entry.right:gsub("%s+$", "") .. "\n```"
+        out[#out + 1] = "```nupp [Accepted]\n" .. entry.right:trimend() .. "\n```"
     end
 
     return table.concat(out, "\n")
@@ -3311,10 +3326,11 @@ export function pointerSections(pointer: string, root: string?): {{
         section: Section,
         chapter: Chapter
     }} = {}
-    local path, anchor = pointer:match("^([^#]*)#?(.*)$")
+    local pathMatch = PATH:find(pointer)
+    local path, anchor = pathMatch?.:get(1), pathMatch?.:get(2) as string
     path, anchor = path or pointer, anchor or ""
     local chapter = chapters[1]
-    if path == "docs/api.md" and (anchor == "annotations" or anchor:match("^annotation%-")) then
+    if path == "docs/api.md" and (anchor == "annotations" or anchor:startswith("annotation-")) then
         local items = require("nupp.tools.doc.annotationapi").items()
         for _, item in ipairs(items) do
             if item.path == anchor or anchor == "annotations" then
@@ -3326,7 +3342,7 @@ export function pointerSections(pointer: string, root: string?): {{
         return found
     end
     local code = anchor:upper()
-    if path == "docs/reference/diagnostics.md" and code:match("^NUPP%d+$") then
+    if path == "docs/reference/diagnostics.md" and POINTER_SECTIONS:test(code) then
         local entry = explain.lookup(code)
         if entry and not entry.family then
             local section = Section(
@@ -3339,7 +3355,7 @@ export function pointerSections(pointer: string, root: string?): {{
             return found
         end
     end
-    local safe = path:match("^docs/[%w%-%._/]+%.md$") and not path:find("%.%.")
+    local safe = SAFE:find(path)?.text and not path:has("..")
     local source = root and safe and require("nupp.compiler.fs").readFile(root .. "/" .. path) or nil
     if source then
         local title, body = pageSection(source, anchor)
@@ -3404,7 +3420,7 @@ local function renderSection(out: {string}, section: Section, level: integer, in
         out[#out + 1] = heading(level, section.title)
         out[#out + 1] = ""
     end
-    out[#out + 1] = (section.body:gsub("^%s+", ""):gsub("%s+$", ""))
+    out[#out + 1] = (section.body:trimstart():trimend())
     out[#out + 1] = ""
     local names: {string} = {}
     for name in pairs(section.context or {}) do
@@ -3416,13 +3432,13 @@ local function renderSection(out: {string}, section: Section, level: integer, in
         out[#out + 1] = "`" .. name .. "`:"
         out[#out + 1] = ""
         out[#out + 1] = "```nupp"
-        out[#out + 1] = ((source as string):gsub("^%s+", ""):gsub("%s+$", ""))
+        out[#out + 1] = ((source as string):trimstart():trimend())
         out[#out + 1] = "```"
         out[#out + 1] = ""
     end
     if section.example then
         out[#out + 1] = "```nupp"
-        out[#out + 1] = (section.example:gsub("^%s+", ""):gsub("%s+$", ""))
+        out[#out + 1] = (section.example:trimstart():trimend())
         out[#out + 1] = "```"
         out[#out + 1] = ""
     end
@@ -3471,7 +3487,7 @@ export function markdown(opts: {level: integer?}?): string
         renderChapter(out, chapter, base + 2)
     end
 
-    return (table.concat(out, "\n"):gsub("\n+$", ""))
+    return (MARKDOWN:replace(table.concat(out, "\n"), ""))
 end
 
 --- A section on its own, titled so a reader can see which chapter it came from.
@@ -3489,7 +3505,7 @@ export function sectionMarkdown(section: Section, chapter: Chapter): string
     local out: {string} = {"# " .. section.title, "", from, ""}
     renderSection(out, section, 2, false)
 
-    return (table.concat(out, "\n"):gsub("\n+$", ""))
+    return (MARKDOWN:replace(table.concat(out, "\n"), ""))
 end
 
 --- A focused chapter as a standalone Markdown reference.
@@ -3499,7 +3515,7 @@ end
 export function chapterMarkdown(chapter: Chapter): string
     local out: {string} = {"# Nupp " .. chapter.title .. " reference", "", chapter.summary, ""}
     renderChapter(out, chapter, 2)
-    return (table.concat(out, "\n"):gsub("\n+$", ""))
+    return (MARKDOWN:replace(table.concat(out, "\n"), ""))
 end
 
 --- The same reference as an agent skill: YAML frontmatter naming it and saying when to

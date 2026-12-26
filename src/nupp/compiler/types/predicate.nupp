@@ -151,9 +151,9 @@ local function literalOf(node: cst.Node?): string?, any
         end -- a long string
         return text, lexer.stringValue(text) or text:sub(2, -2)
     elseif kind == "number" and node.token then
-        local text = node.token.text:gsub("_", "")
+        local text = node.token.text:replace("_", "")
         local lower = text:lower()
-        if lower:match("ull$") or lower:match("ll$") or lower:match("i$") then
+        if lower:endswith("ull") or lower:endswith("ll") or lower:endswith("i") then
             return nil
         end
         local value = tonumber(text)

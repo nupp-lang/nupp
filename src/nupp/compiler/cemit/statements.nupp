@@ -13,6 +13,11 @@ local types = require("nupp.compiler.cemit.types")
 local closure = require("nupp.compiler.cemit.closure")
 local writer = require("nupp.compiler.cemit.writer")
 local expressions = require("nupp.compiler.cemit.expressions")
+const regex = require("regex")
+
+const BODY = regex.compile("(?s)^[[:space:]]*---?[[:space:]]?(.*)$")
+const COMMENTS = regex.compile([=[^[[:space:]]*--\[]=])
+const MODULE_NAME = regex.compile([[(?s)^(.*?)\#(.+)$]])
 
 const INTRINSICS = "nupp.runtime.vm.intrinsics"
 
@@ -56,9 +61,9 @@ export function comments(w: any, after: integer, before: integer): nil
     local block: {string} = {}
     for at = after + 1, before - 1 do
         local textLine = lines[at]
-        local body = textLine and textLine:match("^%s*%-%-%-?%s?(.*)$")
-        if body ~= nil and not textLine:match("^%s*%-%-%[") then
-            block[#block + 1] = (body as string):gsub("%*/", "* /")
+        local body = textLine and BODY:find(textLine)?.:get(1)
+        if body ~= nil and not COMMENTS:test(textLine) then
+            block[#block + 1] = (body as string):replace("*/", "* /")
         elseif #block > 0 then
             break
         end
@@ -82,7 +87,8 @@ end
 
 local function cleanupCall(w: any, owner: any): string
     local cleanup = assert(owner.type.cleanups and owner.type.cleanups[1], "cemit: affine without a cleanup")
-    local moduleName, name = (cleanup.key as string):match("^(.-)#(.+)$")
+    local moduleNameMatch = MODULE_NAME:find((cleanup.key as string))
+    local moduleName, name = moduleNameMatch?.:get(1), moduleNameMatch?.:get(2) as string
     local m = assert(w.state.modules[moduleName], "cemit: cleanup module " .. tostring(moduleName))
     local target = assert(m.scope.functions[name], "cemit: cleanup " .. tostring(cleanup.key))
     local list = {owner.name}

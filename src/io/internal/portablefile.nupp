@@ -1,5 +1,3 @@
-@!internal
-
 module io.internal.portablefile
 
 const {type Provider} = require("io.internal.files.contracts")
@@ -35,7 +33,7 @@ local function normalized(mode: string?): string
     if string.match(selected, "^[rwa]b?%+?$") == nil and string.match(selected, "^[rwa]%+b$") == nil then
         error("bad argument #2 to 'open' (invalid mode)", 3)
     end
-    selected = string.gsub(selected, "b", "")
+    selected = selected:replace("b", "")
     if not MODES[selected] then
         error("bad argument #2 to 'open' (invalid mode)", 3)
     end
@@ -87,8 +85,8 @@ local close: @nosuspend function(file: any): (boolean?, string?) = function(file
 end
 
 local function wrap(backend: any, mode: string): any
-    local writable = string.sub(mode, 1, 1) ~= "r" or string.find(mode, "+", 1, true) ~= nil
-    local readable = string.sub(mode, 1, 1) == "r" or string.find(mode, "+", 1, true) ~= nil
+    local writable = string.sub(mode, 1, 1) ~= "r" or mode:has("+")
+    local readable = string.sub(mode, 1, 1) == "r" or mode:has("+")
     local data: any = {
         state = {reaped = false, filetext = false},
         _backend = backend,

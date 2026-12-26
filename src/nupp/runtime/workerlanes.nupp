@@ -1,4 +1,3 @@
-@!internal
 --[[
 Requests and replies between core instances on worker lanes, over the C
 bridge's workers (native/corebridge/worker.h).
@@ -28,6 +27,7 @@ local admittedCode = require("nupp.runtime.coderecipe")
 const span = require("bytes.span")
 const storage = require("nupp.runtime.storage")
 local metatable = require("nupp.internal.metatable")
+const textparts = require("nupp.util.internal.textparts")
 
 -- Messages cross as counted bytes, so they carry any byte, NUL included: a
 -- string goes as a span over its own bytes, and what comes back is copied
@@ -223,7 +223,7 @@ local function rendered(problem: any): string
     end
     lines[#lines + 1] = "stack traceback:\n\t[nupp-worker]"
     local trace = debug.traceback("", 2) as string
-    for line in trace:gmatch("[^\n]+") do
+    for _, line in ipairs(textparts.pieces(trace, "\n")) do
         local trimmed = line:match("^%s*(.-)$") as string
         if trimmed ~= "" and trimmed ~= "stack traceback:" then
             lines[#lines + 1] = "\t" .. trimmed

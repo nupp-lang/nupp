@@ -1,5 +1,3 @@
-@!internal
-
 --[[
 Starts a child process and drains its streams without deadlocking.
 
@@ -1587,7 +1585,7 @@ validateOptions = function(options: shared.SpawnOptions): nil
         end
         -- The child would split such a name at its first `=` and see another
         -- variable altogether.
-        if name == "" or name:find("=", 1, true) ~= nil then
+        if name == "" or name:has("=") then
             error("nupp: process env names must be non-empty and contain no '='", 3)
         end
     end

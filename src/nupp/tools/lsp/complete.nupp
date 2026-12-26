@@ -12,6 +12,9 @@ local tree = require("nupp.tools.lsp.tree")
 local wire = require("nupp.tools.lsp.wire")
 local semantic = require("nupp.tools.lsp.semantic")
 const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const LINE = regex.compile([[([^\n]*)$]])
 
 const REQUIRE_PREFIX = regex.compile([=[\brequire[[:space:]]*\([[:space:]]*["']([^"']*)$]=], {unicode = false})
 
@@ -401,7 +404,7 @@ local TYPE_KINDS = {type = true, ["struct"] = true, ["interface"] = true, typePa
 --- deliberately a lexical question over the current line.
 export function requirePrefix(source: string, offset: integer): string?
     local before = source:sub(1, math.max(0, offset - 1))
-    local line = before:match("([^\n]*)$") or ""
+    local line = LINE:find(before)?.:get(1) or ""
 
     return (REQUIRE_PREFIX:find(line)?.:get(1))
 end
@@ -591,7 +594,7 @@ export function install(s: Session, nav: Navigation): Api
                         and not s.inc.env.moduleAccess(s.inc.env, doc.result.moduleName, declared)
                     then
                         local rest = declared:sub(#childPrefix + 1)
-                        local child = rest:match("^[^.]+")
+                        local child = textparts.first(rest, ".")
                         if child then
                             add(child, "module", nil, nil, 1)
                             namespace = true
@@ -667,7 +670,7 @@ export function install(s: Session, nav: Navigation): Api
         local roots: {boolean} = {}
         for moduleName in pairs(s.inc.projectIndex().declaredModules or {}) do
             if not s.inc.env.moduleAccess(s.inc.env, doc.result.moduleName, moduleName) then
-                roots[moduleName:match("^[^.]+") or moduleName] = true
+                roots[textparts.first(moduleName, ".") or moduleName] = true
             end
         end
         for root in pairs(roots) do

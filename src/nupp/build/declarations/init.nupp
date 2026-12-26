@@ -26,6 +26,12 @@ local bindingtimes = require("nupp.build.declarations.bindingtimes")
 local builders = require("nupp.build.declarations.builders")
 local numbering = require("nupp.build.declarations.numbering")
 local fs = require("nupp.compiler.fs")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const TYPE_NAME = regex.compile([[^[^.]+\.([^.]+)]])
+const STEP = regex.compile([[declare\.Static<([^<>]*)>]])
+const MODULE = regex.compile([[\nconst [0-9A-Za-z_]+ = require\("(nupp\.runtime\.[0-9A-Za-z_.]+)"\)]])
 
 local {type Family} = require("nupp.build.declarations.families")
 local {type Numbering} = require("nupp.build.declarations.numbering")
@@ -142,7 +148,7 @@ end
 --- The handler an opcode's arm runs: `ADD.I64` is `addI64`.
 export function handlerName(opcode: string): string
     local parts: {string} = {}
-    for part in opcode:gmatch("[^%.]+") do
+    for _, part in ipairs(textparts.pieces(opcode, ".")) do
         if #parts == 0 then
             parts[1] = part:lower()
         else
@@ -155,7 +161,7 @@ end
 
 --- The constant the step module numbers `opcode` under: `ADD.I64` is `ADD_I64`.
 export function constantName(opcode: string): string
-    return (opcode:gsub("%.", "_"))
+    return (opcode:replace(".", "_"))
 end
 
 -- The opcodes one declaration names.
@@ -187,7 +193,7 @@ local function operandFields(
     vectors: {[string]: string},
     target: string?
 ): {Field}
-    local typeName = name:match("^[^%.]+%.([^%.]+)")
+    local typeName = (TYPE_NAME:find(name)?.:get(1))
     local all: {[string]: string} = {}
     for place, text in pairs(operands) do
         all[place] = text
@@ -204,7 +210,7 @@ local function operandFields(
         if at == nil then
             fail(("%s:%d: %s has operand %s, not one of a, b, c, d and w"):format(path, line, name, place))
         end
-        local defines = text:match("^out ") ~= nil
+        local defines = text:startswith("out ")
         local class = defines and text:sub(5) or text
         if class == "t" then
             class = typeName and TYPE_CLASSES[typeName] or ""
@@ -377,7 +383,7 @@ end
 -- Each body line indented by `extra` more spaces.
 local function indent(text: string, extra: string): string
     local lines: {string} = {}
-    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    for _, line in ipairs(text:split("\n")) do
         lines[#lines + 1] = line == "" and "" or extra .. line
     end
 
@@ -442,7 +448,7 @@ local function callArguments(text: string, open: integer): ({string}?, integer?)
             depth -= 1
             if depth == 0 then
                 local last = text:sub(start, at - 1)
-                if last:find("%S") ~= nil or #arguments > 0 then
+                if last:trim() ~= "" or #arguments > 0 then
                     arguments[#arguments + 1] = last
                 end
                 return arguments, at
@@ -458,8 +464,8 @@ end
 
 -- `argument` trimmed, in parentheses unless it is one name.
 local function operand(argument: string): string
-    local trimmed = argument:match("^%s*(.-)%s*$") or argument
-    if trimmed:find("^[%a_][%w_]*$") ~= nil then
+    local trimmed = argument:trim() or argument
+    if textparts.isname(trimmed) then
         return trimmed
     end
 
@@ -480,7 +486,7 @@ local function inlineOnce(text: string, inline: {[string]: families.Inline}): st
         local out: {string} = {}
         local from = 1
         while true do
-            local at = text:find(name .. "(", from, true)
+            local at = text:index(name .. "(", from)
             if at == nil then
                 break
             end
@@ -564,7 +570,7 @@ local function step(declared: {Family}, all: {Opcode}): string
     for _, family in ipairs(declared) do
         for _, helper in ipairs(family.helpers) do
             -- A binding time is the generator's to check; the step holds the type.
-            out[#out + 1] = (inlined(helper, inline):gsub("declare%.Static<([^<>]*)>", "%1"))
+            out[#out + 1] = (STEP:replace(inlined(helper, inline), "${1}"))
             out[#out + 1] = ""
         end
     end
@@ -769,7 +775,7 @@ export function generate(sources: Sources): {[string]: string}
     table.sort(files)
     local declared: {Family} = {}
     for _, file in ipairs(files) do
-        local name = file:gsub("%.nupp$", "")
+        local name = file:cutsuffix(".nupp")
         declared[#declared + 1] = families.read(name, FAMILY_DIRECTORY .. "/" .. file, sources.families[file] or "")
     end
     -- A file of helpers alone comes first, so every family's helpers and
@@ -840,12 +846,13 @@ export function sourcesAt(root: string): Sources
     local runtime: {[string]: string} = {}
     for _, path in ipairs(fs.listFiles(directory)) do
         local name = fs.basename(path)
-        if name:match("%.nupp$") then
+        if name:endswith(".nupp") then
             local text = read(path)
             sources.families[name] = text
-            for module in text:gmatch("\nconst [%w_]+ = require%(\"(nupp%.runtime%.[%w_%.]+)\"%)") do
+            for moduleMatch in MODULE:each(text) do
+                local module = moduleMatch:get(1) as string
                 if runtime[module] == nil then
-                    runtime[module] = read(fs.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp"))
+                    runtime[module] = read(fs.join(root, "src/" .. module:replace(".", "/") .. ".nupp"))
                 end
             end
         end

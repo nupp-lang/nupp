@@ -45,6 +45,12 @@ const SUFFIXES = {".nupp", "/init.nupp", ".lua", "/init.lua"}
 -- operation modules, and the units project's configuration.
 const COMPILER_SOURCES = "src/nupp/compiler"
 local nativebindings = require("nupp.compiler.vm.nativebindings")
+const regex = require("regex")
+
+const NAME = regex.compile([=[require[[:space:]]*\(?[[:space:]]*["']([0-9A-Za-z_.]+)["']]=])
+const NAME_PATTERN = regex.compile("@requires-dynamically[[:space:]]+([0-9A-Za-z_.]+)")
+const NAMED = regex.compile([[/([0-9A-Fa-f]+)/compiler\.image$]])
+
 const UNITS_PROJECT = "tests/core/units/nupp.lua"
 
 local function readFile(path: string): string?
@@ -66,7 +72,7 @@ end
 
 -- The file module `name` resolves to under `root`, relative to it, or nil.
 local function resolve(root: string, name: string): string?
-    local relative = name:gsub("%.", "/")
+    local relative = name:replace(".", "/")
     for _, base in ipairs(SEARCH) do
         for _, suffix in ipairs(SUFFIXES) do
             local path = base .. "/" .. relative .. suffix
@@ -83,10 +89,12 @@ end
 -- spaced, and its declared dynamic requires.
 local function named(source: string): {string}
     local names = {}
-    for name in source:gmatch("require%s*%(?%s*[\"']([%w_%.]+)[\"']") do
+    for nameMatch in NAME:each(source) do
+        local name = nameMatch:get(1) as string
         names[#names + 1] = name
     end
-    for name in source:gmatch("@requires%-dynamically%s+([%w_%.]+)") do
+    for nameMatch in NAME_PATTERN:each(source) do
+        local name = nameMatch:get(1) as string
         names[#names + 1] = name
     end
 
@@ -184,7 +192,7 @@ local function collect(
     local prefix = #fs.normalize(base)
     for _, path in ipairs(fs.listFiles(base)) do
         local rest = path:sub(prefix + 1)
-        if rest:sub(-#suffix) == suffix and (nested or not rest:find("/", 2, true)) then
+        if rest:sub(-#suffix) == suffix and (nested or not rest:index("/", 2)) then
             files[directory .. rest] = true
         end
     end
@@ -247,9 +255,9 @@ end
 -- else the checkout's selected one. Sources alone do not name it: a run on a
 -- generation older than its sources would keep code under their key.
 local function generation(root: string): string
-    local named = (os.getenv("NUPP_VM_CLI_IMAGE") or ""):match("/(%x+)/compiler%.image$")
+    local named = (NAMED:find((os.getenv("NUPP_VM_CLI_IMAGE") or ""))?.:get(1))
 
-    return named or (readFile(root .. "/.nupp/vm-cli/current") or ""):gsub("%s+$", "")
+    return named or (readFile(root .. "/.nupp/vm-cli/current") or ""):trimend()
 end
 
 -- The digest of every input. Any edit to one invalidates all kernels.
@@ -281,8 +289,8 @@ end
 -- its own module. Batch gates and milestones leave it unset, so every key there
 -- follows the compiler exactly: its sources and the generation running them.
 export function keyed(root: string, observe: (function(): string?)?): (string, boolean)
-    local requested = (os.getenv("NUPP_VM_CLI_IMAGE") or ""):find("/.nupp/native-producer/", 1, true) ~= nil
-        or (os.getenv("NUPP_VM_BINARY") or ""):find("/.nupp/native-producer/", 1, true) ~= nil
+    local requested = (os.getenv("NUPP_VM_CLI_IMAGE") or ""):has("/.nupp/native-producer/")
+        or (os.getenv("NUPP_VM_BINARY") or ""):has("/.nupp/native-producer/")
     local made = (requested or observe ~= nil) and produceridentity.running(root) or nil
     -- The outer selection store has no checked observations yet. Private
     -- builds keep only the kernels whose detached inputs were validated.

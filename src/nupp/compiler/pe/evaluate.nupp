@@ -46,6 +46,15 @@ local policy = require("nupp.compiler.pe.policy")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
 const {type Module} = require("nupp.compiler.pe.coreform")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const NARROW_LITERAL = regex.compile("^0[xX][0-9A-Fa-f]+$")
+const FAULT = regex.compile([=[ \[pe/[^\]]*\]$]=])
+const AT = regex.compile([[(pe/[0-9A-Za-z]+\.nupp:[0-9]+)]])
+const OWNER_GRAPH = regex.compile(" at [^[:space:]]*[0-9]+:[0-9]+")
+const WHAT = regex.compile([=[(?s)^(.*?)( \[pe/[^\]]*\])$]=])
+
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
 
 -- How a statement list stopped early in a loop run at evaluation time.
@@ -1006,7 +1015,7 @@ local function narrowLiteral(written: any, kind: string, value: integer): boolea
     end
     local text = written.operand.token.text
 
-    return (text:match("^%d+$") ~= nil or text:match("^0[xX]%x+$") ~= nil) and value <= 0 and value >= -0x80000000
+    return (textparts.isdigits(text) or NARROW_LITERAL:test(text)) and value <= 0 and value >= -0x80000000
 end
 
 -- `b`, the right operand of core comparison `e` whose left operand is `a`, as a
@@ -4808,12 +4817,12 @@ export function fault(problem: any): any
         return problem
     end
     local text = tostring(problem)
-    if text:find("^evaluate: ") or text:find("^core form: ") or text:find(" %[pe/[^%]]*%]$") then
+    if text:startswith("evaluate: ") or text:startswith("core form: ") or FAULT:test(text) then
         return text
     end
     local frames: {string} = {}
-    for line in debug.traceback("", 2):gmatch("[^\n]+") do
-        local at = line:match("(pe/[%w]+%.nupp:%d+)")
+    for _, line in ipairs(textparts.pieces(debug.traceback("", 2), "\n")) do
+        local at = (AT:find(line)?.:get(1))
         if at ~= nil and #frames < 4 then
             frames[#frames + 1] = at
         end
@@ -4842,8 +4851,9 @@ export function ownerGraph(m: Module, p: any, owner: any, options: any?): any
             local token: any = rolled.lowering and cst.firstToken(rolled.lowering)
             local at = rolled.builder
             local line = token and token.line or at and at.line or 0
-            if line > 0 and not made:find(" at %S*%d+:%d+") then
-                local what, frames = made:match("^(.-)( %[pe/[^%]]*%])$")
+            if line > 0 and not OWNER_GRAPH:test(made) then
+                local whatMatch = WHAT:find(made)
+                local what, frames = whatMatch?.:get(1), whatMatch?.:get(2) as string
                 local path = tostring(owner.scope.path)
                 local column = token and token.col or at.col
                 made = string.format("%s at %s:%d:%d%s", what or made, path, line, column, frames or "")

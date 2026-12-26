@@ -24,12 +24,20 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local T = require("nupp.compiler.types")
 local annotationMod = require("nupp.compiler.annotations")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const PATH = regex.compile([[^docs/([^#]+)\.md(\#?[^#]*)$]])
+const FOLDER_PATHS = regex.compile("^[Ff][Ii][Ll][Ee]:")
+const PATH_PATTERN = regex.compile("(?s)^(.*):([0-9]+)$")
+const LENGTH = regex.compile("^[Cc]ontent-[Ll]ength:[[:space:]]*([0-9]+)")
 
 --- Where a documentation pointer is published: a repository path and anchor, such as
 --- `docs/api.md#annotation-gpu`, as the route the site gives that page.
 --- `index.md` names the directory holding it. Nil for anything not under `docs/`.
 export function siteUrl(pointer: string): string?
-    local path, anchor = pointer:match("^docs/([^#]+)%.md(#?[^#]*)$")
+    local pathMatch = PATH:find(pointer)
+    local path, anchor = pathMatch?.:get(1), pathMatch?.:get(2) as string
     if not path then
         return nil
     end
@@ -585,7 +593,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local paths = {}
         for _, folder in ipairs(list or {}) do
             local uri = type(folder) == "table" and folder.uri or folder
-            if type(uri) == "string" and uri:match("^[Ff][Ii][Ll][Ee]:") then
+            if type(uri) == "string" and FOLDER_PATHS:test(uri) then
                 paths[#paths + 1] = uriToPath(uri)
             end
         end
@@ -723,8 +731,8 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local changes: {any} = {}
         for _, change in ipairs(params.changes or {}) do
             local uri = type(change.uri) == "string" and change.uri or ""
-            if uri:match("^[Ff][Ii][Ll][Ee]:") and not uri:find("/%.nupp/") then
-                if uri:match("/nupp%.lua$") then
+            if FOLDER_PATHS:test(uri) and not uri:has("/.nupp/") then
+                if uri:endswith("/nupp.lua") then
                     -- A manifest is where dependencies are named, so what was resolved
                     -- under the old one says nothing about the new one. Confirming a
                     -- checkout already at its pinned revision is a local read, so this
@@ -866,7 +874,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 if #literal > 160 then
                     literal = literal:sub(1, 157) .. "..."
                 end
-                value = value .. "\n\nCanonical value: `" .. literal:gsub("`", "\\`") .. "`"
+                value = value .. "\n\nCanonical value: `" .. literal:replace("`", "\\`") .. "`"
             elseif comptimeNode.materializationObservation then
                 local observation = comptimeNode.materializationObservation
                 value = value .. (
@@ -1013,7 +1021,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
         local function add(path, source)
             path = fs.canonical(path)
-            if path:match("%.nupp$") and not byPath[path] then
+            if path:endswith(".nupp") and not byPath[path] then
                 local entry = {file = path, text = source}
                 sources[#sources + 1], byPath[path] = entry, entry
             end
@@ -1399,7 +1407,8 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         end
 
         local function movedKey(key: string?): string?
-            local path, offset = (key or ""):match("^(.*):(%d+)$")
+            local pathMatchFound = PATH_PATTERN:find((key or ""))
+            local path, offset = pathMatchFound?.:get(1), pathMatchFound?.:get(2) as string
             if not path or not offset then
                 return key
             end
@@ -1469,7 +1478,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     handlers["textDocument/rename"] = function(id, params)
         local newName = params and params.newName
-        if not newName or not newName:match("^[A-Za-z_][A-Za-z0-9_]*$") or lexer.KEYWORDS[newName] then
+        if not newName or not textparts.isname(newName) or lexer.KEYWORDS[newName] then
             respondError(id, -32602, "new name is not a valid identifier")
             return
         end
@@ -1782,7 +1791,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             for _, path in ipairs(s.inc.projectFiles()) do
                 local doc = open[path]
                 local source = doc and doc.text or s.inc.fileText(path)
-                if source and source:lower():find(wanted, 1, true) then
+                if source and source:lower():has(wanted) then
                     local result = doc and doc.result
                     if not result then
                         local checked = s.inc.checkFile(path)
@@ -1791,7 +1800,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                     local uri = pathToUri(path)
                     for _, symbol in ipairs(result and result.root and documentSymbols(result, source) or {}) do
                         local isFunction = symbol.kind == SYMBOL_KINDS["function"] or symbol.kind == SYMBOL_KINDS.method
-                        if isFunction and symbol.name:lower():find(wanted, 1, true) then
+                        if isFunction and symbol.name:lower():has(wanted) then
                             local start = symbol.selectionRange.start
                             seen[uri .. ":" .. start.line .. ":" .. start.character] = true
                             found[
@@ -1809,7 +1818,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             end
         end
         for name, entries in pairs(s.inc.projectIndex().byName or {}) do
-            if query == "" or name:lower():find(query:lower(), 1, true) then
+            if query == "" or name:lower():has(query:lower()) then
                 for _, entry in ipairs(entries) do
                     local location = definitionLocation(entry.definition)
                     local start = location ~= json.NULL and location.range.start or nil
@@ -2046,11 +2055,11 @@ export function readerMain(): integer
             if line == nil then
                 return 0
             end
-            line = line:gsub("\r$", "")
+            line = line:cutsuffix("\13")
             if line == "" then
                 break
             end
-            local length = line:match("^[Cc]ontent%-[Ll]ength:%s*(%d+)")
+            local length = (LENGTH:find(line)?.:get(1))
             if length then
                 -- Checked before anything is read, because reading is what allocates:
                 -- asked for a length nobody could send, the read itself runs the

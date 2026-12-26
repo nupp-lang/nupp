@@ -23,6 +23,9 @@ local stepHandlers = require("nupp.compiler.pe.handlers")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local json = require("serde.json")
 local targetlayout = require("nupp.compiler.targetlayout")
+const regex = require("regex")
+
+const REQUIRED = regex.compile([[require\("([0-9A-Za-z.]+)"\)]])
 
 -- Cache keys use the build's content digest, which the CLI answers natively:
 -- SHA-256 in Nupp ran at about 75 KB/s here, and hashing the lowering's 2 MB
@@ -39,7 +42,8 @@ local function moduleDigests(sources: {[string]: string}): {[string]: string}
     local requires = {}
     for name, source in pairs(sources) do
         local list = {}
-        for required in source:gmatch("require%(\"([%w%.]+)\"%)") do
+        for requiredMatch in REQUIRED:each(source) do
+            local required = requiredMatch:get(1) as string
             if sources[required] then
                 list[#list + 1] = required
             end

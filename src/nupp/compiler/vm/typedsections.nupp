@@ -88,7 +88,7 @@ end
 --- `digests` by module name: the empty string where the build records none.
 export function identify(held: Sections, digests: {[string]: string}): nil
     for _, entry in ipairs(held.pool) do
-        local at = entry.type.symbol:find(RUNTIME_KEY, 1, true)
+        local at = entry.type.symbol:index(RUNTIME_KEY)
         if at ~= nil then
             entry.type.digest = digests[entry.type.symbol:sub(1, at - 1)] or ""
         end

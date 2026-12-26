@@ -1,4 +1,3 @@
-@!internal
 module io.internal.uri
 
 local uriTypes = require("io.internal.uritypes")
@@ -40,7 +39,7 @@ local function fromComponents(components: any): (string?, string?)
     -- A colon in a host ends it and starts the port, unless it is inside an
     -- IPv6 literal's brackets.
     local host = components.host
-    if host ~= nil and (host as string):find(":", 1, true) ~= nil and not (host as string):match("^%[[^%]]*%]$") then
+    if host ~= nil and (host as string):has(":") and not (host as string):match("^%[[^%]]*%]$") then
         return nil, "nupp: URI component host cannot contain a component delimiter"
     end
     -- RFC 3986 section 3.3: beside an authority a path is empty or rooted, and

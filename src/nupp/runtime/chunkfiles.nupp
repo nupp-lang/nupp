@@ -1,5 +1,3 @@
-@!internal
-
 --[[
 Lua source compiled to binary chunks ahead of time, on the host, for a core
 that cannot compile text itself: `loadfile` and `dofile` answer the chunk
@@ -39,7 +37,7 @@ export function execLineSkipped(text: string): string
     if text:sub(1, 1) ~= "#" then
         return text
     end
-    local at = text:find("\n", 1, true)
+    local at = text:index("\n")
 
     return at and text:sub(at) or ""
 end

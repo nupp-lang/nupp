@@ -1,4 +1,3 @@
-@!internal
 module nupp.runtime.provider.corefiles
 
 const filesystem = require("nupp.runtime.filesystem")
@@ -54,7 +53,7 @@ export function setReadOnly(path: string, readonly: boolean): (boolean, string?)
 end
 
 export function remove(path: string, recursive: boolean): (boolean, string?)
-    if path:find("\0", 1, true) then
+    if path:has("\0") then
         return false, errors.reason(INVALID)
     end
     if recursive then
@@ -69,7 +68,7 @@ export function remove(path: string, recursive: boolean): (boolean, string?)
 end
 
 export function rename(from: string, to: string): (boolean, string?)
-    if from:find("\0", 1, true) or to:find("\0", 1, true) then
+    if from:has("\0") or to:has("\0") then
         return false, errors.reason(INVALID)
     end
     return errors.done(calls.rename(from, to))

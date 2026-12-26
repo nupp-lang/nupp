@@ -1,5 +1,10 @@
 module nupp.compiler.cemit.names
 
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const PARENT = regex.compile([[([^.]+)\.([^.]+)$]])
+
 -- C names for what the native core's Nupp declares: a module's exports are
 -- `prefix_name`, its prefix the module's last segment (its parent's
 -- prepended where two modules share one); its constants `PREFIX_NAME`; a
@@ -17,10 +22,10 @@ const DECLARED = [[NULL errno stdin stdout stderr main signal alignof offsetof a
 
 local keywords: {[string]: boolean} = {}
 local declared: {[string]: boolean} = {}
-for word in KEYWORDS:gmatch("%S+") do
+for _, word in ipairs(KEYWORDS:fields()) do
     keywords[word] = true
 end
-for word in DECLARED:gmatch("%S+") do
+for _, word in ipairs(DECLARED:fields()) do
     declared[word] = true
 end
 
@@ -47,12 +52,13 @@ end
 export function prefixes(moduleNames: {string}): {[string]: string}
     local counts: {[string]: integer} = {}
     for _, name in ipairs(moduleNames) do
-        local last = name:match("([^.]+)$") as string
+        local last = textparts.last(name, ".") as string
         counts[last] = (counts[last] or 0) + 1
     end
     local result: {[string]: string} = {}
     for _, name in ipairs(moduleNames) do
-        local parent, last = name:match("([^.]+)%.([^.]+)$")
+        local parentMatch = PARENT:find(name)
+        local parent, last = parentMatch?.:get(1), parentMatch?.:get(2) as string
         if (counts[last as string] or 0) > 1 then
             result[name] = (parent as string) .. (last as string)
         else
@@ -70,6 +76,6 @@ end
 
 -- A C string literal of `text`.
 export function quoted(text: string): string
-    local escaped = text:gsub("\\", "\\\\"):gsub("\"", "\\\""):gsub("\n", "\\n")
+    local escaped = text:replace("\\", "\\\\"):replace("\"", "\\\""):replace("\n", "\\n")
     return "\"" .. escaped .. "\""
 end

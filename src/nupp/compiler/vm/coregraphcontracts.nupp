@@ -11,6 +11,10 @@ local cst = require("nupp.compiler.syntax.cst")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
 local metatable = require("nupp.internal.metatable")
+const regex = require("regex")
+
+const KEY = regex.compile("^[A-Za-z_][A-Za-z0-9_]*$")
+
 local bounds = schema.limits()
 
 local function need(ok: any, message: string): any
@@ -42,9 +46,7 @@ local function fields(value: any, allowed: string): nil
     plain(value)
     for key in pairs(value) do
         need(
-            type(key) == "string"
-            and key:match("^[A-Za-z_][A-Za-z0-9_]*$")
-            and (" " .. allowed .. " "):find(" " .. key .. " ", 1, true),
+            type(key) == "string" and KEY:find(key)?.text and (" " .. allowed .. " "):index(" " .. key .. " "),
             "unknown semantic field " .. tostring(key)
         )
     end

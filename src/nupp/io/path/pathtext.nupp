@@ -1,5 +1,3 @@
-@!internal
-
 --[[
 Path text, as rules about characters.
 
@@ -185,7 +183,7 @@ local function finishPath(value: string, windows: boolean): string
         return value
     end
 
-    return (value:gsub("\\", "/"))
+    return (value:replace("\\", "/"))
 end
 
 --- Resolves what can be resolved without asking the filesystem.

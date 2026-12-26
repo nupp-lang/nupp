@@ -75,6 +75,10 @@ local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
 local comments = require("nupp.tools.fmt.comments")
 local spacing = require("nupp.tools.fmt.spacing")
+const regex = require("regex")
+
+const TEXT = regex.compile([[\n+$]])
+const INLINE_BLOCK_COMMENT = regex.compile([[^--\[=*\[]])
 
 local INDENT = "    "
 local WIDTH: integer = 120
@@ -906,7 +910,7 @@ local function collectItems(tokens)
         for triviaIndex = 1, tok.triviaCount do
             local kind, text = lexer.triviaFields(tok, triviaIndex)
             if kind == "whitespace" then
-                local _, n = text:gsub("\n", "")
+                local _, n = text:replace("\n", "")
                 pending = pending + n
             elseif kind == "comment" then
                 local prev = items[#items]
@@ -924,8 +928,8 @@ local function collectItems(tokens)
                     push({kind = "comment", text = text})
                 end
             else -- hashbang, BOM (hashbang trivia carries its own newline)
-                local _, n = text:gsub("\n", "")
-                push({kind = "raw", text = (text:gsub("\n+$", ""))})
+                local _, n = text:replace("\n", "")
+                push({kind = "raw", text = (TEXT:replace(text, ""))})
                 pending = pending + n
             end
         end
@@ -956,7 +960,7 @@ end
 -- one there, and honouring it would make the next pass lay the line out differently.
 -- A block comment alone on its line, like a line comment, keeps its line.
 local function inlineBlockComment(item, following): boolean
-    if item.kind ~= "comment" or not item.text:match("^%-%-%[=*%[") then
+    if item.kind ~= "comment" or not INLINE_BLOCK_COMMENT:test(item.text) then
         return false
     end
     return item.nl == 0 or following ~= nil and following.nl == 0
@@ -1564,12 +1568,12 @@ local function render(lines)
                 rest[#rest + 1] = line.items[j]
             end
             if #rest > 0 then
-                push(((indentStr .. renderItems(rest)):gsub("%s+$", "")))
+                push(((indentStr .. renderItems(rest)):trimend()))
             end
         else
             local body = renderItems(line.items)
             if body ~= "" then
-                push(((indentStr .. body):gsub("%s+$", "")))
+                push(((indentStr .. body):trimend()))
             end
         end
         -- blank line after a documented declaration, unless the scope closes right

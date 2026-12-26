@@ -52,9 +52,9 @@ export function hostSystem(): string
     if key == nil then
         return package.config:sub(1, 1) == "\\" and "windows" or "linux"
     end
-    if key:find("darwin", 1, true) then
+    if key:has("darwin") then
         return "darwin"
-    elseif key:find("windows", 1, true) then
+    elseif key:has("windows") then
         return "windows"
     end
 

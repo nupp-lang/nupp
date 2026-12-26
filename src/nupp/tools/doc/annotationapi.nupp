@@ -6,6 +6,10 @@ local fileDirectives = require("nupp.compiler.syntax.filedirectives")
 local docblock = require("nupp.compiler.syntax.docblock")
 local prose = require("nupp.tools.doc.annotationprose")
 local extractMod = require("nupp.tools.doc.internal.extract")
+const regex = require("regex")
+
+const PATH = regex.compile("^!")
+
 const {type Item} = require("nupp.tools.doc.internal.extract")
 
 -- Hydration only needs type constructors. These describe the same schemas without
@@ -40,11 +44,11 @@ local TYPE_TEXT: registryMod.TypeAPI = {
 }
 
 local function item(name: string, definition: any, directive: boolean?): Item
-    local path = "annotation-" .. name:gsub("^!", "file-")
+    local path = "annotation-" .. PATH:replace(name, "file-")
     local targets = directive and {"file"} or definition.targets
     local policy = directive and "none" or definition.arguments
     local description = prose[name]
-    local details = description and not description:match("^See ") and {description}
+    local details = description and not description:startswith("See ") and {description}
         or {definition.doc or "", "", description or ""}
     if not prose[name] and definition.guidePath then
         details[#details + 1] = "See the [language contract](" .. definition.guidePath .. ")."

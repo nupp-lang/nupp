@@ -9,6 +9,7 @@ module nupp.compiler.annotations
 
 local apiidentity = require("nupp.compiler.apiidentity")
 local pathtext = require("nupp.io.path.pathtext")
+const textparts = require("nupp.util.internal.textparts")
 
 local function sameSource(left, right)
     if type(left) == "string" and type(right) == "string" then
@@ -103,7 +104,7 @@ export type Registry = {
 local registryMethods = {}
 
 local function identifier(name)
-    return type(name) == "string" and name:match("^[%a_][%w_]*$") ~= nil
+    return type(name) == "string" and textparts.isname(name)
 end
 
 function registryMethods:define(spec)
@@ -484,7 +485,7 @@ export function new(withBuiltins: boolean?): Registry
     if withBuiltins ~= false then
         for _, spec in ipairs(BUILTINS) do
             local definition = assert(registry:define(spec))
-            definition.guidePath = not spec.docsPath:match("^docs/api%.md") and spec.docsPath or nil
+            definition.guidePath = not spec.docsPath:startswith("docs/api.md") and spec.docsPath or nil
             definition.docsPath = "docs/api.md#annotation-" .. definition.name
         end
     end
@@ -674,7 +675,7 @@ export function deprecationMarkdown(deprecated: Deprecation?): string?
         text = text .. " " .. deprecated.reason
     end
     if deprecated.replacement and deprecated.replacement ~= "" then
-        text = text .. " Use `" .. deprecated.replacement:gsub("`", "\\`") .. "` instead."
+        text = text .. " Use `" .. deprecated.replacement:replace("`", "\\`") .. "` instead."
     end
 
     return text
@@ -697,7 +698,7 @@ export function bindBuiltinDeclarations(
 
     local function resolve(path)
         local segments: {string} = {}
-        for segment in path:gmatch("[^.]+") do
+        for _, segment in ipairs(textparts.pieces(path, ".")) do
             segments[#segments + 1] = segment
         end
         for count = #segments, 1, -1 do

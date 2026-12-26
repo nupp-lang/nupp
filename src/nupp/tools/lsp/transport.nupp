@@ -16,6 +16,9 @@ the one thing that does end it, because the only way to skip one is to read it.
 module nupp.tools.lsp.transport
 
 local json = require("serde.json")
+const regex = require("regex")
+
+const DIGITS = regex.compile("[Cc]ontent-[Ll]ength:[[:space:]]*([0-9]+)")
 
 --- The largest body a frame may declare, in bytes. A document the editor opens
 --- travels in a frame, so this is also the largest file the server will take,
@@ -67,12 +70,12 @@ export function new(): Transport
     -- one. A bad frame must still be consumed: answering nil for it would leave every
     -- frame behind it waiting for input that may never come.
     local function frame(): (any, string?)
-        local headerEnd = buffered:find("\r\n\r\n", 1, true)
+        local headerEnd = buffered:index("\13\n\13\n")
         if not headerEnd then
             return nil
         end
         local header = buffered:sub(1, headerEnd - 1)
-        local digits = header:match("[Cc]ontent%-[Ll]ength:%s*(%d+)")
+        local digits = (DIGITS:find(header)?.:get(1))
         local bodyAt = headerEnd + 4
         if not digits then
             buffered = buffered:sub(bodyAt)

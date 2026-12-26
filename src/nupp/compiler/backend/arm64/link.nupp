@@ -5,6 +5,11 @@ local reader = require("nupp.compiler.backend.reader")
 local allocate = require("nupp.compiler.backend.allocate")
 local selector = require("nupp.compiler.backend.arm64.select")
 local arm = require("nupp.compiler.backend.arm64.encode")
+const regex = require("regex")
+
+const NAME = regex.compile("^N:([0-9A-Za-z_]+)$")
+const BUNDLE = regex.compile("^[0-9a-f]+$")
+const BUNDLE_PATTERN = regex.compile("^[0-9A-Za-z_]+$")
 
 export record Image
     words: {integer}
@@ -55,7 +60,7 @@ export function build(functions: {ir.Function}, entry: string, spill: boolean, b
             boundHost = "nupp_rt_power"
             boundSignature = ir.Signature(params = {ir.F64, ir.F64}, results = {ir.F64}, convention = ir.C)
         else
-            local name = assert(binding:match("^N:([%w_]+)$"), "S0 link: unknown indirect binding")
+            local name = assert(NAME:find(binding)?.:get(1), "S0 link: unknown indirect binding")
             boundTarget = assert(named[name], "S0 link: missing indirect target")
             boundSignature = functions[boundTarget].signature
             assert(boundSignature.convention == ir.INTERNAL, "S0 link: indirect target convention")
@@ -279,7 +284,7 @@ export function bundle(
     mode: string,
     binding: string?
 ): string
-    assert(digest:match("^[%da-f]+$") and #digest == 64, "S0 link: invalid layout digest")
+    assert(BUNDLE:find(digest)?.text and #digest == 64, "S0 link: invalid layout digest")
     local input = assert(io.open(corpus, "rb"))
     local image = build(reader.read(assert(input:read("*a"))), entry, mode == "spill", binding)
     input:close()
@@ -294,7 +299,7 @@ export function bundle(
     data:close()
     local names: {string} = {}
     for _, name in ipairs(image.imports) do
-        assert(name:match("^[%w_]+$"), "S0 link: invalid import name")
+        assert(BUNDLE_PATTERN:find(name)?.text, "S0 link: invalid import name")
         names[#names + 1] = "\"" .. name .. "\""
     end
     local manifest = assert(io.open(directory .. "/bundle.json", "wb"))

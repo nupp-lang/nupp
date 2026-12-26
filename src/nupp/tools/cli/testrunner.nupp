@@ -6,7 +6,7 @@ local metatable = require("nupp.internal.metatable")
 -- Worker commands are read by a POSIX shell on every supported test host. The
 -- Windows runner installs Git Bash before it starts a worker.
 local function shellQuote(text: string): string
-    return "'" .. text:gsub("'", "'\\''") .. "'"
+    return "'" .. text:replace("'", "'\\''") .. "'"
 end
 
 --- The program a worker runs: the checkout's `bin/nupp` under `compilerRoot`

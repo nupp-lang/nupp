@@ -15,6 +15,14 @@ module nupp.compiler.check.fixits
 local F = require("nupp.compiler.syntax.syntaxfields")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
+const regex = require("regex")
+
+const REPLACE_WITH_WORD = regex.compile("^[0-9A-Za-z_]")
+const REPLACE_WITH_WORD_PATTERN = regex.compile("[0-9A-Za-z_]")
+const REPLACE_WITH_WORD_PATTERN2 = regex.compile("[0-9A-Za-z_]$")
+const NAME = regex.compile("^[[:space:]]*([A-Za-z_][0-9A-Za-z_.]*)[[:space:]]*$")
+const MODULE = regex.compile([[(?s)^"(.*)"$]])
+const MODULE_PATTERN = regex.compile("(?s)^'(.*)'$")
 
 --- The edits a file's diagnostics can offer. Built once per file and asked, since
 --- none of it reads the walk's scopes, only the parse and the project index.
@@ -120,10 +128,10 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
         if type(source) == "string" then
             local before = source:sub(tok.offset - 1, tok.offset - 1)
             local after = source:sub(tok.offset + #tok.text, tok.offset + #tok.text)
-            if text:match("^[%w_]") and before:match("[%w_]") then
+            if REPLACE_WITH_WORD:test(text) and REPLACE_WITH_WORD_PATTERN:test(before) then
                 newText = " " .. newText
             end
-            if text:match("[%w_]$") and after:match("[%w_]") then
+            if REPLACE_WITH_WORD_PATTERN2:test(text) and REPLACE_WITH_WORD_PATTERN:test(after) then
                 newText = newText .. " "
             end
         end
@@ -139,7 +147,7 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
             return nil
         end
         local compared = tok.text
-        if not compared:match("^__") then
+        if not compared:startswith("__") then
             compared = compared:sub(1, 1) == "_" and "_" .. compared or "__" .. compared
         end
         local best, distance, tied = nil, nil, false
@@ -191,7 +199,7 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
     function self.castFix(expr: any, target: any): {any}?
         local first, last = syntaxview.firstToken(view, expr), syntaxview.lastToken(view, expr)
         local rendered = target and syntaxview.textOf(view, target) or ""
-        local name = rendered:match("^%s*([%a_][%w_%.]*)%s*$")
+        local name = (NAME:find(rendered)?.:get(1))
         if not first or not last or not name then
             return nil
         end
@@ -258,7 +266,11 @@ export function new(result: state.Parse, env: state.Env?, view: syntaxview.View)
                     local text = strTok and strTok.text or ""
                     found[
                         #found + 1
-                    ] = {stat = stat, name = names[1].text, module = text:match("^\"(.*)\"$") or text:match("^'(.*)'$")}
+                    ] = {
+                        stat = stat,
+                        name = names[1].text,
+                        module = MODULE:find(text)?.:get(1) or MODULE_PATTERN:find(text)?.:get(1)
+                    }
                 end
             end
         end

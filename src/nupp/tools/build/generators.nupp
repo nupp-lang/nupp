@@ -10,6 +10,9 @@ local fs = require("nupp.compiler.fs")
 local hash = require("nupp.compiler.hash")
 local process = require("nupp.compiler.process")
 local json = require("serde.json")
+const regex = require("regex")
+
+const DEPENDENCY_NAME = regex.compile("^([^/]+)/([^/]+)$")
 
 local function removeTree(path)
     if fs.exists(path) then
@@ -56,7 +59,8 @@ export function run(root: string, outDir: string, config: any, records: any, pre
     table.sort(names)
     for _, name in ipairs(names) do
         local configured = config.generators[name]
-        local dependencyName, providerName = configured.using:match("^([^/]+)/([^/]+)$")
+        local dependencyNameMatch = DEPENDENCY_NAME:find(configured.using)
+        local dependencyName, providerName = dependencyNameMatch?.:get(1), dependencyNameMatch?.:get(2) as string
         local record = deps.record(records, dependencyName as string, "tool")
         local capability, capabilityErr = capabilities.find(record, dependencyName as string, "generator", providerName)
         if not capability then

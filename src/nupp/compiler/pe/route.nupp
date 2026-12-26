@@ -24,6 +24,12 @@ local programgraph = require("nupp.compiler.vm.programgraph")
 local metatable = require("nupp.internal.metatable")
 const regex = require("regex")
 
+const CALLED = regex.compile("^[A-Za-z_]")
+const WHY = regex.compile("^[A-Za-z]+ graph: ")
+const WHAT = regex.compile("(?s)^(.*?) at ([0-9]+):([0-9]+)(.*)$")
+const WHAT_PATTERN = regex.compile("(?s)^(.*?) at [^[:space:]]+:([0-9]+):([0-9]+)(.*)$")
+const FRAMES = regex.compile([=[( \[pe/[^\]]*\])$]=])
+
 const POSITION = regex.compile([[^[^[:space:]:]+\.nupp:[0-9]+: ]])
 
 -- Why module initializer graph `g` does not load each of its checked require
@@ -126,7 +132,7 @@ local function called(owner: any): string
     end
     local name = tostring(owner.name)
 
-    return name:find("^[%a_]") and "function `" .. name .. "`" or "a function"
+    return CALLED:find(name)?.start and "function `" .. name .. "`" or "a function"
 end
 
 --- The compile error for `owner`, which the evaluator does not build for
@@ -135,15 +141,21 @@ end
 --- names none. Anything else the evaluator raises is a fault of the compiler,
 --- which the message says.
 export function failure(owner: any, reason: string): string
-    local why = reason:gsub("^evaluate: ", ""):gsub("^core form: ", ""):gsub("^%a+ graph: ", "")
+    local why = WHY:replace((reason:cutprefix("evaluate: "):cutprefix("core form: ")), "")
     local path = tostring(owner.scope.path)
     -- A rule names the chunk's path with its place; the evaluator and the core
     -- form give the line and column, and the evaluator the function after it.
-    local what, line, column, rest = why:match("^(.-) at (%d+):(%d+)(.*)$")
+    local whatMatch = WHAT:find(why)
+    local what, line, column, rest = whatMatch?.:get(
+        1
+    ), whatMatch?.:get(2) as string, whatMatch?.:get(3) as string, whatMatch?.:get(4) as string
     if what == nil then
-        what, line, column, rest = why:match("^(.-) at %S+:(%d+):(%d+)(.*)$")
+        local foundMatch = WHAT_PATTERN:find(why)
+        what, line, column, rest = foundMatch?.:get(
+            1
+        ), foundMatch?.:get(2) as string, foundMatch?.:get(3) as string, foundMatch?.:get(4) as string
     end
-    local frames = (rest or why):match("( %[pe/[^%]]*%])$") or ""
+    local frames = FRAMES:find((rest or why))?.:get(1) or ""
     if what == nil then
         local token: any = cst.firstToken(owner.node)
         what = frames ~= "" and why:sub(1, -#frames - 1) or why

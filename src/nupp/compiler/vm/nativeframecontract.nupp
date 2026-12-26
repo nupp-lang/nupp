@@ -538,7 +538,7 @@ local function assemble(returns: boolean): any
                     return units.graph(item.owner, unit.options(item.owner, abi), profile)
                 end)
                 need(
-                    not passed and tostring(failure):find("native final frame: " .. expected, 1, true),
+                    not passed and tostring(failure):index("native final frame: " .. expected),
                     "negative body missed dataflow refusal: " .. item.name .. ": " .. tostring(failure)
                 )
                 refusals[#refusals + 1] = {name = item.owner.name, diagnostic = tostring(failure)}

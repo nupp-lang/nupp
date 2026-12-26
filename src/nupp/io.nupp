@@ -1,5 +1,3 @@
-@!internal
-
 --[[
 Implements the reader and writer contracts exposed by [](io).
 ]]
@@ -195,7 +193,7 @@ local KIND_PATTERNS: {
 export function classify(message: string): Error.Kind
     const lowered = message:lower()
     for _, entry in ipairs(KIND_PATTERNS) do
-        if lowered:find(entry[2], 1, true) ~= nil then
+        if lowered:has(entry[2]) then
             return entry[1] as Error.Kind
         end
     end

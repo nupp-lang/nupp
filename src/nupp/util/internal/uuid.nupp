@@ -12,7 +12,7 @@ local function canonical(value: any, version: string): string
     if type(value) ~= "string" or #value ~= 36 then
         error("nupp: UUID provider returned an invalid version " .. version .. " UUID", 0)
     end
-    local compact = value:gsub("-", "")
+    local compact = value:replace("-", "")
     if value:sub(9, 9) ~= "-"
         or value:sub(14, 14) ~= "-"
         or value:sub(19, 19) ~= "-"

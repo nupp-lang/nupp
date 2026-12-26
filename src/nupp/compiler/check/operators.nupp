@@ -11,6 +11,10 @@ module nupp.compiler.check.operators
 local apiidentity = require("nupp.compiler.apiidentity")
 local consteval = require("nupp.compiler.types.consteval")
 local settypes = require("nupp.compiler.types.settypes")
+const regex = require("regex")
+const textparts = require("nupp.util.internal.textparts")
+
+const TEXT = regex.compile("[uUlL]+$")
 
 --- A set of operator tokens.
 local type Set = {[string]: boolean}
@@ -361,9 +365,9 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         if F.NumberLit.is(c.view, node) and F.NumberLit.token(c.view, node) then
-            local text = F.NumberLit.token(c.view, node).text:gsub("_", ""):gsub("[uUlL]+$", "")
+            local text = TEXT:replace((F.NumberLit.token(c.view, node).text:replace("_", "")), "")
             local wide = node.inferredType and (node.inferredType.tag == "int64" or node.inferredType.tag == "uint64")
-            if wide and text:match("^%d+$") then
+            if wide and textparts.isdigits(text) then
                 local word: integer = 0
                 for index = 1, #text do
                     word = word * 10 + (text:byte(index) as integer) - 48

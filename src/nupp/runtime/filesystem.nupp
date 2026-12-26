@@ -1,4 +1,3 @@
-@!internal
 module nupp.runtime.filesystem
 
 const calls = require("nupp.runtime.filesystemcalls")
@@ -157,7 +156,7 @@ export function list(path: string): ({Entry}?, string?)
     local entries: {Entry} = {}
     local offset = 1
     while offset <= #bytes do
-        local stop = assert(bytes:find("\0", offset, true), "filesystem entry lacks its terminator")
+        local stop = assert(bytes:index("\0", offset), "filesystem entry lacks its terminator")
         local name = bytes:sub(offset, stop - 1)
         local entry, failure = info(join(path, name), false)
         if entry == nil then

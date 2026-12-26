@@ -95,7 +95,7 @@ local function read(text: string, at: integer, bytes: integer): integer
 end
 
 local function stringAt(text: string, at: integer): string
-    local stop = need(text:find("\0", at + 1, true), "an unterminated name")
+    local stop = need(text:index("\0", at + 1), "an unterminated name")
     return text:sub(at + 1, stop - 1)
 end
 
