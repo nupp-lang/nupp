@@ -673,9 +673,8 @@ jobs:
       - name: Prepare the compiler
         uses: ./.github/actions/prepare
 
-      # It runs machine code through the core bridge, which links them.
+      # The random pass check runs its machine code in the bridge, which links them.
       - name: Restore the pinned C libraries
-        if: matrix.check == 'passes'
         uses: ./.github/actions/restore-c-libraries
 
       - name: Run the compiler check within 60 seconds

@@ -1,0 +1,96 @@
+--[[
+Programs for the tier 2 check (`tiers.nupp`) that move floats through records,
+arrays and calls, with what each answers written out. The interpreter is held to
+the same answers: one that converted a float on its way to memory would agree
+with itself, and with a tier 2 built from the same mistake. `tiercodes.nupp` has
+the storage no program lowers to yet.
+]]
+module tests.compiler.checks.tierfloats
+
+--- A program, the opcodes its lowering holds and what it answers.
+export type Program = {
+    name: string,
+    opcodes: {string},
+    source: string,
+    answers: {number}
+}
+
+-- Fractions, negatives, both zeros, the least and the greatest float, and
+-- whole numbers past the ends of either 64-bit integer.
+const VALUES = "{0.5, -0.25, -3.0, 0.1, -0.0, 5e-324, -1.7976931348623157e308, 9223372036854775808.0, -36893488147419103232.0}"
+
+const MOVED: {
+    number
+} = {0.5, -0.25, -3.0, 0.1, -0.0, 5e-324, -1.7976931348623157e308, 9223372036854775808.0, -36893488147419103232.0}
+
+const DOUBLED: {
+    number
+} = {-1.0, 0.5, 6.0, -0.2, 0.0, -1e-323, 1.0 / 0.0, -18446744073709551616.0, 73786976294838206464.0}
+
+-- What `move` answers for each of the values.
+const EACH = [[
+local out: {float64} = {}
+for index, value in ipairs(]]
+    .. VALUES
+    .. [[ as {float64}) do
+    out[index] = move(value)
+end
+return out
+]]
+
+--- Each program.
+export function all(): {Program}
+    return {
+        {
+            name = "floats in a frame record",
+            opcodes = {"STOREF.F64.FRAME", "LOADF.F64"},
+            source = [[
+local record Entry
+    count: int64
+    weight: float64
+end
+local function move(x: float64): float64
+    local entry = Entry(count = 1, weight = 1.5)
+    if x ~= 1.5 then
+        entry.count = entry.count * 2
+        entry.weight = x
+    end
+    return entry.weight
+end
+]]
+            .. EACH,
+            answers = MOVED
+        },
+        {
+            name = "floats in an array",
+            opcodes = {"UNBOX.F", "BOX.F"},
+            source = [[
+local held: {float64} = {1.5, 2.5}
+local function put(values: {float64}, index: int64, value: float64): float64
+    values[index] = value
+    return values[index]
+end
+local function move(x: float64): float64
+    return put(held, 2, x)
+end
+]]
+            .. EACH,
+            answers = MOVED
+        },
+        {
+            name = "floats through arithmetic and a call",
+            opcodes = {"MUL.F64", "RET.F"},
+            source = [[
+local function scaled(x: float64, by: float64): float64
+    return x * by
+end
+local function move(x: float64): float64
+    local product = scaled(x, -2.0)
+    return product
+end
+]]
+            .. EACH,
+            answers = DOUBLED
+        }
+    }
+end

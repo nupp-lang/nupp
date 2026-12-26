@@ -1,0 +1,180 @@
+--[[
+A loop that reads a span's elements, for the tests of range-check elimination
+(`nupp.core.optimize.ranges`) and of the checker that proves its removals again:
+
+    for i = start, count - 1 do total = total * 3 + span[i] end
+
+with a bounds check or without one, and with the faults that make its check
+needed. A bad index ends the function with an answer that names the turn it was
+met on, where the compiler's own graphs panic.
+]]
+module tests.compiler.checks.passspans
+
+local loader: any = require
+local flat: any = loader("nupp.compiler.vm.graphflat")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local graphs = require("tests.compiler.checks.passgraphs")
+
+const COUNT_AT = 32
+const ELEMENTS_AT = 40
+const WORD = 8
+
+-- The elements a span at address 0 has room for.
+const ROOM = (graphs.MEMORY - ELEMENTS_AT) // WORD
+
+const SPAN = 1
+const OTHER = 2
+
+--- How a loop differs from one that counts each element once.
+export type Shape = {
+    --- Where the counter starts and what it goes up by.
+    start: integer?,
+    step: integer?,
+
+    --- Whether the loop takes one turn too many.
+    past: boolean?,
+
+    --- What is added to the counter for the index.
+    ahead: integer?,
+
+    --- Whether the access has its own bounds check, or cites the loop's compare.
+    checked: boolean?,
+
+    --- The count the loop first gives the span.
+    count: integer?,
+
+    --- The bytes of an element, whether the access reads another span than the
+    --- counted one, and whether it is ahead of the compare.
+    scale: integer?,
+    other: boolean?,
+    early: boolean?
+}
+
+local function emit(g: any, at: integer, name: string, kind: string, first: any?, second: any?, third: any?): integer
+    return g.results[flat.append(g, at, name, kind, 0, first, second, third)]
+end
+
+local function constant(g: any, at: integer, value: integer): integer
+    return emit(g, at, "NativeConstant", "int64", value)
+end
+
+local function add(g: any, at: integer, value: integer, amount: integer): integer
+    return emit(g, at, "IAdd", "int64", value, constant(g, at, amount))
+end
+
+local function carry(g: any, from: integer, index: integer, carried: {integer}): nil
+    for _, value in ipairs(carried) do
+        flat.carry(g, flat.edgeOf(g, from, index), value)
+    end
+end
+
+local function jump(g: any, from: integer, to: integer, carried: {integer}): nil
+    flat.terminate(g, from, "jump", {}, {to}, 0)
+    carry(g, from, 1, carried)
+end
+
+--- The loop as a graph: its entry, header, body, access, what a bad index does
+--- and the end, in that order.
+--- @raises string when the graph is not a valid one
+export function loop(shape: Shape): any
+    local g = flat.new(shape.other and {"voidptr", "voidptr"} or graphs.PARAMETERS, "uint64")
+    local blocks: {integer} = {}
+    for index = 1, 6 do
+        blocks[index] = flat.block(g)
+    end
+    local entry, header, body, access, bad, last = table.unpack(blocks)
+    local span = shape.other and OTHER or SPAN
+
+    -- The counter, the count and the total, which each block of the loop takes.
+    local function taken(at: integer): (integer, integer, integer)
+        return flat.parameter(g, at, "int64"), flat.parameter(g, at, "int64"), flat.parameter(g, at, "int64")
+    end
+
+    local function countOf(at: integer, of: integer): integer
+        return emit(g, at, "NativeLoad", "uint64", of, constant(g, at, COUNT_AT), WORD)
+    end
+
+    local function indexOf(at: integer, counter: integer): integer
+        return shape.ahead == nil and counter or add(g, at, counter, shape.ahead as integer)
+    end
+
+    local function read(at: integer, counter: integer): integer
+        local scale = constant(g, at, shape.scale or WORD)
+        local scaled = emit(g, at, "NativeIMul", "int64", indexOf(at, counter), scale)
+
+        return emit(g, at, "NativeLoad", "int64", span, add(g, at, scaled, ELEMENTS_AT), WORD)
+    end
+
+    if shape.count ~= nil then
+        local count = constant(g, entry, shape.count as integer)
+        flat.append(g, entry, "NativeStore", nil, 0, SPAN, constant(g, entry, COUNT_AT), count, WORD)
+    end
+    local whole = emit(g, entry, "NativeWordCast", "int64", countOf(entry, SPAN))
+    jump(g, entry, header, {constant(g, entry, shape.start or 0), whole, constant(g, entry, 0)})
+
+    local counter, count, total = taken(header)
+    local element: integer = shape.early and read(header, counter) or 0
+    local found: integer = g.tails[header]
+    local done = emit(g, header, "NativeICmp", "boolean", count, counter, shape.past and "<" or "<=")
+    local proof = g.definitions[done]
+    flat.terminate(g, header, "branch", {done}, {last, body}, 0)
+    carry(g, header, 1, {total})
+    carry(g, header, 2, {counter, count, element ~= 0 and element or total})
+
+    counter, count, total = taken(body)
+    if shape.checked then
+        local index = emit(g, body, "NativeWordCast", "uint64", indexOf(body, counter))
+        local outside = emit(g, body, "NativeICmp", "boolean", index, countOf(body, span), ">=")
+        flat.terminate(g, body, "branch", {outside}, {bad, access}, 0)
+        carry(g, body, 1, {counter})
+        carry(g, body, 2, {counter, count, total})
+    else
+        jump(g, body, access, {counter, count, total})
+    end
+
+    counter, count, total = taken(access)
+    if element == 0 then
+        element = read(access, counter)
+        found = g.tails[access]
+    else
+        element = total
+    end
+    if not shape.checked then
+        flat.cite(g, found, proof)
+    end
+    total = emit(
+        g,
+        access,
+        "IAdd",
+        "int64",
+        emit(g, access, "NativeIMul", "int64", total, constant(g, access, 3)),
+        element
+    )
+    jump(g, access, header, {add(g, access, counter, shape.step or 1), count, total})
+
+    if shape.checked then
+        local turn = emit(g, bad, "ISub", "int64", constant(g, bad, -1), flat.parameter(g, bad, "int64"))
+        flat.terminate(g, bad, "return", {emit(g, bad, "NativeWordCast", "uint64", turn)}, {}, 0)
+    else
+        flat.terminate(g, bad, "fail", {}, {}, 0)
+    end
+    local answered = emit(g, last, "NativeWordCast", "uint64", flat.parameter(g, last, "int64"))
+    flat.terminate(g, last, "return", {answered}, {}, 0)
+    flatverify.verify(g)
+
+    return g
+end
+
+--- A loop with a bounds check, which half of them need.
+export function generate(next_: graphs.Random): any
+    local kind = next_(8)
+
+    return loop({
+        checked = true,
+        count = next_(ROOM + 1) - 1,
+        start = kind == 1 and -1 or next_(ROOM) - 1,
+        step = kind == 2 and 2 or 1,
+        past = kind == 3,
+        ahead = kind == 4 and next_(2) * 2 - 3 or nil
+    })
+end

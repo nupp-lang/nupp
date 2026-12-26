@@ -111,10 +111,12 @@ end
 -- Programs
 ---------------------------------------------------------------------------
 
---- What cases ran: each program's source, and each function's typed code.
+--- What cases ran: each program's source, and each function's typed code with
+--- the program that calls it.
 export type Ran = {
     programs: {string},
-    codes: {{{any}}}
+    codes: {{{any}}},
+    mains: {string}
 }
 
 -- Where `recording` keeps what runs, while it does.
@@ -126,7 +128,7 @@ local recorded: Ran? = nil
 --- @raises string what `body` raises
 export function recording(body: function(): nil): Ran
     local before = recorded
-    local ran: Ran = {programs = {}, codes = {}}
+    local ran: Ran = {programs = {}, codes = {}, mains = {}}
     recorded = ran
     local passed, failure = pcall(body)
     recorded = before
@@ -155,7 +157,14 @@ local function carried(name: string): any
     return loader(name)
 end
 
+-- Whether it is settled what typed programs run on.
 local tiered = false
+
+--- Has typed programs run in the interpreter whatever NUPP_CORE_JIT says, for a
+--- check that holds compiled code to it.
+export function interpreted(): nil
+    tiered = true
+end
 
 -- Has typed programs run stitched code from their first call when the suites
 -- run for the typed interpreter with NUPP_CORE_JIT=1.
@@ -226,29 +235,36 @@ export function run(source: string, typed: boolean?): any
 end
 
 -- A typed function, `body`, long enough to hold any case's code. Its body is
--- never run: `runCode` writes over it. It makes a record only its fields see,
--- read in a loop, which keeps it from the partial evaluator,
--- so its typed pool's first entry is a type a `NEW` may name, and it holds
--- tables, so its window has value slots free below its last four, where a
--- metamethod's call is staged. A program reaches it as an `any`, since a
--- typed call needs the typed entry `runCode` writes over.
-const CARRIER = (function(): string
-    local lines: {
-        string
-    } = {
-        "local record Carried",
-        "    count: int64",
-        "end",
-        "local function typed(a: int64): int64",
-        "    local made = Carried(count = a)",
-        "    local t: int64 = a",
-        "    for _ = 1, 2 do",
-        "        t = t + made.count",
-        "    end",
+-- never run: `runCode` writes over it. It holds tables, so its window has value
+-- slots free below its last four, where a metamethod's call is staged. With
+-- `record_` it makes a record only its fields see, read in a loop, which keeps it
+-- from the partial evaluator, so its typed pool's first entry is a type a `NEW` may
+-- name. A program reaches it as an `any`, since a typed call needs the typed entry
+-- `runCode` writes over.
+local function carrierText(record_: boolean): string
+    local lines: {string} = {}
+    if record_ then
+        lines = {"local record Carried", "    count: int64", "end"}
+    end
+    lines[#lines + 1] = "local function typed(a: int64): int64"
+    lines[#lines + 1] = "    local t: int64 = a"
+    if record_ then
+        for _, line in ipairs({
+            "    local made = Carried(count = a)",
+            "    for _ = 1, 2 do",
+            "        t = t + made.count",
+            "    end"
+        }) do
+            lines[#lines + 1] = line
+        end
+    end
+    for _, line in ipairs({
         "    local first: {int64}, second: {int64}, third: {int64} = {}, {}, {}",
         "    first[a], second[a], third[a] = a, a, a",
         "    t = t + #first + #second + #third"
-    }
+    }) do
+        lines[#lines + 1] = line
+    end
     for _ = 1, 160 do
         lines[#lines + 1] = "    t = t + a"
     end
@@ -257,7 +273,16 @@ const CARRIER = (function(): string
     lines[#lines + 1] = "local body: any = typed"
 
     return table.concat(lines, "\n") .. "\n"
-end)()
+end
+
+-- The carrier `runCode` runs alone. One with a program of its own makes no record:
+-- in a loaded chunk that reaches the environment it was loaded with and the
+-- streams there, which no snapshot of the program's coroutines can save.
+const CARRIER = carrierText(true)
+const PROGRAM_CARRIER = carrierText(false)
+
+-- The program after the carrier that calls it with one.
+const CALL_BODY = "return body(1)\n"
 
 -- Where a loaded chunk keeps its functions (nupp.runtime.core.guestcatalog):
 -- after a header of three words, the descriptor's words and each function
@@ -290,6 +315,8 @@ end
 -- on, once.
 local carriers: {[string]: string} = {}
 
+const BODY_OF_ONE = "return body(1)\n"
+
 local function carrier(main: string): string
     local cached = carriers[main]
     if cached ~= nil then
@@ -300,7 +327,7 @@ local function carrier(main: string): string
     -- exist only as the core's own library calls.
     local path = display()
     local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
-    local bytes, problem = lowered(CARRIER .. main, path, module, true)
+    local bytes, problem = lowered((main == BODY_OF_ONE and CARRIER or PROGRAM_CARRIER) .. main, path, module, true)
     if bytes == nil then
         error("the carrier does not compile: " .. tostring(problem), 0)
     end
@@ -309,7 +336,18 @@ local function carrier(main: string): string
     return bytes as string
 end
 
-const BODY_OF_ONE = "return body(1)\n"
+-- How many of the `count` instructions at `at` in `chunk` are the one before again.
+local function repeats(chunk: string, at: integer, count: integer): integer
+    local found: integer = 0
+    for index = 1, count - 1 do
+        local start = at + index * INSTRUCTION
+        if chunk:sub(start + 1, start + INSTRUCTION) == chunk:sub(start - INSTRUCTION + 1, start) then
+            found += 1
+        end
+    end
+
+    return found
+end
 
 -- Where `body`'s instructions start in `chunk`, how many it has and how many
 -- value slots its frame holds.
@@ -317,13 +355,19 @@ local function bodyOf(chunk: string): (integer, integer, integer)
     local enter = carried("nupp.compiler.vm.corebytecode").typedIds()["ENTER"] as integer
     local records = CHUNK_HEADER + wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD)
     local start: integer, count: integer, values: integer = -1, 0, 0
+    local most: integer = 0
     for id = 0, wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.owners * WORD) - 1 do
         local record = records + id * RECORD.words * WORD
         local at = CHUNK_HEADER + wordAt(chunk, record + RECORD.code * WORD)
         local instructions = wordAt(chunk, record + RECORD.instructions * WORD)
-        -- The carrier is the longest typed function: `main`'s may be typed too.
-        if chunk:byte(at + 1) == enter and instructions > count then
-            start, count, values = at, instructions, wordAt(chunk, record + RECORD.values * WORD)
+        -- The program's functions may be typed too, and longer. The carrier is the one
+        -- that does the same addition over and over.
+        if chunk:byte(at + 1) == enter then
+            local same = repeats(chunk, at, instructions)
+            if same > most then
+                most = same
+                start, count, values = at, instructions, wordAt(chunk, record + RECORD.values * WORD)
+            end
         end
     end
     if start < 0 then
@@ -352,6 +396,7 @@ end
 export function runCode(code: {{any}}, main: string?): any
     if recorded ~= nil then
         recorded.codes[#recorded.codes + 1] = code
+        recorded.mains[#recorded.mains + 1] = main or CALL_BODY
         skipLong(main)
     end
     local bytecode = carried("nupp.compiler.vm.corebytecode")
