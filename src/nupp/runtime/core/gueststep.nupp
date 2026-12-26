@@ -183,7 +183,7 @@ local function floorBits(bits: uint64): uint64
         return values.TAG_INTEGER | (native.word(native.toInt(floored)) & values.PAYLOAD)
     end
 
-    return native.bits(floored)
+    return native.chooseWord(floored ~= floored, values.QNAN, native.bits(floored))
 end
 
 -- A handler for every opcode below, dispatching on the instruction's opcode

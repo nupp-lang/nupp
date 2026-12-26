@@ -1,7 +1,8 @@
 --[[
-Reading `nupp.lua`, and refusing to build from a bad one.
+Reading a package's manifest, and refusing to build from a bad one.
 
-The manifest is a Lua file that returns a table, so anything can be in it. This
+A `package.nupp` is data (nupp.compiler.packagemanifest) and a `nupp.lua` is a
+Lua file that returns a table, so anything can be in either. This
 validates the whole of it before a build starts rather than failing partway
 through on the first field that turns out to be the wrong shape, and every
 message names the path to what was wrong -- `build.targets.nupp.compiler.entries[2]`
@@ -13,6 +14,7 @@ local aotTargets = require("nupp.compiler.aot.target")
 local check = require("nupp.compiler.check")
 local fs = require("nupp.compiler.fs")
 local native = require("nupp.compiler.native")
+local packagemanifest = require("nupp.compiler.packagemanifest")
 local projectgraph = require("nupp.tools.build.projectgraph")
 local metatable = require("nupp.internal.metatable")
 
@@ -177,14 +179,15 @@ export type Generator = {
     [string]: any
 }
 
---- A whole `nupp.lua`.
+--- A whole manifest: what a `package.nupp` gives `Manifest`, and what a
+--- `nupp.lua` returns.
 ---
 --- The underscored keys are not written by hand: `nupp.tools.build.project` folds
 --- the options a command was given into the config before it is hashed, so changing one
 --- invalidates the artifacts built under the old value.
 export type Config = {
-    --- The language edition every module of the package is written in: 1 when
-    --- absent, or 2. See `nupp.compiler.edition`.
+    --- The language edition every module of the package is written in, 1 or 2. Absent,
+    --- it is 2 in a `package.nupp` and 1 in a `nupp.lua`. See `nupp.compiler.edition`.
     edition: integer?,
     include: {string}?,
     fmt: {methodParens: boolean?}?,
@@ -1027,14 +1030,14 @@ local function validateEnv(env: any, label: string): (boolean?, string?)
     return true
 end
 
-local function validateManifest(config: Config): boolean?, string?
+local function validateManifest(config: Config, filename: string): boolean?, string?
     local valid, err = validateArray(config.include, "include", "string")
     if not valid then
         return nil, err
     end
     -- A key nothing reads takes effect silently, which is the one way a configuration
     -- file can lie to the person who wrote it.
-    valid, err = validateKeys(config, CONFIG_KEYS, "nupp.lua")
+    valid, err = validateKeys(config, CONFIG_KEYS, filename)
     if not valid then
         return nil, err
     end
@@ -1583,27 +1586,72 @@ local function validateManifest(config: Config): boolean?, string?
     return true
 end
 
---- Reads `root/nupp.lua` and validates the whole of it.
+-- Where the key a validation message is about was written: the one it says is
+-- unknown, or the longest path it opens with.
+local function writtenAt(
+    message: string,
+    filename: string,
+    positions: {[string]: packagemanifest.Position}
+): packagemanifest.Position?
+    local owner, unknown = message:match("^(.-) has no key \"([^\"]+)\"")
+    if owner ~= nil and unknown ~= nil then
+        return positions[owner == filename and unknown or owner .. "." .. unknown]
+    end
+    local where: packagemanifest.Position? = nil
+    local longest = 0
+    for key, position in pairs(positions) do
+        if #key > longest and message:sub(1, #key) == key and message:match("^[%w_]", #key + 1) == nil then
+            where, longest = position, #key
+        end
+    end
+
+    return where
+end
+
+--- What is wrong with a `package.nupp`'s text, as diagnostics at the keys it
+--- concerns: what an editor shows in the file, and a check of it reports.
+export function diagnose(source: string, path: string): {any}
+    local loaded, refused = packagemanifest.parse(source, path)
+    local message, at = refused and refused.message, refused and refused.at
+    if loaded ~= nil then
+        local filename = fs.basename(path)
+        local valid, err = validateManifest(loaded.config as Config, filename)
+        if valid then
+            return {}
+        end
+        message, at = tostring(err), writtenAt(tostring(err), filename, loaded.positions)
+    end
+    at = at or {offset = 1, length = 0, line = 1, col = 1}
+
+    return {
+        {
+            filename = path,
+            code = "NUPP0002",
+            msg = message,
+            offset = at.offset,
+            length = at.length,
+            line = at.line,
+            col = at.col
+        }
+    }
+end
+
+--- Reads the manifest in `root` and validates the whole of it.
 ---
 --- @param root the project directory, "." by default
 --- @return the manifest, or nil when it could not be read or does not check out
 --- @return why, ready to print
 local function read(root: string): (Config?, string?)
-    local path = join(root, "nupp.lua")
-    local chunk, loadErr = loadfile(path)
-    if not chunk then
-        return nil, "nupp: cannot load " .. path .. ": " .. tostring(loadErr)
+    local path = packagemanifest.located(root) or join(root, packagemanifest.LUA_FILE)
+    local loaded, loadErr = packagemanifest.read(path)
+    if loaded == nil then
+        return nil, "nupp: " .. tostring(loadErr)
     end
-    local ok, config = pcall(chunk)
-    if not ok then
-        return nil, "nupp: " .. path .. ": " .. tostring(config)
-    end
-    if type(config) ~= "table" then
-        return nil, "nupp: " .. path .. " must return a table"
-    end
-    local valid, err = validateManifest(config)
+    local config = loaded.config as Config
+    local valid, err = validateManifest(config, fs.basename(path))
     if not valid then
-        return nil, "nupp: " .. tostring(err)
+        local where = writtenAt(tostring(err), fs.basename(path), loaded.positions)
+        return nil, "nupp: " .. (where and packagemanifest.described(path, tostring(err), where) or tostring(err))
     end
 
     return config
