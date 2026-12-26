@@ -8,11 +8,11 @@
 -- run on the reference runner, a hosted GitHub Linux arm64 runner, fails a
 -- suite whose cases alone run more than a quarter over a budget it declares here
 -- when the triage record (tests/triage.nupp) says to keep it. Loading is reported
--- and fails nothing: it is mostly compiling what no earlier suite left compiled.
--- A suite over its lane's default is only reported, the slowest first, until it is
--- made faster or declares a budget: a default nobody measured says little about a
--- regression. A suite marked to port, merge or retire is rewritten or deleted
--- rather than held to a budget it was never written for.
+-- and fails nothing: it is mostly compiling what no earlier suite left compiled. A suite over its lane's default is
+-- only reported, the slowest first, until it is made faster or declares a
+-- budget: a default nobody measured says little about a regression. A suite
+-- marked to port, merge or retire is rewritten or deleted rather than held to a
+-- budget it was never written for.
 --
 -- The runner reads this file beside tests/groups.nupp, and the budget suites call
 -- it in process (tests/tools/test/suitebudgetstest.nupp). Like tests/groups.nupp

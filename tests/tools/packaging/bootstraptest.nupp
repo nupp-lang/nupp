@@ -619,6 +619,18 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         plant("b/src/a.nupp", "nine\n")
         assert(not select(2, cli("b", "run test")), "the command that tried the build runs nothing")
         assert(builds() == 14, "having tried it once")
+        -- A builder whose generator has no room for these sources' opcodes
+        -- cannot build them either, so the seed builds the next one.
+        plant(
+            "b/scripts/core-self-build",
+            (selfBuild:gsub("guest build: missing source", "this module's top level declares more than 200 locals")),
+            "755"
+        )
+        os.execute("sleep 1")
+        plant("b/src/a.nupp", "ten\n")
+        local roomier = cli("b", "run version")
+        assert(roomier:find("no room for these sources' opcodes; building with the pinned core seed", 1, true), roomier)
+        assert(builds() == 17, "the builder fails, the seed builds and its builder builds")
     end)
     loader("tests.helpers.scratchdir").remove(dir)
     assert(ok, problem)

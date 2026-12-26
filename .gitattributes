@@ -2,6 +2,9 @@ notices/** text eol=lf
 tests/fixtures/compression-codec/*.bin -text
 tests/fixtures/markdown/** text eol=lf
 tests/core/typed/stencils/*.o -text
+# A stencil table names the digest of the C headers it was compiled with.
+native/corec/nuppcore.h text eol=lf
+native/corec/nuppstencil.h text eol=lf
 # The upstream example includes two spaces to test a Markdown hard break.
 tests/fixtures/markdown/definition-lists.txt whitespace=-blank-at-eol
 

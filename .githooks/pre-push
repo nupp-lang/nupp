@@ -152,8 +152,33 @@ for file in $present; do
 done
 [ -n "$modules" ] || exit 0
 
+# Git holds the connection open while a hook runs, and GitHub closes one that
+# waits minutes. The check's time grows with the modules changed, so past this
+# many seconds it is killed, with what it started (as scripts/authorchecks does),
+# and the push goes on.
+limit=30
+answer=$(mktemp)
+trap 'rm -f "$answer"' EXIT
+status=0
+# shellcheck disable=SC2016,SC2086
+perl -e '
+    my $t = shift;
+    my $pid = fork;
+    die unless defined $pid;
+    if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 }
+    setpgrp($pid, $pid);
+    $SIG{ALRM} = sub { kill "KILL", -$pid; exit 142 };
+    alarm $t;
+    waitpid($pid, 0);
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+' "$limit" ./bin/nupp check --json $modules >"$answer" 2>/dev/null || status=$?
+if [ "$status" = 142 ]; then
+    printf 'nupp: checking module paths took over %s seconds, so this push skips it; the nightly run asks\n' "$limit" >&2
+    exit 0
+fi
+
 # shellcheck disable=SC2086
-if ./bin/nupp check --json $modules 2>/dev/null | grep -q '"code":"NUPP2520"'; then
+if grep -q '"code":"NUPP2520"' "$answer"; then
     printf 'nupp: this push spells module paths that should be imports:\n\n' >&2
     ./bin/nupp check --deny inline-module-path $modules >&2 || true
     printf '\nApply the fix `nupp check --json` offers, or push with --no-verify.\n' >&2

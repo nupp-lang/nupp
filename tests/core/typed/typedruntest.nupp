@@ -81,6 +81,74 @@ return fib(20)
     )
 end
 
+-- A comparison and the branch that reads it run as one jump, whichever edge
+-- falls through, inside a loop's test and with NaN, which no opposite holds for.
+function M.branchesFusedWithTheirTests(): nil
+    same(
+        [[
+local function floats(a: float64, b: float64): integer
+    local bits: integer = 0
+    if a < b then bits = bits + 1 end
+    if a <= b then bits = bits + 2 end
+    if a == b then bits = bits + 4 end
+    if a ~= b then bits = bits + 8 end
+    if not (a < b) then bits = bits + 16 end
+    if not (a <= b) then bits = bits + 32 end
+    if a < b then bits = bits + 64 else bits = bits + 128 end
+    if not (a <= b) then bits = bits + 256 else bits = bits + 512 end
+    return bits
+end
+
+local function integers(a: integer, b: integer): integer
+    local bits: integer = 0
+    if a < b then bits = bits + 1 end
+    if a <= b then bits = bits + 2 end
+    if a == b then bits = bits + 4 end
+    if a ~= b then bits = bits + 8 end
+    if not (a < b) then bits = bits + 16 end
+    if not (a <= b) then bits = bits + 32 end
+    if a < b then bits = bits + 64 else bits = bits + 128 end
+    return bits
+end
+
+local function loops(n: integer): integer
+    local total: integer = 0
+    local i: integer = 0
+    while i < n do
+        i = i + 1
+        if i == 3 then
+            continue
+        end
+        if i > 7 then
+            break
+        end
+        total = total + i
+    end
+    repeat
+        i = i - 1
+        total = total + 100
+    until i <= 2
+    repeat
+        i = i + 1
+    until not (i ~= 9)
+    return total * 100 + i
+end
+
+local nan: float64 = 0.0 / 0.0
+local out: {string} = {}
+for _, pair in ipairs({{1.0, 2.0}, {2.0, 1.0}, {1.5, 1.5}, {nan, 1.0}, {1.0, nan}, {nan, nan}}) do
+    out[#out + 1] = tostring(floats(pair[1], pair[2]))
+end
+for _, pair in ipairs({{1, 2}, {2, 1}, {5, 5}, {-1, 1}}) do
+    out[#out + 1] = tostring(integers(pair[1], pair[2]))
+end
+out[#out + 1] = tostring(loops(20))
+return table.concat(out, " ")
+]],
+        "587 440 662 440 440 440 75 184 150 75 62509"
+    )
+end
+
 -- One body answers typed calls and every way today's calls enter it.
 function M.typedCallsAndTodaysShareABody(): nil
     same(
@@ -556,6 +624,40 @@ return mixed(3, 4)
         end
     end
     assert(entries > 0 and calls > 0 and returns > 0, "no typed call to alter")
+end
+
+-- A typed jump charges no budget, so a loaded chunk holds none that goes back.
+function M.typedJumpsGoForward(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local chunk, name, functions = typedChunk(
+        [[
+local function largest(a: integer, b: integer): integer
+    if a < b then
+        return b
+    end
+    return a
+end
+
+return largest(3, 4)
+]]
+    )
+    local ids: any = bytecode.typedIds()
+    local jumps = 0
+    for _, fn in ipairs(functions) do
+        local code, count = fn.code as integer, fn.count as integer
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
+            local op = chunk:byte(at + 1)
+            if op == ids["JLT.I64"] or op == ids["JLE.I64"] then
+                jumps = jumps + 1
+                refusedChunk(chunk, name, at + 4, "\255\255\255\255", "a typed jump to itself")
+                refusedChunk(chunk, name, at + 4, "\254\255\255\255", "a typed jump back")
+            end
+        end
+    end
+    assert(jumps > 0, "no typed jump to alter")
 end
 
 return M

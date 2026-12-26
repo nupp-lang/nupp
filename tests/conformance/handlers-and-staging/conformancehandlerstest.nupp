@@ -6,7 +6,6 @@ local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
 local INTERPRETER = {pending = "core-interpreter"}
-local STENCILS = {pending = "stencil-tier"}
 local OPTIMIZING = {pending = "optimizing-tier"}
 
 --- Whether any handler family file holds `text`.
@@ -141,8 +140,7 @@ conformance.case(
     "stencils are built from the handlers",
     function(): nil
         conformance.present("src/nupp/core/stencils/*.nupp")
-    end,
-    STENCILS
+    end
 )
 
 conformance.case(

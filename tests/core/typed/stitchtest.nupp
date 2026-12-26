@@ -280,7 +280,9 @@ end
 
 function M.theBridgesContractsRunWhatIsStitchedNow(): nil
     local made = stitchedCalls()
-    if fs.readFile(CALLS) ~= made then
+    -- A Windows checkout may end its lines with a carriage return.
+    local kept = fs.readFile(CALLS)
+    if kept == nil or (kept:gsub("\r\n", "\n")) ~= made then
         assert(fs.writeFile("build/stitchedcalls.h", made))
         error(CALLS .. " is stale: copy build/stitchedcalls.h there", 0)
     end

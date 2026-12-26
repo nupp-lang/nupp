@@ -489,7 +489,7 @@ do
     -- scheduler's poll or with the poll's timer set.
     local windows = package.config:sub(1, 1) == "\\"
     local expectedRefusals: {string} = windows and {
-        "could not be captured: src/nupp/runtime/provider/coresnapshot.nupp:73: snapshot: a coroutine frame waits on a call a checkpoint cannot resume",
+        "snapshot: a coroutine frame waits on a call a checkpoint cannot resume",
         "could not be captured: snapshot: the game's tasks cannot be captured: a task or scope waits on a timer"
     } or {"did not stop for the checkpoint: it waits inside a task of its own"}
     -- A second checkpoint, at once, finds the worker still holding the

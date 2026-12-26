@@ -112,10 +112,7 @@ function suite.onlyAKeptSuitePastTheSlackOfADeclaredBudgetFails(): nil
     local failing = policy.failing(over, function(name: string): string?
         return dispositions[name]
     end)
-    test(
-        #failing == 1 and failing[1].suite == "keptslowertest",
-        "only the kept suite whose cases are past the slack fails"
-    )
+    test(#failing == 1 and failing[1].suite == "keptslowertest", "only the kept suite whose cases are past the slack fails")
 end
 
 function suite.theSuitesThatDeclareNoBudgetAreListedSlowestFirst(): nil

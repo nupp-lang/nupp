@@ -255,7 +255,8 @@ local function operands(
     if shape & opcodes.FALLS ~= 0ULL and pc + 1ULL >= size
         or shape & opcodes.CONSTANT_OPERAND ~= 0ULL and signedAt(d, at) >= nk
         or shape & opcodes.BRANCH_OPERAND ~= 0ULL and not lands(signedAt(d, at), pc, size)
-    then
+        -- A typed jump charges no budget, so none goes back.
+        or shape & opcodes.BRANCH_OPERAND ~= 0ULL and shape & opcodes.TYPED ~= 0ULL and signedAt(d, at) >= NEGATIVE then
         return false
     end
     if shape & opcodes.MODULE_OPERAND ~= 0ULL then

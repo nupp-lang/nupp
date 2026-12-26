@@ -21,9 +21,11 @@ local function zero(base: uint64, bytes: uint64): nil
     end
 end
 
--- Opens the scope under `stress` and returns its Services. Raises when the
--- arena has no room or the scope refuses to prepare or open.
-export function open(borrows a: arena.Arena*, stress: uint64): voidptr
+-- Opens the scope under `stress` and returns the address of its Services.
+-- Raises when the arena has no room or the scope refuses to prepare or open. An
+-- address, not a pointer: a function that raises may return a pointer only to
+-- what one of its parameters owns.
+export function open(borrows a: arena.Arena*, stress: uint64): uint64
     @unsafe do
         local scratch = arena.alloc(a, SCRATCH_BYTES, ALIGNMENT)
         local slot = arena.alloc(a, native.sizeOf<guestentry.Storage>(), ALIGNMENT)
@@ -41,12 +43,12 @@ export function open(borrows a: arena.Arena*, stress: uint64): voidptr
         local worldBase = native.address(world)
         zero(slotBase, native.sizeOf<guestentry.Storage>())
         zero(worldBase, native.sizeOf<instances.World>())
-        local services = native.pointer(guestscope.prepare(native.pointer(native.address(scratch)), SCRATCH_BYTES))
-        if native.address(services) == 0ULL then
+        local services = guestscope.prepare(native.pointer(native.address(scratch)), SCRATCH_BYTES)
+        if services == 0ULL then
             error("guest scope units: the scope did not prepare")
         end
         local opened = guestscope.open(
-            services,
+            native.pointer(services),
             slotBase,
             native.sizeOf<guestentry.Storage>(),
             1ULL,
