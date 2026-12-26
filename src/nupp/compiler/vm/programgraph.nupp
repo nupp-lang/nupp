@@ -1089,7 +1089,15 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 end
             end
         end
-        local module = {name = input.name, path = input.path, chunk = owner.id, parsed = parsed}
+        -- Its interface digest, where the build records one: what a
+        -- canonical suspended frame names its functions' module by.
+        local module = {
+            name = input.name,
+            path = input.path,
+            chunk = owner.id,
+            parsed = parsed,
+            ["interface"] = input.stub ~= true and input["interface"] or nil
+        }
         p.modules[#p.modules + 1], moduleNames[input.name] = module, module
         for _, alias in ipairs(graph.coremodulenames(input.name)) do
             need(moduleNames[alias] == nil or moduleNames[alias] == module, "duplicate core module " .. alias)
@@ -3045,7 +3053,8 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 node = node,
                 definition = method,
                 method = true,
-                metatable = true
+                metatable = true,
+                standsIn = class and recordcallables.standsIn(class, node.name.text) or nil
             }
             p.calls[#p.calls + 1], p.callByNode[node] = item, item
         elseif base then
@@ -3070,6 +3079,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                 definition = method,
                 method = true,
                 classToken = classToken,
+                standsIn = class and recordcallables.standsIn(class, node.name.text) or nil,
                 forwardClass = forward or nil
             }
             p.calls[#p.calls + 1], p.callByNode[node] = item, item

@@ -12,9 +12,9 @@ machine while retaining its existing public descriptor surface.
 module nupp.compiler.runtime.extensions
 
 local store = require("nupp.util.internal.store")
+local metatable = require("nupp.internal.metatable")
 
-local extensions = {}
-local states: any = setmetatable({}, {__mode = "k"})
+local states: any = metatable.weak("k")
 -- The provider behind each key, by id. A key is an anonymous `types.Key`:
 -- its id identifies the extension only inside this process, may change when
 -- module initialization order changes, and must never become a persistent or
@@ -23,7 +23,7 @@ local providers: {[integer]: any} = {}
 
 --- Creates a typed extension key.
 --- @export
-function extensions.key<T>(build: function(host: any): T): types.reflect.ExtensionKey<T>
+local function extensionKey<T>(build: function(host: any): T): types.reflect.ExtensionKey<T>
     local key: store.Key<T> = store.newKey(nil)
     providers[key.id] = build
 
@@ -32,7 +32,7 @@ end
 
 --- Registers an immutable object as an extension host.
 --- @internal
-function extensions.host(value: any): any
+local function extensionHost(value: any): any
     if states[value] == nil then
         states[value] = {values = {}}
     end
@@ -46,7 +46,7 @@ end
 --- @raises string when the host is foreign, the key is not an extension key,
 ---     initialization recurs, or the provider fails
 --- @internal
-function extensions.resolve<T>(host: any, key: types.reflect.ExtensionKey<T>): T
+export function resolve<T>(host: any, key: types.reflect.ExtensionKey<T>): T
     local state = states[host]
     if state == nil then
         error("nupp: value is not an extension host", 2)
@@ -81,4 +81,5 @@ function extensions.resolve<T>(host: any, key: types.reflect.ExtensionKey<T>): T
     return value as T
 end
 
-export = extensions
+export const host = extensionHost
+export const key = extensionKey

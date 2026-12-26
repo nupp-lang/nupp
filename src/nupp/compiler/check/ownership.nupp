@@ -14,8 +14,9 @@ local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
-local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 
 local isA = relations.isA
 local rawType = T.unwrapOwnership
@@ -77,6 +78,10 @@ export type Ops = {
     --- The authoritative mutable facts from which `capabilityOf` is projected.
     capabilityFacts: function(entry: any, result: integer?, create: boolean?): T.CapabilityFacts,
 
+    holdSourceLoans: function(entry: any, site: any, loans: {T.Loan}),
+    sourceLoansOf: function(expr: any, result: integer?): {T.Loan}?,
+    extendSourceLoans: function(facts: T.CapabilityFacts, added: {T.Loan}): nil,
+
     -- Carry foreign loans through an opaque consuming transformation.
     retainConsumedLoans: function(
         node: any,
@@ -84,7 +89,8 @@ export type Ops = {
         results: {Type},
         exclusive: boolean?,
         inputs: {any}?,
-        pack: T.Pack?
+        pack: T.Pack?,
+        loans: {T.Loan}?
     ),
 
     inputDependenciesOf: function(expr: any, result: integer?): {any},
@@ -121,6 +127,7 @@ export type Ops = {
 
     --- Registers an expression that produced an owner nothing has yet claimed.
     temporaryProduced: function(node: any): nil,
+    releaseSourceTemporary: function(node: any): nil,
 
     --- Lets a non-retaining call keep a produced owner through its full statement.
     expireTemporaryAfterStatement: function(node: any): nil,
@@ -174,6 +181,7 @@ export type Ops = {
 
     --- Requires a primitive indexed write receiver to be exclusively usable now.
     checkExclusiveReceiver: function(receiver: any, at: any): nil,
+    checkSourceLoanAccess: function(value: any, at: any, writing: boolean): nil,
 
     --- Records that an expression's owner has been handed over.
     moveExpression: function(
@@ -199,6 +207,7 @@ export function install(c: state.Checker): Ops
         value: Type
     }} = {}
     local emptyCapabilityFacts = T.CapabilityFacts()
+    local activeSourceHolders = 0
 
     ---------------------------------------------------------------------
     -- Capabilities
@@ -747,14 +756,15 @@ export function install(c: state.Checker): Ops
     function own.ownershipEntry(expr)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
-        if expr and expr.kind == "name" then
-            return own.ownershipState(c.lookupEntry(expr.token.text)), expr
+        if expr and F.NameExpr.is(c.view, expr) then
+            return own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text)), expr
         end
 
         return nil, expr
@@ -762,22 +772,22 @@ export function install(c: state.Checker): Ops
 
     function own.pathBase(expr)
         while expr do
-            if expr.kind == "paren" or expr.kind == "castExpr" then
-                expr = expr.expr
-            elseif expr.kind == "orExitExpr" and not expr.orExitProtected then
-                expr = expr.operand
-            elseif expr.kind == "dotIndex"
-                or expr.kind == "safeIndex"
-                or expr.kind == "bracketIndex"
-                or expr.kind == "safeBracket"
+            if F.Paren.is(c.view, expr) or F.CastExpr.is(c.view, expr) then
+                expr = syntaxview.read(c.view, expr, "expr")
+            elseif F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected then
+                expr = syntaxview.read(c.view, expr, "operand")
+            elseif F.DotIndex.is(c.view, expr)
+                or F.SafeIndex.is(c.view, expr)
+                or F.BracketIndex.is(c.view, expr)
+                or F.SafeBracket.is(c.view, expr)
             then
-                expr = expr.obj
+                expr = syntaxview.read(c.view, expr, "obj")
             else
                 break
             end
         end
-        if expr and expr.kind == "name" then
-            return own.ownershipState(c.lookupEntry(expr.token.text))
+        if expr and F.NameExpr.is(c.view, expr) then
+            return own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
         end
 
         return nil
@@ -791,13 +801,63 @@ export function install(c: state.Checker): Ops
         return T.regionContains(parent, child)
     end
 
+    local function includesRoot(loan: T.Loan, root: any): boolean
+        for _, owner in ipairs(loan.roots) do
+            if owner == root then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function sourceLoanOverlaps(loan: T.Loan, root: any, path: string?, exclusiveOnly: boolean?): boolean
+        if exclusiveOnly and loan.access ~= "exclusive" then
+            return false
+        end
+        if loan.regionRoot == root then
+            return own.regionsOverlap(path, loan.regionPath)
+        end
+
+        return includesRoot(loan, root)
+    end
+
+    function own.checkSourceLoanAccess(value, at, writing)
+        if activeSourceHolders == 0 then
+            return
+        end
+        local root, path = own.regionOf(value)
+        for holder, site in pairs(root and root.activeBorrowSites or {}) do
+            for _, loan in ipairs(own.capabilityFacts(holder, nil, false).loans or {}) do
+                if sourceLoanOverlaps(loan, root, path, not writing) then
+                    local operation = writing and "write" or "read"
+                    local related = c.related(site, "retained borrow is declared here")
+                    c.diag("NUPP2607", at, "a " .. operation .. " cannot overlap a live retained loan", nil, {
+                        related = related and {related} or nil,
+                    })
+                    return
+                end
+            end
+        end
+    end
+
     function own.conflictDetails(root, path, exclusiveOnly)
         for borrowed, site in pairs(root and root.activeBorrowSites or {}) do
             local borrowedFacts = own.capabilityFacts(borrowed, nil, false)
-            if not borrowed.moved
-                and (not exclusiveOnly or borrowedFacts.exclusive)
-                and (not path or own.regionsOverlap(path, borrowedFacts.regionPath or ""))
-            then
+            local overlaps = false
+            if borrowedFacts.loans then
+                for _, loan in ipairs(borrowedFacts.loans) do
+                    if sourceLoanOverlaps(loan, root, path, exclusiveOnly) then
+                        overlaps = true
+                        break
+                    end
+                end
+            else
+                overlaps = not borrowed.moved
+                    and (not exclusiveOnly or borrowedFacts.exclusive)
+                    and (not path or own.regionsOverlap(path, borrowedFacts.regionPath or ""))
+            end
+            if overlaps then
                 local related = c.related(site, "overlapping borrow is declared here")
                 return {
                     help = "end the overlapping borrow before requesting this access",
@@ -867,7 +927,13 @@ export function install(c: state.Checker): Ops
             -- and every borrow it derives from -- authorize it rather than conflict.
             for borrowed in pairs(regionRoot.activeBorrowSites or {}) do
                 local borrowedFacts = own.capabilityFacts(borrowed, nil, false)
-                if not held[borrowed]
+                if not held[borrowed] and borrowedFacts.loans then
+                    for _, loan in ipairs(borrowedFacts.loans) do
+                        if sourceLoanOverlaps(loan, regionRoot, regionPath, exclusive) then
+                            return true
+                        end
+                    end
+                elseif not held[borrowed]
                     and not borrowed.moved
                     and (not exclusive or borrowedFacts.exclusive)
                     and (borrowedFacts.regionPath == nil or borrowedFacts.regionPath == "")
@@ -912,11 +978,12 @@ export function install(c: state.Checker): Ops
     function own.regionOf(expr)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
             return nil, nil
@@ -925,10 +992,13 @@ export function install(c: state.Checker): Ops
         if exprFacts.regionRoot then
             return exprFacts.regionRoot, exprFacts.regionPath or ""
         end
-        if expr.kind == "name" then
-            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+        if F.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
             if entry then
                 local facts = own.capabilityFacts(entry, nil, false)
+                if facts.loans then
+                    return entry, ""
+                end
                 if facts.exclusive then
                     own.capabilityFacts(expr).exclusive = true
                 end
@@ -936,12 +1006,18 @@ export function install(c: state.Checker): Ops
                     or own.borrowRoot(facts.roots and facts.roots[1] or entry), facts.regionPath
                     or ""
             end
-        elseif expr.kind == "dotIndex" or expr.kind == "safeIndex" then
-            if expr.indexedField and expr.obj and expr.obj.indexedAccess and expr.obj.obj then
-                local root, path = own.regionOf(expr.obj.obj)
+        elseif F.DotIndex.is(c.view, expr) or F.SafeIndex.is(c.view, expr) then
+            if expr.indexedField
+                and syntaxview.field(c.view, expr, "obj")
+                and syntaxview.field(c.view, expr, "obj").indexedAccess
+                and syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "obj")
+            then
+                local root, path = own.regionOf(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "obj"))
                 if root then
                     path = T.regionField(path, expr.indexedField.name)
-                    local key = expr.obj.expr and c.infer(expr.obj.expr) or nil
+                    local key = syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr")
+                        and c.infer(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "expr"))
+                        or nil
                     local exact = key
                         and key.tag == "literal"
                         and type(key.constant) == "number"
@@ -951,37 +1027,40 @@ export function install(c: state.Checker): Ops
                     return root, T.regionIndex(path, exact)
                 end
             end
-            local root, path = own.regionOf(expr.obj)
-            local objectRef = c.refType(expr.obj)
+            local root, path = own.regionOf(syntaxview.field(c.view, expr, "obj"))
+            local objectRef = c.refType(syntaxview.field(c.view, expr, "obj"))
             local objectType = objectRef and rawType(objectRef) or nil
             if root and objectType and objectType.tag == "ptr" then
                 path = T.regionDeref(path)
             end
-            local fields = expr.obj.partitionFields
-            if not fields and expr.obj.kind == "name" then
-                local entry = own.ownershipState(c.lookupEntry(expr.obj.token.text))
+            local fields = syntaxview.field(c.view, expr, "obj").partitionFields
+            if not fields and F.NameExpr.is(c.view, syntaxview.field(c.view, expr, "obj")) then
+                local entry = own.ownershipState(
+                    c.lookupEntry(syntaxview.read(c.view, syntaxview.field(c.view, expr, "obj"), "token").text)
+                )
                 fields = entry and entry.partitionFields or nil
             end
-            local suffix = fields and fields[expr.name.text] or nil
+            local suffix = fields and fields[syntaxview.field(c.view, expr, "name").text] or nil
             if root and suffix then
                 own.capabilityFacts(expr).exclusive = true
                 local side = suffix == "L" and "left" or suffix == "R" and "right" or suffix
                 return root, T.regionPartition(path, side)
             elseif root then
-                return root, T.regionField(path, expr.name.text)
+                return root, T.regionField(path, syntaxview.field(c.view, expr, "name").text)
             end
             return root, path
-        elseif expr.kind == "bracketIndex" or expr.kind == "safeBracket" then
-            local root, path = own.regionOf(expr.obj)
+        elseif F.BracketIndex.is(c.view, expr) or F.SafeBracket.is(c.view, expr) then
+            local root, path = own.regionOf(syntaxview.field(c.view, expr, "obj"))
             if root then
-                local key = expr.expr and c.infer(expr.expr) or nil
+                local key = syntaxview.field(c.view, expr, "expr") and c.infer(syntaxview.field(c.view, expr, "expr"))
+                    or nil
                 local exact = key
                     and key.tag == "literal"
                     and type(key.constant) == "number"
                     and key.constant % 1 == 0
                     and key.constant
                     or nil
-                local referenced = c.refType(expr.obj)
+                local referenced = c.refType(syntaxview.field(c.view, expr, "obj"))
                 local objectType = referenced and rawType(referenced) or nil
                 if objectType and objectType.tag == "tuple" and exact and exact >= 1 and exact <= #objectType.elems then
                     return root, T.regionTupleSlot(path, exact)
@@ -1014,11 +1093,12 @@ export function install(c: state.Checker): Ops
         end
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         local roots = expr and own.capabilityFacts(expr, nil, false).roots or nil
 
@@ -1028,14 +1108,15 @@ export function install(c: state.Checker): Ops
     function own.rootsOf(expr)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = (expr.kind == "orExitExpr" and not expr.orExitProtected) and expr.operand or expr.expr
+            expr = (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         local out, seen = {}, {}
-        if not expr or cst.isToken(expr) then
+        if not expr or syntaxview.isToken(expr) then
             return out
         end
 
@@ -1054,15 +1135,15 @@ export function install(c: state.Checker): Ops
         local exprRoots = own.capabilityFacts(expr, nil, false).roots
         if exprRoots then
             add(exprRoots)
-        elseif expr.kind == "name" then
-            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+        elseif F.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
             add(entry and own.capabilityFacts(entry, nil, false).roots or nil)
-        elseif expr.kind == "dotIndex"
-            or expr.kind == "safeIndex"
-            or expr.kind == "bracketIndex"
-            or expr.kind == "safeBracket"
+        elseif F.DotIndex.is(c.view, expr)
+            or F.SafeIndex.is(c.view, expr)
+            or F.BracketIndex.is(c.view, expr)
+            or F.SafeBracket.is(c.view, expr)
         then
-            return own.rootsOf(expr.obj)
+            return own.rootsOf(syntaxview.field(c.view, expr, "obj"))
         end
 
         return out
@@ -1074,11 +1155,12 @@ export function install(c: state.Checker): Ops
     function own.inputDependenciesOf(expr, result)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or expr.kind == "orExitExpr" and not expr.orExitProtected
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected
             ) do
-            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+            expr = F.OrExitExpr.is(c.view, expr) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
             return {}
@@ -1095,18 +1177,18 @@ export function install(c: state.Checker): Ops
         local facts = own.capabilityFacts(expr, result, false)
         if facts.inputDependencies ~= nil then
             return facts.inputDependencies
-        elseif expr.kind == "name" and expr.token then
-            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+        elseif F.NameExpr.is(c.view, expr) and F.NameExpr.token(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
             return entry and own.capabilityFacts(entry, nil, false).inputDependencies or {}
-        elseif expr.kind == "dotIndex"
-            or expr.kind == "bracketIndex"
-            or expr.kind == "safeIndex"
-            or expr.kind == "safeBracket"
+        elseif F.DotIndex.is(c.view, expr)
+            or F.BracketIndex.is(c.view, expr)
+            or F.SafeIndex.is(c.view, expr)
+            or F.SafeBracket.is(c.view, expr)
         then
-            return own.inputDependenciesOf(expr.obj)
-        elseif expr.kind == "funcExpr" or expr.kind == "shortfn" then
+            return own.inputDependenciesOf(syntaxview.field(c.view, expr, "obj"))
+        elseif F.FuncExpr.is(c.view, expr) or F.Shortfn.is(c.view, expr) then
             local inputs = {}
-            for _, capture in ipairs((expr.body or expr).takenCaptures or {}) do
+            for _, capture in ipairs((syntaxview.field(c.view, expr, "body") or expr).takenCaptures or {}) do
                 for _, input in ipairs(capture.facts and capture.facts.inputDependencies or {}) do
                     inputs[#inputs + 1] = input
                 end
@@ -1117,14 +1199,65 @@ export function install(c: state.Checker): Ops
         return {}
     end
 
-    function own.retainConsumedLoans(node, roots, results, exclusive, inputs, pack)
+    function own.sourceLoansOf(expr, result)
+        while expr
+            and (
+                expr.kind == "paren"
+                or expr.kind == "castExpr"
+                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+            ) do
+            expr = expr.kind == "orExitExpr" and expr.operand or expr.expr
+        end
+        local facts = own.capabilityFacts(expr, result, false)
+        if facts.loans then
+            return facts.loans
+        end
+        if not result or result == 1 then
+            local entry = own.ownershipEntry(expr) or own.pathBase(expr)
+            return own.capabilityFacts(entry, nil, false).loans
+        end
+
+        return nil
+    end
+
+    function own.extendSourceLoans(facts, added)
+        local loans, roots, seen = {}, {}, {}
+        for _, loan in ipairs(facts.loans or {}) do
+            loans[#loans + 1] = loan
+        end
+        if not facts.loans and facts.roots and #facts.roots > 0 then
+            loans[
+                #loans + 1
+            ] = T.Loan(
+                roots = facts.roots,
+                access = facts.exclusive and "exclusive" or "shared",
+                regionRoot = facts.regionRoot,
+                regionPath = facts.regionPath or ""
+            )
+        end
+        for _, loan in ipairs(added) do
+            loans[#loans + 1] = loan
+        end
+        for _, loan in ipairs(loans) do
+            for _, root in ipairs(loan.roots) do
+                if not seen[root] then
+                    seen[root] = true
+                    roots[#roots + 1] = root
+                end
+            end
+        end
+        facts.loans, facts.roots = loans, roots
+        facts.regionRoot, facts.regionPath, facts.exclusive = nil, nil, nil
+    end
+
+    function own.retainConsumedLoans(node, roots, results, exclusive, inputs, pack, loans)
         if pack and pack.alternatives then
             for _, arm in ipairs(pack.alternatives) do
-                own.retainConsumedLoans(node, roots, arm.head, exclusive, inputs, arm)
+                own.retainConsumedLoans(node, roots, arm.head, exclusive, inputs, arm, loans)
             end
             return
         end
-        if #roots == 0 and #(inputs or {}) == 0 then
+        if #roots == 0 and #(inputs or {}) == 0 and not loans then
             return
         end
         -- Taking a wrapper transfers its dependencies too. Its result must keep
@@ -1134,16 +1267,26 @@ export function install(c: state.Checker): Ops
             local kind = own.ownershipKind(t)
             if kind == "affine" or kind == "pinned" then
                 local facts = own.capabilityFacts(node, result)
-                local combined, seen = {}, {}
-                for _, root in ipairs(facts.roots or {}) do
-                    seen[root], combined[#combined + 1] = true, root
-                end
-                for _, root in ipairs(roots) do
-                    if not seen[root] then
+                if facts.loans or loans then
+                    own.extendSourceLoans(facts, loans or {})
+                    if #roots > 0 then
+                        own.extendSourceLoans(facts, {
+                            T.Loan(roots = roots, access = exclusive and "exclusive" or "shared", regionPath = "")
+                        })
+                    end
+                else
+                    local combined, seen = {}, {}
+                    for _, root in ipairs(facts.roots or {}) do
                         seen[root], combined[#combined + 1] = true, root
                     end
+                    for _, root in ipairs(roots) do
+                        if not seen[root] then
+                            seen[root], combined[#combined + 1] = true, root
+                        end
+                    end
+                    facts.roots = combined
+                    facts.exclusive = facts.exclusive or exclusive
                 end
-                facts.roots = combined
                 local dependencies, dependencySeen = {}, {}
                 for _, input in ipairs(facts.inputDependencies or {}) do
                     dependencySeen[input], dependencies[#dependencies + 1] = true, input
@@ -1154,7 +1297,6 @@ export function install(c: state.Checker): Ops
                     end
                 end
                 facts.inputDependencies = dependencies
-                facts.exclusive = facts.exclusive or exclusive
             end
         end
     end
@@ -1162,11 +1304,12 @@ export function install(c: state.Checker): Ops
     function own.provenanceOwner(expr)
         while expr
             and (
-                expr.kind == "paren"
-                or expr.kind == "castExpr"
-                or (expr.kind == "orExitExpr" and not expr.orExitProtected)
+                F.Paren.is(c.view, expr)
+                or F.CastExpr.is(c.view, expr)
+                or (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected)
             ) do
-            expr = (expr.kind == "orExitExpr" and not expr.orExitProtected) and expr.operand or expr.expr
+            expr = (F.OrExitExpr.is(c.view, expr) and not expr.orExitProtected) and F.OrExitExpr.operand(c.view, expr)
+                or syntaxview.read(c.view, expr, "expr")
         end
         if not expr then
             return nil
@@ -1182,30 +1325,30 @@ export function install(c: state.Checker): Ops
         if origin then
             return own.borrowRoot(origin)
         end
-        if expr.kind == "name" then
-            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+        if F.NameExpr.is(c.view, expr) then
+            local entry = own.ownershipState(c.lookupEntry(F.NameExpr.token(c.view, expr).text))
             local roots = entry and own.capabilityFacts(entry, nil, false).roots or nil
             return own.borrowRoot(entry and (roots and roots[1] or entry))
-        elseif expr.kind == "dotIndex"
-            or expr.kind == "safeIndex"
-            or expr.kind == "bracketIndex"
-            or expr.kind == "safeBracket"
+        elseif F.DotIndex.is(c.view, expr)
+            or F.SafeIndex.is(c.view, expr)
+            or F.BracketIndex.is(c.view, expr)
+            or F.SafeBracket.is(c.view, expr)
         then
-            return own.provenanceOwner(expr.obj)
-        elseif expr.kind == "tableExpr" then
-            for _, field in ipairs(expr.fields or {}) do
+            return own.provenanceOwner(syntaxview.field(c.view, expr, "obj"))
+        elseif F.TableExpr.is(c.view, expr) then
+            for _, field in ipairs(F.TableExpr.fields(c.view, expr) or {}) do
                 local owner = own.provenanceOwner(field.value)
                 if owner then
                     return owner
                 end
             end
-        elseif expr.kind == "binop" then
-            local owner = own.provenanceOwner(expr.lhs)
+        elseif F.Binop.is(c.view, expr) then
+            local owner = own.provenanceOwner(F.Binop.lhs(c.view, expr))
             if owner then
                 return owner
             end
-            return own.provenanceOwner(expr.rhs)
-        elseif expr.kind == "call" and expr.recordConstruct then
+            return own.provenanceOwner(F.Binop.rhs(c.view, expr))
+        elseif F.Call.is(c.view, expr) and expr.recordConstruct then
             for _, binding in ipairs(expr.recordFields or {}) do
                 local owner = own.provenanceOwner(binding.node)
                 if owner then
@@ -1219,10 +1362,17 @@ export function install(c: state.Checker): Ops
 
     function own.provenanceOwners(expr, out, seen)
         out, seen = out or {}, seen or {}
-        if not expr or cst.isToken(expr) then
+        if not expr or syntaxview.isToken(expr) then
             return out
         end
         local exprRoots = own.capabilityFacts(expr, nil, false).roots
+        if not exprRoots and expr.kind == "name" then
+            local entry = own.ownershipState(c.lookupEntry(expr.token.text))
+            local facts = own.capabilityFacts(entry, nil, false)
+            if facts.loans then
+                exprRoots = facts.roots
+            end
+        end
         if exprRoots then
             for _, owner in ipairs(exprRoots) do
                 owner = own.borrowRoot(owner)
@@ -1236,20 +1386,20 @@ export function install(c: state.Checker): Ops
         if one and not seen[one] then
             seen[one], out[#out + 1] = true, one
         end
-        if expr.kind == "tableExpr" then
-            for _, field in ipairs(expr.fields or {}) do
+        if F.TableExpr.is(c.view, expr) then
+            for _, field in ipairs(F.TableExpr.fields(c.view, expr) or {}) do
                 own.provenanceOwners(field.value, out, seen)
             end
-        elseif expr.kind == "call" and expr.recordConstruct then
+        elseif F.Call.is(c.view, expr) and expr.recordConstruct then
             -- The fields the checker resolved, rather than the arguments as written:
             -- a value named by its field and one placed by its order fill the same
             -- slot, and what a construction carries in is what landed in a field.
             for _, binding in ipairs(expr.recordFields or {}) do
                 own.provenanceOwners(binding.node, out, seen)
             end
-        elseif expr.kind == "binop" then
-            own.provenanceOwners(expr.lhs, out, seen)
-            own.provenanceOwners(expr.rhs, out, seen)
+        elseif F.Binop.is(c.view, expr) then
+            own.provenanceOwners(F.Binop.lhs(c.view, expr), out, seen)
+            own.provenanceOwners(F.Binop.rhs(c.view, expr), out, seen)
         end
 
         return out
@@ -1275,6 +1425,41 @@ export function install(c: state.Checker): Ops
         end
 
         return nil
+    end
+
+    local function sourceLoanOwners(loans: {T.Loan}): ({any}, {[any]: boolean})
+        local roots, owners, seen = {}, {}, {}
+        for _, loan in ipairs(loans) do
+            local exclusive = loan.access == "exclusive"
+            for _, root in ipairs(loan.roots) do
+                if not seen[root] then
+                    seen[root] = true
+                    roots[#roots + 1] = root
+                end
+                owners[root] = owners[root] or exclusive
+            end
+            if loan.regionRoot then
+                owners[loan.regionRoot] = owners[loan.regionRoot] or exclusive
+            end
+        end
+
+        return roots, owners
+    end
+
+    function own.holdSourceLoans(entry, site, loans)
+        local roots, owners = sourceLoanOwners(loans)
+        for owner, exclusive in pairs(owners) do
+            owner.activeBorrows = (owner.activeBorrows or 0) + 1
+            owner.activeBorrowSites = owner.activeBorrowSites or {}
+            owner.activeBorrowSites[entry] = site or entry
+            if exclusive then
+                owner.activeExclusiveBorrows = (owner.activeExclusiveBorrows or 0) + 1
+            end
+        end
+        local facts = own.capabilityFacts(entry)
+        facts.roots = roots
+        facts.loans = loans
+        activeSourceHolders = activeSourceHolders + 1
     end
 
     --- Releases every lifetime link carried by a borrow or dependent owner. An
@@ -1316,7 +1501,23 @@ export function install(c: state.Checker): Ops
         end
         -- Roots a local function reads were never counted as a loan, so there is
         -- nothing to give back; decrementing would release a loan somebody else holds.
-        if not facts.capturedBorrowRoots then
+        if facts.loans then
+            local _, owners = sourceLoanOwners(facts.loans)
+            local registered = false
+            for owner, exclusive in pairs(owners) do
+                if owner.activeBorrowSites and owner.activeBorrowSites[entry] then
+                    registered = true
+                    owner.activeBorrowSites[entry] = nil
+                    owner.activeBorrows = owner.activeBorrows - 1
+                    if exclusive then
+                        owner.activeExclusiveBorrows = owner.activeExclusiveBorrows - 1
+                    end
+                end
+            end
+            if registered then
+                activeSourceHolders = activeSourceHolders - 1
+            end
+        elseif not facts.capturedBorrowRoots then
             for _, owner in ipairs(facts.roots or {}) do
                 if owner.activeBorrowSites then
                     owner.activeBorrowSites[entry] = nil
@@ -1327,6 +1528,7 @@ export function install(c: state.Checker): Ops
                 end
             end
         end
+        facts.loans = nil
         facts.roots = nil
         facts.exclusive = nil
         facts.regionRoot = nil
@@ -1341,11 +1543,12 @@ export function install(c: state.Checker): Ops
     local function temporaryNode(node)
         while node
             and (
-                node.kind == "paren"
-                or node.kind == "castExpr"
-                or (node.kind == "orExitExpr" and not node.orExitProtected)
+                F.Paren.is(c.view, node)
+                or F.CastExpr.is(c.view, node)
+                or (F.OrExitExpr.is(c.view, node) and not node.orExitProtected)
             ) do
-            node = (node.kind == "orExitExpr" and not node.orExitProtected) and node.operand or node.expr
+            node = (F.OrExitExpr.is(c.view, node) and not node.orExitProtected) and F.OrExitExpr.operand(c.view, node)
+                or syntaxview.read(c.view, node, "expr")
         end
 
         return node
@@ -1368,7 +1571,23 @@ export function install(c: state.Checker): Ops
         node.temporaryReported = nil
         node.temporaryStatementCleanup = nil
         node.statementOwner = nil
+        local loans = own.capabilityFacts(node, nil, false).loans
+        if loans then
+            -- Another initializer or argument may run before this result is bound.
+            -- Hold its loans now, then transfer them to the binding that takes it.
+            local holder = {}
+            own.holdSourceLoans(holder, node, loans)
+            node.sourceLoanTemporary = holder
+        end
         open[#open + 1] = node
+    end
+
+    function own.releaseSourceTemporary(node)
+        local holder = node.sourceLoanTemporary
+        if holder then
+            own.releaseBorrowLinks(holder)
+            node.sourceLoanTemporary = nil
+        end
     end
 
     function own.expireTemporaryAfterStatement(node)
@@ -1381,6 +1600,7 @@ export function install(c: state.Checker): Ops
     function own.markTemporaryConsumed(node)
         node = temporaryNode(node)
         if node then
+            own.releaseSourceTemporary(node)
             node.temporaryConsumed = true
         end
     end
@@ -1409,21 +1629,21 @@ export function install(c: state.Checker): Ops
         if dropOperation
             and expectedKind == "affine"
             and expr
-            and expr.kind == "name"
-            and expr.token
-            and expr.token.text == dropOperation.root
+            and F.NameExpr.is(c.view, expr)
+            and F.NameExpr.token(c.view, expr)
+            and F.NameExpr.token(c.view, expr).text == dropOperation.root
         then
             dropOperation.wholeMoved = true
         end
         if dropOperation
             and expectedKind == "affine"
             and expr
-            and expr.kind == "dotIndex"
-            and expr.obj
-            and expr.obj.kind == "name"
-            and expr.obj.token.text == dropOperation.root
+            and F.DotIndex.is(c.view, expr)
+            and F.DotIndex.obj(c.view, expr)
+            and F.NameExpr.is(c.view, F.DotIndex.obj(c.view, expr))
+            and syntaxview.read(c.view, F.DotIndex.obj(c.view, expr), "token").text == dropOperation.root
         then
-            local field = expr.name.text
+            local field = F.DotIndex.name(c.view, expr).text
             if dropOperation.allowed[field] then
                 -- Recorded on the parameter's state rather than on the operation, so a
                 -- loop's back edge and a branch's join compare the field like any
@@ -1469,9 +1689,11 @@ export function install(c: state.Checker): Ops
             c.diag("NUPP2602", expr, (reason or "ownership transfer") .. " requires a " .. expectedKind .. " value")
             return false
         end
-        if expr and expr.kind == "dotIndex" and expectedKind == "affine" and not expr.soaFieldProjection then
-            local container = expr.obj and own.ownershipState((own.ownershipEntry(expr.obj))) or nil
-            local field = expr.name and expr.name.text
+        if expr and F.DotIndex.is(c.view, expr) and expectedKind == "affine" and not expr.soaFieldProjection then
+            local container = F.DotIndex.obj(c.view, expr)
+                and own.ownershipState((own.ownershipEntry(F.DotIndex.obj(c.view, expr))))
+                or nil
+            local field = F.DotIndex.name(c.view, expr) and F.DotIndex.name(c.view, expr).text
             -- An optional owner's field is reached only once the owner is known to be
             -- present -- the index would have been refused otherwise -- so the field
             -- is declared on the record behind the nil.
@@ -1540,7 +1762,11 @@ export function install(c: state.Checker): Ops
                 container.automaticOwner.movedFields[field] = true
             end
             return true
-        elseif expr and expr.kind == "bracketIndex" and expectedKind == "affine" and not expr.soaFieldProjection then
+        elseif expr
+            and F.BracketIndex.is(c.view, expr)
+            and expectedKind == "affine"
+            and not expr.soaFieldProjection
+        then
             c.diag("NUPP2602", expr, "computed partial moves cannot prove which affine field moved")
             return false
         end
@@ -1556,22 +1782,36 @@ export function install(c: state.Checker): Ops
             if entry.moved then
                 if not nameNode.ownershipUseReported then
                     local related = entry.movedAt and c.related(entry.movedAt, "owner was moved here") or nil
-                    c.diag("NUPP2601", nameNode, ("owner %q was already moved"):format(nameNode.token.text), nil, {
-                        related = related and {related} or nil,
-                        help = "use the owner before this transfer, or borrow it " .. "instead of moving it"
-                    })
+                    c.diag(
+                        "NUPP2601",
+                        nameNode,
+                        ("owner %q was already moved"):format(syntaxview.read(c.view, nameNode, "token").text),
+                        nil,
+                        {
+                            related = related and {related} or nil,
+                            help = "use the owner before this transfer, or borrow it " .. "instead of moving it"
+                        }
+                    )
                 end
                 return false
             end
             if (entry.activeBorrows or 0) > 0 then
-                c.diag("NUPP2602", nameNode, ("owner %q cannot move while it is borrowed"):format(nameNode.token.text))
+                c.diag(
+                    "NUPP2602",
+                    nameNode,
+                    (
+                        "owner %q cannot move while it is borrowed"
+                    ):format(syntaxview.read(c.view, nameNode, "token").text)
+                )
                 return false
             end
             if expectedKind == "pinned" and own.capabilityFacts(entry, nil, false).retention then
                 c.diag(
                     "NUPP2602",
                     nameNode,
-                    ("pinned handle %q cannot move while C retains it"):format(nameNode.token.text)
+                    (
+                        "pinned handle %q cannot move while C retains it"
+                    ):format(syntaxview.read(c.view, nameNode, "token").text)
                 )
                 return false
             end
@@ -1581,6 +1821,12 @@ export function install(c: state.Checker): Ops
             end
             entry.moved = true
             entry.movedAt = nameNode or expr
+            local facts = own.capabilityFacts(entry, nil, false)
+            if facts.loans then
+                local transferred = own.capabilityFacts(expr)
+                transferred.roots = facts.roots
+                transferred.loans = facts.loans
+            end
             -- An owner that retained a borrow releases it when it is discharged, so the
             -- source becomes free at that point rather than at the end of the scope.
             own.releaseBorrowLinks(entry, true)

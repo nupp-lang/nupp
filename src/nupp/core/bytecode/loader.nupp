@@ -1,0 +1,127 @@
+module nupp.core.bytecode.loader
+
+--[[
+The loader's admission of an image's code section
+(specs/design/planning/rewrite-core/typed-bytecode.md#verification-and-trust):
+it decodes each function's words, constant pool, frame layout table and cited
+facts, and admits the functions only once nupp.core.bytecode.verify has
+verified every one of them against the others and the image's iface.
+
+The section is a function count word, then for each function: its code's word
+count and words, its pool (nupp.core.bytecode.pool), its frame layout table
+(nupp.core.bytecode.layout), and a count word followed by three words for each
+citation: the cited access's word, its loop's first word and its offset.
+
+Every image is verified, untrusted ones such as plugins and mods included. An
+image signed by a key the embedder trusts may skip the pass once the image
+format (`image.nupp`) carries signatures; until then nothing is trusted.
+]]
+
+const pool = require("nupp.core.bytecode.pool")
+const layout = require("nupp.core.bytecode.layout")
+const verify = require("nupp.core.bytecode.verify")
+const words = require("nupp.core.bytecode.words")
+
+--- What the image's interface section gives the code: each function's
+--- signature by its 1-based index, the signatures of its imports and the C
+--- signatures it calls through.
+export type Interface = {
+    signatures: {[integer]: verify.Signature}?,
+    imports: {verify.Signature}?,
+    csigs: {verify.Signature}?
+}
+
+const WORD = 0xffffffff
+
+local function fail(message: string): never
+    error("code section: " .. message, 0)
+end
+
+-- Appends `value`, which must fit a word, to `out`.
+local function put(out: {integer}, value: integer, what: string): nil
+    if value < 0 or value > WORD then
+        fail(("%s %d does not fit a word"):format(what, value))
+    end
+    out[#out + 1] = value
+end
+
+--- Appends the code section of `functions` to `out`.
+---
+--- @raises string when a count, a word or a record does not fit its words
+export function encode(functions: {verify.Function}, out: {integer}): nil
+    put(out, #functions, "the function count")
+    for _, fn in ipairs(functions) do
+        put(out, #fn.code, "the code length")
+        for _, word in ipairs(fn.code) do
+            put(out, word, "the code word")
+        end
+        pool.encode(fn.pool, out)
+        layout.encode(fn.layout, out)
+        local citations = fn.citations or {}
+        put(out, #citations, "the citation count")
+        for _, citation in ipairs(citations) do
+            put(out, citation.position, "the cited word")
+            put(out, citation.loop, "the cited loop")
+            put(out, citation.offset, "the cited offset")
+        end
+    end
+end
+
+--- The functions of the code section `section`, named by their 0-based index.
+---
+--- @raises string when the section is cut short or a record does not decode
+export function decode(section: {integer}): {verify.Function}
+    local at: integer = 1
+
+    local function take(what: string): integer
+        local word = section[at]
+        if word == nil then
+            fail(("%s is cut short at word %d"):format(what, at - 1))
+        end
+        at += 1
+
+        return word as integer
+    end
+
+    local functions: {verify.Function} = {}
+    for index = 1, take("the function count") do
+        local code: {integer} = {}
+        for word = 1, take("the code length") do
+            code[word] = take("the code")
+        end
+        local entries, afterPool = pool.decode(section, at)
+        at = afterPool
+        local frame, afterLayout = layout.decode(section, at)
+        at = afterLayout
+        local citations: {verify.Citation} = {}
+        for cited = 1, take("the citation count") do
+            citations[cited] = {position = take("a citation"), loop = take("a citation"), offset = take("a citation")}
+        end
+        functions[
+            index
+        ] = {name = tostring(index - 1), code = code, pool = entries, layout = frame, citations = citations}
+    end
+    if at <= #section then
+        fail(("%d words follow the last function"):format(#section - at + 1))
+    end
+
+    return functions
+end
+
+--- Admits the code section `section` under the opcode table `codes`: its
+--- functions, once each has been verified against `iface`.
+---
+--- @raises string `verify: FUNCTION@WORD: why` for a function that breaks a
+--- rule, or a decoding failure
+export function load(codes: words.Table, section: {integer}, iface: Interface?): verify.Image
+    local given: Interface = iface or {}
+    local functions = decode(section)
+    local signatures = given.signatures or {}
+    for index, fn in ipairs(functions) do
+        fn.signature = signatures[index]
+    end
+    local image: verify.Image = {functions = functions, imports = given.imports or {}, csigs = given.csigs or {}}
+    verify.verifyImage(codes, image)
+
+    return image
+end

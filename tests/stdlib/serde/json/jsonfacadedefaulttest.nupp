@@ -1,0 +1,120 @@
+-- Using JSON must not depend on AOT. `serde.json` resolves its provider
+-- during module initialization, with Lunajson as the explicit fallback.
+--
+-- What that claims is about a process that has done nothing else, so it is
+-- asked of one: a spawned interpreter requires the facade, uses it, and prints
+-- which modules came back with it. Doing this in-process would mean evicting
+-- `package.loaded` entries other suites in the same worker are holding, and a
+-- second copy of a provider is its own source of confusion.
+local test = require("assert")
+local loader: any = require
+local HERE: string = loader("helpers.paths").tests
+local NUPP: string = loader("helpers.nuppcommand").command
+local M = {}
+
+local function runScript(body: string): string
+    local path = os.tmpname() .. ".lua"
+    local handle = assert(io.open(path, "w"))
+    handle:write(body)
+    handle:close()
+    -- A process: the subject is which modules a fresh program loads, and this
+    -- one has loaded the compiler and the runner.
+    local pipe = assert(io.popen(string.format("%s run %q 2>&1 && printf '\\n__exit__:0\\n'", NUPP, path), "r"))
+    local output = tostring(pipe:read("a"))
+    pipe:close()
+    os.remove(path)
+
+    return output
+end
+
+function M.valueBuildingWithoutByteViewsDoesNotLoadStorage(): nil
+    local output = runScript(
+        [[
+        package.preload["nupp.mem.span"] = function()
+            error("valuebuilder loaded spans before a byte view was requested")
+        end
+        local builder = require("serde.valuebuilder")
+        assert(builder.len("hello") == 5)
+        print("done")
+    ]]
+    )
+    test.contains(output, "done")
+end
+
+function M.scalarFusedDecodingAndSpeciesWitnessesDoNotLoadStorage(): nil
+    local output = runScript(
+        [[
+        package.preload["nupp.mem.span"] = function() error("unexpected span import") end
+        package.preload["nupp.runtime.storage"] = function() error("unexpected storage import") end
+        local array, simd = require("nupp.runtime.standardtable").Array, require("simd")
+        for _, name in ipairs({"uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "int64", "float", "number"}) do
+            assert(simd.vectors(array[name]) == nil)
+        end
+        local fused = require("nupp.codec.json.internal.decoder.fused")
+        local value, status = fused.decodeEager("[1,\"hello\",true]", nil, {}, {})
+        assert(status == 0 and value[1] == 1 and value[2] == "hello" and value[3] == true)
+        print("done")
+    ]]
+    )
+    test.contains(output, "done")
+end
+
+function M.theJsonProviderModuleIsLunajson(): nil
+    -- The same claim from inside this process, without moving anything: the
+    -- module the facade holds is the Lunajson provider itself.
+    local provider: any = loader("nupp.codec.json.provider")
+    local lunajson: any = loader("nupp.runtime.provider.lunajson")
+    test.truthy(provider.decode == lunajson.decode, "the assembled JSON provider is not Lunajson")
+    test.truthy(provider.encode == lunajson.encode, "the assembled JSON provider is not Lunajson")
+end
+
+function M.fusedEntryModulesRetainTheirBuilderAndStatusIdentity(): nil
+    local fused: any = loader("nupp.codec.json.internal.decoder.fused")
+    local pull: any = loader("nupp.codec.json.internal.decode")
+    local eager: any = loader("nupp.codec.json.internal.decoder.eager")
+    local serde: any = loader("nupp.codec.json.internal.decoder.serde")
+    test.truthy(pull.decode == fused.decodePull)
+    test.truthy(eager.decode == fused.decodeEager)
+    test.truthy(serde.decode == fused.decodeSerde)
+    for _, entry in ipairs({pull, eager, serde}) do
+        test.eq(entry.OK, 0)
+        test.eq(entry.SYNTAX, 1)
+        test.eq(entry.INVALID_UTF8, 2)
+        test.eq(entry.INVALID_CONTROL, 3)
+        test.eq(entry.INVALID_BACKSLASH, 4)
+        test.eq(entry.TAPE, 5)
+    end
+end
+
+-- The vendored Lunajson decoder, loaded from its source.
+local function vendoredDecoder(): any
+    local read: any = loadfile
+
+    return assert(read(HERE .. "/../src/nupp/runtime/vendor/lunajson/decoder.lua"))()()
+end
+
+-- Its constant table historically coalesced literal -0.0 with positive zero.
+function M.theVendoredDecoderPreservesBothZeroSigns(): nil
+    local decode = vendoredDecoder()
+    for _, magnitude in ipairs({"0", "0e1", "0.0", "0.0e1", "0E-9", "0.000"}) do
+        for _, sign in ipairs({"", "-"}) do
+            local text = sign .. magnitude
+            local reciprocal = sign == "-" and -math.huge or math.huge
+            local value: number = decode(text)
+            test.truthy(value == 0 and 1 / value == reciprocal, "JSON zero sign changed: " .. text)
+            local values: any = decode("[" .. text .. ",{" .. "\"zero\":" .. text .. "}]")
+            test.eq(1 / values[1], reciprocal, "array JSON zero sign changed: " .. text)
+            test.eq(1 / values[2].zero, reciprocal, "object JSON zero sign changed: " .. text)
+        end
+    end
+end
+
+function M.theVendoredDecoderResetsSurrogateStateAfterFailure(): nil
+    local decode = vendoredDecoder()
+    local ok, problem = pcall(decode, [["\ud800x"]])
+    test.falsy(ok)
+    test.contains(tostring(problem), "surrogate")
+    test.eq(decode([["\n"]]), "\n", "a failed surrogate decode poisoned the next document")
+end
+
+return M

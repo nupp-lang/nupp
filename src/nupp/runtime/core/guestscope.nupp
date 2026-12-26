@@ -41,6 +41,7 @@ const foreignabi = require("nupp.runtime.core.foreignabi")
 const gcstats = require("nupp.runtime.core.gcstats")
 const sites = require("nupp.runtime.vm.allocationsites")
 const compiled = require("nupp.runtime.core.compiledcode")
+const snapshotscratch = require("nupp.runtime.core.snapshotscratch")
 
 -- The Services fields the collector roots, from `running` through
 -- `boundedError`.
@@ -260,6 +261,9 @@ export struct Services
     -- The argument pack a generic function last left without handing on, or 0
     -- (`tasks.kept`).
     unhanded: uint64
+    -- The mapping a snapshot keeps between calls (`snapshotscratch`), or 0
+    -- until one needs it; close unmaps it.
+    snapshots: uint64
 end
 
 --- Services.jit before tier-up asks the bridge for the JIT, and once it
@@ -298,6 +302,15 @@ export const FAULT_OVERFLOW: uint64 = 12ULL
 
 --- An integer `//` by zero.
 export const FAULT_IDIVZERO: uint64 = 13ULL
+
+--- An `any` narrowed to a type its box does not hold (typed `ANYCAST`).
+export const FAULT_NARROW: uint64 = 14ULL
+
+--- A typed span index outside the span (a `.BOUNDS` element access).
+export const FAULT_BOUNDS: uint64 = 15ULL
+
+--- A typed allocation its storage had no room for.
+export const FAULT_STORAGE: uint64 = 16ULL
 
 -- Services.finalclose: the exit has not begun to finalize every marked
 -- table, is running their finalizers (setmetatable marks no more, as in
@@ -361,6 +374,7 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("codes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
     native.store64(services, native.fieldOffset<Services>("jitbytes"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("snapshots"), 0ULL)
 
     return native.address(services)
 end
@@ -616,6 +630,7 @@ export function close(services: voidptr): nil
     if not servicescope.beforeBackingClose(services) then
         return
     end
+    snapshotscratch.release(native.offset(services, native.fieldOffset<Services>("snapshots")))
     foreignabi.close(native.load64(services, native.fieldOffset<Services>("foreignClosures")))
     native.store64(services, native.fieldOffset<Services>("foreignClosures"), 0ULL)
     local address = native.load64(services, native.fieldOffset<Services>("heap"))
@@ -900,6 +915,14 @@ export function lastError(ctx: voidptr): uint64
     @unsafe do
         return native.load64(native.loadPointer(ctx, context.SERVICE_SCOPE), native.fieldOffset<Services>("lastError"))
     end
+end
+
+-- The Scratch a snapshot keeps between calls (snapshotscratch), mapped on
+-- first use.
+export function snapshotScratch(ctx: voidptr): uint64
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+
+    return snapshotscratch.at(native.offset(services, native.fieldOffset<Services>("snapshots")))
 end
 
 export function scopeof(ctx: voidptr): voidptr

@@ -38,7 +38,7 @@ block-kind corpus above stays as its own generator made it.
 - `gzip-header-fields.bin`: one member with every optional header field
   (FEXTRA, FNAME, FCOMMENT and FHCRC) around Node's raw DEFLATE body.
 
-`tests/stdlib/bytes/compressiondifferentialtest.lua` runs every vector, and
+`tests/stdlib/bytes/compressiondifferentialtest.nupp` runs every vector, and
 damaged copies of them, against the facade, the native provider and every
 candidate provider at partial input and output chunk sizes.
 

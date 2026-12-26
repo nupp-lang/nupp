@@ -1,21 +1,23 @@
 module nupp.compiler.check.borrowresults
 
 local cst = require("nupp.compiler.syntax.cst")
+local F = require("nupp.compiler.syntax.syntaxfields")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
 
 -- A callable can retain one source set on every fixed result. Requiring every
 -- slot to name that set avoids losing which results retain the source when a
 -- callable is assigned, substituted, or forwarded.
-export function shared(results: {cst.Node}?): boolean
+export function shared(view: syntaxview.View, results: {cst.Node}?): boolean
     if results == nil or #results < 2 then
         return false
     end
     local expected: string? = nil
     for _, result in ipairs(results) do
-        if result.kind ~= "tborrows" then
+        if not F.Tborrows.is(view, result) then
             return false
         end
         local names: {string} = {}
-        for _, source in ipairs(result.params or {result.param}) do
+        for _, source in ipairs(F.Tborrows.params(view, result) or {F.Tborrows.param(view, result)}) do
             if source == nil then
                 return false
             end

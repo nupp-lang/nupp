@@ -446,7 +446,7 @@ not a variable, a parameter, a field after `.` or `:`, or a table key written
 with `export`, and another file reads it through `require`.
 
 The remaining introducers stay contextual: `type`, `record`, `const`, `cdef`,
-`from`, `module`, `as`, `is`, `comptime`, `metamethod`, `takes`, `borrows`,
+`from`, `module`, `as`, `is`, `comptime`, `takes`, `borrows`,
 `exclusive`, `retains`, `releases`, `out`, `case`, `where` and `yield` are
 ordinary names wherever a declaration cannot start.
 

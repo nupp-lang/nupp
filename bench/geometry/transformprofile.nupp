@@ -5,7 +5,7 @@ local function verify(borrows point: f64.Vec3): nil
     assert(point.x == 0 and point.y == 4 and point.z == -10, "composed transform changed the point")
 end
 
-const arguments = (rawget(_G, "arg") or {}) as {string}
+const arguments = (_G["arg"] or {}) as {string}
 const mode = arguments[1]
 assert(mode == "returned" or mode == "destination", "expected returned or destination")
 const count = assert(math.tointeger(tonumber(arguments[2] or "1024")))

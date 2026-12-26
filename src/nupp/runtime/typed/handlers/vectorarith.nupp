@@ -1,0 +1,989 @@
+module nupp.runtime.typed.handlers.vectorarith
+
+--[==[
+Vector sums and differences over the vector types
+nupp.runtime.typed.handlers.vector describes: the scalar families over each
+vector type. Integer `ADD` and `SUB` trap when any lane overflows, and
+`WADD` wraps, so a loop the vectorizer rewrites keeps its scalar answer. A
+float32 lane is computed in float64 and rounded back, which gives the float32
+operation's answer (nupp.runtime.typed.handlers.lanes).
+]==]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const frames = require("nupp.runtime.core.frames")
+const ops = require("nupp.runtime.core.guestops")
+const context = require("nupp.runtime.core.context")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestscope = require("nupp.runtime.core.guestscope")
+const values = require("nupp.runtime.vm.values")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {VECTOR_BYTES, widenFloat32, narrowFloat64} = require("nupp.runtime.typed.handlers.lanes")
+
+--- `a = b + c` lane by lane: an integer form traps when a lane overflows.
+export const ADD = declare.family({
+    name = "ADD",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b - c` lane by lane: an integer form traps when a lane overflows.
+export const SUB = declare.family({
+    name = "SUB",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2", "F32X4", "F64X2"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+--- `a = b + c` over integer lanes, each wrapping at its width.
+export const WADD = declare.family({
+    name = "WADD",
+    types = {"I8X16", "I16X8", "I32X4", "I64X2"},
+    operands = {},
+    vectors = {a = "out t", b = "t", c = "t"},
+    allocates = false,
+    suspends = false
+})
+
+export function addI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    do
+        local result = ((native.load8(left, 0) ~ 0x80) - 0x80) + ((native.load8(right, 0) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 0, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 1) ~ 0x80) - 0x80) + ((native.load8(right, 1) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 1, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 2) ~ 0x80) - 0x80) + ((native.load8(right, 2) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 2, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 3) ~ 0x80) - 0x80) + ((native.load8(right, 3) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 3, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 4) ~ 0x80) - 0x80) + ((native.load8(right, 4) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 4, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 5) ~ 0x80) - 0x80) + ((native.load8(right, 5) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 5, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 6) ~ 0x80) - 0x80) + ((native.load8(right, 6) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 6, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 7) ~ 0x80) - 0x80) + ((native.load8(right, 7) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 7, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 8) ~ 0x80) - 0x80) + ((native.load8(right, 8) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 8, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 9) ~ 0x80) - 0x80) + ((native.load8(right, 9) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 9, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 10) ~ 0x80) - 0x80) + ((native.load8(right, 10) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 10, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 11) ~ 0x80) - 0x80) + ((native.load8(right, 11) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 11, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 12) ~ 0x80) - 0x80) + ((native.load8(right, 12) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 12, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 13) ~ 0x80) - 0x80) + ((native.load8(right, 13) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 13, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 14) ~ 0x80) - 0x80) + ((native.load8(right, 14) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 14, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 15) ~ 0x80) - 0x80) + ((native.load8(right, 15) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 15, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    do
+        local result = ((native.load16(left, 0) ~ 0x8000) - 0x8000) + ((native.load16(right, 0) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 0, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 2) ~ 0x8000) - 0x8000) + ((native.load16(right, 2) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 2, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 4) ~ 0x8000) - 0x8000) + ((native.load16(right, 4) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 4, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 6) ~ 0x8000) - 0x8000) + ((native.load16(right, 6) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 6, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 8) ~ 0x8000) - 0x8000) + ((native.load16(right, 8) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 8, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 10) ~ 0x8000) - 0x8000) + ((native.load16(right, 10) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 10, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 12) ~ 0x8000) - 0x8000) + ((native.load16(right, 12) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 12, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 14) ~ 0x8000) - 0x8000) + ((native.load16(right, 14) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 14, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    do
+        local result = (native.load32(left, 0)) + (native.load32(right, 0))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, 0, result)
+    end
+    do
+        local result = (native.load32(left, 4)) + (native.load32(right, 4))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, 4, result)
+    end
+    do
+        local result = (native.load32(left, 8)) + (native.load32(right, 8))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, 8, result)
+    end
+    do
+        local result = (native.load32(left, 12)) + (native.load32(right, 12))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, 12, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    do
+        local left64 = native.load64(left, 0)
+        local right64 = native.load64(right, 0)
+        local result = left64 + right64
+        if ((left64 ~ result) & (right64 ~ result)) >> 63ULL ~= 0ULL then
+            overflow = true
+        end
+        native.store64(out, 0, result)
+    end
+    do
+        local left64 = native.load64(left, 8)
+        local right64 = native.load64(right, 8)
+        local result = left64 + right64
+        if ((left64 ~ result) & (right64 ~ result)) >> 63ULL ~= 0ULL then
+            overflow = true
+        end
+        native.store64(out, 8, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store32(
+        out,
+        0,
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL))
+            )
+        )
+    )
+    native.store32(
+        out,
+        4,
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL))
+            )
+        )
+    )
+    native.store32(
+        out,
+        8,
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL))
+            )
+        )
+    )
+    native.store32(
+        out,
+        12,
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+                ) + native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL))
+            )
+        )
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function addF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store64(
+        out,
+        0,
+        native.bits(native.fromBits(native.load64(left, 0)) + native.fromBits(native.load64(right, 0)))
+    )
+    native.store64(
+        out,
+        8,
+        native.bits(native.fromBits(native.load64(left, 8)) + native.fromBits(native.load64(right, 8)))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    do
+        local result = ((native.load8(left, 0) ~ 0x80) - 0x80) - ((native.load8(right, 0) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 0, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 1) ~ 0x80) - 0x80) - ((native.load8(right, 1) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 1, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 2) ~ 0x80) - 0x80) - ((native.load8(right, 2) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 2, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 3) ~ 0x80) - 0x80) - ((native.load8(right, 3) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 3, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 4) ~ 0x80) - 0x80) - ((native.load8(right, 4) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 4, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 5) ~ 0x80) - 0x80) - ((native.load8(right, 5) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 5, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 6) ~ 0x80) - 0x80) - ((native.load8(right, 6) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 6, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 7) ~ 0x80) - 0x80) - ((native.load8(right, 7) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 7, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 8) ~ 0x80) - 0x80) - ((native.load8(right, 8) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 8, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 9) ~ 0x80) - 0x80) - ((native.load8(right, 9) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 9, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 10) ~ 0x80) - 0x80) - ((native.load8(right, 10) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 10, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 11) ~ 0x80) - 0x80) - ((native.load8(right, 11) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 11, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 12) ~ 0x80) - 0x80) - ((native.load8(right, 12) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 12, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 13) ~ 0x80) - 0x80) - ((native.load8(right, 13) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 13, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 14) ~ 0x80) - 0x80) - ((native.load8(right, 14) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 14, native.word(result))
+    end
+    do
+        local result = ((native.load8(left, 15) ~ 0x80) - 0x80) - ((native.load8(right, 15) ~ 0x80) - 0x80)
+        if result < -0x80 or result > 0x7f then
+            overflow = true
+        end
+        native.store8(out, 15, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    do
+        local result = ((native.load16(left, 0) ~ 0x8000) - 0x8000) - ((native.load16(right, 0) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 0, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 2) ~ 0x8000) - 0x8000) - ((native.load16(right, 2) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 2, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 4) ~ 0x8000) - 0x8000) - ((native.load16(right, 4) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 4, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 6) ~ 0x8000) - 0x8000) - ((native.load16(right, 6) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 6, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 8) ~ 0x8000) - 0x8000) - ((native.load16(right, 8) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 8, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 10) ~ 0x8000) - 0x8000) - ((native.load16(right, 10) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 10, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 12) ~ 0x8000) - 0x8000) - ((native.load16(right, 12) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 12, native.word(result))
+    end
+    do
+        local result = ((native.load16(left, 14) ~ 0x8000) - 0x8000) - ((native.load16(right, 14) ~ 0x8000) - 0x8000)
+        if result < -0x8000 or result > 0x7fff then
+            overflow = true
+        end
+        native.store16(out, 14, native.word(result))
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    do
+        local result = (native.load32(left, 0)) - (native.load32(right, 0))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, 0, result)
+    end
+    do
+        local result = (native.load32(left, 4)) - (native.load32(right, 4))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, 4, result)
+    end
+    do
+        local result = (native.load32(left, 8)) - (native.load32(right, 8))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, 8, result)
+    end
+    do
+        local result = (native.load32(left, 12)) - (native.load32(right, 12))
+        if result < -0x80000000 or result > 0x7fffffff then
+            overflow = true
+        end
+        native.store32(out, 12, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    local overflow = false
+    do
+        local left64 = native.load64(left, 0)
+        local right64 = native.load64(right, 0)
+        local result = left64 - right64
+        if ((left64 ~ right64) & (left64 ~ result)) >> 63ULL ~= 0ULL then
+            overflow = true
+        end
+        native.store64(out, 0, result)
+    end
+    do
+        local left64 = native.load64(left, 8)
+        local right64 = native.load64(right, 8)
+        local result = left64 - right64
+        if ((left64 ~ right64) & (left64 ~ result)) >> 63ULL ~= 0ULL then
+            overflow = true
+        end
+        native.store64(out, 8, result)
+    end
+    if overflow then
+        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subF32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store32(
+        out,
+        0,
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 0)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 0)) & 0xffffffffULL))
+            )
+        )
+    )
+    native.store32(
+        out,
+        4,
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 4)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 4)) & 0xffffffffULL))
+            )
+        )
+    )
+    native.store32(
+        out,
+        8,
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 8)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 8)) & 0xffffffffULL))
+            )
+        )
+    )
+    native.store32(
+        out,
+        12,
+        narrowFloat64(
+            native.bits(
+                native.fromBits(
+                    widenFloat32(native.word(native.load32(left, 12)) & 0xffffffffULL)
+                ) - native.fromBits(widenFloat32(native.word(native.load32(right, 12)) & 0xffffffffULL))
+            )
+        )
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subF64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store64(
+        out,
+        0,
+        native.bits(native.fromBits(native.load64(left, 0)) - native.fromBits(native.load64(right, 0)))
+    )
+    native.store64(
+        out,
+        8,
+        native.bits(native.fromBits(native.load64(left, 8)) - native.fromBits(native.load64(right, 8)))
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI8x16(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store8(out, 0, native.word((native.load8(left, 0) ~ 0x80) - 0x80 + (native.load8(right, 0) ~ 0x80) - 0x80))
+    native.store8(out, 1, native.word((native.load8(left, 1) ~ 0x80) - 0x80 + (native.load8(right, 1) ~ 0x80) - 0x80))
+    native.store8(out, 2, native.word((native.load8(left, 2) ~ 0x80) - 0x80 + (native.load8(right, 2) ~ 0x80) - 0x80))
+    native.store8(out, 3, native.word((native.load8(left, 3) ~ 0x80) - 0x80 + (native.load8(right, 3) ~ 0x80) - 0x80))
+    native.store8(out, 4, native.word((native.load8(left, 4) ~ 0x80) - 0x80 + (native.load8(right, 4) ~ 0x80) - 0x80))
+    native.store8(out, 5, native.word((native.load8(left, 5) ~ 0x80) - 0x80 + (native.load8(right, 5) ~ 0x80) - 0x80))
+    native.store8(out, 6, native.word((native.load8(left, 6) ~ 0x80) - 0x80 + (native.load8(right, 6) ~ 0x80) - 0x80))
+    native.store8(out, 7, native.word((native.load8(left, 7) ~ 0x80) - 0x80 + (native.load8(right, 7) ~ 0x80) - 0x80))
+    native.store8(out, 8, native.word((native.load8(left, 8) ~ 0x80) - 0x80 + (native.load8(right, 8) ~ 0x80) - 0x80))
+    native.store8(out, 9, native.word((native.load8(left, 9) ~ 0x80) - 0x80 + (native.load8(right, 9) ~ 0x80) - 0x80))
+    native.store8(
+        out,
+        10,
+        native.word((native.load8(left, 10) ~ 0x80) - 0x80 + (native.load8(right, 10) ~ 0x80) - 0x80)
+    )
+    native.store8(
+        out,
+        11,
+        native.word((native.load8(left, 11) ~ 0x80) - 0x80 + (native.load8(right, 11) ~ 0x80) - 0x80)
+    )
+    native.store8(
+        out,
+        12,
+        native.word((native.load8(left, 12) ~ 0x80) - 0x80 + (native.load8(right, 12) ~ 0x80) - 0x80)
+    )
+    native.store8(
+        out,
+        13,
+        native.word((native.load8(left, 13) ~ 0x80) - 0x80 + (native.load8(right, 13) ~ 0x80) - 0x80)
+    )
+    native.store8(
+        out,
+        14,
+        native.word((native.load8(left, 14) ~ 0x80) - 0x80 + (native.load8(right, 14) ~ 0x80) - 0x80)
+    )
+    native.store8(
+        out,
+        15,
+        native.word((native.load8(left, 15) ~ 0x80) - 0x80 + (native.load8(right, 15) ~ 0x80) - 0x80)
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI16x8(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store16(
+        out,
+        0,
+        native.word((native.load16(left, 0) ~ 0x8000) - 0x8000 + (native.load16(right, 0) ~ 0x8000) - 0x8000)
+    )
+    native.store16(
+        out,
+        2,
+        native.word((native.load16(left, 2) ~ 0x8000) - 0x8000 + (native.load16(right, 2) ~ 0x8000) - 0x8000)
+    )
+    native.store16(
+        out,
+        4,
+        native.word((native.load16(left, 4) ~ 0x8000) - 0x8000 + (native.load16(right, 4) ~ 0x8000) - 0x8000)
+    )
+    native.store16(
+        out,
+        6,
+        native.word((native.load16(left, 6) ~ 0x8000) - 0x8000 + (native.load16(right, 6) ~ 0x8000) - 0x8000)
+    )
+    native.store16(
+        out,
+        8,
+        native.word((native.load16(left, 8) ~ 0x8000) - 0x8000 + (native.load16(right, 8) ~ 0x8000) - 0x8000)
+    )
+    native.store16(
+        out,
+        10,
+        native.word((native.load16(left, 10) ~ 0x8000) - 0x8000 + (native.load16(right, 10) ~ 0x8000) - 0x8000)
+    )
+    native.store16(
+        out,
+        12,
+        native.word((native.load16(left, 12) ~ 0x8000) - 0x8000 + (native.load16(right, 12) ~ 0x8000) - 0x8000)
+    )
+    native.store16(
+        out,
+        14,
+        native.word((native.load16(left, 14) ~ 0x8000) - 0x8000 + (native.load16(right, 14) ~ 0x8000) - 0x8000)
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI32x4(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store32(out, 0, ((native.load32(left, 0) + native.load32(right, 0) + 0x80000000) & 0xffffffff) - 0x80000000)
+    native.store32(out, 4, ((native.load32(left, 4) + native.load32(right, 4) + 0x80000000) & 0xffffffff) - 0x80000000)
+    native.store32(out, 8, ((native.load32(left, 8) + native.load32(right, 8) + 0x80000000) & 0xffffffff) - 0x80000000)
+    native.store32(
+        out,
+        12,
+        ((native.load32(left, 12) + native.load32(right, 12) + 0x80000000) & 0xffffffff) - 0x80000000
+    )
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function waddI64x2(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local window = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("vectors")))
+    local out = native.offset(window, fieldA(pc) * VECTOR_BYTES)
+    local left = native.offset(window, fieldB(pc) * VECTOR_BYTES)
+    local right = native.offset(window, fieldC(pc) * VECTOR_BYTES)
+    native.store64(out, 0, native.load64(left, 0) + native.load64(right, 0))
+    native.store64(out, 8, native.load64(left, 8) + native.load64(right, 8))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

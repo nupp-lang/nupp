@@ -1,0 +1,32 @@
+-- The custom-derive example, checked and run from a directory it is not
+-- under, so it has no module name. Its helper named its own module through
+-- that missing name, so the provider was refused with NUPP2809 and the record
+-- never gained `label` (ER-018).
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.deriveprovider")
+local incli: any = loader("helpers.incli")
+local scratchdir: any = loader("helpers.scratchdir")
+local M = {}
+
+-- base-passes: moved from `deriveexternalprovidertest.lua`, with this suite's helpers.
+function M.runsAProviderNamingItsOwnModuleFromOutsideTheProject(): nil
+    local input = io.open(tostring(fixture.STRICT.custom), "rb")
+    if input == nil then
+        error("no custom-derive example")
+    end
+    local source = input:read("*a")
+    input:close()
+    local home = tostring(scratchdir.holding({["main.nupp"] = source}))
+    local elsewhere = tostring(scratchdir.make())
+    local path = home .. "/main.nupp"
+    local checked, _, _, checkOutput = incli.run({"check", path}, {cwd = elsewhere})
+    local status, output = incli.run({"run", path}, {cwd = elsewhere})
+    scratchdir.remove(home)
+    scratchdir.remove(elsewhere)
+    test.eq(checked, 0, "the example checks from outside its directory:\n" .. tostring(checkOutput))
+    test.eq(status, 0, "the example runs from outside its directory:\n" .. tostring(output))
+    test.eq(output, "<User>\n")
+end
+
+return M

@@ -1,0 +1,63 @@
+module nupp.core.guestscopeunits
+
+-- A real guest scope for a unit to close: its Services in arena scratch, one
+-- zeroed guest slot and a zeroed world. The long string and ticket close
+-- units open one the same way and differ in what they retain before closing.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestentry = require("nupp.runtime.core.guestentry")
+const instances = require("nupp.runtime.core.instances")
+
+const SCRATCH_BYTES: uint64 = 1048576ULL
+const ALIGNMENT: uint64 = 16ULL
+const WORD_BYTES: uint64 = 8ULL
+
+local function zero(base: uint64, bytes: uint64): nil
+    local i: uint64 = 0ULL
+    while i < bytes do
+        native.store64(native.pointer(base), native.index(i), 0ULL)
+        i = i + WORD_BYTES
+    end
+end
+
+-- Opens the scope under `stress` and returns its Services. Raises when the
+-- arena has no room or the scope refuses to prepare or open.
+export function open(borrows a: arena.Arena*, stress: uint64): voidptr
+    @unsafe do
+        local scratch = arena.alloc(a, SCRATCH_BYTES, ALIGNMENT)
+        local slot = arena.alloc(a, native.sizeOf<guestentry.Storage>(), ALIGNMENT)
+        local world = arena.alloc(a, native.sizeOf<instances.World>(), ALIGNMENT)
+        if scratch == nil then
+            error("guest scope units: no scope scratch")
+        end
+        if slot == nil then
+            error("guest scope units: no slot")
+        end
+        if world == nil then
+            error("guest scope units: no world")
+        end
+        local slotBase = native.address(slot)
+        local worldBase = native.address(world)
+        zero(slotBase, native.sizeOf<guestentry.Storage>())
+        zero(worldBase, native.sizeOf<instances.World>())
+        local services = native.pointer(guestscope.prepare(native.pointer(native.address(scratch)), SCRATCH_BYTES))
+        if native.address(services) == 0ULL then
+            error("guest scope units: the scope did not prepare")
+        end
+        local opened = guestscope.open(
+            services,
+            slotBase,
+            native.sizeOf<guestentry.Storage>(),
+            1ULL,
+            0ULL,
+            worldBase,
+            stress
+        )
+        if opened ~= 1ULL then
+            error("guest scope units: the scope did not open")
+        end
+
+        return services
+    end
+end

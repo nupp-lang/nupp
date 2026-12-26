@@ -25,6 +25,7 @@ const derivedmembers = require("nupp.compiler.vm.derivedmembers")
 const scalarlanes = require("nupp.compiler.vm.scalarlanes")
 const graphcalls = require("nupp.compiler.vm.graphcalls")
 const constructors = require("nupp.compiler.constructors")
+local metatable = require("nupp.internal.metatable")
 const need = taggedvalues.need
 const refuseUnless = taggedvalues.refuseUnless
 const pool = taggedvalues.pool
@@ -101,7 +102,7 @@ export function origin(t: any): any
     return nil
 end
 
-local laid: any = setmetatable({}, {__mode = "k"})
+local laid: any = metatable.weak("k")
 
 -- The key that names struct declaration `declared` when the program runs,
 -- which its type id is given by (gueststorage.structid): the checker's

@@ -1,0 +1,287 @@
+--[[
+A process backend driven by a script, for the process suites: the platform
+neutral state machine is checked against it rather than a real child.
+]]
+module tests.helpers.fakeprocess
+
+local loader: any = require
+loader("nupp.runtime.standardcoroutine")
+-- Driven by a fake backend, on purpose. What is being checked here is the lifecycle,
+-- the draining and the deadlines -- the policy above the Rust-backed provider -- so
+-- the test supplies the platform and the module supplies the behaviour.
+
+export function spawnOn(provider: any, options: any): any
+    local instance = loader("helpers.providerstate").load("process", provider)
+    local given: any = {stdin = "pipe", stdout = "pipe", stderr = "pipe"}
+    for key, value in pairs(options) do
+        if key ~= "args" then
+            given[key] = value
+        end
+    end
+
+    return assert(instance.spawn(options.args, given))
+end
+
+-- A backend whose child is a script, with backpressure. Nothing here blocks, which is
+-- the contract a real backend also has, and the interesting cases are the ones where an
+-- operation makes *partial* progress or none:
+--
+--   inputChunk   how many bytes a write accepts per call, so stdin does not drain in
+--                one go and the loop has to come back to it
+--   outDelay     how many polls each output stays empty before its next chunk, so a
+--                reader has to yield to the other streams rather than sitting on one
+--
+-- A script where every write is accepted whole and every read is immediately ready
+-- cannot tell a combined step from a sequential one, which is what made the first
+-- version of these tests pass against a deadlocking implementation.
+export function packed(...: any): any
+    return {n = select("#", ...), ...}
+end
+
+export function fakeBackend(script: any): any
+    local clock = 0
+    local self: any = {}
+    local state: any = {
+        polls = 0,
+        reads = 0,
+        exited = nil,
+        killed = false,
+        written = {},
+        out = script.out or {},
+        err = script.err or {},
+        outAt = 0,
+        errAt = 0,
+        closed = {},
+        pendingOut = 0,
+        stdinClosed = false,
+        waits = 0,
+        lastWait = nil,
+    }
+    self.state = state
+    function self:advance(ms: any)
+        clock = clock + ms
+    end
+
+    function self:spawn(_options: any)
+        return "child", "in", "out", "err", 4242
+    end
+
+    function self:now()
+        return clock
+    end
+
+    function self:poll(_handle: any)
+        state.polls = state.polls + 1
+        -- A fake platform cannot hang, so a state machine that never converges spins
+        -- here forever and the suite stops reporting instead of failing. This is the
+        -- backstop: no honest test in this file comes near a thousand polls, so passing
+        -- one means a loop is not making progress, and a named failure beats a wedged
+        -- runner.
+        if state.polls > 1000 then
+            error("the state machine polled without converging; something is looping", 0)
+        end
+        if state.exited ~= nil then
+            return state.exited
+        end
+        if state.killed then
+            state.killPolls = (state.killPolls or 0) + 1
+            if state.killPolls <= (state.killLag or 0) then
+                return nil
+            end
+            state.exited = {exitcode = 137, killed = true, timedout = false}
+            return state.exited
+        end
+        -- Having stopped reading, it is done: the next poll is what notices.
+        if script.stopsReadingAfter ~= nil and #state.written >= script.stopsReadingAfter then
+            state.exited = {exitcode = script.code or 0, killed = false, timedout = false}
+
+            return state.exited
+        end
+        -- A filter does not finish until its input has. Making the exit depend on stdin
+        -- closing is what stops a test passing while stdin is never drained.
+        if script.exitNeedsStdin and not state.stdinClosed then
+            return nil
+        end
+        -- Exits once both output scripts are spent and the script says so.
+        if script.exitAfter ~= nil and state.polls >= script.exitAfter then
+            state.exited = {exitcode = script.code or 0, killed = false, timedout = false}
+            return state.exited
+        end
+
+        return nil
+    end
+
+    function self:kill(_handle: any, _force: any)
+        state.kills = (state.kills or 0) + 1
+        -- Signalling a child that is already dying is not harmless here: `killPolls`
+        -- starts again below, so a caller that re-signals every pump holds the child
+        -- permanently one poll away from death. Real platforms absorb that quietly;
+        -- this one does not, because a deadline enforced repeatedly is the bug this
+        -- fake exists to catch.
+        if state.kills > 4 then
+            error("the child was signalled repeatedly while already terminating", 0)
+        end
+        state.killed = true
+        -- Dying takes a few polls when the script says so, which is what tells a close
+        -- that waits from one that reaps immediately.
+        state.killPolls = 0
+    end
+
+    function self:read(handle: any, limit: any)
+        state.lastReadLimit = limit
+        local list, at
+        if handle == "out" then
+            list, at = state.out, "outAt"
+        else
+            list, at = state.err, "errAt"
+        end
+        if state.closed[handle] then
+            return nil
+        end
+        state.reads = state.reads + 1
+        -- Not ready yet: the caller must go and do something else and come back.
+        if script.outDelay ~= nil and state.reads % (script.outDelay + 1) ~= 0 then
+            return ""
+        end
+        if script.blockWritesWhileUnread and state.pendingOut > 0 then
+            -- Draining is what unblocks the child's next read of stdin.
+            state.pendingOut = state.pendingOut - 1
+        end
+        if state[at] >= #list then
+            -- Only ends once the child has, so a reader cannot finish ahead of it.
+            if script.eofWhenExited and state.exited == nil then
+                return ""
+            end
+            return nil
+        end
+        -- Answers at most what was asked for, and keeps the rest for the next read --
+        -- which is what a pipe does. A fake that returned everything regardless would
+        -- let an adapter quietly buffer the surplus and still look correct.
+        local chunk = list[state[at] + 1]
+        if limit ~= nil and #chunk > limit then
+            list[state[at] + 1] = chunk:sub(limit + 1)
+            state.lastReadTruncated = true
+
+            return chunk:sub(1, limit)
+        end
+        state[at] = state[at] + 1
+
+        return chunk
+    end
+
+    function self:write(_handle: any, data: any)
+        if #data == 0 then
+            return 0, false
+        end
+        -- Nobody left to read it. A real pipe with no reader fails the write outright;
+        -- taking the bytes and dropping them would let a caller believe input it sent
+        -- after the child died had been delivered.
+        -- Gone, not merely full: the second result is what lets a writer tell "wait for
+        -- room" from "there will never be room again".
+        if state.exited ~= nil then
+            return 0, true
+        end
+        -- A child like `head`: it reads what it wants and stops, long before its input
+        -- runs out. It has not exited yet -- nothing has polled it -- so as far as the
+        -- pipe knows this is congestion, and only the exit that follows makes it final.
+        if script.stopsReadingAfter ~= nil and #state.written >= script.stopsReadingAfter then
+            return 0, false
+        end
+        -- A real pipe stops accepting when the child stops reading, and a child that is
+        -- blocked writing output nobody drains has stopped reading. `pendingOut` is
+        -- that condition: while output is waiting to be collected, writes take nothing.
+        --
+        -- This is what makes the deadlock real. A sequential implementation writes all
+        -- the input first, gets zero, and never progresses; only one that also drains
+        -- the outputs frees the child to accept more.
+        if script.blockWritesWhileUnread and state.pendingOut > 0 then
+            return 0, false
+        end
+        local limit = script.inputChunk or #data
+        local taken = data:sub(1, limit)
+        state.written[#state.written + 1] = taken
+        -- Producing output is what the child does with input, and that output then
+        -- blocks the next write until somebody reads it.
+        if script.blockWritesWhileUnread then
+            state.pendingOut = state.pendingOut + 1
+        end
+
+        return #taken, false
+    end
+
+    function self:closestream(handle: any)
+        -- A refusal that names no reason at all.
+        if state.silentRefuseClose == handle then
+            return false
+        end
+        -- Still ours: nothing was given up, so another attempt is right.
+        if state.refuseClose == handle then
+            return false, "the platform declined to close it"
+        end
+        state.closed[handle] = true
+        if handle == "in" then
+            state.stdinClosed = true
+        end
+        -- Given up, and complained anyway -- the combination POSIX really produces and
+        -- the one a single boolean cannot express.
+        if state.closeComplains == handle then
+            return true, "the platform closed it and complained"
+        end
+
+        return true
+    end
+
+    function self:reap(_handle: any)
+        if state.refuseReap then
+            state.refuseReap = false
+            return false, "the platform declined to reap it"
+        end
+        state.reaped = true
+        -- Released the child and complained anyway. Not `waitpid` itself -- that
+        -- answers the pid on success and reports an error separately -- but a
+        -- seam-level case a native handle layer really produces, when it gives
+        -- ownership up and has something to say about the cleanup around it.
+        if state.reapComplains then
+            state.reapComplains = false
+            return true, "the platform reaped it and complained"
+        end
+        -- A refusal that names no reason at all.
+        if state.reapSilentlyRefuses then
+            state.reapSilentlyRefuses = false
+            state.reaped = false
+            return false
+        end
+
+        return true
+    end
+
+    function self:waitready(interest: any, timeoutms: any)
+        -- Counted and recorded, because the two things worth knowing about this call
+        -- are that it happens when there is no handler and that it never happens when
+        -- there is. A fake that only returned 0 could not tell either.
+        state.waits = state.waits + 1
+        -- The same backstop `poll` has. A blocking wait that never converges would sit
+        -- here advancing a fake clock forever, and the suite would stop reporting
+        -- rather than fail; no honest test needs anything like this many sleeps.
+        if state.waits > 1000 then
+            error("the state machine waited without converging; something is looping", 0)
+        end
+        state.lastWait = {
+            timeoutms = timeoutms,
+            child = interest.child,
+            reads = #interest.read,
+            writes = #interest.write,
+        }
+        if loader("nupp.suspension").handled() then
+            error("waitReady was called with a handler installed; the frame should have parked", 0)
+        end
+        -- Sleeping is what the real one does, so the fake advances the clock by exactly
+        -- what it was given. That is what lets a deadline arrive through waiting alone,
+        -- and what would expose a budget that overshot the time remaining.
+        clock = clock + timeoutms
+
+        return 0
+    end
+
+    return self
+end

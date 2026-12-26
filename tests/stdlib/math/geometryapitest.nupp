@@ -1,0 +1,90 @@
+-- The proposed `math.geometry` API, checked before the library is built: the
+-- example in tests/fixtures/geometry-api declares the everyday-geometry
+-- spec's types, families, returned and destination forms and alias rules,
+-- reads back their layouts, and runs the worked examples of its conventions
+-- and exceptional inputs against their expected results.
+local test = require("assert")
+local loader: any = require
+local contractproject: any = loader("helpers.contractproject")
+local ROOT: string = loader("helpers.paths").root
+local M = {}
+
+const SOURCES: {
+    string
+} = {
+    "src/main.nupp",
+    "src/layouts.nupp",
+    "src/conventions.nupp",
+    "src/example/geometry/f64.nupp",
+    "src/example/geometry/f32.nupp",
+}
+
+local function open(fixture: string): any
+    return contractproject.open(ROOT .. "/tests/fixtures/" .. fixture)
+end
+
+local function checksClean(project: any, sources: {string}): nil
+    local ok, diagnostics = project.check(sources)
+    test.truthy(ok and #diagnostics == 0, diagnostics[1] and diagnostics[1].message)
+end
+
+local function refusedAsOverlap(diagnostics: any): nil
+    for _, diagnostic in ipairs(diagnostics) do
+        test.eq(diagnostic.code, "NUPP2607", diagnostic.message)
+    end
+end
+
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
+function M.apiChecks(): nil
+    checksClean(open("geometry-api"), SOURCES)
+end
+
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
+function M.overlappingDestinationsAreRefused(): nil
+    local ok, diagnostics = open("geometry-api").check({"refused/overlap.nupp"})
+    test.falsy(ok, "an overlapping destination checks clean")
+    refusedAsOverlap(diagnostics)
+    local lines: {[integer]: boolean} = {}
+    for _, diagnostic in ipairs(diagnostics) do
+        lines[diagnostic.range.start.line] = true
+    end
+    for _, line in ipairs({9, 10, 13, 16}) do
+        test.truthy(lines[line], "no NUPP2607 on line " .. line)
+    end
+end
+
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
+function M.layoutsAndWorkedExamplesHold(): nil
+    open("geometry-api").run("src/main.nupp")
+end
+
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
+function M.standardOperationsCheckAndRunInBothPrecisions(): nil
+    local vectors = open("geometry-operations")
+    checksClean(vectors, {"src/main.nupp"})
+    vectors.run("src/main.nupp")
+end
+
+-- base-passes: moved from `geometryapitest.lua`, with this suite's helpers.
+function M.standardOperationsRejectOverlappingDestinations(): nil
+    local ok, diagnostics = open("geometry-operations").check({"refused/overlap.nupp"})
+    test.falsy(ok, "an overlapping destination checks clean")
+    test.eq(#diagnostics, 6, diagnostics[1] and diagnostics[1].message)
+    refusedAsOverlap(diagnostics)
+end
+
+-- base-passes: the analytic references verify geometry already on the base.
+function M.geometryMatchesIndependentNumericalReferences(): nil
+    local geometry = open("geometry-operations")
+    checksClean(geometry, {"src/reference.nupp"})
+    geometry.run("src/reference.nupp")
+end
+
+-- base-passes: these precision and failure contracts already hold on the base.
+function M.geometryPreservesItsFloatingPointAndFailureContracts(): nil
+    local geometry = open("geometry-operations")
+    checksClean(geometry, {"src/edgecases.nupp"})
+    geometry.run("src/edgecases.nupp")
+end
+
+return M

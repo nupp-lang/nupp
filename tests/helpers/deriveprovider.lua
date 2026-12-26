@@ -1,7 +1,6 @@
 -- End-to-end coverage for public and compiler-shipped comptime providers.
 
 local json = require("testjson")
-local process = require("nupp.compiler.process")
 
 local HERE = require("helpers.paths").tests
 local NUPP = require("nupp.compiler.fs").canonical(HERE .. "/../bin/nupp")
@@ -45,7 +44,14 @@ local REFUSED = {
     immutable = HERE .. "/fixtures/deriveimmutable.nupp",
 }
 
-local STRICT_BATCH = {STRICT.inspect, STRICT.exported, STRICT.witness, STRICT.annotationWitness, STRICT.custom, STRICT.reflected,}
+local STRICT_BATCH = {
+    STRICT.inspect,
+    STRICT.exported,
+    STRICT.witness,
+    STRICT.annotationWitness,
+    STRICT.custom,
+    STRICT.reflected,
+}
 local REFUSED_BATCH = {REFUSED.unsupported, REFUSED.provider, REFUSED.immutable}
 
 local strictly = checkedTogether({}, STRICT_BATCH)
@@ -131,18 +137,14 @@ end
 
 --- Runs a fixture and answers what it printed.
 local function ran(path, label)
-    if path ~= STRICT.ecs then
-        return projectAt().run(path, true)
-    end
-    local status, output = process.capture({NUPP, "run", path}, {cwd = INTERNAL_ROOT})
-    assert(status == 0, ("%s: %s did not run:\n%s"):format(label, path, output))
+    local ok, output = pcall(projectAt(path == STRICT.ecs and INTERNAL_ROOT or nil).run, path, true)
+    assert(ok, ("%s: %s did not run:\n%s"):format(label, path, tostring(output)))
 
     return output
 end
 
 return {
     json = json,
-    process = process,
     HERE = HERE,
     NUPP = NUPP,
     checkedTogether = checkedTogether,

@@ -128,9 +128,15 @@ function M.shortDestinationIsRejected(): nil
     )
 end
 
+-- The lengths either side of each padding and block boundary: 56 and 112 bytes
+-- leave no room for the length field of a 64- and a 128-byte block.
+local CHUNKED_LENGTHS: {
+    integer
+} = {0, 1, 6, 7, 8, 55, 56, 57, 63, 64, 65, 111, 112, 113, 127, 128, 129, 191, 192, 255, 256, 257, 260,}
+
 function M.chunkingAndBinaryInput(): nil
     for _, name in ipairs(byteapi.formats("digest")) do
-        for length = 0, 260 do
+        for _, length in ipairs(CHUNKED_LENGTHS) do
             local input = string.rep("a\0b\255c", 53):sub(1, length)
             local rolling = digest(name):create()
             for index = 1, #input, 7 do

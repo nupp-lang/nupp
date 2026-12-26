@@ -3,6 +3,7 @@ module io.internal.path
 
 local pathTypes = require("io.internal.pathtypes")
 local bounded = require("io.internal.boundedcache")
+local metatable = require("nupp.internal.metatable")
 
 export type Path = pathTypes.Path
 export const Path = pathTypes.Path
@@ -11,7 +12,7 @@ const environment = require("nupp.io.path.provider")
 const pathtext = require("nupp.io.path.pathtext")
 const utf8 = require("utf8")
 
-local descriptors: {[any]: any} = setmetatable({}, {__mode = "k"})
+local descriptors: {[any]: any} = metatable.weak("k")
 
 local function validText(value: any, what: string, level: integer): string
     if type(value) ~= "string" or value == "" then

@@ -1,393 +1,344 @@
 ---
 order: 70
-title: Metamethods
+title: Method protocol
 ---
 
-# Metamethod contracts
+# The method protocol
 
-A `metamethod` declaration is a static contract: it tells the checker how an
-operation behaves on a type, while the program installs the function that
-performs it. Reach for one when a record's callable, indexable, or comparable
-surface is put in place by `setmetatable`, a registrar, or a foreign runtime.
+A type's behavior is in its declaration. A method with a reserved name says how
+the type's values add, compare, hash, index, loop, print or close:
 
 ```nupp
-local record Counter
-    total: integer
-    metamethod __len: function(self): integer
-end
-```
+local protocol = require("nupp.protocol")
 
-## Declaring a contract
+local record Vec
+    x: float
+    y: float
 
-Declare a metamethod inside a record or interface with `metamethod`, its Lua
-name, and a function type:
-
-```nupp
-local interface Component
-    componentname: string
-    metamethod __call: function(self, ...: any): self
-end
-
-local record Position is Component
-    x: number
-    y: number
-end
-```
-
-`self` is a type binder scoped to the declaration. Here the inherited `__call`
-contract is rebound from `Component` to `Position`. Calling a `Position`
-instance therefore returns another `Position`.
-
-The metamethod contract emits no function. Install `Position.__call` before
-calling an instance. Calling the declaration itself, `Position(...)`, uses its
-generated or explicit constructor and does not consult the instance contract.
-
-## Installing at runtime
-
-Install an instance metamethod on the record's own table. The declaration's
-construction handler is reserved; it cannot be replaced through `setmetatable`.
-
-### Construction and instance calls
-
-A constructor and an instance call can accept different arguments:
-
-```nupp
-local record Handler
-    prefix: string
-
-    constructor(self, prefix: string)
-        self.prefix = prefix
+    function __add(self, other: Vec): Vec
+        return Vec(x = self.x + other.x, y = self.y + other.y)
     end
 
-    metamethod __call: function(self, request: string): string
-end
+    function __eq(self, other: Vec): boolean
+        return self.x == other.x and self.y == other.y
+    end
 
-Handler.__call = function(self: Handler, request: string): string
-    return self.prefix .. request
-end
-
-local make = Handler
-local handler = make("Received: ")
-assert(handler("hello") == "Received: hello")
-```
-
-For a record `R`, construction belongs to the metatable of the declaration;
-`R.__call` belongs to its instances. The declaration metatable is protected at
-runtime. Debug APIs that bypass
-metatable protection are outside this contract.
-
-### Factory registrars
-
-A registrar that used to replace a declaration's `__call` can return a factory:
-
-```nupp
-local interface Event
-    eventid: integer
-    init: function(instance: self, ...: any)
-end
-
-local record OnSpawn is Event
-    entity: integer
-end
-
-OnSpawn.init = function(instance: OnSpawn, entity: integer)
-    instance.entity = entity
-end
-
-local function register<E is Event>(event: Type<E>): function(...: any): E
-    local id = 1
-    local instancemt = {__index = event}
-    return function(...: any): E
-        local instance = setmetatable({eventid = id}, instancemt) as E
-        event.init(instance, ...)
-        return instance
+    function __hash(self): uint64
+        return protocol.combine(protocol.hash(self.x), protocol.hash(self.y))
     end
 end
 
-local spawn = register(OnSpawn)
-local spawned: OnSpawn = spawn(42)
+local sum = Vec(x = 1, y = 2) + Vec(x = 3, y = 4)
+assert(sum == Vec(x = 4, y = 6))
 ```
 
-The parameter `Type<E>` carries the declaration and its members. The factory
-owns this custom allocation path. An interface's instance `__call` contract
-does not provide a construction signature for `Type<E>`.
+The checker holds each method to its signature and types every use by it. A
+value reached through `any` finds the same methods as the program runs. Nothing
+can change a type's methods after its first value is made.
 
-### Writing a metamethod on the record table
+Nupp has no metatables. [Retired names](#retired-names) lists what replaces each
+of Lua's.
 
-Records retain their existing runtime namespace table. `R(...)` stamps that
-table as the instance metatable, and the table carries `__index = R` for
-ordinary method lookup. Because that table *is* the metatable its instances
-carry, writing a declared metamethod on it fulfills the contract without
-`setmetatable` at all, and the value is held to the contract there too:
+## Methods
 
-```nupp
-local record I64
-    v: integer
-    metamethod __tostring: function(self): string
-end
+`R` and `O` stand for any types the method names.
 
-I64.__tostring = function(self: I64): string
-    return "I64(" .. tostring(self.v) .. ")"
-end
-```
-
-## Checking a metatable literal
-
-Wherever a table literal meets a `metatable<T>`, whether as an argument to
-`setmetatable` or to any function declaring one, or as a binding or assignment
-under a `metatable<T>` annotation, each of its `__` keys is checked:
-
-| Key | Held to |
-| --- | --- |
-| one T contracts for | the declared contract, self specialized to T |
-| `__mode` | a string |
-| `__index`, `__newindex` | a table to defer to, or a function to run |
-| any other metamethod key | a function, since the runtime calls it |
-| any other `__` name | reported as a misspelling, with the repair |
-
-A table written directly under `__index` is what instances read their members
-through, so an entry naming a declared member is held to what the declaration
-says it is. A name the declaration does not have is an ordinary helper, and a
-member the table leaves out may still be assigned afterwards; neither is
-reported.
-
-All of this is reported against the declaration, and the misspelling is reported
-against the name.
-
-Only literals are checked. Nothing here can see what a function returns, so
-`setmetatable(t, buildit())` stays unchecked.
-
-## Supported contracts
-
-The checker dispatches these contracts:
-
-| Contract | Checked operation | Declared parameters |
+| Method | Used by | Signature |
 | --- | --- | --- |
-| `__call` | value(...) | receiver, then source arguments |
-| `__index` | value[key], value.name | receiver, key |
-| `__newindex` | value[key] = newValue | receiver, key, value |
-| `__add`, `__sub`, `__mul` | +, -, * | left, right |
-| `__div`, `__mod`, `__pow` | /, %, ^ | left, right |
-| `__unm` | unary - | operand |
-| `__concat` | .. | left, right |
-| `__len` | # | operand |
-| `__lt`, `__le` | ordered comparison | left, right |
-| `__contains` | `table.contains(set, element)` | set, element |
-| `__pairs` | `pairs(set)` | set |
-| `__bor`, `__band`, `__bxor` | set union, intersection, symmetric difference | left, right |
+| `__add`, `__sub`, `__mul`, `__div`, `__idiv`, `__mod`, `__pow` | `+`, `-`, `*`, `/`, `//`, `%`, `^` | `(self, other: R): O` |
+| `__unm` | unary `-` | `(self): O` |
+| `__band`, `__bor`, `__bxor`, `__shl`, `__shr` | `&`, `\|`, `~`, `<<`, `>>` | `(self, other: R): O` |
+| `__bnot` | unary `~` | `(self): O` |
+| `__concat` | `..` | `(self, other: R): O` |
+| `__eq` | `==`, `~=` | `(self, other: T): boolean`, where `T` is the type |
+| `__hash` | `protocol.hash` and hashed collections | `(self): uint64` |
+| `__cmp` | `<`, `<=`, `>`, `>=`, `table.sort` | `(self, other: T): int32` |
+| `__len` | `#` | `(self): integer` |
+| `__index` | `x[k]` | `(self, key: K): V` |
+| `__newindex` | `x[k] = v` | `(self, key: K, value: V)` |
+| `__call` | `x(...)` | any signature |
+| `__iter` | `for a, b in x` | `(self): I`, where `I` has `__next` |
+| `__next` | each step of a loop | `(self): (A?, B?)` |
+| `__tostring` | `tostring`, `print`, formatting | `(self): string` |
+| `__literal`, `__push` | `{...}` where the type is expected | see [Table literals](#table-literals) |
+| `__close`, `__drop` | the end of a value's life | `(takes self)` |
 
-`__eq` and `__tostring` may also be declared as protocol surface. Equality is
-always a valid operation and returns `boolean`. The checker can type the
-expression without a contract. `__tostring` participates in interface conformance but does not
-change the static result of `tostring`, which is always `string`.
+A method with the wrong signature is
+[`NUPP2118`](../../reference/diagnostics.md), and so is one that needs another
+beside it.
 
-The `Set<T>` contract adds set membership and iteration and supplies default
-operators, including equality by membership. See
-[sets.md](types/sets.md#overriding-default-operators) for record overrides
-and mixed operands.
+A struct can define `__eq` and `__hash`. A record can define them all.
 
-Primitive operators are checked when no contract applies, so `#true`,
-arithmetic on unrelated values, and ordered comparison between plain records
-are errors rather than being accepted unconditionally.
+## Operators
 
-### Fallback to the right operand
-
-If the left operand has no binary contract, the checker consults the right
-operand. The declared parameters still
-describe the actual left and right values, so a right-hand-only contract types
-both positions rather than treating its receiver as the first parameter
-automatically.
+An operator uses the left operand's method. When the left has none, `+`, `*`,
+`&`, `|` and `~` use the right operand's, and give it the left:
 
 ```nupp
 local record Scale
-    factor: number
-    metamethod __mul: function(left: number, right: Scale): number
+    by: float
+
+    function __mul(self, other: float): Scale
+        return Scale(by = self.by * other)
+    end
 end
 
-local function apply(s: Scale): number
-    return 2 * s
-end
+local scale = Scale(by = 3)
+assert((scale * 2.0).by == 6)
+assert((2.0 * scale).by == 6)
 ```
 
-## Generic indexing
+`self` is always the type's own value, so a method could not tell `2 - v` from
+`v - 2`. The operators whose order matters need the method on their left.
 
-Metamethod function types can have their own type parameters, so a typed key
-can determine the result of an indexed read or store:
+`a += b` is `a = a + b`.
+
+## Equality, hashing and order
+
+A record without `__eq` equals only itself. A struct without one equals another
+when every field does, and hashes the same way. A type that defines `__eq` or
+`__hash` defines both, so equal values always have equal hashes.
+
+`__cmp` answers a negative number, zero or a positive one. The four comparisons
+all come from it, so they can't disagree. It needs `__eq`:
+
+```nupp
+local protocol = require("nupp.protocol")
+
+local record Version
+    major: integer
+    minor: integer
+
+    function __eq(self, other: Version): boolean
+        return self.major == other.major and self.minor == other.minor
+    end
+
+    function __hash(self): uint64
+        return protocol.combine(protocol.hash(self.major), protocol.hash(self.minor))
+    end
+
+    function __cmp(self, other: Version): int32
+        if self.major ~= other.major then
+            return self.major < other.major and -1 or 1
+        end
+
+        return self.minor < other.minor and -1 or self.minor > other.minor and 1 or 0
+    end
+end
+
+local versions = {Version(major = 2, minor = 0), Version(major = 1, minor = 9)}
+table.sort(versions)
+assert(versions[1].major == 1)
+```
+
+`nupp.protocol` works on primitives as well as on types with the methods:
+
+- `protocol.hash(value)` is its hash. Numbers that are equal hash alike, whatever
+  their types. NaN has no hash, and raises.
+- `protocol.compare(a, b)` orders two values, with `false` before `true`.
+- `protocol.combine(seed, hash)` mixes a field's hash into the hash so far.
+
+No hash depends on where a value is in memory.
+
+## Indexing
+
+`__index` takes every `x[k]`, whatever the key is, and `__newindex` every
+`x[k] = v`. A name after a dot or a colon is always a member. When a type has
+both methods, they take the same key and value types.
+
+```nupp
+local record Scores
+    held: {[string]: integer}
+
+    function __index(self, name: string): integer
+        return self.held[name] or 0
+    end
+
+    function __newindex(self, name: string, score: integer)
+        self.held[name] = score
+    end
+end
+
+local scores = Scores(held = {})
+scores["ada"] = 3
+scores["ada"] += 1
+scores["held"] = 9
+assert(scores["ada"] == 4 and scores["held"] == 9)
+assert(scores.held["ada"] == 4)
+```
+
+Through `any`, a string key that names a member reads or writes the member,
+because the runtime has only the key.
+
+An indexing method can be generic, so a typed key decides the type of what it
+finds:
 
 ```nupp:fragment
 local record Key<T>
 end
 
 local record Store
-    metamethod __index: function<T>(self, key: Key<T>): T
-    metamethod __newindex: function<T>(self, key: Key<T>, value: T)
-end
-
-local store: Store
-local namekey: Key<string>
-
-local name: string = store[namekey]
-store[namekey] = "saved"
-```
-
-The checker infers `T` from `Key<T>` for both reads and writes. A bounded
-receiver behaves the same way inside a generic function: fields, methods, and
-metamethods are read from its bound, and `self` is specialized back to the type
-parameter.
-
-## Contract inheritance and bounds
-
-`is` declares trusted nominal contract inclusion, and a type may name several
-parents:
-
-```nupp
-local interface Named
-    name: string
-end
-
-local interface Callable
-    metamethod __call: function(self): self
-end
-
-local record Task is Named, Callable
-end
-
-local function start<T is Callable>(task: T): T
-    return task()
-end
-```
-
-The declaring type receives the inherited fields and metamethods, with the
-parent's `self` rebound to the child. A bounded generic may use that inherited
-surface, and call sites must satisfy the bound.
-
-The `is` clause is a claim, not a proof that runtime initialization has already
-populated every field or installed every metamethod. Only interfaces may be
-named as parents. Types that do not declare an `is` edge may still satisfy an
-interface structurally, including its metamethod contracts. See
-[interfaces.md](types/interfaces.md#is-is-a-claim-not-a-proof) for
-what the claim covers.
-
-## Ordinary inline methods
-
-An ordinary method body may be written directly in a record or struct. It uses
-`function`, declares `self` as its first parameter, and is emitted on the
-ordinary method namespace:
-
-```nupp
-local record Counter
-    value: number
-
-    function increment(self, by: number): self
-        self.value = self.value + by
-        return self
+    function __index<T>(self, key: Key<T>): T
+        return self:find(key)
     end
 end
 
-local counter = Counter(value = 0)
-counter:increment(2)
+local name: string = store[namekey]
 ```
 
-No `:=` form is needed: `:` remains the separator between a declared field and
-its type, while `function name(...) ... end` unambiguously introduces a body.
-Inline signatures are hoisted before bodies are checked, so inline methods may
-call one another regardless of declaration order.
+## Loops
 
-Function-typed fields remain declaration-only and continue to support late
-assignment:
+A `for` loop over one value calls its `__iter` once, and then the answer's
+`__next` for each step. The loop ends when the first result is `nil`:
 
 ```nupp
-local record Task
-    run: function(self: Task)
+local record Steps
+    at: integer
+    last: integer
+
+    function __next(self): integer?
+        self.at = self.at + 1
+
+        return self.at <= self.last and self.at or nil
+    end
 end
 
-Task.run = function(self: Task)
-    print(self)
+local record Range
+    last: integer
+
+    function __iter(self): Steps
+        return Steps(at = 0, last = self.last)
+    end
 end
+
+local sum = 0
+for step in Range(last = 4) do
+    sum = sum + step
+end
+assert(sum == 10)
 ```
 
-An inline method is not a metamethod definition, even when its name begins with
-`__`. Use `metamethod` for the static operation contract, and install its
-runtime implementation explicitly.
+## Table literals
 
-## `metatable<T>`
-
-`metatable<T>` is a compiler-known type that erases to a table.
-It connects the standard metatable functions to their receiver:
-
-```nupp:fragment
-local record Task
-end
-local task: Task
-local mt: metatable<Task> = {__index = {}}
-
-setmetatable(task, mt)
-local current: metatable<Task>? = getmetatable(task)
-```
-
-It is not the type a record name holds: a record name is `Type<Task>`. A record
-does use that runtime table as the metatable of its instances, but crossing
-into the metatable API takes an explicit assertion:
+A type with a static `__literal` is built by `{...}` wherever the type is
+expected. `__literal` takes the number of entries. `__push` then takes each
+positional entry in order, and `__newindex` each `[k] = v`:
 
 ```nupp
-local record Task
+local record Stack
+    held: {integer}
+
+    function __literal(count: integer): Stack
+        return Stack(held = {})
+    end
+
+    function __push(self, value: integer)
+        self.held[#self.held + 1] = value
+    end
+
+    function __len(self): integer
+        return #self.held
+    end
 end
 
-local witness: Type<Task> = Task
-local instance: table = {}
-
-setmetatable(instance, witness as metatable<Task>)
+local stack: Stack = {1, 2, 3}
+assert(#stack == 3)
 ```
 
-`Task` may stand where `Type<Task>` is wanted and nowhere an instance is; a
-value built by `Task(...)` is the reverse. Reaching a member through the
-witness reaches the record's, so `Task.make(...)`, `Task.field = ...` and the
-metamethods installed on it all resolve.
+An entry the type has no method for, or of the wrong type, is an error.
 
-## Excluded contracts
+## Text
 
-Several metamethods have no contract. Some the checker does not accept as
-contracts; the rest are jobs another part of the language already does.
+`tostring`, `print` and formatting call `__tostring`. A record without one prints
+its name and fields, such as `Point(x = 1, y = 2)`.
 
-### Bit operators
+## Cleanup
 
-Nupp rejects bit operator contracts. `__band`, `__bor`, `__bxor`, `__bnot`, `__shl`, `__shr` and
-`__sar` are rejected.
+A record with `__close` or `__drop` is [affine](../runtime/ownership/index.md):
+each value has one owner, and the method runs once, when the owner's scope ends
+or the owner gives the value up. A type defines one of the two. `__close` is for
+a value that is open until it is closed, such as a file, and `__drop` for one
+that is only released.
 
-```nupp:refused
-local record Flags
-    bits: integer
-    metamethod __band: function(self, other: Flags): Flags
+```nupp
+local record Lease
+    name: string
+
+    function __drop(takes self)
+        print("released " .. self.name)
+    end
+end
+
+do
+    local lease = Lease(name = "a")
+    print("using " .. lease.name)
 end
 ```
 
-```text [nupp check flags.nupp]
-error: NUPP2118: metamethod __band is not one a declaration can contract for
+## Interfaces
+
+The protocol's interfaces are root types, so every module can name them. A type
+satisfies one by having its methods, with no `is` clause:
+
+| Interface | Methods |
+| --- | --- |
+| `Eq` | `__eq` |
+| `Hash` | `__eq` and `__hash` |
+| `Ord` | `__eq` and `__cmp` |
+| `Add<R, O>`, `Sub<R, O>`, `Mul<R, O>`, `Div<R, O>`, `IDiv<R, O>`, `Mod<R, O>`, `Pow<R, O>` | the operator's |
+| `Neg<O>` | `__unm` |
+| `Numeric` | `__add`, `__sub`, `__mul`, `__div` and `__unm`, each over the type itself |
+| `Bits` | the bitwise methods, over the type itself |
+| `Concat<R, O>` | `__concat` |
+| `Len` | `__len` |
+| `Index<K, V>` | `__index` |
+| `IndexMut<K, V>` | `__index` and `__newindex` |
+| `Iterator<A, B>` | `__next` |
+| `Iterable<A, B>` | `__iter` |
+| `ToString` | `__tostring` |
+| `FromLiteral<T>` | `__push`, beside a static `__literal` |
+| `FromMapLiteral<K, V>` | `__newindex`, beside a static `__literal` |
+| `Close`, `Drop` | `__close`, `__drop` |
+
+Numbers, strings and booleans satisfy `Eq`, `Hash` and `Ord`, and every record
+and struct satisfies `Eq` and `Hash`:
+
+```nupp
+local function largest<T is Ord>(items: {T}): T
+    local best = items[1]
+    for _, item in ipairs(items) do
+        if best < item then
+            best = item
+        end
+    end
+
+    return best
+end
+
+assert(largest({3, 9, 4}) == 9)
+assert(largest({"b", "c", "a"}) == "c")
 ```
 
-`__idiv` is rejected the same way.
+A declaration of your own with the same name as one of these shadows it.
 
-### In-place arithmetic
+## Retired names
 
-If `a` has an `__add` contract, `a += b` calls `__add(a, b)` and assigns the
-result to `a`.
+A `.nupp` module can't use these. Each reports the diagnostic shown, with a fix
+where the rewrite is mechanical. `.lua` files keep them.
 
-### Cleanup and iteration
+| Retired | Use instead | Diagnostic |
+| --- | --- | --- |
+| `setmetatable` | A record with methods | `NUPP2161` |
+| `getmetatable` | `value is T` | `NUPP2161` |
+| `rawget(t, k)` | `t[k]` | `NUPP2162` |
+| `rawset(t, k, v)` | `t[k] = v` | `NUPP2162` |
+| `rawequal(a, b)` | `a == b` | `NUPP2162` |
+| `rawlen(t)` | `#t` | `NUPP2162` |
+| `metamethod __add: ...` | `function __add(self, ...) ... end` in the body | `NUPP2160` |
+| `__lt`, `__le` | `__cmp` | `NUPP2118` |
+| `__pairs` | `__iter` | `NUPP2160` |
+| `__gc` | `__drop` | `NUPP2160` |
+| `__mode` | Remove an entry when its owner is done with it | `NUPP2160` |
 
-`__gc` and `__close` are not static operation contracts. Deterministic cleanup
-uses [affine ownership](../runtime/ownership/index.md) and automatic lexical cleanup instead.
-`__pairs` is not used to type `pairs`, because ordinary `pairs` accepts records
-directly.
-
-### Struct metamethods
-
-Declaration-only struct metamethods are rejected. A struct's metamethods are
-installed with its type, so a declaration-only promise would leave no later
-point to fulfill it. Ordinary inline struct methods are supported.
-
-### Macro-generated declarations
-
-Macro-generated protocol declarations are an `import-tl` concern. Comptime is
-deliberately data-only and does not generate declarations, so a translated
-macroexp-defined `__len` contract must be ejected as an explicit declaration or
-a visible translation residue.
+A fallback table under `__index` becomes a method that looks the key up, or an
+[interface](types/interfaces.md) with default methods.

@@ -60,6 +60,7 @@ Every lint has a name and a stable code.
 | `one-growable-arena` | `NUPP2519` | suspicious | warning |
 | `inline-module-path` | `NUPP2520` | style | warning |
 | `false-default` | `NUPP2521` | correctness | error |
+| `snapshot-field-override` | `NUPP2522` | style | warning |
 
 The name is what you write in configuration and suppressions; the code is what
 survives renaming and what tooling keys on. Either is accepted everywhere.
@@ -342,13 +343,13 @@ src/reifiable-record.nupp:1:14: note: NUPP2509 reifiable-record: record Vec2 dec
  1 | local record Vec2
    |              ^~~~
 help: declaring it `struct` puts its instances in C memory, off the collector's graph, at the cost of a fixed layout: no fields added after construction
-note: an instance is cdata, not a table: `pairs` needs a `__pairs` metamethod, and a serializer that walks tables will refuse it unless it is converted first
+note: an instance is cdata, not a table: a loop needs an `__iter` method, and a serializer that walks tables will refuse it unless it is converted first
 ```
 :::
 
 A record is a candidate only when every entry is one a struct also accepts: a
 field whose type reifies, a constructor, or a method. An indexer, an array
-part, a declaration-only metamethod, a nested declaration, a property
+part, a nested declaration, a property
 capability, generics, and a declared supertype each end the question. The test
 asks what a struct accepts rather than listing what it refuses, so a suggestion
 cannot name a change that fails to compile.
@@ -367,7 +368,7 @@ runtime. A struct has a fixed layout, and an instance stops being a table.
 | Operation | On a record | On a struct |
 | --- | --- | --- |
 | `type(v)` | `"table"` | `"cdata"` |
-| `pairs(v)` | iterates fields | needs a `__pairs` metamethod |
+| a loop over `v` | needs `pairs(v)` | needs an `__iter` method |
 | a table-walking serializer | works | sees no keys |
 
 A struct that has to cross a serialization boundary needs a conversion written
@@ -666,6 +667,40 @@ The cost of that is one gap: `enabled or fallback`, with `enabled: boolean?` and
 reported, because it reads exactly like the boolean logic the lint leaves alone.
 In this repository every such line was plain logic.
 
+### `snapshot-field-override`
+
+What a field saves follows from its type: plain data saves as it is, and a
+resource saves through its type's
+[restore policy](../learn/runtime/data/snapshot-policies.md). A `transient`
+list in a per-shape save policy overrides that for named fields of one shape,
+so the same field saves differently depending on which call saved it. The lint
+reports the list. Give the resource type a restore policy instead, or suppress
+the lint where the override is deliberate.
+
+::: code-group
+```nupp:fragment [src/snapshot-field-override.nupp]
+local snapshot = require("nupp.snapshot")
+
+local record Cache
+    value: string
+    scratch: string
+end
+
+local function save(cache: Cache): string
+    return snapshot.save(cache, {policies = {{shape = "Cache", transient = {"scratch"}}}})
+end
+
+return save
+```
+
+```text [nupp check output]
+src/snapshot-field-override.nupp:9:64: warning: NUPP2522 snapshot-field-override: this save policy overrides what fields of its shape save
+ 9 |     return snapshot.save(cache, {policies = {{shape = "Cache", transient = {"scratch"}}}})
+   |                                                                ^~~~~~~~~
+help: let each field's type decide what it saves: give a resource type a restore policy
+```
+:::
+
 ## Categories
 
 Every lint declares one of four, which is what a project configures when it
@@ -773,12 +808,12 @@ editor does with it.
 
 ### Lint tests
 
-`tests/compiler/check/allowtest.lua` has the harness for level resolution.
+`tests/compiler/check/allowtest.nupp` has the harness for level resolution.
 `checkOf(src, {lints = ...})` returns the diagnostics with a project
 configuration applied, which is how the level, the category override and
 `@allow` are covered. A lint that spans files wants
-`tests/compiler/project/projectlinktest.lua`'s `withProject`, and one whose editor severity
-differs wants an LSP session in `tests/tools/lsp/lsptest.lua`.
+`tests/compiler/project/projectlinktest.nupp`'s `withProject`, and one whose editor severity
+differs wants an LSP session in `tests/tools/lsp/lsptest.nupp`.
 
 Assert the `severity` as well as the code. A lint that reports at the wrong
 level is a lint that fails the wrong builds.

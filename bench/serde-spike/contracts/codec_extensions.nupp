@@ -89,7 +89,7 @@ local bad = Counts(failure = failure)
 local invalid = counted(model.binding(schema), bad)
 for _ = 1, 2 do
     local ok, problem = pcall(codec.encode, codec, invalid, value)
-    assert2(not ok and getmetatable(problem) == errors.Error and (problem as errors.Error).cause == failure)
+    assert2(not ok and problem is errors.Error and (problem as errors.Error).cause == failure)
 end
 assert2(bad.writes == 1)
 codec:clear()

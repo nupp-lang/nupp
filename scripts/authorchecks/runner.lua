@@ -169,8 +169,14 @@ function M.checks(options)
     for _, entry in ipairs(text.checks()) do
         list[#list + 1] = entry
     end
+    local uses = dofile("scripts/authorchecks/uses.lua")
+    for _, entry in ipairs(uses.checks()) do
+        list[#list + 1] = entry
+    end
     local doors = dofile("scripts/authorchecks/doors.lua")
     local strength = dofile("scripts/authorchecks/strength.lua")
+    local moduleexports = dofile("scripts/authorchecks/moduleexports.lua")
+    list[#list + 1] = {name = "Module exports", bound = 10, check = moduleexports.check}
     list[#list + 1] = {name = "Doors", bound = 20, check = doors.check}
     list[#list + 1] = {
         name = "Test strength",

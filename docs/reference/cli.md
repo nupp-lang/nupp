@@ -439,6 +439,7 @@ Examples:
 
     nupp bc src/main.nupp
     nupp bc --json src/main.nupp
+    nupp bc --core typed src/main.nupp
 
 Usage:
   nupp bc [options] FILE
@@ -449,6 +450,10 @@ Arguments:
 Options:
   --format FORMAT, --json, --text
                    Select the report representation.
+  --core CORE, --default, --typed
+                   Which core to list for: `typed` lists the typed
+                   interpreter's form, whose arithmetic on numbers known by
+                   their types is unboxed.
   --width COLUMNS  Columns the listing may use. Defaults to the terminal's
                    width.
   --schema         Print the JSON Schema of JSON output and exit.
@@ -1128,6 +1133,7 @@ positional-record-construction  style        warning  a record built by field or
 prefer-comptime                 performance  off      a closed no-input function repeats work that comptime can erase
 private-export-type             suspicious   warning  an export exposes a private nominal type
 reifiable-record                performance  off      a record whose fields would all live in C memory
+snapshot-field-override         style        warning  a save policy overrides what fields of a record save
 string-pointer                  suspicious   warning  a pointer taken from a Lua string
 undocumented-raise              suspicious   warning  a documented function raises without saying so
 unused-binding                  suspicious   warning  a local is declared and nothing reads it

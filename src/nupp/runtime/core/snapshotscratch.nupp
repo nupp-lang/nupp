@@ -1,0 +1,350 @@
+module nupp.runtime.core.snapshotscratch
+
+-- What a guest instance keeps for its snapshots between calls, outside its
+-- heap and in mappings of its own: the checkpoint encoder's state
+-- (`guestsnapshotencode`) and the code identity last computed for the
+-- catalog (`guestsnapshot.codeIdentity`). The instance's Services hold the
+-- one Scratch's address, which `release` unmaps as the instance closes.
+--
+-- Nothing here is a root. The encoder holds object words only while the
+-- collector is paused (guestsnapshotencode), and the identity is bytes.
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+
+cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
+cdef function memset(borrows target: voidptr, value: int32, count: uint64): voidptr
+
+const WORD_BYTES: uint64 = 8ULL
+const SLOT_BYTES: uint64 = 16ULL
+const FIRST_WORDS: uint64 = 1024ULL
+const FIRST_SLOTS: uint64 = 1024ULL
+const FIRST_BYTES: uint64 = 65536ULL
+
+-- The hex digits of a SHA-256 code identity.
+export const IDENTITY_HEX: uint64 = 64ULL
+
+-- A growable run of bytes, or of words: its base, what it holds and its
+-- room, all in bytes.
+export struct Run
+    base: uint64
+    length: uint64
+    capacity: uint64
+end
+
+-- An open-addressed map from nonzero words to words, two words a slot,
+-- probed linearly. It is kept at most half full.
+export struct WordMap
+    base: uint64
+    mask: uint64
+    count: uint64
+end
+
+-- The catalog state an identity was computed for (guestsnapshot) and its
+-- hex digits; `known` is 1 once one has been.
+export struct Identity
+    known: uint64
+    data: uint64
+    dataBytes: uint64
+    count: uint64
+    first: uint64
+    second: uint64
+    third: uint64
+    fourth: uint64
+    recipe: uint64
+    recipeBytes: uint64
+end
+
+-- One checkpoint encoding (guestsnapshotencode): the objects met, in
+-- object-number order, with a mark word each; the record slots being
+-- checked; the object numbers by value word and, for uninterned strings,
+-- by content hash; and the objects' bytes as they are written.
+export struct Encoder
+    objects: Run
+    marks: Run
+    slots: Run
+    -- The field names and checks of the record shape `shape` names.
+    shapeWords: Run
+    shape: uint64
+    ids: WordMap
+    texts: WordMap
+    body: Run
+    -- The next object to write, and whether a written object needs the
+    -- legacy frame or the code identity.
+    cursor: uint64
+    legacy: uint64
+    executable: uint64
+    -- 1 once the graph is past what the native walk writes: the guest's
+    -- codec writes all of it.
+    failed: uint64
+    -- The guest's configuration table, which it roots, and the tables it
+    -- holds (guestsnapshotencode's CONFIG_), read once as an encoding
+    -- begins; and 1 while one runs, with the collector's automatic flag
+    -- before it began.
+    config: uint64
+    bound: uint64
+    boundKind: uint64
+    asks: uint64
+    metas: uint64
+    fields: uint64
+    checks: uint64
+    callables: uint64
+    storage: uint64
+    -- The last metatable a walk looked up and what `metas` held for it.
+    lastMeta: uint64
+    lastClass: uint64
+    active: uint64
+    automatic: uint64
+    -- The root's reference: an object number when `rootObject` is 1, its
+    -- immediate bits otherwise.
+    root: uint64
+    rootObject: uint64
+end
+
+export struct Scratch
+    encoder: Encoder
+    identity: Identity
+end
+
+-- `bytes` rounded up to whole pages, as a mapping takes them.
+local function pages(bytes: uint64): uint64
+    local page = os.pageSize()
+
+    return (bytes + page - 1ULL) // page * page
+end
+
+local function mapped(bytes: uint64): uint64
+    local base = os.mapPages(pages(bytes))
+    if base == nil then
+        error("snapshot: the system refused a mapping")
+    end
+
+    return native.address(base)
+end
+
+local function unmap(base: uint64, bytes: uint64): nil
+    if base ~= 0ULL then
+        os.unmapPages(native.pointer(base), pages(bytes))
+    end
+end
+
+-- The address of the Scratch whose address `slot` holds, mapped on first
+-- use.
+export function at(slot: voidptr): uint64
+    local address = native.load64(slot, 0)
+    if address == 0ULL then
+        address = mapped(native.sizeOf<Scratch>() + IDENTITY_HEX)
+        native.store64(slot, 0, address)
+    end
+
+    return address
+end
+
+export function identity(scratch: voidptr): voidptr
+    return native.offset(scratch, native.fieldOffset<Scratch>("identity"))
+end
+
+-- Where the identity's hex digits are kept.
+export function identityHex(scratch: voidptr): voidptr
+    return native.offset(scratch, native.index(native.sizeOf<Scratch>()))
+end
+
+-- ---- runs ---------------------------------------------------------------
+
+export function runBase(run: voidptr): uint64
+    return native.load64(run, native.fieldOffset<Run>("base"))
+end
+
+export function runLength(run: voidptr): uint64
+    return native.load64(run, native.fieldOffset<Run>("length"))
+end
+
+export function setRunLength(run: voidptr, length: uint64): nil
+    native.store64(run, native.fieldOffset<Run>("length"), length)
+end
+
+-- Room for `more` bytes past the run's length; answers the run's base,
+-- which growth moves.
+export function reserve(run: voidptr, more: uint64, first: uint64): uint64
+    local base = runBase(run)
+    local length = runLength(run)
+    local capacity = native.load64(run, native.fieldOffset<Run>("capacity"))
+    if length + more <= capacity then
+        return base
+    end
+    local wanted = capacity * 2ULL
+    if wanted < first then
+        wanted = first
+    end
+    while wanted < length + more do
+        wanted = wanted * 2ULL
+    end
+    local fresh = mapped(wanted)
+    if length ~= 0ULL then
+        local _ = memcpy(native.pointer(fresh), native.pointer(base), length)
+    end
+    unmap(base, capacity)
+    native.store64(run, native.fieldOffset<Run>("base"), fresh)
+    native.store64(run, native.fieldOffset<Run>("capacity"), wanted)
+
+    return fresh
+end
+
+-- Room for `more` bytes in a byte run.
+export function reserveBytes(run: voidptr, more: uint64): uint64
+    return reserve(run, more, FIRST_BYTES)
+end
+
+-- Appends `word` to a run of words; answers its index.
+export function push(run: voidptr, word: uint64): uint64
+    local base = reserve(run, WORD_BYTES, FIRST_WORDS * WORD_BYTES)
+    local length = runLength(run)
+    native.store64(native.pointer(base), native.index(length), word)
+    setRunLength(run, length + WORD_BYTES)
+
+    return length // WORD_BYTES
+end
+
+export function wordAt(run: voidptr, index: uint64): uint64
+    return native.load64(native.pointer(runBase(run)), native.index(index * WORD_BYTES))
+end
+
+export function setWordAt(run: voidptr, index: uint64, word: uint64): nil
+    native.store64(native.pointer(runBase(run)), native.index(index * WORD_BYTES), word)
+end
+
+export function words(run: voidptr): uint64
+    return runLength(run) // WORD_BYTES
+end
+
+local function releaseRun(run: voidptr): nil
+    unmap(runBase(run), native.load64(run, native.fieldOffset<Run>("capacity")))
+    native.store64(run, native.fieldOffset<Run>("base"), 0ULL)
+    native.store64(run, native.fieldOffset<Run>("length"), 0ULL)
+    native.store64(run, native.fieldOffset<Run>("capacity"), 0ULL)
+end
+
+-- ---- word maps -------------------------------------------------------------
+
+-- The slot index `key` hashes to.
+local function home(key: uint64, mask: uint64): uint64
+    return ((key >> 4ULL) * 0x9e3779b97f4a7c15ULL >> 32ULL) & mask
+end
+
+local function slotAddress(map: voidptr, index: uint64): voidptr
+    return native.pointer(native.load64(map, native.fieldOffset<WordMap>("base")) + index * SLOT_BYTES)
+end
+
+-- The first slot of `key`'s probe that holds `key` or is empty; the map
+-- has room for one more.
+export function probe(map: voidptr, key: uint64): voidptr
+    local mask = native.load64(map, native.fieldOffset<WordMap>("mask"))
+    local index = home(key, mask)
+    while true do
+        local slot = slotAddress(map, index)
+        local found = native.load64(slot, 0)
+        if found == key or found == 0ULL then
+            return slot
+        end
+        index = (index + 1ULL) & mask
+    end
+
+    return slotAddress(map, index)
+end
+
+-- The next slot along a probe after `slot`.
+export function following(map: voidptr, slot: voidptr): voidptr
+    local base = native.load64(map, native.fieldOffset<WordMap>("base"))
+    local mask = native.load64(map, native.fieldOffset<WordMap>("mask"))
+    local index = ((native.address(slot) - base) // SLOT_BYTES + 1ULL) & mask
+
+    return slotAddress(map, index)
+end
+
+-- The first slot of `key`'s probe.
+export function first(map: voidptr, key: uint64): voidptr
+    return slotAddress(map, home(key, native.load64(map, native.fieldOffset<WordMap>("mask"))))
+end
+
+local function slotsOf(map: voidptr): uint64
+    if native.load64(map, native.fieldOffset<WordMap>("base")) == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(map, native.fieldOffset<WordMap>("mask")) + 1ULL
+end
+
+-- Stores `value` under `key` in `slot`, which `probe` found empty, and grows
+-- the map once it is half full.
+export function fill(map: voidptr, slot: voidptr, key: uint64, value: uint64): nil
+    native.store64(slot, 0, key)
+    native.store64(slot, native.index(WORD_BYTES), value)
+    local count = native.load64(map, native.fieldOffset<WordMap>("count")) + 1ULL
+    native.store64(map, native.fieldOffset<WordMap>("count"), count)
+    local slots = slotsOf(map)
+    if count * 2ULL < slots then
+        return
+    end
+    local oldBase = native.load64(map, native.fieldOffset<WordMap>("base"))
+    local size = slots * 2ULL
+    native.store64(map, native.fieldOffset<WordMap>("base"), mapped(size * SLOT_BYTES))
+    native.store64(map, native.fieldOffset<WordMap>("mask"), size - 1ULL)
+    local index: uint64 = 0ULL
+    while index < slots do
+        local old = native.pointer(oldBase + index * SLOT_BYTES)
+        local oldKey = native.load64(old, 0)
+        if oldKey ~= 0ULL then
+            local target = slotAddress(map, home(oldKey, size - 1ULL))
+            while native.load64(target, 0) ~= 0ULL do
+                target = following(map, target)
+            end
+            native.store64(target, 0, oldKey)
+            native.store64(target, native.index(WORD_BYTES), native.load64(old, native.index(WORD_BYTES)))
+        end
+        index = index + 1ULL
+    end
+    unmap(oldBase, slots * SLOT_BYTES)
+end
+
+-- Empties the map, keeping its room.
+export function clear(map: voidptr): nil
+    local base = native.load64(map, native.fieldOffset<WordMap>("base"))
+    if base == 0ULL then
+        native.store64(map, native.fieldOffset<WordMap>("base"), mapped(FIRST_SLOTS * SLOT_BYTES))
+        native.store64(map, native.fieldOffset<WordMap>("mask"), FIRST_SLOTS - 1ULL)
+    elseif native.load64(map, native.fieldOffset<WordMap>("count")) ~= 0ULL then
+        local _ = memset(native.pointer(base), 0, slotsOf(map) * SLOT_BYTES)
+    end
+    native.store64(map, native.fieldOffset<WordMap>("count"), 0ULL)
+end
+
+local function releaseMap(map: voidptr): nil
+    unmap(native.load64(map, native.fieldOffset<WordMap>("base")), slotsOf(map) * SLOT_BYTES)
+    native.store64(map, native.fieldOffset<WordMap>("base"), 0ULL)
+    native.store64(map, native.fieldOffset<WordMap>("mask"), 0ULL)
+    native.store64(map, native.fieldOffset<WordMap>("count"), 0ULL)
+end
+
+-- Copies `count` bytes; the ranges may not overlap.
+export function copy(target: uint64, source: uint64, count: uint64): nil
+    if count ~= 0ULL then
+        local _ = memcpy(native.pointer(target), native.pointer(source), count)
+    end
+end
+
+-- Unmaps the Scratch whose address `slot` holds and everything it holds.
+export function release(slot: voidptr): nil
+    local address = native.load64(slot, 0)
+    if address == 0ULL then
+        return
+    end
+    local e = native.offset(native.pointer(address), native.fieldOffset<Scratch>("encoder"))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("objects")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("marks")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("slots")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("shapeWords")))
+    releaseRun(native.offset(e, native.fieldOffset<Encoder>("body")))
+    releaseMap(native.offset(e, native.fieldOffset<Encoder>("ids")))
+    releaseMap(native.offset(e, native.fieldOffset<Encoder>("texts")))
+    unmap(address, native.sizeOf<Scratch>() + IDENTITY_HEX)
+    native.store64(slot, 0, 0ULL)
+end

@@ -517,6 +517,7 @@ local RESOURCES = {
     {source = "src/nupp/time.nupp", output = "nupp/compiler/nupp/time.nupp"},
     {source = "src/nupp/runtime/clocks.nupp", output = "nupp/compiler/nupp/runtime/clocks.nupp"},
     {source = "src/nupp/runtime/standardos.nupp", output = "nupp/compiler/nupp/runtime/standardos.nupp"},
+    {source = "src/nupp/internal/metatable.nupp", output = "nupp/compiler/nupp/internal/metatable.nupp"},
     {source = "src/nupp/runtime/standardtable.nupp", output = "nupp/compiler/nupp/runtime/standardtable.nupp"},
     {source = "src/nupp/runtime/keyset.nupp", output = "nupp/compiler/nupp/runtime/keyset.nupp"},
     {source = "src/nupp/runtime/standardmath.nupp", output = "nupp/compiler/nupp/runtime/standardmath.nupp"},
@@ -658,12 +659,15 @@ for _, resource in ipairs({
     "src/nupp/runtime/uricalls.nupp",
     "src/nupp/runtime/provider/corefiles.nupp",
     "src/nupp/runtime/provider/coresnapshot.nupp",
+    "src/nupp/runtime/provider/checkpointencoder.nupp",
     "src/nupp/runtime/provider/coregames.nupp",
     "src/nupp/runtime/provider/coretemporary.nupp",
     "src/nupp/runtime/provider/coretaskownership.nupp",
     "src/nupp/runtime/hashset.nupp",
     "src/nupp/runtime/setoperations.nupp",
     "src/nupp/runtime/setoperators.nupp",
+    "src/nupp/runtime/protocol.nupp",
+    "src/nupp/protocol.nupp",
     "src/nupp/runtime/snapshotobjects.nupp",
     "src/nupp/runtime/tableprotocol.nupp",
     "src/nupp/runtime/storage.nupp",
@@ -844,6 +848,12 @@ return {
         proofs = {
             description = "Run all CBMC proofs or the named proofs",
             argv = {"sh", "bin/nupp", "run", "native/proofs/proofs.nupp"},
+        },
+        [
+            "syntax-tree"
+        ] = {
+            description = "Write the syntax tree accessors from the production files",
+            argv = {"sh", "bin/nupp", "run", "scripts/syntax-tree.lua"},
         },
         [
             "docs-serve"

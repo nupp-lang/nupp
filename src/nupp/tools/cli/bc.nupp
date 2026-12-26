@@ -36,6 +36,12 @@ local REPORT_SCHEMA = {
                     name = {type = "string"},
                     what = {type = "string", enum = {"chunk", "function"}},
                     firstLine = {type = "integer"},
+                    slots = {
+                        type = "object",
+                        description = "Under --core typed, the frame's value, integer and float slots.",
+                        properties = {value = {type = "integer"}, int = {type = "integer"}, float = {type = "integer"}},
+                        required = {"value", "int", "float"},
+                    },
                     lastLine = {type = "integer"},
                     instructions = {
                         type = "array",
@@ -132,7 +138,7 @@ local function run(options: any): integer
         return fail()
     end
     local coreinspect = require("nupp.compiler.vm.coreinspect")
-    local inspected, refused = coreinspect.inspect(".", path, source)
+    local inspected, refused = coreinspect.inspect(".", path, source, options.core == "typed")
     if inspected == nil then
         return fail(report.TOOL_FAILED, refused and refused.message or "the file did not lower")
     end
@@ -162,12 +168,18 @@ end
 ---
 ---     nupp bc src/main.nupp
 ---     nupp bc --json src/main.nupp
+---     nupp bc --core typed src/main.nupp
 @cli("bc")
 @derive(cliModule.command)
 local record Bytecode
     --- Select the report representation.
     @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})
     format: "text" | "json" = "text"
+
+    --- Which core to list for: `typed` lists the typed interpreter's form,
+    --- whose arithmetic on numbers known by their types is unboxed.
+    @cli(value = "CORE", constantaliases = {default = "default", typed = "typed"})
+    core: "default" | "typed" = "default"
 
     --- Columns the listing may use. Defaults to the terminal's width.
     @cli(value = "COLUMNS")

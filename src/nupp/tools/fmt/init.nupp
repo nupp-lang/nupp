@@ -59,53 +59,27 @@ separator in a type shape is unnecessary; and method parenthesization inserts
 tokens that were not in the input, so instead of omitting them from the check it
 folds them into the sequence checked against.
 
-The shape of the work: annotate the CST with indent inputs, bracket groups and
-statement spans; flatten tokens and trivia into items; group items into lines;
-iterate computing indents and breaking one over-long line until that reaches a
-fixpoint; render.
+The shape of the work: annotate the syntax, read through the postorder arrays'
+generated accessors, with indent inputs, bracket groups and statement spans;
+flatten tokens and trivia into items; group items into lines; iterate computing
+indents and breaking one over-long line until that reaches a fixpoint; render.
 ]]
 module nupp.tools.fmt
 
 local parser = require("nupp.compiler.syntax.parser")
 local lexer = require("nupp.compiler.syntax.lexer")
-local cst = require("nupp.compiler.syntax.cst")
+local cstflat = require("nupp.compiler.syntax.cstflat")
+local fileDirectives = require("nupp.compiler.syntax.filedirectives")
+local postorder = require("nupp.compiler.syntax.postorder")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local displayWidth = require("nupp.tools.fmt.displaywidth").displayWidth
-local docSyntax = require("nupp.compiler.syntax.docsyntax")
+local comments = require("nupp.tools.fmt.comments")
+local spacing = require("nupp.tools.fmt.spacing")
 
 local INDENT = "    "
 local WIDTH: integer = 120
-local DOC_WIDTH = 88
 local MAX_PASSES = 24
 
-local NO_SPACE_BEFORE = {
-    [","] = true,
-    [";"] = true,
-    [")"] = true,
-    ["]"] = true,
-    ["}"] = true,
-    ["."] = true,
-    [":"] = true,
-    ["?."] = true,
-    ["istringMid"] = true,
-    ["istringClose"] = true,
-}
--- After these, never a space.
-local NO_SPACE_AFTER = {
-    ["("] = true,
-    ["["] = true,
-    ["{"] = true,
-    ["."] = true,
-    [":"] = true,
-    ["::"] = true,
-    ["?."] = true,
-    ["#"] = true,
-    ["@"] = true,
-    ["istringOpen"] = true,
-    ["istringMid"] = true,
-}
--- Prev kinds that hug a following "(" or "[". Most make a call/index; `function`
--- introduces a parameter list or function type.
-local CALLEE_KINDS = {["name"] = true, [")"] = true, ["]"] = true, ["string"] = true, ["function"] = true,}
 -- Line-leading tokens that close a construct sit at the construct's depth rather than
 -- taking a continuation indent.
 local CLOSERS = {
@@ -151,17 +125,93 @@ local BREAK_OPS = {
 }
 
 ---------------------------------------------------------------------------
--- Annotation
+-- Reading syntax
 ---------------------------------------------------------------------------
 
+-- The formatter reads syntax only through the postorder arrays and the accessors
+-- generated for them (`nupp.compiler.syntax.syntaxtree`). Layout state still lives
+-- on the token records, which `tokenOf` finds by flat index; nodes are their
+-- indices in `tree`. One file is formatted at a time, so these are the file's.
+local tree: postorder.Tree = nil as any
+local tokenOf: {[integer]: lexer.Token} = {}
+
+-- The entries of a node the formatter added tokens to: a method call's sugar
+-- arguments with the parentheses it writes around them.
+local replaced: {[integer]: {any}} = {}
+
+-- The node each added token belongs to, by the token it stands next to, so the first
+-- and last tokens of a node that holds that node take the added ones.
+local openBefore: {[lexer.Token]: {
+    token: lexer.Token,
+    node: integer
+}} = {}
+local closeAfter: {[lexer.Token]: {
+    token: lexer.Token,
+    node: integer
+}} = {}
+
+local function kindOf(n: integer): string
+    return syntaxtree.KIND_NAMES[tree.kinds[n]]
+end
+
+local function isTok(x: any): boolean
+    return type(x) == "table"
+end
+
+-- The token record at flat index `index`, if there is one.
+local function tokenAt(index: integer?): any
+    return index and tokenOf[index] or nil
+end
+
+-- Whether node `outer` holds node `inner`, itself included.
+local function holds(outer: integer, inner: integer): boolean
+    return inner <= outer and inner > outer - tree.sizes[outer]
+end
+
+-- A node's tokens and children in source order: tokens as their records, children as
+-- their indices.
+local function entries(n: integer): {any}
+    local override = replaced[n]
+    if override then
+        return override
+    end
+    local out: {any} = {}
+    local at = tree.firsts[n]
+    for _, kid in ipairs(postorder.children(tree, n)) do
+        for index = at, tree.firsts[kid] - 1 do
+            local tok = tokenOf[index]
+            if tok then
+                out[#out + 1] = tok
+            end
+        end
+        out[#out + 1] = kid
+        if tree.ends[kid] > at then
+            at = tree.ends[kid]
+        end
+    end
+    for index = at, tree.ends[n] - 1 do
+        local tok = tokenOf[index]
+        if tok then
+            out[#out + 1] = tok
+        end
+    end
+
+    return out
+end
+
 local function firstToken(n)
-    if cst.isToken(n) then
+    if isTok(n) then
         return (not n.missing and n.kind ~= "eof") and n or nil
     end
-    for _, child in ipairs(n) do
-        local t = firstToken(child)
-        if t then
-            return t
+    for index = tree.firsts[n], tree.ends[n] - 1 do
+        local tok = tokenOf[index]
+        if tok and tok.kind ~= "eof" then
+            local added = openBefore[tok]
+            if added and holds(n, added.node) then
+                return added.token
+            end
+
+            return tok
         end
     end
 
@@ -169,25 +219,96 @@ local function firstToken(n)
 end
 
 local function lastToken(n)
-    if cst.isToken(n) then
+    if isTok(n) then
         return (not n.missing and n.kind ~= "eof") and n or nil
     end
-    for j = #n, 1, -1 do
-        local t = lastToken(n[j])
-        if t then
-            return t
+    for index = tree.ends[n] - 1, tree.firsts[n], -1 do
+        local tok = tokenOf[index]
+        if tok and tok.kind ~= "eof" then
+            local added = closeAfter[tok]
+            if added and holds(n, added.node) then
+                return added.token
+            end
+
+            return tok
         end
     end
 
     return nil
 end
 
+-- The annotations a declaration member carries, by the member's kind.
+local ANNOTATIONS: {
+    [string]: function(t: postorder.Tree, n: integer): {integer}
+} = {
+    associatedDecl = syntaxtree.AssociatedDecl.annotations,
+    fieldDecl = syntaxtree.FieldDecl.annotations,
+    indexerDecl = syntaxtree.IndexerDecl.annotations,
+    arrayPart = syntaxtree.ArrayPart.annotations,
+    inlineMethod = syntaxtree.InlineMethod.annotations,
+    metamethodDecl = syntaxtree.MetamethodDecl.annotations,
+    satisfiesDecl = syntaxtree.SatisfiesDecl.annotations,
+    constructorDecl = syntaxtree.ConstructorDecl.annotations,
+    errorStmt = syntaxtree.ErrorStmt.annotations,
+    tmap = syntaxtree.Tmap.annotations,
+    tshapeField = syntaxtree.TshapeField.annotations,
+    tmapped = syntaxtree.Tmapped.annotations,
+}
+
+local function annotationsOf(n: integer): {integer}
+    local read = ANNOTATIONS[kindOf(n)]
+
+    return read and read(tree, n) or {}
+end
+
+-- The `(` an annotation application opens its arguments with, if it has any.
+local function annotationOpen(n: integer): any
+    if kindOf(n) == "pragmaStmt" then
+        return tokenAt(syntaxtree.PragmaStmt.open(tree, n))
+    end
+
+    return tokenAt(syntaxtree.AnnotationApply.open(tree, n))
+end
+
+local function annotationName(n: integer): any
+    if kindOf(n) == "pragmaStmt" then
+        return tokenAt(syntaxtree.PragmaStmt.name(tree, n))
+    end
+
+    return tokenAt(syntaxtree.AnnotationApply.name(tree, n))
+end
+
+local function annotationArgs(n: integer): {integer}
+    if kindOf(n) == "pragmaStmt" then
+        return syntaxtree.PragmaStmt.annotationArgs(tree, n)
+    end
+
+    return syntaxtree.AnnotationApply.annotationArgs(tree, n)
+end
+
+-- The receiver of a call or an index.
+local OBJECTS: {
+    [string]: function(t: postorder.Tree, n: integer): integer?
+} = {
+    call = syntaxtree.Call.obj,
+    methodCall = syntaxtree.MethodCall.obj,
+    safeCall = syntaxtree.SafeCall.obj,
+    dotIndex = syntaxtree.DotIndex.obj,
+    bracketIndex = syntaxtree.BracketIndex.obj,
+    safeIndex = syntaxtree.SafeIndex.obj,
+    safeBracket = syntaxtree.SafeBracket.obj,
+}
+
+---------------------------------------------------------------------------
+-- Annotation
+---------------------------------------------------------------------------
+
 -- Finds a bracketed group among a node's direct token children: the first opener and
 -- its matching closer, with at least one child between them.
-local function groupBounds(n)
+local function groupBounds(es)
     local openIdx, closer
-    for idx, child in ipairs(n) do
-        if cst.isToken(child) and not child.missing then
+    for idx, child in ipairs(es) do
+        if isTok(child) and not child.missing then
             if not openIdx then
                 local pair = BRACKET_PAIR[child.kind]
                 if pair then
@@ -207,7 +328,7 @@ end
 
 -- `if` is always a block. Its arms and closing keywords each start their own line, so
 -- there is no inline form to write.
-local function breakIfArms(n)
+local function breakIfArms(n: integer)
     local function breakBefore(node)
         local tok = node and firstToken(node)
         if tok then
@@ -215,15 +336,20 @@ local function breakIfArms(n)
         end
     end
 
-    for idx, clause in ipairs(n.clauses or {}) do
+    for idx, clause in ipairs(syntaxtree.IfStmt.clauses(tree, n)) do
         if idx > 1 then
             breakBefore(clause)
         end
-        breakBefore(clause.body)
+        if kindOf(clause) == "ifClause" then
+            breakBefore(syntaxtree.IfClause.body(tree, clause))
+        else
+            breakBefore(syntaxtree.ElseifClause.body(tree, clause))
+        end
     end
-    if n.elseClause then
-        breakBefore(n.elseClause)
-        breakBefore(n.elseClause.body)
+    local elseClause = syntaxtree.IfStmt.elseClause(tree, n)
+    if elseClause then
+        breakBefore(elseClause)
+        breakBefore(syntaxtree.ElseClause.body(tree, elseClause))
     end
     local close = lastToken(n)
     if close and close.kind == "end" then
@@ -235,20 +361,21 @@ end
 -- block arm sits inside its case. The ordinary block walker supplies the latter; this
 -- marks every arm and the switch close as hard line starts and the child walk below
 -- supplies the former.
-local function breakSwitchArms(n)
-    for _, arm in ipairs(n.cases or {}) do
+local function breakSwitchArms(n: integer)
+    for _, arm in ipairs(syntaxtree.SwitchExpr.cases(tree, n)) do
         local first = firstToken(arm)
         if first then
             first.forceBreak = true
         end
     end
-    if n.elseCase then
-        local first = firstToken(n.elseCase)
+    local elseCase = syntaxtree.SwitchExpr.elseCase(tree, n)
+    if elseCase then
+        local first = firstToken(elseCase)
         if first then
             first.forceBreak = true
         end
     end
-    local close = n.endTok or lastToken(n)
+    local close = tokenAt(syntaxtree.SwitchExpr.endTok(tree, n)) or lastToken(n)
     if close then
         close.forceBreak = true
     end
@@ -256,14 +383,14 @@ end
 
 -- A function's final result reads as the conclusion of a substantial body. Remember its
 -- first body token so the rendered line count can decide whether to set it apart.
-local function markFinalFunctionReturn(n)
-    local body = n.body
-    if not body or body.kind ~= "block" then
+local function markFinalFunctionReturn(n: integer)
+    local body = syntaxtree.Funcbody.body(tree, n)
+    if not body or kindOf(body) ~= "block" then
         return
     end
-    local stats = body.stats
+    local stats = syntaxtree.Block.stats(tree, body)
     local final = stats[#stats]
-    if not final or final.kind ~= "returnStmt" then
+    if not final or kindOf(final) ~= "returnStmt" then
         return
     end
     local first, returnTok = firstToken(stats[1]), firstToken(final)
@@ -275,8 +402,8 @@ end
 
 -- Ordinary functions are always blocks. Short-function syntax (`|| ->`) has no funcbody
 -- node and therefore remains the only one-line function spelling.
-local function breakFunctionBody(n)
-    local body = n.body
+local function breakFunctionBody(n: integer)
+    local body = syntaxtree.Funcbody.body(tree, n)
     local first = body and firstToken(body)
     if first then
         first.forceBreak = true
@@ -290,16 +417,17 @@ end
 -- Whether a receiver is itself a call, which is what makes the method call
 -- applied to it a step in a chain rather than the whole of it. Indexing in
 -- between, `a:b().c:d()`, still reads as one chain, so it looks through it.
-local function isChainedReceiver(n)
-    while n and not cst.isToken(n) do
-        local kind = n.kind
+local function isChainedReceiver(n: integer?): boolean
+    while n do
+        local kind = kindOf(n)
         if kind == "call" or kind == "methodCall" or kind == "safeCall" then
             return true
         end
         if kind ~= "dotIndex" and kind ~= "bracketIndex" and kind ~= "safeIndex" and kind ~= "safeBracket" then
             return false
         end
-        n = n.obj
+        const read = OBJECTS[kind] as function(t: postorder.Tree, n: integer): integer?
+        n = read(tree, n)
     end
 
     return false
@@ -310,14 +438,14 @@ end
 -- the first call, which heads the chain, and every later step lines up under it.
 -- The break goes before the `?.` when the step checks its receiver, since
 -- `obj?.:m()` cannot be parted.
-local function markChainStep(n)
-    if not isChainedReceiver(n.obj) then
+local function markChainStep(n: integer)
+    if not isChainedReceiver(syntaxtree.MethodCall.obj(tree, n)) then
         return
     end
-    local tok = n.safeObj
+    local tok = tokenAt(syntaxtree.MethodCall.safeObj(tree, n))
     if not tok then
-        for _, child in ipairs(n) do
-            if cst.isToken(child) and child.kind == ":" then
+        for _, child in ipairs(entries(n)) do
+            if isTok(child) and child.kind == ":" then
                 tok = child
                 break
             end
@@ -330,28 +458,28 @@ end
 
 -- Function declarations form a visual unit. Rendering suppresses the mark when the next
 -- line closes the surrounding scope, since that closing `end` belongs with it.
-local function markFunctionEnd(n)
+local function markFunctionEnd(n: integer)
     local close = lastToken(n)
     if close and close.kind == "end" then
         close.blankAfter = true
     end
 end
 
-local function isLocalFunctionStatement(n)
-    while n and n.kind == "pragmaStmt" do
-        n = n.stat
+local function isLocalFunctionStatement(n: integer?): boolean
+    while n and kindOf(n) == "pragmaStmt" do
+        n = syntaxtree.PragmaStmt.stat(tree, n)
     end
 
-    return n and n.kind == "localFuncStmt"
+    return n ~= nil and kindOf(n) == "localFuncStmt"
 end
 
 -- A local function at the start of a scope needs no leading space. After another
 -- statement, the separation belongs after that whole statement so comments and
 -- annotations leading the function stay with it.
-local function markLocalFunctionSeparation(stats)
+local function markLocalFunctionSeparation(stats: {integer})
     local previous = nil
-    for _, stat in ipairs(stats or {}) do
-        if stat.kind ~= "emptyStmt" then
+    for _, stat in ipairs(stats) do
+        if kindOf(stat) ~= "emptyStmt" then
             if previous and isLocalFunctionStatement(stat) then
                 local close = lastToken(previous)
                 if close then
@@ -367,10 +495,10 @@ end
 -- first `(` under it is that list: generic parameters are written in `<>`, and both the
 -- result and a `borrows` clause follow the parameters rather than preceding them.
 local function firstParenthesis(node): any
-    if cst.isToken(node) then
+    if isTok(node) then
         return node.kind == "(" and node or nil
     end
-    for _, child in ipairs(node) do
+    for _, child in ipairs(entries(node)) do
         local found = firstParenthesis(child)
         if found then
             return found
@@ -415,33 +543,42 @@ end
 -- Whether an annotation statement's target joins its line: the annotation takes no
 -- arguments, and what it modifies is an ordinary statement or another annotation that
 -- joins in turn.
-local function joinsAnnotatedStatement(n): boolean
-    local target = n.stat
-    if n.open or not target or commentBefore(firstToken(target)) then
+local function joinsAnnotatedStatement(n: integer): boolean
+    local target = syntaxtree.PragmaStmt.stat(tree, n)
+    if syntaxtree.PragmaStmt.open(tree, n) or not target or commentBefore(firstToken(target)) then
         return false
     end
-    if target.kind == "pragmaStmt" then
+    if kindOf(target) == "pragmaStmt" then
         return joinsAnnotatedStatement(target)
     end
-    while target and target.kind == "exportStmt" do
-        target = target.stat
+    while target and kindOf(target) == "exportStmt" do
+        target = syntaxtree.ExportStmt.stat(tree, target)
     end
 
-    return target ~= nil and not DECLARATION_STATEMENT[target.kind]
+    return target ~= nil and not DECLARATION_STATEMENT[kindOf(target)]
+end
+
+-- The entries of a record or C struct declaration.
+local function declarationEntries(n: integer): {integer}
+    if kindOf(n) == "recordDecl" then
+        return syntaxtree.RecordDecl.entries(tree, n)
+    end
+
+    return syntaxtree.CdefStruct.entries(tree, n)
 end
 
 -- The annotations and members of a declaration body that continue the line before
 -- them: a member that states a value, with the run of argument-free annotations
 -- directly above it. The first of that run still starts the line.
-local function joinedMembers(n): {[any]: boolean}
-    local joined: {[any]: boolean} = {}
-    for _, entry in ipairs(n.entries or {}) do
-        local annotations = entry.annotations or {}
-        if INLINE_MEMBER[entry.kind] and #annotations > 0 then
+local function joinedMembers(n: integer): {[integer]: boolean}
+    local joined: {[integer]: boolean} = {}
+    for _, entry in ipairs(declarationEntries(n)) do
+        local annotations = annotationsOf(entry)
+        if INLINE_MEMBER[kindOf(entry)] and #annotations > 0 then
             local following = entry
             for index = #annotations, 1, -1 do
                 local application = annotations[index]
-                if application.open or commentBefore(firstToken(following)) then
+                if annotationOpen(application) or commentBefore(firstToken(following)) then
                     break
                 end
                 joined[following] = true
@@ -455,15 +592,16 @@ end
 
 -- Walks the tree assigning block depth, bracket-group membership, spacing hints, and
 -- statement spans.
-local function annotate(root)
+local function annotate(root: integer)
     local markStart = false
     local walk
 
-    walk = function(n, block, group)
-        local kind = n.kind
+    walk = function(n: integer, block, group)
+        local kind = kindOf(n)
+        local es: any = entries(n)
         if kind == "ternary" then
-            for _, child in ipairs(n) do
-                if cst.isToken(child) and (child.kind == "?" or child.kind == ":") then
+            for _, child in ipairs(es) do
+                if isTok(child) and (child.kind == "?" or child.kind == ":") then
                     child.spacedTok = true
                     child.breakOp = true
                 end
@@ -471,20 +609,21 @@ local function annotate(root)
         elseif kind == "unop" then
             -- `not x` needs its space; the symbol spellings, `!` included, hug their
             -- operand.
-            local op = n.op
+            local op = tokenAt(syntaxtree.Unop.op(tree, n))
             if op and (op.kind ~= "not" or op.text == "!") then
                 op.unaryTok = true
             end
         elseif kind == "binop" then
-            if n.op and BREAK_OPS[n.op.kind] then
-                n.op.breakOp = true
+            local op = tokenAt(syntaxtree.Binop.op(tree, n))
+            if op and BREAK_OPS[op.kind] then
+                op.breakOp = true
             end
         elseif kind == "tunion" or kind == "tintersection" then
             -- `|` and `&` join whole types, so they are the loosest thing on a line
             -- that carries one: a signature too long to fit belongs on one line per
             -- member, not exploded through whichever bracket comes first.
-            for _, child in ipairs(n) do
-                if cst.isToken(child) and (child.kind == "|" or child.kind == "&") then
+            for _, child in ipairs(es) do
+                if isTok(child) and (child.kind == "|" or child.kind == "&") then
                     child.breakOp = true
                     child.typeOp = true
                 end
@@ -495,8 +634,8 @@ local function annotate(root)
             -- produce: either all of them spread or none do.
             if kind == "tintersection" then
                 local peers: {any} = {}
-                for _, child in ipairs(n) do
-                    if not cst.isToken(child) then
+                for _, child in ipairs(es) do
+                    if not isTok(child) then
                         local opener = firstParenthesis(child)
                         if opener then
                             peers[#peers + 1] = opener
@@ -514,10 +653,10 @@ local function annotate(root)
             -- source list of one is still a list, not because they are calls. The
             -- keyword stands off its list the way `is` and `where` stand off theirs;
             -- hugging it reads as a call of a function named `borrows`.
-            local clause = n.mode
+            local clause = kind == "captureClause" and tokenAt(syntaxtree.CaptureClause.mode(tree, n)) or nil
             if not clause then
-                for _, child in ipairs(n) do
-                    if cst.isToken(child) and child.text == "borrows" then
+                for _, child in ipairs(es) do
+                    if isTok(child) and child.text == "borrows" then
                         clause = child
                         break
                     end
@@ -532,20 +671,22 @@ local function annotate(root)
             breakIfArms(n)
         elseif kind == "switchExpr" then
             breakSwitchArms(n)
-            if n.switchTok then
-                n.switchTok.spacedTok = true
+            local switchTok = tokenAt(syntaxtree.SwitchExpr.switchTok(tree, n))
+            if switchTok then
+                switchTok.spacedTok = true
             end
-        elseif kind == "switchCase" and n.patternKind == "type" then
+        elseif kind == "switchCase" and syntaxtree.SwitchCase.type(tree, n) then
             -- The destructuring shape is a pattern suffix, not table-call sugar.
-            for _, child in ipairs(n) do
-                if cst.isToken(child) and child.kind == "{" then
+            for _, child in ipairs(es) do
+                if isTok(child) and child.kind == "{" then
                     child.spaceBeforeTok = true
                     break
                 end
             end
-        elseif kind == "localStmt" and n.pattern then
-            for _, child in ipairs(n) do
-                if cst.isToken(child) and child.kind == "{" then
+        elseif kind == "localStmt" then
+            -- A destructuring pattern is the only `{` a local statement holds itself.
+            for _, child in ipairs(es) do
+                if isTok(child) and child.kind == "{" then
                     child.spaceBeforeTok = true
                     break
                 end
@@ -562,10 +703,10 @@ local function annotate(root)
             markFunctionEnd(n)
         end
 
-        local openIdx, closeIdx = groupBounds(n)
+        local openIdx, closeIdx = groupBounds(es)
         local inner = group
         if openIdx then
-            local openTok, closeTok = n[openIdx], n[closeIdx]
+            local openTok, closeTok = es[openIdx], es[closeIdx]
             inner = {
                 kind = kind,
                 open = openTok,
@@ -581,8 +722,8 @@ local function annotate(root)
             closeTok.closesGroup = inner
             local atElement = true
             for idx = openIdx + 1, closeIdx - 1 do
-                local child = n[idx]
-                if cst.isToken(child) and (child.kind == "," or child.kind == ";") then
+                local child = es[idx]
+                if isTok(child) and (child.kind == "," or child.kind == ";") then
                     inner.seps[#inner.seps + 1] = child
                     atElement = true
                 else
@@ -597,7 +738,7 @@ local function annotate(root)
                     end
                 end
             end
-            inner.last = lastToken(n[closeIdx - 1])
+            inner.last = lastToken(es[closeIdx - 1])
             if kind == "tshape" and inner.last == inner.seps[#inner.seps] then
                 inner.last.formatOmit = true
             end
@@ -605,14 +746,17 @@ local function annotate(root)
             -- short. A shape of exactly one is a single type standing where a type
             -- goes -- `headers: {[string]: string}?` -- so it stays on the line that
             -- names it and breaks only when the width says so, like any other type.
-            if kind == "tshape" and #(n.fields or {}) > 1 then
-                for _, field in ipairs(n.fields or {}) do
-                    local first = firstToken(field)
-                    if first then
-                        first.forceBreak = true
+            if kind == "tshape" then
+                local fields = syntaxtree.Tshape.fields(tree, n)
+                if #fields > 1 then
+                    for _, field in ipairs(fields) do
+                        local first = firstToken(field)
+                        if first then
+                            first.forceBreak = true
+                        end
                     end
+                    closeTok.forceBreak = true
                 end
-                closeTok.forceBreak = true
             end
         end
 
@@ -622,31 +766,40 @@ local function annotate(root)
         -- refinement belong on the `record X is Y where p` line, and breaking them
         -- reads as a field list of one. They are only spared the forced break: a header
         -- too long to fit is still broken by the width pass, like any other line.
-        local headerPart: {[cst.Node]: boolean} = {}
-        for _, super in ipairs(n.supertypes or {}) do
-            headerPart[super] = true
-        end
-        if n.whereClause then
-            headerPart[n.whereClause] = true
-        end
+        local headerPart: {[integer]: boolean} = {}
+        local generics: integer? = nil
         -- A declaration's annotations are children of the declaration, parsed before
         -- the member they decorate. A docblock above an annotation documents the
         -- member, so the span carrying the blank line after it has to reach the
         -- member's last token rather than stopping at the annotation's, which would set
         -- the docblock off from what it documents.
-        local documented: {[cst.Node]: cst.Node} = {}
-        for _, entry in ipairs(n.entries or {}) do
-            for _, application in ipairs(entry.annotations or {}) do
-                documented[application] = entry
+        local documented: {[integer]: integer} = {}
+        local joined: {[integer]: boolean} = {}
+        if declish then
+            if kind == "recordDecl" then
+                for _, super in ipairs(syntaxtree.RecordDecl.supertypes(tree, n)) do
+                    headerPart[super] = true
+                end
+                local whereClause = syntaxtree.RecordDecl.whereClause(tree, n)
+                if whereClause then
+                    headerPart[whereClause] = true
+                end
+                generics = syntaxtree.RecordDecl.generics(tree, n)
             end
+            for _, entry in ipairs(declarationEntries(n)) do
+                for _, application in ipairs(annotationsOf(entry)) do
+                    documented[application] = entry
+                end
+            end
+            joined = joinedMembers(n)
         end
-        local joined: {[any]: boolean} = declish and joinedMembers(n) or {}
-        for idx, child in ipairs(n) do
+        local stat = kind == "pragmaStmt" and syntaxtree.PragmaStmt.stat(tree, n) or nil
+        for idx, child in ipairs(es) do
             local childGroup = group
             if openIdx and idx > openIdx and idx < closeIdx then
                 childGroup = inner
             end
-            if cst.isToken(child) then
+            if isTok(child) then
                 child.blockDepth = block
                 child.groupRef = childGroup
                 if child.kind == "end" or child.kind == "until" then
@@ -657,21 +810,22 @@ local function annotate(root)
                     child.forceBreak = true
                     markStart = false
                 end
-            elseif child.kind == "block" then
-                markLocalFunctionSeparation(child.stats)
-                for _, stat in ipairs(child.stats or {}) do
+            elseif kindOf(child) == "block" then
+                local stats = syntaxtree.Block.stats(tree, child)
+                markLocalFunctionSeparation(stats)
+                for _, statement in ipairs(stats) do
                     -- A bare `;` is a statement the grammar allows and nobody writes on
                     -- purpose. It terminates the statement before it, so it stays on
                     -- that statement's line rather than taking one of its own.
-                    markStart = stat.kind ~= "emptyStmt"
-                    walk(stat, block + 1, childGroup)
+                    markStart = kindOf(statement) ~= "emptyStmt"
+                    walk(statement, block + 1, childGroup)
                     markStart = false
-                    local first, last = firstToken(stat), lastToken(stat)
+                    local first, last = firstToken(statement), lastToken(statement)
                     if first then
                         first.stmtLastTok = last
                     end
                 end
-            elseif kind == "switchExpr" and (child.kind == "switchCase" or child.kind == "switchElse") then
+            elseif kind == "switchExpr" and (kindOf(child) == "switchCase" or kindOf(child) == "switchElse") then
                 -- Cases are statement-like formatting regions even though the whole
                 -- switch is an expression. Their block arms then gain the ordinary
                 -- block increment inside this one.
@@ -682,7 +836,7 @@ local function annotate(root)
                 if first then
                     first.stmtLastTok = last
                 end
-            elseif declish and child ~= n.generics and not headerPart[child] then
+            elseif declish and child ~= generics and not headerPart[child] then
                 markStart = not joined[child]
                 if joined[child] then
                     -- `@annotationvalue [string]: integer`: a member is not the
@@ -695,7 +849,7 @@ local function annotate(root)
                 if first then
                     first.stmtLastTok = last
                 end
-            elseif kind == "pragmaStmt" and child == n.stat then
+            elseif kind == "pragmaStmt" and child == stat then
                 -- The decorated statement is a statement: on its own line it sits at
                 -- the annotation's depth, not a continuation of it.
                 markStart = not joinsAnnotatedStatement(n)
@@ -710,13 +864,14 @@ local function annotate(root)
         end
     end
 
-    for _, child in ipairs(root) do
-        if cst.isToken(child) then
+    for _, child in ipairs(entries(root)) do
+        if isTok(child) then
             child.blockDepth = 0
-        elseif child.kind == "block" then
-            markLocalFunctionSeparation(child.stats)
-            for _, stat in ipairs(child.stats or {}) do
-                markStart = stat.kind ~= "emptyStmt"
+        elseif kindOf(child) == "block" then
+            local stats = syntaxtree.Block.stats(tree, child)
+            markLocalFunctionSeparation(stats)
+            for _, stat in ipairs(stats) do
+                markStart = kindOf(stat) ~= "emptyStmt"
                 walk(stat, 0, nil)
                 markStart = false
                 local first, last = firstToken(stat), lastToken(stat)
@@ -728,263 +883,7 @@ local function annotate(root)
             walk(child, 0, nil)
         end
     end
-    root.eof.blockDepth = 0
-end
-
----------------------------------------------------------------------------
--- Spacing
----------------------------------------------------------------------------
-
--- Space (or "") between two adjacent tokens on the same line.
-local function sep(prev, tok)
-    if prev.spacedTok or tok.spacedTok or tok.spaceBeforeTok then
-        return " "
-    end
-    if prev.unaryTok then
-        return ""
-    end
-    -- short-function pipes hug their parameters: |a, b| -> expr
-    if prev._shortfnOpen or tok._shortfnClose then
-        return ""
-    end
-    if prev.kind == "..." and tok.namedVararg then
-        return ""
-    end
-    -- Typed-layer refinements: annotation colons read "x: T"; postfix type markers and
-    -- generic brackets are tight (T?, S*, List<T>).
-    if prev.typeColon then
-        return " "
-    end
-    if tok.typePostfix then
-        return ""
-    end
-    if tok.generic then
-        return ""
-    end
-    if prev.generic then
-        if prev.kind == "<" then
-            return ""
-        end
-        if tok.kind == "(" then
-            return ""
-        end -- f<T>(x)
-        if prev.homogeneousPack then
-            return ""
-        end -- homogeneous pack tail: ...T
-    end
-    if NO_SPACE_AFTER[prev.kind] then
-        return ""
-    end
-    local k = tok.kind
-    if NO_SPACE_BEFORE[k] then
-        return ""
-    end
-    if k == "::" then
-        return prev.kind == "name" and "" or " "
-    end
-    if k == "(" or k == "[" then
-        if k == "[" and prev.propertyCapability then
-            return " "
-        end
-        return CALLEE_KINDS[prev.kind] and "" or " "
-    end
-    if k == "{" or k == "string" then
-        -- call sugar: f{...} / f"lit". A contextual operator is spelled as a name but
-        -- takes a type, so `x as {T}` is not a call.
-        if prev.contextualOp then
-            return " "
-        end
-        return prev.kind == "name" and "" or " "
-    end
-
-    return " "
-end
-
----------------------------------------------------------------------------
--- Docblocks
----------------------------------------------------------------------------
-
-local function isDocComment(text)
-    return text:sub(1, 3) == "---" and text:sub(1, 4) ~= "----"
-end
-
--- Breaks a single prose line only when it exceeds its width and contains ordinary,
--- single-space-separated words. Other spacing can be intentional, so leave it alone.
--- The first line may use a different width than the rest (annotation continuations
--- hang under their tag).
-local function isSafeProse(text)
-    if text:sub(1, 1) == " " or text:sub(-1) == " " then
-        return false
-    end
-    if text:find("  ") or text:find("[^%S ]") then
-        return false
-    end
-
-    return text:find(" ") ~= nil
-end
-
-local function breakWordsToFit(text, firstWidth, restWidth)
-    if displayWidth(text) <= firstWidth or not isSafeProse(text) then
-        return {text}
-    end
-
-    local lines, line = {}, ""
-    local width = firstWidth
-    for word in text:gmatch("%S+") do
-        if line == "" then
-            line = word
-        elseif displayWidth(line) + 1 + displayWidth(word) <= width then
-            line = line .. " " .. word
-        else
-            lines[#lines + 1] = line
-            line = word
-            width = restWidth
-        end
-    end
-    if line ~= "" then
-        lines[#lines + 1] = line
-    end
-    if #lines == 0 then
-        lines[1] = ""
-    end
-
-    return lines
-end
-
--- A line that opens a markdown structure of its own. Refilling reads a paragraph as
--- one run of words, and a list item, heading, quote, or table row joined to the line
--- above stops being one, so a paragraph holding any of these keeps every break it was
--- written with.
-local MARKDOWN_BLOCK_STARTS = {"^[-*+] ", "^%d+[.)] ", "^[>#|]", "^=+%s*$", "^%-%-+%s*$",}
-
-local function opensMarkdownBlock(text)
-    for _, pattern in ipairs(MARKDOWN_BLOCK_STARTS) do
-        if text:match(pattern) then
-            return true
-        end
-    end
-
-    return false
-end
-
--- A paragraph's line breaks are authorial and kept, until one of its lines does not
--- fit. Breaking only the offending line pushed what overflowed onto a line of its own
--- and left the short line beneath it alone, which is how `...when it merges` came to
--- be followed by `the` and nothing else. Filling the paragraph puts the overflow in
--- front of the words the next line already held. Returns nil for a paragraph that
--- fits, or one whose spacing may be deliberate, which is left exactly as written.
-local function refillParagraph(texts, width)
-    local fits = true
-    for _, text in ipairs(texts) do
-        if displayWidth(text) > width then
-            fits = false
-        end
-        if text:sub(1, 1) == " " or text:sub(-1) == " " or text:find("  ") then
-            return nil
-        end
-        if text:find("[^%S ]") or opensMarkdownBlock(text) then
-            return nil
-        end
-    end
-    if fits then
-        return nil
-    end
-
-    return breakWordsToFit(table.concat(texts, " "), width, width)
-end
-
--- Parses raw comment lines without joining them: existing line breaks are authorial.
--- Blocks are { kind = "text"|"annot"|"blank"|"verbatim", text = ? }.
-local function parseDoc(rawLines)
-    local blocks = {}
-    local fenced: string? = nil
-    for _, raw in ipairs(rawLines) do
-        local body = docSyntax.comment:match(raw) or raw
-        local wasFenced = fenced ~= nil
-        local marker
-        fenced, marker = docSyntax.fenceState(body, fenced)
-        local annotation = not wasFenced and not marker and docSyntax.tag:match(body) ~= nil
-        if wasFenced or marker or (not fenced and docSyntax.codeIndented:match(body)) then
-            blocks[#blocks + 1] = {kind = "verbatim", text = body}
-        elseif docSyntax.blank:match(body) then
-            blocks[#blocks + 1] = {kind = "blank"}
-        elseif annotation then
-            blocks[#blocks + 1] = {kind = "annot", text = body}
-        else
-            blocks[#blocks + 1] = {kind = "text", text = body}
-        end
-    end
-    -- drop leading and trailing blanks
-    while blocks[1] and blocks[1].kind == "blank" do
-        table.remove(blocks, 1)
-    end
-    while blocks[#blocks] and blocks[#blocks].kind == "blank" do
-        table.remove(blocks)
-    end
-
-    return blocks
-end
-
-local function renderComment(rawLines, indentStr, marker)
-    local prefix = indentStr .. marker
-    local width = DOC_WIDTH - displayWidth(prefix) - 1
-    if width < 24 then
-        width = 24
-    end
-    local out = {}
-    local blocks = parseDoc(rawLines)
-    local index = 1
-    while index <= #blocks do
-        local block = blocks[index]
-        if block.kind == "blank" then
-            out[#out + 1] = prefix
-            index = index + 1
-        elseif block.kind == "verbatim" then
-            out[#out + 1] = (prefix .. " " .. block.text):gsub("%s+$", "")
-            index = index + 1
-        elseif block.kind == "annot" then
-            local lines = breakWordsToFit(block.text, width, width - 4)
-            for j, line in ipairs(lines) do
-                local pad = j == 1 and " " or "     "
-                out[#out + 1] = (prefix .. pad .. line):gsub("%s+$", "")
-            end
-            index = index + 1
-        else
-            -- Prose wraps a paragraph at a time rather than a line at a time, so a
-            -- word pushed off the end of one line lands among the words it reads
-            -- with instead of alone.
-            local texts: {string} = {}
-            while blocks[index] and blocks[index].kind == "text" do
-                texts[#texts + 1] = blocks[index].text
-                index = index + 1
-            end
-            local lines = refillParagraph(texts, width)
-            if not lines then
-                lines = {}
-                for _, text in ipairs(texts) do
-                    for _, line in ipairs(breakWordsToFit(text, width, width)) do
-                        lines[#lines + 1] = line
-                    end
-                end
-            end
-            for _, line in ipairs(lines) do
-                out[#out + 1] = (prefix .. " " .. line):gsub("%s+$", "")
-            end
-        end
-    end
-    if #out == 0 then
-        out[1] = prefix
-    end
-
-    return out
-end
-
-local function renderDoc(rawLines, indentStr)
-    return renderComment(rawLines, indentStr, "---")
-end
-
-local function isPlainComment(text)
-    return text:sub(1, 2) == "--" and text:sub(3, 3) ~= "-" and not text:match("^%-%-%[=*%[")
+    tokenAt(syntaxtree.Chunk.eof(tree, root)).blockDepth = 0
 end
 
 ---------------------------------------------------------------------------
@@ -1011,15 +910,15 @@ local function collectItems(tokens)
                 pending = pending + n
             elseif kind == "comment" then
                 local prev = items[#items]
-                if prev and prev.kind == "doc" and pending == 1 and isDocComment(text) then
+                if prev and prev.kind == "doc" and pending == 1 and comments.isDocComment(text) then
                     prev.rawLines[#prev.rawLines + 1] = text
                     pending = 0
-                elseif prev and prev.kind == "plain" and pending == 1 and isPlainComment(text) then
+                elseif prev and prev.kind == "plain" and pending == 1 and comments.isPlainComment(text) then
                     prev.rawLines[#prev.rawLines + 1] = text
                     pending = 0
-                elseif isDocComment(text) and (pending > 0 or #items == 0) then
+                elseif comments.isDocComment(text) and (pending > 0 or #items == 0) then
                     push({kind = "doc", rawLines = {text}})
-                elseif isPlainComment(text) and (pending > 0 or #items == 0) then
+                elseif comments.isPlainComment(text) and (pending > 0 or #items == 0) then
                     push({kind = "plain", rawLines = {text}})
                 else
                     push({kind = "comment", text = text})
@@ -1118,7 +1017,7 @@ local function renderItems(items)
     for _, item in ipairs(items) do
         if item.kind == "token" then
             if prevTok then
-                parts[#parts + 1] = sep(prevTok, item.token)
+                parts[#parts + 1] = spacing.between(prevTok, item.token)
             elseif #parts > 0 then
                 parts[#parts + 1] = " "
             end
@@ -1655,8 +1554,8 @@ local function render(lines)
             push("")
         end
         if doc or plain then
-            local commentLines = doc and renderDoc(doc.rawLines, indentStr)
-                or renderComment(plain.rawLines, indentStr, "--")
+            local commentLines = doc and comments.renderDoc(doc.rawLines, indentStr)
+                or comments.renderComment(plain.rawLines, indentStr, "--")
             for _, commentLine in ipairs(commentLines) do
                 push(commentLine)
             end
@@ -1717,7 +1616,7 @@ local function fingerprintTokens(tokens, omitMarked)
     return table.concat(parts, "\2")
 end
 
-local function canonicalizeSingleValueAnnotations(result, opts)
+local function canonicalizeSingleValueAnnotations(root: integer, opts)
     local singleValues = {}
     local localDefinitions = {}
     local registry = opts and opts.annotations
@@ -1729,53 +1628,52 @@ local function canonicalizeSingleValueAnnotations(result, opts)
         end
     end
 
-    local applications: {any} = {}
+    local applications: {integer} = {}
 
-    local function walk(node)
-        if not node or cst.isToken(node) then
-            return
-        end
-        if node.kind == "pragmaStmt" or node.kind == "annotationApply" then
+    local function walk(node: integer)
+        local kind = kindOf(node)
+        if kind == "pragmaStmt" or kind == "annotationApply" then
             applications[#applications + 1] = node
         end
-        for _, child in ipairs(node) do
-            if not cst.isToken(child) then
+        for _, child in ipairs(entries(node)) do
+            if not isTok(child) then
                 walk(child)
             end
         end
     end
 
-    walk(result.root)
+    walk(root)
 
     -- Annotation declarations in the file are order-independent for formatting: collect
     -- all schemas before considering their applications.
     for _, application in ipairs(applications) do
-        if application.kind == "pragmaStmt" and application.name.text == "annotation" then
-            local target = application.stat
-            while target and target.kind == "pragmaStmt" do
-                target = target.stat
+        if kindOf(application) == "pragmaStmt" and annotationName(application).text == "annotation" then
+            local target = syntaxtree.PragmaStmt.stat(tree, application)
+            while target and kindOf(target) == "pragmaStmt" do
+                target = syntaxtree.PragmaStmt.stat(tree, target)
             end
-            if target and target.kind == "recordDecl" then
+            if target and kindOf(target) == "recordDecl" then
                 local marked = nil
                 local duplicate = false
-                for _, entry in ipairs(target.entries or {}) do
+                for _, entry in ipairs(syntaxtree.RecordDecl.entries(tree, target)) do
                     -- Only a field has a name to mark; the checker reports the
                     -- annotation on an indexer, array part or constructor.
-                    if entry.kind == "fieldDecl" then
-                        for _, attached in ipairs(entry.annotations or {}) do
-                            if attached.name.text == "annotationvalue" then
+                    if kindOf(entry) == "fieldDecl" then
+                        for _, attached in ipairs(syntaxtree.FieldDecl.annotations(tree, entry)) do
+                            if annotationName(attached).text == "annotationvalue" then
                                 if marked then
                                     duplicate = true
                                 else
-                                    marked = entry.name.text
+                                    marked = tokenAt(syntaxtree.FieldDecl.name(tree, entry)).text
                                 end
                             end
                         end
                     end
                 end
                 if marked and not duplicate then
-                    singleValues[target.name.text] = marked
-                    localDefinitions[target.name.text] = true
+                    local name = tokenAt(syntaxtree.RecordDecl.name(tree, target)).text
+                    singleValues[name] = marked
+                    localDefinitions[name] = true
                 end
             end
         end
@@ -1792,7 +1690,7 @@ local function canonicalizeSingleValueAnnotations(result, opts)
     end
 
     for _, application in ipairs(applications) do
-        local name = application.name.text
+        local name = annotationName(application).text
         local member = singleValues[name]
         if opts and opts.resolveAnnotation and not localDefinitions[name] then
             local definition = opts.resolveAnnotation(name)
@@ -1800,17 +1698,18 @@ local function canonicalizeSingleValueAnnotations(result, opts)
                 member = definition.singleValue
             end
         end
-        local args = application.annotationArgs or {}
+        local args = annotationArgs(application)
         local arg = #args == 1 and args[1] or nil
+        local argName = arg and tokenAt(syntaxtree.AnnotationArg.name(tree, arg))
+        local argEq = arg and tokenAt(syntaxtree.AnnotationArg.eq(tree, arg))
         if member
-            and arg
-            and arg.name
-            and arg.name.text == member
-            and triviaIsWhitespace(arg.name)
-            and triviaIsWhitespace(arg.eq)
+            and argName
+            and argName.text == member
+            and triviaIsWhitespace(argName)
+            and triviaIsWhitespace(argEq)
         then
-            arg.name.formatOmit = true
-            arg.eq.formatOmit = true
+            argName.formatOmit = true
+            argEq.formatOmit = true
         end
     end
 end
@@ -1823,22 +1722,32 @@ end
 --
 -- The new tokens are spliced into `result.tokens` too, folding them into the sequence
 -- the safety check below compares against, rather than omitting them from it: the check
--- should still catch a misplaced paren.
-local function parenthesizeMethodCalls(result, opts)
+-- should still catch a misplaced paren. The argument node reads them as its own
+-- entries, and the nodes around it as their first and last tokens.
+local function parenthesizeMethodCalls(result, root: integer, opts)
     if opts and opts.methodParens == false then
         return
     end
     local before, after = {}, {}
 
-    local function walk(node)
-        if not node or cst.isToken(node) then
-            return
-        end
-        if node.kind == "methodCall" then
-            local args = node.args
-            if args and not args.exprs and (args.table or args.str) then
-                local sugar = args.table or args.str
-                local first, last = cst.firstToken(sugar), cst.lastToken(sugar)
+    for node = 1, root do
+        if kindOf(node) == "methodCall" then
+            local args = syntaxtree.MethodCall.args(tree, node)
+            local sugarTable = args and syntaxtree.Args.table(tree, args)
+            local sugar: any = sugarTable or (args and tokenAt(syntaxtree.Args.str(tree, args)))
+            -- Only the sugar forms hold a table or string argument, never `(`.
+            if sugar then
+                local first, last = sugar, sugar
+                if sugarTable then
+                    first, last = nil, nil
+                    for index = tree.firsts[sugarTable], tree.ends[sugarTable] - 1 do
+                        local tok = tokenOf[index]
+                        if tok then
+                            first = first or tok
+                            last = tok
+                        end
+                    end
+                end
                 if first and last then
                     local open = {
                         kind = "(",
@@ -1861,19 +1770,15 @@ local function parenthesizeMethodCalls(result, opts)
                         triviaCount = 0
                     }
                     first.triviaCount = 0
-                    args[1], args[2], args[3] = open, sugar, close
+                    replaced[args] = {open, sugar, close}
+                    openBefore[first] = {token = open, node = args}
+                    closeAfter[last] = {token = close, node = args}
                     before[first], after[last] = open, close
                 end
             end
         end
-        for _, child in ipairs(node) do
-            if not cst.isToken(child) then
-                walk(child)
-            end
-        end
     end
 
-    walk(result.root)
     if not next(before) then
         return
     end
@@ -1888,6 +1793,20 @@ local function parenthesizeMethodCalls(result, opts)
         end
     end
     result.tokens = tokens
+end
+
+-- Whether the file's inner annotations turn formatting off, `@!nofmt`.
+local function formatDisabled(root: integer): boolean
+    local inner = syntaxtree.Chunk.innerAnnotations(tree, root)
+    for index = 3, #inner, 3 do
+        local name = tokenAt(inner[index])
+        local directive = name and fileDirectives[name.text]
+        if directive and directive.formatDisabled then
+            return true
+        end
+    end
+
+    return false
 end
 
 --- What the formatter was asked for. The two annotation entries are how a caller lends
@@ -1929,12 +1848,15 @@ function Formatter:format(source: string, filename: string?): string, {any}
     if #result.errors > 0 then
         return source, result.errors
     end
-    if result.root.formatDisabled then
+    tree, tokenOf = cstflat.fromParse(result)
+    replaced, openBefore, closeAfter = {}, {}, {}
+    local root = postorder.root(tree)
+    if formatDisabled(root) then
         return source, {}
     end
-    canonicalizeSingleValueAnnotations(result, self)
-    parenthesizeMethodCalls(result, self)
-    annotate(result.root)
+    canonicalizeSingleValueAnnotations(root, self)
+    parenthesizeMethodCalls(result, root, self)
+    annotate(root)
     local items = collectItems(result.tokens)
     markDocumented(items)
     local lines = breakLines(buildLines(items), self.width)

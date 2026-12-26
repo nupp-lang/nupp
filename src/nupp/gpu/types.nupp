@@ -5,11 +5,10 @@ local {type Layout as TensorLayout} = require("nupp.gpu.layout")
 local api = require("nupp.gpu.api")
 local {type Span} = require("bytes.span")
 local limits = require("nupp.gpu.limits")
-local gpu = {}
 
 --- What a binding reads from the kernel it was made from, including whether
 --- that kernel has since been closed.
-type gpu.KernelView = {
+export type KernelView = {
     @readonly _handle: any,
     @readonly _released: boolean,
     @readonly _readonlyBuffers: integer,
@@ -24,23 +23,23 @@ local type Release = @nosuspend function(context: any, resource: any): nil
 
 --- A checked logical tensor layout independent of its element and allocation.
 --- @export
-type gpu.Layout = TensorLayout
+export type Layout = TensorLayout
 
 --- The portable floor reserved for a generated workgroup. Backends may
 --- support more, but generated kernels deliberately do not depend on it.
 --- @export
-const gpu.PORTABLE_WORKGROUP_THREADS = limits.PORTABLE_WORKGROUP_THREADS
+export const PORTABLE_WORKGROUP_THREADS = limits.PORTABLE_WORKGROUP_THREADS
 
 --- The portable workgroup-scratch floor in bytes. Generated kernels are
 --- refused at compile time when their statically sized scratch exceeds it.
 --- @export
-const gpu.PORTABLE_SCRATCH_BYTES = limits.PORTABLE_SCRATCH_BYTES
+export const PORTABLE_SCRATCH_BYTES = limits.PORTABLE_SCRATCH_BYTES
 
 --- A typed resident device range. A root buffer owns an allocation; a
 --- subview shares it with a checked element offset. Storage is not
 --- CPU-addressable, so upload and download explicitly cross that boundary.
 --- @export
-record gpu.Buffer<T> is api.Buffer<T>
+export record Buffer<T> is api.Buffer<T>
     _elementType: Span<T>?
     @readonly _anchor: any
     @readonly _context: any
@@ -71,32 +70,28 @@ record gpu.Buffer<T> is api.Buffer<T>
     end
 
     --- Logical tensor dimensions. The returned table is a copy.
-    dimensions: function(borrows self: gpu.Buffer<T>): {integer}
+    dimensions: function(borrows self: Buffer<T>): {integer}
 
     --- Physical element strides. The returned table is a copy.
-    strides: function(borrows self: gpu.Buffer<T>): {integer}
+    strides: function(borrows self: Buffer<T>): {integer}
 
-    layout: function(borrows self: gpu.Buffer<T>): TensorLayout
+    layout: function(borrows self: Buffer<T>): TensorLayout
 
     --- Reports whether this buffer or view occupies a dense element range.
-    isdense: function(borrows self: gpu.Buffer<T>): boolean
+    isdense: function(borrows self: Buffer<T>): boolean
 
     --- Reports whether every logical element maps to a distinct storage element.
-    isinjective: function(borrows self: gpu.Buffer<T>): boolean
+    isinjective: function(borrows self: Buffer<T>): boolean
 
-    view: function(borrows self: gpu.Buffer<T>, layout: TensorLayout): affine(gpu.Buffer<T>) borrows (self)
+    view: function(borrows self: Buffer<T>, layout: TensorLayout): affine(Buffer<T>) borrows (self)
 
     --- Creates an allocation-free checked subview.
-    subview: function(
-        borrows self: gpu.Buffer<T>,
-        origin: {integer},
-        shape: {integer}
-    ): affine(gpu.Buffer<T>) borrows (self)
+    subview: function(borrows self: Buffer<T>, origin: {integer}, shape: {integer}): affine(Buffer<T>) borrows (self)
 end
 
 --- A compiled compute entry owned by its context.
 --- @internal
-record gpu.Kernel is api.Kernel
+export record Kernel is api.Kernel
     @readonly _anchor: any
     @readonly _handle: any
     @readonly _uniformBytes: integer
@@ -120,9 +115,9 @@ end
 
 --- The canonical shader artifact emitted for a verified GPU kernel.
 --- @internal
-type gpu.ArtifactSet = api.ArtifactSet
+export type ArtifactSet = api.ArtifactSet
 
-gpu.ArtifactSet = api.ArtifactSet
+export const ArtifactSet = api.ArtifactSet
 
 --- Statically sized, zero-based storage shared by a CPU workgroup.
 ---
@@ -130,42 +125,40 @@ gpu.ArtifactSet = api.ArtifactSet
 --- storage. Keeping its indexing zero-based makes the interpreted CPU body and
 --- the shader body use exactly the same authored indices.
 --- @export
-record gpu.Shared<T> is api.Shared<T>
+export record Shared<T> is api.Shared<T>
     _values: {T}
     @readonly count: integer
 
-    metamethod __len: function(borrows self: gpu.Shared<T>): integer
-    metamethod __index: function(borrows self: gpu.Shared<T>, index: integer): T
-    metamethod __newindex: function(exclusive self: gpu.Shared<T>, index: integer, value: T): nil
+    metamethod __len: function(borrows self: Shared<T>): integer
+    metamethod __index: function(borrows self: Shared<T>, index: integer): T
+    metamethod __newindex: function(exclusive self: Shared<T>, index: integer, value: T): nil
 end
 
 --- The ordered stages and scratch belonging to one workgroup.
 --- @export
-record gpu.Phases is api.Phases
+export record Phases is api.Phases
     @readonly _size: integer
 
     --- Allocates fresh zero-based scratch for this workgroup.
-    scratch: function<T>(borrows self: gpu.Phases, initial: T, count: integer): gpu.Shared<T>
+    scratch: function<T>(borrows self: Phases, initial: T, count: integer): Shared<T>
 
     --- Runs a stage to completion in ascending local-index order.
-    run: function(borrows self: gpu.Phases, scoped stage: function(uint32): nil): nil
+    run: function(borrows self: Phases, scoped stage: function(uint32): nil): nil
 
     --- Reduces one power-of-two f32 workgroup in a fixed left-before-right
     --- tree. The sum is left in element zero.
-    reducesum: function(borrows self: gpu.Phases, exclusive values: api.Shared<float32>): nil
+    reducesum: function(borrows self: Phases, exclusive values: api.Shared<float32>): nil
 
     --- Computes a deterministic inclusive u32 prefix sum. `tmp` is a
     --- same-sized scratch array used for disjoint ping-pong stages; the result
     --- is left in `values`.
     inclusivescan: function(
-        borrows self: gpu.Phases,
+        borrows self: Phases,
         exclusive values: api.Shared<uint32>,
         exclusive tmp: api.Shared<uint32>
     ): nil
 end
 
-function gpu.markClosed(state: any): nil
+export function markClosed(state: any): nil
     state._closed = true
 end
-
-export = gpu

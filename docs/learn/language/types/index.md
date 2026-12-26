@@ -195,7 +195,7 @@ One page per idea, in the order they build on each other:
   cleanup identities, transfer-only values, and capability-preserving generics.
 - [Ownership](../../runtime/ownership/borrowing.md): moves, borrows, aggregates, pinning, and lexical
   destruction.
-- [Interfaces](interfaces.md): structural satisfaction, `is`, and metamethods.
+- [Interfaces](interfaces.md): structural satisfaction, `is`, and protocol methods.
 - [Sets](sets.md): counted tables, set operators, and record implementations.
 - [Refinements](refinements.md): the `satisfies` test a declaration carries.
 - [Constrained types](constrained.md): scalars narrowed by value or byte

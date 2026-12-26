@@ -230,7 +230,7 @@ graph TD
 ## Tasks
 
 - [ ] `regions-facts` Say where a value is stored (**PHASE**)
-  - [ ] `regions-store-facts` Infer where a value is stored (R3)
+  - [x] `regions-store-facts` Infer where a value is stored (R3)
     - In-process tests infer a store into another parameter, a return and an escape, carry each through an imported function, and read the fact from an interface method's declaration.
 - [ ] `regions-storage` Give regions storage of their own (**PHASE**)
   - [ ] `regions-pages` Allocate and free a region's pages (R2, R4)

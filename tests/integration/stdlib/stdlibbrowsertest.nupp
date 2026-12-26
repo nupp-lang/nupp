@@ -1,0 +1,723 @@
+-- The browser and native host providers' boundaries: HTTP, files, crypto,
+-- system and time reject malformed host values before they take effect.
+local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
+local testAssert = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+local HERE: any = loader("helpers.paths").tests
+local stdlibcheck = require("tests.helpers.stdlibcheck")
+local diagsOf = stdlibcheck.diagsOf
+local assertClean = stdlibcheck.assertClean
+
+-- A browser host's byte copies into and out of a leased pointer.
+local function copyInto(pointer: any, bytes: any)
+    local writable = loader("bytes.span").writecarray(pointer, #bytes)
+    for index = 1, #bytes do
+        writable:set(index, bytes:byte(index))
+    end
+end
+
+local function stringAt(pointer: any, count: any)
+    local readable = loader("bytes.span").fromcarray(pointer, count)
+    local bytes: any = {}
+    for index = 1, count do
+        bytes[index] = string.char(readable:get(index))
+    end
+
+    return table.concat(bytes)
+end
+
+local M = {}
+
+function M.browserHttpProviderHasAPortableDependencyClosure(): nil
+    local path = HERE .. "/../src/nupp/runtime/browser/http.nupp"
+    local handle = assert(io.open(path, "rb"))
+    local source = handle:read("*a")
+    handle:close()
+    local result = parser.parse(source, path)
+    testAssert.eq(#result.errors, 0, "syntax errors in browser HTTP provider")
+    local root = HERE .. "/.."
+    local env = envMod.new(root)
+    local diags = check.check(result, path, env, {host = "browser"})
+    testAssert.eq(
+        diags[1] and diags[1].msg or "",
+        "",
+        "the browser HTTP provider must not reach a native implementation"
+    )
+end
+
+function M.httpBodyHelpersRejectMalformedRuntimeInputs(): nil
+    local http = loader("io.http")
+
+    for _, invalid in ipairs(
+        {
+            false,
+            7,
+            {},
+            {
+                tostring = function()
+                    return "file.txt"
+                end,
+            }
+        } as any
+    ) do
+        local ok, problem = pcall(http.file, invalid)
+        assert(not ok and tostring(problem):find("needs a path", 1, true), tostring(problem))
+    end
+
+    for _, invalid in ipairs(
+        {
+            false,
+            7,
+            {},
+            {
+                read = function()
+                end,
+            },
+            {
+                close = function()
+                end,
+            },
+            {
+                read = function()
+                    return ""
+                end,
+                close = function()
+                end,
+            }
+        } as any
+    ) do
+        local ok, problem = pcall(http.reader, invalid)
+        assert(not ok and tostring(problem):find("needs a reader", 1, true), tostring(problem))
+    end
+
+    -- Made through an untyped call, so the reader can reach the dynamic one.
+    local readers: any = io.Reader
+    local source: any = readers.of("")
+    for _, invalid in ipairs({false, "1", -1, 1.5, math.huge, 0 / 0}) do
+        local ok, problem = pcall(http.reader, source, invalid)
+        local message = tostring(problem)
+        assert(
+            not ok
+            and (message:find("nonnegative integer", 1, true) or message:find("expected an exact integer", 1, true)),
+            message
+        )
+    end
+    source:close()
+
+    -- What the call took closes with it.
+    local closed = 0
+    local ok = pcall(
+        http.reader,
+        {
+            read = function()
+                return ""
+            end,
+            readinto = function()
+                return nil
+            end,
+            close = function()
+                closed += 1
+            end,
+        },
+        -1
+    )
+    assert(not ok and closed == 1, "closed " .. closed)
+end
+
+function M.browserFilesUseEffectsAndRejectMalformedBoundaries(): nil
+    local effects = loader("nupp.runtime.browser.effects")
+    local prior = effects.request
+    local calls, leases, nextLease = {}, {}, 0
+    local written
+    local memory: any = {
+        lease = function(pointer: any, count: any, writable: any)
+            nextLease += 1
+            leases[nextLease] = {pointer = pointer, count = count, writable = writable}
+            return nextLease
+        end,
+        releaseLease = function(id: any)
+            leases[id] = nil
+        end,
+    }
+    local response: any = {
+        open = {handle = 7},
+        ["file-seek"] = {position = 3},
+        ["file-size"] = {size = 12},
+        ["file-close"] = {closed = true},
+        info = {kind = "file", size = 12, modified = 0},
+    }
+    effects.request = function(_: any, request: any, resume: any)
+        calls[#calls + 1] = request
+        if request.operation == "file-read" then
+            local lease = assert(leases[request.lease])
+            assert(lease.writable and lease.count == 3)
+            copyInto(lease.pointer, "abc")
+            resume({ok = true, value = {bytes = 3}})
+        elseif request.operation == "file-write" then
+            local lease = assert(leases[request.lease])
+            assert(not lease.writable and lease.count == 2)
+            written = stringAt(lease.pointer, lease.count)
+            resume({ok = true, value = {bytes = lease.count}})
+        else
+            resume({ok = true, value = response[request.operation]})
+        end
+
+        return function()
+        end
+    end
+    local ok, problem = pcall(function()
+        local browser = loader("helpers.providerstate").browserFiles(memory)
+        local paths = loader("io.internal.files.path")
+        local root = paths.browser("data", "nupp", "files-test")
+        local pathApi = loader("io.internal.path")
+        local path = assert(root:absolute())
+            :normalize()
+            :join("draft.tmp")
+            :withfilename("value.tmp")
+            :withextension("bin")
+        assert(path:parent() == root)
+        assert(root:parent() == nil)
+        for _, forged in ipairs(
+            {
+                path:tostring(),
+                pathApi.newpath(path:tostring()),
+                pathApi.newpath(path:tostring()):normalize(),
+                paths.native("opfs:/data", "nupp", "files-test"):join("value.bin")
+            } as any
+        ) do
+            local before = #calls
+            local accepted, message = pcall(browser.open, forged, "r")
+            assert(not accepted and tostring(message):find("paths must come from", 1, true), tostring(message))
+            testAssert.eq(#calls, before, "text and another provider cannot reach browser storage")
+        end
+        local copied = pathApi.descriptor(path)
+        copied.parts[1] = "escaped"
+        testAssert.eq(pathApi.descriptor(path).parts[1], "data")
+
+        local before = #calls
+        local application, kindReason = browser.apppath("logs", "nupp", "files-test")
+        testAssert.eq(application, nil)
+        testAssert.eq(kindReason, "unknown app path kind")
+        testAssert.eq(#calls, before, "an invalid app path kind must not reach the host")
+        local opened, invalidMode = pcall(browser.open, path, "sideways")
+        assert(not opened and tostring(invalidMode):find("no mode named", 1, true), tostring(invalidMode))
+        testAssert.eq(#calls, before, "an invalid mode must not reach the host")
+
+        local file = assert(browser.open(path, "r+"))
+        testAssert.eq(calls[#calls].operation, "open")
+        testAssert.eq(calls[#calls].root, "data")
+        testAssert.eq(table.concat(calls[#calls].parts, "/"), "data/nupp/files-test/value.bin")
+        testAssert.eq(assert(file:seek(3)), 3)
+        local validCalls = #calls
+        local sought, invalidOffset = pcall(file.seek, file, math.huge, "set")
+        assert(not sought and tostring(invalidOffset):find("must be an integer", 1, true), tostring(invalidOffset))
+        testAssert.eq(#calls, validCalls, "an invalid seek must not reach the host")
+        local read, invalidCount = pcall(file.read, file, math.huge)
+        assert(not read and tostring(invalidCount):find("must be an integer", 1, true), tostring(invalidCount))
+        testAssert.eq(assert(file:read(3)), "abc")
+        assert(file:write("xy"))
+        testAssert.eq(written, "xy")
+        assert(next(leases) == nil, "file transfers must release memory leases")
+
+        response["file-size"] = {size = math.huge}
+        local size, sizeReason = file:size()
+        testAssert.eq(size, nil)
+        assert(tostring(sizeReason):find("invalid size", 1, true), tostring(sizeReason))
+
+        response.info = 7
+        assert(not browser.exists(path), "malformed metadata must not report a path")
+        response.list = 7
+        local listed, listReason = browser.list(path)
+        testAssert.eq(listed, nil)
+        assert(tostring(listReason):find("invalid directory listing", 1, true), tostring(listReason))
+        response.persist = {granted = "yes"}
+        local persisted, persistReason = browser.requestPersistentStorage()
+        assert(not persisted)
+        assert(tostring(persistReason):find("invalid persistence result", 1, true), tostring(persistReason))
+
+        file:close()
+        testAssert.eq(calls[#calls].operation, "file-close")
+    end)
+    effects.request = prior
+    assert(ok, problem)
+end
+
+function M.browserHttpRejectsUnsupportedClientPolicy(): nil
+    local browser = loader("helpers.providerstate").browserHttp()
+    for _, options in ipairs({{useragent = "nupp-test"}, {connecttimeoutms = 10}} as any) do
+        local ok, problem = pcall(browser.newclient, options)
+        assert(
+            not ok and tostring(problem):find("does not support option", 1, true),
+            "unsupported shared options must fail explicitly: " .. tostring(problem)
+        )
+    end
+end
+
+function M.browserHttpRejectsMalformedSharedInputsBeforeEffects(): nil
+    local browser = loader("helpers.providerstate").browserHttp()
+    local uri = loader("io.internal.uri")
+    local messages = loader("nupp.io.http.messages")
+
+    local function rejected(fields: any, expected: any)
+        local request: any = legacy.set(fields, messages.Request)
+        local client = browser.newclient()
+        local ok, problem = pcall(client.send, client, request)
+        client:close()
+        assert(not ok and tostring(problem):find(expected, 1, true), tostring(problem))
+    end
+
+    rejected({url = assert(uri.URI.of("file:///tmp/result"))}, "must use http or https")
+    rejected({url = assert(uri.URI.of("https://example.com/")), method = "GET\nX"}, "valid token")
+    rejected({url = assert(uri.URI.of("https://example.com/")), headers = {ok = false}}, "valid string")
+    rejected({url = assert(uri.URI.of("https://example.com/")), timeoutms = 1.5}, "integer")
+end
+
+function M.nativeHttpProviderRejectsMalformedBoundaries(): nil
+    local closed = 0
+    local head: any = {status = 200, version = 11, headers = "\0\0\0\0"}
+    local transfer: any = {
+        head = function()
+            return "ready", head.status, head.version, nil, head.headers, nil
+        end,
+        takeBody = function()
+            return true
+        end,
+        close = function()
+            closed += 1
+        end,
+    }
+    local backend: any = {
+        now = function()
+            return 0
+        end,
+        send = function()
+            return transfer
+        end,
+        pending = function()
+            return 0
+        end,
+        close = function()
+        end,
+    }
+    local provider = loader("helpers.providerstate").nativeHttpProvider({
+        BODY_INLINE = 0,
+        BODY_UPLOAD = 1,
+        BODY_FILE = 2,
+        newClient = function()
+            return backend
+        end,
+    })
+
+    for _, case in ipairs(
+        {
+            {options = {timeoutms = math.huge}, expected = "timeoutms"},
+            {options = {maxconnections = 4294967296}, expected = "maxconnections"},
+            {options = {headers = "bad"}, expected = "headers"},
+            {options = {insecurehosts = {[2] = "example.com"}}, expected = "dense list"},
+        } as any
+    ) do
+        local ok, problem = pcall(provider.newclient, case.options)
+        assert(not ok and tostring(problem):find(case.expected, 1, true), tostring(problem))
+    end
+
+    local client = provider.newclient()
+    local request: any = legacy.set(
+        {url = assert(loader("io.internal.uri").newuri("https://example.com/"))},
+        loader("nupp.io.http.messages").Request
+    )
+    head.status = 99
+    local response, reason = client:send(request)
+    testAssert.eq(response, nil)
+    assert(tostring(reason):find("response status", 1, true), tostring(reason))
+    head.status, head.version = 200, 99
+    response, reason = client:send(request)
+    testAssert.eq(response, nil)
+    assert(tostring(reason):find("protocol version", 1, true), tostring(reason))
+    testAssert.eq(closed, 2, "malformed native responses release their transfer")
+    client:close()
+    request:close()
+end
+
+function M.gpuAvailabilityAnswersWithoutRaising(): nil
+    local refused = loader("helpers.providerstate").browserGpu({
+        await = function()
+            error("WebGPU is unavailable", 0)
+        end,
+    })
+    testAssert.eq(refused.available(), false, "a host without WebGPU has no device")
+    local host: any = {
+        await = function()
+            return {driver = "webgpu"}
+        end,
+    }
+    testAssert.eq(loader("helpers.providerstate").browserGpu(host).available(), true)
+    testAssert.eq(host.closed.payload.operation, "runtime-close", "the probe closes the device it opened")
+end
+
+function M.filesystemNamesAreOsPathsEverywhere(): nil
+    -- http file bodies, socket paths and a child's working directory take the same
+    -- os.Path the filesystem functions do, application paths included.
+    assertClean(
+        table.concat(
+            {
+                "const http = require(\"io.http\")",
+                "const net = require(\"io.net\")",
+                "const paths = require(\"io\")",
+                "const process = require(\"io\")",
+                "local function send(where: os.Path): nil",
+                "    local body = http.file(where)",
+                "    local listener = net.listen({path = where})",
+                "    local stream = net.connect({path = where})",
+                "    local child = process.popen({\"true\"}, {cwd = where})",
+                "    print(body, listener, stream, child)",
+                "end",
+                "send(\"/tmp/x\")",
+                "send(paths.Path.of(\"/tmp/x\"))",
+                "send((assert(os.appdir(\"data\"))))",
+            },
+            "\n"
+        )
+    )
+end
+
+function M.optionBagsArePlainTables(): nil
+    -- http's options are a record, where net, tls and process take
+    -- a table. They are one shape now, and tls.tlsclient's table is optional because
+    -- every field in it is.
+    assertClean(
+        table.concat(
+            {
+                "const http = require(\"io.http\")",
+                "local options: http.Options = {timeoutms = 5000, maxconnections = 2}",
+                "do local client = http.Client.create(options) end",
+                "do local client = http.Client.create({useragent = \"nupp/1\"}) end",
+            },
+            "\n"
+        )
+    )
+    testAssert.eq(
+        (diagsOf(table.concat({"const http = require(\"io.http\")", "local options = http.Options()",}, "\n"))),
+        "NUPP2004:2",
+        "http.Options is not a record to construct"
+    )
+    assertClean(
+        table.concat(
+            {
+                "const net = require(\"io.net\")",
+                "const tls = require(\"io.net\")",
+                "local stream = assert(net.connect({host = \"example.com\", port = 443}))",
+                "local session = tls.tlsclient(stream)",
+                "print(session)",
+            },
+            "\n"
+        )
+    )
+end
+
+function M.anHttpClientPumpsItsTransfersOnRequest(): nil
+    local polls = 0
+    local backend: any = {
+        poll = function()
+            polls += 1
+            return 0
+        end,
+        pending = function()
+            return 0
+        end,
+        close = function()
+        end,
+    }
+    local provider = loader("helpers.providerstate").nativeHttpProvider({
+        BODY_INLINE = 0,
+        BODY_UPLOAD = 1,
+        BODY_FILE = 2,
+        newClient = function()
+            return backend
+        end,
+        snapshot = function()
+        end,
+        sleep = function()
+            return 0
+        end,
+    })
+    local client = provider.newclient()
+    testAssert.eq(client.flush, nil, "the old flush spelling is gone")
+    -- Waiting sleeps on the shared readiness generation rather than inside the
+    -- transport, so a pump drains once and, told to wait and finding nothing
+    -- settled, drains again after the sleep.
+    client:pump()
+    testAssert.eq(polls, 1, "a pump without a timeout drains once and does not wait")
+    client:pump(25)
+    testAssert.eq(polls, 3, "a pump told to wait drains, sleeps, and drains again")
+    local ok, problem = pcall(client.pump, client, -1)
+    assert(not ok and tostring(problem):find("timeoutms", 1, true), tostring(problem))
+    client:close()
+    client:pump()
+    testAssert.eq(polls, 3, "a closed client drives nothing")
+end
+
+function M.browserCryptoRejectsMalformedHostValues(): nil
+    local returned: any = {}
+    local browser = loader("helpers.providerstate").browserCrypto({
+        await = function(kind: any)
+            return returned[kind]
+        end,
+    })
+    local byteapi = loader("bytes")
+
+    returned.random = {bytesBase64 = byteapi.base64encode("\0")}
+    testAssert.eq(browser.randombytes(1), "\0")
+    returned.random = {bytesBase64 = byteapi.base64encode("short")}
+    local ok, problem = pcall(browser.randombytes, 6)
+    assert(not ok and tostring(problem):find("bytesBase64", 1, true), tostring(problem))
+    returned.random = {bytesBase64 = "not base64"}
+    ok, problem = pcall(browser.randombytes, 1)
+    assert(not ok and tostring(problem):find("bytesBase64", 1, true), tostring(problem))
+
+    returned.sha256 = string.rep("a", 64)
+    testAssert.eq(browser.sha256("value"), returned.sha256)
+    returned.sha256 = string.rep("A", 64)
+    ok, problem = pcall(browser.sha256, "value")
+    assert(not ok and tostring(problem):find("SHA-256", 1, true), tostring(problem))
+
+    returned["hmac-sha256"] = {digestBase64 = byteapi.base64encode(string.rep("x", 32))}
+    testAssert.eq(#browser.digest("key", "value"), 32)
+    returned["hmac-sha256"] = {digestBase64 = byteapi.base64encode("short")}
+    ok, problem = pcall(browser.digest, "key", "value")
+    assert(not ok and tostring(problem):find("digestBase64", 1, true), tostring(problem))
+
+    returned.random = {bytesBase64 = byteapi.base64encode(string.rep("\0", 10)), wallTimeMs = 1.5}
+    ok, problem = pcall(browser.uuid7)
+    assert(not ok and tostring(problem):find("wall time", 1, true), tostring(problem))
+    returned.random = {bytesBase64 = byteapi.base64encode(string.rep("\0", 10)), wallTimeMs = 281474976710656}
+    ok, problem = pcall(browser.uuid7)
+    assert(not ok and tostring(problem):find("wall time", 1, true), tostring(problem))
+end
+
+function M.browserSystemRejectsMalformedParallelism(): nil
+    local value
+    local browser = loader("helpers.providerstate").browserSystem({
+        await = function()
+            return value
+        end,
+    })
+    for _, malformed in ipairs({false, {}, {availableParallelism = 0}, {availableParallelism = 1.5}} as any) do
+        value = malformed
+        local ok, problem = pcall(browser.availableparallelism)
+        assert(not ok and tostring(problem):find("invalid available parallelism", 1, true), tostring(problem))
+    end
+    value = {availableParallelism = 3}
+    testAssert.eq(browser.availableparallelism(), 3)
+end
+
+function M.browserTimeRejectsMalformedClocksAndWakeResults(): nil
+    local values: any = {now = 12.5, wall = 1000}
+    local delivered
+    local browser = loader("helpers.providerstate").browserTime(
+        {
+            await = function(_: any, payload: any)
+                return values[payload.operation]
+            end,
+        },
+        {
+            request = function(_: any, _: any, resume: any)
+                delivered = resume
+                return function()
+                end
+            end,
+        }
+    )
+    testAssert.eq(browser.now(), 12.5)
+    testAssert.eq(browser.walltime(), 1000)
+    for _, malformed in ipairs({"12", -1, math.huge}) do
+        values.now = malformed
+        local ok, problem = pcall(browser.now)
+        assert(not ok and tostring(problem):find("invalid clock value", 1, true), tostring(problem))
+    end
+    values.now = 12.5
+    local woke
+    browser.wakeat(20, function(answer: any)
+        woke = answer
+    end)
+    delivered({ok = true, value = nil})
+    testAssert.eq(woke, true)
+    delivered({ok = false, error = "refused"})
+    testAssert.eq(woke, false)
+    delivered({})
+    testAssert.eq(woke, false, "a malformed timer response must not report success")
+end
+
+function M.browserHttpRejectsMalformedHostValuesAndReleasesBodies(): nil
+    local effects = loader("nupp.runtime.browser.effects")
+    local prior = effects.request
+    local returned, copied = nil, 0
+    local released: any = {}
+    local discard
+    local leases, nextLease = {}, 0
+    local memory: any = {
+        lease = function(_: any, count: any)
+            nextLease += 1
+            leases[nextLease] = count
+            return nextLease
+        end,
+        releaseLease = function(id: any)
+            leases[id] = nil
+        end,
+    }
+    effects.request = function(_: any, request: any, resume: any, onDiscard: any)
+        if request.operation == "release-body" then
+            released[#released + 1] = request.body
+        elseif request.operation == "read-body" then
+            resume({ok = true, value = {bytes = copied}})
+        else
+            discard = onDiscard
+            resume({ok = true, value = returned})
+        end
+
+        return function()
+        end
+    end
+    local ok, problem = pcall(function()
+        local browser = loader("helpers.providerstate").browserHttp(memory)
+        local request: any = legacy.set(
+            {url = assert(loader("io.internal.uri").newuri("https://example.com/"))},
+            loader("nupp.io.http.messages").Request
+        )
+        local client = browser.newclient({maxbytes = 4})
+        for _, case in ipairs(
+            {
+                {value = false, expected = "invalid response value"},
+                {value = {status = 200, body = 0, bodyBytes = 0, headers = {}}, expected = "body handle"},
+                {value = {status = 99, body = 2, bodyBytes = 0, headers = {}}, expected = "status"},
+                {value = {status = 200, body = 3, bodyBytes = 5, headers = {}}, expected = "body length"},
+                {value = {status = 200, body = 4, bodyBytes = 0, headers = {{false, "value"}}}, expected = "headers"},
+            } as any
+        ) do
+            returned = case.value
+            local response, reason = client:send(request)
+            testAssert.eq(response, nil)
+            assert(tostring(reason):find(case.expected, 1, true), tostring(reason))
+        end
+        testAssert.eq(table.concat(released, ","), "2,3,4", "malformed metadata releases valid body handles")
+
+        returned = {status = 200, body = 5, bodyBytes = 0, headers = {}}
+        copied = 1
+        local sent, invalidCopy = pcall(client.send, client, request)
+        assert(not sent and tostring(invalidCopy):find("copied byte count", 1, true), tostring(invalidCopy))
+        testAssert.eq(released[#released], 5)
+
+        assert(type(discard) == "function", "browser HTTP supplies a late-response discard")
+        discard({ok = true, value = {body = 6}})
+        testAssert.eq(released[#released], 6, "a cancelled response releases its retained host body")
+        client:close()
+        request:close()
+        assert(next(leases) == nil)
+    end)
+    effects.request = prior
+    assert(ok, problem)
+end
+
+function M.browserHttpTransfersItsBodyToTheReturnedResponse(): nil
+    local effects = loader("nupp.runtime.browser.effects")
+    local prior = effects.request
+    local leases, nextLease = {}, 0
+    local memory: any = {
+        lease = function(pointer: any, count: any, writable: any)
+            nextLease += 1
+            leases[nextLease] = {pointer = pointer, count = count, writable = writable}
+            return nextLease
+        end,
+        releaseLease = function(id: any)
+            leases[id] = nil
+        end,
+    }
+    local browser = loader("helpers.providerstate").browserHttp(memory)
+    effects.request = function(_: any, effect: any, resume: any)
+        if effect.operation == "read-body" then
+            local lease = assert(leases[effect.lease])
+            assert(lease.writable and lease.count == 3)
+            copyInto(lease.pointer, "abc")
+            resume({ok = true, value = {bytes = 3}})
+        else
+            assert(effect.memoryResponse and effect.bodyBase64 == nil)
+            local headers: any = {}
+            for _, header in ipairs(effect.headers) do
+                local name = header[1]:lower()
+                assert(headers[name] == nil, "browser HTTP sent a duplicate header")
+                headers[name] = header[2]
+            end
+            testAssert.eq(headers["x-test"], "request")
+            testAssert.eq(headers["content-type"], "request/type")
+            testAssert.eq(headers["x-default"], "client")
+            local upload = assert(leases[effect.bodyLease])
+            assert(not upload.writable and stringAt(upload.pointer, upload.count) == "upload")
+            resume({
+                ok = true,
+                value = {
+                    status = 204,
+                    body = 1,
+                    bodyBytes = 3,
+                    headers = {{"X-Test", "one"}, {"x-test", "two"}, {"Set-Cookie", "first"}, {"set-cookie", "second"}},
+                },
+            })
+        end
+
+        return function()
+        end
+    end
+    local ok, problem = pcall(function()
+        local options: any = {
+            headers = {["X-Test"] = "client", ["Content-Type"] = "client/type", ["X-Default"] = "client"},
+        }
+        local client = browser.newclient(options)
+        options.headers["X-Default"] = "changed after client construction"
+        local closedUpload = false
+        local source = loader("io").Reader.of("upload")
+        local close = source.close
+        source.close = function(self: any)
+            closedUpload = true
+            close(self)
+        end
+        local request: any = legacy.set(
+            {
+                url = assert(loader("io.internal.uri").newuri("https://example.com/")),
+                headers = {["x-test"] = "request", ["content-type"] = "request/type"},
+                body = loader("io.http").reader(source, 6, "body/type"),
+            },
+            loader("nupp.io.http.messages").Request
+        )
+        local response, reason = client:send(request)
+        assert(response, reason)
+        testAssert.eq(response.status, 204)
+        assert(response:ok())
+        testAssert.eq(response.version, nil)
+        testAssert.eq(response:header("X-TEST"), "one, two")
+        testAssert.eq(response:header("set-cookie"), "first")
+        local repeated = response:headervalues("x-test")
+        testAssert.eq(#repeated, 2)
+        repeated[1] = "changed"
+        testAssert.eq(response:headervalues("x-test")[1], "one", "headervalues returns a fresh list")
+        local headers = response:headers()
+        headers["x-test"] = "changed"
+        testAssert.eq(response:headers()["x-test"], "one, two", "headers returns a fresh mapping")
+        local destination = loader("bytes").Buffer.create()
+        testAssert.eq(response.body:readinto(destination, 0, 2), 2)
+        testAssert.eq(destination:tostring(), "ab")
+        testAssert.eq(response.body:read(3), "c", "the returned response owns a live ordinary reader")
+        response:close()
+        local bytes, closed = response.body:read(1)
+        testAssert.eq(bytes, nil)
+        testAssert.eq(closed, "the reader is closed")
+        request:close()
+        assert(closedUpload, "the request retains its upload close obligation")
+        client:close()
+        assert(next(leases) == nil, "completed transfers release both leases")
+    end)
+    effects.request = prior
+    assert(ok, problem)
+end
+
+return M

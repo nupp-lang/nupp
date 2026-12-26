@@ -4,10 +4,11 @@ module nupp.compiler.vm.taggedvalues
 -- of checked declarations, constants pooled, record slots, and which
 -- checked types are numbers, integers or arrays that pack.
 local corelibrary = require("nupp.compiler.vm.corelibrary")
+local metatables = require("nupp.internal.metatable")
 
 -- The graphs built with the cleanup protocol (a graph carries no extra
 -- fields), whose calls report ownership moves to it.
-export const cleanupGraphs: {[any]: boolean} = setmetatable({}, {__mode = "k"})
+export const cleanupGraphs: {[any]: boolean} = metatables.weak("k")
 
 -- These instructions can raise a guest error directly or through a metamethod.
 export const faultingOperations: {

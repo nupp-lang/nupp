@@ -15,7 +15,8 @@ inside it, and a file that is plain Lua, a declaration file, or generated. See
 ]]
 module nupp.compiler.check.inlinepath
 
-local cst = require("nupp.compiler.syntax.cst")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local F = require("nupp.compiler.syntax.syntaxfields")
 local lints = require("nupp.compiler.lints")
 local state = require("nupp.compiler.check.state")
 local importplan = require("nupp.compiler.check.importplan")
@@ -28,8 +29,13 @@ local type Use = importplan.Use
 --- Visits the authored tree, leaving out compile-time code, which can use compiler
 --- capabilities without loading runtime modules, and any statement an `@allow`
 --- exempts from this lint.
-local function walk(node: any, visit: function(any): nil, lint: lints.Lint): nil
-    if not node or cst.isToken(node) or node.comptimeTok or node.comptimeFunction or node.kind == "comptimeExpr" then
+local function walk(view: syntaxview.View, node: any, visit: function(any): nil, lint: lints.Lint): nil
+    if not node
+        or syntaxview.isToken(node)
+        or syntaxview.field(view, node, "comptimeTok")
+        or node.comptimeFunction
+        or F.ComptimeExpr.is(view, node)
+    then
         return
     end
     local allowed = node.allowedLints
@@ -37,28 +43,31 @@ local function walk(node: any, visit: function(any): nil, lint: lints.Lint): nil
         return
     end
     visit(node)
-    for _, child in ipairs(node) do
-        walk(child, visit, lint)
+    for _, child in ipairs(syntaxview.items(view, node)) do
+        if not syntaxview.isToken(child) then
+            walk(view, child, visit, lint)
+        end
     end
 end
 
 --- The name tokens of a dotted path, in order.
-local function names(node: any): {any}
+local function names(view: syntaxview.View, node: any): {any}
+    local isToken = syntaxview.isToken
     local out = {}
 
     local function add(value: any): nil
-        if value.kind == "dotIndex" then
-            add(value.obj)
-            out[#out + 1] = value.name
-        elseif value.kind == "name" then
-            out[#out + 1] = value.token
-        elseif value.kind == "tname" then
-            for _, child in ipairs(value) do
-                if cst.isToken(child) and child.kind == "name" then
+        if F.DotIndex.is(view, value) then
+            add(F.DotIndex.obj(view, value))
+            out[#out + 1] = F.DotIndex.name(view, value)
+        elseif F.NameExpr.is(view, value) then
+            out[#out + 1] = F.NameExpr.token(view, value)
+        elseif F.Tname.is(view, value) then
+            for _, child in ipairs(syntaxview.items(view, value)) do
+                if isToken(child) and child.kind == "name" then
                     out[#out + 1] = child
-                elseif cst.isToken(child) and child.kind ~= "." then
+                elseif isToken(child) and child.kind ~= "." then
                     break
-                elseif not cst.isToken(child) then
+                elseif not isToken(child) then
                     break
                 end
             end
@@ -143,27 +152,31 @@ export function sweep(c: state.Checker): nil
             shadowedRequire = true
         end
     end
+    local view = c.view
     local uses: {Use} = {}
     local covered = {}
     walk(
+        view,
         result.root,
         function(node: any): nil
             -- A written module binding already has its name and placement.
+            local localNames = F.LocalStmt.is(view, node) and F.LocalStmt.names(view, node) or nil
+            local localExprs = localNames and F.LocalStmt.exprs(view, node) or nil
             if not shadowedRequire
-            and node.kind == "localStmt"
-            and not node.pattern
-            and #node.names == 1
-            and node.exprs
-            and #node.exprs == 1
+            and localNames
+            and not F.LocalStmt.pattern(view, node)
+            and #localNames == 1
+            and localExprs
+            and #localExprs == 1
             then
-                local value = node.exprs[1]
+                local value = localExprs[1]
                 local moduleName = value.qualifiedModule
                 if moduleName
                 and moduleName ~= ownModule
                 and #(value.qualifiedMembers or {}) == 0
-                and not builtinAccess(moduleName, names(value))
+                and not builtinAccess(moduleName, names(view, value))
                 then
-                    local first, last = cst.firstToken(value), cst.lastToken(value)
+                    local first, last = syntaxview.firstToken(view, value), syntaxview.lastToken(view, value)
                     if first
                     and last
                     and source:sub(first.offset, last.offset + #last.text - 1):gsub("%s", "") == moduleName then
@@ -184,23 +197,24 @@ export function sweep(c: state.Checker): nil
             end
             -- A simple local type alias is already a binding. Keep its name,
             -- position and documentation and express the import directly.
-            if node.kind == "typeAlias"
+            if F.TypeAlias.is(view, node)
             and not shadowedRequire
             and node.visibility == "local"
-            and not node.generics
+            and not F.TypeAlias.generics(view, node)
             and not node.comptimeOnly
             and not node.annotations
             then
-                local value = node.value
+                local value = F.TypeAlias.value(view, node)
                 if value
-                and value.kind == "tname"
+                and F.Tname.is(view, value)
                 and value.qualifiedTypeModule
                 and value.qualifiedTypeModule ~= ownModule
-                and not value.typeArgs
-                and not builtinAccess(value.qualifiedTypeModule, names(value))
+                and not F.Tname.typeArgs(view, value)
+                and not builtinAccess(value.qualifiedTypeModule, names(view, value))
                 then
-                    local path = names(value)
-                    local first, last = cst.firstToken(node), cst.lastToken(node)
+                    local path = names(view, value)
+                    local first, last = syntaxview.firstToken(view, node), syntaxview.lastToken(view, node)
+                    local aliasName = F.TypeAlias.name(view, node)
                     if not first or not last then
                         return
                     end
@@ -215,7 +229,7 @@ export function sweep(c: state.Checker): nil
                             if token.offset >= first.offset then
                                 break
                             end
-                            if token.text == node.name.text then
+                            if token.text == aliasName.text then
                                 safe = false
                                 break
                             end
@@ -230,7 +244,7 @@ export function sweep(c: state.Checker): nil
                             last = last.offset + #last.text - 1,
                             token = path[1],
                             spelled = spelling(path),
-                            text = importplan.typeImport(moduleName, member, node.name.text),
+                            text = importplan.typeImport(moduleName, member, aliasName.text),
                         }
                         return
                     end
@@ -238,7 +252,7 @@ export function sweep(c: state.Checker): nil
             end
             local moduleName, member, count
             local runtime = false
-            local path = names(node)
+            local path = names(view, node)
             if node.qualifiedModule then
                 moduleName = node.qualifiedModule
                 local suffix = node.qualifiedMembers or {}
@@ -307,7 +321,7 @@ export function sweep(c: state.Checker): nil
     table.sort(uses, function(a: Use, b: Use): boolean
         return a.first < b.first
     end)
-    local planned = importplan.plan(source, result.tokens, result.root, env, uses, shadowedRequire)
+    local planned = importplan.plan(view, source, result.tokens, result.root, env, uses, shadowedRequire)
     if not planned then
         return
     end

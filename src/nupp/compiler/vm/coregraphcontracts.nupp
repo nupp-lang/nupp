@@ -1,5 +1,7 @@
 module nupp.compiler.vm.coregraphcontracts
 
+local checkedkinds = require("nupp.compiler.vm.checkedkinds")
+local constructionsites = require("nupp.compiler.vm.constructionsites")
 local program = require("nupp.compiler.vm.programgraph")
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
 local graph = require("nupp.compiler.vm.graph")
@@ -8,6 +10,7 @@ local semantic = require("nupp.compiler.vm.coregraphverify")
 local cst = require("nupp.compiler.syntax.cst")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
+local metatable = require("nupp.internal.metatable")
 local bounds = schema.limits()
 
 local function need(ok: any, message: string): any
@@ -32,7 +35,7 @@ local function located(path: any, node: any, action: function(): any): any
 end
 
 local function plain(value: any): nil
-    need(type(value) == "table" and getmetatable(value) == nil, "plain semantic table required")
+    need(type(value) == "table" and metatable.get(value) == nil, "plain semantic table required")
 end
 
 local function fields(value: any, allowed: string): nil
@@ -853,6 +856,8 @@ export function enter(unit: any, owner: any, g: any): nil
     end
     output.catalog[index], unit.callEdges[index] = record, {}
     local copied = semantic.copyGraph(g, v, true)
+    checkedkinds.carry(g, copied)
+    constructionsites.carry(g, copied)
     if frame.relocate then
         frame.relocate(copied)
     end

@@ -7,18 +7,60 @@ stream, so a file that does not check is still highlighted.
 module nupp.tools.lsp.semantic
 
 local cst = require("nupp.compiler.syntax.cst")
+local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local tree = require("nupp.tools.lsp.tree")
 local text = require("nupp.tools.lsp.text")
 local wire = require("nupp.tools.lsp.wire")
 local lexer = require("nupp.compiler.syntax.lexer")
 local T = require("nupp.compiler.types")
 
-local semantic = {}
+local AnnotationApply = syntaxtree.AnnotationApply
+local BindingEntry = syntaxtree.BindingEntry
+local CastExpr = syntaxtree.CastExpr
+local CdefFunc = syntaxtree.CdefFunc
+local CdefStruct = syntaxtree.CdefStruct
+local ConstructorDecl = syntaxtree.ConstructorDecl
+local ContinueStmt = syntaxtree.ContinueStmt
+local DedentString = syntaxtree.DedentString
+local ExportStmt = syntaxtree.ExportStmt
+local FieldDecl = syntaxtree.FieldDecl
+local FieldNamed = syntaxtree.FieldNamed
+local FuncStmt = syntaxtree.FuncStmt
+local Funcbody = syntaxtree.Funcbody
+local FunctionEqualities = syntaxtree.FunctionEqualities
+local Generics = syntaxtree.Generics
+local GotoStmt = syntaxtree.GotoStmt
+local InlineMethod = syntaxtree.InlineMethod
+local IsExpr = syntaxtree.IsExpr
+local LabelStmt = syntaxtree.LabelStmt
+local LocalFuncStmt = syntaxtree.LocalFuncStmt
+local LocalStmt = syntaxtree.LocalStmt
+local MetamethodDecl = syntaxtree.MetamethodDecl
+local ModuleStmt = syntaxtree.ModuleStmt
+local OrExitExpr = syntaxtree.OrExitExpr
+local Param = syntaxtree.Param
+local PragmaStmt = syntaxtree.PragmaStmt
+local RecordDecl = syntaxtree.RecordDecl
+local SatisfiesDecl = syntaxtree.SatisfiesDecl
+local StringLit = syntaxtree.StringLit
+local SwitchCase = syntaxtree.SwitchCase
+local SwitchExpr = syntaxtree.SwitchExpr
+local SwitchField = syntaxtree.SwitchField
+local Tborrows = syntaxtree.Tborrows
+local Tconst = syntaxtree.Tconst
+local Tfunc = syntaxtree.Tfunc
+local TfuncParam = syntaxtree.TfuncParam
+local Tpredicate = syntaxtree.Tpredicate
+local Tpreserves = syntaxtree.Tpreserves
+local TshapeField = syntaxtree.TshapeField
+local TypeAlias = syntaxtree.TypeAlias
+local WhereClause = syntaxtree.WhereClause
+local YieldStmt = syntaxtree.YieldStmt
 
 --- A coloured span, before the protocol's relative encoding flattens it. A token that
 --- spans lines contributes one of these per line, because the protocol has no way to
 --- say a span crosses one.
-type semantic.Entry = {
+export type Entry = {
     line: integer,
     character: integer,
     length: integer,
@@ -32,23 +74,24 @@ type semantic.Entry = {
 
 --- What semantic tokens read of a session, which is nothing: the session is taken so
 --- the shape matches the other installs.
-type semantic.Session = {documents: {[string]: any}}
+export type Session = {documents: {[string]: any}}
 
 --- The parser surface syntax colouring needs. Project identity and checker facts are
 --- optional refinements carried by editor parses, not prerequisites for this pass.
-type semantic.Parse = {
+export type Parse = {
     root: cst.Chunk,
-    tokens: {lexer.Token}
+    tokens: {lexer.Token},
+    source: string
 }
 
 --- What installing semantic tokens gives the session back.
-type semantic.Api = {
+export type Api = {
     --- Every coloured span in a document, in source order.
-    semanticEntries: function(doc: any): {semantic.Entry},
+    semanticEntries: function(doc: any): {Entry},
 
     --- The protocol's encoding: five integers a token, each position relative to the
     --- token before it.
-    encodeSemanticEntries: function(entries: {semantic.Entry}): {integer},
+    encodeSemanticEntries: function(entries: {Entry}): {integer},
 
     --- Records what was sent for a URI and returns the id naming it.
     rememberTokens: function(uri: string, data: {integer}): string,
@@ -60,7 +103,7 @@ type semantic.Api = {
     lastSent: function(uri: string): any
 }
 
-semantic.semanticTypes = wire.array({
+export const semanticTypes = wire.array({
     "namespace",
     "type",
     "class",
@@ -83,18 +126,18 @@ semantic.semanticTypes = wire.array({
     "label",
 })
 
-semantic.semanticModifiers = wire.array({"declaration", "readonly", "deprecated"})
+export const semanticModifiers = wire.array({"declaration", "readonly", "deprecated"})
 
 --- The VS Code extension maps this language-specific semantic type to the Nupp
 --- keyword TextMate scope, preserving theme keyword colors.
-semantic.keywordType = "nuppKeyword"
+export const keywordType = "nuppKeyword"
 
-semantic.semanticIndex = {}
-for index, name in ipairs(semantic.semanticTypes) do
-    semantic.semanticIndex[name] = index - 1
+export const semanticIndex: {[string]: integer} = {}
+for index, name in ipairs(semanticTypes) do
+    semanticIndex[name] = index - 1
 end
 
-semantic.semanticKindMap = {
+export const semanticKindMap = {
     namespace = "namespace",
     type = "type",
     ["struct"] = "struct",
@@ -111,7 +154,7 @@ semantic.semanticKindMap = {
 
 -- The keywords that can open a type, so a type position still offers them while
 -- refusing the rest.
-semantic.TYPE_WORDS = {
+export const TYPE_WORDS = {
     ["function"] = true,
     ["metatable"] = true,
     ["is"] = true,
@@ -121,12 +164,11 @@ semantic.TYPE_WORDS = {
     ["const"] = true,
 }
 
-function semantic.syntaxKinds(result: semantic.Parse): {[lexer.Token]: string}
+export function syntaxKinds(result: Parse): {[lexer.Token]: string}
     local kinds = {}
-    local keywordType = semantic.keywordType
 
     local function mark(tok, kind)
-        if tok and cst.isToken(tok) then
+        if tok then
             kinds[tok] = kind
         end
     end
@@ -149,154 +191,164 @@ function semantic.syntaxKinds(result: semantic.Parse): {[lexer.Token]: string}
         at = at + 3
     end
 
-    tree.walkNodes(result.root, function(node)
-        local kind = node.kind
-        if kind == "cdefFunc" or kind == "cdefStruct" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and (child.text == "cdef" or child.text == "struct" or child.text == "from") then
-                    mark(child, keywordType)
-                end
+    local flat = tree.flatOf(result as tree.Parse)
+    local syntax = flat.tree
+
+    local function tokenAt(index: integer?): lexer.Token?
+        return tree.tokenOf(flat, index)
+    end
+
+    -- Marks every token `node` holds itself whose text is in `words`, as `kind`.
+    local function markOwn(node: integer, words: {[string]: string}): nil
+        for _, child in ipairs(tree.ownTokens(flat, node)) do
+            local wordKind = words[child.text]
+            if wordKind then
+                mark(child, wordKind)
             end
-        elseif kind == "typeAlias" or kind == "recordDecl" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and (child.kind == "name" or child.kind == child.text) and child ~= node.name then
-                    if child.text == "type"
-                        or child.text == "record"
-                        or child.text == "interface"
-                        or child.text == "struct"
-                        or child.text == "sealed"
-                        or child.text == "is"
-                        or child.text == "where"
-                    then
-                        mark(child, keywordType)
-                    end
-                end
-            end
-        elseif kind == "generics" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and child.kind == "name" and child.text == "is" then
-                    mark(child, keywordType)
-                end
-            end
-            for _, tok in ipairs((node as cst.Generics).names) do
-                mark(tok, "typeParameter")
-            end
-        elseif kind == "constructorDecl" or kind == "satisfiesDecl" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) then
-                    mark(child, keywordType)
-                    break
-                end
-            end
-        elseif kind == "whereClause" then
-            mark(node[1], keywordType)
-        elseif kind == "metamethodDecl" then
-            mark(node[1], keywordType)
-            mark(node.name, "method")
-        elseif kind == "inlineMethod" then
-            mark(node[1], keywordType)
-            mark(node.name, "method")
-        elseif kind == "castExpr" or kind == "isExpr" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and child.text == "as" then
-                    mark(child, keywordType)
-                elseif cst.isToken(child) and child.text == "is" then
-                    mark(child, "operator")
-                end
-            end
-        elseif kind == "switchExpr" or kind == "switchCase" or kind == "switchField" or kind == "yieldStmt" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child)
-                    and (child.text == "switch" or child.text == "case" or child.text == "yield" or child.text == "as")
+        end
+    end
+
+    local function markLeading(node: integer): nil
+        mark(tree.leadingToken(flat, node), keywordType)
+    end
+
+    -- Whether the checker or the parser called this declaration constant, which the
+    -- checker also does for an exported function, so it is read off the record.
+    local function isConst(node: integer): boolean
+        return (flat.records[node] as any).isConst == true
+    end
+
+    const CDEF_WORDS = {["cdef"] = keywordType, ["struct"] = keywordType, ["from"] = keywordType}
+    const AS_IS_WORDS = {["as"] = keywordType, ["is"] = "operator"}
+    const SWITCH_WORDS = {
+        ["switch"] = keywordType,
+        ["case"] = keywordType,
+        ["yield"] = keywordType,
+        ["as"] = keywordType,
+        ["is"] = "operator"
+    }
+    const IS_WORDS = {["is"] = keywordType}
+    const BORROWS_WORDS = {["borrows"] = keywordType}
+    const PRESERVES_WORDS = {["preserves"] = keywordType}
+    const SUSPEND_WORDS = {["yields"] = keywordType, ["resumes"] = keywordType}
+    const AS_WORDS = {["as"] = keywordType}
+    const DECLARATION_WORDS = {
+        ["type"] = true,
+        ["record"] = true,
+        ["interface"] = true,
+        ["struct"] = true,
+        ["sealed"] = true,
+        ["is"] = true,
+        ["where"] = true,
+    }
+
+    tree.eachNode(flat, function(node)
+        local kind = syntax.kinds[node]
+        if kind == CdefFunc.KIND or kind == CdefStruct.KIND then
+            markOwn(node, CDEF_WORDS)
+        elseif kind == TypeAlias.KIND or kind == RecordDecl.KIND then
+            local name = tokenAt(
+                kind == TypeAlias.KIND and TypeAlias.name(syntax, node)
+                or kind == RecordDecl.KIND and RecordDecl.name(syntax, node)
+                or nil
+            )
+            for _, child in ipairs(tree.ownTokens(flat, node)) do
+                if (child.kind == "name" or child.kind == child.text)
+                    and child ~= name
+                    and DECLARATION_WORDS[child.text]
                 then
                     mark(child, keywordType)
-                elseif cst.isToken(child) and child.text == "is" then
-                    mark(child, "operator")
                 end
             end
-        elseif kind == "tpredicate" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and child.text == "is" then
+        elseif kind == Generics.KIND then
+            for _, child in ipairs(tree.ownTokens(flat, node)) do
+                if child.kind == "name" and child.text == "is" then
                     mark(child, keywordType)
                 end
             end
-        elseif kind == "tborrows" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and child.text == "borrows" then
-                    mark(child, keywordType)
-                end
+            for _, index in ipairs(Generics.names(syntax, node)) do
+                mark(tokenAt(index), "typeParameter")
             end
-        elseif kind == "tpreserves" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and child.text == "preserves" then
-                    mark(child, keywordType)
-                end
+        elseif kind == ConstructorDecl.KIND or kind == SatisfiesDecl.KIND then
+            mark(tree.ownTokens(flat, node)[1], keywordType)
+        elseif kind == WhereClause.KIND then
+            markLeading(node)
+        elseif kind == MetamethodDecl.KIND then
+            markLeading(node)
+            mark(tokenAt(MetamethodDecl.name(syntax, node)), "method")
+        elseif kind == InlineMethod.KIND then
+            markLeading(node)
+            mark(tokenAt(InlineMethod.name(syntax, node)), "method")
+        elseif kind == CastExpr.KIND or kind == IsExpr.KIND then
+            markOwn(node, AS_IS_WORDS)
+        elseif kind == SwitchExpr.KIND
+            or kind == SwitchCase.KIND
+            or kind == SwitchField.KIND
+            or kind == YieldStmt.KIND
+        then
+            markOwn(node, SWITCH_WORDS)
+        elseif kind == Tpredicate.KIND then
+            markOwn(node, IS_WORDS)
+        elseif kind == Tborrows.KIND then
+            markOwn(node, BORROWS_WORDS)
+        elseif kind == Tpreserves.KIND then
+            markOwn(node, PRESERVES_WORDS)
+        elseif kind == Tconst.KIND or kind == FunctionEqualities.KIND then
+            markLeading(node)
+        elseif kind == Funcbody.KIND or kind == Tfunc.KIND then
+            markOwn(node, SUSPEND_WORDS)
+        elseif kind == ModuleStmt.KIND then
+            mark(tokenAt(ModuleStmt.keyword(syntax, node)), keywordType)
+            for _, index in ipairs(ModuleStmt.names(syntax, node)) do
+                mark(tokenAt(index), "namespace")
             end
-        elseif kind == "tconst" then
-            mark(node[1], keywordType)
-        elseif kind == "functionEqualities" then
-            mark(node[1], keywordType)
-        elseif kind == "funcbody" or kind == "tfunc" then
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and (child.text == "yields" or child.text == "resumes") then
-                    mark(child, keywordType)
-                end
-            end
-            if kind == "tfunc" and node.noSuspend then
-                mark(node[1], keywordType)
-            end
-        elseif kind == "moduleStmt" then
-            mark(node.keyword, keywordType)
-            for _, name in ipairs(node.names or {}) do
-                mark(name, "namespace")
-            end
-        elseif kind == "exportStmt" then
-            mark(node.keyword, keywordType)
-        elseif kind == "pragmaStmt" or kind == "annotationApply" then
-            mark(node.name, "decorator")
-        elseif kind == "dedentString" then
-            mark(node.keyword, keywordType)
-        elseif kind == "bindingEntry" then
-            if node.typeOnly then
-                mark(node.typeOnly, keywordType)
-            end
-            mark(node.sourceName, "property")
-            if node.alias then
-                mark(node.alias, "variable")
-            end
-            for _, child in ipairs(node) do
-                if cst.isToken(child) and child.text == "as" then
-                    mark(child, keywordType)
-                end
-            end
-        elseif kind == "localFuncStmt" and node.isConst then
-            mark(node[1], keywordType)
-            if node.comptimeTok then
-                mark(node.comptimeTok, keywordType)
-            end
-        elseif kind == "localStmt" and node.isConst then
-            mark(node[1], keywordType)
-        elseif (kind == "localFuncStmt" or kind == "funcStmt") and node.comptimeTok then
-            mark(node.comptimeTok, keywordType)
-        elseif kind == "continueStmt" then
-            mark(node[1], keywordType)
-        elseif kind == "orExitExpr" then
+        elseif kind == ExportStmt.KIND then
+            mark(tokenAt(ExportStmt.keyword(syntax, node)), keywordType)
+        elseif kind == PragmaStmt.KIND then
+            mark(tokenAt(PragmaStmt.name(syntax, node)), "decorator")
+        elseif kind == AnnotationApply.KIND then
+            mark(tokenAt(AnnotationApply.name(syntax, node)), "decorator")
+        elseif kind == DedentString.KIND then
+            mark(tokenAt(DedentString.keyword(syntax, node)), keywordType)
+        elseif kind == BindingEntry.KIND then
+            mark(tokenAt(BindingEntry.typeOnly(syntax, node)), keywordType)
+            mark(tokenAt(BindingEntry.sourceName(syntax, node)), "property")
+            mark(tokenAt(BindingEntry.alias(syntax, node)), "variable")
+            markOwn(node, AS_WORDS)
+        elseif kind == LocalFuncStmt.KIND and isConst(node) then
+            markLeading(node)
+            mark(tokenAt(LocalFuncStmt.comptimeTok(syntax, node)), keywordType)
+        elseif kind == LocalStmt.KIND and isConst(node) then
+            markLeading(node)
+        elseif kind == LocalFuncStmt.KIND then
+            mark(tokenAt(LocalFuncStmt.comptimeTok(syntax, node)), keywordType)
+        elseif kind == FuncStmt.KIND then
+            mark(tokenAt(FuncStmt.comptimeTok(syntax, node)), keywordType)
+        elseif kind == ContinueStmt.KIND then
+            markLeading(node)
+        elseif kind == OrExitExpr.KIND then
             -- `return` and `break` are already keywords to the lexer; `continue` is a
             -- name everywhere but here, so the suffix is what makes it read as one.
-            if node.exitToken and node.exitToken.kind == "name" then
-                mark(node.exitToken, keywordType)
+            local exit = tokenAt(OrExitExpr.exitToken(syntax, node))
+            if exit and exit.kind == "name" then
+                mark(exit, keywordType)
             end
-        elseif kind == "labelStmt" or kind == "gotoStmt" then
-            mark(node.name, "label")
-        elseif kind == "param" or kind == "tfuncParam" then
-            if node.modeTok then
-                mark(node.modeTok, keywordType)
-            end
-            mark(node.name, "parameter")
-        elseif kind == "fieldDecl" or kind == "tshapeField" then
-            mark(node.name, "property")
-        elseif kind == "fieldNamed" then
-            mark(node.name, "property")
+        elseif kind == LabelStmt.KIND then
+            mark(tokenAt(LabelStmt.name(syntax, node)), "label")
+        elseif kind == GotoStmt.KIND then
+            mark(tokenAt(GotoStmt.name(syntax, node)), "label")
+        elseif kind == Param.KIND then
+            mark(tokenAt(Param.modeTok(syntax, node)), keywordType)
+            mark(tokenAt(Param.name(syntax, node)), "parameter")
+        elseif kind == TfuncParam.KIND then
+            mark(tokenAt(TfuncParam.modeTok(syntax, node)), keywordType)
+            mark(tokenAt(TfuncParam.name(syntax, node)), "parameter")
+        elseif kind == FieldDecl.KIND then
+            mark(tokenAt(FieldDecl.name(syntax, node)), "property")
+        elseif kind == TshapeField.KIND then
+            mark(tokenAt(TshapeField.name(syntax, node)), "property")
+        elseif kind == FieldNamed.KIND then
+            mark(tokenAt(FieldNamed.name(syntax, node)), "property")
         end
     end)
 
@@ -310,27 +362,33 @@ local EMBEDDED_STRING_FORMATS = {json = true, glsl = true, lua = true, nupp = tr
 --- String literals directly initialized under `@syntax("format")`. Their TextMate
 --- region is embedded in the named grammar, so sending a broad `string` semantic token
 --- over it would hide every finer token the embedded grammar produces in VS Code.
-local function embeddedStringTokens(result: semantic.Parse): {[lexer.Token]: boolean}
+local function embeddedStringTokens(result: Parse): {[lexer.Token]: boolean}
     local embedded = {}
-    tree.walkNodes(result.root, function(node)
-        if node.kind ~= "localStmt" then
-            return
-        end
-        if not EMBEDDED_STRING_FORMATS[(node as any).embeddedStringFormat] then
-            return
-        end
-        for _, value in ipairs(node.exprs or {}) do
-            if value and (value.kind == "string" or value.kind == "dedentString") and value.token then
-                embedded[value.token] = true
+    local flat = tree.flatOf(result as tree.Parse)
+    local syntax = flat.tree
+    for node = 1, syntax.count do
+        -- The checker records the format an `@syntax` annotation names on the record.
+        if syntax.kinds[node] == LocalStmt.KIND
+            and EMBEDDED_STRING_FORMATS[(flat.records[node] as any).embeddedStringFormat]
+        then
+            for _, value in ipairs(LocalStmt.exprs(syntax, node)) do
+                local kind = syntax.kinds[value]
+                local token = kind == StringLit.KIND and StringLit.token(syntax, value)
+                    or kind == DedentString.KIND and DedentString.token(syntax, value)
+                    or nil
+                local tok = tree.tokenOf(flat, token)
+                if tok then
+                    embedded[tok] = true
+                end
             end
         end
-    end)
+    end
 
     return embedded
 end
 
-function semantic.addSemanticSpan(
-    entries: {semantic.Entry},
+export function addSemanticSpan(
+    entries: {Entry},
     source: string,
     offset: integer,
     spanText: string?,
@@ -357,7 +415,7 @@ function semantic.addSemanticSpan(
                     line = startPos.line,
                     character = startPos.character,
                     length = endPos.character - startPos.character,
-                    kind = semantic.semanticIndex[kind],
+                    kind = semanticIndex[kind],
                     modifiers = modifiers or 0,
                 }
             end
@@ -373,9 +431,7 @@ end
 --- the session is taken so the shape matches the other installs.
 ---
 --- @param s the session's state
-function semantic.install(s: semantic.Session): semantic.Api
-    local semanticIndex, semanticKindMap = semantic.semanticIndex, semantic.semanticKindMap
-    local syntaxKinds, addSemanticSpan = semantic.syntaxKinds, semantic.addSemanticSpan
+export function install(s: Session): Api
 
     local function semanticEntries(doc)
         local entries = {}
@@ -393,6 +449,7 @@ function semantic.install(s: semantic.Session): semantic.Api
                     addSemanticSpan(entries, doc.text, offset, text, "comment")
                 end
             end
+            local syntaxKind = syntax[tok]
             local kind = nil
             if tok.kind == "number" then
                 kind = "number"
@@ -403,14 +460,14 @@ function semantic.install(s: semantic.Session): semantic.Api
             then
                 kind = not embedded[tok] and "string" or nil
             elseif lexer.KEYWORDS[tok.kind] or lexer.RESERVED[tok.kind] then
-                kind = semantic.keywordType
+                kind = keywordType
             elseif tok.kind == "name" then
-                kind = syntax[tok]
+                kind = syntaxKind
                     or semanticKindMap[tok.semanticKind]
                     or (T.builtins[tok.text] and "type")
                     or "variable"
-            elseif semanticIndex[syntax[tok]] then
-                kind = syntax[tok]
+            elseif syntaxKind and semanticIndex[syntaxKind] then
+                kind = syntaxKind
             elseif tok.kind ~= "eof"
                 and tok.kind ~= "error"
                 and tok.kind ~= "("
@@ -544,5 +601,3 @@ function semantic.install(s: semantic.Session): semantic.Api
         end,
     }
 end
-
-export = semantic

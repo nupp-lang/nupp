@@ -1,0 +1,29 @@
+-- Template substitution (nupp.tools.template): declared names are filled, a
+-- doubled dollar is a literal opener, and an undeclared name is refused with
+-- the file it was in.
+local test = require("assert")
+local template = require("nupp.tools.template")
+local M = {}
+
+function M.substitutionFillsDeclaredNames(): nil
+    test.eq((template.substitute("${a}-${b}", {a = "one", b = "two"}, "x")), "one-two", "both names were filled")
+end
+
+function M.aDoubledDollarIsALiteralOpener(): nil
+    test.eq(
+        (template.substitute("$${name} and ${name}", {name = "x"}, "y")),
+        "${name} and x",
+        "the escape is not re-read as an opener"
+    )
+end
+
+-- base-passes: moved from `templatesubstitutiontest.lua`, with this suite's helpers.
+function M.anUndeclaredNameIsRefusedWithItsFile(): nil
+    local got, err = template.substitute("${nope}", {name = "x"}, "src/main.nupp")
+    test.eq(got, nil, "an undeclared name substitutes to nothing")
+    local message = tostring(err)
+    test(message:find("src/main.nupp", 1, true) ~= nil, message)
+    test(message:find("${nope}", 1, true) ~= nil, message)
+end
+
+return M

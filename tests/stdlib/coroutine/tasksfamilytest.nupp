@@ -1,0 +1,519 @@
+-- Application task scopes: what a scope owns, and when it says so.
+--
+-- A scope is opened with `open` and settled with its `close`, which is what leaving its
+-- owning local scope does in Nupp source; from Lua the two are called directly, and
+-- `scoped` (tests/helpers/taskscopes.nupp) does what the block's cleanup does: the
+-- body's failure stays primary, and the scope settles either way.
+--
+-- The scheduling assertions are about ordering and ownership rather than timing.
+-- Where a duration appears it is a bound loose enough that only a serialized or
+-- deadlocked implementation could exceed it.
+--
+-- These are the whole-family calls, gather and race, and the families a
+-- cancelled task owns.
+local loader: any = require
+loader("nupp.runtime.standardcoroutine")
+local testAssert = require("assert")
+local tasks: any = require("coroutine")
+local time: any = require("coroutine")
+local suspension: any = loader("nupp.runtime.standardcoroutine").value
+local suspensionHost: any = loader("coroutine.host")
+local {raises, scoped} = require("tests.helpers.taskscopes")
+
+local M = {}
+
+-- Whole-family calls: `gather` and `race` over a family that is complete at the call.
+--
+-- These need branches that really wait, because a family over work that never
+-- suspends proves only that a loop can call functions in order. The gate below is a
+-- pump plus a wait that settles after a given number of passes, which is the smallest
+-- thing that makes interleaving observable.
+local function gate()
+    local pending, cancelled = {}, {}
+    local source = suspension.source("gate", 10, function()
+        local settled = 0
+        for index = #pending, 1, -1 do
+            local entry = pending[index]
+            entry.left = entry.left - 1
+            if entry.left <= 0 then
+                table.remove(pending, index)
+                entry.resume(entry.value)
+                settled += 1
+            end
+        end
+
+        return settled
+    end)
+
+    return {
+        -- Waits `ticks` passes of the pump, then answers `value`.
+        wait = function(ticks: any, value: any)
+            return (coroutine as any).suspend("gate-wait", function(resume: any)
+                local entry: any = {resume = resume, left = ticks, value = value}
+                pending[#pending + 1] = entry
+                return function()
+                    cancelled[tostring(value)] = true
+                    for index, candidate in ipairs(pending) do
+                        if candidate == entry then
+                            table.remove(pending, index)
+                            break
+                        end
+                    end
+                end
+            end)
+        end,
+        wasCancelled = function(value: any)
+            return cancelled[tostring(value)] == true
+        end,
+        outstanding = function()
+            return #pending
+        end,
+        release = function()
+            source:release()
+        end,
+    }
+end
+
+local function pack(...)
+    return {count = select("#", ...), ...}
+end
+
+local function handled(handler: any, body: any, ...)
+    local installation = suspensionHost.install(handler)
+    local answers = pack(pcall(body, ...))
+    installation:close()
+    if not answers[1] then
+        error(answers[2], 0)
+    end
+
+    return table.unpack(answers, 2, answers.count)
+end
+
+function M.gatherAnswersEveryBranchInTheOrderItWasGiven(): nil
+    local g = gate()
+    -- Deliberately settling backwards: if the driver answered in completion order this
+    -- would come back reversed.
+    local values = tasks.gather({
+        function()
+            return g.wait(3, "first")
+        end,
+        function()
+            return g.wait(2, "second")
+        end,
+        function()
+            return g.wait(1, "third")
+        end,
+    })
+    g.release()
+    testAssert.eq(values[1], "first", "branch one")
+    testAssert.eq(values[2], "second", "branch two")
+    testAssert.eq(values[3], "third", "branch three")
+end
+
+function M.gatherRunsBranchesTogetherRatherThanInTurn(): nil
+    local g = gate()
+    local trace: any = {}
+    tasks.gather({
+        function()
+            trace[#trace + 1] = "a:start"
+            g.wait(2)
+            trace[#trace + 1] = "a:end"
+        end,
+        function()
+            trace[#trace + 1] = "b:start"
+            g.wait(1)
+            trace[#trace + 1] = "b:end"
+        end,
+    })
+    g.release()
+    -- Run in turn, this would be a:start a:end b:start b:end. Together, b starts while
+    -- a is parked and finishes first, because it asked for less waiting.
+    testAssert.eq(table.concat(trace, " "), "a:start b:start b:end a:end", "interleaved")
+end
+
+function M.gatherReportsFailuresBesideValues(): nil
+    local g = gate()
+    local values, errors = tasks.gather({
+        function()
+            return g.wait(1, "fine")
+        end,
+        function()
+            g.wait(1)
+            error("no good", 0)
+        end,
+    })
+    g.release()
+    testAssert.eq(values[1], "fine", "the branch that returned")
+    testAssert.eq(errors[1], nil, "and had no error")
+    testAssert.eq(values[2], nil, "the branch that raised produced no value")
+    testAssert.eq(errors[2], "no good", "and its error is reported rather than raised")
+end
+
+-- The failure array alone says which branches failed: a branch that returned `nil`,
+-- or nothing at all, has no entry in either array and still did not fail.
+function M.gatherTellsANilResultFromAFailure(): nil
+    local values, errors = tasks.gather({
+        function()
+            return nil
+        end,
+        function()
+            error("no good", 0)
+        end,
+        function()
+        end,
+        function()
+            return false
+        end,
+    })
+    testAssert.eq(values[1], nil, "a nil result is a value")
+    testAssert.eq(errors[1], nil, "and not a failure")
+    testAssert.eq(values[2], nil, "a failed branch has no value")
+    testAssert.eq(errors[2], "no good", "and has its error")
+    testAssert.eq(errors[3], nil, "a branch that returned nothing did not fail")
+    testAssert.eq(values[4], false, "a false result is kept")
+    testAssert.eq(errors[4], nil, "and is not a failure")
+end
+
+-- A branch answers one value. Keeping the first of several would drop the rest where
+-- nothing could see it, so a longer pack is that branch's failure.
+function M.gatherRefusesABranchThatReturnsSeveralValues(): nil
+    local values, errors = tasks.gather({
+        function()
+            return 1, 2
+        end,
+        function()
+            return 3
+        end,
+    })
+    testAssert.eq(values[1], nil, "the long pack is not truncated into a value")
+    assert(
+        tostring(errors[1]):find("returned 2 values", 1, true) ~= nil,
+        "the branch failed, naming the count: " .. tostring(errors[1])
+    )
+    testAssert.eq(values[2], 3, "a sibling is unaffected")
+    testAssert.eq(errors[2], nil, "and did not fail")
+end
+
+-- The one thing a scope will not do. A scope is fail-fast, so this is the whole
+-- reason `gather` is a separate call rather than a spelling of one.
+function M.gatherLetsASiblingFinishAfterABranchFails(): nil
+    local g = gate()
+    local finished = 0
+    local values, errors = tasks.gather({
+        function()
+            g.wait(1)
+            error("branch one failed", 0)
+        end,
+        function()
+            g.wait(3)
+            finished += 1
+            return "late"
+        end,
+    })
+    g.release()
+    testAssert.eq(errors[1], "branch one failed", "the branch that raised")
+    testAssert.eq(finished, 1, "the sibling still ran to completion")
+    testAssert.eq(values[2], "late", "and reported its value")
+    testAssert.eq(g.outstanding(), 0, "no subscription was left waiting")
+end
+
+function M.raceAnswersWhicheverSettlesFirst(): nil
+    local g = gate()
+    local value, index = tasks.race({
+        function()
+            return g.wait(5, "slow")
+        end,
+        function()
+            return g.wait(1, "quick")
+        end,
+    })
+    g.release()
+    testAssert.eq(value, "quick", "the winner's value")
+    testAssert.eq(index, 2, "and which branch won")
+end
+
+function M.raceAnswersAFalseWinnerRatherThanNothing(): nil
+    local g = gate()
+    -- An `and`/`or` over the winner's value would turn this into a loss with no index.
+    local value, index = tasks.race({
+        function()
+            return g.wait(4, "slow")
+        end,
+        function()
+            g.wait(1)
+            return false
+        end,
+    })
+    g.release()
+    testAssert.eq(value, false, "the winner's value")
+    testAssert.eq(index, 2, "and which branch won")
+end
+
+function M.raceCancelsAndUnwindsTheBranchesItAbandons(): nil
+    local g = gate()
+    local cleaned = false
+    tasks.race({
+        function()
+            local ok = pcall(function()
+                return g.wait(4, "slow")
+            end)
+            cleaned = not ok
+
+            return "slow"
+        end,
+        function()
+            return g.wait(1, "quick")
+        end,
+    })
+    -- The loser was parked, so abandoning it has to unsubscribe: a subscription left in
+    -- place would keep the pump polling for a wait nobody is doing.
+    assert(g.wasCancelled("slow"), "the loser unsubscribed")
+    assert(not g.wasCancelled("quick"), "the winner did not")
+    testAssert.eq(g.outstanding(), 0, "and nothing was left pending")
+    assert(cleaned, "the abandoned branch was raised through, not dropped")
+    g.release()
+end
+
+function M.raceRaisesWhereTheWinnerWonByFailing(): nil
+    local g = gate()
+    local problem = raises(function()
+        tasks.race({
+            function()
+                g.wait(1)
+                error("first out of the gate", 0)
+            end,
+            function()
+                return g.wait(4, "slow")
+            end,
+        })
+    end)
+    g.release()
+    testAssert.eq(problem, "first out of the gate", "the winner's failure is the call's")
+end
+
+function M.aFamilyCallNestsInsideAnInstalledHandler(): nil
+    -- The driver parks on whoever is above it, so under a handler its own wait must
+    -- reach that handler rather than itself. This is the case that deadlocks if the
+    -- handler is installed around the driver instead of inside each branch.
+    local g = gate()
+    local parks = 0
+    local handler: any = {
+        park = function(_: any, waiting: any)
+            parks += 1
+            while not waiting:ready() do
+                suspensionHost.poll()
+            end
+        end,
+        canpark = function()
+            return true
+        end,
+        shutdown = function()
+        end,
+    }
+    local values = handled(handler, function()
+        return tasks.gather({
+            function()
+                return g.wait(2, "x")
+            end,
+            function()
+                return g.wait(1, "y")
+            end,
+        })
+    end)
+    g.release()
+    testAssert.eq(values[1], "x", "the nested family answered")
+    testAssert.eq(values[2], "y", "both branches")
+    assert(parks > 0, "and the driver parked on the outer handler")
+end
+
+function M.nestedFamilyCallsPreserveAnOuterBarrier(): nil
+    -- A family call installs a private driver, but that driver owns only branch
+    -- scheduling. It must not turn a host barrier back into a place that can park, and
+    -- a second family inside the first must keep forwarding the same refusal.
+    local cancelled = false
+    local handler: any = {
+        park = function()
+            error("the refused wait reached the outer park", 0)
+        end,
+        canpark = function()
+            return false
+        end,
+        shutdown = function()
+        end,
+    }
+    local saw = nil
+    local _, errors = handled(handler, function()
+        return tasks.gather({
+            function()
+                local inner = select(
+                    2,
+                    tasks.gather({
+                        function()
+                            saw = suspension.cansuspend()
+                            return (coroutine as any).suspend("barred branch", function()
+                                return function()
+                                    cancelled = true
+                                end
+                            end)
+                        end,
+                    })
+                )
+                error(inner[1], 0)
+            end,
+        })
+    end)
+    testAssert.eq(saw, false, "the outer barrier remained visible through both drivers")
+    testAssert.eq(cancelled, true, "the refused subscription was cancelled")
+    assert(
+        tostring(errors[1]):find("cannot suspend here", 1, true) ~= nil,
+        "the barrier reported the attempted suspension: " .. tostring(errors[1])
+    )
+end
+
+function M.aFamilyOverNothingAnswersNothing(): nil
+    local values, errors = tasks.gather({})
+    testAssert.eq(#values, 0, "no branches, no values")
+    testAssert.eq(#errors, 0, "and no errors")
+    local value, index = tasks.race({})
+    testAssert.eq(value, nil, "racing nothing has no winner")
+    testAssert.eq(index, nil, "and no index")
+end
+
+-- A task that opened a scope of its own owns that family too. Cancelling the task
+-- reaches the grandchildren, and they unwind through their cleanup before the outer
+-- scope lets go of the task, whether the task was draining its scope, waiting in
+-- its block, or failed with a sibling.
+local function nestedFamily(inBlock: any)
+    local state: any = {grandchild = "not started"}
+
+    local function grandchild()
+        state.grandchild = "running"
+        local ok = pcall(time.sleep, 5000)
+        state.grandchild = ok and "completed" or "unwound"
+    end
+
+    local function task()
+        scoped(nil, function(inner: any)
+            local handle = inner:spawn(grandchild)
+            if inBlock then
+                handle:await()
+            end
+        end)
+    end
+
+    return state, task
+end
+
+function M.cancellingATaskReachesTheScopeItIsDraining(): nil
+    local state, task = nestedFamily(false)
+    local status
+    scoped(nil, function(outer: any)
+        local handle = outer:spawn(task)
+        outer:spawn(function()
+            time.sleep(10)
+            handle:cancel("stop")
+        end)
+        local ok, problem = pcall(handle.await, handle)
+        testAssert.eq(ok, false, "the cancelled task answered")
+        assert(tasks.iscancelled(problem), "the task raised " .. tostring(problem))
+        status = handle:status()
+    end)
+    testAssert.eq(status, "cancelled", "the task settled")
+    testAssert.eq(state.grandchild, "unwound", "the grandchild outlived the task that owned it")
+end
+
+function M.cancellingATaskReachesTheScopeItIsWaitingIn(): nil
+    local state, task = nestedFamily(true)
+    scoped(nil, function(outer: any)
+        local handle = outer:spawn(task)
+        outer:spawn(function()
+            time.sleep(10)
+            handle:cancel("stop")
+        end)
+    end)
+    testAssert.eq(state.grandchild, "unwound", "the grandchild outlived the task that owned it")
+end
+
+function M.aSiblingFailureReachesAChildsOwnScope(): nil
+    local state, task = nestedFamily(false)
+    local problem = raises(function()
+        scoped(nil, function(outer: any)
+            outer:spawn(task)
+            outer:spawn(function()
+                time.sleep(10)
+                error("sibling failed", 0)
+            end)
+        end)
+    end)
+    -- Exactly the sibling's failure: the cancelled task does not wrap it as suppressed.
+    testAssert.eq(problem, "sibling failed", "the scope's failure")
+    testAssert.eq(state.grandchild, "unwound", "the grandchild outlived the scope that failed")
+end
+
+function M.aSettleThatRaisesGivesBackTheFrame(): nil
+    local before = loader("nupp.suspension").handled()
+    local withdrawn = 0
+    local scope = tasks.scope()
+    local child = scope:spawn(function()
+        (coroutine as any).suspend("never answered", function()
+            return function()
+                withdrawn += 1
+            end
+        end)
+    end)
+    local ok, problem = pcall(scope.close, scope)
+    testAssert.eq(ok, false, "a wait nothing can answer settled")
+    assert(tostring(problem):find("no readiness source", 1, true), tostring(problem))
+    testAssert.eq(withdrawn, 1, "the abandoned wait was withdrawn once")
+    testAssert.eq(child:isdone(), true, "the child unwound before close raised")
+    testAssert.eq(loader("nupp.suspension").handled(), before, "the scope's frame handler outlived its settle")
+    testAssert.eq(tasks.deadline(), nil, "the scope is still registered on the frame")
+end
+
+function M.aCancelledTaskCanParkWhileItDrainsItsOwnScope(): nil
+    -- Under a host handler a drain of more children than one turn runs has to give the
+    -- host a turn, which is a park inside the cancelled task. Refusing it would
+    -- abandon the rest of the family where it stood.
+    local handler: any = {
+        park = function(_: any, waiting: any)
+            while not waiting:ready() do
+                suspensionHost.poll()
+            end
+        end,
+        canpark = function()
+            return true
+        end,
+        shutdown = function()
+        end,
+    }
+    -- The cancel waits for every grandchild to start rather than for a fixed
+    -- time. Spawning 150 can give the host a turn of its own, and on a loaded
+    -- machine a timed cancel landed first; a child spawned after it settles
+    -- without running, so it was never there to unwind.
+    local started, unwound = 0, 0
+    handled(handler, function()
+        scoped(nil, function(outer: any)
+            local handle = outer:spawn(function()
+                scoped(nil, function(inner: any)
+                    for _ = 1, 150 do
+                        inner:spawn(function()
+                            started += 1
+                            if not pcall(time.sleep, 5000) then
+                                unwound += 1
+                            end
+                        end)
+                    end
+                end)
+            end)
+            outer:spawn(function()
+                while started < 150 do
+                    time.sleep(1)
+                end
+                handle:cancel("stop")
+            end)
+        end)
+    end)
+    testAssert.eq(unwound, 150, "every grandchild unwound before the task let go of them")
+end
+
+return M

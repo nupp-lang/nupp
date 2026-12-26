@@ -3,17 +3,18 @@ module nupp.compiler.vm.nativephysical
 local fixed = require("nupp.compiler.types.fixedwidth")
 local targetLayout = require("nupp.compiler.targetlayout")
 local construction = require("nupp.compiler.vm.construction")
+local metatable = require("nupp.internal.metatable")
 local qualifiers = {affine = true, borrowed = true, pinned = true}
-local contexts: any = setmetatable({}, {__mode = "k"})
-local origins: any = setmetatable({}, {__mode = "k"})
-local accesses: any = setmetatable({}, {__mode = "k"})
-local casts: any = setmetatable({}, {__mode = "k"})
-local constructions: any = setmetatable({}, {__mode = "k"})
-local localOrigins: any = setmetatable({}, {__mode = "k"})
-local signatures: any = setmetatable({}, {__mode = "k"})
-local views: any = setmetatable({}, {__mode = "k"})
-local stores: any = setmetatable({}, {__mode = "k"})
-local graphOwners: any = setmetatable({}, {__mode = "k"})
+local contexts: any = metatable.weak("k")
+local origins: any = metatable.weak("k")
+local accesses: any = metatable.weak("k")
+local casts: any = metatable.weak("k")
+local constructions: any = metatable.weak("k")
+local localOrigins: any = metatable.weak("k")
+local signatures: any = metatable.weak("k")
+local views: any = metatable.weak("k")
+local stores: any = metatable.weak("k")
+local graphOwners: any = metatable.weak("k")
 
 local function need(ok: any, message: string): any
     -- The message is built only for a failure: checks run millions of times.
@@ -33,7 +34,7 @@ local function recordFields(value: any): any
 end
 
 local function sameRecord(value: any, saved: any): nil
-    need(getmetatable(value) == nil, "issued physical record metatable changed")
+    need(metatable.get(value) == nil, "issued physical record metatable changed")
     for key, item in pairs(saved) do
         need(value[key] == item, "issued physical record field changed: " .. tostring(key))
     end
@@ -455,7 +456,7 @@ local function heapCallRoots(owner: any, node: any): (any, any)
     end
     for _, absent in pairs({facts = facts, capability = node.capabilityFacts}) do
         need(
-            type(absent) == "table" and getmetatable(absent) == nil and next(absent) == nil,
+            type(absent) == "table" and metatable.get(absent) == nil and next(absent) == nil,
             "Heap formal requires absent expression facts"
         )
     end
@@ -669,7 +670,7 @@ export function copyValue(g: any, source: any): any
     -- No one incoming field access can authorize all paths through this phi.
     origins[target].field = nil
     origins[target].phi = true
-    origins[target].transport = {graph = setmetatable({g}, {__mode = "v"}), incoming = {}}
+    origins[target].transport = {graph = metatable.set({g}, {__mode = "v"}), incoming = {}}
 
     return target
 end
@@ -723,7 +724,7 @@ export function verifyTransport(g: any): nil
     -- expanding path walk or selecting one predecessor as the origin.
     for transport, inputs in pairs(incoming) do
         need(#inputs > 0, "physical phi lacks an incoming value")
-        transport.incoming = setmetatable(inputs, {__mode = "v"})
+        transport.incoming = metatable.set(inputs, {__mode = "v"})
     end
 end
 
@@ -901,7 +902,7 @@ end
 
 export function validateSignature(contract: any): boolean
     local held = need(signatures[contract], "unknown checked pointer signature")
-    need(getmetatable(contract) == nil, "issued physical record metatable changed")
+    need(metatable.get(contract) == nil, "issued physical record metatable changed")
     local owner = held.owner
     need(
         contract.owner == owner
@@ -2638,7 +2639,7 @@ export function validateCast(contract: any): boolean
     if #contract.source.ownership ~= 0 then
         require("nupp.compiler.vm.nativeunit").occurrence(held.owner, held.node)
     end
-    need(getmetatable(contract) == nil, "issued physical record metatable changed")
+    need(metatable.get(contract) == nil, "issued physical record metatable changed")
     need(
         contract.source == held.source and contract.target == held.target and contract.node == held.node,
         "pointer cast identity changed"
@@ -2867,7 +2868,7 @@ export function validateField(access: any): boolean
     if access.storage.machineKind == "voidptr" then
         require("nupp.compiler.vm.nativeunit").occurrence(held.owner, held.node)
     end
-    need(getmetatable(access) == nil, "issued physical record metatable changed")
+    need(metatable.get(access) == nil, "issued physical record metatable changed")
     need(held.node.obj == held.object and held.node.name == held.token, "checked field expression identity changed")
     if held.receiverRoots then
         validateRoots(held.receiverRoots)

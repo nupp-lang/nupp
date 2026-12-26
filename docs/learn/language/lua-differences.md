@@ -162,11 +162,17 @@ from a function of its own, whose registers end when it returns.
 
 ## Metatables
 
+Nupp source has none. A record's methods with reserved names say what its
+operators, indexing and loops do, and
+[The method protocol](metamethods.md#retired-names) lists what replaces
+`setmetatable`, `getmetatable` and the `raw*` functions. They still work in
+`.lua` files, with one difference.
+
 A table the Nupp VM attaches as a metatable is frozen from then on,
 as `table.freeze` would freeze it: a store into it raises "attempt to modify
 a readonly table", where Lua lets a program change a metatable while values
-use it. A record's or class's method table is such a metatable, so its
-methods cannot be replaced after its first value exists:
+use it. A record's method table is frozen the same way once its first value
+exists.
 
 ```lua
 local Point = {}
@@ -236,7 +242,7 @@ can use the declared type in the following ways.
   runs the constructor whose arity admits the arguments. Two constructors of
   the same arity are not told apart by their parameter types: the first
   declared runs.
-- `getmetatable` of a struct answers the table its declaration gives its
+- In a `.lua` file, `getmetatable` of a struct answers the table its declaration gives its
   instances.
 - Bytes that reach a program without a struct's type, such as storage cast
   from a raw pointer, carry no type id: `is` answers false for them, and Lua

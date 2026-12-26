@@ -181,9 +181,36 @@ Each check is one file under `tests/compiler/checks/` with its command,
 its floor of cases and the paths that select it, runs in its own CI leg,
 stops itself at 60 s and fails below its floor. Checks of the kept
 checker, project model and tooling move as they are. Checks of the core
-being replaced (graph-pass, hostile-chunk and warm-against-cold checks of
-the old bytecode) are rewritten by the member specs that build the new
+being replaced are rewritten by the member specs that build the new
 core, which list them.
+
+`.github/scripts/run-compiler-check.lua` starts a check's command, kills
+it at 60 s and fails it when it was killed, exited non-zero, overran or
+completed fewer cases than its floor, listing the cases it did not
+reach. `tests/compiler/checks/budget.nupp` is the side inside the
+command, which stops starting cases at 50 s. The classifier lists the
+check files and makes a leg of each one a change selects, so adding a
+check is adding its file.
+
+The one kept check is the formatter fuzz, `fmtfuzz`, which moved out of
+the ordinary lanes. The `Differential` job, `pecappeddifferentialtest` and
+`pedifferentialtest` check `pe/interpret.nupp`, `pegraphpassestest` the
+untyped bytecode's graphs, and `loadhostile` the untyped chunk format,
+all of which member specs delete.
+
+The deleted `compiler-checks` spec's open tasks go as follows:
+
+| Task | Goes to |
+| --- | --- |
+| `compiler-checks-limit` | Built here: the runner, the budget and the legs. The `Differential` job goes with `pe/interpret.nupp`, in core-interpreter's `interp-random-programs`. |
+| `compiler-checks-seeds`, `compiler-checks-programs` | core-interpreter, `interp-random-programs`: generated programs, owners, unsigned words and native widths on the new interpreter, against independent results, seeded by the head commit. |
+| `compiler-checks-hostile` | core-interpreter, `interp-hostile-images`: altered images holding every opcode the verifier admits. Chunk admission goes with the untyped bytecode. |
+| `compiler-checks-passes` | optimizing-tier, `opt-pass-check`: random tier 2 graphs before and after each pass, and through each backend's lowering. |
+| `compiler-checks-warm` | incremental-core, `incr-warm-check`: a warm check against a fresh one after random edits. It holds the project model the query engine replaces. |
+| `compiler-checks-rows` | Here, `suite-reset-check-rows`, for the exports, deleted names and deleted cases rows. The processes row is not needed: `testprocesslinttest` holds every suite's process starts to its allowlist. |
+| `compiler-checks-reach` | Not needed. Its fit was to be measured on `pe/evaluate.nupp` and `s0/allocate.nupp`, which optimizing-tier and owned-backend-arm64 delete, `nupp test --coverage` records no file of this repository, and it served ending review, which has ended. |
+| `compiler-checks-old-bugs` | Not needed. Its patches put back bugs in the partial evaluator, the graph passes and chunk admission, which member specs delete, to prove the checks before review ended. `incr-warm-check` puts back #808's two stale checks. |
+| `compiler-checks-review-paths` | Not needed. [AGENTS.md](../../../AGENTS.md#work-loop-sessions) waives review for every PR into `main`, so no workflow decides which PRs need one. |
 
 ### Runner
 
@@ -219,6 +246,7 @@ graph TD
     suite_reset_merge["suite-reset-merge Merge duplicate and enumerating suites"]
     suite_reset_process_starts["suite-reset-process-starts Remove process starts outside the CLI"]
     suite_reset_review_checks["suite-reset-review-checks Take over the compiler checks"]
+    suite_reset_check_rows["suite-reset-check-rows Add the exports, deleted names and deleted cases rows"]
   end
   subgraph phase_suite_reset_runner["suite-reset-runner Port the runner to Nupp"]
     suite_reset_runner_port["suite-reset-runner-port Port the runner, scheduler, cache and helpers"]
@@ -233,11 +261,13 @@ graph TD
   suite_reset_conformance_cases --> suite_reset_merge
   suite_reset_conformance_cases --> suite_reset_process_starts
   suite_reset_conformance_cases --> suite_reset_review_checks
+  suite_reset_conformance_cases --> suite_reset_check_rows
   suite_reset_retire --> suite_reset_runner_port
   suite_reset_port_kept --> suite_reset_runner_port
   suite_reset_merge --> suite_reset_runner_port
   suite_reset_process_starts --> suite_reset_runner_port
   suite_reset_review_checks --> suite_reset_runner_port
+  suite_reset_check_rows --> suite_reset_runner_port
   suite_reset_runner_port --> suite_reset_lua_remaining
 ```
 <!-- /task-graph -->
@@ -261,17 +291,20 @@ graph TD
     - Every section of the five rewrite contracts has at least one case under `tests/conformance/`, and the whole suite runs within 60 s on the hosted Linux arm64 runner.
     - Every case the current core fails is `pending`, and the report lists the pending count by member spec.
 - [ ] `suite-reset-port` Retire, port and merge the suites (**PHASE**) (**PARALLEL**)
-  - [ ] `suite-reset-retire` Delete the retired suites
+  - [x] `suite-reset-retire` Delete the retired suites
     - No suite marked `retire` remains under `tests/`, and the triage record lists none.
-  - [ ] `suite-reset-port-kept` Port the kept Lua suites to Nupp
+  - [x] `suite-reset-port-kept` Port the kept Lua suites to Nupp
     - Every suite marked `port` is a Nupp suite of direct calls within its budget, and the Lua original is deleted.
-  - [ ] `suite-reset-merge` Merge duplicate and enumerating suites
+  - [x] `suite-reset-merge` Merge duplicate and enumerating suites
     - Every suite marked `merge` is folded into its named suite as a table or property test, and `./bin/nupp duplicates tests` reports no repeated block of 20 lines or more that a helper or table would remove.
-  - [ ] `suite-reset-process-starts` Remove process starts outside the CLI
+  - [x] `suite-reset-process-starts` Remove process starts outside the CLI
     - `testprocesslinttest` reports zero process starts outside the CLI allowlist.
-  - [ ] `suite-reset-review-checks` Take over the compiler checks
+  - [x] `suite-reset-review-checks` Take over the compiler checks
     - Every check of the kept checker, project model and tooling is a file under `tests/compiler/checks/` that stops at 60 s and fails below its floor, as [Review checks](#review-checks) says.
     - Each open task of `compiler-checks` is a task here, is listed by the member spec that rewrites it for the new core, or is recorded here as not needed with the reason.
+  - [x] `suite-reset-check-rows` Add the exports, deleted names and deleted cases rows
+    - `scripts/author-checks` fails a name a change exports from a module under `src/nupp/` that nothing outside the module names, a file or suite the change deletes that `scripts/` or `.github/` still names, and a test case the change deletes that the PR body names with neither its replacement nor a reason. A case deleted with a suite the triage record retires or merges needs no line.
+    - `authorcheckstest` covers each row with a fixture that passes, one that fails and one whose problem is on the base, and each row stops within its 60 s bound.
 - [ ] `suite-reset-runner` Port the runner to Nupp (**PHASE**)
   - [ ] `suite-reset-runner-port` Port the runner, scheduler, cache and helpers
     - Door: one-way: the runner's configuration moves from `tests/groups.lua` to a Nupp module that the CI classifier and `scripts/test-changed` read.

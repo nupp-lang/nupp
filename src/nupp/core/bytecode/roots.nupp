@@ -1,0 +1,77 @@
+module nupp.core.bytecode.roots
+
+--[[
+The roots a typed frame holds at a safepoint, read from its frame layout table
+(nupp.core.bytecode.layout), as
+specs/design/planning/rewrite-core/placement-and-collector.md#safepoints and
+its [Pointer direction](../../../../specs/design/planning/rewrite-core/placement-and-collector.md#pointer-direction)
+say. A collection happens only at a safepoint, so a frame is asked for its
+roots at one, and the table's live set there is every value slot read after
+it. What a live slot's kind makes of it:
+
+| Kind | Root | Walk |
+| --- | --- | --- |
+| `ref.gc`, `box` | The collected object it holds | `trace`: marked, and its references with it |
+| `ref.frame`, `ref.region` | The reference words of the object it holds | `scan`: each is a root, the object itself never collected |
+| `ref.owned` | None: owned storage holds raw words alone | `skip` |
+
+A slot that is not live at the safepoint is no root, whatever it still holds:
+its value is never read again, so what it refers to may be collected.
+]]
+
+const layout = require("nupp.core.bytecode.layout")
+
+--- A collected object or a box, marked with what it refers to.
+export const TRACE = "trace"
+
+--- A frame or region object, whose reference words are roots.
+export const SCAN = "scan"
+
+--- An owned object, which holds no references.
+export const SKIP = "skip"
+
+--- One live slot at a safepoint and how a collection walks it.
+export type Root = {
+    slot: integer,
+    kind: string,
+    walk: string
+}
+
+const WALKS: {
+    [string]: string
+} = {["ref.gc"] = TRACE, box = TRACE, ["ref.frame"] = SCAN, ["ref.region"] = SCAN, ["ref.owned"] = SKIP}
+
+--- How a collection walks a live slot of kind `kind`.
+--- @raises string when `kind` is not a traced kind
+export function walk(kind: string): string
+    local found = WALKS[kind]
+    if found == nil then
+        error(("frame roots: a %s slot is not a reference"):format(kind), 0)
+    end
+
+    return found as string
+end
+
+--- The safepoint at instruction position `position` of `table`.
+--- @raises string when no safepoint is at `position`
+export function safepoint(table: layout.Layout, position: integer): layout.Safepoint
+    for _, point in ipairs(table.safepoints) do
+        if point.position == position then
+            return point
+        end
+    end
+    error(("frame roots: no safepoint at %d, where nothing may collect"):format(position), 0)
+end
+
+--- The live slots of `table` at the safepoint at `position`, ascending, with
+--- how a collection walks each.
+--- @raises string when no safepoint is at `position`
+export function at(table: layout.Layout, position: integer): {Root}
+    local out: {Root} = {}
+    for _, slot in ipairs(safepoint(table, position).live) do
+        local kind = table.kinds[slot + 1] as string
+        out[#out + 1] = {slot = slot, kind = kind, walk = walk(kind)}
+    end
+
+    return out
+end

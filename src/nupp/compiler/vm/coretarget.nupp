@@ -1,5 +1,7 @@
 module nupp.compiler.vm.coretarget
 
+local metatable = require("nupp.internal.metatable")
+
 -- A snapshot keeps the inputs to lowering and keys together. It is plain
 -- data so compiler workers receive the same facts as their coordinator.
 export type Snapshot = {
@@ -37,8 +39,8 @@ end
 
 -- A build that reuses everything needs a digest and no decoding. Keep both
 -- lazy and share them among consumers of the same snapshot.
-local decoded: {[any]: any} = setmetatable({}, {__mode = "k"})
-local digested: {[any]: {[any]: string}} = setmetatable({}, {__mode = "k"})
+local decoded: {[any]: any} = metatable.weak("k")
+local digested: {[any]: {[any]: string}} = metatable.weak("k")
 
 export function layout(snapshot: Snapshot): any
     local held = decoded[snapshot]

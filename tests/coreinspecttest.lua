@@ -61,9 +61,9 @@ local function project(files, within)
     return dir, top
 end
 
-local function inspected(files, name, text, within)
+local function inspected(files, name, text, within, typed)
     local dir, top = project(files, within)
-    local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/" .. name, text)
+    local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/" .. name, text, typed)
     removeTree(top)
     assert(not fs.exists(top), "the project is removed")
     assert(ok, tostring(result))
@@ -100,6 +100,56 @@ function M.listsTheChunkAndEachFunctionWithMonotonicProgramCounters()
             assert(ins.line == nil or ins.line >= 1, "a line is a line of the file")
         end
     end
+end
+
+function M.aTypedListingUnboxesWhatItsTypesSayAreNumbers()
+    local source = "local function add(a: int64, b: int64): int64\n    return a + b\nend\n\nreturn add\n"
+    local typed, problem = inspected({["sample.nupp"] = source}, "sample.nupp", nil, nil, true)
+    assert(typed, problem and problem.message)
+    local add = named(typed.functions, "add")
+    local ops = {}
+    for _, ins in ipairs(add.instructions) do
+        ops[ins.op] = true
+    end
+    test.eq(add.instructions[1].op, "ENTER", "a typed function opens its windows")
+    assert(ops["ADD.I64"], "the sum of two int64 parameters is a typed add")
+    assert(add.slots and add.slots.int >= 2, "both parameters take integer slots")
+    local untyped = inspected({["sample.nupp"] = source}, "sample.nupp")
+    local plain = named(untyped.functions, "add")
+    test.eq(plain.slots, nil, "an untyped listing has no typed windows")
+    for _, ins in ipairs(plain.instructions) do
+        assert(ins.op ~= "ADD.I64", "the default core lists no typed instruction")
+    end
+end
+
+function M.aTypedLoopKeepsItsCheckedKindsThroughTheBuild()
+    -- Finishing a graph forwards, carries and renumbers its values; the kinds
+    -- the checker gave them follow, so an element read and the sum it feeds
+    -- stay integers rather than landing on other values.
+    local source = table.concat(
+        {
+            "local function sum(t: {integer}): integer",
+            "    local total: integer = 0",
+            "    for i = 1, #t do",
+            "        total = total + t[i]",
+            "    end",
+            "    return total",
+            "end",
+            "",
+            "return sum",
+            ""
+        },
+        "\n"
+    )
+    local typed, problem = inspected({["sample.nupp"] = source}, "sample.nupp", nil, nil, true)
+    assert(typed, problem and problem.message)
+    local ops = {}
+    for _, ins in ipairs(named(typed.functions, "sum").instructions) do
+        ops[ins.op] = (ops[ins.op] or 0) + 1
+    end
+    test.eq(ops.Add, nil, "the running total is added as an integer")
+    assert(ops["ADD.I64"], "the element joins the total by a typed add")
+    assert(ops["UNBOX.I"], "the element read is unboxed where it is added")
 end
 
 function M.aLoopBodyInstructionIsOnItsSourceLine()

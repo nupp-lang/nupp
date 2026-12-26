@@ -1,0 +1,77 @@
+-- A game-shaped template asks for a graphics host, a native dependency,
+-- assets and a run task in fields the build already validates.
+local test = require("assert")
+local loader: any = require
+local fixture: any = loader("helpers.templatefixture")
+local template: any = fixture.template
+local M = {}
+
+local function carried(plan: any, output: string): any
+    for _, file in ipairs(plan.files) do
+        if file.output == output then
+            return file
+        end
+    end
+
+    return nil
+end
+
+function M.aGameShapedManifestNeedsNoFieldsTheBuildDoesNotHave(): nil
+    -- The claim the whole Tecs case rests on: a template that wants a graphics
+    -- host, a native dependency, assets and a run task asks for it in fields
+    -- `nupp.lua` already validates. The Tecs template itself belongs in the Tecs
+    -- repository; what belongs here is the evidence that it will not need a
+    -- build change, checked by the validator rather than by reading.
+    --
+    -- The native dependency is a `c` one that names its local sources with
+    -- `path`.
+    local manifest: any = loader("nupp.tools.build.manifest")
+    local dir: string = fixture.templateDirectory({
+        ["template.lua"] = [[return {description = "a game", raw = {"assets/**"}}]],
+        [
+            "nupp.lua"
+        ] = [[
+         return {
+            include = {"src"},
+            dependencies = {
+               host = {kind = "c", path = "host"},
+            },
+            build = {
+               outDir = "build",
+               default = "game",
+               targets = {
+                  game = {
+                     kind = "binary",
+                     entries = {"main"},
+                     dependencies = {"host"},
+                     stub = "tecs",
+                     resources = {"assets/**"},
+                     output = "build/${name}",
+                  },
+               },
+            },
+            tasks = {play = {description = "Run it", argv = {"nupp", "run", "src/main.nupp"}}},
+         }
+      ]],
+        ["src/main.nupp"] = "return {}",
+        ["host/host.c"] = "int host(void) { return 0; }\n",
+        ["assets/sprite.bin"] = "\0\1\2\3",
+    })
+    local into: string = fixture.tempDirectory()
+    local plan: any = assert(template.plan({kind = "directory", path = dir}, into, {name = "mygame"}))
+    local assets = carried(plan, "assets/sprite.bin")
+    test.notnil(assets, "the asset was carried")
+    test.truthy(assets.verbatim, "a raw glob keeps a binary file out of substitution")
+    test.eq(assets.text, "\0\1\2\3", "byte for byte")
+
+    assert(template.write(plan))
+    local config, err = manifest.load(into)
+    test.notnil(config, "the scaffolded manifest does not validate: " .. tostring(err))
+    test.eq(config.dependencies.host.kind, "c", "the native dependency stands")
+    test.eq(config.build.targets.game.stub, "tecs", "and so does a non-default stub")
+    test.eq(config.build.targets.game.output, "build/mygame", "with the project name substituted into it")
+    fixture.remove(dir)
+    fixture.remove(into)
+end
+
+return M

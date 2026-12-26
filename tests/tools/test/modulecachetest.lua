@@ -113,7 +113,7 @@ local function keptFixture(body, facts, fixture)
         end
         assert(ran, problem)
     end)
-    os.execute("rm -rf '" .. directory .. "'")
+    require("helpers.scratchdir").remove(directory)
 end
 
 function M.aChunkCanRecordAnAbsentInterfaceButNotAnImportedOne()

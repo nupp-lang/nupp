@@ -28,11 +28,104 @@ function M.touchesCode(c)
     return false
 end
 
+local WORDS = {["and"] = true, ["or"] = true, ["not"] = true, ["true"] = true, ["false"] = true}
+
+--- What a case claims, whatever names its helpers have: its strings and
+--- numbers, its comparisons, and its `not`, `and`, `or`, `true` and `false`,
+--- in order. Quotes, escapes, spacing, comments, annotations and the names
+--- of calls are left out, so porting a case keeps its claims and changing
+--- what it asserts does not.
+function M.claims(body)
+    local out = {}
+    local at = 1
+
+    local function keep(text)
+        out[#out + 1] = (text:gsub("[\\\"'%s]", ""))
+    end
+
+    while at <= #body do
+        local level = body:match("^%-%-%[(=*)%[", at) or body:match("^%[(=*)%[", at)
+        local quote = body:match("^[\"']", at)
+        local word = body:match("^[%w_]+", at)
+        local operator = body:match("^[=~<>]=", at) or body:match("^[<>]", at)
+        if level then
+            local stop = "]" .. level .. "]"
+            local _, last = body:find(stop, at, true)
+            if body:sub(at, at) == "[" then
+                keep(body:sub(at + 2 + #level, (last or #body) - #stop))
+            end
+            at = (last or #body) + 1
+        elseif body:match("^%-%-", at) then
+            at = body:find("\n", at, true) or #body + 1
+        elseif quote then
+            local last = at + 1
+            while last <= #body and body:sub(last, last) ~= quote do
+                last = last + (body:sub(last, last) == "\\" and 2 or 1)
+            end
+            keep(body:sub(at + 1, last - 1))
+            at = last + 1
+        elseif word then
+            if WORDS[word] or word:match("^%d") then
+                out[#out + 1] = word
+            end
+            at = at + #word
+        elseif operator then
+            out[#out + 1] = operator
+            at = at + #operator
+        else
+            at = at + 1
+        end
+    end
+
+    return table.concat(out, "\n")
+end
+
+-- The claims of each case `text` holds, by its name.
+local function claimsOf(text)
+    local cases, name, body = {}, nil, nil
+    for _, line in ipairs(change.lines(text or "")) do
+        local starts = line:match("^function M%.([%w_]+)%s*%(")
+        if starts then
+            name, body = starts, {}
+        elseif name and line:match("^end%s*$") then
+            cases[name] = M.claims(table.concat(body, "\n"))
+            name = nil
+        elseif name then
+            body[#body + 1] = line
+        end
+    end
+
+    return cases
+end
+
+-- What each case the change takes out of a suite file claimed, by its name:
+-- a list, since two suites may share a case's name.
+local function removedClaims(c)
+    local removed = {}
+    for _, file in ipairs(c.files) do
+        if file.old and suiteOf(file.old) then
+            local claims
+            for _, entry in ipairs(file.removed) do
+                local name = entry.text:match("^function M%.([%w_]+)%s*%(")
+                if name then
+                    claims = claims or claimsOf(c.base(file.old))
+                    removed[name] = removed[name] or {}
+                    table.insert(removed[name], claims[name])
+                end
+            end
+        end
+    end
+
+    return removed
+end
+
 --- The cases change `c` adds, as `SUITE/CASE` strings in diff order, and
 --- the ones marked `-- base-passes: REASON` on the line above, as
---- `{case, reason}`.
+--- `{case, reason}`. A case taken out of one suite file and put in another with
+--- the same claims moved, so it is not new; one whose claims changed is.
 function M.newCases(c)
     local cases, marked = {}, {}
+    local removed = removedClaims(c)
     for _, file in ipairs(c.files) do
         local suite = file.path and suiteOf(file.path)
         if suite and #file.added > 0 then
@@ -45,9 +138,21 @@ function M.newCases(c)
                 end
             end
             local lines = change.lines(c.head(file.path) or "")
+            local claims = claimsOf(c.head(file.path))
+
+            local function moved(name)
+                for _, was in ipairs(removed[name] or {}) do
+                    if was == claims[name] then
+                        return true
+                    end
+                end
+
+                return false
+            end
+
             for _, entry in ipairs(file.added) do
                 local name = entry.text:match("^function M%.([%w_]+)%s*%(")
-                if name and not before[name] then
+                if name and not before[name] and not moved(name) then
                     local above = lines[entry.line - 1] or ""
                     local reason = above:match("^%s*%-%-%s*base%-passes:%s*(%S.*)$")
                     if reason then

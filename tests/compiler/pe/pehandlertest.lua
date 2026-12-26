@@ -623,7 +623,7 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     end
     local dir = os.tmpname()
     os.remove(dir)
-    assert(os.execute("mkdir -p '" .. dir .. "'"))
+    assert(require("nupp.compiler.fs").mkdir(dir))
     local parts, derived, shippedNames, codes, declarations = {'#include "nuppcore.h"'}, {}, {}, {}, {}
     for _, name in ipairs(DERIVED) do
         parts[#parts + 1] = handlergraph.emit(derive(name), "derived_" .. name)
@@ -670,7 +670,7 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     local ok = pipe:close()
     test(ok, output)
     test(output:find("failures 0", 1, true), output)
-    os.execute("rm -rf '" .. dir .. "'")
+    require("helpers.scratchdir").remove(dir)
 end
 
 -- The arms baseline stitching added derive, verify as issued, and dispatch

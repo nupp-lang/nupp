@@ -25,8 +25,6 @@ local readFile = fs.readFile
 local expandGlob = deps.expandGlob
 local resourceOutput = modulesMod.resourceOutput
 
-local package_ = {}
-
 -- Payload assembly deliberately uses a runtime format string. The arguments are
 -- compiler metadata rather than a user-facing typed format, so routing these
 -- calls through the compile-time format contract adds no safety.
@@ -129,7 +127,7 @@ local function carriedResources(
 end
 
 --- Where a
-local function binaryOutput(
+export function binaryOutput(
     root: string,
     target: Target,
     name: string,
@@ -306,7 +304,7 @@ end
 --- A stub with `payload` appended and a trailer saying where it starts. A signed
 --- Mach-O is first made unsigned and its __LINKEDIT segment grows over the appended
 --- bytes, so Apple's native signer can put a new signature after the trailer.
-local function stampBinary(stubText: string, payload: string, flags: integer?, macTarget: boolean?): string?, string?
+export function stampBinary(stubText: string, payload: string, flags: integer?, macTarget: boolean?): string?, string?
     if macTarget then
         local unsigned, unsignedErr = unsignedMachOStub(stubText)
         if not unsigned then
@@ -428,7 +426,7 @@ end
 -- that reaches one, and, for a coverage build, the build's module records,
 -- which receive each instrumented module's sites; the last result is what
 -- the package carries of them.
-function package_.coreBinary(root: string, config: Config, target: Target, outDir: string, output: string, inc: any, digest: function(
+export function coreBinary(root: string, config: Config, target: Target, outDir: string, output: string, inc: any, digest: function(
     string
 ): string, options: {
     without: {string}?,
@@ -725,8 +723,3 @@ function package_.coreBinary(root: string, config: Config, target: Target, outDi
     return outputs, bundle, host, unreachable
         or {}, used, builtinReport(carriedFindings, bindings, staged, contentByPath)
 end
-
-package_.binaryOutput = binaryOutput
-package_.stampBinary = stampBinary
-
-export = package_
