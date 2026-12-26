@@ -124,6 +124,18 @@ stage_runtime() (
     build_runtime "$@"
 ) > "$runtime_log" 2>&1
 
+# The compiler half waits for the runtime half's facts until runtime_done
+# holds that half's exit status, which it does even when a signal stops it.
+watch_runtime() {
+    stage_runtime "$@" &
+    watched=$!
+    watched_status=0
+    wait "$watched" || watched_status=$?
+    echo "$watched_status" > "$runtime_done.tmp"
+    mv -f "$runtime_done.tmp" "$runtime_done"
+    return "$watched_status"
+}
+
 # The pinned compiler needs its old input syntax for the first stage.
 # Derive it in a private checkout from the same fields the new checker
 # consumes. No checkout files, caches or installed artifacts use this view.
@@ -202,6 +214,8 @@ seed_compiler() (
 build_catalog() {
     runtime_stage="$output/.native-stage"
     runtime_log="$output/.native-stage.log"
+    runtime_done="$output/.native-stage.done"
+    rm -f "$runtime_done"
     mkdir "$runtime_stage"
     NUPP_CORE_RUNTIME_FACTS="$runtime_stage/catalog-facts"
     # The same compiler emits both halves, so lowering can use its own
@@ -234,7 +248,7 @@ build_catalog() {
             wait "$runtime_pid" || runtime_status=$?
         fi
     else
-        stage_runtime "$@" &
+        watch_runtime "$@" &
         runtime_pid=$!
         # On a constrained machine, finish the runtime before starting the
         # compiler workers. The compiler then reads the same checked facts.
@@ -243,14 +257,14 @@ build_catalog() {
             runtime_pid=
         fi
         if [ "$runtime_status" -eq 0 ]; then
-            "$@" __core-compiler "$output" || compiler_status=$?
+            NUPP_CORE_RUNTIME_DONE="$runtime_done" "$@" __core-compiler "$output" || compiler_status=$?
         fi
         if [ -n "$runtime_pid" ]; then
             wait "$runtime_pid" || runtime_status=$?
         fi
     fi
     cat "$runtime_log" >&2
-    rm -f "$runtime_log"
+    rm -f "$runtime_log" "$runtime_done"
     # The installed compiler uses these facts to package ordinary programs.
     rm -f "$NUPP_CORE_RUNTIME_FACTS.tmp"
     unset NUPP_CORE_RUNTIME_FACTS NUPP_CORE_SELF_BUILD_TARGET

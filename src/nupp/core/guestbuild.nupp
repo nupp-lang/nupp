@@ -3136,6 +3136,40 @@ export function projectGuest(
     }
 end
 
+const FACTS_WAIT_MILLISECONDS = 600000
+const FACTS_POLL_MILLISECONDS = 100
+
+-- The facts the runtime half of a self-build publishes at `path`, or nil when
+-- it published none. While that half runs beside this one it is waited for:
+-- working its facts out here would check the whole runtime a second time.
+-- `scripts/core-self-build` names in NUPP_CORE_RUNTIME_DONE the file it writes
+-- that half's exit status to when it ends, however it ends.
+local function publishedFacts(path: string): string?
+    local fs = require("nupp.compiler.fs")
+    local done = os.getenv("NUPP_CORE_RUNTIME_DONE")
+    local bytes = fs.readFile(path)
+    if bytes ~= nil or done == nil then
+        return bytes
+    end
+    local started = os.monotonic()
+    while os.monotonic() - started < FACTS_WAIT_MILLISECONDS do
+        -- Read after the check, so facts published just before the end count.
+        local ended = fs.readFile(done)
+        bytes = fs.readFile(path)
+        if bytes ~= nil then
+            return bytes
+        elseif ended ~= nil then
+            local status = (ended as string):match("%d+")
+            assert(status == "0", "the generated runtime build failed with status " .. tostring(status))
+
+            return nil
+        end
+        require("coroutine").sleep(FACTS_POLL_MILLISECONDS)
+    end
+
+    return nil
+end
+
 -- A guest build in the shape guestshim takes: the program executable, the
 -- runtime's selected code by qualified name, and the scopes whose layouts
 -- the shim and artifact writer read.
@@ -3185,10 +3219,10 @@ export function guest(
     end
     if catalog then
         assert(not audited and not case.chunks and not case.instances, "catalog bundle cannot carry test chunks")
-        -- The paired emitter may publish its layout while this compiler
+        -- The paired emitter publishes its layout while this compiler
         -- works. Its dispatch was chosen by the same compiler either way.
         local path = target.paired and single and os.getenv("NUPP_CORE_RUNTIME_FACTS") or nil
-        local bytes = path and require("nupp.compiler.fs").readFile(path)
+        local bytes = path and publishedFacts(path)
         if bytes ~= nil then
             progress("guest runtime layout reused the C emitter's checked facts\n")
         end

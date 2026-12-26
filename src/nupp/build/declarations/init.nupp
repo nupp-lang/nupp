@@ -836,25 +836,17 @@ export function generate(sources: Sources): {[string]: string}
     local list = numbering.read(FAMILY_DIRECTORY .. "/" .. LIST_NAME, sources.list)
     local declared, all = declaredBy(sources, list)
     local stepText = step(declared, all)
-    local outputs: {[string]: string} = {[STEP_PATH] = stepText, [TABLE_PATH] = compilerTable(list, all)}
-    local builderText: string? = nil
-    if sources.runtime ~= nil then
-        builderText = builderModule(stepText, all, sources.runtime as {[string]: string}, nil)
-    end
-    -- Formatted as `nupp fmt` writes them, so a checked-in output is one the
-    -- formatter leaves alone.
+    -- The table is checked in, so it is formatted as `nupp fmt` writes it.
+    -- Nobody edits or checks in the step function and the builders, so a
+    -- build does not spend the time to lay them out.
     local formatter: any = require("nupp.tools.fmt")
-    for path, text in pairs(outputs) do
-        local formatted, problems = formatter.format(text, path)
-        if #problems > 0 then
-            fail(("%s does not format: %s"):format(path, tostring(problems[1].message or problems[1])))
-        end
-        outputs[path] = formatted
+    local tableText, problems = formatter.format(compilerTable(list, all), TABLE_PATH)
+    if #problems > 0 then
+        fail(("%s does not format: %s"):format(TABLE_PATH, tostring(problems[1].message or problems[1])))
     end
-    -- Nobody edits or checks in the builders, so a build does not spend the
-    -- time to lay them out.
-    if builderText ~= nil then
-        outputs[BUILDERS_PATH] = builderText as string
+    local outputs: {[string]: string} = {[STEP_PATH] = stepText, [TABLE_PATH] = tableText}
+    if sources.runtime ~= nil then
+        outputs[BUILDERS_PATH] = builderModule(stepText, all, sources.runtime as {[string]: string}, nil)
     end
 
     return outputs
