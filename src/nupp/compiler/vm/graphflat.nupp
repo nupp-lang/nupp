@@ -588,7 +588,8 @@ export function dropCarried(g: Graph, edge: integer, index: integer): nil
     g.carriedCounts[edge] = count - 1
 end
 
---- Cites bounds fact `fact` for instruction `id`, an access with no check.
+--- Cites bounds fact `fact`, the compare that proves it, for instruction `id`, an
+--- access with no check.
 export function cite(g: Graph, id: integer, fact: integer): nil
     g.facts[id] = fact
 end

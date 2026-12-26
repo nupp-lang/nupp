@@ -8,6 +8,7 @@ local conformance = require("tests.helpers.conformance")
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
 local loader: any = require
+local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
@@ -72,6 +73,7 @@ local function requireOneCallEach(code: any): any
     test.eq(result.built, calls, "one builder call for each instruction reached")
     passes.run(result.graph)
     flatverify.verify(result.graph)
+    boundscheck.check(result.graph)
 
     return result
 end

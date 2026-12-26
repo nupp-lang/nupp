@@ -1,6 +1,8 @@
 -- Tier 2's scalar passes on graphs small enough to read: value numbering and
--- code motion (nupp.core.optimize.numbering) and loop-invariant hoisting
--- (nupp.core.optimize.hoisting). That a graph means the same after them is the
+-- code motion (nupp.core.optimize.numbering), loop-invariant hoisting
+-- (nupp.core.optimize.hoisting) and range-check elimination
+-- (nupp.core.optimize.ranges) with the checker that proves each removal again
+-- (nupp.core.optimize.boundscheck). That a graph means the same after them is the
 -- random check's to say (tests/compiler/checks/passes.nupp).
 local test = require("assert")
 
@@ -9,8 +11,14 @@ local test = require("assert")
 local loader: any = require
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local hoisting: any = loader("nupp.core.optimize.hoisting")
 local numbering: any = loader("nupp.core.optimize.numbering")
+local passes: any = loader("nupp.core.optimize.passes")
+local ranges: any = loader("nupp.core.optimize.ranges")
+
+local graphs = require("tests.compiler.checks.passgraphs")
+local spans = require("tests.compiler.checks.passspans")
 
 local M = {}
 
@@ -220,6 +228,104 @@ function M.aTrapOnlySomeTurnsReachStaysInTheLoop(): nil
     answer(g, done, result)
     run(hoisting, g)
     test.eq(count(g, "NativeSDiv", divides), 1)
+end
+
+-- What `g` answers for a span of `length` elements at address 0.
+local function sumOver(g: any, length: integer): integer
+    local memory: {integer} = {}
+    for at = 1, graphs.MEMORY do
+        memory[at] = 0
+    end
+    memory[33], memory[41], memory[49], memory[57] = length, 5, 7, 11
+
+    return graphs.run(g, {0, 0, 0, 0, 0, 0}, memory).answer
+end
+
+local function branches(g: any): integer
+    local found: integer = 0
+    for at = 1, #g.heads do
+        found += g.terminators[at] == "branch" and 1 or 0
+    end
+
+    return found
+end
+
+function M.aCountedLoopKeepsNoBoundsCheck(): nil
+    for _, pass in ipairs({ranges, passes} as {any}) do
+        local g = spans.loop({checked = true})
+        boundscheck.check(g)
+        test.eq(branches(g), 2)
+        pass.run(g)
+        flatverify.verify(g)
+        boundscheck.check(g)
+        test.eq(branches(g), 1, "only the loop's own compare decides")
+        test.eq(sumOver(g, 0), 0)
+        test.eq(sumOver(g, 3), (5 * 3 + 7) * 3 + 11)
+    end
+end
+
+function M.anIndexThatLeavesTheSpanIsRefusedOnTheSameTurn(): nil
+    -- The turn a bad index is met on, for a span of three.
+    const TURNS: {
+        {any}
+    } = {
+        {{checked = true, past = true}, 3},
+        {{checked = true, start = -1}, -1},
+        {{checked = true, step = 2, past = true, start = 1}, 3},
+        {{checked = true, ahead = 1}, 2}
+    }
+    for index, case_ in ipairs(TURNS) do
+        local turn = case_[2] as integer
+        for _, pass in ipairs({ranges, passes} as {any}) do
+            local g = spans.loop(case_[1] as spans.Shape)
+            test.eq(sumOver(g, 3), -1 - turn, "case " .. index)
+            pass.run(g)
+            flatverify.verify(g)
+            boundscheck.check(g)
+            test.eq(branches(g), 2, "case " .. index)
+            test.eq(sumOver(g, 3), -1 - turn, "case " .. index)
+        end
+    end
+end
+
+function M.aCheckOnAnotherSpanStays(): nil
+    local g = spans.loop({checked = true, other = true})
+    test(not ranges.run(g), "nothing proves it")
+    boundscheck.check(g)
+end
+
+function M.theCheckerRefusesAnAccessItsCompareDoesNotProve(): nil
+    boundscheck.check(spans.loop({}))
+    for what, shape in pairs({
+        ["above its compare"] = {early = true},
+        ["a wider index"] = {scale = 16},
+        ["the element after"] = {ahead = 1},
+        ["another span"] = {other = true},
+        ["a turn past the last"] = {past = true},
+        ["a start below zero"] = {start = -1},
+        ["a step of two"] = {step = 2}
+    } as {[string]: spans.Shape}) do
+        local ok, problem = pcall(boundscheck.check, spans.loop(shape))
+        test(not ok, what .. " is refused")
+        test(tostring(problem):find("is not proved inside its span", 1, true) ~= nil, tostring(problem))
+    end
+end
+
+function M.anEqualCompareFurtherOnIsDecided(): nil
+    local g = new()
+    local first, inner, yes, no = flat.block(g), flat.block(g), flat.block(g), flat.block(g)
+    local below = emit(g, first, "NativeICmp", "boolean", FIRST, SECOND, "<")
+    flat.terminate(g, first, "branch", {below}, {inner, no}, 0)
+    flat.carry(g, flat.edgeOf(g, first, 1), below)
+    local again = flat.parameter(g, inner, "boolean")
+    flat.terminate(g, inner, "branch", {again}, {yes, no}, 0)
+    answer(g, yes, FIRST)
+    answer(g, no, SECOND)
+    flatverify.verify(g)
+    test(ranges.run(g), "the second branch goes")
+    flatverify.verify(g)
+    test.eq(g.terminators[inner], "jump")
+    test.eq(g.targets[flat.edgeOf(g, inner, 1)], yes)
 end
 
 return M

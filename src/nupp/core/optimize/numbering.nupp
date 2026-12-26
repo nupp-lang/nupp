@@ -291,6 +291,14 @@ export function run(g: Graph): boolean
     scope.dropUnreached(g, flow)
     local replaced = leaders(g, flow, numbered(g, flow))
     scope.replace(g, flow, replaced)
+    -- A bounds fact is the compare that proves it.
+    for id = 1, #g.operations do
+        local cited = g.facts[id]
+        local held = cited ~= 0 and replaced[g.results[cited]] or nil
+        if held ~= nil then
+            flat.cite(g, id, g.definitions[held])
+        end
+    end
     for id in pairs(replaced) do
         if g.definitions[id] ~= 0 then
             flat.remove(g, g.definitions[id])

@@ -16,6 +16,7 @@
 -- function it compiles.
 local loader: any = require
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
@@ -261,6 +262,7 @@ local function install(id: integer, passed: boolean): nil
     if passed then
         passes.run(built.graph)
     end
+    boundscheck.check(built.graph)
     live.install(entry, {graph = built.graph, opcodes = opcodes, resumes = built.resumes, code = at})
     compiledCount += 1
 end

@@ -7,6 +7,7 @@ const cleanup = require("nupp.core.optimize.cleanup")
 
 const hoisting = require("nupp.core.optimize.hoisting")
 const numbering = require("nupp.core.optimize.numbering")
+const ranges = require("nupp.core.optimize.ranges")
 
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
@@ -23,6 +24,7 @@ export const PASSES: {
     {name = "forward-parameters", run = cleanup.forwardParameters},
     {name = "number-values", run = numbering.run},
     {name = "hoist-invariants", run = hoisting.run},
+    {name = "remove-decided", run = ranges.run},
     {name = "remove-unread", run = cleanup.removeUnread}
 }
 
