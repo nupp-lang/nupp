@@ -1,0 +1,243 @@
+module nupp.core.optimize.cleanup
+
+--[[
+The passes that clear up after the builders. Closed blocks carry every value
+they use, so a graph starts with parameters that only pass a function
+parameter around, and with ones nothing reads.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+-- What a block parameter is known to carry, where that is no single function
+-- parameter: nothing yet, or different values.
+const UNKNOWN = 0
+const VARIES = -1
+
+-- The arguments a dispatch gives the block a `leave` resumes at, which no edge
+-- carries.
+local function givenOf(g: Graph, at: integer): integer
+    return g.terminators[at] == "leave" and flat.RESUMED or 0
+end
+
+--- The block and edge arguments that define each parameter: by block, its
+--- edges, and how many parameters each leaves to the dispatch.
+local type Edges = {
+    into: {{integer}},
+    given: {integer}
+}
+
+local function edgesOf(g: Graph): Edges
+    local edges: Edges = {into = {}, given = {}}
+    for at = 1, #g.heads do
+        edges.into[at] = {}
+    end
+    for at = 1, #g.heads do
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            local into = edges.into[g.targets[edge]]
+            into[#into + 1] = edge
+            edges.given[edge] = givenOf(g, at)
+        end
+    end
+
+    return edges
+end
+
+-- How many of block `at`'s first parameters a dispatch gives it.
+local function resumedOf(edges: Edges, at: integer): integer
+    local most: integer = 0
+    for _, edge in ipairs(edges.into[at]) do
+        most = math.max(most, edges.given[edge])
+    end
+
+    return most
+end
+
+-- Removes parameter `index` of block `at`, and what each edge passes it.
+local function drop(g: Graph, edges: Edges, at: integer, index: integer): nil
+    flat.dropParameter(g, at, index)
+    for _, edge in ipairs(edges.into[at]) do
+        flat.dropCarried(g, edge, index - edges.given[edge])
+    end
+end
+
+-- By value, the function parameter it always is, UNKNOWN or VARIES. Every
+-- parameter starts unknown, so a loop that carries one around to itself is
+-- seen through.
+local function carriedParameters(g: Graph, edges: Edges): {integer}
+    local known: {integer} = {}
+    for id = 1, #g.kinds do
+        known[id] = id <= g.parameterCount and id or g.definitions[id] == 0 and UNKNOWN or VARIES
+    end
+    local settled = false
+    while not settled do
+        settled = true
+        for at = 1, #g.heads do
+            local resumed = resumedOf(edges, at)
+            for index = 1, g.parameterCounts[at] do
+                local id = flat.parameterOf(g, at, index)
+                local before = known[id]
+                if index <= resumed then
+                    known[id] = VARIES
+                end
+                for _, edge in ipairs(edges.into[at]) do
+                    if known[id] ~= VARIES then
+                        local passed = known[flat.carriedOf(g, edge, index - edges.given[edge])]
+                        if known[id] == UNKNOWN then
+                            known[id] = passed
+                        elseif passed ~= UNKNOWN and passed ~= known[id] then
+                            known[id] = VARIES
+                        end
+                    end
+                end
+                if known[id] ~= before then
+                    settled = false
+                end
+            end
+        end
+    end
+
+    return known
+end
+
+--- Reads a function parameter where it is, in place of the block parameters
+--- that only pass it along. Answers whether anything changed.
+export function forwardParameters(g: Graph): boolean
+    local edges = edgesOf(g)
+    local known = carriedParameters(g, edges)
+
+    local function resolved(id: integer): integer
+        return known[id] > 0 and known[id] or id
+    end
+
+    for at = 1, #g.heads do
+        local id = g.heads[at]
+        while id ~= 0 do
+            local operation = flat.operationNamed(g.operations[id])
+            for index = 1, g.argumentCounts[id] do
+                if flat.isValueClass(flat.operandClass(operation, index)) then
+                    flat.setArgument(g, id, index, resolved(flat.argument(g, id, index) as integer))
+                end
+            end
+            id = g.nexts[id]
+        end
+        for place = g.terminatorStarts[at], g.terminatorStarts[at] + g.terminatorCounts[at] - 1 do
+            g.arguments[place] = resolved(g.arguments[place] as integer)
+        end
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            for place = 1, g.carriedCounts[edge] do
+                flat.setCarried(g, edge, place, resolved(flat.carriedOf(g, edge, place)))
+            end
+        end
+    end
+    local changed = false
+    for at = 1, #g.heads do
+        for index = g.parameterCounts[at], 1, -1 do
+            if known[flat.parameterOf(g, at, index)] > 0 then
+                drop(g, edges, at, index)
+                changed = true
+            end
+        end
+    end
+
+    return changed
+end
+
+-- Whether instruction `id` does nothing but give its result.
+local function onlyGives(g: Graph, id: integer): boolean
+    local name = g.operations[id]
+    local effect = name == "RuntimeCall" and flat.argument(g, id, 1).effect or flat.operationNamed(name).effect
+
+    return effect == "pure" or effect == "trap" or effect == "read"
+end
+
+-- The values something with an effect or a terminator needs, directly or
+-- through others.
+local function neededValues(g: Graph, edges: Edges): {[integer]: boolean}
+    local needed: {[integer]: boolean} = {}
+    local work: {integer} = {}
+    -- The place of each block parameter in its block.
+    local places: {integer} = {}
+
+    local function need(id: integer): nil
+        if not needed[id] then
+            needed[id] = true
+            work[#work + 1] = id
+        end
+    end
+
+    local function needOperands(id: integer): nil
+        local operation = flat.operationNamed(g.operations[id])
+        for index = 1, g.argumentCounts[id] do
+            if flat.isValueClass(flat.operandClass(operation, index)) then
+                need(flat.argument(g, id, index) as integer)
+            end
+        end
+    end
+
+    for at = 1, #g.heads do
+        for index = 1, g.parameterCounts[at] do
+            places[flat.parameterOf(g, at, index)] = index
+        end
+        -- What a dispatch gives a block stays in its place, read or not, so
+        -- any other edge still owes it.
+        for index = 1, resumedOf(edges, at) do
+            need(flat.parameterOf(g, at, index))
+        end
+        local id = g.heads[at]
+        while id ~= 0 do
+            if not onlyGives(g, id) then
+                needOperands(id)
+            end
+            id = g.nexts[id]
+        end
+        for place = g.terminatorStarts[at], g.terminatorStarts[at] + g.terminatorCounts[at] - 1 do
+            need(g.arguments[place] as integer)
+        end
+    end
+    while #work > 0 do
+        local id = work[#work]
+        work[#work] = nil
+        if g.definitions[id] ~= 0 then
+            needOperands(g.definitions[id])
+        elseif id > g.parameterCount then
+            for _, edge in ipairs(edges.into[g.homes[id]]) do
+                local place = places[id] - edges.given[edge]
+                if place > 0 then
+                    need(flat.carriedOf(g, edge, place))
+                end
+            end
+        end
+    end
+
+    return needed
+end
+
+--- Removes the instructions and the block parameters nothing needs. Answers
+--- whether anything changed.
+export function removeUnread(g: Graph): boolean
+    local edges = edgesOf(g)
+    local needed = neededValues(g, edges)
+    local changed = false
+    for at = 1, #g.heads do
+        for index = g.parameterCounts[at], resumedOf(edges, at) + 1, -1 do
+            if not needed[flat.parameterOf(g, at, index)] then
+                drop(g, edges, at, index)
+                changed = true
+            end
+        end
+        local id = g.heads[at]
+        while id ~= 0 do
+            local after = g.nexts[id]
+            if onlyGives(g, id) and not needed[g.results[id]] then
+                flat.remove(g, id)
+                changed = true
+            end
+            id = after
+        end
+    end
+
+    return changed
+end

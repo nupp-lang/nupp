@@ -205,7 +205,7 @@ function M.theCoreBoundaryReadingRejectsFrozenImports(): nil
     assert(count("return require(name)") > 0, "unproven dynamic import")
     assert(count("const {type Tool} = require(\"nupp.compiler.vm.legacylower\")") > 0, "type-only import")
     assert(count("const graph = require(\"nupp.compiler.vm.graph\")") == 0, "shared graph")
-    assert(count("local arm = require(\"nupp.compiler.s0.arm64\")") == 0, "owned backend")
+    assert(count("local arm = require(\"nupp.compiler.backend.arm64.encode\")") == 0, "owned backend")
     assert(count("-- require(\"nupp.compiler.vm.legacylower\")") == 0, "comments are not imports")
 end
 

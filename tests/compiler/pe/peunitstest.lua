@@ -13,9 +13,9 @@ local guestbuild = require("nupp.core.guestbuild")
 local units = require("nupp.compiler.pe.units")
 local basegraph = require("nupp.compiler.vm.nativegraph")
 local cleanup = require("nupp.compiler.vm.nativecleanup")
-local sink = require("nupp.compiler.s0.nativegraph")
+local sink = require("nupp.compiler.backend.nativegraph")
 local fs = require("nupp.compiler.fs")
-local oracle = require("nupp.compiler.s0.oracle")
+local oracle = require("nupp.compiler.backend.oracle")
 local M = {}
 
 -- Units of this suite's own, built in the runtime's session.

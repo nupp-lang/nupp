@@ -1,8 +1,8 @@
 module nupp.core.guestauditshim
 
-local arm = require("nupp.compiler.s0.arm64")
+local arm = require("nupp.compiler.backend.arm64.encode")
 local linker = require("nupp.core.link")
-local literal = require("nupp.compiler.s0.literal")
+local literal = require("nupp.compiler.backend.literal")
 local context = require("nupp.runtime.core.context")
 
 local function align(value: integer): integer

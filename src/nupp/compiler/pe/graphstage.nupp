@@ -38,8 +38,8 @@ value is in the window at a safepoint.
 ]]
 module nupp.compiler.pe.graphstage
 
-local allocate = require("nupp.compiler.s0.allocate")
-local arm = require("nupp.compiler.s0.arm64")
+const {type Backend} = require("nupp.compiler.backend.backend")
+local backends = require("nupp.compiler.backend.list")
 local builder = require("nupp.compiler.pe.builder")
 local cache = require("nupp.compiler.pe.cache")
 local graph = require("nupp.compiler.vm.graph")
@@ -52,10 +52,7 @@ local graphrules = require("nupp.compiler.pe.graphrules")
 local graphshape = require("nupp.compiler.pe.graphshape")
 local graphsimplify = require("nupp.compiler.pe.graphsimplify")
 local policy = require("nupp.compiler.pe.policy")
-local selector = require("nupp.compiler.s0.select")
-local x64 = require("nupp.compiler.s0.x64code")
-local x64selector = require("nupp.compiler.s0.x64select")
-local sink = require("nupp.compiler.s0.nativegraph")
+local sink = require("nupp.compiler.backend.nativegraph")
 local vectorize = require("nupp.compiler.pe.vectorize")
 
 local PC: integer = graphcommon.PC
@@ -819,13 +816,6 @@ export function compose(
     return compact(g), report
 end
 
--- The scratch register a far call's veneer branches through, and `br x16`.
-const VENEER = 16
-const BR_X16 = 0xd61f0200
-
--- How far a `bl` reaches either way, in bytes.
-const BL_RANGE = 1 << 27
-
 local function copied(value: any): any
     if type(value) ~= "table" then
         return value
@@ -859,13 +849,15 @@ end
 ---   given.
 ---
 --- x86-64 answers `bytes` in place of `words`, and its calls name byte displacements.
---- `placeX64` binds them. The code runs where it is placed. `g` is not changed. When
+--- `place` binds either. The code runs where it is placed. `g` is not changed. When
 --- `phases` is given, the processor seconds each pass took are added to it by name:
 --- `lower` (to machine IR, which verifies the graph first), `allocate` (liveness and
 --- linear scan) and `select` (selection and encoding).
 export function emit(g: any, target: any, phases: {[string]: number}?): any
-    local forX64 = target.machine == X86_64
-    assert(target.machine == MACHINE or forX64, "graphstage: no code for machine " .. tostring(target.machine))
+    local backend = assert(
+        backends.find(target.machine),
+        "graphstage: no code for machine " .. tostring(target.machine)
+    )
     local recorded: {[string]: number} = phases or {}
     local started: number = os.clock()
 
@@ -888,39 +880,18 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
         end
     end
     local physical: string? = nil
-    if forX64 then
+    if target.machine == X86_64 then
         physical = target.windows == true and "x86_64-pc-windows-msvc" or "x86_64-unknown-linux-gnu"
     end
     local result = sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer, physical)
     lap("lower")
-    local instructions = #result.machine.op
-    if forX64 then
-        local allocation = x64selector.allocateRegisters(result.machine, target.windows ~= true)
-        lap("allocate")
-        local emitted = x64selector.run(result.machine, target.windows ~= true, allocation)
-        lap("select")
-        return {
-            bytes = emitted.bytes,
-            calls = emitted.calls,
-            frameBytes = emitted.frameBytes,
-            instructions = instructions
-        }
-    end
-    local allocation = allocate.run(result.machine, selector.target())
+    local allocation = backend.allocate.run(result.machine, target)
     lap("allocate")
-    local code = selector.run(result.machine, allocation, target.eagerCallSaves == true)
+    local code: any = backend.encode.run(result.machine, allocation, target)
     lap("select")
-    local words: {integer} = {}
-    for at, word in ipairs(code.words) do
-        words[at] = word as integer
-    end
-    local calls: {any} = {}
-    for i, kind in ipairs(code.fixupKind) do
-        assert(kind == selector.BL26, "graphstage: a relocation other than a call")
-        calls[#calls + 1] = {word = code.fixupWord[i], name = code.fixupName[i]}
-    end
+    code.instructions = #result.machine.op
 
-    return {words = words, calls = calls, frameBytes = code.frameBytes, instructions = instructions}
+    return code
 end
 
 --- Composes and lowers an instruction span, recording the processor time
@@ -950,56 +921,21 @@ export function compile(
     return {code = emit(graph, target, phases), last = last, phases = phases}
 end
 
+local function backendOf(code: any): Backend
+    return (assert(backends.find(code.machine), "graphstage: no code for machine " .. tostring(code.machine)))
+end
+
 --- The words of `code`, which `emit` answered, placed at byte `codeAt`, its
 --- calls bound to the bytes `symbols` gives by name, in the same space as
---- `codeAt`: addresses, or offsets in one image. A callee out of `bl` range
---- is called through a veneer after the code, one per callee in the order
---- the calls first need it, which loads its address into `x16` and
---- branches there: five words more per such callee, and then `symbols`
---- must hold addresses.
+--- `codeAt`: addresses, or offsets in one image. A callee out of a call's
+--- range is called through a veneer after the code, and then `symbols` must
+--- hold addresses.
 export function place(code: any, codeAt: integer, symbols: {[string]: integer}): {integer}
-    local words: {integer} = {}
-    for i, word in ipairs(code.words) do
-        words[i] = word as integer
-    end
-    local veneers: {[string]: integer} = {}
-    for _, c in ipairs(code.calls) do
-        local name = c.name as string
-        local target = assert(symbols[name], "graphstage: an unbound callee " .. name)
-        local at = c.word as integer
-        local site = codeAt + (at - 1) * 4
-        if target - site < -BL_RANGE or target - site >= BL_RANGE then
-            local veneer = veneers[name]
-            if veneer == nil then
-                veneer = #words
-                veneers[name] = veneer
-                words[#words + 1] = arm.movz(64, VENEER, target & 0xffff, 0)
-                for half = 1, 3 do
-                    words[#words + 1] = arm.movk(64, VENEER, (target >> (half * 16)) & 0xffff, half)
-                end
-                words[#words + 1] = BR_X16
-            end
-            target = codeAt + (veneer as integer) * 4
-        end
-        words[at] = arm.bl(target - site)
-    end
-
-    return words
+    return backendOf(code).write.place(code, codeAt, symbols)
 end
 
 --- Upper bound for placing emitted code, including any far veneers and
 --- padding for the bridge's word stores.
 export function extent(code: any, symbolCount: integer): integer
-    if code.bytes ~= nil then
-        return (x64.extent(code) + 3) & -4
-    end
-
-    return (#code.words + symbolCount * 5) * 4
-end
-
---- Places x86-64 code, padding to the bridge's word store width.
-export function placeX64(code: any, address: integer, symbols: {[string]: integer}): string
-    local placed = x64.place(code, address, symbols)
-
-    return placed .. string.rep("\0", (-#placed) & 3)
+    return backendOf(code).write.extent(code, symbolCount)
 end

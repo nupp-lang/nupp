@@ -1,4 +1,4 @@
 -- The runtime unit project: the units and the heap fixtures beside the
--- repository's sources, the core and the owned backend (nupp.compiler.s0)
+-- repository's sources, the core and the owned backend (nupp.compiler.backend)
 -- among them. Run with ../../../bin/nupp run run.lua.
 return {include = {".", "../../../tests/fixtures/nativeheap", "../../../src", "../../../vm/lib"}}

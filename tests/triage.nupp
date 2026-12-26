@@ -62,6 +62,7 @@ associatedsyntaxtest          | keep        | -                     | the checke
 associatedtoolingtest         | keep        | -                     | the tools: a copied default keeps its site and reports its answer; an opaque projection reports its bound
 authorcheckstest              | keep        | -                     | the tools: The author checks (scripts/author-checks.lua), called in process on fixture changes: each check with a change that passes, one that fails, and one whose problem is already on the base
 automaticdestructiontest      | keep        | -                     | the checker: repeat conditions can read body owners before cleanup; repeat continue closes each owner once around the condition
+backendtest                   | keep        | -                     | The owned backends' records: each lowers one graph and selects every operation family (nupp.compiler.backend.backend)
 base64test                    | keep        | -                     | the standard library: Behavioral tests for binary Base64 encoding
 benchprojectstest             | keep        | -                     | the tools: Every benchmark project under `bench/` still checks against the tree it sits in; keeps the process start that asks pkg-config
 benchrunnertest               | keep        | -                     | the tools: the bench runner's process boundary: case listing, selection, suites, replication, the pilot, comparisons, history, baseline schemas and GPU cost files; keeps the process starts that test exit codes
@@ -73,6 +74,7 @@ bitsettest                    | keep        | -                     | the standa
 bootstraptest                 | keep        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
 boundedcachetest              | keep        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
 bufferapitest                 | keep        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
+builderstest                  | keep        | -                     | tier 2's graph builders and flat graph: one builder call for each instruction and set of facts over every conformance function
 buildprogressclitest          | keep        | -                     | the tools: a build is quiet when nobody is watching; progress always reports to standard error; keeps the process starts that test stdout and stderr
 buildprogresstest             | keep        | -                     | the tools: the host wall clock reports epoch milliseconds; durations read as milliseconds then seconds
 buildtest                     | keep        | -                     | the tools: bundle resources preserve every byte; build emits the dependency closure; keeps the process starts that run the built program
@@ -412,12 +414,12 @@ resultliststest               | keep        | -                     | integratio
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes
 runtimereflectiontest         | keep        | -                     | lowering: construction keeps stored callbacks and omits methods; records expose type witnesses and lazy descriptors
 runtimetest                   | keep        | -                     | integration: cli run loads a carried root without a compiled library; cli run checks cycle modules again in either require order
-s0allocationtest              | keep        | -                     | The owned backend's register allocator and the checker that proves its allocations (nupp.compiler.s0.allocate, allocationcheck)
-s0arm64test                   | keep        | -                     | The owned backend's ARM64 assembler: golden encodings, refused operands and the register sets (nupp.compiler.s0.arm64, arm64target)
+s0allocationtest              | keep        | -                     | The owned backend's register allocator and the checker that proves its allocations (nupp.compiler.backend.allocate, allocationcheck)
+s0arm64test                   | keep        | -                     | The owned backend's ARM64 assembler: golden encodings, refused operands and the register sets (nupp.compiler.backend.arm64.encode, target)
 s0framepairtest               | keep        | -                     | The owned backend's sequencing of independent frame copies on block edges
-s0oracletest                  | keep        | -                     | The owned backend's reference interpreter (nupp.compiler.s0.oracle)
-s0readertest                  | keep        | -                     | The owned backend's textual IR reader (nupp.compiler.s0.reader)
-s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.s0.select)
+s0oracletest                  | keep        | -                     | The owned backend's reference interpreter (nupp.compiler.backend.oracle)
+s0readertest                  | keep        | -                     | The owned backend's textual IR reader (nupp.compiler.backend.reader)
+s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.backend.arm64.select)
 scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
 scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
 scalartypeoftest              | retire-with | optimizing-tier       | checks scalar type tests in the old route's graph, which optimizing-tier deletes

@@ -1,0 +1,29 @@
+module nupp.core.optimize.passes
+
+--- The passes tier 2 runs, in order. The check on random graphs
+--- (`tests/compiler/checks/passes.nupp`) runs each one in this list alone, so
+--- a pass joins the check by joining the list.
+const cleanup = require("nupp.core.optimize.cleanup")
+
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+export type Pass = {
+    name: string,
+
+    --- Changes the graph in place, and answers whether it did.
+    run: function(Graph): boolean
+}
+
+export const PASSES: {
+    Pass
+} = {
+    {name = "forward-parameters", run = cleanup.forwardParameters},
+    {name = "remove-unread", run = cleanup.removeUnread}
+}
+
+--- Runs every pass on `g`.
+export function run(g: Graph): nil
+    for _, pass in ipairs(PASSES) do
+        pass.run(g)
+    end
+end

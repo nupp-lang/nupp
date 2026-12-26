@@ -6,7 +6,7 @@
 local test = require("assert")
 local graph = require("nupp.compiler.vm.graph")
 local graphstage = require("nupp.compiler.pe.graphstage")
-local arm = require("nupp.compiler.s0.arm64")
+local arm = require("nupp.compiler.backend.arm64.encode")
 local M = {}
 
 local CHARGE = "nupp.runtime.core.guestops.charge"
@@ -89,8 +89,8 @@ function M.aHandlerGraphIsEmittedAsCodeWithItsCallsByName()
 end
 
 function M.anX64HandlerBindsTheSameRuntimeCalls()
-    local x64 = require("nupp.compiler.s0.x64code")
-    local encoding = require("nupp.compiler.s0.x64")
+    local x64 = require("nupp.compiler.backend.x64.code")
+    local encoding = require("nupp.compiler.backend.x64.encode")
     local g = handler()
     local sys = graphstage.emit(g, {machine = graphstage.X86_64, dispatch = DISPATCH})
     local win = graphstage.emit(g, {machine = graphstage.X86_64, dispatch = DISPATCH, windows = true})
@@ -102,7 +102,12 @@ function M.anX64HandlerBindsTheSameRuntimeCalls()
         test.eq(sys.bytes:sub(call.offset + 1, call.offset + 4), "\0\0\0\0")
     end
     local address, callee = 0x1000, 0x1100
-    local bound = graphstage.placeX64(sys, address, {[CHARGE] = callee})
+    local words = graphstage.place(sys, address, {[CHARGE] = callee})
+    local bytes = {}
+    for at, word in ipairs(words) do
+        bytes[at] = string.char(word & 255, word >> 8 & 255, word >> 16 & 255, word >> 24)
+    end
+    local bound = table.concat(bytes)
     local limit = graphstage.extent(sys, 1)
     test.eq(#bound % 4, 0)
     test(#bound <= limit)
@@ -114,9 +119,9 @@ function M.anX64HandlerBindsTheSameRuntimeCalls()
 end
 
 function M.anX64TailCallRestoresRegistersBeforeReusingTheArgumentArea()
-    local reader = require("nupp.compiler.s0.reader")
-    local selector = require("nupp.compiler.s0.x64select")
-    local x64 = require("nupp.compiler.s0.x64")
+    local reader = require("nupp.compiler.backend.reader")
+    local selector = require("nupp.compiler.backend.x64.select")
+    local x64 = require("nupp.compiler.backend.x64.encode")
     local f = reader.read(
         [[
 function %forward(i64, i64) -> i64 tail {
@@ -146,7 +151,7 @@ block0(v0:i64, v1:i64, v2:i64, v3:i64, v4:i64, v5:i64, v6:i64, v7:i64, v8:i64, v
 end
 
 function M.x64FloatScratchKeepsOutgoingArgumentsLive()
-    local target = require("nupp.compiler.s0.x64target")
+    local target = require("nupp.compiler.backend.x64.target")
     for _, systemV in ipairs({true, false}) do
         local registers = target.allocator(systemV)
         local copy = target.FLOAT_COPY + 65
@@ -161,8 +166,8 @@ function M.x64FloatScratchKeepsOutgoingArgumentsLive()
 end
 
 function M.anX64AtomicLoadAndCompareAndSwapNeedNoRuntimeSymbol()
-    local reader = require("nupp.compiler.s0.reader")
-    local selector = require("nupp.compiler.s0.x64select")
+    local reader = require("nupp.compiler.backend.reader")
+    local selector = require("nupp.compiler.backend.x64.select")
     local f = reader.read(
         [[
 function %atomic(i64, i64, i64) -> i64 tail {
@@ -189,8 +194,8 @@ block0(v0:i64, v1:i64, v2:i64):
 end
 
 function M.anX64WideLoadAndBitcastKeepTheirResultWidths()
-    local reader = require("nupp.compiler.s0.reader")
-    local selector = require("nupp.compiler.s0.x64select")
+    local reader = require("nupp.compiler.backend.reader")
+    local selector = require("nupp.compiler.backend.x64.select")
     local f = reader.read(
         [[
 function %narrow(i64) -> i64 tail {
@@ -208,8 +213,8 @@ block0(v0:i64):
 end
 
 function M.anX64BranchKeepsComparisonResultsOnlyWhenTheyAreUsed()
-    local reader = require("nupp.compiler.s0.reader")
-    local selector = require("nupp.compiler.s0.x64select")
+    local reader = require("nupp.compiler.backend.reader")
+    local selector = require("nupp.compiler.backend.x64.select")
     local functions = reader.read(
         [[
 function %single(i64, i64) -> i64 tail {
@@ -240,10 +245,10 @@ end
 
 function M.anX64AllocationKeepsValuesLiveThroughNestedLoops()
     local paths = require("tests.helpers.paths")
-    local reader = require("nupp.compiler.s0.reader")
-    local checker = require("nupp.compiler.s0.allocationcheck")
-    local selector = require("nupp.compiler.s0.x64select")
-    local target = require("nupp.compiler.s0.x64target")
+    local reader = require("nupp.compiler.backend.reader")
+    local checker = require("nupp.compiler.backend.allocationcheck")
+    local selector = require("nupp.compiler.backend.x64.select")
+    local target = require("nupp.compiler.backend.x64.target")
     local cases = dofile(paths.tests .. "/core/s0/cases.lua")({arm = arm})
     local source
     for _, case in ipairs(cases) do
@@ -323,9 +328,9 @@ end
 
 function M.allocationKeepsValuesLiveThroughNestedLoopsWhileSpilling()
     local paths = require("tests.helpers.paths")
-    local reader = require("nupp.compiler.s0.reader")
-    local allocate = require("nupp.compiler.s0.allocate")
-    local checker = require("nupp.compiler.s0.allocationcheck")
+    local reader = require("nupp.compiler.backend.reader")
+    local allocate = require("nupp.compiler.backend.allocate")
+    local checker = require("nupp.compiler.backend.allocationcheck")
     local cases = dofile(paths.tests .. "/core/s0/cases.lua")({arm = arm})
     local source
     for _, case in ipairs(cases) do

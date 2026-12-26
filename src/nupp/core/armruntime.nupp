@@ -3,7 +3,7 @@ module nupp.core.armruntime
 local guestbuild = require("nupp.core.guestbuild")
 local guestlayout = require("nupp.core.guestlayout")
 local linker = require("nupp.core.link")
-local selector = require("nupp.compiler.s0.select")
+local selector = require("nupp.compiler.backend.arm64.select")
 local service = require("nupp.compiler.vm.nativeservice")
 local sharedcache = require("nupp.core.sharedcache")
 local stepHandlers = require("nupp.compiler.pe.handlers")

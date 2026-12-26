@@ -21,7 +21,7 @@ local GRAPH_STAGE = cases.GRAPH_STAGE
 local M = {}
 
 function M.test_x64_encoding()
-    local x64 = require("nupp.compiler.s0.x64")
+    local x64 = require("nupp.compiler.backend.x64.encode")
     test.eq(x64.registers(64, "\x89", 10, 13), "\x4d\x89\xd5", "mov r13, r10")
     test.eq(x64.registers(8, "\x88", 4, 0), "\x40\x88\xe0", "mov al, spl")
     test.eq(x64.registers(16, "\x89", 9, 8), "\x66\x45\x89\xc8", "mov r8w, r9w")
@@ -42,9 +42,9 @@ function M.test_x64_encoding()
 end
 
 function M.test_x64_sse2_encoding_and_packet_preservation()
-    local x64 = require("nupp.compiler.s0.x64")
-    local entry = require("nupp.compiler.s0.x64entry")
-    local target = require("nupp.compiler.s0.x64target")
+    local x64 = require("nupp.compiler.backend.x64.encode")
+    local entry = require("nupp.compiler.backend.x64.entry")
+    local target = require("nupp.compiler.backend.x64.target")
 
     test.eq(x64.loadVector(9, 12, 0), "\xf3\x45\x0f\x6f\x0c\x24", "movdqu xmm9, [r12]")
     test.eq(x64.loadVector(9, 10, 127, 12), "\xf3\x47\x0f\x6f\x4c\x22\x7f", "movdqu with an extended index")
@@ -72,9 +72,9 @@ function M.test_x64_sse2_encoding_and_packet_preservation()
 end
 
 function M.test_x64_selects_vector_loop_operands()
-    local reader = require("nupp.compiler.s0.reader")
-    local selector = require("nupp.compiler.s0.x64select")
-    local x64 = require("nupp.compiler.s0.x64")
+    local reader = require("nupp.compiler.backend.reader")
+    local selector = require("nupp.compiler.backend.x64.select")
+    local x64 = require("nupp.compiler.backend.x64.encode")
     local f = reader.read(
         [[
 function %vector(i64, i64) -> i64 tail {
@@ -112,9 +112,9 @@ block1(v5:v128):
 end
 
 function M.test_x64_zero_comparison_uses_arithmetic_flags()
-    local reader = require("nupp.compiler.s0.reader")
-    local selector = require("nupp.compiler.s0.x64select")
-    local x64 = require("nupp.compiler.s0.x64")
+    local reader = require("nupp.compiler.backend.reader")
+    local selector = require("nupp.compiler.backend.x64.select")
+    local x64 = require("nupp.compiler.backend.x64.encode")
     local source = [[
 function %%count(i64) -> i64 tail {
 block0(v0:i64):
@@ -141,8 +141,8 @@ block2:
 end
 
 function M.test_x64_scalar_abi()
-    local abi = require("nupp.compiler.s0.x64abi")
-    local ir = require("nupp.compiler.s0.ir")
+    local abi = require("nupp.compiler.backend.x64.abi")
+    local ir = require("nupp.compiler.backend.ir")
     local kinds = {
         ir.I64,
         ir.F64,
@@ -187,7 +187,7 @@ function M.test_x64_scalar_abi()
 end
 
 function M.test_x64_relocation()
-    local code = require("nupp.compiler.s0.x64code")
+    local code = require("nupp.compiler.backend.x64.code")
     local builder = code.new()
     code.label(builder, 1)
     code.branch(builder, "\x0f\x85", 2)
@@ -221,8 +221,8 @@ function M.test_x64_relocation()
 end
 
 function M.test_x64_arena_return()
-    local reader = require("nupp.compiler.s0.reader")
-    local selector = require("nupp.compiler.s0.x64select")
+    local reader = require("nupp.compiler.backend.reader")
+    local selector = require("nupp.compiler.backend.x64.select")
     local f = reader.read(
         [[
 function %sum(i64, i64) -> i64 tail {
@@ -1130,7 +1130,7 @@ function M.test_sums_of_an_array_are_vectorized()
     if not without then
         local code = emit(s, g)
         if code.words then
-            local arm = require("nupp.compiler.s0.arm64")
+            local arm = require("nupp.compiler.backend.arm64.encode")
             local words = code.words
             test(
                 #words <= WSUM_ARM64_WORD_LIMIT,

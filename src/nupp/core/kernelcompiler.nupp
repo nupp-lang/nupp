@@ -41,7 +41,7 @@ const GUEST_LOWERING = "src/nupp/compiler/vm/"
 const SEARCH = {"tests/core/units", "tests/fixtures/nativeheap", "src", "vm/lib"}
 const SUFFIXES = {".nupp", "/init.nupp", ".lua", "/init.lua"}
 -- What the selection reads besides what it requires: every compiler source,
--- the owned backend (nupp.compiler.s0) whole among them, the VM's
+-- the owned backend (nupp.compiler.backend) whole among them, the VM's
 -- operation modules, and the units project's configuration.
 const COMPILER_SOURCES = "src/nupp/compiler"
 local nativebindings = require("nupp.compiler.vm.nativebindings")

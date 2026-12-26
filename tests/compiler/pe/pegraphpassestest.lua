@@ -100,7 +100,7 @@ function M.scalarRuntimeCallsReuseTheSpecializedLeaf()
     local service = require("nupp.compiler.vm.nativeservice")
     local units = require("nupp.compiler.pe.units")
     local native = require("nupp.compiler.vm.nativegraph")
-    local sink = require("nupp.compiler.s0.nativegraph")
+    local sink = require("nupp.compiler.backend.nativegraph")
     local module = "nupp.runtime.core.coreintegers"
     local build = service.buildUnits(
         {{moduleName = module, path = paths.root .. "/src/nupp/runtime/core/coreintegers.nupp"}},
