@@ -490,7 +490,10 @@ export type Function = {
     code: integer,
 
     --- By instruction whose guard's failures are counted, the address that counts them.
-    failures: {[integer]: integer}?
+    failures: {[integer]: integer}?,
+
+    --- Changes the allocation ahead of its check (graphstage's `allocated`).
+    allocated: (function(any, any): nil)?
 }
 
 --- What this process installs into.
@@ -640,11 +643,14 @@ end
 
 --- Compiles `made` for this processor and enters it from now on wherever its
 --- bytecode is dispatched. Answers how many bytes of code it is.
+--- @raises string when a check refuses the code
 export function install(live: Live, made: Function): integer
     local place, graph = placed(live, made)
     local emitted = graphstage.emit(flatverify.nested(graph, "handler"), {
         machine = live.machine,
-        dispatch = context.DISPATCH_TABLE
+        dispatch = context.DISPATCH_TABLE,
+        check = true,
+        allocated = made.allocated
     })
     assert(emitted.frameBytes < ARENA_BYTES // 2, "the code outgrows its arena")
     local booleans: {[string]: boolean} = {}

@@ -1,0 +1,93 @@
+module nupp.core.optimize.compile
+
+--[[
+One function's way through tier 2: its graph, the passes, the checks and its code
+(specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
+
+A step that raises refuses the function, whichever it is: a check that finds
+something it can't prove, or a fault in the compiler. A refused function goes on in
+the tier it is in, and is not compiled again until its code changes. `Refusals`
+counts them and holds which rule each broke, so that one refused is not taken for
+one that is slow.
+]]
+
+const boundscheck = require("nupp.core.optimize.boundscheck")
+const construct = require("nupp.core.optimize.construct")
+const guards = require("nupp.core.optimize.guards")
+const passes = require("nupp.core.optimize.passes")
+const {type Builders, type Flow, type Instruction, type Result} = require("nupp.core.optimize.construct")
+
+--- A function that has no code of tier 2: its name, the step that refused it and
+--- what that step raised.
+export type Refused = {
+    name: string,
+    rule: string,
+    problem: string
+}
+
+--- The functions refused so far, by id, and how many each rule refused.
+export type Refusals = {
+    functions: {[integer]: Refused},
+    rules: {[string]: integer}
+}
+
+--- A function to compile.
+export type Request = {
+    id: integer,
+    name: string,
+    instructions: {Instruction},
+    builders: Builders,
+    flowOf: function(string): Flow?,
+
+    --- What to guess at an instruction (nupp.core.optimize.guesses).
+    assumed: (function(integer): integer?)?,
+
+    --- Leaves out the passes, for a test.
+    plain: boolean?,
+
+    --- Makes the code of a graph the passes and checks are done with. It checks the
+    --- registers it gives (nupp.compiler.backend.allocationcheck).
+    emit: function(Result): any
+}
+
+export function none(): Refusals
+    return {functions = {}, rules = {}}
+end
+
+--- Has function `id` compiled again when it is next asked for: its code changed.
+export function forget(refusals: Refusals, id: integer): nil
+    refusals.functions[id] = nil
+end
+
+--- The code of what `request` asks for, or nil where it is refused now or was
+--- before.
+export function run(refusals: Refusals, request: Request): any
+    if refusals.functions[request.id] ~= nil then
+        return nil
+    end
+    local rule = "build"
+    local ok, answer = pcall(function(): any
+        local built = construct.build(request.instructions, request.builders, {
+            flowOf = request.flowOf,
+            assumed = request.assumed
+        })
+        rule = "guards"
+        guards.check(built)
+        if request.plain ~= true then
+            rule = "passes"
+            passes.run(built.graph)
+        end
+        rule = "bounds"
+        boundscheck.check(built.graph)
+        rule = "code"
+
+        return request.emit(built)
+    end)
+    if ok then
+        return answer
+    end
+    refusals.functions[request.id] = {name = request.name, rule = rule, problem = tostring(answer)}
+    refusals.rules[rule] = (refusals.rules[rule] or 0) + 1
+
+    return nil
+end

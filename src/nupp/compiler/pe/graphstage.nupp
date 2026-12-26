@@ -39,6 +39,7 @@ value is in the window at a safepoint.
 module nupp.compiler.pe.graphstage
 
 const {type Backend} = require("nupp.compiler.backend.backend")
+local allocationcheck = require("nupp.compiler.backend.allocationcheck")
 local backends = require("nupp.compiler.backend.list")
 local builder = require("nupp.compiler.pe.builder")
 local cache = require("nupp.compiler.pe.cache")
@@ -875,7 +876,10 @@ end
 --- `place` binds either. The code runs where it is placed. `g` is not changed. When
 --- `phases` is given, the processor seconds each pass took are added to it by name:
 --- `lower` (to machine IR, which verifies the graph first), `allocate` (liveness and
---- linear scan) and `select` (selection and encoding).
+--- linear scan) and `select` (selection and encoding), and `check` where
+--- `target.check` has the allocation checked before it is used
+--- (nupp.compiler.backend.allocationcheck). `target.allocated`, a test's, is given
+--- the allocation ahead of that.
 export function emit(g: any, target: any, phases: {[string]: number}?): any
     local backend = assert(
         backends.find(target.machine),
@@ -894,6 +898,13 @@ export function emit(g: any, target: any, phases: {[string]: number}?): any
     lap("lower")
     local allocation = backend.allocate.run(lowered, target)
     lap("allocate")
+    if target.allocated ~= nil then
+        target.allocated(lowered, allocation)
+    end
+    if target.check == true then
+        allocationcheck.run(lowered, backend.allocate.target(target), allocation)
+        lap("check")
+    end
     local code: any = backend.encode.run(lowered, allocation, target)
     lap("select")
     code.instructions = #lowered.op

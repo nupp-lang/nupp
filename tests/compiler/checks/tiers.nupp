@@ -26,7 +26,7 @@
 -- `NUPP_TIER_PART="2/4"` which share of the cases it has.
 local loader: any = require
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
-local boundscheck: any = loader("nupp.core.optimize.boundscheck")
+local compiling: any = loader("nupp.core.optimize.compile")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
@@ -38,12 +38,10 @@ local live = require("tests.compiler.checks.tierlive")
 local backends: any = loader("nupp.compiler.backend.list")
 local coverage: any = loader("nupp.compiler.backend.coverage")
 local family: any = loader("nupp.compiler.backend.family")
-local guards: any = loader("nupp.core.optimize.guards")
 local guesses: any = loader("nupp.core.optimize.guesses")
 local handlercalls: any = loader("nupp.core.optimize.handlercalls")
 local tiercodes = require("tests.compiler.checks.tiercodes")
 local tierfloats = require("tests.compiler.checks.tierfloats")
-local passes: any = loader("nupp.core.optimize.passes")
 
 const INSTRUCTION_BYTES = 16
 
@@ -340,6 +338,29 @@ local mistaken: integer, mostSites: integer = 1, 0
 
 local guardCount: integer = 0
 
+-- How many guards the graph `g` has.
+local function guardsOf(g: any): integer
+    local count: integer = 0
+    for _, name in ipairs(g.operations as {string}) do
+        count += name == "Guard" and 1 or 0
+    end
+
+    return count
+end
+
+-- Compiles what `request` asks for, which no check may refuse.
+local function compileChecked(request: any): any
+    local refusals: any = compiling.none()
+    request.flowOf = flowOf
+    local answer = compiling.run(refusals, request)
+    local refused_ = refusals.functions[request.id]
+    if refused_ ~= nil then
+        error(("%s: %s"):format(refused_.rule, refused_.problem), 0)
+    end
+
+    return answer
+end
+
 -- Where the code of the function last guessed for starts and ends, and how many
 -- calls its guards let through and refused, by what `tiercodes.CALLED` finds.
 local guessedAt: integer, guessedEnd: integer = 0, 0
@@ -428,19 +449,29 @@ local function install(id: integer, form: Form): nil
             return form == "mistaken" and position == sites[mistaken] and NOTHING or guessAt(id)
         end
     end
-    local built = construct.build(instructions, own, {flowOf = flowOf, assumed = assumed})
-    guardCount += guards.check(built) as integer
-    requireOneCallEach(built, instructions, own)
-    if form ~= "built" then
-        passes.run(built.graph)
+
+    local function emit(built: any): boolean
+        guardCount += guardsOf(built.graph)
+        requireOneCallEach(built, instructions, own)
+        local made = {graph = built.graph, opcodes = opcodes, entry = built.entry, resumes = built.resumes, code = at}
+        if form == "partial" then
+            local family_ = coverage.left(partial.backend, live.machineOf(entry, made))
+            assert(family_ == nil, "a function is left with an operation of the " .. tostring(family_) .. " family")
+        end
+        live.install(entry, made)
+
+        return true
     end
-    boundscheck.check(built.graph)
-    local made = {graph = built.graph, opcodes = opcodes, entry = built.entry, resumes = built.resumes, code = at}
-    if form == "partial" then
-        local family_ = coverage.left(partial.backend, live.machineOf(entry, made))
-        assert(family_ == nil, "a function is left with an operation of the " .. tostring(family_) .. " family")
-    end
-    live.install(entry, made)
+
+    compileChecked({
+        id = id,
+        name = "function " .. id,
+        instructions = instructions,
+        builders = own,
+        assumed = assumed,
+        plain = form == "built",
+        emit = emit
+    })
     compiledCount += 1
 end
 
@@ -547,8 +578,11 @@ local function installGuessing(id: integer, sites: {[integer]: any}): {[integer]
     local profile = live.profileAt(entry, id)
     local guessed: {[integer]: boolean} = {}
     local failures: {[integer]: integer} = {}
-    local built = construct.build(instructions, builders, {
-        flowOf = flowOf,
+    compileChecked({
+        id = id,
+        name = "function " .. id,
+        instructions = instructions,
+        builders = builders,
         assumed = function(position: integer): integer?
             local guess = guesses.guessAt(sites[position]) as integer?
             if guess ~= nil then
@@ -557,17 +591,17 @@ local function installGuessing(id: integer, sites: {[integer]: any}): {[integer]
             end
 
             return guess
+        end,
+        emit = function(built: any): any
+            return live.install(entry, {
+                graph = built.graph,
+                opcodes = opcodes,
+                entry = built.entry,
+                resumes = built.resumes,
+                code = at,
+                failures = failures
+            })
         end
-    })
-    guards.check(built)
-    passes.run(built.graph)
-    live.install(entry, {
-        graph = built.graph,
-        opcodes = opcodes,
-        entry = built.entry,
-        resumes = built.resumes,
-        code = at,
-        failures = failures
     })
     compiledCount += 1
 
@@ -624,6 +658,55 @@ local function alternates(): nil
     for _, site in pairs(last as {[integer]: any}) do
         assert(site.failures == guesses.LIMIT, ("its guess was wrong %d times"):format(site.failures))
     end
+end
+
+-- What a function whose registers the check refuses does: it runs on as it did, is
+-- counted under its name, and is not compiled again.
+local function refuses(case_: Case): nil
+    local expected = answer(case_, true, nil)
+    local refusals: any = compiling.none()
+    local asked: integer, spoiled: integer = 0, 0
+    local actual = answer(case_, true, function(id: integer): nil
+        local at, count = live.codeOf(entry, id)
+        if count == 0 then
+            return
+        end
+        local instructions, opcodes = decode(live.instructionsAt(entry, at, count))
+        asked += 1
+        for _ = 1, 2 do
+            local made = compiling.run(refusals, {
+                id = id,
+                name = "function " .. id,
+                instructions = instructions,
+                builders = builders,
+                flowOf = flowOf,
+                emit = function(built: any): any
+                    spoiled += 1
+                    return live.install(entry, {
+                        graph = built.graph,
+                        opcodes = opcodes,
+                        entry = built.entry,
+                        resumes = built.resumes,
+                        code = at,
+                        allocated = function(f: any, allocation: any): nil
+                            -- Every value in one place: some edge or use loses its own.
+                            for value, location in ipairs(allocation.location as {integer}) do
+                                if location ~= 0 then
+                                    allocation.location[value] = allocation.location[f.params[1]]
+                                end
+                            end
+                        end
+                    })
+                end
+            })
+            assert(made == nil, "the check takes an allocation with every value in one place")
+        end
+        local held = refusals.functions[id]
+        assert(held.name == "function " .. id and held.rule == "code", tostring(held.problem))
+        assert(tostring(held.problem):find("S0 checker", 1, true) ~= nil, tostring(held.problem))
+    end)
+    assert(asked > 0 and spoiled == asked and refusals.rules.code == asked, "a refused function is compiled once")
+    assert(actual == expected, ("%s\ninterpreted: %s\nrefused:     %s"):format(case_.name, expected, actual))
 end
 
 -- A snapshot refuses a function whose bytecode has changed, and compiled code is
@@ -736,6 +819,13 @@ for _, case_ in ipairs(wanted) do
 end
 if share == 1 and (ONLY == nil or ONLY == tiercodes.ALTERNATES.name) then
     local ok, why = pcall(alternates)
+    if not ok then
+        failed += 1
+        print(why)
+    end
+end
+if share == 1 and ONLY == nil and #wanted > 0 then
+    local ok, why = pcall(refuses, wanted[1])
     if not ok then
         failed += 1
         print(why)
