@@ -24,6 +24,8 @@ export const NO_MEMORY: uint64 = 2ULL
 export const TAGGED_VALUES: uint64 = 12ULL
 export const POOLED: uint64 = 0ULL
 export const SHARED: uint64 = 1ULL
+-- Over memory something else owns, which release leaves alone.
+export const FOREIGN: uint64 = 2ULL
 export const GENERIC: uint64 = 0ULL
 export const BUFFER: uint64 = 1ULL
 export const BUSY: uint64 = 3ULL
