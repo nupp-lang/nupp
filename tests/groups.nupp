@@ -880,11 +880,15 @@ requires(
 projectnativetest/logicalLibrariesTravelWithCoreBinariesAndSurviveBothCaches
 ]]
 )
-requires("core", "the GPU providers, which bind their libraries only on the core", [[
+requires(
+    "core",
+    "the GPU providers, which bind their libraries only on the core",
+    [[
 gpudevicetest
 gpusnapshottest
 gpuspirvtest
-]])
+]]
+)
 requires(
     "core",
     "the SDL3 device bindings and the C bridge's lifecycle keeper, which only the core has",
