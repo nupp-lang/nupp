@@ -25,10 +25,13 @@ permissions:
   contents: read
   actions: read
 
-# A second run started on the same ref replaces the first. The event name is in
-# the key, so a run started by hand does not cancel the nightly one.
+# A second run started by hand on the same branch replaces the first. Runs on
+# main never cancel one another: its macOS jobs take over eight hours, and each
+# new run used to stop them before they finished.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{
+    github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
   cancel-in-progress: true
 
 # The VM compiler bootstraps the tree, built from the pinned stage-zero image
