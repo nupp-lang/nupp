@@ -17,7 +17,8 @@ there. That is wider than what is read and never narrower:
   reaches the type reaches its signature;
 - a statement that declares nothing, an assignment or an `if`, may change what any
   name means, so every function depends on it;
-- a function that assigns a name of the file belongs to whoever spells that name.
+- a function that assigns a name of the file, or a member of the module's table,
+  belongs to whoever spells that name.
 ]]
 module nupp.compiler.check.outline
 
@@ -85,8 +86,9 @@ local type Item = {
     shownNames: {[string]: boolean},
     spelled: {[string]: boolean},
 
-    -- The names of the file it assigns.
+    -- The names of the file it assigns, and the members of the module's table.
     assigns: {[string]: boolean},
+    assignsMembers: {[string]: boolean},
 
     -- The modules it requires.
     modules: {string},
@@ -229,6 +231,7 @@ export function of(
             shownNames = {},
             spelled = {},
             assigns = {},
+            assignsMembers = {},
             modules = {},
             ambient = false,
             unit = nil,
@@ -250,13 +253,18 @@ export function of(
                     local before = tokens[at - 1]
                     local member = before and (before.kind == "." or before.kind == ":")
                     if token.text == "require" then
-                        local name = after and after.kind == "(" and tokens[at + 2] or nil
+                        local name = after and after.kind == "(" and tokens[at + 2] or after
                         if name and name.kind == "string" then
                             item.modules[#item.modules + 1] = name.text:sub(2, -2)
                         end
                     end
-                    if not member and after and (after.kind == "=" or after.kind == "," or ASSIGNMENT[after.text]) then
-                        item.assigns[token.text] = true
+                    if after and (after.kind == "=" or after.kind == "," or ASSIGNMENT[after.text]) then
+                        local owner = member and tokens[at - 2] or nil
+                        if not member then
+                            item.assigns[token.text] = true
+                        elseif owner and owner.text == moduleLocal then
+                            item.assignsMembers[token.text] = true
+                        end
                     end
                     if token.text == moduleLocal
                         and not member
@@ -368,6 +376,11 @@ export function of(
                     those[#those + 1] = item
                 end
             end
+            for name in pairs(item.assignsMembers) do
+                local those = assigning[name] or {}
+                assigning[name] = those
+                those[#those + 1] = item
+            end
         end
     end
     local shared = digest(table.concat(everywhere, "\0"))
@@ -383,6 +396,15 @@ export function of(
         return known as string
     end
 
+    -- Looked at first in the order the file requires them. Where modules import each
+    -- other, what a check finds depends on which of them it reaches first.
+    for _, item in ipairs(items) do
+        if not item.unit then
+            for _, module in ipairs(item.modules) do
+                seen(module, {})
+            end
+        end
+    end
     for _, item in ipairs(items) do
         local unit = item.unit
         -- A module loaded inside a body is read when the body is, and by nothing

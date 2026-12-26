@@ -1489,6 +1489,8 @@ export function run(result: Target, checker: Reporter?, restore: Restore?): Fact
         for flag in pairs(JOINS) do
             out[flag] = info.restored.own[flag] == true
         end
+        -- The one flag a summary leaves out rather than denies.
+        out.topYields = out.topYields or nil
         for key, ways in pairs(info.restored.joined) do
             local callee = (restore as Restore).callee(key as string)
             if callee then

@@ -150,6 +150,9 @@ export function new(
             return value, mine
         end
 
+        -- What a module looks like to a reader of all of it, by module.
+        local wholes: {[string]: string} = {}
+
         local store: bodies.Store = {
             previous = previous.units,
             forced = forced,
@@ -161,9 +164,11 @@ export function new(
                     return nil
                 end
                 local whole = not names.byMember[module]
+                if whole and wholes[module] then
+                    return wholes[module]
+                end
                 local all = whole and EVERY_NAME or spelled
-
-                return digest(
+                local found = digest(
                     table.concat(
                         {
                             views.digest(module, views.Names(spelled = all, byMember = {}), declarationsOf),
@@ -174,6 +179,11 @@ export function new(
                         "\0\0"
                     )
                 )
+                if whole then
+                    wholes[module] = found
+                end
+
+                return found
             end,
             reading = function(walk: function(): any, viewed: {[string]: boolean}): (any, {bodies.Read}?)
                 local value, mine = observed(walk)

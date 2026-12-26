@@ -15,8 +15,10 @@ const POSITION_KEYS: {[string]: boolean} = {line = true, col = true, offset = tr
 --- offsets in identities this module declares (`path NUL offset NUL kind`, a binder's
 --- `path:offset:name`) replaced by their order. An edit that moves declarations
 --- without adding, removing or reordering any leaves this text alone.
---- Pass `keepPositions` when a retained reader must see the same declaration ranges.
-export function text(image: any, path: string, keepPositions: boolean?): string
+--- Pass `keepPositions` when a retained reader must see the same declaration ranges,
+--- and `root`, the project's directory, to name its files from there: the same project
+--- in another directory then has the same text.
+export function text(image: any, path: string, keepPositions: boolean?, root: string?): string
     -- A live self binder can include its environment's nominal id to avoid
     -- rebinding another check's declaration. Compare that binder by its proven
     -- semantic owner, without changing the binder or the serialized image.
@@ -54,7 +56,8 @@ export function text(image: any, path: string, keepPositions: boolean?): string
             end
         end
     end
-    local escaped = path:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+    local magic = "[%^%$%(%)%%%.%[%]%*%+%-%?]"
+    local escaped = path:gsub(magic, "%%%0")
     local pattern = "(" .. escaped .. "[:%z])(%d+)([:%z])"
     local offsets: {[string]: boolean} = {}
 
@@ -90,6 +93,11 @@ export function text(image: any, path: string, keepPositions: boolean?): string
     for index, digits in ipairs(sorted) do
         ordinal[digits] = "#" .. tostring(index)
     end
+    local rooted: string? = nil
+    -- A relative root is the same text wherever the project is.
+    if root ~= nil and (root:match("^[/\\]") or root:match("^%a:")) then
+        rooted = (root:gsub("[/\\]+$", "") .. "/"):gsub(magic, "%%%0")
+    end
     local out: {string} = {}
 
     local function write(value: any): nil
@@ -100,6 +108,9 @@ export function text(image: any, path: string, keepPositions: boolean?): string
                 text = text:gsub(pattern, function(before: string, digits: string, after: string): string
                     return before .. (ordinal[digits] or digits) .. after
                 end)
+            end
+            if rooted ~= nil then
+                text = text:gsub(rooted as string, "")
             end
             out[#out + 1] = "s" .. tostring(#text) .. ":" .. text
         elseif kind == "number" then

@@ -262,6 +262,7 @@ export function install(c: state.Checker, store: Store): Ops
         local readsBefore, effectsBefore = c.reads, result.effects
         local sendable = #(result.sendableLiterals or {})
         local cleanups = #c.cleanupBindings
+        local moduleWrites = c.moduleWrites
         c.reads, result.effects = {}, {}
         local external = #(result.externalInputs or {})
         local checked, outside = store.reading(
@@ -292,6 +293,7 @@ export function install(c: state.Checker, store: Store): Ops
             or #(body.takenCaptures or {}) > 0
             or #(result.sendableLiterals or {}) > sendable
             or #c.cleanupBindings > cleanups
+            or c.moduleWrites > moduleWrites
         then
             return checked
         end

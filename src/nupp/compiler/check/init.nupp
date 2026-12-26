@@ -1283,6 +1283,7 @@ export function check(
         resolvingAlias = {},
         lastCallRets = nil,
         moduleFields = {},
+        moduleWrites = 0,
         moduleFieldTokens = {},
         moduleFieldDefs = {},
         qualifiedFunctionEntries = {},
@@ -1840,6 +1841,9 @@ export function check(
 
         return def
     end
+    -- By use, the deprecated declaration it was reported against. Of this check and not
+    -- on the token, which a second check of the same tree finds again.
+    local deprecationsReported: {[any]: any} = {}
     c.markToken = function(tok, def, t, kind)
         if not tok then
             return
@@ -1852,8 +1856,8 @@ export function check(
             and def.token
             and def.token.offset == tok.offset
             and (not def.filename or def.filename == filename)
-        if deprecated and not declaration and tok.deprecationReported ~= def then
-            tok.deprecationReported = def
+        if deprecated and not declaration and deprecationsReported[tok] ~= def then
+            deprecationsReported[tok] = def
             local label = def.name or tok.text
             local msg = label .. " is deprecated"
             if deprecated.reason and deprecated.reason ~= "" then
@@ -2640,6 +2644,7 @@ export function check(
             end
         end
         c.moduleFields[member.text] = written
+        c.moduleWrites = c.moduleWrites + 1
         c.moduleFieldTokens[member.text] = member
         if value then
             c.moduleFieldValues[member.text] = value

@@ -85,6 +85,65 @@ return value, dependency, shared
     end)
 end
 
+-- A module's interface digest is of what it declares, not of the folder it is in: two
+-- checkouts of one commit build the same compiler from it.
+function M.interfaceDigestsAreTheSameInEveryFolder(): nil
+    local found: {any} = {}
+    local roots: {string} = {}
+    for _ = 1, 2 do
+        fixture(function(root: any, write: any)
+            write(
+                "src/shapes.nupp",
+                [[
+module shapes
+export record Point
+    x: integer
+end
+export record Box<T>
+    held: T
+end
+export function Point:moved(by: integer): Point
+    return Point(x = self.x + by)
+end
+export function boxed(point: Point): Box<Point>
+    return Box(held = point)
+end
+]]
+            )
+            write(
+                "src/reader.nupp",
+                [[
+module reader
+local shapes = require("shapes")
+export type Held = shapes.Box<shapes.Point>
+export function read(held: Held): shapes.Point
+    return held.held
+end
+]]
+            )
+            local project = incremental.new(root, {
+                config = {include = {"src"}},
+                cache = false,
+                nativeCompilerServices = false
+            })
+            local images: {[string]: any} = {}
+            local _, digestOf = inputs.readers(project, true, nil, function(name: string, image: any): nil
+                images[name] = image
+            end)
+            local digests = {shapes = digestOf("shapes"), reader = digestOf("reader")}
+            assert(
+                images.shapes ~= nil and stable(images.shapes):find(root, 1, true),
+                "the image names its files in full"
+            )
+            roots[#roots + 1], found[#found + 1] = root, digests
+        end)
+    end
+    assert(roots[1] ~= roots[2], "the two projects are in different folders")
+    assert(found[1].shapes == found[2].shapes, "a declaring module's digest names its folder")
+    assert(found[1].reader == found[2].reader, "a reading module's digest names a folder")
+    assert(found[1].shapes ~= found[1].reader, "the digests are of the modules")
+end
+
 -- A member read `a.Point` asks the project index only about module `a`'s file.
 -- Asking for every declaration named `Point` made the check depend on all of
 -- them, so adding one in an unrelated module made it, and every build record

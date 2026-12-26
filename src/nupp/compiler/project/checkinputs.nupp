@@ -77,7 +77,9 @@ export function readers(
             )
         end
 
-        return encoded and contentDigest(interfacetext.text(image, path or name)) or "unencodable:" .. tostring({})
+        return encoded
+            and contentDigest(interfacetext.text(image, path or name, false, project.env and project.env.rootDir))
+            or "unencodable:" .. tostring({})
     end
 
     local function digestOf(name: string): string
