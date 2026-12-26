@@ -1,0 +1,568 @@
+@!internal
+
+--[[
+A lazy DFA over a program, built one transition at a time as a search
+needs it.
+
+A DFA state is what the Pike VM's list of threads would be with the
+captures left out: the program states threads are about to enter, in
+priority order, the class of the byte just read, and whether a match has
+been seen. Reading a byte follows assertions with that class and the
+byte's own on either side of the position, steps every thread over the
+byte, and, searching forward with no match seen yet, starts one more
+thread behind the others. That is exactly what the Pike VM does, so the
+state after a byte is one of finitely many lists and is computed once:
+every later search through the same state reads its successor from a
+table.
+
+Forward, a state is leftmost-first: when the closure reaches `MATCH`, the
+threads behind it are dropped, as the Pike VM drops them, so the last match
+seen before the search dies is where the leftmost-first match ends. Read
+back to front from that end, a state is the program states that reach a
+match from here, found through each state's incoming transitions; nothing
+is dropped, and the earliest position where the program's start is one of
+them is where the match starts.
+
+Three things make a search give up and leave the subject to the Pike VM:
+a Unicode word boundary next to a multi-byte scalar, which one byte's class
+cannot decide; the state table filling more often than a search can afford;
+and an empty match the DFA found inside a scalar, where the Pike VM never
+starts a thread. The DFA starts threads at every byte and lets a caller
+check that last case, because only an empty match can begin where a
+thread could not.
+]]
+module regex.internal.dfa
+
+const looks = require("regex.internal.looks")
+const prefilter = require("regex.internal.prefilter")
+const work = require("regex.internal.work")
+const {type Program} = require("regex.internal.program")
+const {type Prefilter, type Cursor} = require("regex.internal.prefilter")
+const {type Account} = require("regex.internal.work")
+const {MATCH, TRANS, SPLIT, SAVE, LOOK, EMPTY} = require("regex.internal.program")
+const {CLASSEND, CLASSES} = require("regex.internal.looks")
+
+--- A search found no match.
+export const NOMATCH: integer = -1
+
+--- A search gave up; run the Pike VM instead.
+export const GAVEUP: integer = -2
+
+-- Transitions a state holds: one per byte and a final one per class.
+local STRIDE: integer = 262
+
+-- The table value of a transition that gives up.
+local QUIT: integer = 0
+
+-- The dead state, which every transition leaves where it is.
+local DEAD: integer = 1
+
+--- How many states the table holds before it is emptied.
+export const MAXSTATES: integer = 4096
+
+-- How many times one search may empty the table.
+local MAXCLEARS: integer = 8
+
+export record Dfa
+    prog: Program
+    backward: boolean
+
+    --- Each state's program states, in priority order; zero is a thread
+    --- that starts here.
+    entries: {{integer}}
+
+    --- Each state's class of the byte just read.
+    behind: {integer}
+
+    --- Whether each state has seen a match.
+    matched: {boolean}
+
+    --- Whether each state holds no thread but the one starting here, by
+    --- the state's offset in `transitions`.
+    idle: {[integer]: boolean}
+
+    keys: {[string]: integer}
+
+    --- Each transition, at the state's offset `(state - 1) * STRIDE` plus
+    --- the byte plus one, or plus 257 to 262 for the final one by class:
+    --- the next state's offset plus one, negative when a match ends before
+    --- the byte, zero when the search must give up and nil when not yet
+    --- computed.
+    transitions: {[integer]: integer}
+
+    --- The state a search starts in, by the class behind its start.
+    starts: {[integer]: integer}
+
+    count: integer = 0
+    clears: integer = 0
+
+    mark: {integer}
+    gen: integer = 0
+    stack: {integer}
+
+    --- Reading back to front, for each program state, the states with a
+    --- transition into it: those that reach it without reading, and those
+    --- that read a byte in `bytelo` to `bytehi` to reach it.
+    epsilonfrom: {{integer}}
+
+    bytefrom: {{integer}}
+    bytelo: {{integer}}
+    bytehi: {{integer}}
+end
+
+local function clear(dfa: Dfa): nil
+    dfa.entries = {{}}
+    dfa.behind = {CLASSEND}
+    dfa.matched = {true}
+    dfa.idle = {}
+    dfa.keys = {}
+    dfa.transitions = {}
+    dfa.starts = {}
+    dfa.count = DEAD
+    for index = 1, STRIDE do
+        dfa.transitions[index] = 1
+    end
+end
+
+-- Fills each state's incoming transitions, for reading back to front.
+local function invert(dfa: Dfa): nil
+    local prog = dfa.prog
+    local count = #prog.op
+    for pc = 1, count do
+        dfa.epsilonfrom[pc] = {}
+        dfa.bytefrom[pc] = {}
+        dfa.bytelo[pc] = {}
+        dfa.bytehi[pc] = {}
+    end
+    for pc = 1, count do
+        local kind = prog.op[pc]
+        if kind == SPLIT then
+            local into = dfa.epsilonfrom[prog.a[pc]]
+            into[#into + 1] = pc
+            into = dfa.epsilonfrom[prog.b[pc]]
+            into[#into + 1] = pc
+        elseif kind == SAVE or kind == EMPTY or kind == LOOK then
+            local into = dfa.epsilonfrom[prog.a[pc]]
+            into[#into + 1] = pc
+        elseif kind == TRANS then
+            local first = prog.first[pc]
+            for position = first, first + prog.count[pc] - 1 do
+                local target = prog.to[position]
+                local from = dfa.bytefrom[target]
+                local index = #from + 1
+                from[index] = pc
+                dfa.bytelo[target][index] = prog.lo[position]
+                dfa.bytehi[target][index] = prog.hi[position]
+            end
+        end
+    end
+end
+
+--- A DFA over `prog`, reading forward to find where matches end, or back
+--- to front from a match's end to find where it starts.
+export function new(prog: Program, backward: boolean): Dfa
+    local dfa = Dfa(
+        prog = prog,
+        backward = backward,
+        entries = {},
+        behind = {},
+        matched = {},
+        idle = {},
+        keys = {},
+        transitions = {},
+        starts = {},
+        mark = {},
+        stack = {},
+        epsilonfrom = {},
+        bytefrom = {},
+        bytelo = {},
+        bytehi = {}
+    )
+    clear(dfa)
+    if backward then
+        invert(dfa)
+    end
+
+    return dfa
+end
+
+local function intern(dfa: Dfa, entries: {integer}, behind: integer, matched: boolean): integer
+    if #entries == 0 then
+        return DEAD
+    end
+    local key = behind .. (matched and "m" or "u") .. table.concat(entries, ",")
+    if known = dfa.keys[key] then
+        return known
+    end
+    if dfa.count >= MAXSTATES then
+        clear(dfa)
+        dfa.clears += 1
+    end
+    local state = dfa.count + 1
+    dfa.count = state
+    dfa.entries[state] = entries
+    dfa.behind[state] = behind
+    dfa.matched[state] = matched
+    dfa.idle[(state - 1) * STRIDE] = #entries == 1 and entries[1] == 0
+    dfa.keys[key] = state
+
+    return state
+end
+
+-- The program states a state's threads reach at a position with class
+-- `ahead` beyond it, in priority order, appended to `list`; whether one of
+-- them is `MATCH`, after which the rest are dropped; and whether an
+-- assertion could not be decided.
+local function close(dfa: Dfa, state: integer, ahead: integer, list: {integer}): (boolean, boolean)
+    local prog = dfa.prog
+    local op = prog.op
+    local a = prog.a
+    local b = prog.b
+    local before = dfa.behind[state]
+    dfa.gen += 1
+    local gen = dfa.gen
+    local mark = dfa.mark
+    local stack = dfa.stack
+    for _, entry in ipairs(dfa.entries[state]) do
+        local depth: integer = 1
+        stack[1] = entry == 0 and prog.start or entry
+        while depth > 0 do
+            local pc = stack[depth]
+            depth -= 1
+            while true do
+                if mark[pc] == gen then
+                    break
+                end
+                mark[pc] = gen
+                local kind = op[pc]
+                if kind == SPLIT then
+                    depth += 1
+                    stack[depth] = b[pc]
+                    pc = a[pc]
+                elseif kind == SAVE or kind == EMPTY then
+                    pc = a[pc]
+                elseif kind == LOOK then
+                    local holds = looks.holdsbetween(b[pc], before, ahead)
+                    if holds < 0 then
+                        return false, true
+                    elseif holds == 0 then
+                        break
+                    end
+                    pc = a[pc]
+                elseif kind == TRANS then
+                    list[#list + 1] = pc
+                    break
+                elseif kind == MATCH then
+                    return true, false
+                else
+                    break
+                end
+            end
+        end
+    end
+
+    return false, false
+end
+
+-- Reading back to front: every program state that reaches one of a
+-- state's without reading, at a position with class `ahead` before it,
+-- appended to `list`; whether the program's start is one, so a match
+-- starts here; and whether an assertion could not be decided.
+local function closeback(dfa: Dfa, state: integer, ahead: integer, list: {integer}): (boolean, boolean)
+    local prog = dfa.prog
+    local after = dfa.behind[state]
+    dfa.gen += 1
+    local gen = dfa.gen
+    local mark = dfa.mark
+    local stack = dfa.stack
+    local depth: integer = 0
+    for _, entry in ipairs(dfa.entries[state]) do
+        if mark[entry] ~= gen then
+            mark[entry] = gen
+            depth += 1
+            stack[depth] = entry
+        end
+    end
+    while depth > 0 do
+        local pc = stack[depth]
+        depth -= 1
+        list[#list + 1] = pc
+        for _, from in ipairs(dfa.epsilonfrom[pc]) do
+            if mark[from] ~= gen then
+                local passes = true
+                if prog.op[from] == LOOK then
+                    local holds = looks.holdsbetween(prog.b[from], ahead, after)
+                    if holds < 0 then
+                        return false, true
+                    end
+                    passes = holds == 1
+                end
+                if passes then
+                    mark[from] = gen
+                    depth += 1
+                    stack[depth] = from
+                end
+            end
+        end
+    end
+
+    return mark[prog.start] == gen, false
+end
+
+-- The states the threads at `list` move to on `byte`, in order, once each.
+local function step(prog: Program, list: {integer}, byte: integer): {integer}
+    local entries: {integer} = {}
+    local added: {[integer]: boolean} = {}
+    for _, pc in ipairs(list) do
+        local first = prog.first[pc]
+        local last = first + prog.count[pc] - 1
+        for position = first, last do
+            if byte <= prog.hi[position] then
+                if byte >= prog.lo[position] then
+                    local target = prog.to[position]
+                    if added[target] ~= true then
+                        added[target] = true
+                        entries[#entries + 1] = target
+                    end
+                end
+                break
+            end
+        end
+    end
+
+    return entries
+end
+
+-- Reading back to front, the states with a transition on `byte` into one
+-- of `list`, sorted.
+local function stepback(dfa: Dfa, list: {integer}, byte: integer): {integer}
+    local entries: {integer} = {}
+    local added: {[integer]: boolean} = {}
+    for _, pc in ipairs(list) do
+        local from = dfa.bytefrom[pc]
+        local lo = dfa.bytelo[pc]
+        local hi = dfa.bytehi[pc]
+        for index = 1, #from do
+            if byte >= lo[index] and byte <= hi[index] then
+                local source = from[index]
+                if added[source] ~= true then
+                    added[source] = true
+                    entries[#entries + 1] = source
+                end
+            end
+        end
+    end
+    table.sort(entries)
+
+    return entries
+end
+
+-- The code of a transition into `state`, negative when a match ends
+-- before the byte: one more than the state's offset in the table, so a
+-- search moves between offsets and reads each transition with one lookup.
+local function code(state: integer, matches: boolean): integer
+    local value = (state - 1) * STRIDE + 1
+    return matches and -value or value
+end
+
+-- Computes the transition of `state` on `byte`, or with `byte` negative
+-- the final transition before a side of class `-byte`, and answers its code.
+local function compute(dfa: Dfa, state: integer, byte: integer): integer
+    local ahead = byte < 0 and -byte or CLASSES[byte + 1]
+    local list: {integer} = {}
+    local matches: boolean
+    local undecided: boolean
+    if dfa.backward then
+        matches, undecided = closeback(dfa, state, ahead, list)
+    else
+        matches, undecided = close(dfa, state, ahead, list)
+    end
+    local index = (state - 1) * STRIDE + (byte < 0 and 256 - byte or byte + 1)
+    if undecided then
+        dfa.transitions[index] = QUIT
+        return QUIT
+    end
+    local target: integer = DEAD
+    if byte >= 0 then
+        local entries: {integer}
+        if dfa.backward then
+            entries = stepback(dfa, list, byte)
+        else
+            entries = step(dfa.prog, list, byte)
+        end
+        local matched = not dfa.backward and (dfa.matched[state] or matches)
+        if not dfa.backward and not matched then
+            entries[#entries + 1] = 0
+        end
+        local clears = dfa.clears
+        target = intern(dfa, entries, ahead, matched)
+        if dfa.clears ~= clears then
+            return code(target, matches)
+        end
+    end
+    local value = code(target, matches)
+    dfa.transitions[index] = value
+
+    return value
+end
+
+local function start(dfa: Dfa, behind: integer): integer
+    if known = dfa.starts[behind] then
+        return known
+    end
+    local entries: {integer} = {dfa.backward and 1 or 0}
+    local state = intern(dfa, entries, behind, false)
+    dfa.starts[behind] = state
+
+    return state
+end
+
+local function spend(account: Account?, amount: integer): nil
+    if account ~= nil then
+        work.spend(account, amount)
+    end
+end
+
+-- How many prefilter calls a search makes before judging it, and how many
+-- bytes each must skip on average to be kept.
+local JUDGEAFTER: integer = 64
+local MINSKIP: integer = 4
+
+--- Searches `s` forward from `at` for the end of the leftmost-first match:
+--- the position after its last byte, `NOMATCH` or `GAVEUP`. With `earliest`
+--- it answers the first position where any match ends instead. A `filter`
+--- lets it jump over bytes where no match can start while no thread runs,
+--- when it searches with `string.find` and until it proves to skip too
+--- little to pay for itself; `cursor` remembers that, and where its strings
+--- occur, across the searches of one pass over `s`.
+export function forward(
+    dfa: Dfa,
+    s: string,
+    at: integer,
+    earliest: boolean,
+    filter: Prefilter?,
+    cursor: Cursor?,
+    account: Account?
+): integer
+    local n = #s
+    local clears = dfa.clears
+    local transitions = dfa.transitions
+    local idle = dfa.idle
+    local byteat = string.byte
+    local base = (start(dfa, looks.classat(s, at - 1)) - 1) * STRIDE
+    local position = at
+    local last: integer = NOMATCH
+    local counted = at
+    if cursor == nil or (filter ~= nil and (cursor.useless or filter.kind == prefilter.SCAN)) then
+        -- A byte-by-byte scan costs what a transition does.
+        filter = nil
+    end
+    while position <= n do
+        if filter ~= nil and idle[base] == true then
+            local remembered = cursor as Cursor
+            local candidate = prefilter.find(filter, remembered, s, position)
+            if candidate == 0 then
+                spend(account, position - counted)
+                return last
+            end
+            remembered.calls += 1
+            remembered.skipped += candidate - position
+            if remembered.calls >= JUDGEAFTER and remembered.skipped < MINSKIP * remembered.calls then
+                remembered.useless = true
+                filter = nil
+            end
+            if candidate > position then
+                position = candidate
+                counted = candidate
+                base = (start(dfa, looks.classat(s, position - 1)) - 1) * STRIDE
+            end
+        end
+        local byte = byteat(s, position) ?? 0
+        local value = transitions[base + byte + 1]
+        if value == nil then
+            value = compute(dfa, base // STRIDE + 1, byte)
+            if dfa.clears - clears > MAXCLEARS then
+                return GAVEUP
+            end
+            transitions = dfa.transitions
+            idle = dfa.idle
+        end
+        if value == QUIT then
+            return GAVEUP
+        elseif value < 0 then
+            last = position
+            if earliest then
+                return last
+            end
+            value = -value
+        end
+        base = value - 1
+        if base == 0 then
+            spend(account, position - counted)
+            return last
+        end
+        position += 1
+        if position - counted >= 65536 then
+            spend(account, position - counted)
+            counted = position
+        end
+    end
+    spend(account, position - counted)
+    local value = transitions[base + 256 + CLASSEND]
+    if value == nil then
+        value = compute(dfa, base // STRIDE + 1, -CLASSEND)
+    end
+    if value == QUIT then
+        return GAVEUP
+    elseif value < 0 then
+        last = n + 1
+    end
+
+    return last
+end
+
+--- Searches `s` back from `stop` to no earlier than `at`: the earliest
+--- position a match ending at `stop` starts from, `NOMATCH` or `GAVEUP`.
+export function backward(dfa: Dfa, s: string, stop: integer, at: integer, account: Account?): integer
+    local clears = dfa.clears
+    local transitions = dfa.transitions
+    local byteat = string.byte
+    local base = (start(dfa, looks.classat(s, stop)) - 1) * STRIDE
+    local position = stop
+    local first: integer = NOMATCH
+    spend(account, stop - at)
+    while position > at do
+        local byte = byteat(s, position - 1) ?? 0
+        local value = transitions[base + byte + 1]
+        if value == nil then
+            value = compute(dfa, base // STRIDE + 1, byte)
+            if dfa.clears - clears > MAXCLEARS then
+                return GAVEUP
+            end
+            transitions = dfa.transitions
+        end
+        if value == QUIT then
+            return GAVEUP
+        elseif value < 0 then
+            first = position
+            value = -value
+        end
+        base = value - 1
+        if base == 0 then
+            return first
+        end
+        position -= 1
+    end
+    local class = looks.classat(s, at - 1)
+    local value = transitions[base + 256 + class]
+    if value == nil then
+        value = compute(dfa, base // STRIDE + 1, -class)
+    end
+    if value == QUIT then
+        return GAVEUP
+    elseif value < 0 then
+        first = at
+    end
+
+    return first
+end

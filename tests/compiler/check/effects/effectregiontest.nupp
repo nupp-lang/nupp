@@ -447,6 +447,30 @@ function M.effectFactsCutOffUnchangedAndUnrelatedBodies(): nil
     )
 end
 
+-- What a callee does is read apart from its signature, so a body that starts to
+-- allocate types only its own module again: a caller keeps its types, and one whose
+-- region forbids allocation is still refused.
+function M.aCallerKeepsItsTypesWhenACalleeStartsToAllocate(): nil
+    for _, consumer in ipairs({
+        {text = "local D = require(\"dep\")\nD.quiet()", refused = false},
+        {text = "local D = require(\"dep\")\n@noalloc do D.quiet() end", refused = true},
+    }) do
+        withProject(consumer.text, function(inc, depPath, mainPath)
+            testAssert.eq(#inc.checkFile(mainPath).diags, 0, "quiet does not allocate")
+            for round = 1, 2 do
+                local typed = inc.q.stats.typedModule
+                inc.changeDocument(depPath, PROVIDER:gsub("local n = 1", "local t = {}"))
+                local found = inc.checkFile(mainPath).diags
+                testAssert.eq(inc.q.stats.typedModule, typed + 1, "only the callee is typed again")
+                testAssert.eq(#found, consumer.refused and 1 or 0, "round " .. round)
+                testAssert.eq(found[1] and found[1].code, consumer.refused and "NUPP2710" or nil)
+                inc.changeDocument(depPath, PROVIDER)
+                testAssert.eq(#inc.checkFile(mainPath).diags, 0, "and the refusal goes with the allocation")
+            end
+        end)
+    end
+end
+
 function M.importedRegionAndReturnPathsUseArgumentPositions(): nil
     withProject(
         "local D = require(\"dep\")\nlocal M = {}\nfunction M.forward(target: {n: number}): {n: number} return D.change(target) end\nreturn M",
