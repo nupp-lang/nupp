@@ -1037,7 +1037,7 @@ function M.alteredObjectResultsAreRefused(): nil
     local ids: any = bytecode.typedIds()
     local objects, returned = 0, 0
     for _, fn in ipairs(functions) do
-        local code = fn.code as integer
+        local code, sections = fn.code as integer, fn.typed as integer
         if word(chunk, code + 8) >> 40 & 1 == 1 then
             objects = objects + 1
             local top = chunk:byte(code + 14)
@@ -1046,8 +1046,8 @@ function M.alteredObjectResultsAreRefused(): nil
             refusedChunk(chunk, name, code + 12, "\17", "an object said to be an integer")
             refusedChunk(chunk, name, code + 14, string.char(chunk:byte(code + 15) | 8), "bits past the object")
             refusedChunk(chunk, name, code + 4, "\1\0\0\0", "the table body as the typed one")
-            refusedChunk(chunk, name, fn.typed + 8, string.rep("\0", 8), "an object without its fields")
-            local pool = HEADER + word(chunk, fn.typed)
+            refusedChunk(chunk, name, sections + 8, string.rep("\0", 8), "an object without its fields")
+            local pool = HEADER + word(chunk, sections)
             refusedChunk(chunk, name, pool, "\1", "fields that are a number")
             for pc = 1, fn.count - 1 do
                 local at = code + pc * 16
@@ -1066,8 +1066,9 @@ function M.alteredObjectResultsAreRefused(): nil
     local read = 0
     for _, fn in ipairs(functions) do
         local called = false
-        for pc = 1, fn.count - 1 do
-            local at = fn.code + pc * 16
+        local code, count = fn.code as integer, fn.count as integer
+        for pc = 1, count - 1 do
+            local at = code + pc * 16
             local op = chunk:byte(at + 1)
             called = called or op == ids["CALLT"]
             if called and op == ids["LOADF.I64"] then
