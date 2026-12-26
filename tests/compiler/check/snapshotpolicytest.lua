@@ -505,6 +505,16 @@ function M.preparationMayReopenReadAndAllocate()
     testAssert.eq(#found, 0, "a reopen without truncation, reads and allocation are reversible")
 end
 
+function M.whatALoopOverAnUntypedValueCallsIsStillJudged()
+    local found = prepareDiags(
+        [[
+        for _ in os.execute("echo restored") as any do
+        end]]
+    )
+    testAssert.eq(#found, 1, "the call written in the loop, and nothing the loop itself does")
+    assert(found[1].msg:find("preparing Log spawns a process", 1, true), found[1].msg)
+end
+
 function M.preparationMayNotWriteRequestOrSpawn()
     local found = prepareDiags(
         [[

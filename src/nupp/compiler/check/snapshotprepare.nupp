@@ -136,6 +136,19 @@ local function truncating(mode: any): string?
     return nil
 end
 
+--- The modules whose calls the checker writes in place of a loop, a comparison, a
+--- literal or a conversion to text.
+const PROTOCOL_MODULES: {[string]: boolean} = {["\"nupp.runtime.protocol\""] = true, ["\"nupp.protocol\""] = true,}
+
+--- Whether a call is one the checker wrote in place of other syntax. The author
+--- called nothing there, so only what it is given is judged.
+local function standsForSyntax(node: any): boolean
+    local loader = node.obj and node.obj.obj or nil
+    local module = loader and loader.inserted and loader.args.exprs[1] or nil
+
+    return module ~= nil and PROTOCOL_MODULES[module.token.text] == true
+end
+
 --- The arguments a quiet library call runs as functions, by position.
 const INVOKED_ARGUMENTS: {
     [string]: {integer}
@@ -355,6 +368,12 @@ export function check(c: state.Checker, queries: any, call: any, label: string):
             return
         end
         local kind = node.kind
+        if kind == "call" and standsForSyntax(node) then
+            for _, child in ipairs(node.args) do
+                visit(child, false)
+            end
+            return
+        end
         if kind == "call" or kind == "methodCall" then
             local record = queries and queries.callee and queries.callee(node) or nil
             if record and record.body and owned(record.body) then

@@ -2331,9 +2331,9 @@ export function install(c: state.Checker): state.StatHandlers
     -- A function annotated `@nosuspend` promises it through its type as well, so it
     -- fits a `@nosuspend function(...)` slot wherever it is passed. One annotated
     -- `@unsafe` carries that too, so every call to it needs `@unsafe`.
-    local checkFuncbodyUndeclared = c.checkFuncbody
-    c.checkFuncbody = function(body, selfType)
-        local ft = checkFuncbodyUndeclared(body, selfType)
+    -- The signature published ahead of the body says the same, so a call written above
+    -- the declaration is held to it too.
+    local function promised(body: any, ft: Type): Type
         if body and (body as any).declaredNoSuspend then
             ft = T.withYields(ft, false)
         end
@@ -2342,6 +2342,16 @@ export function install(c: state.Checker): state.StatHandlers
         end
 
         return ft
+    end
+
+    local checkFuncbodyUndeclared = c.checkFuncbody
+    c.checkFuncbody = function(body, selfType)
+        return promised(body, checkFuncbodyUndeclared(body, selfType))
+    end
+
+    local signatureUndeclared = c.signatureOf
+    c.signatureOf = function(body, selfType)
+        return promised(body, signatureUndeclared(body, selfType))
     end
 
     c.apply.checkFuncbodyExpected = function(body, expected)

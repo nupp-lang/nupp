@@ -3245,13 +3245,20 @@ export function check(
 
         for _, stat in ipairs(S.field(view, block, "stats") or {}) do
             local decl = stat
-            while decl and S.kind(view, decl) == "pragmaStmt" do
+            -- What a function's annotations promise its callers is part of the
+            -- signature published here, before the annotations themselves are checked.
+            local declaredUnsafe, declaredNoSuspend = false, false
+            while decl and (S.kind(view, decl) == "pragmaStmt" or S.kind(view, decl) == "exportStmt") do
+                local annotation = S.kind(view, decl) == "pragmaStmt" and S.field(view, decl, "name") or nil
+                declaredUnsafe = declaredUnsafe or annotation ~= nil and annotation.text == "unsafe"
+                declaredNoSuspend = declaredNoSuspend or annotation ~= nil and annotation.text == "nosuspend"
                 decl = S.field(view, decl, "stat")
             end
-            if decl and S.kind(view, decl) == "exportStmt" then
-                decl = S.field(view, decl, "stat")
-                while decl and S.kind(view, decl) == "pragmaStmt" do
-                    decl = S.field(view, decl, "stat")
+            if decl and (S.kind(view, decl) == "localFuncStmt" or S.kind(view, decl) == "funcStmt") then
+                local body = S.field(view, decl, "body")
+                if body then
+                    body.declaredUnsafe = declaredUnsafe or nil
+                    body.declaredNoSuspend = declaredNoSuspend or nil
                 end
             end
             if decl
