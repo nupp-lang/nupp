@@ -222,9 +222,13 @@ An image has a header and sections:
 | Header | Magic, format version, feature flags (vector widths, atomics, suspension, `any`), build identity |
 | Code | Each function's words, constant pool and frame layout table |
 | Interfaces | Exports, signatures with effect bounds and `noYield`, layouts, type ids, dependency digests |
-| Debug | Source spans and symbol names |
+| Debug | Optional: source spans, symbol names and the [debug rows](../../../todo/runtime/debugger.md#debug-rows) that say where each variable lives |
 | Frozen region | The start-up heap: comptime results, assets and state frozen at build time, written in the snapshot's typed encoding |
 | Native code | Optional, per target: tier 2 output compiled ahead of time, keyed by function identity and backend version |
+
+Each section names its kind and its length and says whether it is optional. A
+reader skips an optional section it doesn't know, and refuses an image with
+any other section it doesn't know.
 
 The frozen region uses the encoding that
 [`snapshot-typed-encoding`](../../../todo/runtime/snapshot-policies.md#tasks)
