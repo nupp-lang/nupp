@@ -60,6 +60,14 @@ The same rule reaches `nupp.lua`: the pinned image reads that manifest, so a
 manifest key it does not know about fails every build before anything is
 compiled.
 
+A command rebuilds the compiler when its sources changed. If that build
+fails, `fmt`, `run`, `lsp` and the like run the last compiler that did build
+and say so. `test`, `check`, `fixpoint` and `--version`, and every command in
+CI, fail instead, since the old compiler's answer says nothing about the
+change. `NUPP_CORE_FALLBACK=1` lets them run on it, for a check of source
+while the compiler is broken. To build as a step of its own, run
+`./bin/nupp --version`: it exits nonzero when the build fails.
+
 ### Worktree setup
 
 Use the repository helper so a new worktree seeds the content-validated

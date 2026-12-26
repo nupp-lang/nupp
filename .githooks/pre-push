@@ -141,6 +141,11 @@ for file in $present; do
 done
 [ -n "$modules" ] || exit 0
 
+# The last compiler that built asks this as well as a new one would, and a
+# check that did not run would pass for one that found nothing.
+NUPP_CORE_FALLBACK=1
+export NUPP_CORE_FALLBACK
+
 # shellcheck disable=SC2086
 if ./bin/nupp check --json $modules 2>/dev/null | grep -q '"code":"NUPP2520"'; then
     printf 'nupp: this push spells module paths that should be imports:\n\n' >&2
