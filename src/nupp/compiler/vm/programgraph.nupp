@@ -888,6 +888,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- a stored fixed vector field is read and written by, by key
         -- (taggedstructs.vectorSites).
         laneStorage = {},
+        -- The struct elements read through a pointer for a field alone
+        -- (taggedstructs.pointedPlace).
+        pointedPlaces = {},
         -- By struct declaration, the callsite of the struct provider's
         -- `declare` (taggedstructs.declare).
         structDeclares = {},
@@ -1973,6 +1976,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         if lane then
             local item = {id = #p.calls, owner = owner.id, node = lane, lane = node}
             p.calls[#p.calls + 1], p.callByNode[lane], p.laneCalls[node] = item, item, item
+        end
+        if taggedstructs.pointedPlace(node) then
+            p.pointedPlaces[node.obj] = true
         end
         -- A stored fixed vector field is read and written by the lane
         -- runtime, each call at a callsite of its own.

@@ -334,6 +334,33 @@ local point = Vec2(3.0, 4.0)
 print(length(point)) -- the struct value is taken by address
 ```
 
+Inside `@unsafe do`, `p[i]` is element `i` of what `p` points at, counting from
+0 and moving by whole elements. It is read and written as an element of a C
+array is: a number converts to the element's width, `p[i].x` reaches a field of
+a struct, `p[i]` alone is a view of that struct's bytes, and a negative `i`
+reaches back from `p`. A `voidptr` has no element size, so indexing one is
+refused.
+
+```nupp
+cdef function malloc(bytes: uint64): voidptr
+cdef function free(takes block: voidptr)
+
+local block = malloc(16ULL)
+@unsafe do
+    local values = block as int32*
+    values[0] = 7
+    values[1] = values[0] + 1
+    values[1] *= 2
+    print(values[1]) -- 16
+end
+free(block)
+```
+
+Nothing checks `i` against memory C allocated. A pointer taken from a Nupp
+struct or C array keeps that value's bounds, and an index past them stops the
+program. So does indexing a null pointer, or an index that is not a whole
+number.
+
 Every pointer that `import-c` generates is nullable, because a C header does not
 say which pointers may be NULL. See [c-interop.md](../../runtime/c-interop/index.md)
 for what a C boundary adds to a pointer.
