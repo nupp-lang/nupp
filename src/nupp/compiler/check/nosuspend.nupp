@@ -42,7 +42,7 @@ export type Ops = {
     @readonly region: function(any),
     @readonly call: function(any),
     @readonly obligation: function(any),
-    @readonly iterator: function(any, any),
+    @readonly iterator: function(any, any, any),
     @readonly contract: function(any, string): any,
     @readonly callback: function(any, string),
     @readonly cleanup: function(any, any),
@@ -112,6 +112,20 @@ export function install(c: state.Checker): Ops
         return target
     end
 
+    -- Whether the method that defines a candidate's operator was found unable to
+    -- suspend. The operator's contract was copied from the method before its body
+    -- was judged, and the type's member carries the answer.
+    local function methodStaysQuiet(candidate: any): boolean
+        local owner = candidate.receiver and T.unwrapOwnership(candidate.receiver) or nil
+        if owner == nil or owner.tag ~= "nominal" or not (owner.metamethods or {})[candidate.method] then
+            return false
+        end
+        local method = (owner.byname or {})[candidate.method]
+        method = method and T.unwrapOwnership(method) or nil
+
+        return method ~= nil and method.tag == "func" and method.noYield == true
+    end
+
     --- Registers the implicit call a generic `for` makes to its iterator, if a region
     --- encloses the loop.
     ---
@@ -122,7 +136,8 @@ export function install(c: state.Checker): Ops
     ---
     --- @param stat the loop
     --- @param iteratorType the type of what the header's first expression answered
-    function ops.iterator(stat: any, iteratorType: any)
+    --- @param receiver the type of the value called, where a `__call` answers for it
+    function ops.iterator(stat: any, iteratorType: any, receiver: any)
         if c.noSuspendDepth <= 0 or not stat then
             return
         end
@@ -133,6 +148,8 @@ export function install(c: state.Checker): Ops
             calleeType = iteratorType and iteratorType.tag == "func" and iteratorType or nil,
             code = "NUPP2701",
             iterator = true,
+            receiver = receiver,
+            method = "__call",
         }
     end
 
@@ -151,7 +168,14 @@ export function install(c: state.Checker): Ops
         if c.noSuspendDepth <= 0 or not site then
             return nil
         end
-        local candidate = {call = site, calleeType = nil, code = "NUPP2701", operation = operation}
+        local candidate = {
+            call = site,
+            calleeType = nil,
+            code = "NUPP2701",
+            operation = operation,
+            receiver = nil,
+            method = operation,
+        }
         candidates[#candidates + 1] = candidate
 
         return candidate
@@ -481,7 +505,7 @@ export function install(c: state.Checker): Ops
                     target = signatureOf(call)
                 end
                 if target and target.tag == "func" then
-                    mayYield = not target.noYield
+                    mayYield = not target.noYield and not methodStaysQuiet(candidate)
                     why = "may suspend"
                 else
                     -- Nothing resolved it at all. A call the compiler cannot follow is

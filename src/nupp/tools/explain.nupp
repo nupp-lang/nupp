@@ -534,7 +534,8 @@ local ENTRIES: {any} = {
         summary = "A declaration contains an invalid or conflicting member",
         rule = "A declaration has one member of a given name and capability. "
         .. "Duplicate fields, methods with the same parameter pack, conflicting "
-        .. "static and instance members, unknown metamethods, and incompatible "
+        .. "static and instance members, a protocol method such as `__add` with the "
+        .. "wrong signature or without the method it needs, and incompatible "
         .. "interface overrides cannot describe one coherent contract. A method "
         .. "overriding a child interface's inherited slot must say @override; a "
         .. "concrete implementor needs it when replacing inherited default behavior.\n\n"
@@ -625,18 +626,11 @@ local ENTRIES: {any} = {
         .. "`__index` and `__newindex` are a table to defer to or a function "
         .. "to run, and everything else it knows is called.\n\n"
         .. "Only a literal is checked. What a function returns cannot be "
-        .. "seen from here, so a computed metatable stays unchecked.",
-        wrong = "local record I64\n    v: integer\n"
-        .. "    metamethod __add: function(self: I64, other: I64): I64\n"
-        .. "end\n\nlocal x = I64(v = 1)\n"
-        .. "setmetatable(x, {__add = \"not a function\"})\n\nreturn x\n",
-        right = "local record I64\n    v: integer\n"
-        .. "    metamethod __add: function(self: I64, other: I64): I64\n"
-        .. "end\n\nlocal x = I64(v = 1)\n"
-        .. "setmetatable(x, {__add = function(a: I64, b: I64): I64\n"
-        .. "    return I64(v = a.v + b.v)\nend})\n\nreturn x\n",
+        .. "seen from here, so a computed metatable stays unchecked.\n\n"
+        .. "Only the standard library's own modules can report this: a program "
+        .. "has no metatables, and gets NUPP2161 instead.",
         related = {"NUPP2118", "NUPP2006"},
-        docs = "docs/learn/language/metamethods.md#checking-a-metatable-literal",
+        docs = "docs/learn/language/metamethods.md#retired-names",
     },
     {
         code = "NUPP2124",
@@ -867,6 +861,44 @@ return use
         docs = "docs/learn/projects/build.md#migrating-to-edition-2",
     },
     {
+        code = "NUPP2161",
+        summary = "A module uses a metatable function",
+        rule = "Nupp has no metatables: a type's behavior is the methods with reserved names in "
+        .. "its declaration. Where a program called `setmetatable`, declare a record and define "
+        .. "its operators, indexing or call as methods. Where it called `getmetatable`, test the "
+        .. "value's type with `is`. `.lua` files keep both functions.",
+        wrong = "local point = setmetatable({x = 1}, {\n    __len = function(): integer\n"
+        .. "        return 1\n    end\n})\nreturn #point\n",
+        right = "local record Point\n    x: integer\n\n    function __len(self): integer\n"
+        .. "        return self.x\n    end\nend\n\nlocal point = Point(x = 1)\nreturn #point\n",
+        related = {"NUPP2162", "NUPP2160"},
+        docs = "docs/learn/language/metamethods.md#retired-names",
+    },
+    {
+        code = "NUPP2162",
+        summary = "A module calls a `raw` table function",
+        rule = "Without metatables, indexing a table is what `rawget` and `rawset` did, `==` is "
+        .. "what `rawequal` did, and `#` is what `rawlen` did. The fix writes the operation. "
+        .. "`.lua` files keep the four functions.",
+        wrong = "local names: {[string]: string} = {}\nrawset(names, \"a\", \"Ada\")\nreturn names\n",
+        right = "local names: {[string]: string} = {}\nnames[\"a\"] = \"Ada\"\nreturn names\n",
+        related = {"NUPP2161"},
+        docs = "docs/learn/language/metamethods.md#retired-names",
+    },
+    {
+        code = "NUPP2160",
+        summary = "A type declares a `metamethod`",
+        rule = "A type defines what an operator does with a method of that name in its body, so "
+        .. "there is no separate declaration to install a function for. When the module installs "
+        .. "the function, the fix moves it into the body as the method.",
+        wrong = "local record Span\n    size: integer\n    metamethod __len: function(self): integer\n"
+        .. "end\n\nSpan.__len = function(self: Span): integer\n    return self.size\nend\nreturn Span\n",
+        right = "local record Span\n    size: integer\n\n    function __len(self): integer\n"
+        .. "        return self.size\n    end\nend\nreturn Span\n",
+        related = {"NUPP2118", "NUPP2161"},
+        docs = "docs/learn/language/metamethods.md#retired-names",
+    },
+    {
         code = "NUPP2154",
         summary = "An empty `{}` in an edition 2 package has no type to take",
         rule = "Edition 2 has no untyped table: a `{}` takes the type its destination expects, "
@@ -1073,9 +1105,9 @@ return use
         .. "nothing past the last parameter may be written, and a bare name is an "
         .. "application with none. Left unchecked the result was a type whose parameters "
         .. "nothing had bound, which fits no value the program can build and surfaces "
-        .. "instead as a mismatch between two types that print the same. `Type<Box>` and "
-        .. "`metatable<Box>` name the declaration rather than one of its values and so "
-        .. "take no arguments, and inside its own body a declaration means itself "
+        .. "instead as a mismatch between two types that print the same. `Type<Box>` names "
+        .. "the declaration rather than one of its values and so "
+        .. "takes no arguments, and inside its own body a declaration means itself "
         .. "applied to its own parameters.",
         wrong = "local record Pair<A, B>\n    a: A\n    b: B\nend\n\n"
         .. "local half: Pair<integer> = nil as any\n\nreturn half\n",
@@ -2038,7 +2070,7 @@ ENTRIES[
     code = "NUPP2003",
     summary = "An operator's operand types cannot support what it does",
     rule = "Each operator accepts specific operand types or an applicable "
-    .. "metamethod contract. A set operator requires two sets with the same "
+    .. "operator method. A set operator requires two sets with the same "
     .. "element type.",
     wrong = "local left = table.createset(\"red\")\nlocal right = table.createset(1)\n"
     .. "local result: table.Set<string> = left | right\nreturn result\n",

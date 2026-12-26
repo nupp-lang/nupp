@@ -380,7 +380,7 @@ local record Policy<M is core.Member> is plans.Policy<M>
     end
 
     function select(self, member: M, direction: core.Direction): plans.Selection
-        assert2(getmetatable(member) == Property, "OpenAPI policy needs its own property handles")
+        assert2(member is Property, "OpenAPI policy needs its own property handles")
         local property = member as Property
         if self.view == "request" and property.readOnly or self.view == "response" and property.writeOnly then
             return "omit"
@@ -404,7 +404,7 @@ local record Factory is plans.PolicyFactory
         if documentPolicy ~= nil then
             return documentPolicy
         end
-        assert2(getmetatable(member) == Property, "OpenAPI policy needs its own model")
+        assert2(member is Property, "OpenAPI policy needs its own model")
 
         return Policy<M>(view = self.view)
     end

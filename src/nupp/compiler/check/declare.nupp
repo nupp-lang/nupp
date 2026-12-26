@@ -22,6 +22,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local lexer = require("nupp.compiler.syntax.lexer")
 local operators = require("nupp.compiler.check.operators")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local predicate = require("nupp.compiler.types.predicate")
 local methodslots = require("nupp.compiler.check.methodslots")
 local state = require("nupp.compiler.check.state")
@@ -538,8 +539,8 @@ export function install(
                 -- `__pairs` on the metatype, and a serializer that walks tables
                 -- refuses it outright -- a foreign encoder may raise \"cannot
                 -- serialize 'cdata'\" with no hook to install.
-                "an instance is cdata, not a table: `pairs` needs a `__pairs` "
-                .. "metamethod, and a serializer that walks tables will refuse it "
+                "an instance is cdata, not a table: a loop needs an `__iter` "
+                .. "method, and a serializer that walks tables will refuse it "
                 .. "unless it is converted first",
             }
         })
@@ -1915,6 +1916,11 @@ export function install(
                 end
             end
         end
+        local own = protocolmethods.cleanup(stat)
+        if own then
+            claimed = true
+            cleanup, method = cleanup or T.methodCleanup(own), method or own
+        end
         local before = n.inherentCleanup
         local changed = n.intrinsicAffineClaim ~= claimed
             or (before and before.id) ~= (cleanup and cleanup.id)
@@ -2204,6 +2210,18 @@ export function install(
                             n.metamethods[name] = substType(inherited, selfMap)
                         end
                     end
+                end
+            end
+            local ownCleanup = protocolmethods.cleanup(stat)
+            if ownCleanup then
+                -- `__close` and `__drop` are the type's cleanup, as an `Affine`
+                -- claim naming the method would make them.
+                local declared = T.methodCleanup(ownCleanup)
+                n.intrinsicAffineClaim = true
+                if n.inherentCleanup and n.inherentCleanup.id ~= declared.id then
+                    c.diag("NUPP2615", stat.name, ("%s inherits a cleanup besides %s"):format(n.name, ownCleanup))
+                else
+                    n.inherentCleanup, n.terminalMethod = declared, ownCleanup
                 end
             end
             c.derives.claim(stat, n)
@@ -3176,15 +3194,37 @@ export function install(
                 checkInheritedRefinements(stat, n)
                 local globals = c.env and c.env.globalTypes
                 local set = globals and globals.Set
-                if stat.declKind == "record" and set and set.tag == "nominal" and inheritsDeclaration(n, set) then
+                local setRecord = stat.declKind == "record"
+                    and set ~= nil
+                    and set.tag == "nominal"
+                    and inheritsDeclaration(n, set)
+                local setOwned: {[string]: boolean} = {}
+                if setRecord then
                     -- The pinned compiler can build an inline operator body. Only
                     -- the current compiler can read its explicit Set contract.
                     for _, name in ipairs(setOverrides) do
                         local signatures = inlineSignatures[name]
+                        setOwned[name] = true
                         if n.metamethods[name] == nil and signatures and #signatures == 1 then
                             n.metamethods[name] = signatures[1]
                         end
                     end
+                end
+                if not stat.isAnnotationDefinition then
+                    -- The standard library's records keep the text the runtime gives
+                    -- any table, since its seed prints them so.
+                    stat.programRecord = stat.declKind == "record" and not c.standardLibrary
+                    protocolmethods.publish(
+                        c,
+                        stat,
+                        n,
+                        generics.ownInstance(n),
+                        inlineSignatures,
+                        inlineDeclarations,
+                        staticSignatures,
+                        localMetamethods,
+                        setOwned
+                    )
                 end
                 -- The declaration's surface is complete. Its applications made while
                 -- it was being filled are completed as one made now would be, and

@@ -8,6 +8,7 @@ module nupp.runtime.systeminfo
 const system = require("nupp.runtime.system")
 const target = require("nupp.runtime.target")
 const messages = require("io.internal.files.messages")
+local metatable = require("nupp.internal.metatable")
 
 const _SUSPENSION_REQUIRES = "@requires-dynamically nupp.suspension"
 const _EFFECTS_REQUIRES = "@requires-dynamically nupp.runtime.browser.effects"
@@ -116,7 +117,7 @@ local function queryFilesystem(): messages.FsCaps
         persist = persistent,
     }
 
-    return setmetatable({}, {__index = fields, __newindex = immutable, __metatable = false}) as messages.FsCaps
+    return metatable.set({}, {__index = fields, __newindex = immutable, __metatable = false}) as messages.FsCaps
 end
 
 --- Returns the shared filesystem capability report without loading file I/O.
@@ -131,7 +132,7 @@ local fields: any = {
     endianness = system.endianness,
     pointerbits = system.pointerBits,
 }
-local report: Info = setmetatable({}, {
+local report: Info = metatable.set({}, {
     __index = function(_: any, name: string): any
         if name == "fs" then
             return filesystem()

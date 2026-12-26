@@ -3,7 +3,8 @@ module nupp.compiler.vm.nativeos
 local unit = require("nupp.compiler.vm.nativeunit")
 local physical = require("nupp.compiler.vm.nativephysical")
 local effects = require("nupp.compiler.vm.helpercontract")
-local issued: any = setmetatable({}, {__mode = "k"})
+local metatable = require("nupp.internal.metatable")
+local issued: any = metatable.weak("k")
 local definitions = {
     -- The bridge's imports: the blocking-work pool (the workers' owner's),
     -- and the dynamic loader. Pages, entropy and the program's arguments
@@ -143,7 +144,7 @@ local function foreignKind(given: any): string
 end
 
 local function same(actual: any, expected: any): nil
-    need(type(actual) == "table" and getmetatable(actual) == nil, "plain contract required")
+    need(type(actual) == "table" and metatable.get(actual) == nil, "plain contract required")
     for key, value in pairs(actual) do
         need(expected[key] == value, "contract field changed")
     end

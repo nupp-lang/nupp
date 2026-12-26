@@ -26,6 +26,8 @@ local mutation = require("nupp.compiler.check.mutation")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local settypes = require("nupp.compiler.types.settypes")
 local state = require("nupp.compiler.check.state")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local editiontables = require("nupp.compiler.check.editiontables")
 local S = require("nupp.compiler.check.syntaxreads")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
@@ -1121,6 +1123,10 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.assignStmt = function(stat: cst.AssignStmt)
+        if protocolrewrite.assign(c, stat) then
+            c.checkStat(stat)
+            return
+        end
         local values = S.field(view, stat, "exprs") or {}
         local valueCount = #values
         -- A binding that already has a declared type is a destination like an
@@ -1640,6 +1646,10 @@ export function install(c: state.Checker): state.StatHandlers
         if not assignTarget or not value or not opTok then
             return
         end
+        if protocolrewrite.compound(c, stat) then
+            c.checkStat(stat)
+            return
+        end
         local targetT = c.infer(assignTarget)
         if constModuleField(assignTarget) then
             c.diag("NUPP2008", assignTarget, "cannot assign to const module field")
@@ -1667,7 +1677,11 @@ export function install(c: state.Checker): state.StatHandlers
             require("nupp.compiler.capabilities").demand(c, "bitops", opTok)
         end
         local operandsFit = true
-        if op == "??" then
+        local method = protocolmethods.operator(op)
+        local byMethod = method ~= nil and (c.metamethodOf(targetT, method) or c.metamethodOf(valueT, method)) ~= nil
+        if byMethod then
+            -- The operation below holds the operands to the method's contract.
+        elseif op == "??" then
             if targetTok then
                 local entry = c.lookupEntry(targetTok.text)
                 if entry and entry.ann then

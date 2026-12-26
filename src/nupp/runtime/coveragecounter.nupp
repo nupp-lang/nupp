@@ -13,6 +13,8 @@ at each hit so a harness that swaps the global counts into its own.
 ]]
 module nupp.runtime.coveragecounter
 
+local metatable = require("nupp.internal.metatable")
+
 local function count(path: string, key: string): nil
     local state: any = rawget(_G, "__nuppCoverage")
     if type(state) ~= "table" then
@@ -35,7 +37,7 @@ local files: {[string]: any} = {}
 local function fileOf(_: any, path: string): any
     local file = files[path]
     if file == nil then
-        file = setmetatable({}, {
+        file = metatable.set({}, {
             __newindex = function(_: any, key: string, _: any): nil
                 count(path, key)
             end
@@ -46,4 +48,4 @@ local function fileOf(_: any, path: string): any
     return file
 end
 
-export = setmetatable({}, {__index = fileOf})
+export = metatable.set({}, {__index = fileOf})

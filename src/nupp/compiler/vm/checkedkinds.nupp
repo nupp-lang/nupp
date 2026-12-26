@@ -19,12 +19,14 @@ class from its kind is unboxed by a checked `UNBOX`, which raises rather than
 misreads, and never assumed.
 ]]
 
+local metatable = require("nupp.internal.metatable")
+
 -- By graph, the function that answers its values' kinds. Weak in the graph,
 -- so a kind lives exactly as long as the graph it describes.
-const recorded: {[any]: function(): {[integer]: string}} = setmetatable({}, {__mode = "k"})
+const recorded: {[any]: function(): {[integer]: string}} = metatable.weak("k")
 
 -- By graph, the kinds once worked out.
-const answered: {[any]: {[integer]: string}} = setmetatable({}, {__mode = "k"})
+const answered: {[any]: {[integer]: string}} = metatable.weak("k")
 
 --- Records that graph `g`'s value kinds are what `kinds` answers.
 export function record(g: any, kinds: function(): {[integer]: string}): nil

@@ -2,6 +2,7 @@
 -- writes the bytes the plain codec writes for the same checkpoint. Each case
 -- suspends a coroutine holding a graph and saves it both ways: by the walk
 -- alone, which refuses the codec's fallback, and by the codec.
+local legacy: any = require("tests.helpers.legacymetatables")
 local coresnapshot = require("nupp.runtime.provider.coresnapshot")
 local storage = require("nupp.runtime.storage")
 -- The suspended closures reach the library through these upvalues rather
@@ -122,12 +123,12 @@ function M.recordsSetsAndMetatablesMatchTheCodec(): nil
         points = points,
         segment = Segment(from = origin, to = points[1], weight = {1, 2}),
         members = table.createset(1, 2, "three", origin),
-        decorated = setmetatable({value = 1}, methods),
-        alsoDecorated = setmetatable({value = 2}, methods)
+        decorated = legacy.set({value = 1}, methods),
+        alsoDecorated = legacy.set({value = 2}, methods)
     }
     local value = restored(sameBytes(suspended(graph)))
     assert(value.segment.from == value.origin and value.points[300].label == "p300")
-    assert(getmetatable(value.decorated) == getmetatable(value.alsoDecorated))
+    assert(legacy.get(value.decorated) == legacy.get(value.alsoDecorated))
 end
 
 function M.closuresCellsAndThreadsMatchTheCodec(): nil

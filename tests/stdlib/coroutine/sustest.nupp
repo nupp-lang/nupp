@@ -4,6 +4,7 @@
 -- checks: a subscription that completes during the call must not build a park, must not
 -- consult a handler, and must answer straight through.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 local testAssert = require("assert")
 -- The checker's view of `coroutine` names only what is declared; the cases
@@ -111,7 +112,7 @@ function M.wrapPreservesArgumentsYieldsResultsAndFailures(): nil
         error(failure, 0)
     end)
     ok, problem = pcall(body)
-    assert(not ok and rawequal(problem, failure), "error identity survives wrap")
+    assert(not ok and legacy.rawequal(problem, failure), "error identity survives wrap")
     body = coroutine.wrap(function(): nil
         error("wrapped failure", 0)
     end)

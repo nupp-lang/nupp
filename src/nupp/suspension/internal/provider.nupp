@@ -24,6 +24,7 @@ implementation at require-time; scheduling operations retain it directly.
 ]]
 
 local contract = require("nupp.suspension.contracts")
+local metatable = require("nupp.internal.metatable")
 
 --- How many times a release drives the readiness pumps waiting for an abandoned park to
 --- finish unwinding. A handler that has not finished by then is not going to: the point
@@ -185,7 +186,7 @@ local function addSource(
     active: (function(Source): boolean)?
 ): any
     providerState.sourceSequence = providerState.sourceSequence + 1
-    local source = setmetatable(
+    local source = metatable.set(
         {
             release = SourceMT.release,
             name = name,
@@ -470,7 +471,7 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
         end
     end
 
-    local context = setmetatable({_handler = handler, owned = nil, _associated = nil}, ContextMT)
+    local context = metatable.set({_handler = handler, owned = nil, _associated = nil}, ContextMT)
     -- Protected, because a subscription that registers a pump and *then* raises would
     -- otherwise leave that pump polling for a wait nobody is doing.
     local subscribed, cancel = pcall(subscribe, resume, context as Context)
@@ -548,7 +549,7 @@ export function suspend<T>(operation: string, subscribe: function(function(T), C
         current._parks[ticket] = true
     end
 
-    local waiting = setmetatable(
+    local waiting = metatable.set(
         {
             operation = operation,
             context = context,
@@ -1020,7 +1021,7 @@ end
 export function derive(base: Waiting, ready: function(): boolean, arm: function(function(): nil): nil): Waiting
     const src = base as any
 
-    return setmetatable(
+    return metatable.set(
         {
             operation = base.operation,
             context = src.context,

@@ -3,6 +3,7 @@
 -- representation the target cannot use before anything reads it.
 local test = require("assert")
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local fixtures: any = loader("helpers.providerstate")
 local M = {}
 
@@ -23,9 +24,9 @@ function M.facadesRetainSelectedRepresentationMembers(): nil
     local storage: any = {representation = "native", structs = structs, allocbytes = allocateBytes}
     local load = runtime(storage)
 
-    test(rawequal(load("nupp.runtime.storage").allocateBytes, allocateBytes), "the facade keeps the allocator")
+    test(legacy.rawequal(load("nupp.runtime.storage").allocateBytes, allocateBytes), "the facade keeps the allocator")
     test(storage.allocateBytes == nil, "the implementation has no preceding public allocation key")
-    test(rawequal(load("nupp.runtime.structvalue"), structs), "the facade keeps the structs")
+    test(legacy.rawequal(load("nupp.runtime.structvalue"), structs), "the facade keeps the structs")
 end
 
 -- base-passes: moved from `spirepresentationtest.lua`, with this suite's helpers.
@@ -55,9 +56,9 @@ function M.spanKeepsItsPrivateStorageHooks(): nil
         "__columnWrite",
         "__sharedRef"
     }) do
-        local hook = rawget(span, name)
+        local hook = legacy.rawget(span, name)
         test(type(hook) == "function", name)
-        test(rawequal(rawget(loader("nupp.mem.span"), name), hook), name)
+        test(legacy.rawequal(legacy.rawget(loader("nupp.mem.span"), name), hook), name)
     end
 end
 

@@ -35,21 +35,19 @@ end
 show("record", c.n, 500500)
 show("varargMethod", c:sum(1, 2, 3), 500506)
 
-local Class: any = {}
-Class.__index = Class
-function Class.new(v: number): any
-    return setmetatable({v = v}, Class)
+local record Class
+    v: number
+
+    function get(self): number
+        return self.v
+    end
+
+    function pair(self): (number, number)
+        return self.v, self.v * 2
+    end
 end
 
-function Class:get(): number
-    return self.v
-end
-
-function Class:pair(): (number, number)
-    return self.v, self.v * 2
-end
-
-local obj: any = Class.new(21)
+local obj: any = Class(v = 21)
 show("table", obj:get(), 21)
 local p, q = obj:pair()
 show("pair", p + q, 63)
@@ -66,14 +64,16 @@ end
 show("stringLoop", total, 3000 + 9 + 180 + 2700 + 8004)
 
 local resolved = 0
-local Dynamic: any = setmetatable({}, {
-    __index = function(_: any, key: string): any
+local record Resolver
+    function __index(self, key: string): any
         resolved = resolved + 1
+
         return function(self: any, x: number): number
             return x * 3
         end
     end
-})
+end
+local Dynamic: any = Resolver()
 show("indexFunction", Dynamic:triple(5), 15)
 show("resolvedOnce", resolved, 1)
 

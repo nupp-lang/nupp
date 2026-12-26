@@ -12,6 +12,7 @@
 -- These are what a scope holds over its life, `run`, and the coroutines a
 -- task runs.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 loader("nupp.runtime.standardcoroutine")
 local testAssert = require("assert")
 local tasks: any = require("coroutine")
@@ -169,7 +170,7 @@ end
 function M.runRaisesAChildsFailureAsItself(): nil
     -- The failure reaches the body where it waits. It is the scope's, not the body's,
     -- so it is raised once and as itself rather than wrapped beside a copy.
-    local failure: any = setmetatable({}, {
+    local failure: any = legacy.set({}, {
         __tostring = function()
             return "the child failed"
         end
@@ -286,7 +287,7 @@ function M.threadsTakeCoroutineMethodsAndBoundArguments(): nil
     testAssert.eq(again, true)
     testAssert.eq(total, 309)
     testAssert.eq(co:status(), "dead")
-    testAssert.eq((getmetatable(co) as any).__index, coroutine)
+    testAssert.eq((legacy.get(co) as any).__index, coroutine)
 end
 
 -- A raw coroutine started inside a managed task inherits its frame: the raw wait is

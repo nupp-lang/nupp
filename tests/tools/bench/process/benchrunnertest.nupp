@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local fixture: any = loader("helpers.benchprocess")
 local testAssert: any = fixture.testAssert
 local json: any = fixture.json
@@ -641,7 +642,7 @@ function M.aBaselineSchemaIsCheckedWhereItIsRead(): nil
             renamed[key] = rename(item)
         end
 
-        return setmetatable(renamed, getmetatable(value))
+        return legacy.set(renamed, legacy.get(value))
     end
 
     local compared = ("--case '^fixed$' --forks 12 --baseline %q --margin 5"):format(baseline)

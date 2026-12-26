@@ -8,6 +8,7 @@
 -- and one not. The bridge itself links no builtin's library on any platform, which
 -- is read from the scripts that build it.
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local json: any = loader("testjson")
 local closure: any = loader("tools.packaging.builtinclosure")
 
@@ -26,7 +27,7 @@ function M.resolvesTheStandardSidecarNamedByTheBundle(): nil
     local reference = "@" .. relative
     local path = "/pinned/" .. filename
     local lookups = 0
-    local bindings = setmetatable({}, {
+    local bindings = legacy.set({}, {
         __index = function(_, name)
             assert(name == "nuppzlib", name)
             lookups = lookups + 1

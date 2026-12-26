@@ -1,5 +1,7 @@
 module nupp.serde.internal.errors
 
+local metatable = require("nupp.internal.metatable")
+
 --- What kind of failure an `Error` is.
 ---
 --- `syntax` is malformed input, `limit` an exceeded limit, `unsupported` a
@@ -64,7 +66,7 @@ end
 --- @param byte the input offset to record on a new error, or nil
 --- @return the error
 export function wrap(problem: unknown, path: string, byte: integer?): Error
-    if getmetatable(problem) == Error then
+    if metatable.get(problem) == Error then
         return problem as Error
     end
     local ok, message = pcall(tostring, problem)

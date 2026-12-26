@@ -1,4 +1,5 @@
 local loader: any = require
+local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local query: any = loader("nupp.compiler.project.query")
 local incremental: any = loader("nupp.compiler.project.incremental")
@@ -1133,7 +1134,7 @@ function M.bundledModulesAreLoadedWhenSomethingAsksForThem(): nil
         -- again, which is what every unresolved name in a project would
         -- otherwise do on every lookup.
         testAssert.eq(env.bundled["not.a.bundled.module"], false, "an unbundled name is absent, not a failure")
-        testAssert.eq(rawget(env.bundled, "not.a.bundled.module"), false, "and the absence is remembered")
+        testAssert.eq(legacy.rawget(env.bundled, "not.a.bundled.module"), false, "and the absence is remembered")
     end)
 
     check.check = original
