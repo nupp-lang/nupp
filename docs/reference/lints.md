@@ -61,6 +61,7 @@ Every lint has a name and a stable code.
 | `inline-module-path` | `NUPP2520` | style | warning |
 | `false-default` | `NUPP2521` | correctness | error |
 | `snapshot-field-override` | `NUPP2522` | style | warning |
+| `redundant-alias` | `NUPP2523` | style | off |
 
 The name is what you write in configuration and suppressions; the code is what
 survives renaming and what tooling keys on. Either is accepted everywhere.
@@ -628,6 +629,23 @@ be trusted to call the builtin.
 its answer depends on the file alone. To fail a check on this lint without
 moving the project's level, `nupp check --deny inline-module-path` reports it as
 an error for that run.
+
+### `redundant-alias`
+
+A local alias that only repeats the name it copies saves a few letters and hides
+where the value comes from, so a search for `gpu.install` misses its uses. The
+lint asks for the qualified name at each use. It is off by default.
+
+```nupp:fragment
+import app.gpu
+
+const install = gpu.install     -- reported
+const onReady = gpu.install     -- says what the function is for
+```
+
+The fix deletes the alias and writes `gpu.install` at each use. A name that
+says something else is never reported, and neither is an alias that is assigned
+again.
 
 ### `false-default`
 

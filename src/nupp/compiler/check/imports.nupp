@@ -192,6 +192,33 @@ export function settle(c: state.Checker, stat: any): boolean
     return false
 end
 
+--- What an import with braces reads, its type selections settled: a type its module
+--- keeps nothing for at run time is a selection of the type alone, however the file
+--- uses the name.
+---
+--- @return what the module exports, when it could be read
+export function selected(c: state.Checker, stat: any): any
+    local env: any = c.env
+    local exports = env and env.resolveModuleExports and env.resolveModuleExports(env, pathOf(stat)) or nil
+    for _, entry in ipairs(stat.pattern) do
+        local name = entry.sourceName
+        local t = name and exports and exports.types and exports.types[name.text]
+        if t and not entry.typeOnly then
+            local held = t.tag == "nominal"
+                and (
+                    t.declKind ~= "interface"
+                    or next(t.defaultEntries or {}) ~= nil
+                    or next(t.staticByname or {}) ~= nil
+                )
+            if not held or not (exports.values and exports.values[name.text]) then
+                entry.typeOnly = name
+            end
+        end
+    end
+
+    return exports
+end
+
 --- Reports a name in an import's braces that is not a type the module exports.
 ---
 --- @param entry the name in the braces

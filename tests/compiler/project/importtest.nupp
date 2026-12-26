@@ -1,0 +1,428 @@
+local loader: any = require
+local testAssert = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local check: any = loader("helpers.fragment")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local envMod: any = loader("nupp.compiler.project.env")
+local header: any = loader("nupp.compiler.project.header")
+local fmt: any = loader("nupp.tools.fmt")
+local fs: any = loader("nupp.compiler.fs")
+local scratchdir: any = loader("helpers.scratchdir")
+
+const SHAPES = [[
+export record Point
+    x: integer
+end
+
+export interface Named
+    name: string
+end
+
+export type Count = integer
+
+export const LIMIT = 10
+
+export function origin(): Point
+    return Point(x = 0)
+end
+]]
+
+local function readFile(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("*a")
+    file:close()
+
+    return text as string
+end
+
+local function withProject(files: {[string]: string}, callback: function(string): nil): nil
+    local dir = scratchdir.make()
+    for path, source in pairs(files) do
+        local full = dir .. "/" .. path
+        assert(fs.mkdir((assert(full:match("^(.*)/")))))
+        local file = assert(io.open(full, "wb"))
+        file:write(source)
+        file:close()
+    end
+    local ok, problem = pcall(callback, dir)
+    scratchdir.remove(dir)
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+local function envOf(dir: string, config: any?): any
+    return envMod.new(dir, {config = config or {include = {"src"}}})
+end
+
+local function checked(dir: string, name: string, config: any?): (any, any)
+    local path = dir .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+    local parsed = parser.parse(readFile(path), path)
+    testAssert.eq(#parsed.errors, 0, parsed.errors[1] and parsed.errors[1].msg)
+    local diags, _, exports = check.check(parsed, path, envOf(dir, config))
+
+    return diags, exports
+end
+
+local function clean(files: {[string]: string}, name: string): nil
+    withProject(files, function(dir: string): nil
+        local diags = checked(dir, name)
+        testAssert.eq(#diags, 0, diags[1] and (diags[1].code .. ": " .. diags[1].msg))
+    end)
+end
+
+local function reported(files: {[string]: string}, name: string, code: string, help: string?): nil
+    withProject(files, function(dir: string): nil
+        local diags = checked(dir, name)
+        testAssert.eq(#diags, 1, diags[2] and (diags[2].code .. ": " .. diags[2].msg))
+        testAssert.eq(diags[1].code, code)
+        if help then
+            testAssert(diags[1].help:find(help, 1, true) ~= nil, diags[1].help)
+        end
+    end)
+end
+
+--- Runs `member` of `name` in a project.
+local function answer(files: {[string]: string}, name: string, member: string): any
+    local result: any = nil
+    withProject(files, function(dir: string): nil
+        local loaded: {string} = {}
+        for path in pairs(files) do
+            local module = path:gsub("^src/", ""):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
+            loaded[#loaded + 1] = module
+            package.loaded[module] = nil
+        end
+        local previous = corechunk.environmentInUse()
+        corechunk.useEnvironment(envOf(dir))
+        local ok, value = pcall(function(): any
+            return loader(name)[member]()
+        end)
+        corechunk.useEnvironment(previous)
+        for _, module in ipairs(loaded) do
+            package.loaded[module] = nil
+        end
+        testAssert(ok, tostring(value))
+        result = value
+    end)
+
+    return result
+end
+
+local M = {}
+
+function M.anImportBindsTheLastPartOfItsPath(): nil
+    testAssert.eq(
+        answer(
+            {
+                ["src/geom/shapes.nupp"] = SHAPES,
+                [
+                    "src/app.nupp"
+                ] = "import geom.shapes\n\nexport function run(): integer\n    return shapes.LIMIT + shapes.origin().x\nend\n"
+            },
+            "app",
+            "run"
+        ),
+        10
+    )
+end
+
+function M.bracesBindARecordAsATypeAndAConstructor(): nil
+    testAssert.eq(
+        answer(
+            {
+                ["src/geom/shapes.nupp"] = SHAPES,
+                [
+                    "src/app.nupp"
+                ] = [[
+import geom.shapes.{
+    Count,
+    Named,
+    Point,
+}
+
+local function read(point: Point): Count
+    return point.x
+end
+
+export function run(): Count
+    local named: Named = {name = "a"}
+
+    return read(Point(x = 4)) + #named.name
+end
+]]
+            },
+            "app",
+            "run"
+        ),
+        5
+    )
+end
+
+function M.aTypeUsedOnlyInAnnotationsLoadsNothing(): nil
+    testAssert.eq(
+        answer(
+            {
+                ["src/geom/shapes.nupp"] = SHAPES,
+                [
+                    "src/app.nupp"
+                ] = [[
+import geom.shapes.{Point}
+
+export function run(): boolean
+    local point: Point? = nil
+
+    return point == nil and package.loaded["geom.shapes"] == nil
+end
+]]
+            },
+            "app",
+            "run"
+        ),
+        true
+    )
+end
+
+function M.aPathGoesOnFromAnImportedName(): nil
+    testAssert.eq(
+        answer(
+            {
+                ["src/web/app/files.nupp"] = SHAPES,
+                [
+                    "src/run.nupp"
+                ] = [[
+import web.app
+
+local function read(point: app.files.Point): integer
+    return point.x
+end
+
+export function run(): integer
+    return read(app.files.Point(x = 2)) + app.files.LIMIT
+end
+]]
+            },
+            "run",
+            "run"
+        ),
+        12
+    )
+end
+
+function M.importsStandAboveEveryOtherStatement(): nil
+    local files = {
+        ["src/geom/shapes.nupp"] = SHAPES,
+        ["src/geom/more.nupp"] = "export const SIZE = 1\n",
+        [
+            "src/app.nupp"
+        ] = "import geom.more\n\nlocal size = more.SIZE\nimport geom.shapes\n\nexport const LIMIT = size + shapes.LIMIT\n"
+    }
+    withProject(files, function(dir: string): nil
+        local diags = checked(dir, "app")
+        testAssert.eq(#diags, 1)
+        testAssert.eq(diags[1].code, "NUPP2164")
+        testAssert.eq(#diags[1].fixes[1].edits, 2)
+    end)
+    reported(
+        {
+            ["src/geom/shapes.nupp"] = SHAPES,
+            [
+                "src/app.nupp"
+            ] = "export function limit(): integer\n    import geom.shapes\n\n    return shapes.LIMIT\nend\n"
+        },
+        "app",
+        "NUPP2164"
+    )
+end
+
+function M.bracesHoldOnlyTypes(): nil
+    for _, use in ipairs({"origin()", "LIMIT"}) do
+        reported(
+            {
+                ["src/geom/shapes.nupp"] = SHAPES,
+                [
+                    "src/app.nupp"
+                ] = "import geom.shapes.{" .. (use:gsub("%(%)", "")) .. "}\n"
+            },
+            "app",
+            "NUPP2165",
+            "write `shapes."
+        )
+    end
+end
+
+function M.twoImportsOfOneNameSayWhichParentToImport(): nil
+    local shared = {["src/app/files.nupp"] = SHAPES, ["src/lib/files.nupp"] = SHAPES}
+    shared["src/run.nupp"] = "import lib.files\nimport app.files\n\nexport const LIMIT = files.LIMIT + 1\n"
+    reported(shared, "run", "NUPP2166", "import `app` and write `app.files`")
+    shared["src/run.nupp"] = "import lib.files\nimport lib.files\n\nexport const LIMIT = files.LIMIT + 1\n"
+    reported(shared, "run", "NUPP2166", "delete the second one")
+    shared["src/run.nupp"] = "import lib.files.{Count}\nimport app.files.{Count}\n\nexport const LIMIT: Count = 1\n"
+    reported(shared, "run", "NUPP2166", "import `app.files` and write `files.Count`")
+    shared["src/run.nupp"] = "import lib\nimport app.files\n\nexport const LIMIT = lib.files.LIMIT + files.LIMIT\n"
+    clean(shared, "run")
+end
+
+function M.anImportOfNoModuleIsReported(): nil
+    reported({["src/app.nupp"] = "import missing.part\n\nexport const SIZE = 1\n"}, "app", "NUPP2167")
+end
+
+function M.importIsAnOrdinaryNameElsewhere(): nil
+    local parsed = parser.parse("local import = 1\nimport = import + 1\nreturn import\n", "x.nupp")
+    testAssert.eq(#parsed.errors, 0)
+end
+
+function M.importsPrintAsWrittenAndFormatInPlace(): nil
+    local source = "import a.b\nimport a.b.{X, Y}\nexport a.internal.b.{Z}\n"
+    local parsed = parser.parse(source, "x.nupp")
+    testAssert.eq(#parsed.errors, 0)
+    testAssert.eq(cst.textOf(parsed.root), source)
+    testAssert.eq(
+        (fmt.format("import a . b\nimport a.b.{ X,Y }\nexport a.internal.b.{ Z }\n", "x.nupp")),
+        source
+    )
+end
+
+function M.aHeaderListsWhatImportsAndExportsRead(): nil
+    local parsed = parser.parse("import a.b\nimport c.{X}\nexport d.internal.{Y}\n", "src/m.nupp")
+    local read = header.of("src/m.nupp", "m", parsed)
+    testAssert.eq(table.concat(read.dependencies, " "), "a.b c d.internal")
+    testAssert.eq(read.declarations[1].name, "Y")
+    testAssert.eq(read.declarations[1].publishedFrom, "d.internal")
+end
+
+function M.anExportPublishesAnInternalModulesDeclarations(): nil
+    local files = {
+        ["src/geom/internal/shapes.nupp"] = SHAPES,
+        ["src/geom/init.nupp"] = "export geom.internal.shapes.{Count, LIMIT, Named, Point, origin}\n",
+        [
+            "src/app.nupp"
+        ] = [[
+import geom
+import geom.{Count, Point}
+
+export function run(): Count
+    return geom.origin().x + Point(x = 3).x + geom.LIMIT
+end
+]]
+    }
+    testAssert.eq(answer(files, "app", "run"), 13)
+    clean(files, "app")
+end
+
+function M.anExportBindsNothingInItsOwnFile(): nil
+    reported(
+        {
+            ["src/geom/internal/shapes.nupp"] = SHAPES,
+            [
+                "src/geom.nupp"
+            ] = "export geom.internal.shapes.{LIMIT}\n\nexport function twice(): integer\n    return LIMIT * 2\nend\n"
+        },
+        "geom",
+        "NUPP1010"
+    )
+end
+
+function M.aSecondPublicNameIsReported(): nil
+    local cases = {
+        {"import geom.shapes\n\nexport const origin = shapes.origin\n", "geom.shapes.origin"},
+        {"import geom.shapes\n\nconst go = shapes.origin\n\nexport const start = go\n", "geom.shapes.origin"},
+        {"import geom.shapes\n\nexport type Spot = shapes.Point\n", "geom.shapes.Point"},
+        {"export const shapes = require(\"geom.shapes\")\n", "geom.shapes"},
+        {"export geom.shapes.{Point}\n", "geom.shapes"},
+    }
+    for _, case in ipairs(cases) do
+        withProject({["src/geom/shapes.nupp"] = SHAPES, ["src/app.nupp"] = case[1]}, function(dir: string): nil
+            local diags = checked(dir, "app")
+            testAssert.eq(#diags, 1, case[1])
+            testAssert.eq(diags[1].code, "NUPP2168", case[1])
+            testAssert(diags[1].msg:find(case[2], 1, true) ~= nil, diags[1].msg)
+        end)
+    end
+end
+
+function M.aNewDeclarationKeepsItsOwnPublicName(): nil
+    clean(
+        {
+            ["src/geom/shapes.nupp"] = SHAPES .. "\nexport record Pool<T>\n    items: {T}\nend\n",
+            [
+                "src/app.nupp"
+            ] = [[
+import geom.shapes
+
+export type Points = shapes.Pool<shapes.Point>
+
+export const LIMIT = shapes.LIMIT
+
+export function origin(): shapes.Point
+    return shapes.origin()
+end
+]]
+        },
+        "app"
+    )
+    clean(
+        {
+            ["src/geom/shapes.nupp"] = SHAPES,
+            ["src/app/internal/start.nupp"] = "import geom.shapes\n\nexport const origin = shapes.origin\n"
+        },
+        "app.internal.start"
+    )
+end
+
+function M.onlyAnAliasThatRepeatsTheNameIsRedundant(): nil
+    local files = {
+        ["src/geom/shapes.nupp"] = SHAPES,
+        [
+            "src/app.nupp"
+        ] = [[
+import geom.shapes
+
+const origin = shapes.origin
+const onReady = shapes.origin
+
+export function run(): integer
+    return origin().x + onReady().x
+end
+]]
+    }
+    clean(files, "app")
+    withProject(files, function(dir: string): nil
+        local diags = checked(dir, "app", {include = {"src"}, lints = {["redundant-alias"] = "warning"}})
+        testAssert.eq(#diags, 1)
+        testAssert.eq(diags[1].code, "NUPP2523")
+        testAssert.eq(#diags[1].fixes[1].edits, 2)
+        testAssert.eq(diags[1].fixes[1].edits[2].newText, "shapes.origin")
+    end)
+end
+
+function M.aFunctionIsDeclaredRatherThanAssignedToALocal(): nil
+    local refused = {
+        {"local f = function(x) return x end\n", "local function f(x) return x end\n"},
+        {"const f = function() end\n", "const function f() end\n"},
+        {"export const f = function(): nil end\n", "export function f(): nil end\n"},
+    }
+    for _, case in ipairs(refused) do
+        local parsed = parser.parse(case[1], "x.nupp")
+        testAssert.eq(#parsed.errors, 1, case[1])
+        local text = case[1]
+        local edits = parsed.errors[1].fixes[1].edits
+        for index = #edits, 1, -1 do
+            local edit = edits[index]
+            text = text:sub(1, edit.offset - 1) .. edit.newText .. text:sub(edit.offset + edit.length)
+        end
+        testAssert.eq(text, case[2])
+    end
+    for _, accepted in ipairs({
+        "local f: function(): nil = function() end\n",
+        "local assert = function(x) return assert(x) end\n",
+        "local f = |x| -> x\n",
+        "local t = {}\nt.f = function() end\n",
+        "local f, g = function() end, 1\n"
+    }) do
+        testAssert.eq(#parser.parse(accepted, "x.nupp").errors, 0, accepted)
+    end
+    testAssert.eq(#parser.parse("local f = function() end\n", "x.lua").errors, 0)
+end
+
+return M

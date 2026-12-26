@@ -242,6 +242,7 @@ hotreloadwatchtest            | keep        | -                     | integratio
 httpnativetest                | keep        | -                     | the standard library: The public HTTP state machine joined to the real native provider and a loopback HTTP/1.1 peer
 imagebytestest                | retire-with | stencil-tier          | checks the current core's image byte encodings, which stencil-tier deletes
 importctest                   | keep        | -                     | C interop: windows source directory stays absolute; import emits typed declarations; keeps the process starts that compile the C it generates
+importtest                    | keep        | -                     | the project model: what imports and publishing exports bind, load, refuse and print; a function bound to a local name is refused
 incrementaltest               | keep        | -                     | the project model: scanned syntax is reusable only for the same source; cached standard members retain each modules effects and dependencies
 indexedassignmenttest         | keep        | -                     | the checker: span assignments preserve locations order and tuple adjustment; mixed assignments freeze table receivers before rebinding
 inlinefunctiontest            | port        | -                     | the compiler: an `@inline` call runs its body once, in order, with its own names, results and cleanups; an error keeps its line

@@ -220,6 +220,13 @@
           }
         },
         {
+          "match": "^[ \\t]*(import)([ \\t]+)([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)",
+          "captures": {
+            "1": { "name": "keyword.control.nupp" },
+            "3": { "name": "entity.name.namespace.nupp" }
+          }
+        },
+        {
           "match": "\\b(cdef)([ \\t]+)(struct)([ \\t]+)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.modifier.cdef.nupp" },

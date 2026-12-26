@@ -1131,6 +1131,7 @@ one-growable-arena              suspicious   warning  a function opens more than
 positional-record-construction  style        warning  a record built by field order rather than by naming its fields
 prefer-comptime                 performance  off      a closed no-input function repeats work that comptime can erase
 private-export-type             suspicious   warning  an export exposes a private nominal type
+redundant-alias                 style        off      a local alias that only repeats the name it copies
 reifiable-record                performance  off      a record whose fields would all live in C memory
 snapshot-field-override         style        warning  a save policy overrides what fields of a record save
 string-pointer                  suspicious   warning  a pointer taken from a Lua string

@@ -102,6 +102,7 @@ export function install(c: state.Checker): state.StatHandlers
             local source = S.field(view, stat, "patternSource") or stat
             -- A pattern that selects only types erases the require it reads, so the
             -- module is not used at run time and selects none of its features.
+            local importedExports = imported and imports.selected(c, stat) or nil
             local typesOnly = #S.field(view, stat, "pattern") > 0
             for _, entry in ipairs(S.field(view, stat, "pattern")) do
                 typesOnly = typesOnly and entry.typeOnly ~= nil
@@ -114,12 +115,6 @@ export function install(c: state.Checker): state.StatHandlers
                 c.diag("NUPP2603", source, "an owned or borrowed container cannot be selected by a binding pattern")
             end
             local seenFields, seenLocals = {}, {}
-            local importedExports = imported
-                and source.requiredModule
-                and c.env
-                and c.env.resolveModuleExports
-                and c.env.resolveModuleExports(c.env, source.requiredModule)
-                or nil
             for index, entry in ipairs(S.field(view, stat, "pattern")) do
                 if imported
                     and ((entry as any).importRefused or imports.refuseValue(c, stat, entry, importedExports))
@@ -226,6 +221,17 @@ export function install(c: state.Checker): state.StatHandlers
                 if nameTok and entry.typeOnly then
                     c.bindType(localName, fieldType, nameTok)
                 elseif nameTok then
+                    -- An import binds a record as the type and as what constructs it.
+                    local importedType = importedExports
+                        and importedExports.types
+                        and importedExports.types[fieldName]
+                        or nil
+                    if importedType then
+                        c.bindType(localName, importedType, nil)
+                        c.scope.typeDefs[localName] = importedExports.typeDefs
+                            and importedExports.typeDefs[fieldName]
+                            or nil
+                    end
                     c.bindVar(localName, bound, annotation ~= nil, nameTok, nil, stat.isConst)
                     local boundEntry = c.scope.vars[localName]
                     if boundEntry then

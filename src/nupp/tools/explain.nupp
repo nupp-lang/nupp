@@ -847,6 +847,45 @@ return use
         docs = "docs/learn/runtime/concurrency/suspension.md#raw-coroutine-yields-keep-explicit-control",
     },
     {
+        code = "NUPP2164",
+        summary = "An import stands below another statement",
+        rule = "A file's imports are its first statements, so its dependencies can be read without reading the rest. An import inside a function or a block, or below any other statement, is refused. The fix moves it below the last import at the top.",
+        wrong = "local limit = 10\nimport math.random\n\nreturn limit\n",
+        right = "import math.random\n\nlocal limit = 10\n\nreturn limit\n",
+        related = {"NUPP2166"},
+        docs = "docs/learn/language/modules.md#imports",
+    },
+    {
+        code = "NUPP2165",
+        summary = "An import's braces name something that is not a type",
+        rule = "`import a.b.{X}` binds types only. A function called by its bare name hides which module it comes from, so a function or a constant is read through its module: import `a.b` and write `b.install`.",
+        related = {"NUPP2164"},
+        docs = "docs/learn/language/modules.md#imports",
+    },
+    {
+        code = "NUPP2166",
+        summary = "Two imports bind one name",
+        rule = "An import binds the last part of its path, or the types in its braces, and never renames them. When two would bind the same name, import the parent of one and write the rest of the path, as `app.files` does under `import app`. Importing the same thing twice is reported too.",
+        related = {"NUPP2164", "NUPP2159"},
+        docs = "docs/learn/language/modules.md#imports",
+    },
+    {
+        code = "NUPP2167",
+        summary = "An import names no module",
+        rule = "The path of an import, or of `export a.b.{x}`, has to name a module the project or one of its dependencies has, or a namespace with modules below it. A name chosen while the program runs is loaded with `require` instead.",
+        wrong = "import app.missing\n\nreturn 1\n",
+        right = "return 1\n",
+        related = {"NUPP2120"},
+        docs = "docs/learn/language/modules.md#imports",
+    },
+    {
+        code = "NUPP2168",
+        summary = "A declaration gets a second public name",
+        rule = "Every exported function, type and constant has one public name, so one search finds all its uses. An `export const` or `export type` that only names another module's declaration gives it a second one, and so does `export a.b.{x}` when `a.b` is public already. Publish an internal module's declaration with `export a.internal.b.{x}`, or delete the extra export. A function with its own body, a type alias that fixes an argument and a copied number, string or boolean are declarations of their own. It is an error in edition 2 and a warning in edition 1.",
+        related = {"NUPP2008", "NUPP2144"},
+        docs = "docs/learn/language/modules.md#publishing-an-internal-declaration",
+    },
+    {
         code = "NUPP2157",
         summary = "A site `nupp migrate --edition 2` cannot rewrite",
         rule = "The edition 2 migration rewrites what it can follow from the checked types "
@@ -1065,7 +1104,7 @@ return use
         code = "NUPP2143",
         summary = "An export carrying a runtime value sits beside a returned module value",
         rule = "A module either exports its declarations, and the compiler builds the "
-        .. "table, or it returns its value, or writes `export = value`, and that value is the module. "
+        .. "table, or it returns its value, and that value is the module. "
         .. "A declaration that carries a runtime value cannot do both: there is no table "
         .. "of the compiler's for it to land on, and the named value is the author's to "
         .. "fill. Put it on that value instead. An interface or type alias is erased and "
@@ -2611,6 +2650,16 @@ ENTRIES[
     right = "local snapshot = require(\"nupp.snapshot\")\n\nexport record Cache\n    value: string\n    scratch: string\nend\n\nexport function save(cache: Cache): string\n    return snapshot.save(cache)\nend\n",
     related = {"NUPP2835"},
     docs = "docs/reference/lints.md#snapshot-field-override",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
+    code = "NUPP2523",
+    summary = "A local alias only repeats the name it copies",
+    rule = "`const install = gpu.install` hides where the function comes from and says nothing new. The `redundant-alias` lint asks for `gpu.install` at each use, so a search for it finds them all. An alias with a name of its own, such as `const onReady = gpu.install`, is never reported. Default level is `off`.",
+    related = {"NUPP2520", "NUPP2168"},
+    docs = "docs/reference/lints.md#redundant-alias",
 }
 
 ENTRIES[

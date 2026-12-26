@@ -86,6 +86,34 @@ Use `export` for a module's public surface and `local` or `const` for private
 names. Exporting a nominal does not change the visibility of members inside that
 declaration.
 
+### Publishing an internal declaration
+
+`export` followed by a module path and braces publishes declarations another
+module of the package holds, under the names they have there:
+
+```nupp:fragment
+export geom.internal.vectors.{Vec2, Vec3}
+```
+
+In `geom/init.nupp`, this makes `geom.Vec2` and `geom.Vec3` public. It publishes
+functions, constants and types alike, and a record or struct with its
+constructor. It doesn't bind the names in the file: a file that also uses `Vec2`
+imports it.
+
+A declaration has one public name. Giving one a second reports `NUPP2168`, an
+error in edition 2 and a warning in edition 1:
+
+- `export const install = gpu.install`, also when it goes through a local.
+- `export type Buf = gpu.Buffer`. `export type IntPool = Pool<integer>` fixes an
+  argument, so it is a type of its own.
+- `export const gpu = require("foo.gpu")`. A module already has its own name.
+- The export form with a module that is public already, or in two public modules
+  for the same declaration.
+
+A function with its own body is a new declaration, and so is a constant that
+copies a number, a string or a boolean. Modules that are internal can name
+things as they like.
+
 ## Internal modules
 
 A leading `@!internal` restricts checked imports to the package namespace that
@@ -111,16 +139,54 @@ A module with children lives in `name/init.nupp`. Keeping `name.nupp` beside
 `name/child.nupp` is rejected during project registration. A leaf module stays
 in a single named file until it acquires children.
 
-## Explicit imports
+## Imports
 
-Use `require` to import a module by name.
+`import` names what a file depends on. It stands above every other statement of
+the file.
+
+```nupp:fragment
+import geom.shapes
+import geom.shapes.{Point}
+
+export function makepoint(): Point
+    return shapes.origin()
+end
+```
+
+`import geom.shapes` binds the module to the last part of its path, `shapes`.
+`import geom.shapes.{Point}` binds the types in the braces under their own names.
+One type still takes braces, so a path without them always names a module. An
+imported record or struct also constructs: `Point(x = 1, y = 2)`.
+
+Only types go in the braces. A function or a constant is read through its
+module, as `shapes.origin()` is, so a search for `shapes.origin` finds every use.
+Listing one reports `NUPP2165`.
+
+An import never renames what it binds. When two imports would bind one name,
+the second reports `NUPP2166` and says which parent to import instead:
+
+```nupp:fragment
+import io.files
+import app
+
+files.read(path)
+app.files.load(path)
+```
+
+A path that goes on from an imported name reaches the modules below it, as
+`app.files` does here. `import app` works when `app` has no file of its own and
+only holds other modules. Nothing is loaded for it then.
+
+A file that uses an imported type only in annotations doesn't load the module
+for it. An import below another statement reports `NUPP2164`, with a fix that
+moves it, and one that names no module reports `NUPP2167`.
+
+### Importing with `require`
+
+`require` with a literal name is the older form of the same dependency:
 
 ```nupp:fragment
 const shapes = require("geom.shapes")
-
-export function makepoint(): shapes.Point
-    return shapes.Point(x = 1, y = 2)
-end
 ```
 
 A literal call through the unshadowed builtin is a static dependency and is
