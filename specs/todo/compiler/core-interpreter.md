@@ -228,6 +228,56 @@ after `ENTER`, and a typed value is boxed where an instruction without a typed
 form reads it. The conformance runner and comptime enter through it while the compiler
 still runs on today's core.
 
+### Typed calls and returns
+
+A typed function has one body and two entries. Today's calls enter it at
+instruction 0 with its arguments in value slots, and the code after `ENTER`
+unboxes them. A typed call enters it at its **typed entry**, the first
+instruction after that code, with each argument already in the window its
+type names. Both entries run in the same frame, with the same windows.
+
+`ENTER` states the whole signature, so admission, the catalog and a compiled
+tier read it from one place:
+
+| Field | Holds |
+| --- | --- |
+| `a`, `b`, `c` | The integer, float and vector slot counts, as today |
+| `d` | The typed entry's instruction index, or 0 for a function only today's calls enter |
+| `w`, bytes 0 to 3 | How many parameters are values, integers, floats and vectors, a byte each |
+| `w`, byte 4 | The result's class: 0 for today's returns, then 1 value, 2 integer, 3 float, 4 vector |
+
+The catalog copies the parameter counts into `FunctionInfo.parameterClass`
+and the result class into `FunctionInfo.resultClass`.
+
+**Arguments.** Parameters are numbered per class in declaration order, and
+parameter `n` of a class arrives in slot `n` of the callee's window of that
+class. `CALLT` names function `w`, and `a`, `b`, `c` and the low byte of `d`
+are the caller's first value, integer, float and vector argument slots.
+Arguments of a class are consecutive there. The call copies each run to the
+start of the callee's window. Value slots past the arguments start as nil,
+and raw slots past them hold nothing a function may read.
+
+**Results.** `RET.I`, `RET.F`, `RET.V` and `RET.X` return the slot `a` names.
+Entered by `CALLT`, the frame's result kind is `TYPED_DESTINATION`, and the
+result lands in the caller's window of its class, at the slot `CALLT` named
+for that class. Entered by any other call, the same instruction boxes its
+result and returns it as today's `Ret` does, so no function is compiled twice.
+A function without a result returns nil as a value. A function with several
+results keeps today's returns and has no typed entry, until struct ranges
+carry them.
+
+**What is checked.** Admission holds the typed entry inside the function, the
+parameter counts to the windows, every typed return to the result's class, and
+each `CALLT`'s argument runs to the caller's windows and its callee to one with
+a typed entry. A function whose result class is not 0 holds none of today's
+returns. The handlers then check nothing about the signature.
+
+**What does not change.** `Frame`, the window order and the resume point stay
+as they are, so the collector, tracebacks, snapshots and suspension walk a
+frame a typed call made as they walk any other. Calls through a function value,
+an interface, `pcall` and a coroutine's start stay boxed: the callee is not
+known, so its signature is not either.
+
 ### Typed sections in today's catalog
 
 Until the 32-bit word form replaces today's instructions, a catalog carries
@@ -411,6 +461,7 @@ graph TD
     interp_handlers_calls["interp-handlers-calls Write the call, failure and dynamic-edge handlers (R2)"]
     interp_handlers_suspend["interp-handlers-suspend Write the suspension handlers"]
     interp_handlers_vector["interp-handlers-vector Write the vector handlers"]
+    interp_typed_calls["interp-typed-calls Pass arguments and results in typed slots (R2)"]
     interp_dispatch["interp-dispatch Generate the interpreter and its typed boundary (R1)"]
     interp_new_instruction["interp-new-instruction Add POPCNT through its family file alone (R3)"]
   end
@@ -441,6 +492,7 @@ graph TD
   interp_verifier --> interp_handlers_calls
   interp_verifier --> interp_handlers_suspend
   interp_verifier --> interp_handlers_vector
+  interp_verifier --> interp_typed_calls
   interp_verifier --> interp_dispatch
   interp_verifier --> interp_new_instruction
   interp_handlers_scalar --> interp_conformance_run
@@ -448,6 +500,7 @@ graph TD
   interp_handlers_calls --> interp_conformance_run
   interp_handlers_suspend --> interp_conformance_run
   interp_handlers_vector --> interp_conformance_run
+  interp_typed_calls --> interp_conformance_run
   interp_dispatch --> interp_conformance_run
   interp_new_instruction --> interp_conformance_run
   interp_conformance_run --> interp_specialized
@@ -492,6 +545,8 @@ graph TD
     - A suspended frame is written in the canonical form, resumed by the scheduler, and walked by a snapshot, each in an in-process test.
   - [x] `interp-handlers-vector` Write the vector handlers
     - Every vector declaration has a handler and a conformance case at each width, with masked tails.
+  - [ ] `interp-typed-calls` Pass arguments and results in typed slots (R2)
+    - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
   - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run --core typed` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
