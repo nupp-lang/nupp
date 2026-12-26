@@ -566,9 +566,12 @@ instead, until the core-form route is deleted in phase 5.
 
 ### Specialized opcodes
 
-A `CALLI` or `ANYCAST` site that keeps seeing one receiver type is rewritten in
-place to the specialized opcode the generator built for it, with its guard
-inside, and a miss rewrites it back, as
+What a `CALLI` or `ANYCAST` site sees is recorded beside the bytecode, in the
+records [tier 2 profiles](optimizing-tier.md) keep, never by rewriting the
+instruction: the runtime reads the instruction a waiting frame stopped at, and
+stitched code was made from it. A site that keeps seeing one receiver type runs
+the specialized form with its guard inside, and a miss goes back to the generic
+one, as
 [specialized opcodes](../../design/planning/rewrite-core/handlers-and-staging.md#specialized-opcodes)
 says.
 
@@ -725,7 +728,8 @@ graph TD
   - [ ] `interp-conformance-run` Run every case on the new core (R6)
     - `./bin/nupp test --group=conformance --core typed` compiles each suite with the new lowering and runs it in-process on the new interpreter, and every case passes or is `pending` on a later member spec.
   - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
-    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized opcode, and a miss rewrites them back, each in an in-process test.
+    - This waits for typed objects held by an `any` or an interface: until then an interface's value is a table, whose method lookup is already cached, and there is no `ANYCAST.REF`.
+    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized form, chosen from the profile records tier 2 reads and never by changing the bytecode, and a miss runs the generic one, each in an in-process test.
   - [ ] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
     - A fault inside the compiler fails, a refusal fails unless its construct is listed as refused, a run takes the committed corpus, then seeds 1 to 60, then seeds from the head commit, the first of which it prints, and a failure is shrunk and printed as a corpus file.
