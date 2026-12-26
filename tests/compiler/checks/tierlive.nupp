@@ -362,6 +362,9 @@ local function x64Entry(entries: integer, exits: integer, arena: integer, guest:
     for index, register in ipairs(X64_HANDLER) do
         code.write(b, x64.registers(64, "\x89", X64_ARGUMENTS[index], register))
     end
+    -- The next handler may be this entry, which would take the context left
+    -- here for an ordinary call's.
+    code.write(b, x64.moveImmediate(R8, 0))
     code.label(b, ordinary)
     code.write(b, x64.registers(32, "\xff", 4, RAX))
 
@@ -452,11 +455,14 @@ local function arm64Entry(entries: integer, exits: integer, arena: integer, gues
         emit(arm.ldr(8, index, 9, index * WORD))
     end
     emit(arm.ldr(8, 10, 9, lower.EXIT_HANDLER))
-    emit(arm.cbz(64, 10, 36))
-    emit(arm.cbz(64, 12, 28))
+    emit(arm.cbz(64, 10, 40))
+    emit(arm.cbz(64, 12, 32))
     for index = 0, 5 do
         emit(arm.mov_reg(64, ARM64_HANDLER + index, index))
     end
+    -- The next handler may be this entry, which would take the context left
+    -- here for an ordinary call's.
+    emit(arm.movz(64, 4, 0, 0))
     emit(arm.br(10))
     emit(arm.movz(64, 0, 0, 0))
     emit(arm.ret(X30))
