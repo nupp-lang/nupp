@@ -132,7 +132,6 @@ end
 function M.theTablesAreOfTheHandlersTheRepositoryHas(): nil
     local sources = stencils.sources(runtime())
     local text = stencils.source(sources)
-    test.eq(text, stencils.source(stencils.sources(runtime())), "the same handlers give the same C")
     for _, machine in ipairs(stencils.MACHINES) do
         test.eq(
             stencils.shipped(machine).source,

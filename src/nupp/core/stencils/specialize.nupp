@@ -47,9 +47,9 @@ local type Static = {
     add: integer
 }
 
---- What crosses into a failure path for one of its parameters: a register
---- that carries it, or the operation that computes it again.
-export type Carrier = {
+-- What crosses into a failure path for one of its parameters: a register
+-- that carries it, or the operation that computes it again.
+local type Carrier = {
     register: string?,
     op: string?,
     args: {any}?

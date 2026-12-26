@@ -22,8 +22,8 @@ const variants = require("nupp.core.stencils.variants")
 const opcodes = require("nupp.core.bytecode.opcodes")
 const arm64 = require("nupp.core.stencils.tables.arm64")
 const x64 = require("nupp.core.stencils.tables.x64")
+local declarations = require("nupp.build.declarations")
 local fs = require("nupp.compiler.fs")
-local guestbuild = require("nupp.core.guestbuild")
 local handlers = require("nupp.compiler.pe.handlers")
 local hash = require("nupp.compiler.hash")
 local service = require("nupp.compiler.vm.nativeservice")
@@ -87,8 +87,14 @@ end
 --- The runtime of the repository at `root`, whose handlers `sources` reads:
 --- its service catalog and its unit session.
 export function runtime(root: string): any
-    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(fs.absolute(root), false)
-    local units = service.buildUnits(fixtures, roots, handlerRoots)
+    local base = fs.absolute(root)
+    local module = handlers.TYPED_STEP_MODULE
+    local step = {
+        moduleName = module,
+        path = declarations.write(base, declarations.STEP_PATH),
+        include = declarations.OUTPUT_DIRECTORY
+    }
+    local units = service.buildUnits({step}, {{module, "step"}}, {[module .. ".step"] = true})
 
     return {catalog = units.catalog, session = units.session}
 end

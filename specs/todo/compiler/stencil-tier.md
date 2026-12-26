@@ -110,9 +110,10 @@ Nothing writes a perf map or jitdump, and nothing deoptimizes.
 The owned backend, `src/nupp/compiler/s0/`, is 11,636 lines: x86-64 encoders
 and relocations (`x64code.nupp`'s `Relocation`), arm64 encoders
 (`arm64.nupp`, `arm64target.nupp`), and `nativegraph.nupp`, which lowers a
-graph. It reads no object file. The clang comparison renders a handler graph
-to C with `tests/compiler/pe/graphc.lua`, 309 lines, against the ABI in `native/corec/nuppcore.h`, which already uses
-`preserve_none` and `musttail`. `scripts/toolchain.pins` pins clang at
+graph. It reads no object file. The clang comparison
+(`tests/compiler/pe/codeharness.lua`) renders a handler graph to C against the
+ABI in `native/corec/nuppcore.h`, which already uses `preserve_none` and
+`musttail`. `scripts/toolchain.pins` pins clang at
 `BACKEND_CLANG_VERSION=23.1.1`.
 
 The compiler itself is built by `scripts/core-self-build`, which
@@ -169,7 +170,8 @@ to `NUPP_HOLE_NEXT` is recorded as elidable, so a stencil followed by its
 successor falls through.
 
 `nupp task stencils` runs the generator with the pinned clang and writes the
-two tables, each with a digest of the C it was made from. Tables are checked
+two tables, each with a digest of the C it was made from. A table holds one
+string per opcode, since a string constant is at most 64 KB. Tables are checked
 in, as the compiler's opcode table is, because
 the pinned seed builds the compiler from its sources alone (R12) and because a
 build host need not have clang. `stencilstest` regenerates them and compares
@@ -209,6 +211,10 @@ constant and target holes, elides fall-through jumps and appends a position
 map from each bytecode position to its code offset and cache state. Code goes
 through `compiledcode` and `nupp_core_code` as tier-up code does today, under
 `NUPP_CORE_JIT=1`.
+
+On arm64 a conditional branch straight to `NUPP_HOLE_TARGET` reaches 1 MB, or
+32 KB when it tests one bit. The stitcher sends one whose target is farther
+through a jump placed after the function's code.
 
 At run time a function's entry starts in the interpreter's first-call stub,
 which stitches it and repoints the entry. A loop header counts iterations in
@@ -377,17 +383,17 @@ graph TD
 
 ## Tasks
 
-- [ ] `stencil-library` Generate stencils from the handlers (**PHASE**)
-  - [ ] `stencil-render` Render specialized handler graphs to C under `src/` (R2)
+- [x] `stencil-library` Generate stencils from the handlers (**PHASE**)
+  - [x] `stencil-render` Render specialized handler graphs to C under `src/` (R2)
     - `src/nupp/core/stencils/render.nupp` renders every graph the clang comparison renders today to the same C text, the comparison uses it, and `tests/compiler/pe/graphc.lua` is gone.
     - The renderer requires nothing under `src/nupp/compiler/cemit/`, which an in-process test checks from its module's requires.
-  - [ ] `stencil-specialize` Specialize each handler on its operand locations (R1, R3)
+  - [x] `stencil-specialize` Specialize each handler on its operand locations (R1, R3)
     - Depends on spec: `core-interpreter`
     - An in-process test enumerates `opcodes.list` and finds a generic variant for every opcode and no opcode with more than eight variants.
     - The binding-time check refuses a fixture handler that reads a dynamic operand in a static position, with the handler's position.
-  - [ ] `stencil-objects` Read clang's relocatable ELF objects (R2)
+  - [x] `stencil-objects` Read clang's relocatable ELF objects (R2)
     - In-process tests read checked-in x86-64 and arm64 fixture objects into code bytes and holes, record elidable trailing jumps, and refuse an object with an unlisted relocation type.
-  - [ ] `stencil-tables` Write the stencil tables with the pinned clang (R1, R2)
+  - [x] `stencil-tables` Write the stencil tables with the pinned clang (R1, R2)
     - `nupp task stencils` writes `src/nupp/core/stencils/tables/arm64.nupp` and `x64.nupp`, and running it twice gives byte-identical files.
     - `stencilstest` regenerates both tables with the pinned clang and fails on any byte that differs, and without that clang compares each table's digest with the C the handlers render to.
 - [ ] `stencil-run` Run code loaded at run time on stitched code (**PHASE**)

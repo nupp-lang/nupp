@@ -75,11 +75,6 @@ local function arm64(code: string): string?
     return nil
 end
 
---- Whether an object's function `name` is a probe.
-export function isProbe(name: string): boolean
-    return name:sub(1, #PROBE) == PROBE
-end
-
 --- The register of each argument in the object `object`
 --- (nupp.core.stencils.elf) of the probes.
 --- @raises string when a probe is not one move
