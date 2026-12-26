@@ -16,7 +16,6 @@ local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local route = require("nupp.compiler.pe.route")
 local graphops = require("helpers.graphops")
 local M = {}
@@ -83,16 +82,6 @@ function M.stateIsReadThroughItsCells()
         stepped = "1 0 0",
         boxed = "1 0 0"
     })
-end
-
--- Module state is the initializer's: interpretation refuses it rather than
--- read what the build never ran.
-function M.interpretationRefusesModuleState()
-    for _, name in ipairs({"current", "stepped"}) do
-        local ok, problem = pcall(interpret.run, core, name, table.pack())
-        test(not ok, name)
-        assert(tostring(problem):find("module state", 1, true), tostring(problem))
-    end
 end
 
 return M

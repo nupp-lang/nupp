@@ -16,7 +16,6 @@ local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local numeric = require("nupp.compiler.pe.numeric")
 local route = require("nupp.compiler.pe.route")
 local graphops = require("helpers.graphops")
@@ -386,18 +385,12 @@ function M.operandsDesugarToTheirCoreForms()
         return made.byName[name].body[1].values[1]
     end
 
-    test.eq(interpret.run(made, "named", table.pack({x = 3, y = 4}))[1], 24)
     local chosen = returned("chosen").args[2]
     test.eq(chosen.kind, "seq")
     test.eq(chosen.value.kind, "var")
-    test.eq(interpret.run(made, "chosen", table.pack(1))[1], 6)
-    test.eq(interpret.run(made, "chosen", table.pack(2))[1], 8)
     local exits = returned("exits").args[2]
     test.eq(exits.kind, "seq")
     test.eq(exits.stats[#exits.stats].residual, true)
-    test.eq(interpret.run(made, "exits", table.pack(5))[1], 10)
-    -- An exit taken inside an expression is not one interpretation follows.
-    test(not pcall(interpret.run, made, "exits", table.pack(nil)), "an exit inside an expression ran")
     test.eq(returned("text").kind, "lowered")
     test.eq(returned("text").hook, "interpolation")
     test.eq(#returned("text").parts, 1)
@@ -405,8 +398,6 @@ function M.operandsDesugarToTheirCoreForms()
     test.eq(#returned("called").parts, 2)
     test.eq(returned("read").kind, "let")
     test.eq(returned("read").body.kind, "cond")
-    test.eq(interpret.run(made, "read", table.pack({x = 7, y = 1}))[1], 7)
-    test.eq(interpret.run(made, "read", table.pack(nil))[1], nil)
 end
 
 -- A foreign struct's construction, which the catalog records no call site
@@ -433,8 +424,8 @@ function M.unsignedLiteralsWrapToTheirWord()
     local env = environment.new(".", {memoryOnly = true, cache = false, nativeCompilerServices = false})
     checker.check(parsed, "words.nupp", env, {moduleName = "words", strict = false})
     local words = coreform.desugar(parsed.root, "words.nupp")
-    test.eq(interpret.run(words, "top", table.pack())[1], math.mininteger)
-    test.eq(interpret.run(words, "all", table.pack())[1], -1)
+    test.eq(words.byName.top.body[1].values[1].value, math.mininteger)
+    test.eq(words.byName.all.body[1].values[1].value, -1)
 end
 
 -- `~>>` folds as the runtime's arithmetic shift: by the count's low six
@@ -465,59 +456,8 @@ function M.unsignedDivisionFoldsAsTheMachineDivides()
     assert(not ok and tostring(why):find("unsigned division by zero", 1, true), tostring(why))
 end
 
--- All-known interpretation of the core form answers what the core runs.
-function M.interpretationAnswersTheFixture()
-    local function run(name, ...)
-        return interpret.run(core, name, table.pack(...))[1]
-    end
-
-    test.eq(run("pragmas", 2, 3), 10)
-    test.eq(run("aliased", 4), 5)
-    test.eq(run("shortened", 5), 11)
-    test.eq(run("leadingZeros", 1), 63)
-    test.eq(run("leadingZeros", 0), 64)
-    test.eq(run("halved", -16, 2), -4)
-    test.eq(run("crcStep", 1), 1996959894)
-    test.eq(run("squares", 3), 90)
-    test.eq(run("named", 1, false), "one")
-    test.eq(run("named", 3, false), "few")
-    test.eq(run("named", 4, true), "FOUR")
-    test.eq(run("named", 4, false), "four")
-    test.eq(run("named", 9, false), "many")
-    test.eq(run("sign", "minus"), -1)
-    test.eq(run("sign", "zero"), nil)
-    test.eq(run("tally", {"skip", "double", "ab", "abcd"}), 13)
-    test.eq(run("lookup", {a = 2}, "a"), 20)
-    test.eq(run("lookup", {fallback = 7}, "b"), 7)
-    test.eq(run("lookup", {}, "c"), -1)
-    test.eq(run("discard", {1, 2, 3}), 6)
-    test.eq(run("reassigned", 4), 12)
-    test.eq(run("odds", 7), 16)
-    test.eq(run("nestedYields", 1, true), 11)
-    test.eq(run("nestedYields", 2, true), 13)
-    test.eq(run("nestedYields", 1, false), 0)
-    test.eq(run("yielded", true, 3), -7)
-    test.eq(run("yielded", false, 3), 13)
-    -- The table and key a do expression's value is stored at are those
-    -- named before its statements assigned them.
-    test.eq(run("placed"), 705)
-    test.eq(run("safeField", {x = 3, y = 4}), 3)
-    test.eq(run("safeField", nil), nil)
-    test.eq(run("safeKey", {a = 5}, "a"), 5)
-    test.eq(run("safeKey", nil, "a"), nil)
-    test.eq(run("dedented"), "    one\n      two\n")
-    test.eq(run("namedArea", 5), 10)
-    test.eq(run("plucked", {x = 3, y = 4}), 12)
-    test.eq(run("pluckedPath", {spot = {x = 3, y = 4}}), 24)
-    test.eq(run("guarded", true, 1), 10)
-    test.eq(run("guarded", true, 2), 20)
-    test.eq(run("guarded", false, 1), -1)
-    test.eq(run("knownSwitch"), 10)
-    test.eq(run("summed", {1, 2}, 2), 3)
-end
-
 -- A global a plain chunk's function assigns is stored as the profile
--- stores one, and an interpretation that is not at build time writes it.
+-- stores one.
 function M.globalsAreStored()
     local source = "local function put(v)\n    peSyntaxGlobal = v\nend\n"
     local parsed = parser.parse(source, "globals.lua")
@@ -528,9 +468,6 @@ function M.globalsAreStored()
     test.eq(body[1].kind, "store")
     test.eq(body[1].global, true)
     test.eq(body[1].name, "peSyntaxGlobal")
-    interpret.run(stored, "put", table.pack(7))
-    test.eq(rawget(_G, "peSyntaxGlobal"), 7)
-    rawset(_G, "peSyntaxGlobal", nil)
 end
 
 return M

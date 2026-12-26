@@ -1,14 +1,10 @@
--- The partial evaluator's core form: the corpus desugared from checked syntax,
--- then each function interpreted with every input known and compared with the
--- shipped interpreter running the same source.
+-- The partial evaluator's core form: the corpus desugared from checked syntax.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
-local program = require("program")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 
 local PATH = paths.tests .. "/compiler/pe/corpus/scalar.nupp"
 local NAME = "pecorpus"
@@ -33,64 +29,6 @@ local function checked()
 end
 
 local core = coreform.desugar(checked().root, NAME .. ".nupp")
-local MAX = math.maxinteger
-
--- Inputs for every corpus function, each a full argument list.
-local SAMPLES = {
-    mul = {{6, 7}, {-4, 3}, {5, 0}, {MAX, 2}},
-    sumTo = {{0}, {1}, {10}, {19}},
-    clamp = {{-5, 0, 100}, {50, 0, 100}, {250, 0, 100}, {3, 3, 3}},
-    sign = {{-9}, {0}, {12}},
-    gcd = {{12, 18}, {7, 13}, {100, 4}, {21, 14}},
-    run = {{1, 2, 3, 5}, {2, 2, 1, 7}, {3, 3, 3, -1}, {0, 9, 1, 4}},
-    inRange = {{5, 1, 9}, {0, 1, 9}, {10, 1, 9}},
-    exclusive = {{true, true}, {true, false}, {false, true}, {false, false}},
-    countIn = {{10, 3, 7}, {0, 1, 2}, {16, -1, 20}},
-    maxOf = {{3, 8}, {8, 3}, {-1, -1}},
-    spread = {{1, 5, 3}, {9, 2, 4}, {-3, -7, -5}},
-    fib = {{0}, {1}, {10}, {15}},
-    countdown = {{10, 1}, {10, 3}, {0, 1}, {7, 7}},
-    pairsBelow = {{0}, {10}, {30}},
-    nearTop = {{0}, {3}},
-    nearBottom = {{0, 1}, {10, 3}, {10, 4}, {5, 6}},
-    quarters = {{0}, {1}, {4}},
-    collatz = {{1}, {6}, {27}},
-    fibPair = {{0}, {1}, {20}, {93}},
-    iterate = {{0}, {1}, {12}},
-    listed = {{2, 3}, {-1, 5}, {0, 0}},
-    tally = {{0, 1}, {5, 2}, {9, -3}},
-    textual = {{0}, {2}, {5}}
-}
-
-local function shown(values)
-    local out = {}
-    for i = 1, values.n do
-        out[i] = tostring(values[i]) .. ":" .. tostring(math.type(values[i]) or type(values[i]))
-    end
-
-    return table.concat(out, ", ")
-end
-
-function M.everyCorpusFunctionMatchesTheShippedInterpreter()
-    local shipped = program.run(checked(), NAME)
-    local compared = 0
-    for name, run in pairs(shipped) do
-        local samples = SAMPLES[name]
-        test(samples ~= nil, "no samples for corpus function " .. name)
-        for _, args in ipairs(samples) do
-            local want = table.pack(run(table.unpack(args)))
-            local got = interpret.run(core, name, args)
-            local label = name .. "(" .. shown(table.pack(table.unpack(args))) .. ")"
-            test.eq(shown(got), shown(want), label)
-            compared = compared + 1
-        end
-    end
-    for name in pairs(SAMPLES) do
-        test(shipped[name] ~= nil, "samples for a function the corpus does not answer: " .. name)
-    end
-    test(compared >= 60, "the corpus ran only " .. compared .. " cases")
-end
-
 -- The constructs the core form is made of, and nothing the surface had.
 local EXPRESSIONS = {
     const = true,

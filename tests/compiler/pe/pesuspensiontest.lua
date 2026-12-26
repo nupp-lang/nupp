@@ -1,7 +1,7 @@
 -- Coroutines through the partial evaluator: every function owner of the core
 -- guest fixture, the closures each coroutine runs among them, is built by the
--- evaluator; the program verifies whole, and interpretation of its core form
--- answers what the core runs (tests/core/guests/run.lua, case peSuspension).
+-- evaluator, and the program verifies whole. The core runs the fixture
+-- (tests/core/guests/run.lua, case peSuspension).
 -- A guest graph never inlines a call that may park,
 -- so each park leaves the logical frames an uninlined run would.
 local test = require("assert")
@@ -15,7 +15,6 @@ local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local route = require("nupp.compiler.pe.route")
 local graphops = require("helpers.graphops")
 local M = {}
@@ -97,18 +96,6 @@ function M.parkingCallsStayCalls()
         relay = "0",
         squares = "1"
     })
-end
-
--- All-known interpretation of the core form answers what the core runs.
-function M.interpretationAnswersTheFixture()
-    local function run(name, ...)
-        return interpret.run(core, name, table.pack(...))[1]
-    end
-
-    test.eq(run("drained", 4), 30)
-    test.eq(run("pingpong"), 860)
-    test.eq(run("failing"), "1:false:stopped:dead")
-    test.eq(run("inside"), true)
 end
 
 return M

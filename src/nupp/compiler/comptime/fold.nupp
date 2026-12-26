@@ -54,10 +54,13 @@ local function prepare(m: any, functions: {any}): any
         end
     end
     -- A name the module declares is the module's, and one it declares twice
-    -- is read as neither.
+    -- is read as neither. The initializer numbers a declaration it shares with
+    -- the functions again.
     local declared: {[string]: integer} = {}
+    local counted: {[any]: boolean} = {}
     for _, v in ipairs(m.vars) do
-        if v.owner == nil or v.owner < 0 then
+        if (v.owner == nil or v.owner < 0) and not counted[v.definition or v] then
+            counted[v.definition or v] = true
             declared[v.name] = (declared[v.name] or 0) + 1
             env[v.name] = nil
         end

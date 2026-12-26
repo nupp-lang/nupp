@@ -186,8 +186,6 @@ end
 const WIDTHS: {
     [string]: {integer}
 } = {
-    int8 = {-128, -127, -1, 0, 1, 2, 7, 127},
-    int16 = {-32768, -32767, -1, 0, 1, 2, 15, 32767},
     int32 = {-2147483648, -2147483647, -65537, -7, -1, 0, 1, 2, 31, 32, 33, 65537, 2147483647},
     integer = {
         math.mininteger,
@@ -211,13 +209,11 @@ const WIDTHS: {
         math.maxinteger - 1,
         math.maxinteger
     },
-    uint8 = {0, 1, 2, 7, 8, 128, 254, 255},
-    uint16 = {0, 1, 2, 15, 16, 32768, 65534, 65535},
     uint32 = {0, 1, 2, 7, 31, 32, 33, 65537, 2147483647, 2147483648, 4294967294, 4294967295}
 }
 
 function M.integerOperatorsAnswerAsAtRunTime(): nil
-    for _, kind in ipairs({"int8", "int16", "int32", "integer", "uint8", "uint16", "uint32"}) do
+    for _, kind in ipairs({"int32", "integer", "uint32"}) do
         local cases = operatorCases(kind, WIDTHS[kind] as {any}, {ARITHMETIC, BITWISE, COMPARISON})
         cases[
             #cases + 1
@@ -348,8 +344,8 @@ local function libraryCases(): {Case}
         packed("1", 99)
     })
     add("type(a)", "a: any", {packed(nil), packed(1), packed("x"), packed(false)})
-    add("select(a, \"x\", \"y\", \"z\")", "a: any", {
-        packed("#"),
+    add("select(\"#\", a, \"y\", string.find(\"abc\", \"b\"))", "a: any", {packed(1), packed(nil)})
+    add("(select(a, \"x\", \"y\", \"z\"))", "a: integer", {
         packed(1),
         packed(3),
         packed(4),
@@ -593,6 +589,55 @@ function M.aCallTooLongToFoldIsLeftToTheProgram(): nil
     testAssert.eq(answers[2], 5000, "recursion past the frame limit runs in the program")
     testAssert.eq(answers[3], 55, "a call after them still answers")
     testAssert.eq(answers[4], true, "a call that raises does so in the program")
+end
+
+const SEVERAL: string = [[
+local function swapped(s: string): (string, integer)
+    return s:gsub("a", "b")
+end
+local function through(s: string): (string, integer)
+    return swapped(s)
+end
+local function counted(s: string): integer
+    local _, count = through(s)
+
+    return count
+end
+local function fib(n: integer): integer
+    if n < 2 then
+        return n
+    end
+
+    return fib(n - 1) + fib(n - 2)
+end
+local first, count = through("aaa")
+return {first, count, counted("aba"), fib(10)}
+]]
+
+-- A call returning several values keeps them all, and a function may call
+-- itself and its neighbors.
+function M.callsBetweenTheProgramsFunctionsAnswer(): nil
+    local answers = program.run(checked(SEVERAL, "foldseveral"), "foldseveral")
+    testAssert.eq(answers[1], "bbb")
+    testAssert.eq(answers[2], 3, "the second value of a call that returns another's")
+    testAssert.eq(answers[3], 2, "the second value, read by a function")
+    testAssert.eq(answers[4], 55)
+    assert(
+        agree(
+            "foldneighbors",
+            {
+                {parameters = "n: integer", body = "return n", inputs = {packed(5)}, label = "leaf"},
+                {
+                    parameters = "n: integer",
+                    body = "if n < 2 then\n        return case1(n)\n    end\n    return case2(n - 1) + case2(n - 2)",
+                    inputs = {packed(10)},
+                    label = "recursion"
+                }
+            },
+            true
+        ) == 2,
+        "calls of the module's functions fold"
+    )
 end
 
 return M

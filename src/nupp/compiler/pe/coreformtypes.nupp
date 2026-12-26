@@ -35,7 +35,7 @@ export type Function = {
     nested: boolean?,
     parent: integer?,
     -- Whether a variable or an expression of the body is a `uint64`, whose
-    -- word a host integer holds without saying so: interpreting the body
+    -- word a host integer holds without saying so: running the body in a build
     -- would compute on the word as signed.
     unsigned: boolean?
 }

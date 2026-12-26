@@ -15,7 +15,6 @@ local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local route = require("nupp.compiler.pe.route")
 local graphops = require("helpers.graphops")
 local M = {}
@@ -93,43 +92,10 @@ function M.thePackIsIndexedAndSpread()
     end
 end
 
--- A call of a variadic function whose arguments are known is interpreted,
+-- A call of a variadic function whose arguments are known runs while building,
 -- so the arguments that fill `digits`' and `only`'s parameters fold.
 function M.knownVariadicCallsFold()
     test.eq(graphops.count(graphops.named(built, NAME).spread, "invoke"), 3, "spread's calls")
-end
-
--- All-known interpretation of the core form answers what the core runs.
-function M.interpretationAnswersTheFixture()
-    local function run(name, ...)
-        return interpret.run(core, name, table.pack(...))
-    end
-
-    test.eq(run("count").n, 1)
-    test.eq(run("count")[1], 0)
-    test.eq(run("count", nil)[1], 1)
-    test.eq(run("count", 1, nil, nil)[1], 3)
-    test.eq(run("firstOf")[1], -1)
-    test.eq(run("firstOf", 4, 5)[1], 4)
-    local one = run("one", 1, 2, 3)
-    test.eq(one.n, 1)
-    test.eq(one[1], 1)
-    local pair = run("pair", 5)
-    test.eq(pair.n, 2)
-    test.eq(pair[1], 5)
-    test.eq(pair[2], nil)
-    test.eq(run("all", 1, nil).n, 2)
-    test.eq(run("all").n, 0)
-    local prefixed = run("prefixed", 3, 4, 5)
-    test.eq(prefixed.n, 3)
-    test.eq(prefixed[1] * 100 + prefixed[2] * 10 + prefixed[3], 3045)
-    test.eq(run("sum", 1, 2, 3)[1], 4006)
-    test.eq(run("forward", 1, 2)[1], 303003)
-    test.eq(run("from", 2, 1, 2, 3)[1], 2)
-    test.eq(run("named", 1, 2, 3)[1], 303)
-    test.eq(run("named")[1], 0)
-    test.eq(run("adder", 100)[1](5, 6, nil), 135)
-    test.eq(run("spread")[1], 15120210)
 end
 
 return M

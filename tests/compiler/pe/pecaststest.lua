@@ -1,9 +1,8 @@
 -- Casts, conditional and coalescing expressions, parameter modes, generic
 -- functions and records another module declares, through the partial
 -- evaluator: every function owner of the core guest fixture is built by the
--- evaluator into the tagged guest graph, the program verifies whole, and
--- interpretation of its core form answers what the core runs. The core runs
--- the fixture (tests/core/guests/run.lua, case peCasts).
+-- evaluator into the tagged guest graph, and the program verifies whole. The
+-- core runs the fixture (tests/core/guests/run.lua, case peCasts).
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -15,7 +14,6 @@ local graph = require("nupp.compiler.vm.graph")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local route = require("nupp.compiler.pe.route")
 local graphops = require("helpers.graphops")
 local M = {}
@@ -76,24 +74,6 @@ end
 function M.foreignConstructionsMakeTheirTables()
     local graphs = graphops.named(built, ENTRY.name)
     graphops.hold(graphs, {"NewTable"}, {made = "6", built = "4", banked = "2"})
-end
-
--- All-known interpretation of the core form answers what the core runs.
-function M.interpretationAnswersTheFixture()
-    local function run(name, ...)
-        return interpret.run(core, name, table.pack(...))[1]
-    end
-
-    test.eq(run("widened", 41), 42)
-    test.eq(run("folded"), 40)
-    test.eq(run("either", 3, 9), 30)
-    test.eq(run("either", nil, 9), 91)
-    test.eq(run("first", {"z", "y"}), "z")
-    test.eq(run("banked"), 90355)
-    test.eq(run("built"), 3712)
-    test.eq(run("tallied"), 15)
-    test.eq(run("summed", 4, nil), 1004)
-    test.eq(run("summed", 3, 2), 603)
 end
 
 -- A cast of a known value folds with it: `folded`'s graph multiplies nothing.

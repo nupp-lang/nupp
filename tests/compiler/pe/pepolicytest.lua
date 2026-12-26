@@ -2,13 +2,9 @@
 -- stop unrolling, inlining and evaluation-time work deterministically and fall
 -- back to residual code (or report NUPP2412 under the all-known comptime
 -- profile), cache keys that keep signed zeros apart, bounded retention,
--- byte-identical builds, and safepoints that keep every logical charge.
---
--- A native leaf graph cannot charge the runtime's budget or park: the leaf
--- ABI holds no VM state. The short-slice cases therefore run the evaluator's
--- graphs on a model of the runtime's budget that charges at the graph's
--- safepoints, beside all-known interpretation charging at calls and taken
--- back edges, and compare where each parks and what it sees there.
+-- byte-identical builds, and safepoints that keep every logical charge. The
+-- graphs run on a model that counts a charge at each safepoint, beside the
+-- program itself.
 local test = require("assert")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
@@ -17,7 +13,6 @@ local paths = require("helpers.paths")
 local program = require("program")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local numeric = require("nupp.compiler.pe.numeric")
 local cache = require("nupp.compiler.pe.cache")
@@ -208,93 +203,16 @@ local function placed(g)
     return at, edges
 end
 
--- The value a stack map item names at a safepoint, and whether it is kept.
-local function itemValue(sp, item, values)
-    if item.known then
-        return true, item.v
-    end
-
-    local function binding(var)
-        local b = sp.values[var]
-        if type(b) == "table" then
-            return true, b.value
-        elseif b == nil then
-            return false
-        end
-
-        return true, values[b]
-    end
-
-    if item.presence then
-        local ok, present = binding(item.presence)
-        if not ok then
-            return false
-        elseif not present then
-            return true, nil
-        end
-    end
-    if item.value == nil then
-        return false
-    end
-
-    return binding(item.value)
-end
-
--- The frames visible at charge `j` of a safepoint, outermost first.
-local function framesAt(sp, j, values, prefix)
-    local out = {}
-    for _, f in ipairs(prefix) do
-        out[#out + 1] = f
-    end
-    local layout = {}
-    for _, f in ipairs(sp.info.frames) do
-        layout[#layout + 1] = f
-    end
-    if sp.info.charges then
-        for _, f in ipairs(sp.info.charges[j].frames) do
-            layout[#layout + 1] = f
-        end
-    end
-    for _, f in ipairs(layout) do
-        local vars = {}
-        for n, item in pairs(f.vars) do
-            local kept, v = itemValue(sp, item, values)
-            if kept then
-                vars[n] = {v = v}
-            end
-        end
-        out[#out + 1] = {fn = f.fn, vars = vars}
-    end
-
-    return out
-end
-
--- Runs a graph on the model: `budget.remaining` charges, each safepoint
--- charging what the runtime would there. Raises `{park = ...}` where the
--- budget is out; answers the result otherwise.
-local function execute(g, args, graphs, budget, prefix)
-    prefix = prefix or {}
+-- Runs a graph, counting in `budget.count` a charge at each safepoint.
+local function execute(g, args, graphs, budget)
     local at, edges = placed(g)
     local values = {}
     for i, v in ipairs(args) do
         values[i] = v
     end
-    local lastCall
 
     local function charge(list)
-        for _, sp in ipairs(list or {}) do
-            local n = sp.info.charges and #sp.info.charges or 1
-            if sp.info.kind == "call" and not sp.info.removed then
-                lastCall = sp
-            end
-            for j = 1, n do
-                if budget.remaining == 0 then
-                    error({park = {index = budget.count + 1, frames = framesAt(sp, j, values, prefix)}}, 0)
-                end
-                budget.remaining = budget.remaining - 1
-                budget.count = budget.count + 1
-            end
-        end
+        budget.count = budget.count + #(list or {})
     end
 
     local block = g.blocks[1]
@@ -310,12 +228,7 @@ local function execute(g, args, graphs, budget, prefix)
                 for j = 2, #a do
                     operands[j - 1] = values[a[j]]
                 end
-                local inner = {}
-                local frames = framesAt(lastCall, 1, values, prefix)
-                for k = 1, #frames - 1 do
-                    inner[k] = frames[k]
-                end
-                result = execute(callee, operands, graphs, budget, inner)
+                result = execute(callee, operands, graphs, budget)
             else
                 result = opValue(op, a, values, g.exactTypes)
             end
@@ -344,101 +257,6 @@ local function execute(g, args, graphs, budget, prefix)
         steps = steps + 1
         assert(steps < 1000000, "execute: step limit")
     end
-end
-
--- All-known interpretation under the same budget, charging at calls and
--- taken back edges. The root's own call is its caller's charge, as the
--- graph has none for it.
-local function interpretUnder(core, name, full, budget)
-    local state
-    local hook = function(kind)
-        if kind == "call" and #state.stack == 1 then
-            return
-        end
-        if budget.remaining == 0 then
-            local frames = {}
-            for i, f in ipairs(state.stack) do
-                local vars = {}
-                for n, box in pairs(f.values) do
-                    if box[1] ~= nil then
-                        vars[n] = {v = box[1]}
-                    end
-                end
-                frames[i] = {fn = f.fn.index, vars = vars}
-            end
-            error({park = {index = budget.count + 1, frames = frames}}, 0)
-        end
-        budget.remaining = budget.remaining - 1
-        budget.count = budget.count + 1
-    end
-    state = interpret.instance(core)
-    state.charge = hook
-    local args = {n = #full}
-    for i, v in ipairs(full) do
-        args[i] = v
-    end
-    local fn = core.byName[name]
-    local done, out = pcall(interpret.apply, state, fn, args)
-    if done then
-        return out[1]
-    end
-    error(out, 0)
-end
-
-local function run(f, ...)
-    local ok, result = pcall(f, ...)
-    if ok then
-        return {value = result}
-    elseif type(result) == "table" and result.park then
-        return {park = result.park}
-    end
-    error(result, 0)
-end
-
-local function same(a, b)
-    if a == nil or b == nil then
-        return a == b
-    end
-    return numeric.same(a, b)
-end
-
--- Every slice from zero charges up to past the last one parks the graph at
--- the interpreter's charge, with the same frames and, for every variable the
--- stack map keeps, the same value. Answers the variables compared.
-local function slices(label, g, graphs, name, full, args)
-    local compared, parked = 0, 0
-    local limit = 0
-    while true do
-        local want = run(interpretUnder, corpus.core, name, full, {remaining = limit, count = 0})
-        local got = run(execute, g, args, graphs, {remaining = limit, count = 0})
-        local at = string.format("%s, slice %d", label, limit)
-        if want.park == nil then
-            test(got.park == nil, at .. ": the graph parks where interpretation finishes")
-            test(same(got.value, want.value), at .. ": result")
-            break
-        end
-        test(got.park ~= nil, at .. ": interpretation parks at charge " .. want.park.index .. ", the graph does not")
-        test.eq(got.park.index, want.park.index, at .. ": the charge it parks at")
-        test.eq(#got.park.frames, #want.park.frames, at .. ": visible frames")
-        for i, f in ipairs(got.park.frames) do
-            local w = want.park.frames[i]
-            test.eq(f.fn, w.fn, at .. ": frame " .. i)
-            for n, item in pairs(f.vars) do
-                local wv = w.vars[n] and w.vars[n].v
-                test(
-                    same(item.v, wv),
-                    string.format("%s: variable %d is %s, want %s", at, n, tostring(item.v), tostring(wv))
-                )
-                compared = compared + 1
-            end
-        end
-        parked = parked + 1
-        limit = limit + 1
-        assert(limit < 10000, "no end to the slices")
-    end
-    test(parked > 0 and compared > 0, label .. " compared nothing")
-
-    return parked
 end
 
 local function specialize(name, known, profile, extra)
@@ -487,12 +305,16 @@ local function safepoints(g, kind, removed)
     return n
 end
 
-local function interpreted(name, full)
-    return interpret.run(corpus.core, name, full)[1]
+local shipped = program.run(corpus.parsed, "pepolicy")
+
+-- What the program itself answers.
+local function ran(name, full)
+    return shipped[name](table.unpack(full, 1, #corpus.core.byName[name].params))
 end
 
--- base-passes: This phase preserves the orders across the switch to shared evaluation.
-function M.pairsUsesTheOrderOfItsEvaluationEnvironment()
+-- A comptime block visits keys in sorted order. The program's order is its own,
+-- so a call that uses `pairs` is left to it.
+function M.pairsIsSortedAtComptimeAndLeftToTheProgramElsewhere()
     local loop = [[
     local keys = ""
     for key in pairs({zebra = 1, apple = 2, mango = 3}) do
@@ -511,7 +333,7 @@ function M.pairsUsesTheOrderOfItsEvaluationEnvironment()
     local options = {module = loaded.options.module, path = loaded.options.path, profile = "build"}
     local explicit = loaded.parsed.root.blocks[1].stats[2].body.body.stats[1].exprs[1]
     test.eq(explicit.comptimeValue, '"applemangozebra"')
-    test.eq(evaluate.specialize(loaded.core, "collect", {}, options).values[1], "zebraapplemango")
+    test(not pcall(evaluate.specialize, loaded.core, "collect", {}, options), "a build answered for `pairs`")
 end
 
 -- base-passes: The existing ban on build-time initializers must survive the migration.
@@ -539,7 +361,7 @@ end
     test.eq(evaluate.specialize(loaded.core, "independent", {}, options).values[1], 41)
     local ok, problem = pcall(evaluate.specialize, loaded.core, "dependent", {}, options)
     test(not ok, "module state cannot become a build-time value")
-    test(tostring(problem):find("read of module state state", 1, true), tostring(problem))
+    test(tostring(problem):find("result of dependent", 1, true), tostring(problem))
 end
 
 -- Bullet 1: budgets bound unrolling, inlining and evaluation-time work; the
@@ -565,7 +387,7 @@ function M.budgetsStopWorkAndFallBackToResidualCode()
     graph.verify(fallback.graph)
     test(fallback.calls.descend, "past the frame limit the build profile calls the generic version")
     test(fallback.fallback, "the residual graph takes the known arguments")
-    test.eq(execute(fallback.graph, {200}, generic("build"), {remaining = -1, count = 0}), 0)
+    test.eq(execute(fallback.graph, {200}, generic("build"), {count = 0}), 0)
 
     -- A loop run now stops exactly at the work budget; the rest is a loop
     -- that starts where it stopped.
@@ -574,7 +396,7 @@ function M.budgetsStopWorkAndFallBackToResidualCode()
     test.eq(safepoints(stopped.graph, "backedge", true), 6, "six iterations ran now, the sixth over budget")
     local _, _, _, loops = size(stopped.graph)
     test.eq(loops, 1, "the other fourteen are a loop")
-    test.eq(execute(stopped.graph, {7}, {}, {remaining = -1, count = 0}), 27)
+    test.eq(execute(stopped.graph, {7}, {}, {count = 0}), 27)
     local whole = specialize("countTo", {nil, 20}, "build")
     test.eq(select(4, size(whole.graph)), 0, "within the budget the loop runs now")
 
@@ -594,16 +416,16 @@ function M.budgetsStopWorkAndFallBackToResidualCode()
     test(safepoints(tight.graph, "backedge", true) < 16, "the code budget stops unrolling first")
     for _, r in ipairs({built, unrolled}) do
         for _, x in ipairs({0, 3, -7, math.maxinteger}) do
-            test.eq(execute(r.graph, {x}, {}, {remaining = -1, count = 0}), interpreted("sumTimes", {x, 4}))
+            test.eq(execute(r.graph, {x}, {}, {count = 0}), ran("sumTimes", {x, 4}))
         end
     end
     for _, r in ipairs({partial, tight}) do
-        test.eq(execute(r.graph, {5}, {}, {remaining = -1, count = 0}), interpreted("sumTimes", {5, 40}))
+        test.eq(execute(r.graph, {5}, {}, {count = 0}), ran("sumTimes", {5, 40}))
     end
     for _, x in ipairs({0, 1, 2, 3, 6, 11, -2}) do
         local g = specialize("firstAbove", {nil, 6}, "jit").graph
         graph.verify(g)
-        test.eq(execute(g, {x}, {}, {remaining = -1, count = 0}), interpreted("firstAbove", {x, 6}), "firstAbove " .. x)
+        test.eq(execute(g, {x}, {}, {count = 0}), ran("firstAbove", {x, 6}), "firstAbove " .. x)
     end
 
     -- Inlining: a branching callee is called at build time and inlined by the
@@ -615,14 +437,14 @@ function M.budgetsStopWorkAndFallBackToResidualCode()
         graph.verify(g)
         test.eq(select(3, size(g)), want, profile .. ": calls in walk")
         for _, args in ipairs({{3, 0}, {3, 5}, {-4, 9}}) do
-            test.eq(execute(g, args, graphs, {remaining = -1, count = 0}), interpreted("walk", args))
+            test.eq(execute(g, args, graphs, {count = 0}), ran("walk", args))
         end
     end
     local tested = specialize("countPositive", nil, "build").graph
     graph.verify(tested)
     test.eq(select(3, size(tested)), 0, "build time inlines a branching callee that is a branch's test")
     for _, args in ipairs({{0, 3}, {5, 9}, {-2, 4}}) do
-        test.eq(execute(tested, args, graphs, {remaining = -1, count = 0}), interpreted("countPositive", args))
+        test.eq(execute(tested, args, graphs, {count = 0}), ran("countPositive", args))
     end
     local shallow = specialize("walk", nil, "jit", {limits = {inlineDepth = 0}})
     test.eq(select(3, size(shallow.graph)), 1, "an exhausted inline depth calls")
@@ -835,7 +657,7 @@ function M.retentionStaysBoundedUnderFreshKeys()
     local c = cache.new(limits)
     for n = 1, 40 do
         local r = specialize("sumTimes", {nil, n}, "build", {cache = c})
-        test.eq(execute(r.graph, {3}, {}, {remaining = -1, count = 0}), interpreted("sumTimes", {3, n}))
+        test.eq(execute(r.graph, {3}, {}, {count = 0}), ran("sumTimes", {3, n}))
         local s = cache.stats(c)
         test(
             s.entries <= limits.entries and s.bytes <= limits.bytes,
@@ -851,7 +673,7 @@ function M.retentionStaysBoundedUnderFreshKeys()
     local tiny = cache.new({entries = 8, bytes = one - 1})
     for _ = 1, 3 do
         local r = specialize("sumTimes", {nil, 2}, "build", {cache = tiny})
-        test.eq(execute(r.graph, {4}, {}, {remaining = -1, count = 0}), 12)
+        test.eq(execute(r.graph, {4}, {}, {count = 0}), 12)
     end
     local t = cache.stats(tiny)
     test.eq(t.entries, 0)
@@ -911,57 +733,10 @@ function M.twoBuildsAreByteIdenticalAndInlinedCallsCharge()
     test.eq(select(3, size(g)), 0, "twice is inlined")
     test.eq(safepoints(g, "call", true), 2, "each inlined call keeps its charge")
     for _, x in ipairs({0, 5, -3}) do
-        local budget = {remaining = -1, count = 0}
-        test.eq(execute(g, {x}, {}, budget), interpreted("quad", {x}))
-        local charges = {remaining = -1, count = 0}
-        interpretUnder(corpus.core, "quad", {x}, charges)
-        test.eq(budget.count, charges.count, "the graph charges what the interpreter does")
+        local budget = {count = 0}
+        test.eq(execute(g, {x}, {}, budget), ran("quad", {x}))
         test.eq(budget.count, 2)
     end
-end
-
--- Bullet 5: unrolled loops, loops run now and inlined calls charge and poll
--- per original iteration and call; on every short slice the graph parks at
--- the interpreter's charge with the same visible state.
-function M.shortSlicesParkWhereTheInterpreterDoes()
-    local cases = {
-        {"jit unrolled", "sumTimes", {nil, 5}, "jit", {{2}, {-3}}},
-        {"jit partly unrolled", "sumTimes", {nil, 20}, "jit", {{1}}},
-        {"jit unrolled break", "firstAbove", {nil, 6}, "jit", {{2}, {3}, {0}}},
-        {"build residual loop", "sumTimes", {nil, nil}, "build", {{2, 4}}},
-        {"build run now", "countTo", {nil, 6}, "build", {{5}}},
-        {"build run now past the budget", "countTo", {nil, 9}, "build", {{5}}, {limits = {work = 3}}},
-        {"build inlined", "quad", {nil}, "build", {{4}}},
-        {"jit inlined branching callee", "walk", {nil, nil}, "jit", {{3, 4}}},
-        {"build called branching callee", "walk", {nil, nil}, "build", {{3, 4}}},
-        {"build inlined test", "countPositive", {nil, nil}, "build", {{3, 5}}},
-        {"build residual recursion", "descend", {nil}, "build", {{4}}}
-    }
-    local graphs = generic("build")
-    local parked = 0
-    for _, case in ipairs(cases) do
-        local label, name, known, profile, inputs, extra = table.unpack(case)
-        local knownArgs = {}
-        for i, v in pairs(known) do
-            knownArgs[i] = v
-        end
-        local r = specialize(name, knownArgs, profile, extra)
-        graph.verify(r.graph)
-        for _, dynamic in ipairs(inputs) do
-            local full, j = {}, 0
-            local arity = #corpus.core.byName[name].params
-            for i = 1, arity do
-                if knownArgs[i] ~= nil then
-                    full[i] = knownArgs[i]
-                else
-                    j = j + 1
-                    full[i] = dynamic[j]
-                end
-            end
-            parked = parked + slices(label, r.graph, graphs, name, full, dynamic)
-        end
-    end
-    test(parked >= 60, "the slices parked only " .. parked .. " times")
 end
 
 return M

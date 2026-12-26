@@ -6,7 +6,8 @@ checked. Its result is quoted back as a source literal, so the generated Lua
 holds a value rather than the work that produced it, and a reader of that Lua
 sees no evidence a compiler ran anything.
 
-Checked blocks lower to closed core forms and run in the all-known interpreter.
+Checked blocks are rendered to closed chunks, compiled and run in the
+compiler's process (nupp.compiler.comptime.execute).
 This front end supplies the compile-time environment, charges at source
 constructs, and translates failures back to the checked tree.
 

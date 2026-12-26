@@ -1996,9 +1996,34 @@ local function anyWord(values: any): boolean
     return false
 end
 
+-- Whether `e`, ending a list, gives the list every value it has in a guest
+-- graph: `...`, or a call giving other than one result, unless
+-- parenthesized. The tagged profile lowers such a list from its checked node.
+local function spreadsAll(e: any): boolean
+    local node = e ~= nil and not e.single and e.node or nil
+    if node == nil then
+        return false
+    end
+
+    return e.kind == "vararg"
+        or (node.kind == "call" or node.kind == "methodCall" or node.kind == "safeCall") and graph.expandsResults(node)
+end
+
+-- Whether `x`, in `fn`, returns every value of a call that may give several,
+-- where a function run while building answers one.
+local function returnsSeveral(fn: any, x: any): boolean
+    if x.kind ~= "return" or #x.values ~= 1 or not spreadsAll(x.values[1]) then
+        return false
+    end
+    local rets = fn.node.rets ~= nil and fn.signature and fn.signature.rets or {}
+
+    return #rets ~= 1
+end
+
 -- The functions of the module, by index, that a build cannot run: one whose
 -- body holds a `uint64` operation (`Function.unsigned`), which would compute
--- on the word as signed, or reads or makes what only the running program has,
+-- on the word as signed, may return several values, or reads or makes what only
+-- the running program has,
 -- and one that names a function that does.
 local unrunnableByModule: {[any]: {[integer]: boolean}} = metatable.weak("k")
 
@@ -2043,7 +2068,7 @@ local function unrunnable(ev: any): {[integer]: boolean}
             if callee then
                 named[#named + 1] = callee.index
             end
-            only = only or runTimeOnly(ev, x)
+            only = only or runTimeOnly(ev, x) or returnsSeveral(fn, x)
             for key, child in pairs(x) do
                 if type(child) == "table" and not ANNOTATIONS[key] then
                     visit(child)
@@ -2379,19 +2404,6 @@ local function owned(ev: any, node: any, value: any): any
     end
 
     return value
-end
-
--- Whether `e`, ending a list, gives the list every value it has in a guest
--- graph: `...`, or a call giving other than one result, unless
--- parenthesized. The tagged profile lowers such a list from its checked node.
-local function spreadsAll(e: any): boolean
-    local node = e ~= nil and not e.single and e.node or nil
-    if node == nil then
-        return false
-    end
-
-    return e.kind == "vararg"
-        or (node.kind == "call" or node.kind == "methodCall" or node.kind == "safeCall") and graph.expandsResults(node)
 end
 
 -- One value of each expression of `exprs`, as arguments that fill the

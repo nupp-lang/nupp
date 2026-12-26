@@ -6,7 +6,7 @@
 -- Each generated program (generator.lua) goes through the real front end into
 -- the core form, and then
 --
--- - all-known interpretation answers each input;
+-- - the program itself, compiled and run, answers each input;
 -- - the evaluator compiles the entry with every input unknown, under the build
 --   and the JIT profiles, and its graphs run on the inputs;
 -- - each parameter in turn is specialized to an input's value, the others left
@@ -26,10 +26,10 @@ local parser = require("nupp.compiler.syntax.parser")
 local checker = require("helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local paths = require("helpers.paths")
+local program = require("program")
 local fs = require("nupp.compiler.fs")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
-local interpret = require("nupp.compiler.pe.interpret")
 local evaluate = require("nupp.compiler.pe.evaluate")
 local numeric = require("nupp.compiler.pe.numeric")
 local M = {}
@@ -43,9 +43,8 @@ local env = environment.new(paths.root)
 local PROGRAMS = tonumber(os.getenv("NUPP_PE_PROGRAMS") or "") or 300
 local FIRST_SEED = tonumber(os.getenv("NUPP_PE_SEED") or "") or 1
 local INPUTS = 4
--- Charges one interpretation may spend before the program is set aside as
--- too slow to compare, and instructions one graph run may take.
-local CHARGES = 20000
+-- Instructions one graph run may take before the program is set aside as too
+-- slow to compare.
 local STEPS = 2000000
 local NAME = "pegenerated"
 local OPTIONS = {module = NAME, path = NAME .. ".nupp"}
@@ -201,25 +200,21 @@ local function failure(route, message)
     return {route = route, message = message, class = class}
 end
 
-local SLOW = {}
-
-local function interpretAll(core, entry, inputs)
+-- What the program itself answers for each input, or the failure.
+local function runAll(source, entry, inputs)
+    local parsed = parser.parse(source .. "\nreturn " .. entry .. "\n", NAME .. ".nupp")
+    checker.check(parsed, NAME .. ".nupp", env, {moduleName = NAME, strict = false})
+    local built, run = pcall(program.run, parsed, NAME)
+    if not built then
+        return nil, failure("program", tostring(run))
+    end
     local out = {}
     for i, args in ipairs(inputs) do
-        local spent = 0
-        local ok, results = pcall(interpret.run, core, entry, args, function()
-            spent = spent + 1
-            if spent > CHARGES then
-                error(SLOW, 0)
-            end
-        end)
+        local ok, result = pcall(run, table.unpack(args))
         if not ok then
-            if results == SLOW then
-                return nil
-            end
-            return nil, failure("interpretation", entry .. shownArgs(args) .. " raised " .. tostring(results))
+            return nil, failure("program", entry .. shownArgs(args) .. " raised " .. tostring(result))
         end
-        out[i] = results[1]
+        out[i] = result
     end
 
     return out
@@ -238,7 +233,9 @@ end
 
 local function runGraph(route, g, graphs, args, want, label)
     local ok, got = pcall(graphrun.run, g, args, graphs, STEPS)
-    if not ok then
+    if not ok and tostring(got):find("step limit", 1, true) then
+        return "slow"
+    elseif not ok then
         return failure(route, label .. " raised " .. tostring(got))
     end
     if not agree(got, want) then
@@ -248,7 +245,7 @@ local function runGraph(route, g, graphs, args, want, label)
     return nil
 end
 
--- Every evaluator route for a program whose interpretation answered `wants`.
+-- Every evaluator route for a program that answered `wants`.
 local function evaluatorRoutes(core, entry, inputs, wants)
     local generic
     for _, profile in ipairs({"build", "jit"}) do
@@ -281,7 +278,7 @@ local function evaluatorRoutes(core, entry, inputs, wants)
             end
             if result.values then
                 if not agree(result.values[1], wants[i]) then
-                    return failure("specialized", label .. ": interpreted to " .. shown(result.values[1]))
+                    return failure("specialized", label .. ": ran to " .. shown(result.values[1]))
                 end
             else
                 local problem = verified({[entry] = result.graph})
@@ -313,7 +310,7 @@ local function evaluatorRoutes(core, entry, inputs, wants)
             end
         end
     end
-    -- Every parameter known: interpreted within the budget, or the fallback
+    -- Every parameter known: run within the budget, or the fallback
     -- graph taking them all.
     for i, args in ipairs(inputs) do
         local known = {}
@@ -349,7 +346,7 @@ local function referenceRoute(case, answers, wants)
             return failure(
                 "reference",
                 string.format(
-                    "%s%s: Lua 5.5 answers %s, interpretation %s",
+                    "%s%s: Lua 5.5 answers %s, the program %s",
                     case.entry,
                     shownArgs(args),
                     answers[i],
@@ -363,16 +360,16 @@ local function referenceRoute(case, answers, wants)
 end
 
 -- Checks one case `{nupp, lua, entry, inputs}`. Answers nil when it agrees
--- everywhere, "slow" when interpretation ran out of charges, or the failure.
+-- everywhere, "slow" when a graph ran out of steps, or the failure.
 -- `answers` are the reference's, when it has already run.
 local function check(case, answers)
     local core, problem = frontEnd(case.nupp)
     if not core then
         return failure("front end", problem)
     end
-    local wants, failed = interpretAll(core, case.entry, case.inputs)
+    local wants, failed = runAll(case.nupp, case.entry, case.inputs)
     if not wants then
-        return failed or "slow"
+        return failed
     end
     failed = evaluatorRoutes(core, case.entry, case.inputs, wants)
     if failed then
@@ -421,10 +418,9 @@ end
 local function record(seed, case, failed)
     local expected = {}
     local answers = LUA and runReference({case})[1]
-    local core = frontEnd(case.nupp)
-    local wants = core and interpretAll(core, case.entry, case.inputs)
+    local wants = runAll(case.nupp, case.entry, case.inputs)
     for i = 1, #case.inputs do
-        -- Reference Lua's answer where it ran and is a value, else interpretation's.
+        -- Reference Lua's answer where it ran and is a value, else the program's.
         local answer = answers and answers[i]
         if not answer or answer:find("^error:") then
             answer = wants and shown(wants[i]) or "nil:nil"

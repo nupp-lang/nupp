@@ -1,7 +1,5 @@
 --[[
-The scalar rules the partial evaluator folds with, shared by all-known
-interpretation (`interpret`) and the evaluator (`evaluate`) so an operation
-means the same thing in both.
+The scalar rules the partial evaluator folds with.
 
 They are the runtime contracts' numeric rules (specs/todo/runtime/
 nupp-native-runtime/nupp-runtime-contracts.md 1.2 and specs/todo/runtime/

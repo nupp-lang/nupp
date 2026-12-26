@@ -544,9 +544,11 @@ every machine. The environment stays the one the reference describes: no
 block's diagnostic, so isolating a block needs no worker process or JSON
 protocol.
 
-Today's partial evaluator also folds all-known calls with `interpret.apply`
-(`pe/evaluate.nupp`, `interpretWithin`). Those folds call the comptime entry
-instead, until the core-form route is deleted in phase 5.
+Today's partial evaluator (`pe/evaluate.nupp`) also folds calls whose arguments
+are all known. Until the core-form route is deleted in phase 5, those calls go
+through the comptime entry too, by `comptime/fold.nupp`. A call folds only to
+what it answers at run time: one that raises, runs past the step limit, returns
+several values, computes on `uint64` words or uses `pairs` is left to the program.
 
 ### Specialized opcodes
 
@@ -568,7 +570,7 @@ interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
 
 The last phase deletes:
 
-- `src/nupp/compiler/pe/interpret.nupp`;
+- `src/nupp/compiler/pe/interpret.nupp`, which is gone;
 - `quote` and the `comptime` hook of `vm/taggedprofile.nupp`, with
   `NUPP2413`'s refusals of sharing, cycles and non-finite floats.
 
@@ -731,4 +733,5 @@ graph TD
 - [ ] `interp-deletions` Delete the all-known evaluator (**PHASE**)
   - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
     - `pe/interpret.nupp`, `quote` and the `comptime` hook of `vm/taggedprofile.nupp` are gone, `pe/evaluate.nupp` folds through the comptime entry, and `nupp fixpoint --runtime core` passes.
+    - Done: `pe/interpret.nupp` is gone and `pe/evaluate.nupp` folds through the comptime entry. `quote` and the hook wait on `interp-frozen-encoding`, and the `Differential` job on `interp-random-programs`.
     - The `Differential` job is gone with `pecappeddifferentialtest`, and `.github/review.md` names `interp-random-programs`'s leg in its place.
