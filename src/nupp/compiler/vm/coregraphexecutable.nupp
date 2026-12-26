@@ -2,6 +2,7 @@ module nupp.compiler.vm.coregraphexecutable
 
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local semantic = require("nupp.compiler.vm.coregraphverify")
+local extents = require("nupp.compiler.vm.coregraphextent")
 local copies = require("nupp.compiler.vm.graphcopies")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local schema = require("nupp.compiler.vm.coregraphschema")
@@ -19,7 +20,6 @@ local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
 local definitionkeys = require("nupp.compiler.vm.definitionkeys")
 local issued = metatable.weak("k")
-local bounds = schema.limits()
 local frameGet = assert(bytecode.coreOnly().FrameGet)
 -- The instructions of an array on the running task's data stack.
 local DATA_ARRAY_OPS: {string} = {"DataNew", "DataPut", "DataGet"}
@@ -37,7 +37,8 @@ const CLIBRARY: {
     ["nupp.runtime.luaos"] = true,
     ["nupp.runtime.luaprocess"] = true,
     ["nupp.runtime.luastreams"] = true,
-    ["nupp.runtime.luatime"] = true
+    ["nupp.runtime.luatime"] = true,
+    ["nupp.runtime.stringhelpers"] = true
 }
 
 local function need(ok: any, message: string): any
@@ -1683,189 +1684,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     }
 end
 
--- Frames a recursive program may nest: a call past them raises Lua's "stack
--- overflow". The guest catalog admits this bound (guestcatalog.depthbound),
--- and the entry's frame pool is sized for it.
-export const depthbound = 200000
-
--- The deepest stack of frames `successors` admits when no function is on it
--- twice: the longest path through its strongly connected components, each
--- weighing the functions in it (the nodes up to `functions`; a later node is
--- a junction that holds no frame). A stack within a component holds each of
--- its functions once at most, so this bounds every non-recursive stack.
-local function deepest(functions: integer, successors: {{integer}}): integer
-    local order, low, held, component, longest = {}, {}, {}, {}, {}
-    local stack: {integer} = {}
-    local visited: integer, components: integer, result: integer = 0, 0, 0
-    for root = 1, #successors do
-        if order[root] == nil then
-            visited += 1
-            order[root], low[root], held[root] = visited, visited, true
-            stack[#stack + 1] = root
-            local work: {{integer}} = {{root, 1}}
-            while #work > 0 do
-                local top = work[#work]
-                local node, at = top[1], top[2]
-                local edges = successors[node]
-                if at <= #edges then
-                    top[2] = at + 1
-                    local next = edges[at]
-                    if order[next] == nil then
-                        visited += 1
-                        order[next], low[next], held[next] = visited, visited, true
-                        stack[#stack + 1] = next
-                        work[#work + 1] = {next, 1}
-                    elseif held[next] then
-                        low[node] = math.min(low[node], order[next])
-                    end
-                else
-                    work[#work] = nil
-                    if #work > 0 then
-                        local parent = work[#work][1]
-                        low[parent] = math.min(low[parent], low[node])
-                    end
-                    if low[node] == order[node] then
-                        -- Every component it reaches outside itself is done.
-                        components += 1
-                        local members: {integer} = {}
-                        repeat
-                            local member = stack[#stack]
-                            stack[#stack] = nil
-                            held[member] = nil
-                            component[member] = components
-                            members[#members + 1] = member
-                        until member == node
-                        local weight: integer, below: integer = 0, 0
-                        for _, member in ipairs(members) do
-                            if member <= functions then
-                                weight += 1
-                            end
-                            for _, next in ipairs(successors[member]) do
-                                if component[next] ~= components then
-                                    below = math.max(below, longest[component[next]])
-                                end
-                            end
-                        end
-                        longest[components] = weight + below
-                        result = math.max(result, weight + below)
-                    end
-                end
-            end
-        end
-    end
-
-    return result
-end
-
--- What a program's executable functions admit together, from `semantic`'s
--- schema and modules: their instruction total, the instances each module's
--- initializer creates, and how deep frames nest. Calls and requires name
--- functions by their program ids.
-export function bound(functions: {any}, semantic: any): any
-    local version, absent = semantic.schema.version as integer, semantic.schema.absent
-    local total: integer = 0
-    for _, fn in ipairs(functions) do
-        total += fn.instructionCount as integer
-        need(total <= bounds.instructions, "complete executable instruction budget exceeded")
-    end
-    local extents, visiting = {}, {}
-    local recursive = false
-
-    -- v7 creates no instances (its closures are heap objects), so a cycle only
-    -- deepens frames, which the entry bounds with depthbound.
-    local function extent(index: integer): any
-        if extents[index] then
-            return extents[index]
-        end
-        if visiting[index] then
-            need(version >= 7, "recursive executable call graph")
-            recursive = true
-            return {instances = 0, depth = 1}
-        end
-        visiting[index] = true
-        local fn = functions[index]
-        local instances, depth = fn.closureCount, 1
-        -- So does a metamethod an access may call.
-        if fn.metaCalls then
-            recursive = true
-        end
-        for _, call in ipairs(fn.calls) do
-            -- A dynamic call's callee is unknown: bound its depth like recursion.
-            if call.target == absent then
-                recursive = true
-            else
-                local child = extent((call.target as integer) + 1)
-                need(not call.inLoop or child.instances == 0, "call in a loop creates unbounded instances")
-                instances += child.instances
-                depth = math.max(depth, child.depth + 1)
-                need(instances <= 1048576, "entry instance budget exceeded")
-            end
-        end
-        extents[index] = {instances = instances, depth = depth}
-        visiting[index] = nil
-
-        return extents[index]
-    end
-
-    for index = 1, #functions do
-        extent(index)
-    end
-    local initializers, capacity, creations = {}, 1, 0
-    for index, module in ipairs(semantic.modules) do
-        local owner = module.chunk
-        local reach = extents[owner + 1]
-        initializers[index] = owner
-        capacity = math.max(capacity, reach.instances)
-        creations += reach.instances
-        need(creations <= 1048576, "module instance budget exceeded")
-    end
-    -- Frames nest through static calls and, from v8, through requires: a
-    -- module's chunk runs as a call from its first requirer, and a `require`
-    -- of a computed name may start any module (through the junction past the
-    -- functions). A chunk runs once, so a require cycle nests no further than
-    -- its members; before v8 each chunk is its own entry.
-    local successors: {{integer}} = {}
-    local junction = #functions + 1
-    local chunks: {integer} = {}
-    for _, module in ipairs(semantic.modules) do
-        chunks[#chunks + 1] = (module.chunk as integer) + 1
-    end
-    for index, fn in ipairs(functions) do
-        local edges: {integer} = {}
-        for _, call in ipairs(fn.calls) do
-            if call.target ~= absent then
-                edges[#edges + 1] = (call.target as integer) + 1
-            end
-        end
-        if version >= 8 then
-            for _, target in ipairs(fn.requires) do
-                edges[#edges + 1] = (target as integer) + 1
-            end
-            if fn.anyModule then
-                edges[#edges + 1] = junction
-            end
-        end
-        successors[index] = edges
-    end
-    successors[junction] = chunks
-    local depth = math.max(deepest(#functions, successors), 1)
-    if recursive then
-        depth = math.max(depth, depthbound)
-    end
-
-    return {
-        instructionCount = total,
-        initializers = initializers,
-        instanceCapacity = capacity,
-        instanceCreations = creations,
-        frameDepth = depth
-    }
-end
-
 -- The executable whose functions are `functions`, issued from semantic
 -- tables `semantic` (its schema, entry, modules, catalog and signatures).
 local function assemble(semantic: any, functions: {any}): any
-    local extent = bound(functions, semantic)
+    local extent = extents.bound(functions, semantic)
 
     return {
         version = semantic.schema.version >= 3 and semantic.schema.version or 1,

@@ -1,0 +1,276 @@
+-- A compiler check: a warm check against a fresh one after random edits.
+--
+-- One session holds a small project and is edited in place. After each edit its
+-- diagnostics, for every module, are compared with those of a session that has
+-- only ever seen the edited text. A difference is a stale answer: the warm
+-- session kept a result whose inputs moved. The same is asked of what a later
+-- process reuses, which has only the interface digests a build recorded to tell
+-- that a module it read moved.
+--
+-- The project is a chain. `shapes` and `twin` each declare a record `Point`,
+-- `link1` holds the `Point` of one of them, `link2` holds what `link1` holds, and
+-- `reader` reads a field through the end of the chain, one, two or three modules
+-- from the declaration, requiring only the module next to it. An edit renames a
+-- field, changes a field's type, swaps one `Point` for the other module's, or adds
+-- or drops an import.
+--
+-- `warmcheck.json` beside this is the check: `.github/scripts/run-compiler-check.lua`
+-- runs it within 60 s and holds it to its floor of projects, and each project is a
+-- case of `budget.nupp`. The seed is fixed. Set NUPP_WARM_CHECK_SEED to explore, and
+-- NUPP_WARM_CHECK_PROJECTS to explore for longer.
+local loader: any = require
+local budget = require("tests.compiler.checks.budget")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local interfacehash: any = loader("nupp.compiler.project.interfacehash")
+
+local SEED = tonumber(os.getenv("NUPP_WARM_CHECK_SEED") or "") or 20261225
+local PROJECTS = tonumber(os.getenv("NUPP_WARM_CHECK_PROJECTS") or "") or 60
+local EDITS = 6
+
+local FIELDS = {"x", "z", "width"}
+local TYPES = {"integer", "string", "boolean"}
+local LITERALS: {[string]: string} = {integer = "1", string = "\"one\"", boolean = "true"}
+-- No directory of this name exists, so a session finds no files but the ones it is
+-- given and does not list the repository.
+local ROOT = "tests/compiler/checks/warmcheck.project"
+local FILES = {"shapes", "twin", "link1", "link2", "reader"}
+
+-- A generator of its own rather than `math.random`, so a seed means the same
+-- projects in every process that runs it.
+local function generator(seed: any): any
+    local state = seed % 2147483647
+    if state <= 0 then
+        state = state + 2147483646
+    end
+
+    return function(bound)
+        state = (state * 16807) % 2147483647
+        return (state % bound) + 1
+    end
+end
+
+local function declaring(name: string, point: any): string
+    return table.concat(
+        {
+            "module " .. name,
+            "",
+            "export record Point",
+            "    " .. point.field .. ": " .. point.type,
+            "    y: integer",
+            "end",
+            "",
+            "export function make(): Point",
+            "    return Point(" .. point.field .. " = " .. assert(LITERALS[point.type]) .. ", y = 2)",
+            "end",
+            "",
+        },
+        "\n"
+    )
+end
+
+local function import(project: any, file: string, target: string): string
+    return project.dropped[file] and "" or "local source = require(\"" .. target .. "\")"
+end
+
+-- A link holds what its source makes in a record of its own, so its readers reach
+-- the declaration without requiring it.
+local function link(project: any, name: string, target: string, held: string): string
+    return table.concat(
+        {
+            "module " .. name,
+            "",
+            import(project, name, target),
+            "",
+            "export record Holder",
+            "    inner: source." .. held,
+            "end",
+            "",
+            "export function make(): Holder",
+            "    return Holder(inner = source.make())",
+            "end",
+            "",
+        },
+        "\n"
+    )
+end
+
+local function sources(project: any): {[string]: string}
+    local nearest = ({project.origin, "link1", "link2"})[project.distance] as string
+    local path = ("inner."):rep(project.distance - 1)
+
+    return {
+        shapes = declaring("shapes", project.shapes),
+        twin = declaring("twin", project.twin),
+        link1 = link(project, "link1", project.origin, "Point"),
+        link2 = link(project, "link2", "link1", "Holder"),
+        reader = table.concat(
+            {
+                import(project, "reader", nearest),
+                "",
+                "local read: " .. project.reads.type .. " = source.make()." .. path .. project.reads.field,
+                "print(read)",
+                "",
+            },
+            "\n"
+        ),
+    }
+end
+
+local function open(texts: {[string]: string}): any
+    local session = incremental.new(ROOT, {memoryOnly = true, cache = false, config = {}})
+    for _, file in ipairs(FILES) do
+        session.openDocument(ROOT .. "/" .. file .. ".nupp", texts[file])
+    end
+
+    return session
+end
+
+-- A module's diagnostics as text.
+local function verdict(session: any, file: string): string
+    local lines: {string} = {}
+    for _, diagnostic in ipairs(session.checkFile(ROOT .. "/" .. file .. ".nupp").diags) do
+        lines[
+            #lines + 1
+        ] = ("%s:%d:%d %s %s"):format(file, diagnostic.line, diagnostic.col, diagnostic.code or "", diagnostic.msg)
+    end
+
+    return table.concat(lines, "\n")
+end
+
+-- Every module's. `reader` is asked first, so a warm session has to find what moved
+-- through the reads it recorded.
+local function verdicts(session: any): {[string]: string}
+    local found: {[string]: string} = {}
+    for at = #FILES, 1, -1 do
+        found[FILES[at]] = verdict(session, FILES[at])
+    end
+
+    return found
+end
+
+-- What a build records of each module: the modules it read, and its interface's
+-- digest with the modules whose records that interface reaches.
+local function records(session: any): any
+    local kept: any = {}
+    for _, file in ipairs(FILES) do
+        local path = ROOT .. "/" .. file .. ".nupp"
+        local result = session.checkFile(path)
+        local surface = interfacehash.moduleInterface(result.moduleType, result.exports, nil, nil, file)
+        kept[file] = {read = session.moduleDependencies(path), hash = surface.hash, reaches = surface.modules}
+    end
+
+    return kept
+end
+
+-- Whether a module's interface, or one it reaches, differs between two records.
+local function moved(before: any, after: any, name: string, seen: {[string]: boolean}): boolean
+    if seen[name] or after[name] == nil then
+        return false
+    end
+    seen[name] = true
+    if before[name].hash ~= after[name].hash then
+        return true
+    end
+    for _, reached in ipairs(after[name].reaches) do
+        if moved(before, after, reached, seen) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Whether a later process reuses `file` after an edit that left its text alone.
+local function reused(before: any, after: any, file: string): boolean
+    for _, name in ipairs(before[file].read) do
+        if moved(before, after, name, {}) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- One edit made to the project, and what to call it.
+local function edit(project: any, next_: any): string
+    local owner = next_(2) == 1 and "shapes" or "twin"
+    local point = project[owner]
+    local kind = next_(4)
+    if kind == 1 then
+        point.field = FIELDS[next_(#FIELDS)]
+        return "name " .. owner .. ".Point's field " .. point.field
+    elseif kind == 2 then
+        point.type = TYPES[next_(#TYPES)]
+        return "type " .. owner .. ".Point's field " .. point.type
+    elseif kind == 3 then
+        project.origin = project.origin == "shapes" and "twin" or "shapes"
+        return "take Point from " .. project.origin
+    end
+    local file = ({"link1", "link2", "reader"})[next_(3)] as string
+    project.dropped[file] = not project.dropped[file]
+
+    return (project.dropped[file] and "drop" or "add") .. " the import in " .. file
+end
+
+local function run(program: integer): nil
+    local next_ = generator(SEED + program)
+    local project: any = {
+        distance = next_(3),
+        origin = "shapes",
+        shapes = {field = "x", type = "integer"},
+        twin = {field = FIELDS[next_(#FIELDS)], type = TYPES[next_(#TYPES)]},
+        reads = {field = "x", type = "integer"},
+        dropped = {},
+    }
+    local texts = sources(project)
+    local warm = open(texts)
+    local previous = open(texts)
+    local wanted, kept = verdicts(previous), records(previous)
+    local history: {string} = {}
+
+    local function hold(file: string, what: string, got: string, want: string): nil
+        if got ~= want then
+            error(
+                (
+                    "%s of %s differs from a fresh check\n  seed %d, project %d, distance %d\n  edits: %s\n"
+                    .. "--- kept\n%s\n--- fresh\n%s"
+                ):format(what, file, SEED, program, project.distance, table.concat(history, "; "), got, want),
+                0
+            )
+        end
+    end
+
+    for _, file in ipairs(FILES) do
+        hold(file, "the unedited check", verdict(warm, file), "")
+    end
+    for _ = 1, EDITS do
+        history[#history + 1] = edit(project, next_)
+        local edited = sources(project)
+        for _, file in ipairs(FILES) do
+            if edited[file] ~= texts[file] then
+                warm.changeDocument(ROOT .. "/" .. file .. ".nupp", edited[file])
+            end
+        end
+        local fresh = open(edited)
+        local got, want = verdicts(warm), verdicts(fresh)
+        local now = records(fresh)
+        for _, file in ipairs(FILES) do
+            hold(file, "a warm check", got[file] as string, want[file] as string)
+            if edited[file] == texts[file] and reused(kept, now, file) then
+                hold(file, "a reused record", wanted[file] as string, want[file] as string)
+            end
+        end
+        texts, wanted, kept = edited, want, now
+    end
+end
+
+local check = budget.open()
+for program = 1, PROJECTS do
+    budget.plan(check, "project " .. program)
+end
+for program = 1, PROJECTS do
+    budget.run(check, "project " .. program, function(): nil
+        run(program)
+    end)
+end
+print(("%d projects, %d edits each"):format(check.completed, EDITS))
