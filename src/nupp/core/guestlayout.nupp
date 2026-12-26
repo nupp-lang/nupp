@@ -47,6 +47,14 @@ export const FRAME_DISPATCH_OFFSET = DISPATCH_BYTES
 export const AOT_DIGEST_OFFSET = FRAME_DISPATCH_OFFSET + 8
 export const AOT_DIGEST_SCRATCH = 64
 
+--- The version binds a guest's map of compiled entries, and the key over it, to the
+--- arm64 backend's calling convention. Advance it when the cached native entry
+--- contract changes.
+export const AOT_VERSION = 3
+
+--- The words of the key.
+export const AOT_KEY_WORDS = 8
+
 export function plan(source: any, scratchBytes: integer, target: string, aot: boolean?): Plan
     assert(
         scratchBytes == 65536 or scratchBytes == 131072 or scratchBytes == 1048576,

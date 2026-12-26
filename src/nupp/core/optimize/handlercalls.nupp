@@ -1,0 +1,99 @@
+module nupp.core.optimize.handlercalls
+
+--[[
+Which opcodes a backend's compiled code runs by handler call, because their
+builders make operations the backend leaves to one
+(nupp.compiler.backend.coverage).
+
+An opcode is tried in a function of its own, where everything else is left to
+handlers, so what its machine code needs is seen apart from its neighbors'.
+]]
+
+const construct = require("nupp.core.optimize.construct")
+const coverage = require("nupp.compiler.backend.coverage")
+const ir = require("nupp.compiler.backend.ir")
+const {type Backend} = require("nupp.compiler.backend.backend")
+const {type Builders, type Flow, type Instruction, type Result} = require("nupp.core.optimize.construct")
+
+--- Lowers a graph to the machine IR `Backend` selects from.
+export type Lower = function(result: Result, instructions: {Instruction}): ir.Function
+
+--- What stays the same from one opcode to the next. `left` holds the answers so
+--- far.
+export type State = {
+    backend: Backend,
+    builders: Builders,
+    flowOf: function(string): Flow?,
+    lower: Lower,
+    left: {[string]: boolean}
+}
+
+-- The frame every trial has, more slots than an operand names, and the loop that
+-- ends it.
+const ENTER: Instruction = {"ENTER", 255, 255, 32, 0, 0}
+const LOOP: Instruction = {"JMP", -1}
+
+export function new(backend: Backend, builders: Builders, flowOf: function(string): Flow?, lower: Lower): State
+    return {backend = backend, builders = builders, flowOf = flowOf, lower = lower, left = {}}
+end
+
+-- The family that keeps `backend` from selecting `instruction` alone, built by
+-- its builder, or by none when `built` is false.
+local function refused(s: State, instruction: Instruction, built: boolean): string?
+    local name = instruction[1] as string
+    local alone: Instruction = {}
+    for place, operand in ipairs(instruction) do
+        alone[place] = operand
+    end
+    -- A jump goes on to the loop.
+    local flow = s.flowOf(name)
+    if flow ~= nil and flow.jump ~= nil then
+        alone[(flow.jump as integer) + 1] = 0
+    end
+    local instructions = {ENTER, alone, LOOP}
+    local only: Builders = built and {[name] = s.builders[name]} or {}
+
+    return coverage.left(s.backend, s.lower(construct.build(instructions, only, {flowOf = s.flowOf}), instructions))
+end
+
+-- Whether the backend's code runs `instruction` by handler call.
+-- Raises a string when the backend leaves a family a handler call is made of
+local function isLeft(s: State, instruction: Instruction): boolean
+    local name = instruction[1] as string
+    local known = s.left[name]
+    if known ~= nil then
+        return known
+    end
+    local left = s.builders[name] ~= nil and refused(s, instruction, true) ~= nil
+    if left then
+        local own = refused(s, instruction, false)
+        if own ~= nil then
+            error(("%s: a handler call needs the %s family"):format(s.backend.target.name, own as string), 0)
+        end
+    end
+    s.left[name] = left
+
+    return left
+end
+
+--- The builders for `instructions` less those of the opcodes that run by handler
+--- call, and how many opcodes that is.
+export function covered(s: State, instructions: {Instruction}): (Builders, integer)
+    local out: Builders = {}
+    local seen: {[string]: boolean} = {}
+    local count: integer = 0
+    for _, instruction in ipairs(instructions) do
+        local name = instruction[1] as string
+        if not seen[name] then
+            seen[name] = true
+            local builder = s.builders[name]
+            if isLeft(s, instruction) then
+                count += 1
+            elseif builder ~= nil then
+                out[name] = builder
+            end
+        end
+    end
+
+    return out, count
+end
