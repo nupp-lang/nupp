@@ -2452,10 +2452,10 @@ ENTRIES[
     #ENTRIES + 1
 ] = {
     code = "NUPP2413",
-    summary = "A comptime result has no literal spelling",
-    rule = "A block's result is quoted into the program as a source literal: nil, booleans, numbers that read back unchanged, strings, and acyclic tables of those with no metatable. NaN, the infinities, functions, and cdata have no such spelling, and a table reachable by more than one path is refused rather than quoted twice into two tables where the block built one.",
-    wrong = "local value: {{integer}} = comptime do\n    local shared = {1}\n    return {shared, shared}\nend\nprint(value)\n",
-    right = "local value: {{integer}} = comptime do\n    return {{1}, {1}}\nend\nprint(value)\n",
+    summary = "A comptime result is not plain data",
+    rule = "A block's result is written into the program as frozen data: nil, booleans, numbers, strings, and tables of those with no metatable, keyed by strings, numbers and booleans. A function, a thread or cdata exists only while the block runs, so none can be a result or part of one.",
+    wrong = "local value = comptime do\n    return {ipairs}\nend\nprint(value)\n",
+    right = "local value: {integer} = comptime do\n    return {1, 2}\nend\nprint(value)\n",
     related = {"NUPP2414", "NUPP2416"},
     docs = "docs/learn/language/comptime.md#values-checked-at-their-destination",
 }

@@ -2759,7 +2759,7 @@ return m
         body = [=[
 `comptime do ... end` is an expression whose value is computed while the file is
 compiled. The block is ordinary Nupp, and what it returns is written into the
-program as a literal, so nothing of the work survives into it.
+program as data, so nothing of the work survives into it.
 `comptime` opens a block only when `do` follows it on the same line; everywhere
 else it is an ordinary name.
 
@@ -2772,10 +2772,12 @@ body reduces to a smaller scalar literal, and offers to wrap the body in
 
 A block returns exactly one value, and that value is checked where it lands, so
 a result that does not fit its declared type is the ordinary error it would be
-if you had typed the literal out. Quotable results are nil, booleans, numbers
-that read back unchanged, strings, and acyclic tables of those with no
-metatable. A table reachable by two paths is `NUPP2413` rather than two tables,
-and NaN and the infinities have no literal form.
+if you had typed the literal out. A result is nil, a boolean, any number, a
+string, or a table of those with no metatable, keyed by strings, numbers and
+booleans; anything else is `NUPP2413`. A table reached by two paths stays one
+table, and a cycle stays a cycle. The table is frozen and made once: every
+evaluation of the block answers the same one, and a store into it raises. Copy
+it to change it.
 
 A block reads only its own locals and the compile-time environment. A runtime
 local, an upvalue, module state, or a global is `NUPP2410`, and it may not write

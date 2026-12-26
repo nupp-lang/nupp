@@ -299,7 +299,8 @@ export interface Hints
     --- A loop whose constant bounds the optimizer proved admit no first iteration.
     constantLoopNone: boolean?
 
-    --- The canonical literal a `comptime do ... end` block evaluated to, as source.
+    --- The value a `comptime do ... end` block evaluated to, as the frozen region
+    --- its program holds (nupp.core.bytecode.frozen).
     --- Hung off the node rather than spliced into its children, so the block's own
     --- tokens still reprint and only `gen` reads the result.
     comptimeValue: string?

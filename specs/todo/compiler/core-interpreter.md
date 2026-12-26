@@ -529,9 +529,11 @@ uses for saves. Whichever of the two lands first builds the encoder and
 decoder, and the other uses them. The encoding keeps identity, so a table
 reached by two paths stays one object and a cycle is written once.
 `src/nupp/core/bytecode/frozen.nupp` is the encoder and decoder: a graph of
-scalars, tables and sets as bytes, read back frozen. `interp-frozen-encoding`
-still has to write a program's comptime results with it into its image, and
-records join it with their type ids.
+scalars, tables and sets as bytes, read back frozen. Each `comptime` block's
+result is a region of its own among the image's string constants, which the
+program decodes once, where it first reads the block. A block's table is
+therefore frozen, and every evaluation answers the same one. Records join the
+encoding with their type ids.
 
 ### Comptime
 
@@ -723,7 +725,7 @@ graph TD
   - [ ] `interp-comptime-entry` Evaluate comptime in-process (R7)
     - `comptime` blocks, `@comptime` functions and `const` parameters run on the new interpreter in the compiler's process, every comptime test passes, and a block that loops forever reports its budget as a diagnostic on every machine at the same count.
     - A body is compiled as a chunk (`comptime/render.nupp`, `vm/corechunk.nupp`) and runs in-process on the interpreter chunks run on, which is today's until the typed one is the default. What is left is to run the comptime tests on the typed interpreter.
-  - [ ] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
+  - [x] `interp-frozen-encoding` Write comptime results into the frozen region (R7)
     - A comptime result holding a shared table, a cycle, NaN and both infinities reaches the program with its identity and values, read from the image's frozen region.
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
     - Depends on spec: `incremental-core`

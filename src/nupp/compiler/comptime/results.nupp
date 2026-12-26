@@ -1,0 +1,270 @@
+--[[
+What a `comptime` block's value becomes: the frozen region its program holds
+(nupp.core.bytecode.frozen), the type the checker gives it, and the text an
+editor or a lint shows it as.
+
+The region keeps a value's identity, so a table reached by two paths stays one
+table and a cycle stays a cycle. A NaN and the infinities are values like any
+other. What a region cannot hold is refused at the block that returned it.
+]]
+module nupp.compiler.comptime.results
+
+local T = require("nupp.compiler.types")
+local execute = require("nupp.compiler.comptime.execute")
+local materializeProviders = require("nupp.compiler.comptime.materialize.providers")
+local metatable = require("nupp.internal.metatable")
+local numbertext = require("nupp.compiler.numbertext")
+local frozen = require("nupp.core.bytecode.frozen")
+const {MAX_RESULT_BYTES, fail} = execute
+
+-- The most values, keys included, a result may reach.
+const MAX_RESULT_ITEMS = 10000
+
+-- The most values the text of a result shows.
+const MAX_SHOWN_ITEMS = 100
+
+--- Deterministic ordering over the keys a result's table may have. Iteration order is
+--- observable -- a block that builds a string by walking a table would otherwise depend
+--- on the allocator -- so `pairs` and the text of a result share one order rather than
+--- each picking their own.
+local function keyLess(a, b)
+    local ta, tb = type(a), type(b)
+    if ta ~= tb then
+        return ta < tb
+    end
+    if ta == "number" or ta == "string" then
+        return a < b
+    end
+    -- Everything the comparisons above do not order compares equal, which the final
+    -- return says once for all of it.
+    @allow("exhaustiveness")
+    if ta == "boolean" then
+        return (not a) and b
+    end
+
+    return false
+end
+
+--- The keys of table `t`, in the order a block's `pairs` visits them.
+export function sortedKeys(t: any): {any}
+    local keys = {}
+    for key in pairs(t) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys, keyLess)
+
+    return keys
+end
+
+-- The array part of a table: entries `1..n` for the largest `n` with no hole. Every
+-- other key is a keyed entry, integers past the first hole included.
+local function arrayLength(t: any): integer
+    local n: integer = 0
+    while t[n + 1] ~= nil do
+        n = n + 1
+    end
+
+    return n
+end
+
+-- Whether `key` is in the array part of a table whose length is `count`.
+local function inArray(key: any, count: integer): boolean
+    return type(key) == "number" and key == math.floor(key) and key >= 1 and key <= count
+end
+
+-- Refuses what no region holds, at `node`, the block that returned it. A table
+-- reached again is not walked again.
+local function admit(root: any, node: any, state: any): nil
+    local items: integer = 0
+    local seen: {[any]: boolean} = {}
+
+    local function visit(value: any): nil
+        items += 1
+        if items > MAX_RESULT_ITEMS then
+            fail("NUPP2416", node, "comptime result exceeds the 10000-item result limit")
+        end
+        local kind = type(value)
+        if value == nil or kind == "boolean" or kind == "number" or kind == "string" then
+            return
+        elseif kind ~= "table" then
+            fail("NUPP2413", node, ("a %s cannot be a comptime result"):format(kind))
+        end
+        if materializeProviders.isOpaque(state, value) then
+            fail("NUPP2414", node, "an opaque comptime value needs a directly declared materialization boundary")
+        end
+        if seen[value] then
+            return
+        end
+        seen[value] = true
+        if metatable.get(value) ~= nil then
+            fail("NUPP2413", node, "a table with a metatable cannot be a comptime result")
+        end
+        for _, key in ipairs(sortedKeys(value)) do
+            local keyKind = type(key)
+            if keyKind ~= "string" and keyKind ~= "number" and keyKind ~= "boolean" then
+                -- Entries are written in key order, and only scalars have one: a
+                -- result keyed by tables would not be written the same way twice.
+                fail(
+                    "NUPP2413",
+                    node,
+                    ("a %s cannot be a key of a comptime result"):format(keyKind),
+                    "key the table by a string, a number, or a boolean"
+                )
+            end
+            visit(key)
+            visit(value[key])
+        end
+    end
+
+    visit(root)
+end
+
+--- The frozen region holding `value`, the result of the block `node`.
+---
+--- @raises an evaluation failure when no program can hold the value
+export function freeze(value: any, node: any, state: any): string
+    admit(value, node, state)
+    local bytes = frozen.encode(value)
+    if #bytes > MAX_RESULT_BYTES then
+        fail(
+            "NUPP2416",
+            node,
+            "comptime result exceeds the 524288-byte result limit",
+            "materialize a smaller value or construct it at run time"
+        )
+    end
+
+    return bytes
+end
+
+local function scalarType(value: any): T.Type
+    local kind = type(value)
+    if value == nil then
+        return T.nil_
+    elseif kind == "boolean" then
+        return T.literal(value, T.boolean)
+    elseif kind == "string" then
+        return T.literal(value, T.string)
+    elseif kind ~= "number" then
+        return T.any
+    elseif value ~= value or value == math.huge or value == -math.huge then
+        -- No literal is written for these, so no literal type names one.
+        return T.float64
+    end
+
+    return T.literal(value, math.type(value) == "integer" and T.integer or T.float64)
+end
+
+--- The type a finished value has, built the way the checker builds a table literal's:
+--- a scalar is its own literal type, an array is `{union of its widened elements}`, and
+--- a table with names is a fresh shape. A table inside itself is a plain `table` there.
+export function typeOf(root: any): T.Type
+    -- A table's type, or `false` while it is being built.
+    local types: {[any]: any} = {}
+
+    local visit: function(any): T.Type
+
+    local function tableType(value: any): T.Type
+        local count = arrayLength(value)
+        local elements, named = {}, {}
+        for index = 1, count do
+            local element = visit(value[index])
+            -- Positional entries in an ordinary table literal widen for the same reason
+            -- inferred mutable locals do: a sequence of numbers is `{integer}`, not a
+            -- union carrying every value it happened to contain at this instant.
+            elements[#elements + 1] = element.tag == "literal" and (element.base or T.string) or element
+        end
+        for _, key in ipairs(sortedKeys(value)) do
+            if not inArray(key, count) then
+                if type(key) ~= "string" then
+                    -- A computed key answers the way a computed key in a literal does.
+                    return T.table_
+                end
+                local field = visit(value[key])
+                named[#named + 1] = {name = key, read = field, write = field}
+            end
+        end
+        if #named > 0 and #elements == 0 then
+            return T.shape(named, nil, true)
+        elseif #elements > 0 and #named == 0 then
+            return T.array(T.union(elements), elements)
+        end
+
+        return T.table_
+    end
+
+    visit = function(value: any): T.Type
+        if type(value) ~= "table" then
+            return scalarType(value)
+        end
+        local known = types[value]
+        if known == nil then
+            types[value] = false
+            known = tableType(value)
+            types[value] = known
+        end
+
+        return known or T.table_
+    end
+
+    return visit(root)
+end
+
+local function numberText(value: number): string
+    if value ~= value then
+        return "0/0"
+    elseif value == math.huge then
+        return "math.huge"
+    elseif value == -math.huge then
+        return "-math.huge"
+    end
+
+    return numbertext.literal(value)
+end
+
+--- The value of the region `bytes`, written as a reader would write it, for an
+--- editor or a diagnostic. A table met before is `...`, as is what comes after
+--- the first hundred values.
+export function text(bytes: string): string
+    local shown: integer = 0
+    local seen: {[any]: boolean} = {}
+
+    local function write(value: any): string
+        shown += 1
+        local kind = type(value)
+        if kind == "string" then
+            return ("%q"):format(value)
+        elseif kind == "number" then
+            return numberText(value as number)
+        elseif kind ~= "table" then
+            return tostring(value)
+        elseif seen[value] or shown > MAX_SHOWN_ITEMS then
+            return "..."
+        end
+        seen[value] = true
+
+        local parts: {string} = {}
+        local count = arrayLength(value)
+        for index = 1, count do
+            if shown > MAX_SHOWN_ITEMS then
+                break
+            end
+            parts[#parts + 1] = write(value[index])
+        end
+        for _, key in ipairs(sortedKeys(value)) do
+            if shown > MAX_SHOWN_ITEMS then
+                break
+            elseif not inArray(key, count) then
+                local named = type(key) == "string" and (key as string):find("^[%a_][%w_]*$") ~= nil
+                parts[#parts + 1] = (named and key as string or "[" .. write(key) .. "]") .. " = " .. write(value[key])
+            end
+        end
+        if shown > MAX_SHOWN_ITEMS then
+            parts[#parts + 1] = "..."
+        end
+
+        return "{" .. table.concat(parts, ", ") .. "}"
+    end
+
+    return write(frozen.decode(bytes))
+end

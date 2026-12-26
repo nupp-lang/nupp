@@ -1418,18 +1418,18 @@ function M.refusesMoreThanOneResult(): nil
     testAssert.eq(codes[1], "NUPP2411", "multi-value results are deferred, not silent")
 end
 
-function M.refusesAnUnquotableResult(): nil
+function M.refusesAFunctionAsAResult(): nil
     local codes = errorsOf("return comptime do return ipairs end")
-    testAssert.eq(codes[1], "NUPP2413", "a function is not a quotable result")
+    testAssert.eq(codes[1], "NUPP2413", "a function cannot be a result")
 end
 
 function M.refusesATableValuedKey(): nil
     -- Keys are written in sorted order, and two table keys have no order between
-    -- them, so a result holding them was not written the same way twice.
+    -- them, so a result holding them would not be written the same way twice.
     local codes, diags = errorsOf("return comptime do local a, b = {}, {} return {[a] = 1, [b] = 2} end")
     testAssert.eq(codes[1], "NUPP2413", "a table key is refused")
     assert(
-        (diags[1] and diags[1].msg or ""):find("quotable key", 1, true) ~= nil,
+        (diags[1] and diags[1].msg or ""):find("cannot be a key", 1, true) ~= nil,
         "and named as a key: " .. tostring(diags[1] and diags[1].msg)
     )
 end
@@ -1452,11 +1452,78 @@ return v.q, v.s
     testAssert.eq(joined, "ab", "concatenation through the compound form")
 end
 
-function M.refusesASharedTable(): nil
-    -- Quoting it twice would build two tables where the block had one. Refusing leaves
-    -- the author a decision rather than a difference to discover at run time.
-    local codes = errorsOf("return comptime do local s = {1} return {s, s} end")
-    testAssert.eq(codes[1], "NUPP2413", "a table on two paths is refused")
+function M.aTableReachedByTwoPathsStaysOneTable(): nil
+    local same, other, first = run(
+        "comptimetest.aTableReachedByTwoPathsStaysOneTable",
+        [[
+const value = comptime do
+    local shared = {1}
+    return {shared, shared, {1}}
+end
+return rawequal(value[1], value[2]), rawequal(value[1], value[3]), value[2][1]
+]]
+    )
+    testAssert.eq(same, true, "one table by two paths")
+    testAssert.eq(other, false, "an equal table is another one")
+    testAssert.eq(first, 1, "the shared table's value")
+end
+
+function M.aCycleStaysACycle(): nil
+    local itself, around = run(
+        "comptimetest.aCycleStaysACycle",
+        [[
+const value: any = comptime do
+    local left, right = {name = "left"}, {name = "right"}
+    left.next, right.next, left.itself = right, left, left
+    return left
+end
+return rawequal(value.itself, value), rawequal(value.next.next, value) and value.next.name
+]]
+    )
+    testAssert.eq(itself, true, "a table that holds itself")
+    testAssert.eq(around, "right", "a cycle through another table")
+end
+
+function M.aResultIsFrozenAndReadOnce(): nil
+    local once, frozenValue, stored = run(
+        "comptimetest.aResultIsFrozenAndReadOnce",
+        [[
+local function made(): any
+    return comptime do return {name = "kept", list = {1, 2}} end
+end
+local value = made()
+local stored = pcall(function(): nil
+    value.list[1] = 5
+end)
+return rawequal(value, made()), table.isfrozen(value) and table.isfrozen(value.list), stored
+]]
+    )
+    testAssert.eq(once, true, "each evaluation answers the same table")
+    testAssert.eq(frozenValue, true, "every table of it is frozen")
+    testAssert.eq(stored, false, "a store into it raises")
+end
+
+-- A region longer than one string constant may be is held in several.
+function M.aLongResultReachesTheProgram(): nil
+    local count, first, last = run(
+        "comptimetest.aLongResultReachesTheProgram",
+        [[
+const value = comptime do
+    local out = {}
+    for index = 1, 300 do out[index] = string.rep("x", 500) .. tostring(index) end
+    return out
+end
+return #value, value[1], value[300]
+]]
+    )
+    testAssert.eq(count, 300, "every entry")
+    testAssert.eq(first, string.rep("x", 500) .. "1", "the first")
+    testAssert.eq(last, string.rep("x", 500) .. "300", "the last")
+    local text = run(
+        "comptimetest.aLongResultReachesTheProgram",
+        "return comptime do return string.rep(\"y\", 200000) end"
+    )
+    testAssert.eq(text, string.rep("y", 200000), "a string longer than a constant")
 end
 
 function M.refusesAFunctionDeclaration(): nil
@@ -1465,20 +1532,18 @@ function M.refusesAFunctionDeclaration(): nil
     testAssert.eq(codes[1], "NUPP2411", "declaring a function is not yet available")
 end
 
-function M.quotesNumbersThatReadBackUnchanged(): nil
-    -- `%.14g` is LuaJIT's default and loses the last bits, so the quoted spelling is
-    -- searched for rather than assumed.
+function M.numbersReachTheProgramUnchanged(): nil
     for _, value in ipairs({0.1, 1 / 3, 2 ^ 0.5, 1e300, 5e-324, 123456789.123456789}) do
         local src = ("return comptime do return %.17g end"):format(value)
         testAssert.eq(
-            run("comptimetest.quotesNumbersThatReadBackUnchanged", src),
+            run("comptimetest.numbersReachTheProgramUnchanged", src),
             value,
             "round trip for " .. tostring(value)
         )
     end
 end
 
-function M.quotesExactIntegerAndFloatSubtypes(): nil
+function M.keepsExactIntegerAndFloatSubtypes(): nil
     for _, text in ipairs({
         "9007199254740993",
         "9223372036854775807",
@@ -1492,7 +1557,7 @@ function M.quotesExactIntegerAndFloatSubtypes(): nil
     }) do
         local expected = assert(tonumber(text))
         local answer = run(
-            "comptimetest.quotesExactIntegerAndFloatSubtypes",
+            "comptimetest.keepsExactIntegerAndFloatSubtypes",
             "return comptime do return tonumber(" .. string.format("%q", text) .. ") end"
         )
         testAssert.eq(math.type(answer), math.type(expected), "comptime preserves numeric subtype for " .. text)
@@ -1520,16 +1585,42 @@ function M.infersComptimeNumericSubtypes(): nil
     end
 end
 
-function M.refusesNaNAndInfinity(): nil
-    for _, src in ipairs({"return comptime do return 0 / 0 end", "return comptime do return 1 / 0 end"}) do
-        local codes = errorsOf(src)
-        testAssert.eq(codes[1], "NUPP2413", "no literal spelling for " .. src)
-    end
+function M.aNaNAndTheInfinitiesReachTheProgram(): nil
+    local nan, most, least, held = run(
+        "comptimetest.aNaNAndTheInfinitiesReachTheProgram",
+        [[
+const nan = comptime do return 0 / 0 end
+const most = comptime do return 1 / 0 end
+const least = comptime do return -1 / 0 end
+const held = comptime do return {nan = 0 / 0, most = 1 / 0, least = -1 / 0, zero = -0.0} end
+return nan, most, least, held
+]]
+    )
+    assert(nan ~= nan, "a NaN")
+    testAssert.eq(most, math.huge, "infinity")
+    testAssert.eq(least, -math.huge, "negative infinity")
+    assert(held.nan ~= held.nan, "a NaN in a table")
+    testAssert.eq(held.most, math.huge, "infinity in a table")
+    testAssert.eq(held.least, -math.huge, "negative infinity in a table")
+    testAssert.eq(1 / held.zero, -math.huge, "the sign of a zero in a table")
 end
 
-function M.spellsASparseTableOneWay(): nil
-    -- The array part runs to the first hole; everything past it is a keyed entry, so
-    -- how the table was built does not change how it is written down.
+function M.showsAResultAsText(): nil
+    local frozen: any = loader("nupp.core.bytecode.frozen")
+    local results: any = loader("nupp.compiler.comptime.results")
+
+    local function shown(value: any): string
+        return results.text(frozen.encode(value))
+    end
+
+    testAssert.eq(shown({1, 2.0, name = "a", [true] = false}), "{1, 2.0, [true] = false, name = \"a\"}")
+    testAssert.eq(shown({math.huge, -math.huge, 0.0 / 0.0}), "{math.huge, -math.huge, 0/0}")
+    local shared: any = {}
+    shared.itself = shared
+    testAssert.eq(shown(shared), "{itself = ...}", "a table met before is not written again")
+end
+
+function M.keepsASparseTable(): nil
     local src = [[
 const T: {[integer]: string} = comptime do
     local out = {}
@@ -1540,7 +1631,7 @@ const T: {[integer]: string} = comptime do
 end
 return T[1], T[2], T[4], T[3]
 ]]
-    local one, two, four, three = run("comptimetest.spellsASparseTableOneWay", src)
+    local one, two, four, three = run("comptimetest.keepsASparseTable", src)
     testAssert.eq(one, "a", "first")
     testAssert.eq(two, "b", "second")
     testAssert.eq(four, "d", "fourth")

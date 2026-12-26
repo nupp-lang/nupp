@@ -19,6 +19,7 @@ local graphcalls = require("nupp.compiler.vm.graphcalls")
 local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
+local frozenvalues = require("nupp.compiler.vm.frozenvalues")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
 local managedcalls = require("nupp.compiler.vm.managedcalls")
@@ -928,6 +929,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- its type-object paths starts from (by first name) and the synthetic
         -- callsite of each call its IR makes (by IR node).
         materializations = {},
+        -- By `comptime` block whose value no constant holds, the call that
+        -- reads it (frozenvalues).
+        frozenReads = {},
         -- The owners (by id) with any such site.
         cleanupOwners = {},
         -- The definition of the record each method or constructor written in
@@ -1912,6 +1916,12 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     collect = function(node: any, owner: any): nil
         if node.kind == "comptimeExpr" and node.materializedIR ~= nil then
             materialization(node, owner)
+            return
+        end
+        if frozenvalues.holding(node) then
+            local call = frozenvalues.readerCall(need(cst.firstToken(node), "a comptime block lacks its position"))
+            local site = {id = #p.calls, owner = owner.id, node = call, dynamic = true, frozenRead = node}
+            p.calls[#p.calls + 1], p.callByNode[call], p.frozenReads[node] = site, site, call
             return
         end
         if cst.isToken(node) or typeSyntax[node.kind] or node.kind == "comptimeExpr" or graph.erased(node) then
@@ -3824,6 +3834,15 @@ export function verify(p: any): boolean
                 and item.definition == nil
                 and p.materializations[item.materialized] ~= nil,
                 "materialized callsite identity mismatch"
+            )
+        elseif item.frozenRead then
+            need(
+                node.kind == "call"
+                and p.callByNode[node] == item
+                and item.dynamic
+                and item.definition == nil
+                and p.frozenReads[item.frozenRead] == node,
+                "comptime value callsite identity mismatch"
             )
         elseif item.columnar then
             need(

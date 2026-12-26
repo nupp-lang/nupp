@@ -28,7 +28,7 @@ end
 At runtime, `value` starts as `nil`. The assignment and test run without
 calling `Optional`. See
 [comptime.md](../comptime.md) for the value-level half of the same
-construct, where `comptime do ... end` folds a computation into a literal.
+construct, where `comptime do ... end` folds a computation into a constant.
 
 Type functions generate types, not declarations. They may construct structural
 shapes, tuples, maps, functions, unions, intersections, wrappers, and packs, or

@@ -524,7 +524,7 @@ return comptime do return types.kind(List(types.string)) end
         )
         test.eq(errors, "", errors)
         local evaluated = parsed.root.blocks[1].stats[3].exprs[1]
-        test.eq(assert(loadstring("return " .. evaluated.comptimeValue))(), "array")
+        test.eq(loader("nupp.core.bytecode.frozen").decode(evaluated.comptimeValue), "array")
     end)
 end
 
@@ -578,11 +578,11 @@ return names
         assert(helper)
         local block = parser.parse("return comptime do return types.kind(List(types.string)) end", "closed-helper.nupp")
         local evaluated = block.root.blocks[1].stats[1].exprs[1]
-        local quoted, _, failure = loader("nupp.compiler.comptime").evaluate(evaluated, evaluated.body, {}, {}, {
+        local region, _, failure = loader("nupp.compiler.comptime").evaluate(evaluated, evaluated.body, {}, {}, {
             List = helper
         })
         test.eq(failure, nil, failure and failure.message)
-        test.eq(assert(loadstring("return " .. quoted))(), "array")
+        test.eq(loader("nupp.core.bytecode.frozen").decode(region), "array")
     end)
 end
 

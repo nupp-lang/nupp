@@ -68,12 +68,17 @@ local function evaluate(c: state.Checker, body: any): (string?, string?)
     local comptime = require(
         "nupp.compiler.comptime"
     ) as {evaluate: function(any, any, any, any, any): (string?, any, any, any)}
-    local quoted, _, failure, envelope = comptime.evaluate(body, block, {}, {}, c.comptimeFunctions)
-    if failure or envelope or not quoted or quoted:sub(1, 1) == "{" then
+    local region, _, failure, envelope = comptime.evaluate(body, block, {}, {}, c.comptimeFunctions)
+    if failure or envelope or not region then
+        return nil, source
+    end
+    local results = require("nupp.compiler.comptime.results") as {text: function(string): string}
+    local text = results.text(region)
+    if text:sub(1, 1) == "{" then
         return nil, source
     end
 
-    return quoted, source
+    return text, source
 end
 
 local function fix(c: state.Checker, body: any): {any}?

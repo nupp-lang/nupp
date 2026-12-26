@@ -232,6 +232,10 @@ defines for saves, so one encoder and decoder serve images, saves and
 comptime results. The region is deeply immutable and never traced, and
 saves refer to it as their start-up base.
 
+Each `comptime` result is a region of its own, held among the image's string
+constants, so a program decodes only the results it reads. A result that fits
+one constant, such as a number, is that constant in the code instead.
+
 Bytecode is target-independent. Native code is an optional,
 target-specific cache that bytecode remains authoritative over.
 

@@ -33,6 +33,9 @@ local managedruntime = require("nupp.runtime.provider.coremanaged")
 -- So is the factory a chunk's function taking owned captures calls
 -- (ownedcallables).
 local callableruntime = require("nupp.runtime.provider.corecallable")
+-- And the reader of the tables a chunk's `comptime` blocks produced
+-- (frozenvalues).
+local frozenruntime = require("nupp.runtime.provider.corefrozen")
 local fs = require("nupp.compiler.fs")
 local builtinextensions = require("nupp.compiler.builtinextensions")
 
@@ -690,6 +693,7 @@ export function describeModule(
     assert(type(deriveruntime.register) == "function", "derive factory implementation missing")
     assert(type(foreignruntime.bind) == "function", "foreign factory implementation missing")
     assert(type(managedruntime.create) == "function", "managed cell factory implementation missing")
+    assert(type(frozenruntime.value) == "function", "comptime table reader implementation missing")
     assert(type(callableruntime.create) == "function", "owned callable factory implementation missing")
     for _, diagnostic in ipairs(diagnostics) do
         if diagnostic.severity == "error" then

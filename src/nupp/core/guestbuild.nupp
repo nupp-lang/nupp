@@ -21,6 +21,7 @@ local scalartypeof = require("nupp.compiler.vm.scalartypeof")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local sendableoutline = require("nupp.compiler.vm.sendableoutline")
 local forwardedexports = require("nupp.compiler.vm.forwardedexports")
+local frozenvalues = require("nupp.compiler.vm.frozenvalues")
 local derivedrecipes = require("nupp.compiler.vm.derivedrecipes")
 local managedcalls = require("nupp.compiler.vm.managedcalls")
 local taggedforeign = require("nupp.compiler.vm.taggedforeign")
@@ -1101,6 +1102,10 @@ local function requiredmodules(root: any, source: string, follow: boolean): ({st
             for _, name in ipairs(recordcallables.modules(node)) do
                 add(name, false)
             end
+        end
+        -- A table a `comptime` block produced is read from its frozen region.
+        if frozenvalues.holding(node) then
+            add(frozenvalues.MODULE, false)
         end
         -- A record a derive recipe gives members loads the factory, and
         -- each helper its members call.

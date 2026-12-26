@@ -18,6 +18,7 @@ const arg2 = io.cli.args
 local packagemanifest = require("nupp.compiler.packagemanifest")
 local incremental = require("nupp.compiler.project.incremental")
 
+local comptimeresults = require("nupp.compiler.comptime.results")
 local fs = require("nupp.compiler.fs")
 local envMod = require("nupp.compiler.project.env")
 local fmt = require("nupp.tools.fmt")
@@ -859,8 +860,9 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             local hoverOffset = offset as integer
             local from, to = tree.nodeBounds(comptimeNode)
             local value = "```nupp\ncomptime: " .. T.tostring(comptimeNode.comptimeResultType) .. "\n```"
-            local literal = comptimeNode.comptimeValue
-            if literal then
+            local region = comptimeNode.comptimeValue
+            if region then
+                local literal = comptimeresults.text(region)
                 if #literal > 160 then
                     literal = literal:sub(1, 157) .. "..."
                 end

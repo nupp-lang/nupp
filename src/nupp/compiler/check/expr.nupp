@@ -348,9 +348,7 @@ export function install(c: state.Checker): nil
     --
     -- The result's type comes back from the evaluator, built the way a table literal's
     -- is, so a comptime value obeys the same assignment, return and field rules as a
-    -- literal somebody typed out. Parsing the quoted text and inferring that would be
-    -- the more obviously faithful route, and is not available: reaching the parser from
-    -- the checker closes a module cycle.
+    -- literal somebody typed out.
     local function comptimeType(untypedNode: Node): Type
         local node = untypedNode as cst.ComptimeExpr
         c.pushScope()
@@ -383,7 +381,7 @@ export function install(c: state.Checker): nil
         end
 
         collectComptimeFacts(syntaxview.read(c.view, node, "body"))
-        local quoted, resultType, failure, envelope = comptime.evaluate(
+        local region, resultType, failure, envelope = comptime.evaluate(
             untypedNode,
             syntaxview.read(c.view, node, "body"),
             reflections,
@@ -473,7 +471,7 @@ export function install(c: state.Checker): nil
             node.comptimeResultType = inferredTarget or T.any
             return node.comptimeResultType
         end
-        node.comptimeValue = quoted
+        node.comptimeValue = region
         node.comptimeResultType = resultType or T.any
 
         return node.comptimeResultType

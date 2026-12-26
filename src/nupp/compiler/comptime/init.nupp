@@ -1,10 +1,9 @@
 --[[
-Compile-time evaluation, and the quoting of what it produced.
+Compile-time evaluation.
 
 A `comptime do ... end` block is ordinary Nupp that runs while the file is being
-checked. Its result is quoted back as a source literal, so the generated Lua
-holds a value rather than the work that produced it, and a reader of that Lua
-sees no evidence a compiler ran anything.
+checked. Its result is written as a frozen region (nupp.compiler.comptime.results),
+so the program holds a value rather than the work that produced it.
 
 Checked blocks lower to closed core forms and run in the all-known interpreter.
 This front end supplies the compile-time environment, charges at source
@@ -22,17 +21,11 @@ local T = require("nupp.compiler.types")
 local materializeProviders = require("nupp.compiler.comptime.materialize.providers")
 local reflection = require("nupp.compiler.reflection")
 local hash = require("nupp.compiler.hash")
-local numbertext = require("nupp.compiler.numbertext")
+local results = require("nupp.compiler.comptime.results")
 const {MAX_RESULT_BYTES, boundedString, fail} = require("nupp.compiler.comptime.execute")
 local execute = require("nupp.compiler.comptime.execute")
 local metatable = require("nupp.internal.metatable")
 local stringhelpers = require("nupp.runtime.stringhelpers")
-
-----------------------------------------------------------------------------
--- Limits
-----------------------------------------------------------------------------
-
-local MAX_RESULT_ITEMS = 10000
 
 ----------------------------------------------------------------------------
 -- Type functions
@@ -259,146 +252,6 @@ export function sealTypeFunction(helper: any, helpers: any, signature: any, defi
 end
 
 ----------------------------------------------------------------------------
--- Quoting a result
-----------------------------------------------------------------------------
-
---- Deterministic ordering over the keys a quotable table may have. Iteration order is
---- observable -- a block that builds a string by walking a table would otherwise depend
---- on the allocator -- so `pairs` and the serializer share one order rather than each
---- picking their own.
-local function keyLess(a, b)
-    local ta, tb = type(a), type(b)
-    if ta ~= tb then
-        return ta < tb
-    end
-    if ta == "number" or ta == "string" then
-        return a < b
-    end
-    -- Everything the comparisons above do not order compares equal, which the final
-    -- return says once for all of it.
-    @allow("exhaustiveness")
-    if ta == "boolean" then
-        return (not a) and b
-    end
-
-    return false
-end
-
-local function sortedKeys(t)
-    local keys = {}
-    for key in pairs(t) do
-        keys[#keys + 1] = key
-    end
-    table.sort(keys, keyLess)
-
-    return keys
-end
-
---- The array part of a table: entries `1..n` for the largest `n` with no hole. Every
---- other key is a keyed entry, integers past the first hole included, so how sparse a
---- table is has one representation and does not depend on how it was built.
-local function arrayLength(t)
-    local n = 0
-    while t[n + 1] ~= nil do
-        n = n + 1
-    end
-
-    return n
-end
-
---- Formats a number as source while preserving its subtype and exact value.
-local function quoteNumber(value, node)
-    if value ~= value then
-        fail("NUPP2413", node, "NaN has no source literal")
-    end
-    if value == math.huge or value == -math.huge then
-        fail("NUPP2413", node, "an infinity has no source literal")
-    end
-
-    return numbertext.literal(value)
-end
-
---- A value as canonical Lua source.
----
---- A table reachable by more than one path is refused rather than written twice.
---- Quoting
---- it twice would build two tables where the block had one, which changes what the
---- program means without saying so; refusing leaves the author a decision to make
---- rather
---- than a difference to discover.
-local function quote(value, node, seen, state)
-    state.quoteItems = (state.quoteItems or 0) + 1
-    if state.quoteItems > MAX_RESULT_ITEMS then
-        fail("NUPP2416", node, "comptime result exceeds the 10000-item result limit")
-    end
-    local kind = type(value)
-    if value == nil then
-        return "nil"
-    elseif kind == "boolean" then
-        return tostring(value)
-    elseif kind == "number" then
-        return quoteNumber(value, node)
-    elseif kind == "string" then
-        return ("%q"):format(value)
-    elseif kind ~= "table" then
-        fail("NUPP2413", node, ("a %s is not a quotable result"):format(kind))
-    end
-    if materializeProviders.isOpaque(state, value) then
-        fail("NUPP2414", node, "an opaque comptime value needs a directly declared materialization boundary")
-    end
-    if seen[value] then
-        fail(
-            "NUPP2413",
-            node,
-            "this table is reachable by more than one path",
-            "build a separate table for each position, or return the shared part on its own"
-        )
-    end
-    seen[value] = true
-    if metatable.get(value) ~= nil then
-        fail("NUPP2413", node, "a table with a metatable is not a quotable result")
-    end
-    local parts = {}
-    local count = arrayLength(value)
-    for index = 1, count do
-        parts[#parts + 1] = quote(value[index], node, seen, state)
-    end
-    for _, key in ipairs(sortedKeys(value)) do
-        local skip = type(key) == "number" and key == math.floor(key) and key >= 1 and key <= count
-        if not skip then
-            local keyText
-            local keyKind = type(key)
-            if keyKind == "string" and key:find("^[%a_][%w_]*$") then
-                keyText = key
-            elseif keyKind == "string" or keyKind == "number" or keyKind == "boolean" then
-                keyText = "[" .. quote(key, node, seen, state) .. "]"
-            else
-                -- Keys are written in sorted order, and only scalars sort: two table
-                -- keys have no order between them, so a result holding them would
-                -- not be written the same way twice.
-                fail(
-                    "NUPP2413",
-                    node,
-                    ("a %s is not a quotable key"):format(keyKind),
-                    "key the table by a string, a number, or a boolean"
-                )
-            end
-            parts[#parts + 1] = keyText .. " = " .. quote(value[key], node, seen, state)
-        end
-    end
-    -- A table is written on one logical line. Attribution is what the generated file
-    -- owes a reader, and a result spread over lines the source did not have would cost
-    -- exactly that.
-
-    return "{" .. table.concat(parts, ", ") .. "}"
-end
-
---- Quotes a finished value, or raises saying why it cannot be written down.
-local function quoteValue(value, node, state)
-    return quote(value, node, {}, state)
-end
-
-----------------------------------------------------------------------------
 -- The environment
 ----------------------------------------------------------------------------
 
@@ -492,7 +345,7 @@ local function buildEnvironment(state)
         if type(t) ~= "table" then
             error("pairs expects a table", 0)
         end
-        local keys, index = sortedKeys(t), 0
+        local keys, index = results.sortedKeys(t), 0
 
         return function()
             index = index + 1
@@ -775,55 +628,6 @@ end
 -- Results and failures
 ----------------------------------------------------------------------------
 
---- The type a finished value has, built the way the checker builds a table literal's:
---- a scalar is its own literal type, an array is `{union of its widened elements}`, and
---- a table with names is a fresh shape. Typing the value rather than parsing its quoted
---- text is what keeps the checker from having to reach the parser, which would close a
---- module cycle; the answer is the same one the literal would have been given.
-local function typeOf(value)
-    local kind = type(value)
-    if value == nil then
-        return T.nil_
-    elseif kind == "boolean" then
-        return T.literal(value, T.boolean)
-    elseif kind == "string" then
-        return T.literal(value, T.string)
-    elseif kind == "number" then
-        return T.literal(value, math.type(value) == "integer" and T.integer or T.float64)
-    elseif kind ~= "table" then
-        return T.any
-    end
-    local count = arrayLength(value)
-    local elements, named = {}, {}
-    for index = 1, count do
-        local element = typeOf(value[index])
-        -- Positional entries in an ordinary table literal widen for the same reason
-        -- inferred mutable locals do: a sequence of numbers is `{integer}`, not a
-        -- union carrying every value it happened to contain at this instant.
-        elements[#elements + 1] = element.tag == "literal" and (element.base or T.string) or element
-    end
-    for _, key in ipairs(sortedKeys(value)) do
-        local inArray = type(key) == "number" and key == math.floor(key) and key >= 1 and key <= count
-        if not inArray then
-            if type(key) == "string" then
-                named[#named + 1] = {name = key, read = typeOf(value[key]), write = typeOf(value[key])}
-            else
-                -- A computed key answers the way a computed key in a literal does.
-                return T.table_
-            end
-        end
-    end
-    if #named > 0 and #elements == 0 then
-        return T.shape(named, nil, true)
-    elseif #elements > 0 and #named == 0 then
-        return T.array(T.union(elements), elements)
-    elseif #elements == 0 and #named == 0 then
-        return T.table_
-    end
-
-    return T.table_
-end
-
 --- Why an evaluation stopped, sited where the reader should look.
 export type Failure = {
     @readonly code: string,
@@ -838,15 +642,14 @@ export type Failure = {
 
 --- Evaluates a `comptime do ... end` block.
 ---
---- Returns the quoted source of what it produced, or nil and a failure
+--- Returns the frozen region of what it produced, or nil and a failure
 --- describing what stopped it. Nothing here raises past its own boundary: a
 --- failure the walker did not expect is reported as an evaluation failure at
 --- the block rather than crashing the compiler around it.
 ---
 --- @param node the `comptime` expression, which is where a failure is reported
 --- @param block its body
---- @return the result as canonical Lua source, its type, then the failure if there was
----   one
+--- @return the region holding the result, its type, then the failure if there was one
 export function evaluate(
     node: cst.Node,
     block: cst.Node?,
@@ -889,26 +692,17 @@ export function evaluate(
 
         return nil, nil, nil, envelope
     end
-    local quoted
-    state.quoteItems = 0
-    ok, quoted = pcall(quoteValue, state.result, node, state)
+    local bytes: any
+    ok, bytes = pcall(results.freeze, state.result, node, state)
     if not ok then
-        if execute.isFailure(quoted) then
-            return nil, nil, quoted as Failure
+        if execute.isFailure(bytes) then
+            return nil, nil, bytes as Failure
         end
 
-        return nil, nil, {code = "NUPP2413", node = node, message = tostring(quoted)} as Failure
-    end
-    if #quoted > MAX_RESULT_BYTES then
-        return nil, nil, {
-            code = "NUPP2416",
-            node = node,
-            message = "quoted comptime result exceeds the 524288-byte result limit",
-            help = "materialize a smaller value or construct it at run time",
-        } as Failure
+        return nil, nil, {code = "NUPP2413", node = node, message = tostring(bytes)} as Failure
     end
 
-    return quoted as string, typeOf(state.result), nil
+    return bytes as string, results.typeOf(state.result), nil
 end
 
 --- Parses a sealed program's serialized helpers back into checked nodes and

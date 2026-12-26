@@ -1,0 +1,77 @@
+--[[
+The value a `comptime` block produced, on the core.
+
+The checker writes a block's result as a frozen region
+(nupp.compiler.comptime.results), which the image holds among its string
+constants. A scalar becomes the constant it is. A table, or a string too long for
+one constant, is read from its region by
+`nupp.runtime.provider.corefrozen`, called through `any` at a callsite the
+program graph issues for the block.
+]]
+module nupp.compiler.vm.frozenvalues
+
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+local graphcalls = require("nupp.compiler.vm.graphcalls")
+local schema = require("nupp.compiler.vm.coregraphschema")
+local values = require("nupp.compiler.vm.taggedvalues")
+local frozen = require("nupp.core.bytecode.frozen")
+
+export const MODULE = "nupp.runtime.provider.corefrozen"
+export const MEMBER = "value"
+
+--- Whether checked node `node` is a `comptime` block whose value no single
+--- constant holds, so the program reads it from its region.
+export function holding(node: any): boolean
+    if type(node) ~= "table" or node.kind ~= "comptimeExpr" or node.comptimeValue == nil then
+        return false
+    end
+    local value = frozen.decode(node.comptimeValue)
+
+    return type(value) == "table" or type(value) == "string" and #value > schema.STRING_CONSTANT_BYTES
+end
+
+--- The call that reads a block's value, positioned at `anchor`.
+export function readerCall(anchor: any): any
+    local exprs = {}
+    for index = 1, 2 do
+        exprs[index] = {kind = "nil", token = anchor, inferredType = {tag = "any"}, anchor}
+    end
+
+    return {kind = "call", args = {kind = "args", exprs = exprs}, anchor}
+end
+
+local function constant(ctx: any, node: any, kind: string, value: any): integer
+    return ctx.emit(node, "K", {values.pool(ctx, kind, value)}, "tagged")
+end
+
+--- The value of `comptime` block `node`, read at callsite `call`, or nil when
+--- the block being lowered ended.
+export function read(ctx: any, node: any, call: any): integer?
+    const LIMIT = schema.STRING_CONSTANT_BYTES
+    local bytes = node.comptimeValue as string
+    local rest: any = nil
+    if #bytes > LIMIT then
+        rest = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
+        local count: integer = 0
+        for start = LIMIT + 1, #bytes, LIMIT do
+            count += 1
+            local key = constant(ctx, node, "int64", tostring(count))
+            local part = constant(ctx, node, "str", bytes:sub(start, start + LIMIT - 1))
+            ctx.emit(node, "SetIdx", {ctx.readHeld(rest), key, part}, nil)
+        end
+    end
+    local name = constant(ctx, node, "str", MODULE)
+    local loader = corelibrary.immediate(corelibrary.id("MODULE_REQUIRE"), false)
+    local module = ctx.emit(node, "LibCall", {loader, name}, "tagged")
+    local callee = ctx.emit(node, "GetIdx", {module, constant(ctx, node, "str", MEMBER)}, "tagged")
+    local first = constant(ctx, node, "str", bytes:sub(1, LIMIT))
+    local others: integer
+    if rest ~= nil then
+        others = ctx.readHeld(rest)
+        ctx.release(rest)
+    else
+        others = ctx.emit(node, "Nil", {}, "tagged")
+    end
+
+    return ctx.invoke(node, callee, {first, others}, graphcalls.dynamicInvokeContract(call, 1), true)
+end
