@@ -8,6 +8,7 @@ local graph = require("nupp.compiler.vm.graph")
 local schema = require("nupp.compiler.vm.coregraphschema")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local cst = require("nupp.compiler.syntax.cst")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
 local metatable = require("nupp.internal.metatable")
@@ -298,6 +299,7 @@ local function checkedSignature(owner: any, numeric: boolean, dynamic: boolean):
     -- function type leaves it out: a `:` method's implicit one, or the `self`
     -- an instance method in a record body spells.
     if owner.body.coreSelfParam
+        or owner.body.explicitReceiver
         or owner.node.kind == "inlineMethod" and not owner.node.inlineStatic
         or owner.node.kind == "constructorDecl"
     then
@@ -402,7 +404,7 @@ local function fileforward(p: any, owner: any, call: any, member: string): boole
     local declared = false
     for declaration in pairs(p.recordDecls) do
         if declaration.name and declaration.name.definition == record and declaration.name.text == "Process" then
-            for _, entry in ipairs(declaration.entries or {}) do
+            for _, entry in ipairs(outsidemembers.members(declaration)) do
                 declared = declared or entry == node
             end
         end

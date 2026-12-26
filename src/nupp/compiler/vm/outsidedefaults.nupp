@@ -1,0 +1,99 @@
+--[[
+Interface defaults written below a type that takes them.
+
+A type copies the defaults it inherits from its interface's table when its own table
+is made. A default written outside the interface's block is stored by the statement
+it is written in, so a type declared above that statement has nothing to copy yet.
+The statement stores the default in each of those types as well.
+]]
+module nupp.compiler.vm.outsidedefaults
+
+--- A type a default is stored in besides its interface.
+export record Taker
+    --- The type's declaration.
+    declaration: any
+
+    --- The member the default is there.
+    member: string
+end
+
+--- The statement `stat` declares or runs, through the annotations and the `export`
+--- written before it.
+export function declared(stat: any): any
+    while stat and (stat.kind == "pragmaStmt" or stat.kind == "exportStmt") and stat.stat do
+        stat = stat.stat
+    end
+
+    return stat
+end
+
+local function identity(nominal: any): any
+    return nominal and (nominal.origin or nominal)
+end
+
+--- The default `method` is: the entry its interface recorded for it, with the member it
+--- is there.
+local function defaultEntry(method: any): (any, string?)
+    local interface = identity(method.ownerDeclaration.resolvedType)
+    for member, entry in pairs(interface and interface.defaultEntries or {}) do
+        if entry.entry and entry.entry.declaration == method then
+            return entry.entry, member
+        end
+    end
+
+    return nil, nil
+end
+
+--- Every type declared in `declaration`, itself last.
+local function declarations(declaration: any, into: {any}): nil
+    for _, entry in ipairs(declaration.entries or {}) do
+        if entry.kind == "recordDecl" then
+            declarations(entry, into)
+        end
+    end
+    into[#into + 1] = declaration
+end
+
+--- For each default among the statements `stats` of one block, the types above it that
+--- take it, in the order they are declared.
+export function takers(stats: {any}): {[any]: {Taker}}
+    local above: {any} = {}
+    local found: {[any]: {Taker}} = {}
+    for _, stat in ipairs(stats) do
+        local inner = declared(stat)
+        if inner == nil then
+            continue
+        elseif inner.kind == "recordDecl" then
+            declarations(inner, above)
+        elseif inner.kind == "inlineMethod"
+            and inner.ownerDeclaration ~= nil
+            and inner.ownerDeclaration.declKind == "interface"
+        then
+            local method = defaultEntry(inner)
+            local list: {Taker} = {}
+            for _, declaration in ipairs(method and above or {}) do
+                for _, taken in ipairs(declaration.inheritedDefaultNames or {}) do
+                    if taken.entry == method and taken.specialized == nil then
+                        list[#list + 1] = Taker(declaration = declaration, member = taken.member)
+                    end
+                end
+            end
+            found[inner] = list
+        end
+    end
+
+    return found
+end
+
+--- Whether `stat` is a function written outside its type's block.
+export function isMember(stat: any): boolean
+    return (stat.kind == "inlineMethod" or stat.kind == "constructorDecl") and stat.ownerDeclaration ~= nil
+end
+
+--- The name node that reads the table of the type `method` belongs to, where `method`
+--- is written: in the block that declares the type.
+export function ownerName(declaration: any): any
+    local token = declaration.name
+
+    return {kind = "name", token = token, inferredType = token.inferredType, token}
+end

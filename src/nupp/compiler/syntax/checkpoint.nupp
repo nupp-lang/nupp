@@ -55,6 +55,11 @@ export function withdrawSpecialized(result: any): nil
     for _, copy in ipairs(made) do
         without(copy.declaration.entries or {}, copy.method)
         without(copy.declaration, copy.method)
+        if copy.block then
+            without(copy.declaration.outsideMembers, copy.method)
+            without(copy.block.stats, copy.method)
+            without(copy.block, copy.method)
+        end
     end
     result.coreSpecializedDefaults = nil
     result.coreDefaultsSymbols = nil

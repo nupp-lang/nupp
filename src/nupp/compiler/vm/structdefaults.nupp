@@ -17,7 +17,13 @@ local lexer = require("nupp.compiler.syntax.lexer")
 -- declared in, or within, is copied: each name its body reads is then one
 -- the struct's body can read too. Any other is still the interface's one
 -- body.
+--
+-- A default written outside its interface's block reads the locals above it. The copy
+-- for a struct above it is a statement of its own after the default, as if written
+-- `function Struct.method(self)` there.
 local cst = require("nupp.compiler.syntax.cst")
+local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local metatable = require("nupp.internal.metatable")
 
 -- Every node and token of `root`'s tree, into `into`.
@@ -165,6 +171,60 @@ local function insert(stat: any, method: any): nil
     end
 end
 
+--- Where a default written outside its interface's block stands.
+local record Place
+    --- The statement of the block that holds it, its annotations included.
+    stat: any
+
+    block: any
+
+    offset: integer
+end
+
+local function offsetOf(node: any): integer
+    local first = cst.firstToken(node)
+
+    return first and first.offset or 0
+end
+
+-- Puts `method` after the default at `place`, as a function of `stat` written there.
+local function insertAfter(place: Place, stat: any, method: any): nil
+    outsidemembers.attach(stat, method)
+    for _, list in ipairs({place.block.stats, place.block}) do
+        for index, item in ipairs(list) do
+            if item == place.stat then
+                table.insert(list, index + 1, method)
+                break
+            end
+        end
+    end
+end
+
+-- Whether the block `block` declares the type `declaration`, itself or in another type.
+local function declares(block: any, declaration: any): boolean
+    local function within(node: any): boolean
+        if node == declaration then
+            return true
+        end
+        for _, entry in ipairs(node.kind == "recordDecl" and node.entries or {}) do
+            if within(entry) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    for _, stat in ipairs(block.stats) do
+        local inner = outsidedefaults.declared(stat)
+        if inner and within(inner) then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- Each struct declared at the top of `parsed` takes its own copy of each
 -- default it inherits from an interface declared there too. The copies are
 -- recorded on `parsed` (coreSpecializedDefaults), which checking the tree
@@ -182,8 +242,10 @@ export function specialize(parsed: any): nil
         if node.stats then
             local inner: any = metatable.set({}, {__index = visible})
             for _, stat in ipairs(node.stats) do
-                local declared = stat.kind == "exportStmt" and stat.stat or stat
-                if declared.kind == "recordDecl" and declared.declKind == "interface" then
+                local declared = outsidedefaults.declared(stat)
+                if outsidedefaults.isMember(declared) then
+                    inner[declared] = Place(stat = stat, block = node, offset = offsetOf(declared))
+                elseif declared.kind == "recordDecl" and declared.declKind == "interface" then
                     for _, entry in ipairs(declared.entries or {}) do
                         inner[entry] = true
                     end
@@ -215,14 +277,29 @@ export function specialize(parsed: any): nil
         local defaults = defaultsOf(stat)
         for _, taken in ipairs(stat.inheritedDefaultNames) do
             local entry = defaults[taken.name .. "\0" .. tostring(taken.fromMember)]
-            if entry and visibleTo[stat][entry] and entry.kind == "inlineMethod" and not entry.inlineStatic then
+            local found = entry and visibleTo[stat][entry]
+            local place: Place? = type(found) == "table" and found as Place or nil
+            local below = place ~= nil and place.offset > offsetOf(stat)
+            if below and place ~= nil and not declares(place.block, stat) then
+                -- The struct is in a block of its own, which the default's names and
+                -- the struct's do not share.
+                found = nil
+            end
+            if found and entry.kind == "inlineMethod" and not entry.inlineStatic then
                 local method = copier(entry, moduleNodes)(entry)
                 method.overloadMember = taken.member
                 method.coreDefaultOf = entry
                 receiveAs(method, stat.resolvedType)
-                insert(stat, method)
+                method.ownerDeclaration = nil
+                if below and place ~= nil then
+                    insertAfter(place, stat, method)
+                else
+                    insert(stat, method)
+                end
                 taken.specialized = method
-                made[#made + 1] = {declaration = stat, method = method, taken = taken}
+                made[
+                    #made + 1
+                ] = {declaration = stat, method = method, taken = taken, block = below and place and place.block or nil}
             end
         end
     end

@@ -1,0 +1,73 @@
+--[[
+Functions a type's block does not hold, documented with the ones it does.
+
+`function File.close(takes self)` below `record File` is one of the type's functions,
+so its page lists it as an entry of the block. An interface lists the signature of a
+default itself, and the body marked `@default` only says that the method has one.
+]]
+module nupp.tools.doc.internal.outside
+
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+
+local function compact(node: any, syntax: function(any): string): string
+    return node and (syntax(node):gsub("%s+", "")) or ""
+end
+
+-- Whether the signature `written` in the block takes what the function `body` takes.
+local function takes(written: any, body: any, syntax: function(any): string): boolean
+    if #(written.params or {}) ~= #(body.params or {}) then
+        return false
+    end
+    for index, parameter in ipairs(written.params or {}) do
+        local other = body.params[index]
+        local receiver = index == 1 and other.name and other.name.text == "self"
+        if not receiver and compact(parameter.type, syntax) ~= compact(other.type, syntax) then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Puts `method`, whose annotations are `annotations`, among its type's entries, or
+-- marks the entry it is the default of.
+local function place(method: any, annotations: {any}, syntax: function(any): string): nil
+    local declaration = method.ownerDeclaration
+    local default: any = nil
+    for _, application in ipairs(annotations) do
+        if application.name and application.name.text == outsidemembers.DEFAULT then
+            default = application
+        end
+    end
+    if default ~= nil and method.name then
+        for _, entry in ipairs(outsidemembers.listed(declaration, method.name.text)) do
+            if entry.type and entry.type.kind == "tfunc" and takes(entry.type, method.body, syntax) then
+                entry.annotations = entry.annotations or {}
+                entry.annotations[#entry.annotations + 1] = default
+                return
+            end
+        end
+    end
+    method.annotations = annotations
+    declaration.entries[#declaration.entries + 1] = method
+end
+
+--- Adds each function written outside its type's block to the type's entries, in the
+--- tree of `blocks`, whose text `syntax` reads.
+export function fold(blocks: {any}, syntax: function(any): string): nil
+    for _, block in ipairs(blocks) do
+        for _, whole in ipairs(block.stats or {}) do
+            local stat = whole
+            local annotations: {any} = {}
+            while (stat.kind == "pragmaStmt" or stat.kind == "exportStmt") and stat.stat do
+                if stat.kind == "pragmaStmt" then
+                    annotations[#annotations + 1] = stat
+                end
+                stat = stat.stat
+            end
+            if stat.ownerDeclaration ~= nil then
+                place(stat, annotations, syntax)
+            end
+        end
+    end
+end

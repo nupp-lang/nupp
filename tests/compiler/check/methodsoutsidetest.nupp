@@ -1,0 +1,586 @@
+-- Functions of a type written outside the type's block, checked and run in process.
+--
+-- `function File.close(takes self)` below `record File` is one of the type's functions
+-- as one in its block is: what it may say, what callers see and what runs are the
+-- same. The rules are specs/todo/language/methods.md's.
+local test = require("assert")
+local loader: any = require
+local parser: any = loader("nupp.compiler.syntax.parser")
+local program: any = loader("program")
+local check: any = loader("helpers.fragment")
+local envMod: any = loader("nupp.compiler.project.env")
+
+local env: any = envMod.new(loader("helpers.paths").tests .. "/..")
+local M = {}
+
+local function problems(source: string): {any}
+    local result: any = parser.parse(source, "test.nupp")
+    local found: {any} = {}
+    for _, diagnostic in ipairs(result.errors) do
+        found[#found + 1] = diagnostic
+    end
+    for _, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
+        if diagnostic.severity == "error" then
+            found[#found + 1] = diagnostic
+        end
+    end
+
+    return found
+end
+
+local function runs(source: string): any
+    local result: any = parser.parse(source, "test.nupp")
+    test.eq(#result.errors, 0, result.errors[1] and result.errors[1].message or "syntax")
+    for _, diagnostic in ipairs(check.check(result, "test.nupp", env)) do
+        if diagnostic.severity == "error" then
+            error(("%s: %s\n%s"):format(diagnostic.code, diagnostic.message, source), 2)
+        end
+    end
+    local chunk: any, failure: any = program.load(result, "test")
+    if not chunk then
+        error("does not load: " .. tostring(failure), 2)
+    end
+
+    return chunk()
+end
+
+-- Holds `source` to one error, with `code`, whose text and help contain `text`.
+local function refuses(source: string, code: string, text: string): nil
+    local found = problems(source)
+    local all: {string} = {}
+    for index, diagnostic in ipairs(found) do
+        all[index] = diagnostic.code .. ": " .. diagnostic.message .. " " .. tostring(diagnostic.help)
+    end
+    test.eq(#found, 1, "one error: " .. table.concat(all, "\n"))
+    test.eq(found[1].code, code, all[1])
+    test.ok(all[1]:find(text, 1, true), all[1] .. "\nlacks " .. text)
+end
+
+function M.methodsAndStaticFunctionsRun(): nil
+    test.eq(
+        runs(
+            [[
+local record File
+    path: string
+    lines: integer = 0
+end
+
+function File.open(path: string): File
+    return File(path = path)
+end
+
+function File.next(exclusive self): string
+    self.lines += 1
+    return self:label() .. tostring(self.lines)
+end
+
+function File.label(self): string
+    return self.path .. ":"
+end
+
+function File.finish(takes self): integer
+    return self.lines
+end
+
+local file = File.open("a")
+local first = file:next()
+return first .. file:next() .. tostring(file:finish())
+]]
+        ),
+        "a:1a:22"
+    )
+end
+
+function M.methodsCallEachOtherWithTheirTypes(): nil
+    refuses(
+        [[
+local record A
+    n: integer
+end
+function A.first(self): integer
+    local text: string = self:second()
+    return #text
+end
+function A.second(self): integer
+    return self.n
+end
+return A
+]],
+        "NUPP2001",
+        "integer"
+    )
+end
+
+function M.genericTypesGiveTheirParameters(): nil
+    test.eq(
+        runs(
+            [[
+local record Pool<T>
+    items: {T}
+end
+
+function Pool.put(self, item: T): integer
+    table.insert(self.items, item)
+    return #self.items
+end
+
+function Pool.map<U>(self, f: function(T): U): {U}
+    local out: {U} = {}
+    for index, item in ipairs(self.items) do
+        out[index] = f(item)
+    end
+    return out
+end
+
+local pool = Pool<string>(items = {})
+pool:put("ab")
+local sizes: {integer} = pool:map(|item| -> #item)
+return sizes[1]
+]]
+        ),
+        2
+    )
+end
+
+function M.nestedAndLocalTypesTakeMethods(): nil
+    test.eq(
+        runs(
+            [[
+local record Outer
+    name: string
+
+    record Inner
+        n: integer
+    end
+end
+
+function Outer.Inner.twice(self): integer
+    return self.n * 2
+end
+
+function Outer.wrap(self, n: integer): Inner
+    return Outer.Inner(n = n)
+end
+
+local function inside(n: integer): integer
+    local record Here
+        n: integer
+    end
+
+    function Here.get(self): integer
+        return self.n + n
+    end
+
+    return Here(n = 1):get()
+end
+
+return Outer(name = "x"):wrap(4):twice() + inside(3)
+]]
+        ),
+        12
+    )
+end
+
+function M.structsAndForeignStructsTakeMethods(): nil
+    test.eq(
+        runs(
+            [[
+local struct Box
+    w: number
+    h: number
+end
+
+function Box.area(self): number
+    return self.w * self.h
+end
+
+cdef struct Pair
+    a: int32
+    b: int32
+end
+
+function Pair.sum(self): integer
+    return self.a + self.b
+end
+
+return Box(w = 2.0, h = 3.0):area() + Pair(a = 1, b = 2):sum()
+]]
+        ),
+        9.0
+    )
+end
+
+function M.protocolMethodsInstall(): nil
+    test.eq(
+        runs(
+            [[
+local record V
+    x: integer
+end
+
+function V.__add(self, other: V): V
+    return V(x = self.x + other.x)
+end
+
+function V.__mul(self, by: integer): V
+    return V(x = self.x * by)
+end
+
+function V.__cmp(self, other: V): int32
+    return self.x < other.x and -1 or self.x > other.x and 1 or 0
+end
+
+function V.__tostring(self): string
+    return "V" .. tostring(self.x)
+end
+
+local a, b = V(x = 1), V(x = 2)
+return tostring(a + b * 3) .. tostring(a < b) .. tostring(a >= b) .. tostring(2 * b)
+]]
+        ),
+        "V7truefalseV4"
+    )
+end
+
+function M.constructorsAndOverloadsRun(): nil
+    test.eq(
+        runs(
+            [[
+local closed = 0
+
+local record File
+    path: string
+end
+
+function File.constructor(self, path: string): affine(File, File.close)
+    self.path = path
+end
+
+function File.close(takes self): nil
+    closed += 1
+end
+
+local record Point
+    x: integer
+end
+
+function Point.constructor(self)
+    self.x = 7
+end
+
+function Point.constructor(self, x: integer)
+    self.x = x
+end
+
+function Point.show(self): string
+    return "none"
+end
+
+function Point.show(self, text: string): string
+    return text
+end
+
+function Point.show(self, count: integer): string
+    return tostring(count + self.x)
+end
+
+do
+    local file = File("a")
+    assert(file.path == "a")
+end
+
+return tostring(closed) .. Point():show() .. Point(3):show("t") .. Point():show(1)
+]]
+        ),
+        "1nonet8"
+    )
+end
+
+function M.constructorIsNoOrdinaryName(): nil
+    test.ok(
+        #problems(
+            [[
+local record File
+    path: string
+end
+function File.constructor(self, path: string)
+    self.path = path
+end
+return File.constructor("a")
+]]
+        ) > 0,
+        "a constructor is called by its type"
+    )
+    refuses("local record F\n    constructor: string\nend\nreturn F\n", "NUPP2118", "constructor names")
+    refuses(
+        "local record F\n    n: integer\nend\nfunction F:constructor(): nil\nend\nreturn F\n",
+        "NUPP2118",
+        "constructor names"
+    )
+end
+
+const READER = [[
+local interface Reader
+    read: function(exclusive self, count: integer): string
+    all: function(exclusive self): string
+    make: function(size: integer): integer
+end
+]]
+
+const READ = [[
+
+function File.read(exclusive self, count: integer): string
+    return self.text:sub(1, count)
+end
+]]
+
+function M.defaultsReachTypesAboveAndBelow(): nil
+    test.eq(
+        runs(
+            READER
+            .. [[
+local record File is Reader
+    text: string
+end
+]]
+            .. READ
+            .. [[
+local MOST = 3
+
+@default
+function Reader.all(exclusive self): string
+    return self:read(MOST) .. "!"
+end
+
+@default
+function Reader.make(size: integer): integer
+    return size * 2
+end
+
+local record Late is Reader
+    text: string
+end
+
+function Late.read(exclusive self, count: integer): string
+    return "late"
+end
+
+local record Own is Reader
+    text: string
+end
+
+function Own.read(exclusive self, count: integer): string
+    return "own"
+end
+
+@override
+function Own.all(exclusive self): string
+    return "mine"
+end
+
+local function through(reader: Reader): string
+    return reader:all()
+end
+
+return File(text = "abcd"):all()
+    .. through(File(text = "xyzw"))
+    .. through(Late(text = ""))
+    .. through(Own(text = ""))
+    .. tostring(Reader.make(4))
+]]
+        ),
+        "abc!xyz!late!mine8"
+    )
+end
+
+function M.defaultsReachStructs(): nil
+    test.eq(
+        runs(
+            [[
+local interface Shape
+    area: function(self): number
+    scaled: function(self): number
+end
+
+local struct Above is Shape
+    w: number
+end
+
+function Above.area(self): number
+    return self.w
+end
+
+local BY = 2.0
+
+@default
+function Shape.scaled(self): number
+    return self:area() * BY
+end
+
+local struct Below is Shape
+    w: number
+end
+
+function Below.area(self): number
+    return self.w * self.w
+end
+
+return Above(w = 3.0):scaled() + Below(w = 3.0):scaled()
+]]
+        ),
+        24.0
+    )
+end
+
+function M.childReplacesAParentsDefault(): nil
+    test.eq(
+        runs(
+            [[
+local interface Named
+    name: function(self): string
+    title: function(self): string
+end
+
+@default
+function Named.name(self): string
+    return "parent"
+end
+
+local interface Loud is Named
+    name: function(self): string
+    title: function(self): string
+end
+
+@default
+@override
+function Loud.name(self): string
+    return "child"
+end
+
+@default
+function Loud.title(self): string
+    return self:name() .. "?"
+end
+
+local record R is Loud
+    n: integer
+end
+
+return R(n = 1):title()
+]]
+        ),
+        "child?"
+    )
+end
+
+function M.overloadedDefaultsMatchTheirSignature(): nil
+    test.eq(
+        runs(
+            [[
+local interface Out
+    put: function(self, text: string): string
+    put: function(self, count: integer): string
+end
+
+@default
+function Out.put(self, count: integer): string
+    return "n" .. tostring(count)
+end
+
+local record R is Out
+    n: integer
+end
+
+function R.put(self, text: string): string
+    return "s" .. text
+end
+
+return R(n = 1):put("a") .. R(n = 1):put(2)
+]]
+        ),
+        "san2"
+    )
+end
+
+function M.interfaceBodiesSayTheyAreDefaults(): nil
+    refuses(
+        READER .. "function Reader.all(exclusive self): string\n    return \"\"\nend\nreturn Reader\n",
+        "NUPP2118",
+        "@default"
+    )
+    refuses(
+        READER .. "@default\nfunction Reader.alll(exclusive self): string\n    return \"\"\nend\nreturn Reader\n",
+        "NUPP2118",
+        "does not list"
+    )
+    refuses(
+        READER .. "@default\nfunction Reader.all(self): string\n    return \"\"\nend\nreturn Reader\n",
+        "NUPP2118",
+        "another mode"
+    )
+    refuses(
+        READER .. "@default\nfunction Reader.make(size: string): integer\n    return 1\nend\nreturn Reader\n",
+        "NUPP2118",
+        "another type"
+    )
+    refuses(
+        "local record R\n    n: integer\nend\n@default\nfunction R.get(self): integer\n    return 1\nend\nreturn R\n",
+        "NUPP2118",
+        "remove @default"
+    )
+    refuses("@default\nlocal function f(): nil\nend\nreturn f\n", "NUPP2118", "@default marks")
+end
+
+function M.aTypeTakesFunctionsOnlyWhereItIsDeclared(): nil
+    refuses(
+        "local record P<T>\n    item: T\nend\nfunction P.get<T>(self): T\n    return self.item\nend\nreturn P\n",
+        "NUPP2118",
+        "already a type parameter"
+    )
+    refuses(
+        "local record R\n    n: integer\nend\ndo\n    function R.get(self): integer\n        return 1\n    end\nend\nreturn R\n",
+        "NUPP2118",
+        "same scope"
+    )
+    refuses(
+        "local record R\n    n: integer\nend\nexport function R.get(self): integer\n    return self.n\nend\n",
+        "NUPP1002",
+        "as visible as the type"
+    )
+end
+
+function M.theOlderFormsStillRun(): nil
+    test.eq(
+        runs(
+            [[
+local record Old<T>
+    item: T
+
+    function inside(self): T
+        return self.item
+    end
+
+    listed: function(self: Old<T>): T
+end
+
+function Old:colon(): T
+    return self.item
+end
+
+function Old.listed<T>(self: Old<T>): T
+    return self.item
+end
+
+function Old.wrap<T>(item: T): Old<T>
+    return Old<T>(item = item)
+end
+
+local old = Old.wrap(2)
+return old:inside() + old:colon() + old:listed()
+]]
+        ),
+        6
+    )
+end
+
+return M

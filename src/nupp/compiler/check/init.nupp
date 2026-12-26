@@ -70,6 +70,7 @@ local metatable = require("nupp.compiler.check.metatable")
 local completion = require("nupp.compiler.syntax.completion")
 local cst = require("nupp.compiler.syntax.cst")
 local checkpoint = require("nupp.compiler.syntax.checkpoint")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local annotationMod = require("nupp.compiler.annotations")
 local state = require("nupp.compiler.check.state")
@@ -2869,6 +2870,13 @@ export function check(
             end
             return
         end
+        if stat.ownerDeclaration ~= nil then
+            c.diag("NUPP1002", wrapper, "a function of a type is as visible as the type", nil, {
+                help = "remove 'export'"
+            })
+            statHandlers[S.kind(view, stat)](stat)
+            return
+        end
         c.diag(
             "NUPP1002",
             wrapper,
@@ -3224,13 +3232,15 @@ export function check(
             end
         end
 
-        local function resolvedBeforeBinding(body: any, selfType: Type?): Type
-            if next(earlier) == nil and next(selected) == nil then
-                return c.signatureOf(body, selfType)
+        -- Answers `run` with the names `modules` holds bound as their statements will
+        -- bind them.
+        local function amongBindings(modules: {[string]: string | false}, run: function(): Type): Type
+            if next(modules) == nil and next(selected) == nil then
+                return run()
             end
             local outer = c.scope
             local vars: {[string]: state.Binding} = {}
-            for name, module in pairs(earlier) do
+            for name, module in pairs(modules) do
                 vars[name] = state.Binding(t = T.any, requiredModule = module or nil)
             end
             local types: {[string]: Type} = metatables.set({}, {__index = selectedField("types")})
@@ -3245,10 +3255,49 @@ export function check(
                 parent = outer,
                 depth = outer and outer.depth or 0
             )
-            local signature = c.signatureOf(body, selfType)
+            local signature = run()
             c.scope = outer
 
             return signature
+        end
+
+        local function resolvedBeforeBinding(body: any, selfType: Type?): Type
+            return amongBindings(earlier, function(): Type
+                return c.signatureOf(body, selfType)
+            end)
+        end
+
+        -- A function written outside its type's block. Its type's declaration reads the
+        -- signature, where the locals bound between the two are not in scope yet.
+        local function hoistMember(method: any): nil
+            local declaration = method.ownerDeclaration
+            local between: {[string]: string | false} = {}
+            for name, module in pairs(earlier) do
+                if (declaration.bindingsBefore or {})[name] == nil then
+                    between[name] = module
+                end
+            end
+            method.amongBindings = function(run: function(): Type): Type
+                return amongBindings(between, run)
+            end
+            local owner = declaration.hoistedType
+            if method.kind ~= "inlineMethod"
+                or owner == nil
+                or #method.qualifiers > 1
+                or declaration.generics ~= nil
+                or #(owner.typeParams or {}) > 0
+            then
+                return
+            end
+            -- Published now, so that a function above the type may call it.
+            local receiver = outsidemembers.bareSelf(method.body)
+            local reads = receiver and owner.byname or owner.staticByname
+            local writes = receiver and owner.writeByname or owner.staticWriteByname
+            local name = method.name.text
+            if reads[name] == nil then
+                reads[name] = resolvedBeforeBinding(method.body, receiver and owner or nil)
+                writes[name] = reads[name]
+            end
         end
 
         for _, stat in ipairs(S.field(view, block, "stats") or {}) do
@@ -3261,6 +3310,25 @@ export function check(
                 declaredUnsafe = declaredUnsafe or annotation ~= nil and annotation.text == "unsafe"
                 declaredNoSuspend = declaredNoSuspend or annotation ~= nil and annotation.text == "nosuspend"
                 decl = S.field(view, decl, "stat")
+            end
+            if decl and decl.kind == "recordDecl" then
+                local before: {[string]: boolean} = {}
+                for name in pairs(earlier) do
+                    before[name] = true
+                end
+
+                local function mark(declaration: any): nil
+                    declaration.bindingsBefore = before
+                    for _, entry in ipairs(declaration.entries or {}) do
+                        if entry.kind == "recordDecl" then
+                            mark(entry)
+                        end
+                    end
+                end
+
+                mark(decl)
+            elseif decl and decl.ownerDeclaration ~= nil then
+                hoistMember(decl)
             end
             if decl and (S.kind(view, decl) == "localFuncStmt" or S.kind(view, decl) == "funcStmt") then
                 local body = S.field(view, decl, "body")
@@ -3443,7 +3511,18 @@ export function check(
             run: function(): nil
         }} = {}
 
+        -- A function written outside its type's block belongs to the run its type is
+        -- in. Its body is checked after those of every declaration in the run.
+        local runMembers: {{
+            at: integer,
+            run: function(): nil
+        }} = {}
+
         local function settleRun(): nil
+            for _, member in ipairs(S.items(view, runMembers)) do
+                runBodies[#runBodies + 1] = member
+            end
+            runMembers = {}
             for _, pending in ipairs(S.items(view, runBodies)) do
                 local hidden: {[string]: any} = {}
                 for later = (pending.at as integer) + 1, #runDeclarations do
@@ -3480,6 +3559,13 @@ export function check(
                 for _, run in ipairs(S.items(view, collected)) do
                     runBodies[#runBodies + 1] = {at = #runDeclarations, run = run}
                 end
+            elseif decl and decl.ownerDeclaration ~= nil then
+                runMembers[#runMembers + 1] = {
+                    at = #runDeclarations,
+                    run = function(): nil
+                        checkStat(stat)
+                    end
+                }
             else
                 settleRun()
                 checkStat(stat)

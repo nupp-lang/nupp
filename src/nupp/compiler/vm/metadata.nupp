@@ -5,6 +5,7 @@ const assert2 = require("assert")
 -- Expand checked metadata into ordinary syntax understood by the VM emitter.
 -- Recipes and descriptors come from semantic analysis, never generated Lua.
 local numbertext = require("nupp.compiler.numbertext")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local callable = require("nupp.compiler.vm.callable")
 local namedArguments = require("nupp.compiler.vm.namedarguments")
 
@@ -619,7 +620,7 @@ end
 
 local function constructors(declaration, identity, statements)
     local nominal = declaration.resolvedType
-    for _, entry in ipairs(declaration.entries or {}) do
+    for _, entry in ipairs(outsidemembers.members(declaration)) do
         if entry.kind == "constructorDecl" then
             local index = tostring(entry.constructorIndex or 1)
             local initializer = "__nuppInit" .. index

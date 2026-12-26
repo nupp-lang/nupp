@@ -345,6 +345,15 @@ export function install(c: state.Checker): state.StatHandlers
             end
             return
         end
+        if written == "default" and valid and (target == nil or targetAny.ownerDeclaration == nil) then
+            c.diag(
+                "NUPP2118",
+                annotationName,
+                "@default marks a function of an interface declared in the same block",
+                nil,
+                {help = "write `function Interface.name(...)` below the interface that lists it, or remove @default"}
+            )
+        end
         if written == "unsafe" and targetBody then
             -- On a function `@unsafe` is a contract for its callers, as `unsafe fn` is
             -- in Rust: each call needs `@unsafe`. The body is checked as any other,

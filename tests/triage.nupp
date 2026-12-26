@@ -276,9 +276,11 @@ materializeobservetest        | keep        | -                     | comptime a
 mathnamespacetest             | keep        | -                     | the standard library: unsupported math members are rejected as calls and values; final math calls keep the existing numeric contracts
 memberstest                   | keep        | -                     | the checker: semantic view keeps read and write capabilities separate; const view removes every write capability
 methodprotocoltest            | keep        | -                     | the checker and runtime: equality, hashing, order, indexing, iteration, literals and cleanup by method, on a map and an array built only from the protocol
+methodsoutsidetest            | keep        | -                     | the checker and runtime: functions written outside a record, struct or interface block, their constructors, overloads, defaults and refusals
 methodtest                    | keep        | -                     | the checker: record methods type at call sites; self is bound inside methods
 modulecachetest               | retire-with | stencil-tier          | keeps the current core's module chunks across processes, which stencil-tier deletes
 moduleexportstest             | keep        | -                     | the tools: module name and explicit constants convert; functions types and constants keep their names and comments
+movemethodstest               | keep        | -                     | the tools: `nupp migrate --methods` moves functions out of blocks and reports what it cannot move; a second run changes nothing
 narrowingtest                 | keep        | -                     | the type system: a whole single type survives subtraction; the else of an exhaustive is chain keeps the last member
 narrowtest                    | keep        | -                     | the type system: narrowing retains explicit opaque ownership; nil check narrowing
 nativecatalogbudgettest       | retire-with | optimizing-tier       | budgets the old route's native catalog, which optimizing-tier deletes

@@ -16,6 +16,7 @@ module nupp.compiler.check.protocolmethods
 
 local T = require("nupp.compiler.types")
 local cst = require("nupp.compiler.syntax.cst")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local relations = require("nupp.compiler.types.relations")
 
 --- How each method's signature is held, after its receiver.
@@ -373,7 +374,7 @@ export function publish(
     if signatures.__close ~= nil and signatures.__drop ~= nil then
         c.diag("NUPP2118", declarations.__drop.name, "a type has one cleanup: define __close or __drop, not both")
     end
-    for _, entry in ipairs(stat.entries or {}) do
+    for _, entry in ipairs(outsidemembers.members(stat)) do
         if entry.kind == "inlineMethod" and entry.name and entry.name.text == "__literal" then
             local literal = functionOf(statics.__literal and statics.__literal[1])
             if literal == nil
@@ -399,7 +400,7 @@ export function cleanup(stat: any): string?
     if stat.declKind ~= "record" then
         return nil
     end
-    for _, entry in ipairs(stat.entries or {}) do
+    for _, entry in ipairs(outsidemembers.members(stat)) do
         if entry.kind == "inlineMethod"
             and entry.name
             and (entry.name.text == "__close" or entry.name.text == "__drop")

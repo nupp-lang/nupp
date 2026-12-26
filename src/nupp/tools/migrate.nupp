@@ -115,7 +115,8 @@ local function collectSemantic(node: any, edits: {Edit})
     end
 end
 
-local function apply(source: string, edits: {Edit}): string
+--- `source` with `edits` made in it.
+export function apply(source: string, edits: {Edit}): string
     table.sort(edits, function(a, b)
         if a.offset == b.offset then
             if a.length ~= b.length then

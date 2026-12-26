@@ -1,0 +1,141 @@
+--[[
+Functions of a type written outside the type's block.
+
+`function File.close(takes self)` in the block that declares `File` belongs to
+`File` as a function in its block does. The parser gives it the node an entry has,
+`inlineMethod` or `constructorDecl`, with the type's path as its `qualifiers`, and
+records it on the declaration, so the checker and the lowering treat the two alike.
+It stays a statement where it is written, and its function is added to the type's
+table there.
+
+A function that names a type and still follows the older rules stays a `funcStmt`:
+`function File:close()`, one with a type written on `self`, one that repeats a type
+parameter, and one whose signature a record or a struct lists in its block.
+]]
+module nupp.compiler.syntax.outsidemembers
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+
+--- The annotation on a function that supplies an interface's default.
+export const DEFAULT = "default"
+
+--- The name of the function that runs when a type is called.
+export const CONSTRUCTOR = "constructor"
+
+--- The path before the last name of a function's path, or "" when it has one name.
+export function ownerPath(path: {lexer.Token}): string
+    local names: {string} = {}
+    for index = 1, #path - 1 do
+        names[index] = path[index].text
+    end
+
+    return table.concat(names, ".")
+end
+
+--- Whether the first parameter of the function `body` is `self` with no type written.
+export function bareSelf(body: any): boolean
+    local first = body.params and body.params[1]
+
+    return first ~= nil and first.name ~= nil and first.name.text == "self" and first.type == nil and not first.vararg
+end
+
+--- Whether the first parameter of the function `body` is `self`, with a type or not.
+local function namesSelf(body: any): boolean
+    local first = body.params and body.params[1]
+
+    return first ~= nil and first.name ~= nil and first.name.text == "self"
+end
+
+--- The type parameter of `body` that repeats one of the type `declaration`'s, or nil.
+export function repeatedParameter(declaration: any, body: any): lexer.Token?
+    local owned: {[string]: boolean} = {}
+    for _, name in ipairs(declaration.generics and declaration.generics.names or {}) do
+        owned[name.text] = true
+    end
+    for _, name in ipairs(body.generics and body.generics.names or {}) do
+        if owned[name.text] then
+            return name
+        end
+    end
+
+    return nil
+end
+
+--- The fields of the type `declaration` named `name`, which list a function's
+--- signature when their type is one.
+export function listed(declaration: any, name: string): {any}
+    local found: {any} = {}
+    for _, entry in ipairs(declaration.entries or {}) do
+        if entry.kind == "fieldDecl" and entry.name and entry.name.text == name then
+            found[#found + 1] = entry
+        end
+    end
+
+    return found
+end
+
+--- Whether the function `name` with `body` is a member of `declaration`, rather than
+--- a function statement under the older rules.
+---
+--- @param annotations the names of the annotations written directly above it
+export function belongs(declaration: any, name: lexer.Token, body: any, annotations: {[string]: boolean}): boolean
+    if annotations.comptime then
+        return false
+    elseif name.text == CONSTRUCTOR or annotations[DEFAULT] or annotations.override then
+        return true
+    elseif namesSelf(body) and not bareSelf(body) then
+        return false
+    elseif declaration.declKind == "interface" then
+        -- A static function of an interface may still be written with no annotation.
+        return bareSelf(body)
+    elseif #listed(declaration, name.text) > 0 then
+        return false
+    elseif declaration.declKind == "struct" then
+        -- A struct's block has no static functions, and one written after it stays
+        -- the function statement it always was.
+        return bareSelf(body)
+    end
+
+    return bareSelf(body) or repeatedParameter(declaration, body) == nil
+end
+
+--- Records `method` as a member of `declaration`.
+export function attach(declaration: any, method: any): nil
+    method.ownerDeclaration = declaration
+    local members: {any} = declaration.outsideMembers or {}
+    declaration.outsideMembers = members
+    members[#members + 1] = method
+end
+
+--- The entries of `declaration`'s block, then the functions written outside it.
+export function members(declaration: any): {any}
+    local outside: {any}? = declaration.outsideMembers
+    if outside == nil then
+        return declaration.entries or {}
+    end
+    local all: {any} = {}
+    for _, entry in ipairs(declaration.entries or {}) do
+        all[#all + 1] = entry
+    end
+    for _, method in ipairs(outside) do
+        all[#all + 1] = method
+    end
+
+    return all
+end
+
+--- The name of the member `method` is, for a constructor too.
+export function nameToken(method: any): lexer.Token?
+    if method.kind ~= "constructorDecl" then
+        return method.name
+    end
+    local last: lexer.Token? = nil
+    for _, child in ipairs(method) do
+        if cst.isToken(child) then
+            last = child
+        end
+    end
+
+    return last
+end

@@ -71,6 +71,8 @@ local constructions = require("nupp.compiler.vm.construction")
 local graph = require("nupp.compiler.vm.graph")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local lexer = require("nupp.compiler.syntax.lexer")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
 local namedarguments = require("nupp.compiler.vm.namedarguments")
 local programgraph = require("nupp.compiler.vm.programgraph")
 
@@ -1667,6 +1669,9 @@ end
 
 -- The name `function a.b:c` gives its function: every token of the path.
 local function memberName(stat: any): string
+    if outsidedefaults.isMember(stat) then
+        return stat.ownerDeclaration.name.text .. ":" .. (stat.name and stat.name.text or "constructor")
+    end
     local name = ""
     for _, token in ipairs(stat.name) do
         name = name .. token.text
@@ -1679,6 +1684,21 @@ end
 -- `a.b` names, which the tagged profile makes and stores. A method's receiver
 -- is its implicit first parameter.
 local function memberFunction(st: any, out: {any}, stat: any): nil
+    if outsidedefaults.isMember(stat) then
+        -- A function written outside its type's block, stored in the type's table.
+        push(
+            out,
+            position(stat, {
+                kind = "store",
+                object = name(st, outsidedefaults.ownerName(stat.ownerDeclaration)),
+                key = {kind = "const", value = stat.name and stat.name.text or "constructor"},
+                value = {kind = "closure", fn = nested(st, stat.body, memberName(stat), nil)},
+                node = stat,
+                member = true
+            })
+        )
+        return
+    end
     local path = stat.name
     local base = path.base
     local object = name(st, {kind = "name", token = base, inferredType = base.inferredType, base})
@@ -1726,7 +1746,7 @@ local function recordValued(stat: any): boolean
     elseif stat.declKind ~= "interface" then
         return true
     end
-    for _, entry in ipairs(stat.entries or {}) do
+    for _, entry in ipairs(outsidemembers.members(stat)) do
         if entry.kind == "inlineMethod" or constructions.nestedRecord(entry) then
             return true
         end
@@ -1920,7 +1940,7 @@ local function statement(st: any, out: {any}, stat: any): nil
         local n = declare(st, stat.name)
         local index = nested(st, stat.body, stat.name.text, n)
         push(out, position(stat, {kind = "function", var = n, fn = index, node = stat}))
-    elseif kind == "funcStmt" and stat.name.base and #stat.name > 1 then
+    elseif kind == "funcStmt" and stat.name.base and #stat.name > 1 or outsidedefaults.isMember(stat) then
         memberFunction(st, out, stat)
     elseif kind == "funcStmt" and stat.name.base then
         -- `function f()` naming a local declared before it assigns that local,
@@ -2289,6 +2309,14 @@ local function declareMember(st: any, stat: any): nil
     local fn = {index = #st.functions + 1, name = name, var = nil, node = stat.body, nested = false, parent = nil}
     st.functions[fn.index] = fn
     st.byName[name] = fn
+    if outsidedefaults.isMember(stat) then
+        local record = st.records[st.byDefinition[stat.ownerDeclaration.name.definition]]
+        if record ~= nil and stat.kind == "inlineMethod" and not stat.inlineStatic then
+            fn.var = temp(st, nil)
+            record.methods[stat.name.text] = fn.var
+        end
+        return
+    end
     -- `function R:m` on a record this module declares is one of its methods.
     local base = stat.name.base
     local record = base.definition and st.records[st.byDefinition[base.definition]]
@@ -2580,7 +2608,7 @@ local function topLevel(st: any, out: {any}, stat: any): nil
                 assigns = assigns or nil
             })
         )
-    elseif kind == "funcStmt" then
+    elseif kind == "funcStmt" or outsidedefaults.isMember(stat) then
         memberFunction(st, out, stat)
     elseif kind == "sendableOutline" then
         -- The catalog's definition of a sendable literal it moved to the
@@ -2699,7 +2727,7 @@ export function desugar(
             if stat and stat.kind == "funcStmt" and #stat.name == 1 and stat.name.base then
                 -- `function f`: one name, not a member or a method.
                 declareFunction(st, stat.name.base, stat.body, stat.name.base.text)
-            elseif stat and stat.kind == "funcStmt" then
+            elseif stat and (stat.kind == "funcStmt" or outsidedefaults.isMember(stat)) then
                 declareMember(st, stat)
             elseif stat and stat.kind == "localFuncStmt" then
                 declareFunction(st, stat.name, stat.body, stat.name.text)

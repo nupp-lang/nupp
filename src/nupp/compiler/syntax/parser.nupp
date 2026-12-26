@@ -18,6 +18,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local cst = require("nupp.compiler.syntax.cst")
 local fileDirectives = require("nupp.compiler.syntax.filedirectives")
 local diagnostic = require("nupp.compiler.diagnostic")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 
 --- A token, as the lexer produced it or the parser inserted it.
 local type Token = lexer.Token
@@ -142,6 +143,12 @@ local TOO_DEEP = {}
 --- @raises string when the parser itself fails, which is a bug in the compiler
 export function parse(source: string, filename: string?): ParseResult
     local tokens, errors = lexer.lex(source, filename)
+    -- The types the block being parsed has declared so far, by the path a function
+    -- written outside a type's block names it with: `File`, or `Outer.Inner`.
+    local blockTypes: {[string]: any} = {}
+    -- The names of the annotations written directly above the statement about to be
+    -- parsed, or nil when there are none.
+    local statementAnnotations: {[string]: boolean}? = nil
     -- A `.nupp` file reserves more words, refuses the customary operators and call
     -- sugar, and needs a call's `(` on its callee's line. A `.lua` file keeps Lua's
     -- grammar.
@@ -1181,6 +1188,18 @@ export function parse(source: string, filename: string?): ParseResult
                             p.modeTok = add(p, advance())
                             p.name = add(p, advance())
                             annotationColon(p, "in parameter type")
+                            p.type = add(p, parseType())
+                        elseif cur().kind == "name"
+                            and PARAM_MODES[cur().text]
+                            and tokens[i + 1]
+                            and tokens[i + 1].kind == "name"
+                            and tokens[i + 1].text == "self"
+                            and tokens[i + 2]
+                            and (tokens[i + 2].kind == "," or tokens[i + 2].kind == ")")
+                        then
+                            -- `exclusive self`: a method's receiver, whose type is the
+                            -- `self` of the block it is listed in.
+                            p.modeTok = add(p, advance())
                             p.type = add(p, parseType())
                         elseif cur().kind == "name" and tokens[i + 1] and tokens[i + 1].kind == ":" then
                             p.name = add(p, advance())
@@ -3267,9 +3286,95 @@ export function parse(source: string, filename: string?): ParseResult
     -- Statements
     ---------------------------------------------------------------------
 
+    --- Makes `declaration` a type the rest of its block can give functions to, with
+    --- each type nested in it, under the path a function names it with.
+    local function declareType(declaration: any, prefix: string?): nil
+        if declaration.name == nil or declaration.kind == "typeAlias" then
+            return
+        end
+        local path = prefix or ""
+        for _, qualifier in ipairs(declaration.qualifiers or {}) do
+            path = path .. qualifier.text .. "."
+        end
+        path = path .. declaration.name.text
+        blockTypes[path] = declaration
+        for _, entry in ipairs(declaration.entries or {}) do
+            if entry.kind == "recordDecl" then
+                declareType(entry, path .. ".")
+            end
+        end
+    end
+
+    --- A function statement: `function f()`, `function a.b.f()` or `function a:m()`.
+    ---
+    --- One that names a type its own block declared is that type's method, static
+    --- function or constructor, and takes the node an entry of the type's block has
+    --- (specs/todo/language/methods.md).
+    local function parseFunctionStatement(annotations: {[string]: boolean}): Node
+        local keyword = advance()
+        local path: {Token} = {expectName("after 'function'")}
+        local dots: {Token} = {}
+        while cur().kind == "." do
+            dots[#dots + 1] = advance()
+            path[#path + 1] = expectName("after '.'")
+        end
+        local colon = cur().kind == ":" and advance() or nil
+        local method = colon and expectName("after ':'") or nil
+        local body = parseFuncbody() as cst.Funcbody
+        local declaration = nuppRules and not method and blockTypes[outsidemembers.ownerPath(path)] or nil
+        if declaration ~= nil and declaration.kind == "cdefStruct" then
+            body.explicitReceiver = outsidemembers.bareSelf(body) or nil
+        elseif declaration ~= nil and outsidemembers.belongs(declaration, path[#path], body, annotations) then
+            local n: any = path[#path].text == "constructor" and cst.ConstructorDecl(kind = "constructorDecl")
+                or cst.InlineMethod(kind = "inlineMethod")
+            add(n, keyword)
+            n.qualifiers = {}
+            for index = 1, #path - 1 do
+                n.qualifiers[index] = add(n, path[index])
+                add(n, dots[index])
+            end
+            local name = add(n, path[#path])
+            if n.kind == "inlineMethod" then
+                n.name = name
+            end
+            n.body = add(n, body)
+            n.memberAnnotations = annotations
+            outsidemembers.attach(declaration, n)
+            return n
+        end
+        local n = cst.FuncStmt(kind = "funcStmt")
+        add(n, keyword)
+        local fn = cst.Funcname(kind = "funcname")
+        fn.base = add(fn, path[1])
+        for index = 2, #path do
+            add(fn, dots[index - 1])
+            add(fn, path[index])
+        end
+        if colon and method then
+            add(fn, colon)
+            fn.method = add(fn, method)
+        elseif body.explicitReceiver then
+            fn.method = path[#path]
+        end
+        n.name = add(n, fn)
+        n.body = add(n, body)
+
+        return n
+    end
+
+    --- A type declaration standing as a statement.
+    local function parseDeclaredType(modifierTok: Token?, visibility: string): Node
+        local declaration = parseTypedecl(modifierTok, visibility)
+        declareType(declaration, nil)
+
+        return declaration
+    end
+
     --- A statement of any kind.
     parseStatement = function(): Node
         local kind = cur().kind
+        local annotations = statementAnnotations or {}
+        statementAnnotations = nil
 
         if kind == "name" and cur().text == "module" and tokens[i + 1] and tokens[i + 1].kind == "name" then
             local n = cst.ModuleStmt(kind = "moduleStmt", names = {})
@@ -3312,12 +3417,20 @@ export function parse(source: string, filename: string?): ParseResult
                 )
             )
         then
-            return parseCdef()
+            local declared = parseCdef()
+            if declared.kind == "cdefStruct" then
+                declareType(declared, nil)
+            end
+            return declared
         end
 
         if kind == "@" then
             local n = cst.PragmaStmt(kind = "pragmaStmt")
             local application = parseAnnotationApplication(n)
+            if application.name then
+                annotations[application.name.text] = true
+            end
+            statementAnnotations = annotations
             n.stat = add(n, parseStatement())
             if application.name and application.name.text == "comptime" then
                 local target = n.stat
@@ -3458,31 +3571,17 @@ export function parse(source: string, filename: string?): ParseResult
             return n
 
         elseif startsTypedecl(i) then
-            return parseTypedecl(nil, "module")
+            return parseDeclaredType(nil, "module")
 
         elseif kind == "global" and startsTypedecl(i + 1) then
             -- `global` is gone from the language. Reading the declaration as a local
             -- one keeps every token and reports the word once.
             local globalTok = advance()
             errAt(globalTok, "'global' declarations were removed", "NUPP1005", reservedHelp(globalTok))
-            return parseTypedecl(globalTok, "local")
+            return parseDeclaredType(globalTok, "local")
 
         elseif kind == "function" then
-            local n = cst.FuncStmt(kind = "funcStmt")
-            add(n, advance())
-            local fn = cst.Funcname(kind = "funcname")
-            fn.base = add(fn, expectName("after 'function'"))
-            while cur().kind == "." do
-                add(fn, advance())
-                add(fn, expectName("after '.'"))
-            end
-            if cur().kind == ":" then
-                add(fn, advance())
-                fn.method = add(fn, expectName("after ':'"))
-            end
-            n.name = add(n, fn)
-            n.body = add(n, parseFuncbody())
-            return n
+            return parseFunctionStatement(annotations)
 
         elseif kind == "name"
             and cur().text == "const"
@@ -3571,7 +3670,7 @@ export function parse(source: string, filename: string?): ParseResult
             -- when the introducer is followed by a name, so that 'local record = 5'
             -- stays a plain local.
             if not isConst and startsTypedecl(i) then
-                return parseTypedecl(loctok, "local")
+                return parseDeclaredType(loctok, "local")
             end
             local n = cst.LocalStmt(names = {}, types = {}, kind = "localStmt")
             n.isConst = isConst
@@ -3791,6 +3890,8 @@ export function parse(source: string, filename: string?): ParseResult
     local function parseBlockNested(): cst.Block
         local n = cst.Block(stats = {}, kind = "block")
         local returned = false
+        local enclosingTypes = blockTypes
+        blockTypes = {}
         while not BLOCK_FOLLOW[cur().kind] do
             -- A return ends its block [grammar: block = *stat [retstat]]. What follows
             -- is reported once and then parsed as usual, so the rest of the block still
@@ -3820,6 +3921,7 @@ export function parse(source: string, filename: string?): ParseResult
                 n.stats[#n.stats + 1] = add(n, e)
             end
         end
+        blockTypes = enclosingTypes
 
         return n
     end

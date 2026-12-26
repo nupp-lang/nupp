@@ -936,6 +936,9 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                 value = value .. "\n\nRecipe fingerprint: `" .. def.generatedRecipeFingerprint .. "`."
             end
         end
+        if def and def.suppliesDefault then
+            value = value .. "\n\nHas a default: a type that implements the interface may leave it out."
+        end
         local automatic = def and def.automaticCleanup
         if automatic then
             if automatic.status == "moved" then

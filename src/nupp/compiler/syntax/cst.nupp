@@ -183,6 +183,38 @@ export interface Hints
     --- Hidden slot selected for an overloaded static declaration function.
     overloadMember: string?
 
+    --- On a type declaration, the functions of the type written outside its block, in
+    --- source order (nupp.compiler.syntax.outsidemembers).
+    outsideMembers: any
+
+    --- On a function written outside its type's block, the declaration of that type.
+    ownerDeclaration: any
+
+    --- On a function written outside its type's block, the names of the annotations
+    --- written above it.
+    memberAnnotations: {[string]: boolean}?
+
+    --- On a function written outside its type's block, the signature it writes, the
+    --- member entry the checker made for it, and the signature an interface lists that
+    --- it supplies.
+    publishedSignature: any
+
+    memberEntry: any
+    listedSignature: any
+
+    --- On a function written outside its type's block, runs a read of its signature
+    --- with the locals bound between the type and the function in scope.
+    amongBindings: any
+
+    --- On a type declaration, the scope its block was read in, and the names bound
+    --- before it in its own block when functions are written outside.
+    memberScope: any
+
+    bindingsBefore: any
+
+    --- On the body of a function of a `cdef struct`, that it names its receiver.
+    explicitReceiver: boolean?
+
     staticOverloadOwner: any
     staticOverloadName: string?
 
@@ -1450,6 +1482,10 @@ export record InlineMethod is Hints
     --- The method's name.
     name: lexer.Token?
 
+    --- The type it belongs to, outermost first, when it is written outside the
+    --- type's block.
+    qualifiers: {lexer.Token}?
+
     --- Its parameters, returns and block.
     body: Node?
 
@@ -1850,6 +1886,10 @@ export record ConstructorDecl is Hints
 
     --- Names the production this node stands for.
     kind: "constructorDecl"
+
+    --- The type it belongs to, outermost first, when it is written outside the
+    --- type's block.
+    qualifiers: {lexer.Token}?
 
     --- The parameter list and body.
     body: Node?

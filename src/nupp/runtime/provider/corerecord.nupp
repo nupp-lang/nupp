@@ -95,11 +95,16 @@ export function create(owner: any, spec: any): any
         -- Closed graphs without Set records need no Set operator module.
         require("nupp.runtime.setoperators").install(owner, spec.setProtocol)
     end
-    if spec.protocolFields ~= nil then
+    local receiving: any = nil
+    if spec.outsideMethods ~= nil then
+        receiving = require(
+            "nupp.runtime.protocol"
+        ).receiving(spec.outsideMethods, spec.protocolFields or {}, spec.mixedOperators)
+    elseif spec.protocolFields ~= nil then
         -- Only a record whose methods the protocol derives from needs it.
         require("nupp.runtime.protocol").install(owner, spec.protocolFields)
     end
-    if spec.mixedOperators ~= nil then
+    if spec.mixedOperators ~= nil and spec.outsideMethods == nil then
         require("nupp.runtime.protocol").installMixed(owner, spec.mixedOperators)
     end
     if spec.shownName ~= nil then
@@ -185,7 +190,7 @@ export function create(owner: any, spec: any): any
         end
     end
 
-    setmetatable(owner, {__call = construct, __metatable = false})
+    setmetatable(owner, {__call = construct, __newindex = receiving, __metatable = false})
 
     return owner
 end

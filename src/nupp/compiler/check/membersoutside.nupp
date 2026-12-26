@@ -1,0 +1,489 @@
+--[[
+Checking a type's functions that are written outside its block.
+
+The type's declaration owns their signatures: it reads them with its own entries, so
+they take `self`, the type's parameters and its nested types from it, and overloads,
+constructors and inherited members settle the same way for both. A function's body is
+checked by the statement it is written in, where it sees the locals above it.
+
+An interface lists the signature of a default and the body stands outside, marked
+`@default`. The two are matched here, and a pair that disagrees is refused.
+]]
+module nupp.compiler.check.membersoutside
+
+local T = require("nupp.compiler.types")
+local generics = require("nupp.compiler.types.generics")
+local relations = require("nupp.compiler.types.relations")
+local methodslots = require("nupp.compiler.check.methodslots")
+local state = require("nupp.compiler.check.state")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+
+local type Type = T.Type
+
+--- Whether the entry `e` of a declaration is written outside its block.
+export function isOutside(e: any): boolean
+    return e.ownerDeclaration ~= nil
+end
+
+--- Runs `run` as the function `method` of `owner` is checked: a type its signature
+--- names as its own terminal is one it may be defining.
+local function defining(c: state.Checker, method: any, owner: any, run: function(): any): any
+    local priorOwner, priorMember, priorMethod = c.definingOwner, c.definingMember, c.definingMethod
+    local name = method.kind == "inlineMethod" and method.name and method.name.text or nil
+    local receiver = outsidemembers.bareSelf(method.body)
+    c.definingOwner, c.definingMember, c.definingMethod = owner, name, receiver
+    method.body.definedMember = not receiver and name or nil
+    local made = run()
+    c.definingOwner, c.definingMember, c.definingMethod = priorOwner, priorMember, priorMethod
+
+    return made
+end
+
+--- The signature the function `method` of `owner` has by what it writes, with its
+--- receiver first when it has one. Read in the declaration's own scope.
+export function signature(c: state.Checker, method: any, owner: any, receiver: boolean): Type
+    local body = method.body
+    local annotations = method.memberAnnotations or {}
+    body.declaredUnsafe = annotations.unsafe or nil
+    body.declaredNoSuspend = annotations.nosuspend or nil
+    body.declaredNoGc = annotations.nogc or nil
+    local repeated = outsidemembers.repeatedParameter(method.ownerDeclaration, body)
+    if repeated then
+        c.diag("NUPP2118", repeated, ("%s is already a type parameter of %s"):format(repeated.text, owner.name), nil, {
+            help = "leave it out: a function of a type takes the type's parameters from it"
+        })
+    end
+
+    return defining(c, method, owner, function(): any
+        return method.amongBindings(function(): Type
+            return c.signatureOf(body, receiver and owner or nil)
+        end)
+    end)
+end
+
+--- Opens a scope in which the names the block of `declaration` declares mean what they
+--- mean there: its type parameters, its nested types, and those of the types around it.
+local function enter(c: state.Checker, declaration: any): nil
+    local enclosing: {any} = {}
+    local scope: any = declaration.memberScope
+    while scope ~= nil and scope ~= c.scope do
+        table.insert(enclosing, 1, scope)
+        scope = scope.parent
+    end
+    c.pushScope()
+    if scope == nil then
+        return
+    end
+    local inner: any = c.scope
+    for _, outer in ipairs(enclosing) do
+        for _, field in ipairs({"vars", "types", "packTypes", "typeDefs", "pending"}) do
+            for name, value in pairs(outer[field]) do
+                inner[field][name] = value
+            end
+        end
+    end
+end
+
+--- Refuses the member `name` of `owner` when it takes the name of a constructor.
+export function refuseConstructor(c: state.Checker, owner: any, name: any): nil
+    if name ~= nil and name.text == outsidemembers.CONSTRUCTOR then
+        c.diag("NUPP2118", name, "constructor names the function that makes a value, and nothing else", nil, {
+            help = (
+                "write `function %s.constructor(self, ...)` below the block, or choose another name"
+            ):format(owner.name)
+        })
+    end
+end
+
+--- Refuses the function statement `stat` when it is written as a method of `owner`,
+--- which its scope does not declare above it.
+export function refuseStranger(c: state.Checker, stat: any, owner: any, member: any): nil
+    if stat.name.method ~= nil then
+        refuseConstructor(c, owner, member)
+    elseif not c.plainLua()
+        and outsidemembers.bareSelf(stat.body)
+        and owner.byname[member.text] == nil
+        and stat.comptimeFunction == nil
+    then
+        c.diag(
+            "NUPP2118",
+            member,
+            ("%s is not declared above this in the same scope, so it cannot take a method here"):format(owner.name),
+            nil,
+            {help = ("write the method in the scope that declares %s, below its block"):format(owner.name)}
+        )
+    end
+end
+
+-- Ties each name before the function's own to the type it names.
+local function markPath(c: state.Checker, method: any): nil
+    local base = method.qualifiers[1]
+    local entry = base and c.lookupEntry(base.text)
+    if base then
+        local definition = entry and entry.definition
+        c.markToken(base, definition, entry and entry.t or T.any, definition and definition.kind or "variable")
+    end
+end
+
+--- Checks the body of the function `method` where it is written.
+export function check(c: state.Checker, method: any): nil
+    local declaration = method.ownerDeclaration
+    local owner = declaration and declaration.resolvedType
+    local body = method.body
+    if owner == nil or body == nil then
+        return
+    end
+    markPath(c, method)
+    enter(c, declaration)
+    if method.kind == "constructorDecl" then
+        body.constructorOwner = owner
+        local checked = c.checkFuncbody(body, owner)
+        c.raises.check(method, body)
+        for index, entry in ipairs(owner.constructorEntries or {}) do
+            if entry.declaration == method then
+                entry.signature = checked
+                owner.constructors[index] = checked
+            end
+        end
+        c.popScope()
+        return
+    end
+    local receiver = method.inlineStatic == false
+    local checked = defining(c, method, owner, function(): any
+        return c.checkFuncbody(body, receiver and owner or nil)
+    end)
+    c.raises.check(method, body)
+    c.popScope()
+    local entry = method.memberEntry
+    if entry == nil then
+        return
+    end
+    -- Checking the body works out what a `borrows` result borrows from, which the
+    -- written signature alone does not say.
+    local settled = receiver and generics.addSelf(checked, body.receiverContractType or owner, body.receiverMode)
+        or checked
+    entry.signature = settled
+    entry.definition.type = settled
+    local name = method.name.text
+    local entries = (receiver and owner.methodEntries or owner.staticEntries)[name] or {}
+    if #entries == 1 and not (owner.overloadedMethods or {})[name] then
+        if receiver then
+            owner.byname[name], owner.writeByname[name] = settled, settled
+        else
+            owner.staticByname[name], owner.staticWriteByname[name] = settled, settled
+        end
+    end
+end
+
+---------------------------------------------------------------------
+-- What an interface lists
+---------------------------------------------------------------------
+
+--- One signature an interface's block lists.
+export record Listed
+    --- The field that lists it.
+    entry: any
+
+    signature: T.Func
+
+    --- The entry of an overload set it is, by its parameters.
+    parameterKey: string
+
+    member: string
+
+    --- Whether it takes `self`.
+    receiver: boolean
+
+    definition: any
+
+    --- The function that supplies its default.
+    method: any
+end
+
+--- The signatures a declaration's block lists that describe a method and not a field:
+--- the ones a default is written for, and each of several under one name.
+export record Listing
+    checker: state.Checker
+    declaration: any
+
+    --- How many function types the block lists under each name.
+    counts: {[string]: integer}
+
+    --- The defaults written outside the block, by name.
+    defaults: {[string]: {any}}
+
+    --- What was listed, by name.
+    listed: {[string]: {Listed}}
+
+    --- The names listed, in the order the block has them.
+    order: {string}
+end
+
+local function defaulted(method: any): boolean
+    return method.memberAnnotations ~= nil and method.memberAnnotations[outsidemembers.DEFAULT] == true
+end
+
+--- What the declaration `declaration` lists, before any of it is read.
+export function listing(c: state.Checker, declaration: any): Listing
+    local counts: {[string]: integer} = {}
+    local defaults: {[string]: {any}} = {}
+    if declaration.declKind == "interface" then
+        for _, entry in ipairs(declaration.entries or {}) do
+            if entry.kind == "fieldDecl" and entry.name and entry.type and entry.type.kind == "tfunc" then
+                counts[entry.name.text] = (counts[entry.name.text] or 0) + 1
+            end
+        end
+        for _, method in ipairs(declaration.outsideMembers or {}) do
+            if method.kind == "inlineMethod" and defaulted(method) then
+                local supplied = defaults[method.name.text] or {}
+                supplied[#supplied + 1] = method
+                defaults[method.name.text] = supplied
+            end
+        end
+    end
+
+    return Listing(
+        checker = c,
+        declaration = declaration,
+        counts = counts,
+        defaults = defaults,
+        listed = {},
+        order = {}
+    )
+end
+
+--- Whether the field `entry` lists a method's signature this settles.
+function Listing:lists(entry: any): boolean
+    local name = entry.name and entry.name.text
+    if name == nil or entry.type == nil or entry.type.kind ~= "tfunc" then
+        return false
+    end
+
+    return self.defaults[name] ~= nil or (self.counts[name] or 0) > 1
+end
+
+--- Reads the signature the field `entry` lists.
+function Listing:add(entry: any): nil
+    local c = self.checker
+    local name = entry.name.text
+    c.raises.checkParams(entry, entry.type.params or {})
+    local resolved = T.unwrapOwnership(c.resolveType(entry.type))
+    local definition = c.definition(entry.name, "method") as state.Definition
+    definition.type = resolved
+    definition.annotations = entry.semanticAnnotations or {}
+    c.markToken(entry.name, definition, resolved, "method")
+    if resolved.tag ~= "func" then
+        return
+    end
+    local receiver = relations.isMethod(resolved, self.declaration.resolvedType)
+    local callable = (receiver and generics.dropSelf(resolved) or resolved) as T.Func
+    local group = self.listed[name]
+    if group == nil then
+        group = {}
+        self.listed[name] = group
+        self.order[#self.order + 1] = name
+    end
+    group[
+        #group + 1
+    ] = Listed(
+        entry = entry,
+        signature = resolved as T.Func,
+        parameterKey = methodslots.parameters(callable),
+        member = methodslots.member(name, callable),
+        receiver = receiver,
+        definition = definition
+    )
+end
+
+-- `node`'s text with nothing between its tokens.
+local function compact(view: any, node: any): string
+    return node and syntaxview.textOf(view, node):gsub("%s+", "") or ""
+end
+
+-- Whether two written types name one type. The binders of two generic signatures are
+-- different objects, so those are compared by what is written.
+local function sameType(view: any, left: any, right: any, leftType: Type?, rightType: Type?): boolean
+    if compact(view, left) == compact(view, right) then
+        return true
+    elseif leftType == nil or rightType == nil then
+        return false
+    end
+
+    return T.unwrapOwnership(leftType).id == T.unwrapOwnership(rightType).id
+end
+
+local function parameterName(parameter: any): string
+    if parameter.name then
+        return parameter.name.text
+    end
+    local named = parameter.type and parameter.type.kind == "tname" and parameter.type.base
+
+    return named and named.text == "self" and "self" or ""
+end
+
+local function modeName(parameter: any): string
+    return parameter.modeTok and parameter.modeTok.text or ""
+end
+
+-- Why the function `method` is not what `listed` lists, or nil when it is.
+local function mismatch(view: any, listed: Listed, method: any): string?
+    local written, body = listed.entry.type, method.body
+    local want, got = written.params or {}, body.params or {}
+    if #want ~= #got then
+        return ("it has %d parameters, and the block lists %d"):format(#got, #want)
+    end
+    local supplied = method.publishedSignature
+    for index, parameter in ipairs(want) do
+        local other = got[index]
+        if (parameter.vararg == true) ~= (other.vararg == true) then
+            return ("parameter %d is not the one listed"):format(index)
+        elseif not parameter.vararg and parameterName(parameter) ~= parameterName(other) then
+            return (
+                "parameter %d is named %q, and the block lists %q"
+            ):format(index, parameterName(other), parameterName(parameter))
+        elseif modeName(parameter) ~= modeName(other) then
+            return ("parameter %d has another mode"):format(index)
+        elseif not (index == 1 and listed.receiver)
+            and not sameType(
+                view,
+                parameter.type,
+                other.type,
+                listed.signature.params[index],
+                supplied and supplied.tag == "func" and supplied.params[index] or nil
+            )
+        then
+            return ("parameter %d has another type"):format(index)
+        end
+    end
+    local wantResults, gotResults = written.returnPack, body.returnPack
+    if (wantResults == nil) ~= (gotResults == nil)
+        or compact(view, wantResults) ~= compact(view, gotResults)
+        and T.tostringPack(
+            listed.signature.retPack
+        ) ~= (supplied and supplied.tag == "func" and T.tostringPack(supplied.retPack) or nil)
+    then
+        return "it returns something else"
+    elseif compact(view, written.generics) ~= compact(view, body.generics) then
+        return "it has other type parameters"
+    elseif compact(view, written.yieldPack) ~= compact(view, body.yieldPack)
+        or compact(view, written.resumePack) ~= compact(view, body.resumePack)
+    then
+        return "it has another coroutine protocol"
+    end
+    local annotations = method.memberAnnotations or {}
+    if (listed.signature.noYield == true) ~= (annotations.nosuspend == true) then
+        return "only one of them is @nosuspend"
+    elseif (listed.signature.noGc == true) ~= (annotations.nogc == true) then
+        return "only one of them is @nogc"
+    elseif (listed.signature.unsafeCall == true) ~= (annotations.unsafe == true) then
+        return "only one of them is @unsafe"
+    end
+
+    return nil
+end
+
+--- Matches each default with the signature that lists it, and publishes the names the
+--- block lists more than once as overloads of `owner`.
+function Listing:publish(owner: any, overloaded: {[string]: boolean}, dispatch: {[string]: {any}}): nil
+    local view = self.checker.view
+    for _, name in ipairs(self.order) do
+        local methods: {Listed} = {}
+        for _, listed in ipairs(self.listed[name] or {}) do
+            for _, method in ipairs(self.defaults[name] or {}) do
+                if listed.method == nil and method.listedSignature == nil and mismatch(view, listed, method) == nil then
+                    listed.method, method.listedSignature = method, listed
+                    listed.definition.suppliesDefault = true
+                end
+            end
+            if listed.receiver then
+                methods[#methods + 1] = listed
+            elseif listed.method == nil and owner.byname[name] == nil then
+                owner.byname[name], owner.writeByname[name] = listed.signature, listed.signature
+            end
+        end
+        if #methods == 1 and methods[1].method == nil then
+            owner.byname[name], owner.writeByname[name] = methods[1].signature, methods[1].signature
+        elseif #methods > 1 then
+            local entries: {any} = {}
+            local taken: {[string]: boolean} = {}
+            local signatures: {Type} = {}
+            for _, listed in ipairs(methods) do
+                taken[listed.parameterKey] = true
+                local settled = listed.method and listed.method.publishedSignature or listed.signature
+                entries[
+                    #entries + 1
+                ] = {
+                    signature = settled,
+                    declaration = nil,
+                    member = listed.member,
+                    parameterKey = listed.parameterKey,
+                    definition = listed.definition,
+                }
+                signatures[#signatures + 1] = settled
+            end
+            for _, inherited in ipairs(dispatch[name] or {}) do
+                if not taken[inherited.parameterKey] then
+                    entries[#entries + 1] = inherited
+                    signatures[#signatures + 1] = inherited.signature
+                end
+            end
+            overloaded[name], dispatch[name] = true, entries
+            owner.byname[name] = T.intersection(signatures)
+            owner.writeByname[name] = owner.byname[name]
+        end
+    end
+end
+
+--- Holds the function `method`, whose signature is `supplied`, to where its
+--- annotations say it belongs, and answers the listed signature it is the default of.
+function Listing:supply(method: any, supplied: T.Func, receiver: boolean): Listed?
+    local c = self.checker
+    local token = method.name
+    local name, owner = token.text, self.declaration.name.text
+    if self.declaration.declKind ~= "interface" then
+        if defaulted(method) then
+            c.diag(
+                "NUPP2118",
+                token,
+                ("@default supplies a method of an interface, and %s is a %s"):format(owner, self.declaration.declKind),
+                nil,
+                {help = "remove @default"}
+            )
+        end
+        return nil
+    elseif not defaulted(method) then
+        c.diag(
+            "NUPP2118",
+            token,
+            ("a body for %s, which is an interface, is a default and has to say so"):format(owner),
+            nil,
+            {help = ("write @default above it, and list the signature of %s in the block of %s"):format(name, owner)}
+        )
+        return nil
+    elseif method.listedSignature then
+        return method.listedSignature
+    end
+    local group = self.listed[name]
+    if group == nil then
+        c.diag(
+            "NUPP2118",
+            token,
+            ("@default supplies %q, which the block of %s does not list"):format(name, owner),
+            c.edits.spellingFix(token, self.counts),
+            {help = ("list its signature in the block of %s"):format(owner)}
+        )
+        return nil
+    end
+    local why = #group == 1 and mismatch(c.view, group[1], method)
+        or "no signature listed under that name has its parameters"
+    local lists: {string} = {}
+    for index, listed in ipairs(group) do
+        lists[index] = T.tostring(listed.signature)
+    end
+    c.diag("NUPP2118", token, ("%s does not match what the block of %s lists: %s"):format(name, owner, why), nil, {
+        help = ("the block lists %s, and this is %s"):format(table.concat(lists, " and "), T.tostring(supplied))
+    })
+
+    return nil
+end

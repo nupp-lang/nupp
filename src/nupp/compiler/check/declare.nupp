@@ -16,6 +16,8 @@ local nativeonly = require("nupp.compiler.check.nativeonly")
 local nogc = require("nupp.compiler.check.nogc")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
+local membersoutside = require("nupp.compiler.check.membersoutside")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local generics = require("nupp.compiler.types.generics")
 local settypes = require("nupp.compiler.types.settypes")
 local cst = require("nupp.compiler.syntax.cst")
@@ -139,11 +141,12 @@ local function defaultValue(view: syntaxview.View, node: any): any, boolean
     return nil, false
 end
 
-local function hasReceiver(view: syntaxview.View, body: any, declKind: string): boolean
+local function hasReceiver(view: syntaxview.View, body: any, declKind: string, outside: boolean?): boolean
     -- Struct inline functions retain their established method-only model. Records and
     -- interfaces make the receiver explicit: without a leading `self`, the function
-    -- belongs to the declaration table instead of its instances.
-    if declKind == "struct" then
+    -- belongs to the declaration table instead of its instances. Written outside the
+    -- block, a struct's functions follow that rule too.
+    if declKind == "struct" and not outside then
         return true
     end
     local params = body and syntaxview.field(view, body, "params")
@@ -1313,6 +1316,7 @@ export function install(
                     name = inherited.name,
                     member = (n.overloadedMethods or {})[inherited.name] and member or inherited.member,
                     fromMember = inherited.member,
+                    entry = inherited.entry,
                     from = from
                 }
             end
@@ -1674,8 +1678,11 @@ export function install(
         end
         -- A funcbody's type is a function, whatever a body in general may be.
         body.constructorOwner = n
-        local ft = c.checkFuncbody(body, n) as T.Func
-        c.raises.check(e, body)
+        local outside = membersoutside.isOutside(e)
+        local ft = (outside and dropSelf(membersoutside.signature(c, e, n, true)) or c.checkFuncbody(body, n)) as T.Func
+        if not outside then
+            c.raises.check(e, body)
+        end
 
         -- The implicit result remains the nominal instance. An explicit result may add
         -- the affine policy that construction introduces, but it cannot change what the
@@ -2007,7 +2014,9 @@ export function install(
             c.publishType(stat, t, projectEntry)
         elseif kind == "recordDecl" then
             local statName = F.RecordDecl.name(view, stat)
-            local statEntries = F.RecordDecl.entries(view, stat)
+            -- A function written outside the block is one of the declaration's as an
+            -- entry of it is. Only its body waits, for the statement it is written in.
+            local statEntries = outsidemembers.members(stat)
             local statGenerics = F.RecordDecl.generics(view, stat)
             -- Handed by the block for its statement alone: a nested declaration
             -- checked below is its owner's, and settles inside it.
@@ -2053,6 +2062,7 @@ export function install(
             -- Every declaration has a private type scope: `self`, generic binders, and
             -- nested type names must not leak beside it.
             c.pushScope()
+            stat.memberScope = c.scope
             n.selfType = c.typevarAt(statName, "self")
             -- Binders are interned by site, and a process can hold several
             -- environments that check one site, each with its own nominal: a test
@@ -2316,7 +2326,8 @@ export function install(
             local staticDeclarations: {[string]: any} = {}
             for _, e in ipairs(statEntries) do
                 if F.InlineMethod.is(view, e) then
-                    local receiver = hasReceiver(view, F.InlineMethod.body(view, e), stat.declKind)
+                    local outside = membersoutside.isOutside(e)
+                    local receiver = hasReceiver(view, F.InlineMethod.body(view, e), stat.declKind, outside)
                     e.inlineStatic = not receiver
                     F.InlineMethod.body(view, e).publishedBy = c.visibilityOf(stat) == "module"
                     for _, application in ipairs(F.InlineMethod.annotations(view, e) or {}) do
@@ -2324,7 +2335,9 @@ export function install(
                             (F.InlineMethod.body(view, e) as any).declaredUnsafe = true
                         end
                     end
-                    local signature = c.signatureOf(F.InlineMethod.body(view, e), receiver and n or nil)
+                    local signature = outside and membersoutside.signature(c, e, n, receiver)
+                        or c.signatureOf(F.InlineMethod.body(view, e), receiver and n or nil)
+                    e.publishedSignature = signature
                     local name = F.InlineMethod.name(view, e).text
                     local groups = receiver and inlineSignatures or staticSignatures
                     local declarations = receiver and inlineDeclarations or staticDeclarations
@@ -2405,10 +2418,24 @@ export function install(
             publishInlineFunctions(inlineSignatures, inlineDeclarations, "method")
             publishInlineFunctions(staticSignatures, staticDeclarations, "function")
             local localMembers, localMetamethods = {}, {}
+            local listing = membersoutside.listing(c, stat)
             local pendingNested: {[any]: any} = {}
 
             local function checkEntry(e: any): nil
-                if F.FieldDecl.is(view, e) then
+                if F.FieldDecl.is(view, e) or F.InlineMethod.is(view, e) then
+                    membersoutside.refuseConstructor(c, n, e.name)
+                end
+                if F.FieldDecl.is(view, e) and listing:lists(e) then
+                    -- The signature of a default written outside the block, or one of
+                    -- several under a name, describes a method rather than a field.
+                    for _, application in ipairs(F.FieldDecl.annotations(view, e) or {}) do
+                        validateAnnotation(application, e, stat)
+                    end
+                    local entryName = F.FieldDecl.name(view, e)
+                    localMembers[entryName.text] = localMembers[entryName.text]
+                        or {read = true, write = true, method = true, at = entryName}
+                    listing:add(e)
+                elseif F.FieldDecl.is(view, e) then
                     local entryName = F.FieldDecl.name(view, e)
                     local entryType = F.FieldDecl.type(view, e)
                     local entryDefault = F.FieldDecl.defaultValue(view, e)
@@ -2829,8 +2856,21 @@ export function install(
                     for _, application in ipairs(F.InlineMethod.annotations(view, e) or {}) do
                         local definition2, valid = validateAnnotation(application, e, stat)
                         if definition2 and valid then
-                            if F.AnnotationApply.name(view, application).text == "override" then
+                            local applied = F.AnnotationApply.name(view, application)
+                            if applied.text == "override" then
                                 isOverride = true
+                            elseif applied.text == "default" then
+                                c.diag(
+                                    "NUPP2118",
+                                    applied,
+                                    "@default marks a body written outside the interface",
+                                    nil,
+                                    {
+                                        help = "list the signature here, and write the body as " .. (
+                                            "`function %s.%s(...)` below the interface"
+                                        ):format(n.name, entryName.text)
+                                    }
+                                )
                             end
                         end
                     end
@@ -2843,8 +2883,12 @@ export function install(
                         state = {read = true, write = true, method = true, at = entryName}
                         localMembers[name] = state
                     end
-                    local receiver = hasReceiver(view, body, stat.declKind)
-                    local checked = c.checkFuncbody(body, receiver and n or nil)
+                    local outside = membersoutside.isOutside(e)
+                    local receiver = hasReceiver(view, body, stat.declKind, outside)
+                    if outside then
+                        isOverride = e.memberAnnotations.override == true
+                    end
+                    local checked = outside and e.publishedSignature or c.checkFuncbody(body, receiver and n or nil)
                     -- A receiver spelled `self: const T` takes a read-only one, which
                     -- is what lets a const value call the method.
                     local params = fieldOf(view, body, "params")
@@ -2852,11 +2896,20 @@ export function install(
                     local firstType = first and fieldOf(view, first, "type")
                     local constReceiver = receiver and firstType and F.Tconst.is(view, firstType)
                     local receiverType = (body as any).receiverContractType or (constReceiver and T.constOf(n) or n)
-                    local ft = receiver and addSelf(checked, receiverType, body.receiverMode) or checked
-                    c.raises.check(e, body)
+                    local ft = receiver and not outside and addSelf(checked, receiverType, body.receiverMode) or checked
+                    if not outside then
+                        c.raises.check(e, body)
+                    end
                     local callable = (receiver and dropSelf(ft) or ft) as T.Func
                     local parameterKey = methodslots.parameters(callable)
                     local memberName = methodslots.member(name, callable)
+                    if outside then
+                        local contract = listing:supply(e, ft as T.Func, receiver)
+                        if contract then
+                            -- A caller through the interface selects the listed entry.
+                            parameterKey, memberName = contract.parameterKey, contract.member
+                        end
+                    end
                     local entryGroups = receiver and n.methodEntries or n.staticEntries
                     local entries = entryGroups[name] or {}
                     for _, prior in ipairs(entries) do
@@ -2891,6 +2944,7 @@ export function install(
                     }
                     entries[#entries + 1] = entry
                     entryGroups[name] = entries
+                    e.memberEntry = entry
                     if receiver then
                         e.methodEntry = entry
                         -- The member type callers read was computed from the
@@ -3002,6 +3056,7 @@ export function install(
                     checkEntry(e)
                 end
             end
+            listing:publish(n, overloadedMethods, methodDispatchEntries)
 
             local function finish(): nil
                 for _, e in ipairs(statEntries) do

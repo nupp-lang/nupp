@@ -3,6 +3,8 @@ module nupp.compiler.vm.programgraph
 local preludeContracts = require("nupp.compiler.preludecontracts")
 
 local cst = require("nupp.compiler.syntax.cst")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
 local lexer = require("nupp.compiler.syntax.lexer")
 local types = require("nupp.compiler.types")
 local analysis = require("nupp.compiler.analysis")
@@ -549,7 +551,10 @@ export function implicitSelf(node: any, body: any): any
     local inline = node.kind == "inlineMethod"
         and not node.inlineStatic
         and not (first and first.name and first.name.text == "self")
-    if body.coreSelfParam ~= nil or not (node.kind == "funcStmt" and node.name.method or inline) then
+    if body.coreSelfParam ~= nil
+        or body.explicitReceiver
+        or not (node.kind == "funcStmt" and node.name.method or inline)
+    then
         return body.coreSelfParam
     end
     local at = inline and node.name or node.name.method
@@ -940,6 +945,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- defaults a record that implements the interface may override, so
         -- a call of one reads the receiver's method as it runs.
         interfaceMethods = {},
+        -- For each interface default written outside its interface's block, the types
+        -- above it that take it.
+        defaultTakers = {},
         -- The definitions of the functions a module exports, which the checker
         -- hoists: a closure made above the declaration may already name one.
         hoistedFunctions = {},
@@ -1348,6 +1356,11 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         if node.kind == "recordDecl" then
             p.recordDecls[node] = true
         end
+        if node.stats then
+            for method, types in pairs(outsidedefaults.takers(node.stats)) do
+                p.defaultTakers[method] = types
+            end
+        end
         if p.chunk and node.kind == "cdefFunc" and node.name.cleanupRegistrations then
             p.foreignValues[node.name.definition] = true
         end
@@ -1362,7 +1375,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
                     interfacesByPosition[position] = node.name.definition
                 end
             end
-            for _, entry in ipairs(node.entries or {}) do
+            for _, entry in ipairs(outsidemembers.members(node)) do
                 if entry.kind == "inlineMethod" or entry.kind == "constructorDecl" then
                     inlineRecords[entry] = node
                     p.recordMembers[entry] = node.name.definition
@@ -3003,7 +3016,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         local nested = false
         if target and target.node.kind == "funcStmt" and target.node.name.method then
             for _, part in ipairs(target.node.name) do
-                nested = nested or cst.isToken(part) and part.kind == "."
+                nested = nested or cst.isToken(part) and part.kind == "." and not target.body.explicitReceiver
             end
         end
         -- A struct's instance is its bytes, with no metatable to read: a

@@ -123,6 +123,9 @@ export type Definition = {
     generatedBy: any,
     generatedContributingFields: any,
     generatedHelper: string?,
+
+    --- That a method an interface lists has a default.
+    suppliesDefault: boolean?,
     generatedHelperDefinition: any,
     generatedInterface: string?,
     generatedInterfaceDefinition: any,

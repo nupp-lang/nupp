@@ -1,0 +1,575 @@
+--[[
+`nupp migrate --methods`: a type's functions moved out of the type's block.
+
+`function close(takes self)` in the block of `File` becomes
+`function File.close(takes self)` directly after the block, with its comments and its
+annotations, in the order the block had them. An interface keeps the signature and the
+comment, and the body outside is marked `@default`. A function already outside takes the
+same spelling: `function File:next()` and `function File.next(self: File)` become
+`function File.next(self)`, a type parameter it repeats is left out, and the signature a
+record's block repeats for it is removed.
+
+Every rewrite is read off the tree, so a file is moved without being checked. What
+cannot be moved is reported with its reason and left as it was. The rules are
+specs/todo/language/methods.md's.
+]]
+module nupp.tools.movemethods
+
+local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
+local parser = require("nupp.compiler.syntax.parser")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
+local migrate = require("nupp.tools.migrate")
+
+--- A function that was not moved.
+export record Left
+    --- The function's name with its type's, `File.close`.
+    name: string
+
+    reason: string
+
+    offset: integer
+    line: integer
+    col: integer
+end
+
+--- What moving a file's functions does.
+export record Plan
+    text: string
+
+    --- How many functions were moved or respelled.
+    moved: integer
+
+    left: {Left}
+end
+
+-- One reading of the file. A function in a function that moves is read again once the
+-- outer one has, so each reading edits text nothing else in it does.
+local record Reading
+    source: string
+    edits: {migrate.Edit}
+    moved: integer
+
+    --- What was left, by the offset it is at.
+    left: {Left}
+end
+
+-- Where the declaration of a type stands among the statements around it.
+local record Owner
+    declaration: any
+    path: string
+end
+
+-- How a function is written once it is outside.
+local record Spelling
+    --- What replaces a token's text.
+    replaced: {[any]: string}
+
+    --- The nodes and tokens left out.
+    dropped: {[any]: boolean}
+end
+
+local function spelling(): Spelling
+    return Spelling(replaced = {}, dropped = {})
+end
+
+local function compact(node: any): string
+    return (cst.textOf(node):gsub("%s+", ""))
+end
+
+local function lastToken(node: any): lexer.Token
+    return assert(cst.lastToken(node))
+end
+
+local function firstToken(node: any): lexer.Token
+    return assert(cst.firstToken(node))
+end
+
+local function endOf(token: lexer.Token): integer
+    return assert(math.tointeger(token.offset + #token.text))
+end
+
+-- Where the space and comments before `token` start.
+local function triviaStart(token: lexer.Token): integer
+    local length: integer = 0
+    for index = 1, token.triviaCount do
+        length += #lexer.triviaText(token, index)
+    end
+
+    return token.offset - length
+end
+
+-- The text of `node` as `written` spells it, `outdent` columns further left. Only the
+-- space that opens a line moves: a long string or comment keeps every byte.
+local function render(node: any, written: Spelling, outdent: integer, leading: boolean): string
+    local parts: {string} = {}
+    local first = true
+
+    local function space(token: lexer.Token): nil
+        for index = 1, token.triviaCount do
+            local text = lexer.triviaText(token, index)
+            if text:match("^%s+$") then
+                text = text:gsub("\n( *)", function(indent: string): string
+                    return "\n" .. indent:sub(outdent + 1)
+                end)
+            end
+            parts[#parts + 1] = text
+        end
+    end
+
+    local function walk(item: any): nil
+        if written.dropped[item] then
+            return
+        elseif cst.isToken(item) then
+            if not first or leading then
+                space(item)
+            end
+            first = false
+            parts[#parts + 1] = written.replaced[item] or item.text
+            return
+        end
+        for _, child in ipairs(item) do
+            walk(child)
+        end
+    end
+
+    walk(node)
+
+    return table.concat(parts)
+end
+
+-- The names of a type's or a function's type parameters.
+local function parameterNames(generics: any): {string}
+    local names: {string} = {}
+    for index, name in ipairs(generics and generics.names or {}) do
+        names[index] = name.text
+    end
+
+    return names
+end
+
+-- Whether `written`, the type on a `self`, is the type `owner` applied to its own
+-- parameters.
+local function namesOwner(written: any, owner: Owner): boolean
+    local text = compact(written)
+    local names = parameterNames(owner.declaration.generics)
+    local applied = #names > 0 and "<" .. table.concat(names, ",") .. ">" or ""
+    local path = owner.path
+    while true do
+        if text == path .. applied or text == path then
+            return true
+        end
+        local inner = path:match("^[^.]+%.(.+)$")
+        if inner == nil then
+            return false
+        end
+        path = inner
+    end
+end
+
+local function openParen(body: any): any
+    for _, child in ipairs(body) do
+        if cst.isToken(child) and child.kind == "(" then
+            return child
+        end
+    end
+
+    return nil
+end
+
+-- Spells the receiver of the function `body` as the type's: a bare `self`. Answers why
+-- it cannot be.
+local function receive(body: any, owner: Owner, written: Spelling, implicit: boolean): string?
+    local first = body.params and body.params[1]
+    local named = first ~= nil and first.name ~= nil and first.name.text == "self"
+    if implicit then
+        if named then
+            return "it is written with `:` and names a `self` of its own"
+        end
+        local open = openParen(body)
+        written.replaced[open] = open.text .. (first and "self, " or "self")
+        return nil
+    elseif not named or first.type == nil then
+        return nil
+    elseif not namesOwner(first.type, owner) then
+        return ("its `self` is a %s, and a method's is the type"):format(compact(first.type))
+    end
+    for _, child in ipairs(first) do
+        if child == first.type or cst.isToken(child) and child.kind == ":" then
+            written.dropped[child] = true
+        end
+    end
+
+    return nil
+end
+
+-- Leaves out the type parameters of `body` that repeat the type's.
+local function dropRepeated(body: any, owner: Owner, written: Spelling): string?
+    local names = parameterNames(owner.declaration.generics)
+    local own = parameterNames(body.generics)
+    local repeated: {[string]: boolean} = {}
+    local kept = 0
+    for _, name in ipairs(names) do
+        repeated[name] = true
+    end
+    for _, name in ipairs(own) do
+        if not repeated[name] then
+            kept += 1
+        end
+    end
+    if kept == #own then
+        return nil
+    elseif kept == 0 then
+        written.dropped[body.generics] = true
+        return nil
+    end
+
+    return "it declares the type's parameters again beside others of its own"
+end
+
+-- The annotations of an entry, or of a statement through its pragmas.
+local function annotationsOf(entry: any): {any}
+    return entry.annotations or {}
+end
+
+local function annotated(annotations: {any}, name: string): boolean
+    for _, application in ipairs(annotations) do
+        if application.name and application.name.text == name then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The signature an interface's block lists for the function `body`, or why it has none.
+local function listedSignature(body: any, written: Spelling, annotations: {any}): (string?, string?)
+    for index, parameter in ipairs(body.params or {}) do
+        if parameter.type == nil and not (index == 1 and parameter.name and parameter.name.text == "self") then
+            return nil, "a parameter has no written type, which the block has to list"
+        end
+    end
+    if body.returnPack == nil then
+        return nil, "its result has no written type, which the block has to list"
+    end
+    local listed = Spelling(replaced = {}, dropped = {})
+    for token, text in pairs(written.replaced) do
+        listed.replaced[token] = text
+    end
+    for node in pairs(written.dropped) do
+        listed.dropped[node] = true
+    end
+    for _, parameter in ipairs(body.params or {}) do
+        if parameter.vararg and parameter.name then
+            -- A function type names no pack.
+            listed.dropped[parameter.name] = true
+        end
+    end
+    listed.dropped[body.body] = true
+    listed.dropped[lastToken(body)] = true
+    local prefix = ""
+    for _, effect in ipairs({"nosuspend", "nogc", "unsafe"}) do
+        if annotated(annotations, effect) then
+            prefix = prefix .. "@" .. effect .. " "
+        end
+    end
+
+    return prefix .. "function" .. render(body, listed, 0, false), nil
+end
+
+function Reading:edit(offset: integer, length: integer, text: string): nil
+    self.edits[#self.edits + 1] = migrate.Edit(offset = offset, length = length, newText = text)
+end
+
+function Reading:leave(token: lexer.Token, name: string, reason: string): nil
+    self.left[
+        #self.left + 1
+    ] = Left(name = name, reason = reason, offset = token.offset, line = token.line, col = token.col)
+end
+
+-- Where the text put after the statement `stat` goes: past a comment on its last line.
+function Reading:after(stat: any): integer
+    local at = endOf(lastToken(stat))
+    local _, comment = self.source:find("^[ \t]*%-%-[^%[\n][^\n]*", at)
+
+    return comment and (comment as integer) + 1 or at
+end
+
+-- The text of `entry`, a function in the block of `owner`, as it is written after the
+-- block, with what stays in the block. Answers the reason when it cannot be moved.
+local function outside(entry: any, owner: Owner, outdent: integer): (string?, string?, string?)
+    local declaration, body = owner.declaration, entry.body
+    local annotations = annotationsOf(entry)
+    if annotated(annotations, "comptime") then
+        return nil, nil, "a @comptime function has no form outside the block"
+    elseif annotated(annotations, "private") then
+        return nil, nil, "@private marks a field; make it a local function"
+    elseif body.kind == "shortfn" then
+        return nil, nil, "it is written as a short function; write `constructor(self, ...)`"
+    end
+    local written = spelling()
+    local first = body.params and body.params[1]
+    local implicit = declaration.declKind == "struct"
+        and entry.kind == "inlineMethod"
+        and not (first and first.name and first.name.text == "self")
+    local why = receive(body, owner, written, implicit) or dropRepeated(body, owner, written)
+    if why then
+        return nil, nil, why
+    end
+    local name = entry.kind == "constructorDecl" and outsidemembers.CONSTRUCTOR or entry.name.text
+    local interface = declaration.declKind == "interface"
+    local signature: string? = nil
+    if interface then
+        signature, why = listedSignature(body, written, annotations)
+        if signature == nil then
+            return nil, nil, why
+        end
+        signature = name .. ": " .. signature
+    end
+    local parts: {string} = {}
+    local leading = not interface
+    if interface then
+        parts[1] = "@default\n"
+    end
+    for _, application in ipairs(annotations) do
+        parts[#parts + 1] = render(application, spelling(), outdent, leading and #parts == 0) .. "\n"
+    end
+    local keyword = firstToken(entry)
+    local opening = ""
+    if leading then
+        local bare = spelling()
+        bare.replaced[keyword] = ""
+        opening = render(keyword, bare, outdent, true)
+        if #parts > 0 then
+            opening = opening:gsub("^%s*\n", "")
+        end
+    end
+    parts[#parts + 1] = opening .. "function " .. owner.path .. "." .. name
+    parts[#parts + 1] = render(body, written, outdent, false)
+
+    return table.concat(parts), signature, nil
+end
+
+-- Moves the functions in the block of `owner`, and of each type nested in it, to
+-- `into`.
+function Reading:empty(owner: Owner, base: integer, into: {string}): nil
+    for _, entry in ipairs(owner.declaration.entries or {}) do
+        if entry.kind == "recordDecl" and entry.name then
+            self:empty(Owner(declaration = entry, path = owner.path .. "." .. entry.name.text), base, into)
+        elseif entry.kind == "inlineMethod" or entry.kind == "constructorDecl" then
+            local annotations = annotationsOf(entry)
+            local start = firstToken(annotations[1] or entry)
+            local text, signature, why = outside(entry, owner, math.max(0, start.col - base))
+            local name = entry.name and entry.name.text or outsidemembers.CONSTRUCTOR
+            if text == nil then
+                self:leave(start, owner.path .. "." .. name, why or "")
+            else
+                into[#into + 1] = (text:gsub("^%s+", ""))
+                self.moved += 1
+                local finish = endOf(lastToken(entry))
+                if signature then
+                    self:edit(start.offset, finish - start.offset, signature)
+                else
+                    local from = triviaStart(start)
+                    self:edit(from, finish - from, "")
+                end
+            end
+        end
+    end
+end
+
+-- Takes the signatures the block of `owner` repeats for its function `name` out of it.
+function Reading:unlist(owner: Owner, name: string): nil
+    for _, entry in ipairs(outsidemembers.listed(owner.declaration, name)) do
+        if entry.type and entry.type.kind == "tfunc" then
+            local start = firstToken(annotationsOf(entry)[1] or entry)
+            local from = triviaStart(start)
+            self:edit(from, endOf(lastToken(entry)) - from, "")
+        end
+    end
+end
+
+-- Lists `signature` in the block of the interface `owner`, after what it has.
+function Reading:list(owner: Owner, signature: string): nil
+    local declaration = owner.declaration
+    local close = lastToken(declaration)
+    local at = triviaStart(close)
+    self:edit(at, 0, "\n" .. (" "):rep(firstToken(declaration).col + 3) .. signature)
+end
+
+-- Respells the function statement `stat`, written outside the block of `owner`.
+function Reading:respell(whole: any, stat: any, owner: Owner, annotations: {any}): nil
+    local body, path = stat.body, stat.name
+    local token = path.method or path[#path]
+    local name = owner.path .. "." .. token.text
+    local interface = owner.declaration.declKind == "interface"
+    local written = spelling()
+    local implicit = path.method ~= nil and not body.explicitReceiver
+    local why = receive(body, owner, written, implicit) or dropRepeated(body, owner, written)
+    local signature: string? = nil
+    if why == nil and interface and #outsidemembers.listed(owner.declaration, token.text) == 0 then
+        signature, why = listedSignature(body, written, annotations)
+    end
+    if why then
+        self:leave(firstToken(stat), name, why)
+        return
+    end
+    if implicit then
+        for _, child in ipairs(path) do
+            if cst.isToken(child) and child.kind == ":" then
+                self:edit(child.offset, #child.text, ".")
+            end
+        end
+    end
+    for item, text in pairs(written.replaced) do
+        self:edit(item.offset, #item.text, text)
+    end
+    for item in pairs(written.dropped) do
+        local first, last = firstToken(item), lastToken(item)
+        local from = triviaStart(first)
+        self:edit(from, endOf(last) - from, "")
+    end
+    if interface then
+        self:edit(firstToken(whole).offset, 0, "@default\n" .. (" "):rep(firstToken(whole).col - 1))
+        if signature then
+            self:list(owner, token.text .. ": " .. signature)
+        end
+    elseif not annotated(annotations, "comptime") then
+        self:unlist(owner, token.text)
+    end
+    if #self.edits > 0 then
+        self.moved += 1
+    end
+end
+
+-- The types `declaration` gives functions to, itself and those nested in it, by path.
+local function declare(declaration: any, prefix: string, into: {[string]: Owner}): nil
+    if declaration.name == nil then
+        return
+    end
+    local path = prefix
+    for _, qualifier in ipairs(declaration.qualifiers or {}) do
+        path = path .. qualifier.text .. "."
+    end
+    path = path .. declaration.name.text
+    into[path] = Owner(declaration = declaration, path = path)
+    for _, entry in ipairs(declaration.entries or {}) do
+        if entry.kind == "recordDecl" then
+            declare(entry, path .. ".", into)
+        end
+    end
+end
+
+-- Whether the older form `stat` has something the new one writes otherwise.
+local function older(stat: any, owner: Owner, annotations: {any}): boolean
+    local first = stat.body.params and stat.body.params[1]
+    if stat.name.method ~= nil and not stat.body.explicitReceiver then
+        return true
+    elseif annotated(annotations, "comptime") then
+        return false
+    elseif owner.declaration.kind == "cdefStruct" then
+        return first ~= nil and first.name ~= nil and first.name.text == "self" and first.type ~= nil
+    end
+
+    return true
+end
+
+function Reading:walk(node: any, outer: {[string]: Owner}): nil
+    if type(node) ~= "table" or cst.isToken(node) then
+        return
+    elseif node.stats == nil then
+        for _, child in ipairs(node) do
+            self:walk(child, outer)
+        end
+        return
+    end
+    local here: {[string]: Owner} = {}
+    local around: {[string]: Owner} = {}
+    for path, owner in pairs(outer) do
+        around[path] = owner
+    end
+    for _, whole in ipairs(node.stats) do
+        local annotations: {any} = {}
+        local stat = whole
+        while (stat.kind == "pragmaStmt" or stat.kind == "exportStmt") and stat.stat do
+            if stat.kind == "pragmaStmt" then
+                annotations[#annotations + 1] = stat
+            end
+            stat = stat.stat
+        end
+        if stat.kind == "recordDecl" and stat.name then
+            declare(stat, "", here)
+            local path = ""
+            for _, qualifier in ipairs(stat.qualifiers or {}) do
+                path = path .. qualifier.text .. "."
+            end
+            local before = self.moved
+            local moved: {string} = {}
+            self:empty(Owner(declaration = stat, path = path .. stat.name.text), firstToken(whole).col, moved)
+            if self.moved > before then
+                local indent = "\n\n" .. (" "):rep(firstToken(whole).col - 1)
+                self:edit(self:after(whole), 0, indent .. table.concat(moved, indent))
+            else
+                self:walk(stat, around)
+            end
+        elseif stat.kind == "cdefStruct" then
+            declare(stat, "", here)
+        elseif stat.kind == "funcStmt" and #stat.name > 1 then
+            local names: {string} = {}
+            for _, child in ipairs(stat.name) do
+                if child.kind == "name" then
+                    names[#names + 1] = child.text
+                end
+            end
+            local member = table.remove(names)
+            local path = table.concat(names, ".")
+            local owner = here[path]
+            if owner and older(stat, owner, annotations) then
+                local before = #self.edits
+                self:respell(whole, stat, owner, annotations)
+                if #self.edits == before then
+                    self:walk(stat.body, around)
+                end
+            else
+                if owner == nil and around[path] then
+                    self:leave(
+                        firstToken(stat),
+                        path .. "." .. tostring(member),
+                        ("%s is declared in another scope"):format(path)
+                    )
+                end
+                self:walk(stat, around)
+            end
+        else
+            self:walk(whole, around)
+        end
+        for path, owner in pairs(here) do
+            around[path] = owner
+        end
+    end
+end
+
+--- Moves every function in a type's block in `source`, the text of the file `path`.
+---
+--- @return the plan, or nil and why the file cannot be read
+export function plan(source: string, path: string): (Plan?, string?)
+    local text = source
+    local moved: integer = 0
+    while true do
+        local parsed = parser.parse(text, path)
+        if #parsed.errors > 0 then
+            local problem = parsed.errors[1]
+            local line = select(2, text:sub(1, problem.span.offset):gsub("\n", "")) + 1
+            return nil, ("line %d does not parse: %s"):format(line, problem.message)
+        end
+        local reading = Reading(source = text, edits = {}, moved = 0, left = {})
+        for _, block in ipairs(parsed.root.blocks) do
+            reading:walk(block, {})
+        end
+        if #reading.edits == 0 then
+            return Plan(text = text, moved = moved, left = reading.left), nil
+        end
+        text = migrate.apply(text, reading.edits)
+        moved += reading.moved
+    end
+end

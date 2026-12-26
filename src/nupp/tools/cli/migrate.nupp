@@ -39,6 +39,24 @@ local REPORT_SCHEMA = {
                             required = {"rule", "line", "col"},
                         },
                     },
+                    moved = {
+                        type = "integer",
+                        description = "How many functions `--methods` moved or respelled in the file."
+                    },
+                    left = {
+                        type = "array",
+                        description = "The functions `--methods` could not move, each with its reason.",
+                        items = {
+                            type = "object",
+                            properties = {
+                                name = {type = "string"},
+                                reason = {type = "string"},
+                                line = {type = "integer"},
+                                col = {type = "integer"},
+                            },
+                            required = {"name", "reason", "line", "col"},
+                        },
+                    },
                     written = {type = "boolean"},
                 },
                 required = {"source", "destination", "dialect", "edits", "warnings", "written"},
@@ -199,8 +217,96 @@ local function runEdition(options: any): integer
     return #errors == 0 and 0 or 1
 end
 
+--- `nupp migrate --methods FILE...`: each function in a type's block moved out of it,
+--- and each one that cannot be moved listed with its reason.
+local function runMethods(options: any): integer
+    local asJson = options.format == "json"
+    local asking = options.dryRun and true or false
+    local paths: {string} = options.files
+    if options.edition ~= nil or options.dialect ~= nil and options.dialect ~= "auto" then
+        return usageError("--methods takes no --edition and no --dialect")
+    elseif #paths == 0 then
+        return usageError("at least one source file is required")
+    end
+    local fs = require("nupp.compiler.fs")
+    local fmt = require("nupp.tools.fmt")
+    local movemethods = require("nupp.tools.movemethods")
+    local migrations: {any} = {}
+    local failures: {any} = {}
+    local failed = false
+
+    local function fail(path: string, message: string, help: string): nil
+        failed = true
+        failures[#failures + 1] = report.fileDiagnostic(path, message, help)
+        io.stderr:write(("nupp: %s: %s\n"):format(path, message))
+    end
+
+    for _, path in ipairs(paths) do
+        local source, unreadable = fs.readFile(path)
+        local plan, why = nil, nil
+        if source then
+            plan, why = movemethods.plan(source, path)
+        end
+        if not source then
+            fail(path, tostring(unreadable), "check that the path exists and is readable")
+        elseif not plan then
+            fail(path, tostring(why), "fix the syntax error first")
+        else
+            local text = plan.text
+            if plan.moved > 0 then
+                text = (fmt.format(plan.text, path)) or plan.text
+            end
+            local written = false
+            if plan.moved > 0 and not asking then
+                local wrote, unwritable = fs.writeFile(path, text)
+                written = wrote and true or false
+                if not wrote then
+                    fail(path, tostring(unwritable), "check that the file is writable")
+                end
+            end
+            local left: {any} = {}
+            for index, item in ipairs(plan.left) do
+                left[index] = {name = item.name, reason = item.reason, line = item.line, col = item.col}
+                if not asJson then
+                    io.stderr:write(
+                        ("%s:%d:%d: not moved: %s: %s\n"):format(path, item.line, item.col, item.name, item.reason)
+                    )
+                end
+            end
+            if not asJson and plan.moved > 0 then
+                io.write(("%s: %d moved%s\n"):format(path, plan.moved, asking and " (planned)" or ""))
+            end
+            migrations[
+                #migrations + 1
+            ] = {
+                source = path,
+                destination = path,
+                dialect = "methods",
+                text = asJson and text or nil,
+                edits = {},
+                warnings = {},
+                moved = plan.moved,
+                left = left,
+                written = written,
+            }
+        end
+    end
+    if asJson then
+        report.write({
+            ok = not failed,
+            dryRun = asking,
+            migrations = migrations,
+            diagnostics = report.diagnosticValues(failures),
+        })
+    end
+
+    return failed and 1 or 0
+end
+
 local function run(options: any): integer
-    if options.edition ~= nil then
+    if options.methods then
+        return runMethods(options)
+    elseif options.edition ~= nil then
         return runEdition(options)
     end
     local positional: {string} = options.files
@@ -351,12 +457,14 @@ local function run(options: any): integer
     return #errors == 0 and 0 or 1
 end
 
---- Migrates annotated Lua, retired serialization APIs, or a package's edition.
+--- Migrates annotated Lua, retired serialization APIs, methods, or a package's edition.
 ---
 --- Annotated Lua moves to a checked `.nupp` destination. Serialization
 --- migrations update `.nupp` files only after the replacement type-checks.
 --- `--edition 2` rewrites the package in a directory, `.` by default, to
 --- edition 2 and flags each site it cannot rewrite.
+--- `--methods` moves each function in a type's block to after the block, as
+--- `function Type.name(...)`, and lists each one it cannot move with its reason.
 ---
 --- Examples:
 ---
@@ -364,6 +472,7 @@ end
 ---     nupp migrate src/legacy.lua
 ---     nupp migrate --dialect luacats src/one.lua src/two.lua
 ---     nupp migrate --edition 2 --dry-run
+---     nupp migrate --methods src/shapes.nupp
 @cli("migrate")
 @derive(cliModule.command)
 local record Migrate
@@ -377,6 +486,9 @@ local record Migrate
     --- Migrate a package to this edition.
     @cli(value = "EDITION")
     edition: integer?
+
+    --- Move the functions in each type's block to after the block.
+    methods: boolean = false
 
     --- Select the report representation.
     @cli(value = "FORMAT", constantaliases = {json = "json", text = "text"})

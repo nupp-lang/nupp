@@ -1,6 +1,7 @@
 module nupp.compiler.vm.recordcallables
 
 local cst = require("nupp.compiler.syntax.cst")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local constructors = require("nupp.compiler.constructors")
 local ownedcallables = require("nupp.compiler.vm.ownedcallables")
 local values = require("nupp.compiler.vm.taggedvalues")
@@ -481,7 +482,7 @@ local function snapshotSlots(node: any): {any}
     local nominal = node.resolvedType
     local fields: {string} = {}
     local seen: {[string]: boolean} = {}
-    for _, entry in ipairs(node.entries) do
+    for _, entry in ipairs(outsidemembers.members(node)) do
         if entry.kind == "fieldDecl" then
             fields[#fields + 1] = entry.name.text
             seen[entry.name.text] = true
@@ -522,6 +523,47 @@ local function snapshotSlots(node: any): {any}
     return slots
 end
 
+-- What comes before the name of an operator method written outside its record's block
+-- when it is stored: the runtime installs what such methods derive once it has them
+-- all (nupp.runtime.protocol).
+const OUTSIDE = "outside:"
+
+-- The methods of record `node` written outside its block that the runtime derives
+-- others from, sorted.
+local function outsideMethods(node: any): {string}
+    local nominal = node.resolvedType
+    local derives: {[string]: boolean} = {__cmp = true, __index = true, __newindex = true}
+    for _, name in ipairs(node.programRecord and protocolmethods.mixed(nominal) or {}) do
+        derives[name] = true
+    end
+    local names: {string} = {}
+    for _, method in ipairs(node.outsideMembers or {}) do
+        if method.kind == "inlineMethod" and not method.inlineStatic and derives[method.name.text] then
+            names[#names + 1] = method.name.text
+        end
+    end
+    table.sort(names)
+
+    return names
+end
+
+--- The key the function `method`, written outside the block of `declaration`, is
+--- stored under in the declaration's table.
+export function storedMember(declaration: any, method: any): string
+    if method.kind == "constructorDecl" then
+        return "\0new" .. tostring(method.constructorIndex)
+    end
+    if record(declaration) then
+        for _, name in ipairs(outsideMethods(declaration)) do
+            if name == method.name.text then
+                return OUTSIDE .. name
+            end
+        end
+    end
+
+    return method.overloadMember or method.name.text
+end
+
 local function spec(plan: any): any
     local node = plan.node
     local nominal = node.resolvedType
@@ -537,6 +579,10 @@ local function spec(plan: any): any
     local mixed = protocolmethods.mixed(nominal)
     if #mixed > 0 and node.programRecord then
         made.mixedOperators = mixed
+    end
+    local outside = outsideMethods(node)
+    if #outside > 0 then
+        made.outsideMethods = outside
     end
     if node.programRecord then
         made.shownName = node.name.text

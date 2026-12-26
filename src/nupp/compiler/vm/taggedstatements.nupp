@@ -1,6 +1,7 @@
 module nupp.compiler.vm.taggedstatements
 
 local functioncleanup = require("nupp.compiler.vm.functioncleanup")
+local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 
 -- Statements in the tagged profile: binary operators, checked conditions,
 -- numeric loops, and the cleanup protocol of a function owning affine
@@ -917,7 +918,7 @@ export function cleanupProfile(base: any): any
         end
         -- The checked function each method is, where the record's body gives it.
         local owners = {}
-        for _, entry in ipairs(declaration.entries or {}) do
+        for _, entry in ipairs(outsidemembers.members(declaration)) do
             local definition = entry.kind == "inlineMethod" and entry.name and entry.name.definition
             if definition then
                 owners[entry.name.text] = catalog(ctx).functionsByDefinition[definition]

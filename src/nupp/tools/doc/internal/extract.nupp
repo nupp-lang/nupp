@@ -16,6 +16,7 @@ local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")
 local docblock = require("nupp.compiler.syntax.docblock")
+local outside = require("nupp.tools.doc.internal.outside")
 local stringsMod = require("nupp.tools.doc.strings")
 local filesMod = require("nupp.tools.doc.files")
 local surfaces = require("nupp.compiler.check.surfaces")
@@ -2253,6 +2254,7 @@ export function extract(source: string, path: string?, name: string, opts: Optio
     if #parsed.errors > 0 then
         return nil, parsed.errors
     end
+    outside.fold(parsed.root.blocks or {}, syntax)
     local result = {
         name = name,
         path = path,

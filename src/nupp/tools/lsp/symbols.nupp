@@ -15,6 +15,7 @@ local text = require("nupp.tools.lsp.text")
 
 local Block = syntaxtree.Block
 local Chunk = syntaxtree.Chunk
+local ConstructorDecl = syntaxtree.ConstructorDecl
 local FieldDecl = syntaxtree.FieldDecl
 local FuncStmt = syntaxtree.FuncStmt
 local Funcname = syntaxtree.Funcname
@@ -194,6 +195,22 @@ export function documentSymbols(result: tree.Parse, source: string): {Symbol}
                 )
             elseif kind == LocalFuncStmt.KIND then
                 emit(stat, tree.tokenOf(flat, LocalFuncStmt.name(syntax, stat)), "function")
+            elseif kind == InlineMethod.KIND then
+                -- Written outside its type's block, under the type's path.
+                emit(
+                    stat,
+                    tree.tokenOf(flat, InlineMethod.name(syntax, stat)),
+                    "method",
+                    qualified(InlineMethod.qualifiers(syntax, stat), InlineMethod.name(syntax, stat))
+                )
+            elseif kind == ConstructorDecl.KIND then
+                local owner = ConstructorDecl.qualifiers(syntax, stat)
+                emit(
+                    stat,
+                    tree.tokenOf(flat, owner[#owner]),
+                    "method",
+                    (qualified(owner, nil):gsub("%?$", "constructor"))
+                )
             elseif kind == FuncStmt.KIND then
                 local holder, member = tree.memberHolder(flat, stat)
                 local fname = FuncStmt.name(syntax, stat)

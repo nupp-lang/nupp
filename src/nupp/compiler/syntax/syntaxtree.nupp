@@ -416,6 +416,7 @@ syntaxtree.FIELDS = {
     {{name = "type", token = false, list = false}, {name = "annotations", token = false, list = true}},
     {
         {name = "name", token = true, list = false},
+        {name = "qualifiers", token = true, list = true},
         {name = "body", token = false, list = false},
         {name = "annotations", token = false, list = true}
     },
@@ -468,7 +469,11 @@ syntaxtree.FIELDS = {
         {name = "body", token = false, list = false},
         {name = "annotations", token = false, list = true}
     },
-    {{name = "body", token = false, list = false}, {name = "annotations", token = false, list = true}},
+    {
+        {name = "qualifiers", token = true, list = true},
+        {name = "body", token = false, list = false},
+        {name = "annotations", token = false, list = true}
+    },
     {{name = "token", token = true, list = false}},
     {{name = "token", token = true, list = false}},
     {{name = "token", token = true, list = false}},
@@ -2069,7 +2074,8 @@ end
 
 syntaxtree.ArrayPart = ArrayPart
 
---- An ordinary method written inside a declaration body.
+--- A function of a declared type, written inside its body or, as `function
+--- Type.name(...)`, outside it.
 local InlineMethod = {}
 
 --- The kind code of `inlineMethod` nodes.
@@ -2078,11 +2084,14 @@ InlineMethod.KIND = 40
 --- The field code of `name`.
 InlineMethod.NAME = 1
 
+--- The field code of `qualifiers`.
+InlineMethod.QUALIFIERS = 2
+
 --- The field code of `body`.
-InlineMethod.BODY = 2
+InlineMethod.BODY = 3
 
 --- The field code of `annotations`.
-InlineMethod.ANNOTATIONS = 3
+InlineMethod.ANNOTATIONS = 4
 
 --- Appends a `inlineMethod` node whose subtree started at `mark`, spanning flat
 --- tokens `first` up to but not including `stop`.
@@ -2095,14 +2104,20 @@ function InlineMethod.name(tree: postorder.Tree, node: integer): integer?
     return token(tree, node, 40, 1, "InlineMethod.name")
 end
 
+--- The type it belongs to, outermost first, when it is written outside the type's
+--- block.
+function InlineMethod.qualifiers(tree: postorder.Tree, node: integer): {integer}
+    return tokenList(tree, node, 40, 2, "InlineMethod.qualifiers")
+end
+
 --- Its parameters, returns and block.
 function InlineMethod.body(tree: postorder.Tree, node: integer): integer?
-    return child(tree, node, 40, 2, "InlineMethod.body")
+    return child(tree, node, 40, 3, "InlineMethod.body")
 end
 
 --- Annotations attached to it.
 function InlineMethod.annotations(tree: postorder.Tree, node: integer): {integer}
-    return nodeList(tree, node, 40, 3, "InlineMethod.annotations")
+    return nodeList(tree, node, 40, 4, "InlineMethod.annotations")
 end
 
 syntaxtree.InlineMethod = InlineMethod
@@ -2587,11 +2602,14 @@ local ConstructorDecl = {}
 --- The kind code of `constructorDecl` nodes.
 ConstructorDecl.KIND = 51
 
+--- The field code of `qualifiers`.
+ConstructorDecl.QUALIFIERS = 1
+
 --- The field code of `body`.
-ConstructorDecl.BODY = 1
+ConstructorDecl.BODY = 2
 
 --- The field code of `annotations`.
-ConstructorDecl.ANNOTATIONS = 2
+ConstructorDecl.ANNOTATIONS = 3
 
 --- Appends a `constructorDecl` node whose subtree started at `mark`, spanning flat
 --- tokens `first` up to but not including `stop`.
@@ -2599,14 +2617,20 @@ function ConstructorDecl.close(tree: postorder.Tree, mark: integer, first: integ
     return close(tree, mark, 51, first, stop)
 end
 
+--- The type it belongs to, outermost first, when it is written outside the type's
+--- block.
+function ConstructorDecl.qualifiers(tree: postorder.Tree, node: integer): {integer}
+    return tokenList(tree, node, 51, 1, "ConstructorDecl.qualifiers")
+end
+
 --- The parameter list and body.
 function ConstructorDecl.body(tree: postorder.Tree, node: integer): integer?
-    return child(tree, node, 51, 1, "ConstructorDecl.body")
+    return child(tree, node, 51, 2, "ConstructorDecl.body")
 end
 
 --- Annotations written above it.
 function ConstructorDecl.annotations(tree: postorder.Tree, node: integer): {integer}
-    return nodeList(tree, node, 51, 2, "ConstructorDecl.annotations")
+    return nodeList(tree, node, 51, 3, "ConstructorDecl.annotations")
 end
 
 syntaxtree.ConstructorDecl = ConstructorDecl

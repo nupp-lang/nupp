@@ -65,6 +65,10 @@ continuestat   = %s"continue"                   ; reserved in .nupp, soft in .lu
 
 funcstat       = "function" funcname funcbody
 funcname       = Name *("." Name) [":" Name]
+                                                ; naming a type declared above in the
+                                                ; same block, a function of the type:
+                                                ; a method when `self` comes first, its
+                                                ; constructor when named so [CS-20]
 
 localstat      = "local" ("function" Name funcbody
                           / namelist ["=" explist])
@@ -499,6 +503,7 @@ functype       = "function" [generics] "(" [ftparams] ")"
 ftparams       = ftparam *("," ftparam)
 ftparam        = [ownershipmode] Name ":" type  ; named [CS-8 lookahead]
                / [ownershipmode] "..." [":" (type / typepack)]
+               / ownershipmode %s"self"       ; the receiver of the method a block lists
                / Name "..."                   ; a generic pack argument [CS-21]
                / type
 

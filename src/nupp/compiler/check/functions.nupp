@@ -18,6 +18,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local apiidentity = require("nupp.compiler.apiidentity")
 local state = require("nupp.compiler.check.state")
 local comptimeFunction = require("nupp.compiler.check.comptimefunction")
+local membersoutside = require("nupp.compiler.check.membersoutside")
 local preferComptime = require("nupp.compiler.check.prefercomptime")
 local S = require("nupp.compiler.check.syntaxreads")
 
@@ -2524,6 +2525,9 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         stat.ownerNominal = owner
+        if owner and memberTok then
+            membersoutside.refuseStranger(c, stat, owner, memberTok)
+        end
         if S.field(view, fname, "method") then
             -- The receiver is one of the owner's values, which for a generic owner
             -- is the declaration applied to its own binders; a call binds them from
@@ -2754,6 +2758,18 @@ export function install(c: state.Checker): state.StatHandlers
             local checkedBody: any = body
             publishMutationSummary(functionEntry, checkedBody)
         end
+    end
+
+    -- A function written outside its type's block. The type's declaration has read its
+    -- signature.
+    handlers.inlineMethod = function(stat: any): nil
+        membersoutside.check(c, stat)
+        if stat.name and stat.name.definition then
+            mutationSummary(stat.name.definition, stat.body)
+        end
+    end
+    handlers.constructorDecl = function(stat: any): nil
+        membersoutside.check(c, stat)
     end
 
     handlers.funcStmt = function(stat: cst.FuncStmt)

@@ -1,0 +1,350 @@
+-- `nupp migrate --methods`: a type's functions moved out of its block, on source text.
+local test = require("assert")
+local loader: any = require
+local movemethods: any = loader("nupp.tools.movemethods")
+local fmt: any = loader("nupp.tools.fmt")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local M = {}
+
+local function moved(source: string): (string, any)
+    local plan: any, why: any = movemethods.plan(source, "test.nupp")
+    test.ok(plan, tostring(why))
+    local text: string = (fmt.format(plan.text, "test.nupp"))
+    test.eq(#parser.parse(text, "test.nupp").errors, 0, text)
+    local again: any = movemethods.plan(text, "test.nupp")
+    test.eq(again.moved, 0, "a second run moves something\n" .. text)
+    test.eq(again.text, text, "a second run changes the text")
+
+    return text, plan
+end
+
+local function becomes(source: string, wanted: string): nil
+    test.eq((moved(source)), wanted)
+end
+
+function M.methodsKeepTheirOrderCommentsAndAnnotations(): nil
+    becomes(
+        [[
+--- A file.
+export record File is Reader
+    path: string
+
+    --- Closes it.
+    --- For good.
+    @nosuspend
+    function close(takes self): nil
+        done([=[
+        kept
+    ]=])
+    end
+
+    --- How many lines there are.
+    lines: integer
+
+    -- Opens one.
+    function open(path: string): File
+        return File(path = path, lines = 0)
+    end
+end -- of File
+
+return File
+]],
+        [[
+--- A file.
+export record File is Reader
+    path: string
+
+    --- How many lines there are.
+    lines: integer
+end -- of File
+
+--- Closes it.
+--- For good.
+@nosuspend
+function File.close(takes self): nil
+    done([=[
+        kept
+    ]=])
+end
+
+-- Opens one.
+function File.open(path: string): File
+    return File(path = path, lines = 0)
+end
+
+return File
+]]
+    )
+end
+
+function M.theOlderFormsOutsideTakeTheNewOne(): nil
+    becomes(
+        [[
+local record Pool<T>
+    items: {T}
+
+    --- Reads one.
+    get: function(self: Pool<T>, at: integer): T?
+end
+
+function Pool.get<T>(self: Pool<T>, at: integer): T?
+    return self.items[at]
+end
+
+function Pool:size(): integer
+    return #self.items
+end
+
+function Pool:add(item: T): nil
+    table.insert(self.items, item)
+end
+
+function Pool.map<U>(self: Pool<T>, f: function(T): U): {U}
+    return {}
+end
+]],
+        [[
+local record Pool<T>
+    items: {T}
+end
+
+function Pool.get(self, at: integer): T?
+    return self.items[at]
+end
+
+function Pool.size(self): integer
+    return #self.items
+end
+
+function Pool.add(self, item: T): nil
+    table.insert(self.items, item)
+end
+
+function Pool.map<U>(self, f: function(T): U): {U}
+    return {}
+end
+]]
+    )
+end
+
+function M.constructorsOverloadsAndNestedTypesMove(): nil
+    becomes(
+        [[
+local record Outer
+    n: integer
+
+    constructor(self, n: integer): affine(Outer, Outer.close)
+        self.n = n
+    end
+
+    record Inner
+        m: integer
+
+        function get(self): integer
+            return self.m
+        end
+    end
+
+    function close(takes self): nil
+    end
+
+    function show(self): string
+        return ""
+    end
+
+    function show(self, text: string): string
+        return text
+    end
+end
+]],
+        [[
+local record Outer
+    n: integer
+
+    record Inner
+        m: integer
+    end
+end
+
+function Outer.constructor(self, n: integer): affine(Outer, Outer.close)
+    self.n = n
+end
+
+function Outer.Inner.get(self): integer
+    return self.m
+end
+
+function Outer.close(takes self): nil
+end
+
+function Outer.show(self): string
+    return ""
+end
+
+function Outer.show(self, text: string): string
+    return text
+end
+]]
+    )
+end
+
+function M.interfacesKeepTheSignature(): nil
+    becomes(
+        [[
+local interface Reader
+    read: function(self, count: integer): string
+
+    --- Reads all.
+    @nosuspend
+    function all(exclusive self, limit: integer, ...: string): string
+        return self:read(limit)
+    end
+
+    @override
+    function make<U>(value: U): U
+        return value
+    end
+end
+]],
+        [[
+local interface Reader
+    read: function(self, count: integer): string
+
+    --- Reads all.
+    all: @nosuspend function(exclusive self, limit: integer, ...: string): string
+
+    make: function<U>(value: U): U
+end
+
+@default
+@nosuspend
+function Reader.all(exclusive self, limit: integer, ...: string): string
+    return self:read(limit)
+end
+
+@default
+@override
+function Reader.make<U>(value: U): U
+    return value
+end
+]]
+    )
+end
+
+function M.structsAndTypesInFunctionsMove(): nil
+    becomes(
+        [[
+local struct Box
+    w: number
+
+    function area(): number
+        return self.w
+    end
+
+    function scale(by: number): number
+        return self.w * by
+    end
+end
+
+cdef struct Pair
+    a: int32
+end
+
+function Pair:first(): int32
+    return self.a
+end
+
+local function scope(): nil
+    local record Here
+        n: integer
+
+        function get(self): integer
+            local record Deep
+                n: integer
+
+                function twice(self): integer
+                    return self.n * 2
+                end
+            end
+
+            return Deep(n = self.n):twice()
+        end
+    end
+end
+]],
+        [[
+local struct Box
+    w: number
+end
+
+function Box.area(self): number
+    return self.w
+end
+
+function Box.scale(self, by: number): number
+    return self.w * by
+end
+
+cdef struct Pair
+    a: int32
+end
+
+function Pair.first(self): int32
+    return self.a
+end
+
+local function scope(): nil
+    local record Here
+        n: integer
+    end
+
+    function Here.get(self): integer
+        local record Deep
+            n: integer
+        end
+
+        function Deep.twice(self): integer
+            return self.n * 2
+        end
+
+        return Deep(n = self.n):twice()
+    end
+end
+]]
+    )
+end
+
+function M.whatCannotMoveIsReported(): nil
+    local source = [[
+local record File
+    n: integer
+
+    function odd(self: any): integer
+        return 1
+    end
+end
+
+local interface Reader
+    function read(self, count): string
+        return ""
+    end
+end
+
+local function scope(): nil
+    function File:other(): nil
+    end
+end
+]]
+    local text, plan = moved(source)
+    test.eq(text, source)
+    test.eq(#plan.left, 3)
+    test.eq(plan.left[1].name, "File.odd")
+    test.eq(plan.left[1].line, 4)
+    test.ok(plan.left[1].reason:find("any", 1, true), plan.left[1].reason)
+    test.eq(plan.left[2].name, "Reader.read")
+    test.ok(plan.left[2].reason:find("no written type", 1, true), plan.left[2].reason)
+    test.eq(plan.left[3].name, "File.other")
+    test.ok(plan.left[3].reason:find("another scope", 1, true), plan.left[3].reason)
+end
+
+return M

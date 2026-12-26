@@ -130,6 +130,40 @@ export function installMixed(owner: any, names: {string}): nil
     end
 end
 
+-- What comes before the name of a method written outside its record's block when it
+-- is stored. `nupp.compiler.vm.recordcallables` stores one by this name.
+const OUTSIDE = "outside:"
+
+--- What takes the stores into record table `owner` that name nothing it holds. The
+--- methods `names` are written outside the record's block, after the table is made, so
+--- what they derive is installed once the last of them is stored.
+export function receiving(names: {string}, fields: {string}, mixed: {string}?): function(any, any, any): nil
+    local waiting: {[string]: string} = {}
+    local remaining = #names
+    for _, name in ipairs(names) do
+        waiting[OUTSIDE .. name] = name
+    end
+    local held: {[string]: any} = {}
+
+    return function(owner: any, key: any, value: any): nil
+        local name = type(key) == "string" and waiting[key] or nil
+        if name == nil then
+            rawset(owner, key, value)
+            return
+        end
+        held[name] = value
+        remaining -= 1
+        if remaining > 0 then
+            return
+        end
+        for method, body in pairs(held) do
+            rawset(owner, method, body)
+        end
+        install(owner, fields)
+        installMixed(owner, mixed or {})
+    end
+end
+
 -- The records being printed, outermost first, so one that holds itself ends.
 local printing: {any} = {}
 

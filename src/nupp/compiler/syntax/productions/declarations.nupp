@@ -97,11 +97,20 @@ export const productions: {
         node("type", "The array type."),
         nodes("annotations", "Annotations attached to it."),
     }),
-    production("InlineMethod", "inlineMethod", "An ordinary method written inside a declaration body.", {
-        token("name", "The method's name."),
-        node("body", "Its parameters, returns and block."),
-        nodes("annotations", "Annotations attached to it."),
-    }),
+    production(
+        "InlineMethod",
+        "inlineMethod",
+        "A function of a declared type, written inside its body or, as `function Type.name(...)`, outside it.",
+        {
+            token("name", "The method's name."),
+            tokens(
+                "qualifiers",
+                "The type it belongs to, outermost first, when it is written outside the type's block."
+            ),
+            node("body", "Its parameters, returns and block."),
+            nodes("annotations", "Annotations attached to it."),
+        }
+    ),
     production("MetamethodDecl", "metamethodDecl", "A bodyless `metamethod __name: function(...)` contract.", {
         token("name", "The metamethod's name."),
         node("type", "Its declared function type."),
@@ -182,6 +191,13 @@ export const productions: {
         "ConstructorDecl",
         "constructorDecl",
         "`constructor(self, ...) ... end` in a declaration body: what `T(...)` runs.  It has no name. The instance is made before the body runs and returned after it, so the body's whole job is to fill the fields in. An optional result annotation may state the affine policy introduced by construction, but must erase to the instance representation. The receiver is written out the way a method's is, and is no more an argument than a method's is: `T(...)` passes what follows it.",
-        {node("body", "The parameter list and body."), nodes("annotations", "Annotations written above it."),}
+        {
+            tokens(
+                "qualifiers",
+                "The type it belongs to, outermost first, when it is written outside the type's block."
+            ),
+            node("body", "The parameter list and body."),
+            nodes("annotations", "Annotations written above it."),
+        }
     ),
 }

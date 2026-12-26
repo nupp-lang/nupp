@@ -398,6 +398,13 @@ local BUILTINS = {
         docsPath = "docs/api.md#annotation-override",
     },
     {
+        name = "default",
+        arguments = "none",
+        targets = {"function"},
+        doc = "Marks a function written outside an interface's block as the default of the method the block lists: a type that implements the interface has it unless it writes its own.",
+        docsPath = "docs/api.md#annotation-default",
+    },
+    {
         name = "partition",
         arguments = "names",
         targets = {"field"},

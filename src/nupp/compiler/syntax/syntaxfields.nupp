@@ -1094,7 +1094,8 @@ end
 
 syntaxfields.ArrayPart = ArrayPart
 
---- An ordinary method written inside a declaration body.
+--- A function of a declared type, written inside its body or, as `function
+--- Type.name(...)`, outside it.
 local InlineMethod = {}
 
 --- The kind code of `inlineMethod` nodes.
@@ -1110,14 +1111,20 @@ function InlineMethod.name(view: View, record: any): any
     return token(view, record, 40, 1, "name", "InlineMethod.name")
 end
 
+--- The type it belongs to, outermost first, when it is written outside the type's
+--- block.
+function InlineMethod.qualifiers(view: View, record: any): {any}?
+    return tokens(view, record, 40, 2, "qualifiers", "InlineMethod.qualifiers")
+end
+
 --- Its parameters, returns and block.
 function InlineMethod.body(view: View, record: any): any
-    return node(view, record, 40, 2, "body", "InlineMethod.body")
+    return node(view, record, 40, 3, "body", "InlineMethod.body")
 end
 
 --- Annotations attached to it.
 function InlineMethod.annotations(view: View, record: any): {any}?
-    return nodes(view, record, 40, 3, "annotations", "InlineMethod.annotations")
+    return nodes(view, record, 40, 4, "annotations", "InlineMethod.annotations")
 end
 
 syntaxfields.InlineMethod = InlineMethod
@@ -1477,14 +1484,20 @@ function ConstructorDecl.is(view: View, record: any): boolean
     return is(view, record, 51, "constructorDecl")
 end
 
+--- The type it belongs to, outermost first, when it is written outside the type's
+--- block.
+function ConstructorDecl.qualifiers(view: View, record: any): {any}?
+    return tokens(view, record, 51, 1, "qualifiers", "ConstructorDecl.qualifiers")
+end
+
 --- The parameter list and body.
 function ConstructorDecl.body(view: View, record: any): any
-    return node(view, record, 51, 1, "body", "ConstructorDecl.body")
+    return node(view, record, 51, 2, "body", "ConstructorDecl.body")
 end
 
 --- Annotations written above it.
 function ConstructorDecl.annotations(view: View, record: any): {any}?
-    return nodes(view, record, 51, 2, "annotations", "ConstructorDecl.annotations")
+    return nodes(view, record, 51, 3, "annotations", "ConstructorDecl.annotations")
 end
 
 syntaxfields.ConstructorDecl = ConstructorDecl

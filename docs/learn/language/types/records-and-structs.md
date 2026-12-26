@@ -248,6 +248,54 @@ end
 A method with a reserved name, such as `__add`, says what an operator does to
 the type's values. See [The method protocol](../metamethods.md).
 
+### Functions outside the block
+
+A type's function can also be written after the type's block, with the type in
+its name. Searching for `function Counter.increment` then finds its definition:
+
+```nupp
+local record Counter<T>
+    value: integer
+    label: T
+end
+
+function Counter.constructor(self, label: T)
+    self.value = 0
+    self.label = label
+end
+
+function Counter.increment(self, by: integer): self
+    self.value += by
+    return self
+end
+
+function Counter.limit(): integer
+    return 100
+end
+
+local counter = Counter("steps")
+print(counter:increment(2).value, Counter.limit())
+```
+
+The function goes in the same file and scope as the type, below it. A function
+whose first parameter is `self` is a method, and any other is static. `self`
+keeps its mode, as in `takes self`, and never has a written type. It, the type's
+parameters and its nested types mean what they mean in the block, so a function
+that declares `T` again is refused. The function is as visible as its type, and
+takes no `export` or `local`.
+
+`constructor` is the function that runs when the type is called. A repeated name
+with other parameters makes an overload. A nested type's function names the
+whole path, `function Outer.Inner.get(self)`. A `cdef struct`'s functions are
+written the same way.
+
+A function is added to its type where it is written, as any statement runs, so
+its body can use the local functions above it.
+
+`nupp migrate --methods FILE...` moves the functions in a file's blocks out of
+them. It keeps comments and annotations, and lists each function it can't move
+with its reason.
+
 ### Recursive and nested declarations
 
 Inside its own body a declaration answers to its simple name:

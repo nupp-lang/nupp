@@ -547,6 +547,11 @@ local ENTRIES: {any} = {
         .. "interface overrides cannot describe one coherent contract. A method "
         .. "overriding a child interface's inherited slot must say @override; a "
         .. "concrete implementor needs it when replacing inherited default behavior.\n\n"
+        .. "A function written outside its type's block, `function File.close(takes self)`, "
+        .. "goes below the type in the same scope and leaves the type's parameters out. "
+        .. "One of an interface is a default: it is marked `@default`, and matches a "
+        .. "signature the block lists. `constructor` names only the function that makes "
+        .. "a value.\n\n"
         .. "A record that implements `Set<T>` takes a `T` in `__contains`. "
         .. "Its `__pairs` iterator returns a `T` with the literal `true`, or "
         .. "`nil` when iteration ends.",

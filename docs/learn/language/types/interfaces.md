@@ -249,6 +249,40 @@ Two interfaces providing the same name is refused. They are two implementations
 and no reason to prefer either, so the declaration writes the member itself to
 say which behavior it means.
 
+### Defaults outside the block
+
+A default can also be written after the interface's block, marked `@default`. The
+block lists its signature, so it shows everything the interface offers:
+
+```nupp
+local interface Reader
+    read: function(exclusive self, count: integer): string?
+
+    --- Everything that is left.
+    readAll: function(exclusive self): string
+end
+
+@default
+function Reader.readAll(exclusive self): string
+    local parts: {string} = {}
+    while const part = self:read(4096) do
+        parts[#parts + 1] = part
+    end
+    return table.concat(parts)
+end
+```
+
+The two agree in parameter names, types and modes, in results and in effects. A
+listed method with no `@default` body is required. A body without `@default` is
+refused, and so is `@default` on a name the block doesn't list, or on a function
+of a record or a struct. A static function works the same way: the block lists
+`create: function(size: integer): Buffer`, and the body is
+`@default function Buffer.create(size: integer): Buffer`.
+
+A child interface that replaces its parent's default lists the signature in its
+own block, and marks the body with both `@default` and `@override`. The default
+reaches every type that takes it, including one declared above it.
+
 ### Explicit overrides
 
 `@override` may mark a method satisfying any interface requirement, including

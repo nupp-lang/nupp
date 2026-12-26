@@ -5,6 +5,7 @@ local imagebytes = require("nupp.compiler.vm.imagebytes")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 local graphcalls = require("nupp.compiler.vm.graphcalls")
 local cst = require("nupp.compiler.syntax.cst")
+local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
 local lexer = require("nupp.compiler.syntax.lexer")
 local indexedviews = require("nupp.compiler.types.indexedviews")
 local indexedaccess = require("nupp.compiler.vm.indexedaccess")
@@ -1227,6 +1228,9 @@ export function hooks(keepRecords: boolean?): any
         gpu = true,
         allow = true,
         nosuspend = true,
+        -- What a function written outside its type's block is there.
+        default = true,
+        override = true,
         -- Effect regions the checker holds the body to; nothing runs for them.
         noalloc = true,
         noraise = true,
@@ -1950,6 +1954,42 @@ export function hooks(keepRecords: boolean?): any
     -- instances' metatable, its own __index, so metamethods written on it
     -- apply to them.
     local recordTable: function(any, any): integer?
+
+    -- Makes the closure of the function `entry` and stores it as member `name` of the
+    -- type's table `held`. Answers the closure, held.
+    local function storeMember(ctx: any, entry: any, held: any, name: string): any
+        local func = ctx.hold(closure(ctx, entry))
+        local key = ctx.emit(entry, "K", {pool(ctx, "str", name)}, "tagged")
+        ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
+        -- A method named as a cleanup is registered as it is made.
+        local registrations = entry.kind == "inlineMethod" and entry.name.cleanupRegistrations or {}
+        for _, registration in ipairs(registrations) do
+            local cleanup = ctx.emit(entry, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
+            ctx.emit(entry, "LibCall", {corelibrary.id("CLEANUP_SET"), cleanup, ctx.readHeld(func)}, "tagged")
+        end
+
+        return func
+    end
+
+    -- `function File.close(self)` outside the block that declares `File`: stored in
+    -- the type's table, and an interface's default in each type above it that takes it.
+    local function memberStatement(ctx: any, stat: any): nil
+        local declaration = stat.ownerDeclaration
+        local table = ctx.expression(outsidedefaults.ownerName(declaration), "tagged")
+        if table == nil then
+            return
+        end
+        local held = ctx.hold(table)
+        local func = storeMember(ctx, stat, held, recordcallables.storedMember(declaration, stat))
+        for _, taker in ipairs(catalog(ctx).defaultTakers[stat] or {}) do
+            local owner = ctx.expression(outsidedefaults.ownerName(taker.declaration), "tagged")
+            local key = ctx.emit(stat, "K", {pool(ctx, "str", taker.member)}, "tagged")
+            ctx.emit(stat, "SetIdx", {owner, key, ctx.readHeld(func)}, nil)
+        end
+        ctx.release(func)
+        ctx.release(held)
+    end
+
     profile.recordValue = function(ctx: any, stat: any): integer?
         if catalog(ctx).byDefinition[stat.name.definition] == nil then
             return nil
@@ -2024,16 +2064,7 @@ export function hooks(keepRecords: boolean?): any
                 or entry.kind == "constructorDecl" and "\0new" .. tostring(entry.constructorIndex)
                 or nil
             if name then
-                local func = ctx.hold(closure(ctx, entry))
-                local key = ctx.emit(entry, "K", {pool(ctx, "str", name)}, "tagged")
-                ctx.emit(entry, "SetIdx", {ctx.readHeld(held), key, ctx.readHeld(func)}, nil)
-                -- A method named as a cleanup is registered as it is made.
-                local registrations = entry.kind == "inlineMethod" and entry.name.cleanupRegistrations or {}
-                for _, registration in ipairs(registrations) do
-                    local cleanup = ctx.emit(entry, "K", {pool(ctx, "str", registration.cleanup.key)}, "tagged")
-                    ctx.emit(entry, "LibCall", {corelibrary.id("CLEANUP_SET"), cleanup, ctx.readHeld(func)}, "tagged")
-                end
-                ctx.release(func)
+                ctx.release(storeMember(ctx, entry, held, name))
             elseif entry.kind == "recordDecl" and entry.name and ctx.bound(entry.name.definition) then
                 -- The nested record was made first; its table is reached
                 -- through the declaration's, as `R.Nested`.
@@ -2147,6 +2178,10 @@ export function hooks(keepRecords: boolean?): any
         end
     end
     profile.functionStatement = function(ctx: any, stat: any): nil
+        if outsidedefaults.isMember(stat) then
+            memberStatement(ctx, stat)
+            return
+        end
         local name = stat.name
         local fields = {}
         for _, part in ipairs(name) do
