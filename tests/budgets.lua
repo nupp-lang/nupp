@@ -1,18 +1,18 @@
 -- Each suite's time budget, as the test suite reset's Time budgets section says
 -- (specs/todo/testing/test-suite-reset.md#time-budgets).
 --
--- A suite's budget is its lane's default unless it declares one here with a reason, up
--- to the 60 s the compiler checks are held to. One whose work can't be split may go
--- past that, and says why (`pastCap`). A suite is measured by the time the runner
--- records for it, loading included, summed over its slices. Every run reports the
--- suites over budget. A scheduled or dispatched run on the reference runner, a hosted
--- GitHub Linux arm64 runner, fails a suite whose cases alone run more than a quarter
--- over a budget it declares here when the triage record (tests/triage.nupp) says to
--- keep it. Loading is reported and fails nothing: it is mostly compiling what no
--- earlier suite left compiled. A suite over its lane's default is only reported, the
--- slowest first, until it is made faster or declares a budget: a default nobody
--- measured says little about a regression. A suite marked to port, merge or retire is
--- rewritten or deleted rather than held to a budget it was never written for.
+-- A suite's budget is its lane's default unless it declares one here with a
+-- reason, up to the 60 s the compiler checks are held to. A suite is measured
+-- by the time the runner records for it, loading included, summed over its
+-- slices. Every run reports the suites over budget. A scheduled or dispatched
+-- run on the reference runner, a hosted GitHub Linux arm64 runner, fails a
+-- suite whose cases alone run more than a quarter over a budget it declares here
+-- when the triage record (tests/triage.nupp) says to keep it. Loading is reported
+-- and fails nothing: it is mostly compiling what no earlier suite left compiled. A suite over its lane's default is
+-- only reported, the slowest first, until it is made faster or declares a
+-- budget: a default nobody measured says little about a regression. A suite
+-- marked to port, merge or retire is rewritten or deleted rather than held to a
+-- budget it was never written for.
 --
 -- The runner reads this file beside tests/groups.lua, and the budget suites call
 -- it in process (tests/tools/test/suitebudgetstest.nupp).
@@ -21,8 +21,7 @@ local M = {}
 --- Seconds a suite of each lane may take when it declares nothing.
 M.LANES = {shared = 1, shell = 10, isolated = 10}
 
---- The most a suite may declare, the compiler checks' limit, unless `pastCap`
---- says why its work is one piece that takes longer.
+--- The most a suite may declare, the compiler checks' limit.
 M.CAP = 60
 
 --- How far over its budget a kept suite may run on the reference runner.
@@ -185,9 +184,8 @@ M.DECLARED = {
         reason = "31.5 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
     stencilstest = {
-        seconds = 100,
-        reason = "75.9 s on a local Windows host on 26 December 2026, before a hosted-runner time; nearly all of it is one build of the runtime's handlers",
-        pastCap = "a stencil table is stale when any handler changes, so the check that finds it derives every handler, and the other cases read the same build"
+        seconds = 60,
+        reason = "84 s on a hosted Linux arm64 runner on 26 December 2026, loading excluded, before its setup stopped parsing every source file, which took two fifths of it: it checks the typed step function and derives every handler from it"
     },
     streamadapterstest = {
         seconds = 60,

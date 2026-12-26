@@ -139,7 +139,7 @@ a shared process gives no per-suite CPU time:
 | --- | --- |
 | Shared | 1 s |
 | Shell and isolated | 10 s |
-| Declared with a reason | Up to 60 s, the compiler checks' limit, or more for work that can't be split, which says why (`pastCap`) |
+| Declared with a reason | Up to 60 s, the compiler checks' limit |
 
 A declared budget is 1.6 times the suite's measured time, rounded up,
 so the slack is not spent on the runner's noise. A run reports each

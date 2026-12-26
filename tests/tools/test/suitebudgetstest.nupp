@@ -50,12 +50,8 @@ function suite.aDeclaredBudgetGivesItsReasonWithinTheCap(): nil
         local suiteName = name as string
         test(listed[suiteName] ~= nil, suiteName .. " declares a budget but is not a suite")
         test(
-            declared.seconds <= policy.CAP or type(declared.pastCap) == "string" and #declared.pastCap >= 10,
-            suiteName .. " declares more than the " .. tostring(policy.CAP) .. " s cap and does not say why"
-        )
-        test(
-            declared.pastCap == nil or declared.seconds > policy.CAP,
-            suiteName .. " is within the cap it says it passes"
+            declared.seconds <= policy.CAP,
+            suiteName .. " declares more than the " .. tostring(policy.CAP) .. " s cap"
         )
         test(declared.seconds > policy.LANES.shared, suiteName .. " declares no more than the default")
         test(type(declared.reason) == "string" and #declared.reason >= 10, suiteName .. " gives no reason")
@@ -116,10 +112,7 @@ function suite.onlyAKeptSuitePastTheSlackOfADeclaredBudgetFails(): nil
     local failing = policy.failing(over, function(name: string): string?
         return dispositions[name]
     end)
-    test(
-        #failing == 1 and failing[1].suite == "keptslowertest",
-        "only the kept suite whose cases are past the slack fails"
-    )
+    test(#failing == 1 and failing[1].suite == "keptslowertest", "only the kept suite whose cases are past the slack fails")
 end
 
 function suite.theSuitesThatDeclareNoBudgetAreListedSlowestFirst(): nil
