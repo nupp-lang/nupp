@@ -25,12 +25,11 @@ local cst = require("nupp.compiler.syntax.cst")
 
 local isToken = cst.isToken
 
---- The names a chunk reads its environment, its host and its nodes by, from
---- the values it is started with.
-export const ENVIRONMENT: string = "__env"
-
-export const HOST: string = "__host"
-export const NODES: string = "__nodes"
+-- The names a chunk reads its environment, its host and its nodes by, from
+-- the values it is started with.
+const ENVIRONMENT: string = "__env"
+const HOST: string = "__host"
+const NODES: string = "__nodes"
 
 --- The host's function for each operator that reads its operands' values.
 export const OPERATIONS: {
