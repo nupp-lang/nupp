@@ -7,6 +7,7 @@ local loader: any = require
 local testAssert = require("assert")
 local incremental: any = loader("nupp.compiler.project.incremental")
 local interfacehash: any = loader("nupp.compiler.project.interfacehash")
+local T: any = loader("nupp.compiler.types")
 
 local M = {}
 
@@ -133,6 +134,19 @@ end
 function M.anInlineBodyIsPartOfItsSignature(): nil
     const inlined = "@inline\nexport function f(x: integer): integer\n    return x + 1\nend\n"
     testAssert.eq(moved(inlined, (inlined:gsub("x %+ 1", "x + 2"))), "values f signature")
+end
+
+function M.theFirstResultIsTheOneBorrowedIntoWhenNoneIsWritten(): nil
+    -- Two parameter names, so that interning does not answer one with the other.
+    local function spelled(name: string, result: integer?): string
+        local plain = T.func({T.string}, {T.number})
+        local t = T.funcWith(plain, {paramNames = {name}, borrowsResult = result})
+
+        return (interfacehash.typeText(t):gsub(name, "p"))
+    end
+
+    testAssert.eq(spelled("firstwritten", 1), spelled("firstunwritten", nil))
+    assert(spelled("secondwritten", 2) ~= spelled("secondunwritten", nil), "another result is another type")
 end
 
 return M

@@ -149,18 +149,15 @@ local function functionGuarantees(t: any, active: {[Type]: boolean}, binders: Bi
         table.sort(partitions)
         say("partition", table.concat(partitions, ","))
     end
-    for _, name in ipairs({
-        "foreign",
-        "noYield",
-        "noreturn",
-        "sendable",
-        "borrowsSelf",
-        "borrowsParam",
-        "borrowsResult"
-    }) do
+    for _, name in ipairs({"foreign", "noYield", "noreturn", "sendable", "borrowsSelf", "borrowsParam"}) do
         if t[name] then
             say(name, tostring(t[name]))
         end
+    end
+    -- The first result is the one meant when none is written, and interning keeps
+    -- whichever spelling came first, so the two are one here as well.
+    if t.borrowsResult and t.borrowsResult ~= 1 then
+        say("borrowsResult", tostring(t.borrowsResult))
     end
     for _, output in ipairs(t.ffiOut or {}) do
         local cleanups: {string}, sources: {string} = {}, {}
